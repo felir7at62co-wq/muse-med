@@ -14,6 +14,9 @@ import { installNative } from './native.ts'
 import { Studio } from './Studio.tsx'
 import { en, zh, ja, es, fr, de, ru, pt } from './locales.ts'
 
+/** Declares this plugin's resource protocols and drawer slots for the packages that read them. */
+export type { ProductionActions } from './Production.tsx'
+
 /** Required client services when the studio URL is present. */
 export const inject = ['slots', 'locale', 'sidebarRightTabs']
 

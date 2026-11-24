@@ -531,6 +531,14 @@ async inheritProject(worker: SessionId, project: SelectedProject & { owner: stri
 @Remote async episodeShots(projectId: string, episode: number, signal: AbortSignal): Promise<StudioShot[]>
 
 /**
+ * Read where a production stands: episodes, shots, asset images and the tasks generating shot videos now.
+ * @param projectId - Cloud project the signed-in user can read.
+ * @param signal - Caller cancellation.
+ * @returns The production's progress without prompt text or media.
+ */
+async productionProgress(projectId: string, signal: AbortSignal): Promise<StudioProgress>
+
+/**
  * Read one shot's video, first frame and version chain.
  * @param projectId - Selected cloud project.
  * @param shotId - Shot of that project.
@@ -555,6 +563,14 @@ async inheritProject(worker: SessionId, project: SelectedProject & { owner: stri
  * @returns The absolute local file, or null when this Host keeps no local media or the conversation has no workspace.
  */
 @Remote async localVideo(request: StudioVideoRequest, signal: AbortSignal): Promise<string | null>
+
+/**
+ * Find an address the browser plays a studio video from directly, so the bytes do not pass through this Host.
+ * @param path - Stored video address.
+ * @param signal - Playback cancellation.
+ * @returns The short-lived object-storage link, or null when the studio still serves the file itself.
+ */
+@Remote async videoLink(path: string, signal: AbortSignal): Promise<string | null>
 
 /**
  * Stream a studio video for playback without exposing the studio credential, for a Host without local media.

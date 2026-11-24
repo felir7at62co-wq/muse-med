@@ -370,3 +370,59 @@ it('keeps thumbnails in the account cache and plays videos from the conversation
   expect(await web.ctx.jingliuConnection.localVideo(request, signal)).toBeNull()
   expect((await web.ctx.jingliuConnection.connection()).download).toBeUndefined()
 })
+
+it('hands out a direct address of a stored video, and none for another kind of file or one the studio serves itself', async () => {
+  const items: Record<string, unknown>[] = []
+  let base = ''
+  const { origin } = await fixture((req) => {
+    switch (req.url) {
+      case '/jingliu/fwp/v2/auth/me': return [200, { user: { id: 45 } }]
+      case '/jingliu/fwp/v2/media/resolve': return [200, { items }]
+      default: return [404, {}]
+    }
+  })
+  base = origin
+  const { ctx } = await mount({ studioOrigin: origin + '/jingliu', mediaHosts: [new URL(origin).host] })
+  const signal = new AbortController().signal
+  const path = '/fw/media/generated/v.mp4'
+  const link = async (item: Record<string, unknown>) => {
+    items.splice(0, items.length, { path, ...item })
+    return await ctx.jingliuConnection.videoLink(path, signal)
+  }
+  const stored = { url: base + '/tos/v.mp4?sign=1', size: 9, etag: 'multi-2' }
+  expect(await link({ ...stored, content_type: 'video/mp4' })).toBe(base + '/tos/v.mp4?sign=1')
+  expect(await link({ ...stored, content_type: '' })).toBe(base + '/tos/v.mp4?sign=1')
+  expect(await link({ ...stored, content_type: 'image/png' })).toBeNull()
+  expect(await link({ local: true })).toBeNull()
+})
+
+it('reads where a production stands from the studio\'s own workflows and its unfinished tasks', async () => {
+  const called: { name: string; args: unknown }[] = []
+  const answers: Record<string, unknown> = {
+    get_project: { ok: true, project_id: 'p1', title: '渡口', aspect: '9:16' },
+    list_episodes: { ok: true, episodes: [{ order: 1, title: '一', has_shots: true }] },
+    list_shots: { ok: true, shots: [{ id: 's1', order: 1, episode: 1, has_video: false, prompt_state: 'manual', duration_sec: 5 }] },
+    list_assets: { ok: true, assets: [] },
+  }
+  const { origin, requests, bodies } = await fixture((req) => {
+    switch (req.url) {
+      case '/jingliu/fwp/v2/auth/me': return [200, { user: { id: 45 } }]
+      case '/jingliu/fwp/v2/projects/p1/jobs?active=true': return [200, { jobs: [{ kind: 'shot_videos', status: 'running', progress: 60, shot_ids: ['s1'] }] }]
+      case '/jingliu/fwp/v2/desktop-agent/tool': {
+        // The fixture records a request's body just before it asks for the reply.
+        const body = JSON.parse(bodies.at(-1) ?? '{}') as { name: string; args: unknown }
+        called.push(body)
+        return [200, answers[body.name]]
+      }
+      default: return [404, {}]
+    }
+  })
+  const { ctx } = await mount({ studioOrigin: origin + '/jingliu' })
+  const told = await ctx.jingliuConnection.productionProgress('p1', new AbortController().signal)
+  expect(told).toMatchObject({ projectId: 'p1', title: '渡口', activeTasks: 1, shots: [{ id: 's1', locked: true, task: { state: 'running', progress: 60 } }] })
+  expect(called.map(body => body.name).sort()).toEqual(['get_project', 'list_assets', 'list_episodes', 'list_shots'])
+  expect(called.find(body => body.name === 'list_shots')?.args).toEqual({ project_id: 'p1', limit: 5000 })
+  const count = requests.length
+  await expect(ctx.jingliuConnection.productionProgress('../p', new AbortController().signal)).rejects.toMatchObject({ code: 'JINGLIU_INVALID_PROJECT' })
+  expect(requests).toHaveLength(count)
+})

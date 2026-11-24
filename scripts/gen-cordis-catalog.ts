@@ -1093,6 +1093,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   StudioPreferences: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
   StudioProject: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
   StudioSetting: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
+  StudioProgress: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
   StudioCatalog: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
   StudioNewProject: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',
   StudioConfig: 'Jingliu project and asset fields are owned by packages/drama/jingliu-connection/README.md and src/types.ts',

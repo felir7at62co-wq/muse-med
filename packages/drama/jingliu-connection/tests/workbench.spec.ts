@@ -1,6 +1,6 @@
 /** Reading a production's configuration, episodes, shots, shot media and assets for the workbench. */
 import { expect, it } from 'vitest'
-import { balance, catalog, createdProject, episodeList, episodeShots, projectAssets, projectConfig, projects, shotMedia, workflowResult } from '../src/browser.ts'
+import { balance, catalog, createdProject, episodeList, episodeShots, projectAssets, progress, projectConfig, projects, shotMedia, workflowResult } from '../src/browser.ts'
 
 it('passes a successful workflow result through and reports a refused one with the studio message', () => {
   expect(workflowResult({ ok: true, title: 'x' })).toEqual({ ok: true, title: 'x' })
@@ -74,4 +74,44 @@ it('reads the settings a production was created with, and the production the stu
   expect(projects({ projects: [{ id: 'p2', title: 'x', episodes_count: 0, shots_total: 0, shots_done: 0, my_role: 'owner', default_profile: 'not json' }] })[0]?.profile)
     .toEqual({ videoModel: '', generationMode: '', resolution: '' })
   expect(createdProject({ id: 'p3', title: '新项目', base_aspect: '9:16' })).toEqual({ id: 'p3', title: '新项目' })
+})
+
+it('tells where a production stands: each shot with the task making its video, and how many assets have an image', () => {
+  const project = { ok: true, project_id: 'p1', title: '渡口', aspect: '9:16' }
+  const episodes = { ok: true, episodes: [{ order: 1, title: '一', has_shots: true }, { order: 2, title: '二' }] }
+  const shots = { ok: true, shots: [
+    { id: 's1', order: 1, episode: 1, has_video: true, duration_sec: 5, prompt_state: 'manual' },
+    { id: 'title', order: 2, episode: 1, special: true },
+    { id: 's2', order: 3, episode: 1, has_video: false, duration_sec: null, prompt_state: 'draft', fail_reason: '内容审核未通过', stale: true },
+    { id: 's3', order: 4, episode: 2, has_video: false, prompt_state: 'manual' },
+    { id: 's4', order: 5, episode: 2, has_video: true, prompt_state: 'manual' },
+  ] }
+  const assets = { ok: true, assets: [{ image_url: '/fw/media/a.png' }, { image_url: '' }, 'bad', { image_url: 'https://elsewhere.example/x.png' }] }
+  const told = (jobs: unknown[]) => progress(project, episodes, shots, assets, { jobs })
+  expect(told([])).toEqual({ projectId: 'p1', title: '渡口', aspect: '9:16',
+    episodes: [{ number: 1, title: '一', hasShots: true }, { number: 2, title: '二', hasShots: false }],
+    shots: [
+      { id: 's1', order: 1, episode: 1, index: 1, durationSec: 5, locked: true, hasVideo: true, failReason: '', stale: false, task: null },
+      { id: 's2', order: 3, episode: 1, index: 2, durationSec: null, locked: false, hasVideo: false, failReason: '内容审核未通过', stale: true, task: null },
+      { id: 's3', order: 4, episode: 2, index: 1, durationSec: null, locked: true, hasVideo: false, failReason: '', stale: false, task: null },
+      { id: 's4', order: 5, episode: 2, index: 2, durationSec: null, locked: true, hasVideo: true, failReason: '', stale: false, task: null },
+    ], assets: { total: 3, ready: 1 }, activeTasks: 0 })
+  const tasks = (jobs: unknown[]) => told(jobs).shots.map(shot => shot.task)
+  // A task of one shot reports that shot's percentage; one of several shots reports none of them.
+  expect(tasks([
+    { kind: 'shot_videos', status: 'running', progress: 40, shot_ids: ['s1'] },
+    { kind: 'shot_videos', status: 'pending', progress: 0, shot_ids: ['s2', 's3', 7] },
+  ]))
+    .toEqual([{ state: 'running', progress: 40 }, { state: 'queued', progress: null }, { state: 'queued', progress: null }, null])
+  // A task without shots makes the ones that have no video yet; other kinds of task make none.
+  expect(tasks([{ kind: 'one_click_film', status: 'running', progress: 10 }]))
+    .toEqual([null, { state: 'running', progress: null }, { state: 'running', progress: null }, null])
+  expect(tasks([{ kind: 'asset_batch', status: 'running', progress: 10, shot_ids: ['s1'] }, 'bad'])).toEqual([null, null, null, null])
+  expect(tasks([{ kind: 'shot_videos', status: 'running', progress: 400, shot_ids: ['s1'] }])[0]).toEqual({ state: 'running', progress: null })
+  expect(told([{ kind: 'asset_batch' }, { kind: 'tts_batch' }]).activeTasks).toBe(2)
+  for (const [list, images, active] of [
+    [{ ok: true }, assets, { jobs: [] }], [shots, { ok: true }, { jobs: [] }], [shots, assets, null], [shots, assets, {}],
+  ] as const) {
+    expect(() => progress(project, episodes, list, images, active)).toThrow('数据格式已变更')
+  }
 })

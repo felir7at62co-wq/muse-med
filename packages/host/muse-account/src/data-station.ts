@@ -74,7 +74,9 @@ const stockItem = z.object({
   script: z.object({ id: z.string().max(160), fileName: label }).nullable(),
 })
 const stock = z.object({
-  summary: z.object({ stock: count, queued: count, active: count, failures: count, rejected: count, candidates: count }),
+  summary: z.object({
+    stock: count, queued: count, active: count, failures: count, rejected: count, candidates: count, addedToday: count.nullish(),
+  }),
   items: z.array(stockItem).max(500), total: count, page: count, limit: count,
 })
 const rush = z.object({ workId, state: stage, lane: z.enum(['manual', 'new', 'backlog']) })

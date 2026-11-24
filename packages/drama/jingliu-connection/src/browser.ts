@@ -1,7 +1,7 @@
 /** Translate native Jingliu project, budget and library responses for Muse. */
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { isRecord } from './http.ts'
-import type { StudioAsset, StudioBalance, StudioBillingEntry, StudioCatalog, StudioConfig, StudioEpisode, StudioLibrary, StudioOptions, StudioPreferences, StudioProject, StudioProjectAssets, StudioShot, StudioShotMedia } from './types.ts'
+import type { StudioAsset, StudioBalance, StudioBillingEntry, StudioCatalog, StudioConfig, StudioEpisode, StudioLibrary, StudioOptions, StudioPreferences, StudioProgress, StudioProject, StudioProjectAssets, StudioShot, StudioShotMedia, StudioShotTask } from './types.ts'
 
 function invalid(): never {
   throw new HarnessError('镜流返回的数据格式已变更，请刷新后重试。', 'JINGLIU_INVALID_RESULT')
@@ -231,6 +231,59 @@ export function episodeShots(list: Record<string, unknown>, rows: unknown[]): St
       durationSec: seconds(row.duration_sec), hasVideo: row.has_video === true,
       failReason: text(row.fail_reason), stale: row.stale === true }
   })
+}
+
+// Tasks that generate shot videos. A task without shot IDs covers every shot of the production.
+const VIDEO_TASKS = ['shot_videos', 'one_click_film']
+
+interface VideoTask { shots: ReadonlySet<string> | null; task: StudioShotTask }
+
+function videoTasks(jobs: readonly Record<string, unknown>[]): VideoTask[] {
+  return jobs.filter(job => VIDEO_TASKS.includes(text(job.kind))).map((job) => {
+    const ids = Array.isArray(job.shot_ids) ? job.shot_ids.filter((id): id is string => typeof id === 'string') : []
+    const progress = typeof job.progress === 'number' && job.progress >= 0 && job.progress <= 100 ? job.progress : null
+    return {
+      shots: ids.length === 0 ? null : new Set(ids),
+      task: { state: job.status === 'running' ? 'running' : 'queued', progress: ids.length === 1 ? progress : null },
+    }
+  })
+}
+
+/**
+ * Read where a production stands.
+ * @param project - Successful `get_project` result.
+ * @param episodes - Successful `list_episodes` result.
+ * @param shots - Successful `list_shots` result for the whole production.
+ * @param assets - Successful `list_assets` result.
+ * @param active - The production's unfinished tasks, newest first.
+ * @returns The production's progress, shots numbered within their episodes.
+ */
+export function progress(
+  project: Record<string, unknown>, episodes: Record<string, unknown>, shots: Record<string, unknown>,
+  assets: Record<string, unknown>, active: unknown,
+): StudioProgress {
+  if (!Array.isArray(shots.shots) || !Array.isArray(assets.assets) || !isRecord(active) || !Array.isArray(active.jobs)) return invalid()
+  const config = projectConfig(project)
+  const jobs = active.jobs.filter(isRecord)
+  const tasks = videoTasks(jobs)
+  const positions = new Map<number, number>()
+  const images = assets.assets.filter(isRecord)
+  return {
+    projectId: config.projectId, title: config.title, aspect: config.aspect, episodes: episodeList(episodes),
+    shots: shots.shots.filter(isRecord).filter(row => row.special !== true).map((row) => {
+      const id = field(row.id)
+      const episode = count(row.episode)
+      const index = (positions.get(episode) ?? 0) + 1
+      positions.set(episode, index)
+      const hasVideo = row.has_video === true
+      // A task for the whole production generates only the shots that have no video yet.
+      const task = tasks.find(entry => entry.shots === null ? !hasVideo : entry.shots.has(id))?.task ?? null
+      return { id, order: count(row.order), episode, index, durationSec: seconds(row.duration_sec),
+        locked: row.prompt_state === 'manual', hasVideo, failReason: text(row.fail_reason), stale: row.stale === true, task }
+    }),
+    assets: { total: images.length, ready: images.filter(row => media(row.image_url) !== '').length },
+    activeTasks: jobs.length,
+  }
 }
 
 /**

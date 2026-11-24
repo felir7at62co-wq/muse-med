@@ -2212,6 +2212,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The episode\'s shots in order.',
       },
       {
+        signature: 'async productionProgress(projectId: string, signal: AbortSignal): Promise<StudioProgress>',
+        description: 'Read where a production stands: episodes, shots, asset images and the tasks generating shot videos now.',
+        parameters: [{ name: 'projectId', description: 'Cloud project the signed-in user can read.' }, { name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'The production\'s progress without prompt text or media.',
+      },
+      {
         signature: '@Remote async shotMedia(projectId: string, shotId: string, signal: AbortSignal): Promise<StudioShotMedia>',
         description: 'Read one shot\'s video, first frame and version chain.',
         parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'shotId', description: 'Shot of that project.' }, { name: 'signal', description: 'Panel cancellation.' }],
@@ -2228,6 +2234,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Download a studio video once into the production\'s media folder of a conversation\'s workspace, for playback from that file. Kept tool and draft files stay; other viewed files beyond `mediaCacheBytes` are removed, oldest first.',
         parameters: [{ name: 'request', description: 'Conversation, production and stored video address.' }, { name: 'signal', description: 'Playback cancellation.' }],
         returns: 'The absolute local file, or null when this Host keeps no local media or the conversation has no workspace.',
+      },
+      {
+        signature: '@Remote async videoLink(path: string, signal: AbortSignal): Promise<string | null>',
+        description: 'Find an address the browser plays a studio video from directly, so the bytes do not pass through this Host.',
+        parameters: [{ name: 'path', description: 'Stored video address.' }, { name: 'signal', description: 'Playback cancellation.' }],
+        returns: 'The short-lived object-storage link, or null when the studio still serves the file itself.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *video(path: string, signal: AbortSignal): AsyncIterable<string>',
@@ -9745,7 +9757,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseDataStock',
-    declaration: 'export interface MuseDataStock {\n    readonly summary: {\n        readonly stock: number;\n        readonly queued: number;\n        readonly active: number;\n        readonly failures: number;\n        readonly rejected: number;\n        readonly candidates: number;\n    };\n    readonly items: readonly MuseDataStockItem[];\n    readonly total: number;\n    readonly page: number;\n    readonly limit: number;\n}',
+    declaration: 'export interface MuseDataStock {\n    readonly summary: {\n        readonly stock: number;\n        readonly queued: number;\n        readonly active: number;\n        readonly failures: number;\n        readonly rejected: number;\n        readonly candidates: number;\n        readonly addedToday?: number | null | undefined;\n    };\n    readonly items: readonly MuseDataStockItem[];\n    readonly total: number;\n    readonly page: number;\n    readonly limit: number;\n}',
   },
   {
     name: 'MuseDataStockItem',
@@ -12032,6 +12044,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StudioPreferences {\n    projectId: string;\n    hidePromptChips: boolean;\n}',
   },
   {
+    name: 'StudioProgress',
+    declaration: 'export interface StudioProgress {\n    projectId: string;\n    title: string;\n    aspect: string;\n    episodes: StudioEpisode[];\n    shots: StudioShotProgress[];\n    assets: {\n        total: number;\n        ready: number;\n    };\n    activeTasks: number;\n}',
+  },
+  {
     name: 'StudioProject',
     declaration: 'export interface StudioProject {\n    id: string;\n    title: string;\n    episodes: number;\n    shots: number;\n    completed: number;\n    role: string;\n    thumbnail: string;\n    mode: string;\n    aspect: string;\n    createdAt: string;\n    profile: {\n        videoModel: string;\n        generationMode: string;\n        resolution: string;\n    };\n}',
   },
@@ -12054,6 +12070,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StudioShotMedia',
     declaration: 'export interface StudioShotMedia {\n    shotId: string;\n    videoPath: string;\n    firstFramePath: string;\n    adoptedVersion: number | null;\n    versions: StudioShotVersion[];\n}',
+  },
+  {
+    name: 'StudioShotProgress',
+    declaration: 'export interface StudioShotProgress {\n    id: string;\n    order: number;\n    episode: number;\n    index: number;\n    durationSec: number | null;\n    locked: boolean;\n    hasVideo: boolean;\n    failReason: string;\n    stale: boolean;\n    task: StudioShotTask | null;\n}',
+  },
+  {
+    name: 'StudioShotTask',
+    declaration: 'export interface StudioShotTask {\n    state: \'queued\' | \'running\';\n    progress: number | null;\n}',
   },
   {
     name: 'StudioShotVersion',

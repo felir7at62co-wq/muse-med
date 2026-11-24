@@ -9,8 +9,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SelectedProject } from './types.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { principalOf, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { balance, billingLedger, billingUserId, catalog, createdProject, episodeList, episodeShots, library, options, preferences, projectAssets, projectConfig, projectPath, projects, shotMedia, workflowResult } from './browser.ts'
-import type { StudioBalance, StudioBillingDetails, StudioCredit, StudioCatalog, StudioConfig, StudioEpisode, StudioImage, StudioLibrary, StudioLibraryQuery, StudioNewProject, StudioOptions, StudioPreferences, StudioProject, StudioProjectAssets, StudioSetting, StudioShot, StudioShotMedia, StudioVideoRequest } from './types.ts'
+import { balance, billingLedger, billingUserId, catalog, createdProject, episodeList, episodeShots, library, options, preferences, progress, projectAssets, projectConfig, projectPath, projects, shotMedia, workflowResult } from './browser.ts'
+import type { StudioBalance, StudioBillingDetails, StudioCatalog, StudioConfig, StudioCredit, StudioEpisode, StudioImage, StudioLibrary, StudioLibraryQuery, StudioNewProject, StudioOptions, StudioPreferences, StudioProgress, StudioProject, StudioProjectAssets, StudioSetting, StudioShot, StudioShotMedia, StudioVideoRequest } from './types.ts'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-muse-account'
 import { WorkbenchSessions } from '@deepseek-ai/dsh-workbench-connection'
@@ -32,6 +32,8 @@ export type { LocalMedia, UploadedMedia }
 const VIDEO_MAX_BYTES = 64 * 1024 * 1024
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024
 const VIDEO_CHUNK_BYTES = 768 * 1024
+// The studio's workflow lists 300 shots unless asked for more; a long production has a few thousand.
+const PROGRESS_SHOTS = 5000
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime']
 export type { JingliuRequest }
@@ -478,6 +480,25 @@ export class JingliuConnection extends TypertRemoteService {
   }
 
   /**
+   * Read where a production stands: episodes, shots, asset images and the tasks generating shot videos now.
+   * @param projectId - Cloud project the signed-in user can read.
+   * @param signal - Caller cancellation.
+   * @returns The production's progress without prompt text or media.
+   */
+  async productionProgress(projectId: string, signal: AbortSignal): Promise<StudioProgress> {
+    const path = projectPath(projectId)
+    const session = await this.connection()
+    const [project, episodes, shots, assets, active] = await Promise.all([
+      this.workflow('get_project', projectId, {}, signal),
+      this.workflow('list_episodes', projectId, {}, signal),
+      this.workflow('list_shots', projectId, { limit: PROGRESS_SHOTS }, signal),
+      this.workflow('list_assets', projectId, {}, signal),
+      session.request(path + '/jobs?active=true', { signal }),
+    ])
+    return progress(project, episodes, shots, assets, active)
+  }
+
+  /**
    * Read one shot's video, first frame and version chain.
    * @param projectId - Selected cloud project.
    * @param shotId - Shot of that project.
@@ -530,6 +551,19 @@ export class JingliuConnection extends TypertRemoteService {
     const [file] = (await this.media.files(studio, [request.path], folder, { keep: false, evict: true, signal })).values()
     if (!file || !VIDEO_TYPES.includes(file.contentType)) throw new HarnessError('镜流素材不是可播放的视频。', 'JINGLIU_INVALID_MEDIA')
     return file.file
+  }
+
+  /**
+   * Find an address the browser plays a studio video from directly, so the bytes do not pass through this Host.
+   * @param path - Stored video address.
+   * @param signal - Playback cancellation.
+   * @returns The short-lived object-storage link, or null when the studio still serves the file itself.
+   */
+  @Remote
+  async videoLink(path: string, signal: AbortSignal): Promise<string | null> {
+    const studio = await this.sessions.connection()
+    const [source] = (await this.media.resolve(studio, [path], signal)).values()
+    return source?.kind === 'object' && (source.contentType === '' || VIDEO_TYPES.includes(source.contentType)) ? source.url.href : null
   }
 
   /**

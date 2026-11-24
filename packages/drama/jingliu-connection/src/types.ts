@@ -201,6 +201,46 @@ export interface StudioShot {
   stale: boolean
 }
 
+/** A video task of one shot that has not finished. */
+export interface StudioShotTask {
+  state: 'queued' | 'running'
+  /** Percent reported by the studio; null while the task covers more shots than this one. */
+  progress: number | null
+}
+
+/** Where one shot stands, without its prompt text or media. */
+export interface StudioShotProgress {
+  id: string
+  /** Position within the whole production. */
+  order: number
+  episode: number
+  /** Position within its episode, from 1. */
+  index: number
+  durationSec: number | null
+  /** Whether the shot has the locked prompt that video generation requires. */
+  locked: boolean
+  hasVideo: boolean
+  /** Why the last generation failed, or ''. */
+  failReason: string
+  stale: boolean
+  /** The task generating this shot's video now, or null. */
+  task: StudioShotTask | null
+}
+
+/** Where one production stands: its episodes, shots, asset images and unfinished tasks. */
+export interface StudioProgress {
+  projectId: string
+  title: string
+  /** Frame ratio such as `9:16`; '' when unknown. */
+  aspect: string
+  episodes: StudioEpisode[]
+  shots: StudioShotProgress[]
+  /** Assets of the production and how many of them have an image. */
+  assets: { total: number; ready: number }
+  /** Tasks of any kind that have not finished. */
+  activeTasks: number
+}
+
 /** One generated version of a shot's video. */
 export interface StudioShotVersion {
   number: number

@@ -40,7 +40,7 @@ Host 插件通过 `ctx.jingliuConnection.connection()` 取得已核验的 `Jingl
 
 `credit(signal)` 读取当前管理员或组长能管理的人，带角色、所在组和余额；只有本 Muse 的所有者可以调用，没有该角色的账号得到 `JINGLIU_CREDIT_NOT_MANAGER`。`creditDesk()` 只供 Host 代码使用，不是 Remote 方法：它另有 `find(requestId)` 和 `send(request)`，镜流对同一个请求编号最多划拨一次。它不重试，也不询问任何人：调用方必须先取得所有者确认才能 `send`。`creditRefusal(error)` 区分镜流明确拒绝的划拨和结果未知的划拨；结果未知时用 `find` 查询，不能换编号再发。没有带编号划拨的镜流返回 `JINGLIU_CREDIT_UNSUPPORTED`。
 
-客户端 Remote 还以当前登录用户的身份只读地读取工作台数据：`projectConfig`、`episodeList`、`episodeShots`、`shotMedia` 和 `projectAssets` 调用镜流的只读工作流（`get_project`；`list_episodes`；`list_shots` 与 `read_shots`；`get_shot` 与 `list_versions`；`list_assets` 与 `list_audio_clips`）。`thumbnail` 和 `localVideo` 按[媒体文件](#media)一节读取媒体；`video` 供没有本机媒体的 Host 以流的方式传回一段镜流视频，最多 64 MiB：先传内容类型，再传 base64 分段。结果只保留镜流媒体目录下的路径，客户端拿不到镜流凭据，也拿不到别的地址。另有四个调用供工作台的表单使用：`catalog` 读取镜流提供的模式及其画风、画面比例、分辨率和模型；`createProject` 按该目录逐项核对后创建项目；`renameProject` 重命名项目并核对保存后的名称；`deleteShot` 删除一个镜头，镜流不保留副本。
+客户端 Remote 还以当前登录用户的身份只读地读取工作台数据：`projectConfig`、`episodeList`、`episodeShots`、`shotMedia` 和 `projectAssets` 调用镜流的只读工作流（`get_project`；`list_episodes`；`list_shots` 与 `read_shots`；`get_shot` 与 `list_versions`；`list_assets` 与 `list_audio_clips`）。`thumbnail` 和 `localVideo` 按[媒体文件](#media)一节读取媒体；`video` 供没有本机媒体的 Host 以流的方式传回一段镜流视频，最多 64 MiB：先传内容类型，再传 base64 分段。`videoLink` 给出已存视频的短期对象存储链接，浏览器直接播放，字节不经过 Host；镜流仍自己提供该文件时返回 null。Host 代码读取 `productionProgress`：一个项目的分集，每个镜头的锁定、成片、失败原因和正在出它的任务，有图的资产数和未完成任务数，来自 `get_project`、`list_episodes`、`list_shots`、`list_assets` 和项目任务列表。只有任务仅覆盖一个镜头时，才把任务百分比算作该镜头的。结果只保留镜流媒体目录下的路径，客户端拿不到镜流凭据，也拿不到别的地址。另有四个调用供工作台的表单使用：`catalog` 读取镜流提供的模式及其画风、画面比例、分辨率和模型；`createProject` 按该目录逐项核对后创建项目；`renameProject` 重命名项目并核对保存后的名称；`deleteShot` 删除一个镜头，镜流不保留副本。
 
 <a id="media"></a>
 ## 媒体文件

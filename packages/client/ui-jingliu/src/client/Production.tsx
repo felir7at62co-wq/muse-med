@@ -81,6 +81,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'jingliu-episodes': StudioEpisode[]
     'jingliu-shots': StudioShot[]
     'jingliu-shot-media': StudioShotMedia
+    /** An address a video element plays one stored studio video from; it is valid while the resource is held. */
+    'jingliu-video': string
     'jingliu-project-assets': StudioProjectAssets
     'jingliu-catalog': StudioCatalog
     'muse-data-boards': MuseDataBoards

@@ -159,3 +159,49 @@ it('fills the Bot drawer\'s data slot once the account Remote and the resource r
     expect.objectContaining({ protocol: 'muse-data-boards' }), expect.objectContaining({ protocol: 'muse-data-stock' }),
   ]))
 })
+
+it('plays a stored video from this computer, else from its direct address, else through the Host', async () => {
+  vi.stubGlobal(STUDIO_URL_GLOBAL, 'https://muse.test/jingliu/')
+  const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:held')
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose(); vi.restoreAllMocks() })
+  await ctx.plugin(SlotRegistry).await()
+  ctx.provide('locale', new LocaleRuntime(ctx))
+  ctx.provide('sidebarRightTabs', new SidebarRightTabRegistry(ctx))
+  await ctx.plugin(studio).await()
+  interface Provider { protocol: string; open(address: string, options: { signal: AbortSignal }): AsyncIterable<unknown> }
+  const register = vi.fn((_provider: Provider) => () => {})
+  const failure = { ok: false, error: new Error('refused') }
+  const api = {
+    localVideo: vi.fn(async (_request: unknown): Promise<unknown> => ({ ok: true, value: null })),
+    videoLink: vi.fn(async (): Promise<unknown> => ({ ok: true, value: 'https://tos.example/v.mp4' })),
+    async* video() { yield 'video/mp4'; yield btoa('bytes') },
+  }
+  const remote = { $on: () => () => {}, $mount: async () => async () => {}, jingliuConnection: api }
+  const services = { resources: { register }, layout: {}, sessions: {}, conversation: {}, remote, 'remote.jingliuConnection': api }
+  for (const [name, value] of Object.entries(services)) ctx.provide(name, value)
+  await vi.waitFor(() => { expect(register.mock.calls.some(([provider]) => provider.protocol === 'jingliu-video')).toBe(true) })
+  const provider = register.mock.calls.find(([entry]) => entry.protocol === 'jingliu-video')?.[0]
+  const address = 'dsh-resource://jingliu-video/?session=part-1&project=p1&path=%2Ffw%2Fmedia%2Fv.mp4'
+  const read = async () => {
+    const stop = new AbortController()
+    const frames = provider?.open(address, { signal: stop.signal })[Symbol.asyncIterator]()
+    const first = await frames?.next()
+    return { value: first?.value as unknown, done: async () => { stop.abort(); await frames?.next() } }
+  }
+  expect((await read()).value).toEqual({ ok: true, value: 'https://tos.example/v.mp4' })
+  expect(api.localVideo).toHaveBeenCalledWith({ sessionId: 'part-1', projectId: 'p1', path: '/fw/media/v.mp4' }, expect.any(AbortSignal))
+  api.localVideo.mockResolvedValueOnce({ ok: true, value: '/work/v.mp4' })
+  expect((await read()).value).toEqual({ ok: true, value: new URL('api/video?sessionId=part-1&path=%2Fwork%2Fv.mp4', document.baseURI).href })
+  api.localVideo.mockResolvedValueOnce(failure)
+  expect((await read()).value).toBe(failure)
+  api.videoLink.mockResolvedValueOnce(failure)
+  expect((await read()).value).toBe(failure)
+  api.videoLink.mockResolvedValueOnce({ ok: true, value: null })
+  const held = await read()
+  expect(held.value).toEqual({ ok: true, value: 'blob:held' })
+  expect(revoked).not.toHaveBeenCalled()
+  await held.done()
+  expect(revoked).toHaveBeenCalledWith('blob:held')
+})

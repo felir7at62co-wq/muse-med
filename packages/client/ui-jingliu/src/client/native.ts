@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { StudioImage, StudioLibraryQuery } from '@deepseek-ai/dsh-jingliu-connection/types'
+import type { StudioImage, StudioLibraryQuery, StudioVideoRequest } from '@deepseek-ai/dsh-jingliu-connection/types'
 import remote from '@deepseek-ai/dsh-jingliu-connection/remote'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -260,6 +260,44 @@ export function installNative(ctx: Context): void {
         open: (address, { signal }) => once(signal, () => api.episodeShots(param(address, 'id'), Number(param(address, 'episode')), signal)) }))
       host.effect(() => host.resources.register<'jingliu-shot-media'>({ protocol: 'jingliu-shot-media',
         open: (address, { signal }) => once(signal, () => api.shotMedia(param(address, 'id'), param(address, 'shot'), signal)) }))
+      // A desktop Host downloads the video into the conversation's workspace once; playback streams that file.
+      const localAddress = (request: StudioVideoRequest, file: string): string => {
+        const url = new URL('api/video', document.baseURI)
+        url.searchParams.set('sessionId', request.sessionId)
+        url.searchParams.set('path', file)
+        return url.href
+      }
+      const streamedVideo = async (path: string, signal: AbortSignal): Promise<string> => {
+        let type = ''
+        const parts: Uint8Array<ArrayBuffer>[] = []
+        for await (const chunk of api.video(path, signal)) {
+          if (!type) { type = chunk; continue }
+          const binary = atob(chunk)
+          const bytes = new Uint8Array(new ArrayBuffer(binary.length))
+          for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+          parts.push(bytes)
+        }
+        if (!type) throw new Error('Studio video was empty')
+        return URL.createObjectURL(new Blob(parts, { type }))
+      }
+      // A card plays the file on this computer, else straight from object storage; only a studio that still
+      // serves the file itself is read through the Host.
+      host.effect(() => host.resources.register<'jingliu-video'>({ protocol: 'jingliu-video',
+        async *open(address, { signal }) {
+          const path = param(address, 'path')
+          const request = { sessionId: brandString<SessionId>(param(address, 'session')), projectId: param(address, 'project'), path }
+          const local = await api.localVideo(request, signal)
+          if (!local.ok) { yield local; return }
+          if (local.value !== null) { yield { ok: true, value: localAddress(request, local.value) }; return }
+          const link = await api.videoLink(path, signal)
+          if (!link.ok) { yield link; return }
+          if (link.value !== null) { yield { ok: true, value: link.value }; return }
+          const held = await streamedVideo(path, signal)
+          try {
+            yield { ok: true, value: held }
+            if (!signal.aborted) await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+          } finally { URL.revokeObjectURL(held) }
+        } }))
       host.effect(() => host.resources.register<'jingliu-catalog'>({ protocol: 'jingliu-catalog',
         open: (_address, { signal }) => once(signal, () => api.catalog(signal)) }))
       host.effect(() => host.resources.register<'jingliu-project-assets'>({ protocol: 'jingliu-project-assets',
@@ -303,26 +341,9 @@ export function installNative(ctx: Context): void {
           if (!result.ok) throw result.error
         },
         loadVideo: async (request, signal) => {
-          // A desktop Host downloads the video into the conversation's workspace once; playback streams that file.
           const local = await api.localVideo(request, signal)
           if (!local.ok) throw local.error
-          if (local.value !== null) {
-            const url = new URL('api/video', document.baseURI)
-            url.searchParams.set('sessionId', request.sessionId)
-            url.searchParams.set('path', local.value)
-            return url.href
-          }
-          let type = ''
-          const parts: Uint8Array<ArrayBuffer>[] = []
-          for await (const chunk of api.video(request.path, signal)) {
-            if (!type) { type = chunk; continue }
-            const binary = atob(chunk)
-            const bytes = new Uint8Array(new ArrayBuffer(binary.length))
-            for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-            parts.push(bytes)
-          }
-          if (!type) throw new Error('Studio video was empty')
-          return URL.createObjectURL(new Blob(parts, { type }))
+          return local.value === null ? await streamedVideo(request.path, signal) : localAddress(request, local.value)
         },
         saveOption: async (id, key, value) => {
           const result = await api.saveOption(id, key, value)

@@ -492,6 +492,8 @@ export interface MuseDataStock {
     readonly failures: number
     readonly rejected: number
     readonly candidates: number
+    /** Scripts published since Beijing midnight; absent from stations that do not count them. */
+    readonly addedToday?: number | null | undefined
   }
   readonly items: readonly MuseDataStockItem[]
   readonly total: number

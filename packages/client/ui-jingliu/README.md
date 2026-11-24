@@ -34,6 +34,8 @@ The **Scripts** tab, before **Jingliu**, opens **Drafts** for the signed-in Work
 
 Every member can read **Finalized scripts**. Search by title and filter by stage or ownership. A script opens in its own panel tab with its version, rights, source work and episode text. A member with pick permission chooses the displayed version, then links an existing Jingliu project or puts a **New Jingliu project** request in the message box. The source-work card displays the data-station record.
 
+Other client packages read the studio's shot media and playback addresses as the resources `jingliu-shot-media` and `jingliu-video`. A `jingliu-video` address plays the file on this computer where the Host keeps local media, else the video's object-storage link, and only a video the studio still serves itself is read through the Host and released with the resource.
+
 ## Model Experience
 
 ### Opening the studio
