@@ -524,3 +524,84 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(await contextFor()).toBeUndefined()
   })
 })
+
+describe('money requests (requestMoney)', () => {
+  function sessionAgent(ctx: Context, id: string): { agent: Agent; session: Session } {
+    const session = ctx.sessions.create(SessionId(id))
+    session.append('turn/start', { turn: 1 })
+    return { agent: { id, session } as unknown as Agent, session }
+  }
+
+  it('asks under never for a named tool, marks the request money, and a grant stands', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowMoneyAsks('pay')
+    const seen = vi.fn()
+    ctx.on('approval/request', (req) => { seen(req.money); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent, session } = sessionAgent(ctx, 'sess-money-never')
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay', reason: '¥2,000' })).resolves.toBe('allowed-once')
+    expect(seen).toHaveBeenCalledWith(true)
+    expect(session.snapshotEvents().filter(e => e.type === 'approval/asked')).toHaveLength(1)
+    expect(session.snapshotEvents().filter(e => e.type === 'approval/decided')).toHaveLength(1)
+  })
+
+  it('keeps every other request rejected under never, even for the same tool name', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowMoneyAsks('pay')
+    const consulted = vi.fn()
+    ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent } = sessionAgent(ctx, 'sess-money-other')
+    await expect(ctx.approval.request({ agent, toolName: 'pay' })).resolves.toBe('rejected')
+    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
+    expect(consulted).not.toHaveBeenCalled()
+  })
+
+  it('refuses a caller that sets money itself, and a tool nobody named', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowMoneyAsks('pay')
+    const consulted = vi.fn()
+    ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent } = sessionAgent(ctx, 'sess-money-forged')
+    await expect(ctx.approval.request({ agent, toolName: 'pay', money: true })).rejects.toThrow(/requestMoney/)
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay', money: true })).rejects.toThrow(/allowMoneyAsks/)
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'bash' })).rejects.toThrow(/allowMoneyAsks/)
+    expect(consulted).not.toHaveBeenCalled()
+  })
+
+  it('stops asking once the registration is disposed, and only after the last of two', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    const first = ctx.approval.allowMoneyAsks('pay')
+    const second = ctx.approval.allowMoneyAsks('pay')
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const { agent } = sessionAgent(ctx, 'sess-money-dispose')
+    first()
+    first()
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).resolves.toBe('allowed-once')
+    second()
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).rejects.toThrow(/allowMoneyAsks/)
+  })
+
+  it('fails closed without an answerer, and cancels on abort, as an ordinary ask does', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowMoneyAsks('pay')
+    const { agent } = sessionAgent(ctx, 'sess-money-closed')
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).resolves.toBe('unavailable')
+    const stop = new AbortController()
+    ctx.on('approval/request', () => new Promise<ApprovalOutcome>(() => {}))
+    const pending = ctx.approval.requestMoney({ agent, toolName: 'pay', signal: stop.signal })
+    stop.abort()
+    await expect(pending).resolves.toBe('cancelled')
+  })
+
+  it('still needs an open turn', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowMoneyAsks('pay')
+    const session = ctx.sessions.create(SessionId('sess-money-idle'))
+    await expect(ctx.approval.requestMoney({ agent: { id: 'x', session } as unknown as Agent, toolName: 'pay' })).rejects.toThrow(/outside an open turn/)
+  })
+})

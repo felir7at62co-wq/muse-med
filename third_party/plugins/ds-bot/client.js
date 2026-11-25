@@ -1984,6 +1984,9 @@ var JA = {
   // Balance and costs, IM settings and background work
   "Balance and costs": "残高と費用",
   "Available balance": "利用可能な残高",
+  Spending: "支出",
+  "Ask me before spending more than (CNY)": "一定額を超える支出は事前に確認する（元）",
+  "Answered elsewhere or withdrawn": "別の場所で回答済み、または取り下げ",
   "This host does not provide Jingliu balance and costs": "このホストは Jingliu の残高と費用を提供していません",
   "Sign in to Muse to read your Jingliu account": "Jingliu アカウントを表示するには Muse にサインインしてください",
   "Could not read the Jingliu account": "Jingliu アカウントを読み取れませんでした",
@@ -4639,6 +4642,9 @@ var KO = {
   // Balance and costs, IM settings and background work
   "Balance and costs": "잔액 및 비용",
   "Available balance": "사용 가능 잔액",
+  Spending: "지출",
+  "Ask me before spending more than (CNY)": "이 금액을 넘는 지출은 먼저 확인받기(위안)",
+  "Answered elsewhere or withdrawn": "다른 곳에서 답변했거나 철회됨",
   "This host does not provide Jingliu balance and costs": "이 호스트는 Jingliu 잔액과 비용을 제공하지 않습니다",
   "Sign in to Muse to read your Jingliu account": "Jingliu 계정을 보려면 Muse에 로그인하세요",
   "Could not read the Jingliu account": "Jingliu 계정을 읽을 수 없습니다",
@@ -7295,6 +7301,9 @@ var ES = {
   // Balance and costs, IM settings and background work
   "Balance and costs": "Saldo y costes",
   "Available balance": "Saldo disponible",
+  Spending: "Gasto",
+  "Ask me before spending more than (CNY)": "Preguntarme antes de gastar más de (CNY)",
+  "Answered elsewhere or withdrawn": "Respondido en otro lugar o retirado",
   "This host does not provide Jingliu balance and costs": "Este host no ofrece el saldo ni los costes de Jingliu",
   "Sign in to Muse to read your Jingliu account": "Inicia sesión en Muse para ver tu cuenta de Jingliu",
   "Could not read the Jingliu account": "No se pudo leer la cuenta de Jingliu",
@@ -9907,6 +9916,9 @@ var FR = {
   // Balance and costs, IM settings and background work
   "Balance and costs": "Solde et coûts",
   "Available balance": "Solde disponible",
+  Spending: "Dépenses",
+  "Ask me before spending more than (CNY)": "Me demander avant de dépenser plus de (CNY)",
+  "Answered elsewhere or withdrawn": "Répondu ailleurs ou retiré",
   "This host does not provide Jingliu balance and costs": "Cet hôte ne fournit pas le solde ni les coûts Jingliu",
   "Sign in to Muse to read your Jingliu account": "Connectez-vous à Muse pour consulter votre compte Jingliu",
   "Could not read the Jingliu account": "Impossible de lire le compte Jingliu",
@@ -12562,6 +12574,9 @@ var DE = {
   // Balance and costs, IM settings and background work
   "Balance and costs": "Guthaben und Kosten",
   "Available balance": "Verfügbares Guthaben",
+  Spending: "Ausgaben",
+  "Ask me before spending more than (CNY)": "Vor Ausgaben über diesem Betrag fragen (CNY)",
+  "Answered elsewhere or withdrawn": "Anderswo beantwortet oder zurückgezogen",
   "This host does not provide Jingliu balance and costs": "Dieser Host stellt Guthaben und Kosten von Jingliu nicht bereit",
   "Sign in to Muse to read your Jingliu account": "Melde dich bei Muse an, um dein Jingliu-Konto zu sehen",
   "Could not read the Jingliu account": "Das Jingliu-Konto konnte nicht gelesen werden",
@@ -13355,6 +13370,8 @@ var ZH = {
   Usage: "用量",
   "Balance and costs": "余额与费用",
   "Available balance": "可用余额",
+  Spending: "花费",
+  "Ask me before spending more than (CNY)": "超过这个金额的花费要先问我（元）",
   "This host does not provide Jingliu balance and costs": "当前实例未提供镜流余额与费用",
   "Sign in to Muse to read your Jingliu account": "登录 Muse 后可查看镜流账户",
   "Could not read the Jingliu account": "暂时读不到镜流账户",
@@ -14491,6 +14508,7 @@ var ZH = {
   "Dismiss question": "关闭问题",
   Dismiss: "关闭",
   Dismissed: "已关闭",
+  "Answered elsewhere or withdrawn": "已在别处答复或已撤回",
   "Answered by message": "已用消息回答",
   "Your answer": "你的回答",
   // Views
@@ -30960,7 +30978,7 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, busy = false,
     foot
   );
 }
-var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : "Dismissed");
+var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : closed === "elsewhere" ? "Answered elsewhere or withdrawn" : "Dismissed");
 var JUST_ANSWERED_TTL = 2e3;
 var justAnswered = /* @__PURE__ */ new Map();
 var answerKey = (kind, id) => `${kind}:${id}`;
@@ -31279,6 +31297,49 @@ function AnsweredCell({ node }) {
   })));
 }
 
+// src/shared/approval-detail.js
+var KEYS = new Map(Object.entries({
+  bash: "command",
+  pwsh: "command",
+  exec_command: "cmd",
+  terminal_send: "text",
+  read: "file_path",
+  read_image: "file_path",
+  write: "file_path",
+  edit: "file_path",
+  str_replace_editor: "path",
+  glob: "path",
+  grep: "path",
+  web_fetch: "url",
+  web_search: "query"
+}));
+var SHOWS_NOTHING = /* @__PURE__ */ new Set([
+  "company_credit",
+  "spend_limit",
+  "approve_agent_action",
+  "create_bot",
+  "update_bot",
+  "im_send",
+  "message_bot",
+  "stop_bot",
+  "create_group",
+  "update_group",
+  "delete_group",
+  "request_connector",
+  "request_secret",
+  "save_capability",
+  "delete_capability",
+  "attach_capability",
+  "detach_capability"
+]);
+var SHOWS_NOTHING_PREFIXES = ["jingliu_", "company_", "spend_"];
+var closeUp = (text) => text.replace(/(?:[ \t]*\r?\n){3,}/gu, "\n\n");
+function approvalDetail(toolName2, arg) {
+  if (SHOWS_NOTHING.has(toolName2) || SHOWS_NOTHING_PREFIXES.some((prefix) => String(toolName2).startsWith(prefix))) return void 0;
+  const value = arg(KEYS.has(toolName2) ? KEYS.get(toolName2) : "command");
+  return typeof value === "string" && value.trim() !== "" ? closeUp(value) : void 0;
+}
+
 // src/client/approval-card.js
 var import_react32 = require("react");
 var SETTLED_MAX = 50;
@@ -31310,27 +31371,25 @@ function endedText(pending) {
   const { title, lines } = approvalText(pending);
   return { title, detail: lines };
 }
-var DETAIL_KEYS = ["command", "cmd", "file_path", "path", "url", "query"];
-function approvalDetail(toolName2, arg) {
-  for (const key of toolName2 === "terminal_send" ? ["text"] : DETAIL_KEYS) {
-    const value = arg(key);
-    if (typeof value === "string" && value.trim() !== "") return value;
-  }
-  return void 0;
+var ARM_MS = 1e3;
+function useArmed(...identity) {
+  const since = (0, import_react32.useMemo)(() => performance.now(), identity);
+  return () => performance.now() - since >= ARM_MS;
 }
 function Choice({ label, busy, onClick }) {
   return (0, import_react32.createElement)(
     "button",
-    { type: "button", className: "bt-q-opt", disabled: busy, onClick },
+    { type: "button", className: "bt-q-opt", disabled: busy, onMouseDown: (event) => event.preventDefault(), onClick },
     (0, import_react32.createElement)("span", { className: "bt-q-body" }, (0, import_react32.createElement)("span", { className: "bt-q-label" }, label))
   );
 }
 function PendingCard({ pending, detail, actions }) {
   const [busy, setBusy] = (0, import_react32.useState)(false);
   const box = (0, import_react32.useRef)(null);
+  const armed = useArmed(pending.key);
   const { title, lines } = approvalText(pending);
   const answer = (outcome) => {
-    if (busy || !pending.answerable) return;
+    if (busy || !pending.answerable || !armed()) return;
     setBusy(true);
     noteJustAnswered("question", pending.key, box.current?.offsetHeight);
     actions.noteApprovalAnswer?.(pending, { key: pending.key, title, detail: [lines, detail].filter(Boolean).join("\n"), outcome: outcome === "allowed-once" ? "allowed" : "rejected" });
@@ -31362,25 +31421,26 @@ function PendingCard({ pending, detail, actions }) {
 function SettledCard({ entry }) {
   const options = [{ label: t("Allow once") }, { label: t("Reject") }];
   const question = { id: entry.key, question: entry.title, detail: entry.detail, options };
-  return (0, import_react32.createElement)(SettledQuestion, entry.outcome === "closed" ? { question, closed: "dismissed" } : { question, answer: { selected: [options[entry.outcome === "allowed" ? 0 : 1].label] } });
+  return (0, import_react32.createElement)(SettledQuestion, entry.outcome === "closed" ? { question, closed: "elsewhere" } : { question, answer: { selected: [options[entry.outcome === "allowed" ? 0 : 1].label] } });
 }
-function ApprovalCell({ callId, arg, approvals, actions }) {
-  const pending = approvals?.pending?.callId === callId ? approvals.pending : void 0;
+function ApprovalCell({ callId, arg, approvals, actions, running = true }) {
+  const pending = running && approvals?.pending?.callId === callId ? approvals.pending : void 0;
   const settled = approvals?.settled?.[callId];
   if (settled !== void 0 && (pending === void 0 || settled.key === pending.key)) return (0, import_react32.createElement)("div", { className: "bt-q-inline bt-approval-done" }, (0, import_react32.createElement)(SettledCard, { entry: settled }));
   if (pending === void 0) return (0, import_react32.createElement)(CellEmpty);
   return (0, import_react32.createElement)("div", { className: "bt-q-inline" }, (0, import_react32.createElement)(PendingCard, { key: pending.key, pending, detail: approvalDetail(pending.toolName, arg), actions }));
 }
-var drawsApproval = (approvals, callId) => Boolean(callId) && (approvals?.pending?.callId === callId || approvals?.settled?.[callId] !== void 0);
+var drawsApproval = (approvals, callId, running = true) => Boolean(callId) && (running && approvals?.pending?.callId === callId || approvals?.settled?.[callId] !== void 0);
 function ApprovalSeat({ matched, renderFactorySlot, useCards, actions }) {
   const drawn2 = useCards?.((state) => state[matched.sessionId]?.[matched.callId] > 0) === true;
+  const armed = useArmed(matched.key, drawn2);
   (0, import_react32.useLayoutEffect)(() => actions.notePendingApproval?.(matched), [matched]);
   if (drawn2) return (0, import_react32.createElement)("span", { className: "bt-approval-seat", hidden: true });
   return renderFactorySlot("conversation.approval.card", {
     requestKey: matched.key,
     title: Object.values(approvalText(matched)).filter(Boolean).join(" "),
     ...matched.callId === void 0 ? {} : { callId: matched.callId },
-    canAnswer: () => matched.answerable,
+    canAnswer: () => matched.answerable && armed(),
     onAllow: () => matched.answer("allowed-once"),
     onReject: () => matched.answer("rejected")
   });
@@ -31391,9 +31451,10 @@ var APPROVAL_CSS = `
 .bt-q.bt-approval{overflow:hidden;padding-top:0;border:1px solid var(--dsw-alias-state-warn-secondary);box-shadow:none}
 .bt-approval-strip{display:flex;align-items:center;gap:8px;margin:0 -16px;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}
 .bt-approval-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
-.bt-approval-lines{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
+.bt-approval-lines{margin-top:2px;max-height:min(40vh,320px);overflow:auto;white-space:pre-line;overflow-wrap:anywhere}
 .bt-approval-done .bt-key{display:none}
-.bt-approval .bt-q-opt{padding-left:12px}
+.bt-approval .bt-q-opt{padding-left:12px;animation:bt-approval-arm ${ARM_MS}ms ease-in}
+@keyframes bt-approval-arm{from{opacity:.4}}
 .bt-approval .bt-q-opt+.bt-q-opt::before{left:12px}
 .bt-approval-detail{margin:8px 0 0;padding:8px 12px;max-height:240px;overflow:auto;border-radius:12px;background:var(--bt-hover);color:var(--bt-ink);font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 `;
@@ -37172,7 +37233,7 @@ function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, us
   const calls = hidden ? callTree(root).filter((call2) => (toolName(call2) === "ask_user" || toolName(call2) === "show_view") && call2.callId && closed?.[call2.callId] !== void 0) : callTree(root);
   const drawn2 = calls.filter((call2) => DRAWN.has(toolName(call2)) || isComputerCall(toolName(call2)));
   const approvals = useApprovalCards?.((state) => state[sessionId]);
-  const asking = hidden ? [] : calls.filter((call2) => drawsApproval(approvals, call2.callId));
+  const asking = hidden ? [] : calls.filter((call2) => drawsApproval(approvals, call2.callId, call2.kind !== "tool-result"));
   const running = root.kind === "tool-result" ? void 0 : calls.findLast((call2) => call2.kind !== "tool-result");
   const waiting = running !== void 0 && approvals?.pending?.callId !== void 0 && calls.some((call2) => call2.callId === approvals.pending.callId) && approvals.settled?.[approvals.pending.callId]?.key !== approvals.pending.key;
   const note = waiting ? { label: t("Waiting for your approval"), state: "alert" } : running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null;
@@ -37184,7 +37245,7 @@ function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, us
     import_react44.Fragment,
     null,
     drawn2.map((call2, index) => (0, import_react44.createElement)(import_react44.Fragment, { key: call2.callId ?? index }, renderCall(call2, env))),
-    asking.map((call2) => (0, import_react44.createElement)(ApprovalCell, { key: `approval:${call2.callId}`, callId: call2.callId, arg: toolArgs(call2).text, approvals, actions }))
+    asking.map((call2) => (0, import_react44.createElement)(ApprovalCell, { key: `approval:${call2.callId}`, callId: call2.callId, arg: toolArgs(call2).text, approvals, actions, running: call2.kind !== "tool-result" }))
   );
 }
 
@@ -47130,6 +47191,20 @@ var BOT_MODELS_CSS = `
 .bt-bm-summary .bt-set-copy>span{font-size:12px;line-height:16px;color:var(--bt-ink-2)}
 `;
 
+// src/shared/spend-limit.js
+var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
+var SPEND_LIMIT_MAX_YUAN = 1e7;
+var SPEND_WINDOW_MAX_MINUTES = 1440;
+var inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
+function spendLimits(prefs) {
+  const raw = prefs?.spend ?? {};
+  const limitYuan = inRange(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan;
+  const creditLimitYuan = inRange(raw.creditLimitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.creditLimitYuan : limitYuan;
+  const windowMinutes = inRange(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes;
+  return { limitYuan, creditLimitYuan, windowMinutes };
+}
+var yuanText = (yuan2) => `¥${yuan2.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 // src/client/balance-page.js
 var import_react67 = require("react");
 var ENTRY_LABELS = /* @__PURE__ */ new Map([
@@ -47150,7 +47225,20 @@ function requestError(result) {
   if (result?.error?.code === "JINGLIU_SIGN_IN_REQUIRED") return "Sign in to Muse to read your Jingliu account";
   return "Could not read the Jingliu account";
 }
-function BalancePage({ useUi, actions, Section: Section2, Row: Row4 }) {
+function SpendLimit({ label, value, save }) {
+  const [text, setText] = (0, import_react67.useState)(String(value));
+  (0, import_react67.useEffect)(() => setText(String(value)), [value]);
+  const commit = () => {
+    const number2 = Number(text);
+    if (text.trim() !== "" && Number.isFinite(number2) && number2 >= 0 && number2 <= SPEND_LIMIT_MAX_YUAN) {
+      if (number2 !== value) save(number2);
+    } else setText(String(value));
+  };
+  return (0, import_react67.createElement)("input", { className: "bt-input bt-set-number", type: "number", min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, "aria-label": label, value: text, onChange: (event) => setText(event.target.value), onBlur: commit, onKeyDown: (event) => {
+    if (event.key === "Enter") event.target.blur();
+  } });
+}
+function BalancePage({ roster, useUi, actions, run: run2, Section: Section2, Row: Row4 }) {
   const read = useUi((state) => state.readBillingDetails);
   const [reply, setReply] = (0, import_react67.useState)(null);
   const [revision2, setRevision] = (0, import_react67.useState)(0);
@@ -47206,6 +47294,15 @@ function BalancePage({ useUi, actions, Section: Section2, Row: Row4 }) {
         amount: (entry.amountFen > 0 ? "+" : "") + quotaMoney(entry.amountFen / 100)
       }))
     ) : null,
+    (0, import_react67.createElement)(
+      Section2,
+      { title: t("Spending") },
+      (0, import_react67.createElement)(
+        Row4,
+        { label: t("Ask me before spending more than (CNY)") },
+        (0, import_react67.createElement)(SpendLimit, { label: t("Ask me before spending more than (CNY)"), value: spendLimits(roster?.prefs).limitYuan, save: (limitYuan) => run2(actions.setPrefs({ spendLimit: { limitYuan } })) })
+      )
+    ),
     (0, import_react67.createElement)(Section2, { title: t("Jubian") }, (0, import_react67.createElement)(Row4, { label: t("Jubian balance is not connected yet") })),
     (0, import_react67.createElement)(
       Section2,
@@ -48076,7 +48173,7 @@ function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, leaving =
             PageBoundary,
             null,
             shown === "account" ? (0, import_react69.createElement)(AccountPage, { roster, actions, run: run2, dsh, Section: SetSection, Row: SetRow }) : null,
-            shown === "balance" ? (0, import_react69.createElement)(BalancePage, { useUi, actions, Section: SetSection, Row: SetRow }) : null,
+            shown === "balance" ? (0, import_react69.createElement)(BalancePage, { roster, useUi, actions, run: run2, Section: SetSection, Row: SetRow }) : null,
             shown === "company" ? (0, import_react69.createElement)(CompanyPage, { roster, useUi, actions, Section: SetSection, Row: SetRow }) : null,
             shown === "computer" ? (0, import_react69.createElement)(ComputerPage, { roster, actions, run: run2, Section: SetSection, Row: SetRow, Switch }) : null,
             shown === "general" ? (0, import_react69.createElement)(GeneralPage, { roster, actions, run: run2, dsh }) : null,

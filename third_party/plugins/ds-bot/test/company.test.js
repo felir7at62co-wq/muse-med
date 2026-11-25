@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { askedInMuse } from '../src/host/company.js'
+import { askedInMuse, typedInMuse } from '../src/host/company.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: company data reaches only the person at this Muse, through a Main Bot's own chat.
-const TYPED = [{ role: 'user', source: { kind: 'user' }, content: [] }]
+const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
+const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: UUID }, content: [] }]
 const members = [
   { id: 'u1', name: '林一', department: '制作部 / 一组', admin: false, disabled: false, requestsToday: 4, devices: [{ name: '林一的电脑', role: 'local', platform: 'macOS', botStatus: 'running', mainBot: 'Muse', activeTasks: 1 }] },
   { id: 'u2', name: '林一一', department: '制作部 / 二组', admin: false, disabled: false, requestsToday: null, devices: [] },
@@ -54,11 +55,48 @@ test('only a message typed in Muse counts as asking', () => {
   assert.equal(askedInMuse([]), false)
 })
 
+test('a message counts as the owner\'s only with the id the Muse page gave it', () => {
+  assert.equal(typedInMuse({ kind: 'user', rpcId: UUID }), true)
+  assert.equal(typedInMuse({ kind: 'user', rpcId: UUID.toUpperCase() }), true)
+  const refused = [
+    { kind: 'user' }, { kind: 'user', rpcId: undefined }, { kind: 'user', rpcId: `station:${UUID}` }, { kind: 'user', rpcId: 'station:d-1' },
+    { kind: 'user', rpcId: `feishu-${UUID}` }, { kind: 'user', rpcId: `office-${UUID}` }, { kind: 'user', rpcId: `im-${UUID}` }, { kind: 'user', rpcId: `im:feishu:${UUID}` },
+    { kind: 'user', rpcId: `${UUID}-steer` }, { kind: 'user', rpcId: ` ${UUID}` }, { kind: 'user', rpcId: 7 },
+    { kind: 'user', rpcId: UUID, principal: { kind: 'member' } }, { kind: 'bot', rpcId: UUID }, { kind: 'schedule', rpcId: UUID }, undefined, null,
+  ]
+  for (const source of refused) assert.equal(typedInMuse(source), false, JSON.stringify(source))
+})
+
+test('data station notices and chat accounts that are not linked to a Bot never count as the owner typing', () => {
+  const from = rpcId => [{ role: 'user', source: { kind: 'user', rpcId } }]
+  for (const rpcId of ['station:delivery-1', 'feishu-0c3f', 'office-77', 'wecomapp-1', 'dingtalk-1', 'discord-1', 'telegram-1', 'weixin-1', 'wecom-1', 'im:telegram:1']) assert.equal(askedInMuse(from(rpcId)), false, rpcId)
+})
+
+test('every asking message of the turn must be the owner\'s own: a request through another Bot does not become theirs by their typing while it runs', () => {
+  const request = { role: 'user', source: { kind: 'bot', role: 'request' } }
+  const call = { role: 'assistant', content: [{ type: 'text', text: 'on it' }, { type: 'tool-call', id: 'c1', name: 'read', arguments: '{}' }] }
+  const result = { role: 'tool', content: [] }
+  const reply = { role: 'assistant', content: [{ type: 'text', text: 'done' }] }
+  // The owner types while the Bot works on the other Bot's request: the answer still goes back to that Bot.
+  assert.equal(askedInMuse([request, call, result, ...TYPED]), false)
+  assert.equal(askedInMuse([...TYPED, call, result, request]), false)
+  assert.equal(askedInMuse([request, ...TYPED]), false)
+  // A request that was answered is over; what the owner types next is a new turn.
+  assert.equal(askedInMuse([request, call, result, reply, ...TYPED]), true)
+  assert.equal(askedInMuse([...TYPED, call, result, reply, request]), false)
+  // A turn that was cut short carries its asker into the next one.
+  assert.equal(askedInMuse([request, call, ...TYPED]), false)
+  // An answer to a question card goes by the message before the question.
+  const answer = { role: 'user', source: { kind: 'user-question-reply' } }
+  assert.equal(askedInMuse([...TYPED, call, reply, answer]), true)
+  assert.equal(askedInMuse([request, call, reply, answer]), false)
+})
+
 test('a chat Bot, another Bot\'s request, a schedule and a chat app get no company data', async (t) => {
   const { rt, run, asked, stop } = await start()
   t.after(stop)
   assert.match(await run({ view: 'spend' }, { id: 'b' }), /Only a Main Bot/)
-  for (const source of [{ kind: 'user', rpcId: 'im:feishu:1' }, { kind: 'bot', role: 'request' }, { kind: 'schedule' }]) {
+  for (const source of [{ kind: 'user', rpcId: 'im:feishu:1' }, { kind: 'user', rpcId: 'station:d-1' }, { kind: 'user', rpcId: 'feishu-0c3f' }, { kind: 'bot', role: 'request' }, { kind: 'schedule' }]) {
     assert.match(await run({ view: 'spend' }, { messages: [...TYPED, { role: 'user', source }] }), /ask in Muse/)
   }
   const originOf = rt.imOriginOf

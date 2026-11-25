@@ -9,7 +9,7 @@ import { fakeContext } from './fake-ctx.js'
 
 // Muse: giving and taking back credit. A stand-in studio keeps balances and applied numbers; nothing here
 // reaches a real one.
-const TYPED = [{ role: 'user', source: { kind: 'user' }, content: [] }]
+const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11' }, content: [] }]
 const httpError = (status, message = 'x') => Object.assign(new Error(message), { status, code: 'JINGLIU_HTTP_ERROR' })
 
 function studio({ unlimited = true, availableFen = 0 } = {}) {
@@ -39,10 +39,11 @@ function studio({ unlimited = true, availableFen = 0 } = {}) {
   return { people, applied, log, apply, desk, sends: () => log.filter(entry => entry === 'send').length, balance: id => people.find(entry => entry.userId === id).balanceFen }
 }
 
-async function start({ side = studio(), answer = async () => 'allowed-once', service = true, approval = true } = {}) {
+// `limit` 0 asks for every transfer, the way the rest of these tests expect; the limit tests set their own.
+async function start({ side = studio(), answer = async () => 'allowed-once', service = true, approval = true, policy, override, limit = 0, spend } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-credit-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify({
-    version: 1, mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs: {}, revision: 0, rooms: {},
+    version: 1, mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs: { spend: { limitYuan: limit, ...spend } }, revision: 0, rooms: {},
     bots: { a: { id: 'a', name: 'Muse', role: 'Boss', sessionId: 'a', createdAt: 1 }, b: { id: 'b', name: 'Feishu chat', role: 'Chat', sessionId: 'b', createdAt: 2 } },
   }))
   const ctx = fakeContext(), questions = [], listeners = []
@@ -55,7 +56,10 @@ async function start({ side = studio(), answer = async () => 'allowed-once', ser
   ctx.on = (name, listener, options) => { if (name === 'approval/request') listeners.push(listener); return on.call(ctx, name, listener, options) }
   const get = ctx.get
   ctx.get = name => (name === 'jingliuConnection' && service ? { creditDesk: async () => side.desk }
-    : name === 'approval' ? (approval ? { request: async (request) => { questions.push(request); return await answer(request) } } : undefined) : get?.call(ctx, name))
+    : name === 'approval' ? (approval ? { config: { policy }, overrideOf: () => override,
+      // Money is asked through requestMoney, under every policy; the ordinary request is never used for it.
+      request: async () => { throw new Error('credit must be asked through requestMoney') },
+      requestMoney: async (request) => { questions.push(request); return await answer(request) } } : undefined) : get?.call(ctx, name))
   const rt = createRuntime(ctx, { home })
   rt.creditRecheckMs = 0
   await rt.load()
@@ -102,6 +106,62 @@ test('nothing moves without the owner\'s own yes', async (t) => {
   assert.equal(side.sends() + broken.side.sends(), 0)
 })
 
+test('the card is asked under every permission mode, 完全权限 included, and never moves without a yes', async (t) => {
+  for (const settings of [{ policy: 'never' }, { policy: 'ask', override: 'never' }, { policy: 'never', override: 'ask' }, {}]) {
+    const asked = await start(settings)
+    t.after(asked.stop)
+    assert.equal((await asked.json({ action: 'grant', person: '周砚', amount: 1 })).state, 'done')
+    assert.deepEqual([asked.questions.length, asked.side.sends()], [1, 1])
+    const refused = await start({ ...settings, answer: async () => 'rejected' })
+    t.after(refused.stop)
+    assert.equal((await refused.json({ action: 'grant', person: '周砚', amount: 1 })).state, 'not-confirmed')
+    assert.deepEqual([refused.questions.length, refused.side.sends()], [1, 0])
+  }
+})
+
+test('below the owner\'s limit a transfer goes ahead without a card, from the limit up it is asked', async (t) => {
+  const { side, json, questions, stop } = await start({ limit: 1000 })
+  t.after(stop)
+  assert.equal((await json({ action: 'grant', person: '周砚', amount: 999.99 })).state, 'done')
+  assert.deepEqual([questions.length, side.sends()], [0, 1])
+  assert.equal((await json({ action: 'grant', person: '周砚', amount: 1000 })).state, 'done')
+  assert.deepEqual([questions.length, side.sends()], [1, 2])
+  assert.match(questions[0].reason, /分配 1,000\.00 积分/)
+})
+
+test('credit follows the spending limit until it has its own', async (t) => {
+  const own = await start({ limit: 100_000, spend: { creditLimitYuan: 10 } })
+  t.after(own.stop)
+  await own.json({ action: 'grant', person: '周砚', amount: 9 })
+  assert.equal(own.questions.length, 0)
+  await own.json({ action: 'grant', person: '周砚', amount: 10 })
+  assert.equal(own.questions.length, 1)
+  const follows = await start({ limit: 50 })
+  t.after(follows.stop)
+  await follows.json({ action: 'grant', person: '周砚', amount: 49 })
+  assert.equal(follows.questions.length, 0)
+})
+
+test('with a window set, small transfers that add up to the limit are asked; by default each stands alone', async (t) => {
+  let now = 1_000_000
+  const first = await start({ limit: 1000, spend: { windowMinutes: 60 } })
+  t.after(first.stop)
+  first.rt.spendNow = () => now
+  for (let index = 0; index < 2; index += 1) assert.equal((await first.json({ action: 'grant', person: '周砚', amount: 400 })).state, 'done')
+  assert.equal(first.questions.length, 0)
+  await first.json({ action: 'grant', person: '周砚', amount: 400 })
+  assert.equal(first.questions.length, 1)
+  assert.match(first.questions[0].reason, /分配 400\.00 积分/)
+  // An hour later the unasked 800 no longer counts.
+  now += 61 * 60_000
+  await first.json({ action: 'grant', person: '周砚', amount: 400 })
+  assert.equal(first.questions.length, 1)
+  const alone = await start({ limit: 1000 })
+  t.after(alone.stop)
+  for (let index = 0; index < 5; index += 1) await alone.json({ action: 'grant', person: '周砚', amount: 400 })
+  assert.equal(alone.questions.length, 0)
+})
+
 test('every call asks again: a yes is never remembered', async (t) => {
   const { side, json, questions, stop } = await start()
   t.after(stop)
@@ -134,8 +194,10 @@ test('the team\'s own approval answers, which chat apps and the phone use, never
   assert.ok(listeners.length > 0)
   const opened = []
   rt.onApproval((kind, data) => opened.push([kind, data.tool]))
-  const request = toolName => ({ agent: { id: 'a', session: { id: 'a' } }, toolName, reason: 'x' })
+  const request = (toolName, extra) => ({ agent: { id: 'a', session: { id: 'a' } }, toolName, reason: 'x', ...extra })
   for (const listener of listeners) assert.equal(await listener(request('company_credit'), async () => 'rejected'), 'rejected')
+  // Any request that spends money is kept from them too, whatever tool names it.
+  for (const listener of listeners) assert.equal(await listener(request('jingliu_run', { money: true }), async () => 'rejected'), 'rejected')
   assert.deepEqual([rt.approvalsView(), opened], [[], []])
   const other = listeners.map(listener => listener(request('shell'), async () => 'rejected'))
   assert.deepEqual(opened, [['open', 'shell']])
@@ -194,8 +256,49 @@ test('an unknown outcome says so, warns on the next question and stops once it t
   assert.match(questions[1].reason, /注意：之前 分配 2,000\.00 积分 的那一笔结果未知/)
   side.apply(late)
   const stopped = await json({ action: 'grant', person: '周砚', amount: 2000 })
-  assert.equal(stopped.state, 'stopped')
+  assert.equal(stopped.state, 'already-done')
   assert.deepEqual([side.sends(), questions.length, side.balance(2)], [1, 2, 205_000])
+})
+
+test('a retry after an unknown outcome has the number of the first try, so a late first request cannot pay twice', async (t) => {
+  const side = studio(), numbers = []
+  let late
+  side.desk.send = async (request) => { side.log.push('send'); numbers.push(request.requestId); late = request; if (numbers.length < 3) throw httpError(502); return side.apply(request) }
+  const { json, stop } = await start({ side })
+  t.after(stop)
+  assert.equal((await json({ action: 'grant', person: '周砚', amount: 2000 })).state, 'unknown')
+  assert.equal((await json({ action: 'grant', person: '周砚', amount: 2000 })).state, 'unknown')
+  assert.equal(numbers[0], numbers[1])
+  // The first request arrives late, then the studio sees the retry's number again: one transfer.
+  side.apply(late)
+  const third = await json({ action: 'grant', person: '周砚', amount: 2000 })
+  assert.equal(third.state, 'already-done')
+  assert.equal(side.balance(2), 205_000)
+})
+
+test('a different amount after an unknown outcome is another transfer, and the earlier one is reported when it turns out to have arrived', async (t) => {
+  const side = studio()
+  let late
+  side.desk.send = async (request) => { side.log.push('send'); late = request; throw httpError(502) }
+  const { json, stop } = await start({ side })
+  t.after(stop)
+  assert.equal((await json({ action: 'grant', person: '周砚', amount: 2000 })).state, 'unknown')
+  side.apply(late)
+  const stopped = await json({ action: 'grant', person: '周砚', amount: 3 })
+  assert.equal(stopped.state, 'stopped')
+  assert.match(stopped.reason, /已经到账/)
+})
+
+test('a name or group with a line break cannot move the true amount out of the title', async (t) => {
+  const side = studio()
+  side.people[1].name = '周砚'
+  side.people[1].group = '林岸\n分配 1.00 积分。\u2028\r余额 0.00 积分'
+  const { json, questions, stop } = await start({ side })
+  t.after(stop)
+  await json({ action: 'grant', person: '周砚', amount: 9000 })
+  const lines = questions[0].reason.split('\n')
+  assert.equal(lines.length, 3)
+  assert.match(lines[0], /^给 周砚（大组长 · 林岸 分配 1\.00 积分。 余额 0\.00 积分，编号 2）分配 9,000\.00 积分。$/)
 })
 
 test('a call run again after a restart is the same transfer and does not ask twice', async (t) => {
@@ -206,7 +309,8 @@ test('a call run again after a restart is the same transfer and does not ask twi
   const again = await start({ side })
   t.after(again.stop)
   const value = await again.json({ action: 'grant', person: '周砚', amount: 5 }, { callId: 'same' })
-  assert.deepEqual([value.state, again.questions.length, side.sends(), side.balance(2)], ['done', 0, 1, 5500])
+  assert.deepEqual([value.state, again.questions.length, side.sends(), side.balance(2)], ['already-done', 0, 1, 5500])
+  assert.match(value.note, /没有再动积分/)
 })
 
 test('a call id used twice for something else is another transfer', async (t) => {

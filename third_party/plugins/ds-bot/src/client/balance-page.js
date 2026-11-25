@@ -1,6 +1,7 @@
 import { createElement as h, useEffect, useState } from 'react'
 import { t } from './i18n.js'
 import { quotaMoney, quotaUnavailable, quotaView } from './quota.js'
+import { SPEND_LIMIT_MAX_YUAN, spendLimits } from '../shared/spend-limit.js'
 
 const ENTRY_LABELS = new Map([
   ['hold', 'Task hold'],
@@ -23,8 +24,21 @@ function requestError(result) {
   return 'Could not read the Jingliu account'
 }
 
+// From this cost up, spending asks for the owner's own yes on a card, in every permission mode; below it it goes ahead.
+function SpendLimit({ label, value, save }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = () => {
+    const number = Number(text)
+    if (text.trim() !== '' && Number.isFinite(number) && number >= 0 && number <= SPEND_LIMIT_MAX_YUAN) {
+      if (number !== value) save(number)
+    } else setText(String(value))
+  }
+  return h('input', { className: 'bt-input bt-set-number', type: 'number', min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, 'aria-label': label, value: text, onChange: event => setText(event.target.value), onBlur: commit, onKeyDown: event => { if (event.key === 'Enter') event.target.blur() } })
+}
+
 /** Show the signed-in user's Jingliu account and recent changes to its balance. */
-export function BalancePage({ useUi, actions, Section, Row }) {
+export function BalancePage({ roster, useUi, actions, run, Section, Row }) {
   const read = useUi(state => state.readBillingDetails)
   const [reply, setReply] = useState(null)
   const [revision, setRevision] = useState(0)
@@ -71,6 +85,9 @@ export function BalancePage({ useUi, actions, Section, Row }) {
           hint: new Date(entry.time).toLocaleString(),
           amount: (entry.amountFen > 0 ? '+' : '') + quotaMoney(entry.amountFen / 100),
         }))) : null,
+    h(Section, { title: t('Spending') },
+      h(Row, { label: t('Ask me before spending more than (CNY)') },
+        h(SpendLimit, { label: t('Ask me before spending more than (CNY)'), value: spendLimits(roster?.prefs).limitYuan, save: limitYuan => run(actions.setPrefs({ spendLimit: { limitYuan } })) }))),
     h(Section, { title: t('Jubian') }, h(Row, { label: t('Jubian balance is not connected yet') })),
     h(Section, { title: t('Muse model usage') },
       h('button', { type: 'button', className: 'bt-set-row', onClick: () => actions.openSettings('usage') }, t('View model usage'))))

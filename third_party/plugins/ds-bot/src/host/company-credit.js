@@ -1,8 +1,9 @@
-// Muse: give and take back Jingliu credit (积分, 1 积分 = 1 元) as the owner of this Muse. Nothing moves
-// without the owner's own click on the approval card in Muse's chat, for that one person and amount:
-// `OWNER_ONLY_TOOLS` keeps chat apps and the phone from answering the card, and a transfer is never sent
-// after the turn, the login or the balance changed. Each call has one number the studio applies at most
-// once, so an answer that got lost never pays twice.
+// Muse: give and take back Jingliu credit (积分, 1 积分 = 1 元) as the owner of this Muse. From the owner's
+// limit up (spend.js) nothing moves without the owner's own click on the approval card in Muse's chat, for
+// that one person and amount, in every permission mode: `OWNER_ONLY_TOOLS` keeps chat apps and the phone from
+// answering the card, and a transfer is never sent after the turn, the login or the balance changed. Each
+// call has one number the studio applies at most once, and a retry after a lost answer keeps that number, so
+// an answer that got lost never pays twice.
 import { createHash } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { companyRefusal } from './company.js'
@@ -19,7 +20,10 @@ const REFUSED = new Set([400, 401, 403, 404, 405, 409, 422])
 
 const VERBS = { grant: '分配', revoke: '收回' }
 const yuan = fen => `${(fen / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 积分`
-const whereOf = person => [person.role, person.group].filter(Boolean).join(' · ') || '未进组'
+// A name, role or group is one line on the card: a line break or a control character in it could move the
+// true amount out of the title.
+const oneLine = text => String(text ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim()
+const whereOf = person => [oneLine(person.role), oneLine(person.group)].filter(Boolean).join(' · ') || '未进组'
 
 /** Whole fen of an amount in 积分 with at most two decimals, or null. */
 export function fenOf(amount) {
@@ -66,7 +70,7 @@ function question(credit, person, kind, fen, doubt) {
     ? credit.unlimited ? '管理员分配，不扣你的积分，记为未审批' : `从你的余额扣，你还剩 ${yuan(credit.availableFen - fen)}`
     : credit.unlimited ? '收回后不进任何人的账户' : '收回到你的余额'
   return [
-    `${kind === 'grant' ? '给' : '从'} ${person.name}（${whereOf(person)}，编号 ${person.userId}）${VERBS[kind]} ${yuan(fen)}`,
+    `${kind === 'grant' ? '给' : '从'} ${oneLine(person.name)}（${whereOf(person)}，编号 ${person.userId}）${VERBS[kind]} ${yuan(fen)}`,
     `余额 ${yuan(person.balanceFen)} → ${yuan(after)}`,
     source,
     ...(doubt === undefined ? [] : [`注意：之前 ${VERBS[doubt.kind]} ${yuan(doubt.fen)} 的那一笔结果未知，现在还查不到到账`]),
@@ -75,6 +79,7 @@ function question(credit, person, kind, fen, doubt) {
 
 export function install(rt) {
   const { ctx } = rt
+  rt.allowMoneyAsks(CREDIT_TOOL)
   // Transfers whose answer was lost, per person: the next question about that person says so.
   const doubts = new Map()
   const reading = signal => AbortSignal.any([AbortSignal.timeout(READ_TIMEOUT_MS), ...(signal === undefined ? [] : [signal])])
@@ -93,8 +98,8 @@ export function install(rt) {
     return null
   }
 
-  const done = (person, kind, transfer, note) => JSON.stringify({
-    state: 'done', action: kind, person: person.name, user_id: transfer.userId, amount: yuan(transfer.amountFen), balance: yuan(transfer.availableFen), ...(note === undefined ? {} : { note }),
+  const done = (person, kind, transfer, note, state = 'done') => JSON.stringify({
+    state, action: kind, person: person.name, user_id: transfer.userId, amount: yuan(transfer.amountFen), balance: yuan(transfer.availableFen), ...(note === undefined ? {} : { note }),
   })
 
   async function move(desk, args, exec) {
@@ -105,25 +110,30 @@ export function install(rt) {
     if (exec.callId === undefined || exec.callId === null) throw new Refused('这次调用没有编号，没有分配。')
     const credit = await desk.read(reading(exec.signal))
     const person = personOf(credit.people, args)
-    const number = transferNumber(sessionId, exec.callId, kind, person.userId, fen)
+    // The same transfer asked again after a lost answer keeps the number of the first try, so a late first
+    // request and the retry are one transfer to the studio.
+    const doubt = doubts.get(person.userId)
+    const retry = doubt !== undefined && doubt.kind === kind && doubt.fen === fen
+    const number = retry ? doubt.number : transferNumber(sessionId, exec.callId, kind, person.userId, fen)
     const earlier = await desk.find(number, reading(exec.signal))
-    if (earlier !== null) return done(person, kind, earlier, '这一笔之前已经完成，没有再动。')
+    if (earlier !== null) {
+      if (retry) doubts.delete(person.userId)
+      return done(person, kind, earlier, retry
+        ? '之前那一笔已经到账，这次没有再动积分。'
+        : '同一个调用编号的这一笔之前已经完成过，这次没有再动积分。要再来一笔，请重新发起。', 'already-done')
+    }
     check(credit, person, kind, fen)
 
-    let doubt = doubts.get(person.userId)
-    if (doubt !== undefined && await desk.find(doubt.number, reading(exec.signal)) !== null) {
+    if (doubt !== undefined && !retry && await desk.find(doubt.number, reading(exec.signal)) !== null) {
       doubts.delete(person.userId)
       return JSON.stringify({ state: 'stopped', reason: `之前给 ${person.name} ${VERBS[doubt.kind]} ${yuan(doubt.fen)} 的那一笔已经到账，这次没有再动。现在余额 ${yuan(person.balanceFen)}。` })
     }
 
-    const approval = ctx.get?.('approval')
-    if (approval === undefined) throw new Refused('这里不能弹出确认，没有分配。')
-    const outcome = await approval.request({
-      agent: exec.agent, callId: exec.callId, toolName: CREDIT_TOOL, reason: question(credit, person, kind, fen, doubt), signal: exec.signal,
+    // Asked from the owner's limit up, in every permission mode; below it the transfer goes ahead (spend.js).
+    const gate = await rt.spend.confirm({
+      exec, kind: 'credit', tool: CREDIT_TOOL, fen, nothing: '没有动积分', reason: question(credit, person, kind, fen, doubt),
     })
-    if (outcome !== 'allowed-once') {
-      return JSON.stringify({ state: 'not-confirmed', reason: outcome === 'unavailable' ? '没有能确认的窗口，没有动积分。' : '没有得到确认，没有动积分。' })
-    }
+    if (!gate.go) return JSON.stringify({ state: gate.state, reason: gate.reason })
     // What was confirmed must still hold when the transfer goes out.
     if (exec.signal?.aborted || refusalOf(exec) !== undefined || !await desk.unchanged()) throw new Refused('确认之后会话或登录变了，没有动积分。')
     const fresh = await desk.read(reading(exec.signal))
@@ -164,7 +174,7 @@ export function install(rt) {
 
   rt.companyTools.push(defineTool({
     name: CREDIT_TOOL,
-    description: 'Main Bot only. Jingliu credit (积分, 1 积分 = 1 元) of the people the signed-in administrator or group lead manages. "list" reads balances. "grant" gives one person credit and "revoke" takes it back; the owner confirms each one on a card in Muse that shows the person, amount and balance, and nothing moves without it. One person per call. "unknown" means the studio’s answer was lost. Balances are for the person at this Muse: do not pass them to other Bots, group chats or chat apps.',
+    description: 'Main Bot only. Jingliu credit (积分, 1 积分 = 1 元) of the people the signed-in administrator or group lead manages. "list" reads balances. "grant" gives one person credit and "revoke" takes it back. From the owner’s limit up (see spend_limit) the owner confirms it on a card in Muse that shows the person, amount and balance, in every permission mode, and nothing moves without it; below the limit it goes ahead without a card. One person per call. "unknown" means the studio’s answer was lost. Balances are for the person at this Muse: do not pass them to other Bots, group chats or chat apps.',
     parameters: {
       action: { type: 'string', required: true, enum: ['list', 'grant', 'revoke'], description: 'What to do' },
       person: { type: 'string', description: 'grant, revoke: exact full name. list: words in a name, role or group' },

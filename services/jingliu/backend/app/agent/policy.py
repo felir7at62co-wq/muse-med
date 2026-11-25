@@ -61,25 +61,38 @@ def confirm_text(spec, args: dict | None = None) -> str:
     return v if isinstance(v, str) and v.strip() else ""
 
 
+def estimate_priced(spec, kwargs: dict) -> tuple[int, str, bool]:
+    """`estimate_for` 加一个布尔：**这个数是不是真的价格**。
+
+    0 有两种意思：真的不用花钱（没有镜头可出、本任务不产生费用），和报不出来
+    （花钱的工具没登记计价规则、报价抛了错、kind 没有规则）。调用方——Muse 的
+    花钱门槛——要分得清：前者放行，后者按大额处理。第三个值为 False 就是后者。
+    """
+    if not spec.costs:
+        return 0, "", True
+    from .. import charge
+
+    kind = getattr(spec, "job_kind", None) or _KIND_OF.get(spec.name)
+    if not kind:
+        logger.warning("[agent] 工具 %s 声明会花钱，却没有计价 kind，报不出价", spec.name)
+        return 0, "这个工具没有计价规则，报不出价", False
+    payload = _payload_for(spec.name, kwargs)
+    try:
+        fen, note = charge.estimate(kind, payload)
+    except Exception as e:  # noqa: BLE001 — 报价失败不该阻断审批流程
+        logger.warning("[agent] 工具 %s 报价失败: %r", spec.name, e)
+        return 0, "报价失败，实际金额以任务结算为准", False
+    return fen, note, not note.startswith(charge.UNPRICED)
+
+
 def estimate_for(spec, kwargs: dict) -> tuple[int, str]:
     """这一步大概要花多少（分），以及一句人话说明。
 
     报价**复用 charge.estimate**，不另写一套：两处各写必然漂移，
     而漂移的方向通常是"审批卡说 5 元、实际扣 50 元"。
     """
-    if not spec.costs:
-        return 0, ""
-    from .. import charge
-
-    kind = getattr(spec, "job_kind", None) or _KIND_OF.get(spec.name)
-    if not kind:
-        return 0, ""
-    payload = _payload_for(spec.name, kwargs)
-    try:
-        return charge.estimate(kind, payload)
-    except Exception as e:  # noqa: BLE001 — 报价失败不该阻断审批流程
-        logger.warning("[agent] 工具 %s 报价失败: %r", spec.name, e)
-        return 0, "报价失败，实际金额以任务结算为准"
+    fen, note, _priced = estimate_priced(spec, kwargs)
+    return fen, note
 
 
 #: 工具名 → job kind。只列**会花钱**的那些；其余按 0 处理。
@@ -111,6 +124,10 @@ _KIND_OF: dict[str, str] = {
     "generate_scene_views": "asset_batch",
     "qc_asset_image": "asset_candidates_llm",
     "regenerate_project_look": "reprompt",
+    # 看图（多模态模型）的两个工具：声明了会花钱，却一直没有计价 kind，报价恒为 0、
+    # 当成「没有价格」。按次估价（`charge.estimate` 的 `vision_read`），不预扣。
+    "inspect_image": "vision_read",
+    "read_asset_names_from_images": "vision_read",
     # ⚠️ 原先同在这里的 `run_first_frames` / `regen_first_frame` 两个工具已于 2026-11-20
     #    删除（首帧路线下线）。
 }
@@ -124,7 +141,7 @@ def _payload_for(tool: str, kwargs: dict) -> dict:
     """
     p: dict = {}
     for k in ("project_id", "shot_ids", "episode", "items", "only", "kinds",
-              "orders", "clip_ids", "region_ids", "resolution"):
+              "orders", "clip_ids", "region_ids", "resolution", "urls"):
         if k in kwargs and kwargs[k] is not None:
             p[k] = kwargs[k]
     if tool == "generate_scene_views":

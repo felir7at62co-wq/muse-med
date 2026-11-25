@@ -1,7 +1,8 @@
-import { createElement as h, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CellEmpty } from './cell-empty.js'
 import { SettledQuestion, noteJustAnswered } from './questions.js'
 import { language, t } from './i18n.js'
+import { approvalDetail } from '../shared/approval-detail.js'
 
 // -------------------------------------------------------------------------
 // Muse: an approval a Bot's own chat waits for sits in the transcript, at the call that asks, and looks
@@ -45,18 +46,17 @@ export function endedText(pending) {
   return { title, detail: lines }
 }
 
-// The command, path or address the call acts on, shown whole: nobody approves what they cannot read.
-const DETAIL_KEYS = ['command', 'cmd', 'file_path', 'path', 'url', 'query']
-export function approvalDetail(toolName, arg) {
-  for (const key of toolName === 'terminal_send' ? ['text'] : DETAIL_KEYS) {
-    const value = arg(key)
-    if (typeof value === 'string' && value.trim() !== '') return value
-  }
-  return undefined
+// Requests of one turn are asked one after the other at the same place: a press meant for the first must not
+// answer the next one unread.
+export const ARM_MS = 1000
+function useArmed(...identity) {
+  const since = useMemo(() => performance.now(), identity)
+  return () => performance.now() - since >= ARM_MS
 }
 
+// A press that ends off the button leaves no focus behind, where the next Space would answer.
 function Choice({ label, busy, onClick }) {
-  return h('button', { type: 'button', className: 'bt-q-opt', disabled: busy, onClick },
+  return h('button', { type: 'button', className: 'bt-q-opt', disabled: busy, onMouseDown: event => event.preventDefault(), onClick },
     h('span', { className: 'bt-q-body' }, h('span', { className: 'bt-q-label' }, label)))
 }
 
@@ -64,9 +64,10 @@ function Choice({ label, busy, onClick }) {
 function PendingCard({ pending, detail, actions }) {
   const [busy, setBusy] = useState(false)
   const box = useRef(null)
+  const armed = useArmed(pending.key)
   const { title, lines } = approvalText(pending)
   const answer = (outcome) => {
-    if (busy || !pending.answerable) return
+    if (busy || !pending.answerable || !armed()) return
     setBusy(true)
     noteJustAnswered('question', pending.key, box.current?.offsetHeight)
     actions.noteApprovalAnswer?.(pending, { key: pending.key, title, detail: [lines, detail].filter(Boolean).join('\n'), outcome: outcome === 'allowed-once' ? 'allowed' : 'rejected' })
@@ -90,14 +91,19 @@ function PendingCard({ pending, detail, actions }) {
 function SettledCard({ entry }) {
   const options = [{ label: t('Allow once') }, { label: t('Reject') }]
   const question = { id: entry.key, question: entry.title, detail: entry.detail, options }
+  // A card that ended without this window's answer may have been allowed or rejected somewhere else, so it
+  // does not claim to have been dismissed.
   return h(SettledQuestion, entry.outcome === 'closed'
-    ? { question, closed: 'dismissed' }
+    ? { question, closed: 'elsewhere' }
     : { question, answer: { selected: [options[entry.outcome === 'allowed' ? 0 : 1].label] } })
 }
 
-/** The approval at its call in the transcript: waiting, or how it ended. */
-export function ApprovalCell({ callId, arg, approvals, actions }) {
-  const pending = approvals?.pending?.callId === callId ? approvals.pending : undefined
+/**
+ * The approval at its call in the transcript: waiting, or how it ended. A waiting approval is drawn only at a call
+ * that still runs: a provider may use a call id again in a later turn, and the earlier call is over.
+ */
+export function ApprovalCell({ callId, arg, approvals, actions, running = true }) {
+  const pending = running && approvals?.pending?.callId === callId ? approvals.pending : undefined
   const settled = approvals?.settled?.[callId]
   // A provider may use a call id again: a new request is asked, not shown as the one already answered.
   if (settled !== undefined && (pending === undefined || settled.key === pending.key)) return h('div', { className: 'bt-q-inline bt-approval-done' }, h(SettledCard, { entry: settled }))
@@ -105,19 +111,20 @@ export function ApprovalCell({ callId, arg, approvals, actions }) {
   return h('div', { className: 'bt-q-inline' }, h(PendingCard, { key: pending.key, pending, detail: approvalDetail(pending.toolName, arg), actions }))
 }
 
-/** Whether the transcript draws an approval at this call. */
-export const drawsApproval = (approvals, callId) => Boolean(callId) && (approvals?.pending?.callId === callId || approvals?.settled?.[callId] !== undefined)
+/** Whether the transcript draws an approval at this call; `running` is false for a call that already has its result. */
+export const drawsApproval = (approvals, callId, running = true) => Boolean(callId) && ((running && approvals?.pending?.callId === callId) || approvals?.settled?.[callId] !== undefined)
 
 // DSH's seat for a pending approval, where its card would replace the message box. It tells the transcript
 // about the approval and then shows nothing (its mark brings the message box back, see APPROVAL_CSS), or
 // draws DSH's own card while no call in the transcript carries it.
 export function ApprovalSeat({ matched, renderFactorySlot, useCards, actions }) {
   const drawn = useCards?.(state => state[matched.sessionId]?.[matched.callId] > 0) === true
+  const armed = useArmed(matched.key, drawn)
   useLayoutEffect(() => actions.notePendingApproval?.(matched), [matched])
   if (drawn) return h('span', { className: 'bt-approval-seat', hidden: true })
   return renderFactorySlot('conversation.approval.card', {
     requestKey: matched.key, title: Object.values(approvalText(matched)).filter(Boolean).join(' '), ...(matched.callId === undefined ? {} : { callId: matched.callId }),
-    canAnswer: () => matched.answerable, onAllow: () => matched.answer('allowed-once'), onReject: () => matched.answer('rejected'),
+    canAnswer: () => matched.answerable && armed(), onAllow: () => matched.answer('allowed-once'), onReject: () => matched.answer('rejected'),
   })
 }
 
@@ -127,9 +134,10 @@ export const APPROVAL_CSS = `
 .bt-q.bt-approval{overflow:hidden;padding-top:0;border:1px solid var(--dsw-alias-state-warn-secondary);box-shadow:none}
 .bt-approval-strip{display:flex;align-items:center;gap:8px;margin:0 -16px;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}
 .bt-approval-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
-.bt-approval-lines{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
+.bt-approval-lines{margin-top:2px;max-height:min(40vh,320px);overflow:auto;white-space:pre-line;overflow-wrap:anywhere}
 .bt-approval-done .bt-key{display:none}
-.bt-approval .bt-q-opt{padding-left:12px}
+.bt-approval .bt-q-opt{padding-left:12px;animation:bt-approval-arm ${ARM_MS}ms ease-in}
+@keyframes bt-approval-arm{from{opacity:.4}}
 .bt-approval .bt-q-opt+.bt-q-opt::before{left:12px}
 .bt-approval-detail{margin:8px 0 0;padding:8px 12px;max-height:240px;overflow:auto;border-radius:12px;background:var(--bt-hover);color:var(--bt-ink);font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 `
