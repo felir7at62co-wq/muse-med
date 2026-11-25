@@ -454,9 +454,16 @@ function workspaceFiles(ctx, exec) {
 *   one can go nowhere. The outer document only passes messages on.
 * - A resource hint connects to its host without asking the policy, and so
 *   does a peer connection. The guard, which runs first in the inner document,
-*   takes both away: no script can make or parse a `<link>` there, nor a frame
-*   whose own fresh globals would have them again. Markup a script parses goes
-*   through a Trusted Types policy no script can replace.
+*   takes both away: no script can make or parse a `<link>` there, in any
+*   namespace or under any prefix, nor a frame or a document of its own whose
+*   fresh globals would have them again. Markup a script parses goes through a
+*   Trusted Types policy no script can replace, and never into a `srcdoc`.
+* - What stays open: a frame may navigate itself, and a full Chromium looks
+*   the host up and connects once before the policy refuses the navigation,
+*   so a host name can carry figures out. No page can stop it: `location`
+*   cannot be replaced, `navigate-to` is not implemented, and the Navigation
+*   API fires no event in a document of an opaque origin. The e2e names the
+*   ways that do it, as the only ones it allows.
 *
 * A browser without Trusted Types gets no live data in its cards (see
 * {@link canConfine}). DOM-free, so the node-side specs exercise it directly;
@@ -477,8 +484,7 @@ const LOCAL = "blob: data:";
 	"frame-src 'none'",
 	"object-src 'none'",
 	"base-uri 'none'",
-	"form-action 'none'",
-	"webrtc 'block'"
+	"form-action 'none'"
 ].join("; ");
 /**
 * Elements a live card's document never holds: resource hints and loads by

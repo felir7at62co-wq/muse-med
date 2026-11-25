@@ -203,7 +203,9 @@ dshViz.data('source_name', { q: text }, function (data, info) { draw(data); });
 - A card that declares sources loads nothing from outside: no script, style,
   font or image from any host, the CDNs included. Its fonts are the system
   ones, and it draws with HTML, SVG or canvas. It holds no frame, object,
-  link, meta or base element, and its script can make none.
+  link, meta or base element, and its script can make none, nor a document
+  of its own. It goes nowhere: a link, a form or a script that navigates does
+  nothing, and `dshViz.canPrompt` is false.
 
 ## Moving parts
 

@@ -36,6 +36,13 @@ describe('the document of a card with live data', () => {
     expect(inner.indexOf('<script>')).toBe(inner.indexOf(`<script>${guardScript()}`))
   })
 
+  it('puts no text of the card into the chat composer, which a reader\'s click would fill with its figures', () => {
+    const live = innerDoc(buildFrameDoc({ ...BASE, data: DATA, promptable: true, fragment: '<p>x</p>' }))
+    expect(live).toContain('var PROMPT_TOKEN = null;')
+    const plain = buildFrameDoc({ ...BASE, promptable: true, fragment: '<p>x</p>' })
+    expect(plain).toContain('var PROMPT_TOKEN = "r";')
+  })
+
   it('leaves a card without live data as it was', () => {
     for (const data of [undefined, []]) {
       const doc = buildFrameDoc({ ...BASE, data, fragment: '<link rel="stylesheet" href="https://esm.sh/a@1.0.0/b.css">' })
@@ -53,7 +60,24 @@ describe('markup without the denied elements', () => {
         expect(new JSDOM(`<!doctype html><body><div>${withoutDenied(tag)}</div>`).window.document.querySelectorAll(`div ${name}`), tag).toHaveLength(0)
       }
     }
-    for (const kept of ['<p>link</p>', '<frame-chart></frame-chart>', '<links>', 'a</link>', '<svg><metadata/></svg>']) expect(withoutDenied(kept)).toBe(kept)
+    for (const kept of ['<p>link</p>', '<frame-chart></frame-chart>', '<links>', 'a</link>', '<svg><metadata/></svg>', '<h:links>', '<x:link-card>', '<h:p link>']) {
+      expect(withoutDenied(kept)).toBe(kept)
+    }
+  })
+
+  it('breaks them under a prefix too, where an XML document reads the name after the colon', () => {
+    for (const name of DENIED_ELEMENTS) {
+      for (const tag of [`<h:${name} xmlns:h="http://www.w3.org/1999/xhtml"/>`, `<a:b:${name.toUpperCase()}>`, `<ünï:${name}\n>`, `<:${name}>`]) {
+        expect(withoutDenied(tag), tag).toMatch(/^< /u)
+      }
+    }
+  })
+
+  it('reads a long run of tags in one pass', () => {
+    const many = '<'.repeat(200_000) + 'p:link'
+    const start = performance.now()
+    withoutDenied(many)
+    expect(performance.now() - start).toBeLessThan(1_000)
   })
 
   it('leaves a script that compares with such a variable the same', () => {
@@ -64,7 +88,7 @@ describe('markup without the denied elements', () => {
 
 describe('the guard', () => {
   function run(script = '') {
-    const policies: Record<string, { createHTML(text: string): string }> = {}
+    const policies: Record<string, { createHTML(text: string, type?: string, sink?: string): string }> = {}
     const dom = new JSDOM(`<!doctype html><body><script>${guardScript()}</script><script>${script}</script>`, {
       runScripts: 'dangerously',
       beforeParse(window) {
@@ -74,7 +98,11 @@ describe('the guard', () => {
         })
       },
     })
-    return { window: dom.window, document: dom.window.document, parse: (text: string) => policies['default']!.createHTML(text) }
+    return {
+      window: dom.window,
+      document: dom.window.document,
+      parse: (text: string, sink?: string) => policies['default']!.createHTML(text, 'TrustedHTML', sink),
+    }
   }
 
   it('refuses to make a denied element, under any name', () => {
@@ -95,6 +123,29 @@ describe('the guard', () => {
     const { parse } = run('String.prototype.slice = function () { return "<link>" }; Object.prototype.link = false; Array.prototype.forEach = null; String.prototype.charCodeAt = null')
     expect(parse('<b>x</b><LINK rel=preconnect><iFrame/><p>a<base</p>')).toBe('<b>x</b>< LINK rel=preconnect>< iFrame/><p>a< base</p>')
     expect(parse('<frame-chart><links>')).toBe('<frame-chart><links>')
+  })
+
+  it('makes no document of its own, whose root would be a denied element in any namespace', () => {
+    const { document } = run()
+    for (const name of DENIED_ELEMENTS) {
+      expect(() => document.implementation.createDocument('http://www.w3.org/1999/xhtml', name, null), name).toThrow('live data')
+      expect(() => document.implementation.createDocument('http://www.w3.org/1999/xhtml', `h:${name}`, null), name).toThrow('live data')
+    }
+    expect(() => document.implementation.createDocument(null, 'r', null)).toThrow('live data')
+    expect(document.implementation.createHTMLDocument('t').body.tagName).toBe('BODY')
+  })
+
+  it('reads a prefixed tag as the element it is in an XML document', () => {
+    const { parse } = run()
+    expect(parse('<h:link xmlns:h="http://www.w3.org/1999/xhtml" rel=preconnect/>')).toBe('< h:link xmlns:h="http://www.w3.org/1999/xhtml" rel=preconnect/>')
+    expect(parse('<a:b:IFRAME srcdoc=x><ünï:object\n>')).toBe('< a:b:IFRAME srcdoc=x>< ünï:object\n>')
+    expect(parse('<h:links><x:link-card><h:p>')).toBe('<h:links><x:link-card><h:p>')
+  })
+
+  it('lets no markup into a frame\'s srcdoc, whatever it holds', () => {
+    const { parse } = run('String.prototype.slice = function () { return "" }')
+    expect(() => parse('<script>1</script>', 'HTMLIFrameElement srcdoc')).toThrow('live data')
+    expect(parse('<b>x</b>', 'Element innerHTML')).toBe('<b>x</b>')
   })
 
   it('cannot be taken back', () => {

@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "fb6b51cbdf1a3576e5980b12ad6bf920363fc18cf07d5bb7e044e5603548dc2b"
+          "sha256": "f4b5340c13c6753c89feca016f7cbd70a1479c86d7903fa9e5248300a7ea5597"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -218,7 +218,7 @@
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "0bcf7220f7cd8af5e956aee666f024bb33ca31b253661ebdfaf8b87813f47160"
+          "sha256": "a71f2d08214edcfccdedee2741e5703f923a8795930d656917077b2c102bee3a"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -302,7 +302,7 @@
         },
         "assets/visualize-skill.md": {
           "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
-          "sha256": "738150021e5598674372b0629669e35638e3cc25a8f60473569916fc40bc380e"
+          "sha256": "0029220643d3b46d1e72888edaad807f185499de2e966fdc3ae46d7c2df58284"
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
@@ -338,7 +338,7 @@
         },
         "src/shell.ts": {
           "upstreamSha256": "3b01706893d03347a04cf12bad4c8925fdb270e98134197801ee815c7a69f43a",
-          "sha256": "f4e74097f3a2c2df54edaa627d0f2e70ee8cbcea33c93e9278d3893878c3928e"
+          "sha256": "485148a320f8b7bd84614a749622e955c2e3fe8d59d17a497fbad9c1254a784c"
         },
         "src/skill.ts": {
           "upstreamSha256": "2dd93a3ad4679d94ee02ec32e0c475c21212eb5ea1fee725103479dfcc06d4cd",
@@ -418,7 +418,7 @@
         },
         "src/confine.ts": {
           "upstreamSha256": null,
-          "sha256": "2ff704a877b2faca3e9f9450a121f353dd6748a8711d8e039a0a8b94ad1ddbbd"
+          "sha256": "a7f48fdebfe4b867b226dc044041016b562ac66dbece8296c8bfe4c1489ccc66"
         },
         "src/lint-gate.ts": {
           "upstreamSha256": "b5400d78c2b2f0435ad4a61b1345a3d85f677bb40b9f13c08737908c841127cb",
@@ -430,11 +430,15 @@
         },
         "tests/confine.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "6d1c7484ec3000277c59773a1745c2317361b26a1666e1f64ee75601ac8d7e9f"
+          "sha256": "96a24a12a9fbe91e22779028d3821b55faaa10ad78cd6070e45f38818dc66d62"
         },
         "tests/run-frame.ts": {
           "upstreamSha256": "7a5a8d5a190e34fb584965d66f96be1482729f7668efcc398d4b0ee09ea1e759",
           "sha256": "9ce80581871e70a915e94a6db4e9b35e851a9f04fb6e2993786ebbf2402aff8c"
+        },
+        "assets/references/charts.md": {
+          "upstreamSha256": "78a08d01f574596caeb2f1e84b0e376465da55f99867b33a3431fde63f52b2aa",
+          "sha256": "2fc3773c797c05c25fd2f8ba259654b94f4f33bc85db43123bf968a335d84d3e"
         }
       }
     }

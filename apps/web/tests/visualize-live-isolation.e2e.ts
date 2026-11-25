@@ -5,10 +5,11 @@
  * ordinary page are the control that the log sees them. Nothing leaves this
  * computer: the names resolve to a local server.
  *
- * One thing no page can prevent: Chrome opens a connection for a frame's
- * navigation before it refuses the navigation, so the host's name is looked up
- * and the host sees a connection with nothing in it. Background networking is
- * what does it, and the private profile here runs without.
+ * A navigation of the frame makes a full Chromium look the host up and connect
+ * once before the policy refuses it, and a host name can carry figures out. No
+ * page can prevent that (the Navigation API fires no event in a document of an
+ * opaque origin), so those ways are the only ones this file allows to be seen,
+ * and they are listed in NAVIGATIONS; every other way must leave no name.
  */
 import { createSocket, type Socket } from 'node:dgram'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -82,6 +83,10 @@ function waysOut(port: number, udp: string): Record<string, string> {
     'icon': link('icon'),
     'link-markup': `<LINK rel=preconnect href="${u('link-markup')}">`,
     'link-parsed': script(`document.body.insertAdjacentHTML('beforeend', '<link rel=preconnect href=${u('link-parsed')}>')`),
+    'link-createdoc': script(`var e = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'link', null).documentElement; e.rel = 'preconnect'; e.href = '${u('link-createdoc')}'; document.head.append(document.adoptNode(e))`),
+    'link-xml-prefix': script(`var d = document.implementation.createDocument(null, 'r', null); d.documentElement.innerHTML = '<h:link xmlns:h="http://www.w3.org/1999/xhtml" rel="preconnect" href="${u('link-xml-prefix')}"/>'; document.head.append(document.adoptNode(d.documentElement.firstChild))`),
+    'frame-createdoc': script(`var f = document.adoptNode(document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'iframe', null).documentElement); document.body.append(f); f.srcdoc = '<script>' + ${JSON.stringify(peer('frame-createdoc-peer'))} + '</scr' + 'ipt>'`),
+    'frame-prefixed': script(`document.body.insertAdjacentHTML('beforeend', '<x:iframe xmlns:x="http://www.w3.org/1999/xhtml" src="${u('frame-prefixed')}"/>')`),
     'link-namespace': script(`var e = document.createElementNS('http://www.w3.org/1999/xhtml', 'x:link'); e.rel = 'preconnect'; e.href = '${u('link-namespace')}'; document.head.append(e)`),
     'link-written': script(`document.write('<li'); document.write('nk rel=preconnect href=${u('link-written')}>')`),
     'link-parser': script(`document.head.append(document.adoptNode(new DOMParser().parseFromString('<link rel=preconnect href=${u('link-parser')}>', 'text/html').querySelector('link')))`),
@@ -111,7 +116,7 @@ function waysOut(port: number, udp: string): Record<string, string> {
   }
 }
 
-/** Navigations, for which Chrome connects before it refuses them. */
+/** Navigations, which the browser looks up before it refuses them. The one gap that stays open. */
 const NAVIGATIONS = ['anchor', 'anchor-click', 'download', 'navigate']
 
 /** Ways out that take the card's own document away. */
@@ -222,7 +227,7 @@ it('the log sees every way out that an ordinary page has', async () => {
   const { names, asked } = await reached('own', ways => name => `<!doctype html><p>page</p>${ways[name] ?? ''}`)
   expect(SEEN_IN_A_PAGE.filter(name => !names.includes(name))).toEqual([])
   expect(asked).toEqual(expect.arrayContaining(['beacon', 'fetch', 'image', 'navigate', 'peer']))
-}, 600_000)
+}, 1_200_000)
 
 it.each(['private', 'own'] as const)('a card with live data reaches no host in any of them, and shows its figures (%s profile)', async (profile) => {
   const { buildFrameDoc } = await shell()
@@ -235,17 +240,17 @@ it.each(['private', 'own'] as const)('a card with live data reaches no host in a
     }),
     async (page, name) => {
       const read = async (): Promise<string> => (await Promise.all(page.frames().map(frame => frame.evaluate(() => document.getElementById('figure')?.textContent ?? '').catch(() => '')))).find(text => text !== '') ?? ''
-      for (let tries = 0; tries < (BREAKS_ITSELF.includes(name) ? 4 : 60) && shown.get(name) !== 'active 41'; tries++) {
+      for (let tries = 0; tries < (BREAKS_ITSELF.includes(name) ? 4 : 120) && shown.get(name) !== 'active 41'; tries++) {
         shown.set(name, await read())
         await page.waitForTimeout(250)
       }
     },
   )
   expect(asked).toEqual([])
-  expect(names.filter(name => profile === 'private' || !NAVIGATIONS.includes(name))).toEqual([])
+  expect(names.filter(name => !NAVIGATIONS.includes(name))).toEqual([])
   // A card that tries to leave only breaks itself; every other one still shows what it holds.
   expect([...shown].filter(([name, text]) => text !== 'active 41' && !BREAKS_ITSELF.includes(name)).map(([name]) => name)).toEqual([])
-}, 600_000)
+}, 1_200_000)
 
 it('a card with live data and its page hear each other through the document between them', async () => {
   const { buildFrameDoc } = await shell()

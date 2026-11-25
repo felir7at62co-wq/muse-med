@@ -2,6 +2,9 @@
 
 ## Choosing the tool
 
+A card that declares live sources loads no library from outside, Chart.js and D3
+included, so it draws with HTML, SVG or canvas; what follows is for the others.
+
 - **Standard chart shapes** — line, area, bar, scatter, doughnut — use
   Chart.js, starting from `../examples/interactive-simulator.html`. The
   library owns axis layout, tick spacing, and label collision, and its first
