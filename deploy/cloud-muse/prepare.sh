@@ -1,7 +1,9 @@
 #!/bin/bash
 # Prepare one cloud Muse release from a Muse main commit, beside the live one; the service is not touched.
-# Usage: prepare.sh <S> [--check-only] [--skip-rehearsal]
+# Usage: prepare.sh <S> [--check-only] [--skip-rehearsal] [--carry-live=<plugin>]... [--replace-live=<plugin>]...
 #   --check-only  read-only: resolve S on the Mac and run the server preflight (disk, drop-ins, profile, port)
+#   --carry-live    take this plugin from the live profile as it is, instead of from the build of S
+#   --replace-live  install the build of S although the live plugin, which its operator updates in place, differs
 # Steps: resolve S on the Mac -> git archive + temporary tailnet HTTP server on the Mac -> server downloads and
 # verifies -> server/prepare-server.sh runs as transient unit muse-cloud-prepare-<short> (build core, plugin
 # archives, profiles/muse-cloud-next, link and carry checks, cloud.patch.yml.next, release.conf, dump-config,
@@ -9,7 +11,7 @@
 source "$(dirname "$0")/lib.sh"
 ARG=${1:?usage: prepare.sh <S> [--check-only] [--skip-rehearsal]}; shift
 CHECK_ONLY=0; EXTRA=(); RELAY=0; DELTA_BASE=
-for a in "$@"; do case $a in --check-only) CHECK_ONLY=1;; --skip-rehearsal) EXTRA+=(--skip-rehearsal);; --relay) RELAY=1;; --delta=*) DELTA_BASE=${a#--delta=};; *) die "unknown option $a";; esac; done
+for a in "$@"; do case $a in --check-only) CHECK_ONLY=1;; --skip-rehearsal) EXTRA+=(--skip-rehearsal);; --carry-live=*|--replace-live=*) EXTRA+=("$a");; --relay) RELAY=1;; --delta=*) DELTA_BASE=${a#--delta=};; *) die "unknown option $a";; esac; done
 S=$(resolve_sha "$ARG"); SHORT=${S:0:10}; OPS=$(ops_dir "$S")
 say "release commit $S"
 if [ "$CHECK_ONLY" = 1 ]; then

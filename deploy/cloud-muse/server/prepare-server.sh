@@ -1,12 +1,12 @@
 #!/bin/bash
 # Prepare one cloud Muse release beside the live one. The service, its unit, drop-ins, config and live profile are
 # never changed here. Usage (root, on the server):
-#   prepare-server.sh <full sha> [--check-only] [--skip-rehearsal]
+#   prepare-server.sh <full sha> [--check-only] [--skip-rehearsal] [--carry-live=<plugin>]... [--replace-live=<plugin>]...
 # Stages leave markers in $OPS/stages/; a rerun skips finished stages. Remove a marker to redo that stage.
 set -euo pipefail
 S=${1:?full commit sha}; shift
-CHECK_ONLY=0; REHEARSE=1
-for a in "$@"; do case $a in --check-only) CHECK_ONLY=1;; --skip-rehearsal) REHEARSE=0;; *) echo "unknown option $a" >&2; exit 64;; esac; done
+CHECK_ONLY=0; REHEARSE=1; PLUGINS=()
+for a in "$@"; do case $a in --check-only) CHECK_ONLY=1;; --skip-rehearsal) REHEARSE=0;; --carry-live=*) PLUGINS+=("carry ${a#--carry-live=}");; --replace-live=*) PLUGINS+=("replace ${a#--replace-live=}");; *) echo "unknown option $a" >&2; exit 64;; esac; done
 [ -n "${SHORT:-}" ] || source "$(dirname "$0")/env.sh"   # --check-only may arrive on stdin after env.sh
 GATE="python3 $OPS/server/gate.py"
 [ -f "$OPS/server/gate.py" ] || GATE="python3 $(dirname "$0")/gate.py"
@@ -46,6 +46,15 @@ mkdir -p "$OPS/stages" "$OPS/logs" "$OPS/backup" "$OPS/dump"
 trap 'echo "$? $(date -Is)" > "$OPS/prepare.exit"' EXIT
 chmod 700 "$OPS" "$OPS/dump" "$OPS/backup"
 exec > >(tee -a "$OPS/logs/prepare.log") 2>&1
+source "$OPS/server/live-profile.sh"
+# How this release treats plugins of the live profile: carried as they are, or knowingly replaced.
+for line in "${PLUGINS[@]}"; do
+  name=${line#* }
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -d "$LIVE/node_modules/$name" ] && [ ! -L "$LIVE/node_modules/$name" ] || die "$name is not a plugin folder of the live profile"
+done
+printf '%s\n' "${PLUGINS[@]}" | sed '/^$/d' | LC_ALL=C sort > "$OPS/live-plugins.asked"
+if ! done_stage profile; then cp "$OPS/live-plugins.asked" "$OPS/live-plugins"
+else cmp -s "$OPS/live-plugins.asked" "$OPS/live-plugins" || die "the next profile was prepared with another --carry-live/--replace-live choice; remove the profile, carry, dump and rehearsal markers in $OPS/stages to prepare it again"; fi
 [ -f "$OPS/incoming/source.tar.gz" ] || die "source archive missing in $OPS/incoming"
 (cd "$OPS/incoming" && sha256sum -c --quiet SHA256SUMS) || die "incoming checksums do not match"
 
@@ -106,6 +115,7 @@ fi
 if ! done_stage profile; then
   [ ! -e "$NEXT" ] || [ -f "$NEXT/.release-$SHORT" ] || die "$NEXT exists and is not this release's"
   say "prepare $NEXT"
+  live_print > "$OPS/live-profile.txt" || die "cannot read the live profile"
   cd "$RELEASE"
   RELEASE="$RELEASE" ARCHIVES="$ARCHIVES" PROJECT_DIR="$NEXT" node --import tsx/esm "$OPS/server/prepare-profile.mts"
   # prepareDevelopmentProject links community siblings by absolute path into the project; make them relative so
@@ -125,6 +135,11 @@ for base, dirs, files in os.walk(root):
                 changed += 1
 print('relative self links:', changed)
 PY
+  while read -r verb name; do
+    [ "$verb" = carry ] || continue
+    [ -d "$NEXT/node_modules/$name" ] && [ ! -L "$NEXT/node_modules/$name" ] || die "--carry-live: the next profile has no $name folder to replace"
+    rm -rf --one-file-system "${NEXT:?}/node_modules/$name"; cp -a "$LIVE/node_modules/$name" "$NEXT/node_modules/$name"
+  done < "$OPS/live-plugins"
   [ -f "$LIVE/cordis.patch.yml" ] && cp -p "$LIVE/cordis.patch.yml" "$NEXT/cordis.patch.yml"
   sha "$NEXT/cordis.patch.yml" > "$OPS/owner-layer.prepare.sha"
   date -Is > "$NEXT/.release-$SHORT"
@@ -307,6 +322,7 @@ YML
 fi
 
 # ---------- receipt ----------
+live_plugins
 python3 - "$OPS" "$S" "$RELEASE" "$ARCHIVES" "$NEXT" "$REHEARSE" <<'PY'
 import hashlib, json, os, sys
 ops, s, release, archives, nxt, rehearse = sys.argv[1:]
@@ -316,7 +332,8 @@ receipt = {'sha': s, 'release': release, 'archives': archives, 'nextProfile': nx
            'oldDropin': open(os.path.join(ops, 'old-dropin.path')).read().strip(), 'oldDropinSHA': open(os.path.join(ops, 'old-dropin.sha')).read().strip(),
            'newDropinSHA': sha(os.path.join(ops, 'release.conf')), 'configSHA': open(os.path.join(ops, 'config.prepare.sha')).read().strip(),
            'configNextSHA': sha(os.path.join(ops, 'cloud.patch.yml.next')), 'ownerLayerSHA': open(os.path.join(ops, 'owner-layer.prepare.sha')).read().strip(),
-           'links': json.load(open(os.path.join(ops, 'links.json')))['links'], 'rehearsed': rehearse == '1'}
+           'links': json.load(open(os.path.join(ops, 'links.json')))['links'], 'rehearsed': rehearse == '1',
+           'livePlugins': open(os.path.join(ops, 'live-plugins')).read().splitlines()}
 json.dump(receipt, open(os.path.join(ops, 'prepared.json'), 'w'), indent=1)
 print(json.dumps(receipt, indent=1))
 PY
