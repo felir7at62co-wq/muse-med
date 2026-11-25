@@ -24,3 +24,5 @@ kind: "reference"
 [`workshop`](workshop/README.zh.md) 收录剧本工坊的源码：Muse 存放定稿剧本的云端剧本工作台，含 FastAPI 后端和 Next.js 前端。
 
 [`data-station`](data-station/README.zh.md) 收录 `/data/` 数据站的源码：提供平台榜单、抖音搜索与下载，以及为每日爆款转写供片的储备看板。
+
+[`muse-ledger`](muse-ledger/README.zh.md) 收录供应商调用的只追加花费账，以及报告供应商线路被拒或没数据的监控。目前没有线上写账方往里写，桌面构建也不会启动它。

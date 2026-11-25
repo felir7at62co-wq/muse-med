@@ -17696,9 +17696,9 @@ function reachFinder(outlines, cx, cy) {
         e[4 * k + 1] = p[1];
         e[4 * k + 2] = q[0] - p[0];
         e[4 * k + 3] = q[1] - p[1];
-        const px = p[0] - cx, py = p[1] - cy, qx = q[0] - cx, qy = q[1] - cy;
-        const from = Math.atan2(py, px), turn = Math.atan2(px * qy - py * qx, px * qx + py * qy);
-        const near2 = px * px + py * py < 1e-6 || qx * qx + qy * qy < 1e-6 || Math.abs(turn) > Math.PI - 0.1;
+        const px2 = p[0] - cx, py = p[1] - cy, qx = q[0] - cx, qy = q[1] - cy;
+        const from = Math.atan2(py, px2), turn = Math.atan2(px2 * qy - py * qx, px2 * qx + py * qy);
+        const near2 = px2 * px2 + py * py < 1e-6 || qx * qx + qy * qy < 1e-6 || Math.abs(turn) > Math.PI - 0.1;
         const lo = Math.floor(Math.min(from, from + turn) / Math.PI * RIM_FANS) - 1;
         const hi = Math.floor(Math.max(from, from + turn) / Math.PI * RIM_FANS) + 1;
         first[k] = near2 ? 0 : (lo % RIM_FANS + RIM_FANS) % RIM_FANS;
@@ -18204,54 +18204,54 @@ var FLATNESS = 0.02;
 function flattenPath(segs) {
   const polys = [];
   let cur = [];
-  let px = 0, py = 0;
+  let px2 = 0, py = 0;
   for (const s of segs) {
     switch (s.c) {
       case "M":
         if (cur.length)
           polys.push(cur);
         cur = [[s.x, s.y]];
-        px = s.x;
+        px2 = s.x;
         py = s.y;
         break;
       case "L":
         cur.push([s.x, s.y]);
-        px = s.x;
+        px2 = s.x;
         py = s.y;
         break;
       case "C": {
-        const m = Math.max(Math.hypot(px - 2 * s.x1 + s.x2, py - 2 * s.y1 + s.y2), Math.hypot(s.x1 - 2 * s.x2 + s.x, s.y1 - 2 * s.y2 + s.y));
+        const m = Math.max(Math.hypot(px2 - 2 * s.x1 + s.x2, py - 2 * s.y1 + s.y2), Math.hypot(s.x1 - 2 * s.x2 + s.x, s.y1 - 2 * s.y2 + s.y));
         const n = Math.min(128, Math.max(2, Math.ceil(Math.sqrt(0.75 * m / FLATNESS))));
         for (let k = 1; k <= n; k++) {
           const t2 = k / n, u2 = 1 - t2;
           cur.push([
-            u2 * u2 * u2 * px + 3 * u2 * u2 * t2 * s.x1 + 3 * u2 * t2 * t2 * s.x2 + t2 * t2 * t2 * s.x,
+            u2 * u2 * u2 * px2 + 3 * u2 * u2 * t2 * s.x1 + 3 * u2 * t2 * t2 * s.x2 + t2 * t2 * t2 * s.x,
             u2 * u2 * u2 * py + 3 * u2 * u2 * t2 * s.y1 + 3 * u2 * t2 * t2 * s.y2 + t2 * t2 * t2 * s.y
           ]);
         }
-        px = s.x;
+        px2 = s.x;
         py = s.y;
         break;
       }
       case "Q": {
-        const n = Math.min(128, Math.max(2, Math.ceil(Math.sqrt(0.25 * Math.hypot(px - 2 * s.x1 + s.x, py - 2 * s.y1 + s.y) / FLATNESS))));
+        const n = Math.min(128, Math.max(2, Math.ceil(Math.sqrt(0.25 * Math.hypot(px2 - 2 * s.x1 + s.x, py - 2 * s.y1 + s.y) / FLATNESS))));
         for (let k = 1; k <= n; k++) {
           const t2 = k / n, u2 = 1 - t2;
-          cur.push([u2 * u2 * px + 2 * u2 * t2 * s.x1 + t2 * t2 * s.x, u2 * u2 * py + 2 * u2 * t2 * s.y1 + t2 * t2 * s.y]);
+          cur.push([u2 * u2 * px2 + 2 * u2 * t2 * s.x1 + t2 * t2 * s.x, u2 * u2 * py + 2 * u2 * t2 * s.y1 + t2 * t2 * s.y]);
         }
-        px = s.x;
+        px2 = s.x;
         py = s.y;
         break;
       }
       case "A":
-        sampleArc(px, py, s, cur);
-        px = s.x;
+        sampleArc(px2, py, s, cur);
+        px2 = s.x;
         py = s.y;
         break;
       case "Z":
         if (cur.length) {
           polys.push(cur);
-          px = cur[0][0];
+          px2 = cur[0][0];
           py = cur[0][1];
         }
         cur = [];
@@ -19054,8 +19054,8 @@ function simplify(xy, start, n, tolerance) {
       let max = tolerance;
       idx = -1;
       for (let k = s + 1; k < e; k++) {
-        const px = xy[start + 2 * k], py = xy[start + 2 * k + 1];
-        const d = len === 0 ? Math.hypot(px - ax, py - ay) : Math.abs(dx * (ay - py) - dy * (ax - px)) / len;
+        const px2 = xy[start + 2 * k], py = xy[start + 2 * k + 1];
+        const d = len === 0 ? Math.hypot(px2 - ax, py - ay) : Math.abs(dx * (ay - py) - dy * (ax - px2)) / len;
         if (d > max) {
           max = d;
           idx = k;
@@ -19147,11 +19147,11 @@ function loopsToPath(loops) {
     let smooth4 = false;
     for (let k = 1; k <= n; k++) {
       const at = 2 * (k % n), after = 2 * ((k + 1) % n);
-      const px = v[at], py = v[at + 1];
-      const mx = (px + v[after]) / 2, my = (py + v[after + 1]) / 2;
+      const px2 = v[at], py = v[at + 1];
+      const mx = (px2 + v[after]) / 2, my = (py + v[after + 1]) / 2;
       if (corner[k % n]) {
-        emit("l", px - cx, py - cy);
-        cx = px;
+        emit("l", px2 - cx, py - cy);
+        cx = px2;
         cy = py;
         if (k < n && !corner[(k + 1) % n]) {
           emit("l", mx - cx, my - cy);
@@ -19163,7 +19163,7 @@ function loopsToPath(loops) {
         if (smooth4)
           emit("t", mx - cx, my - cy);
         else {
-          emit("q", px - cx, py - cy);
+          emit("q", px2 - cx, py - cy);
           emit("q", mx - cx, my - cy);
         }
         cx = mx;
@@ -19182,12 +19182,12 @@ function loopsToPath(loops) {
 var SLACK = 1e-6;
 var CELL = 4;
 var TILE = 16;
-function segDist2(px, py, ax, ay, bx, by) {
+function segDist2(px2, py, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay;
   const len = dx * dx + dy * dy;
-  let t2 = len > 0 ? ((px - ax) * dx + (py - ay) * dy) / len : 0;
+  let t2 = len > 0 ? ((px2 - ax) * dx + (py - ay) * dy) / len : 0;
   t2 = t2 < 0 ? 0 : t2 > 1 ? 1 : t2;
-  const ex = ax + t2 * dx - px, ey = ay + t2 * dy - py;
+  const ex = ax + t2 * dx - px2, ey = ay + t2 * dy - py;
   return ex * ex + ey * ey;
 }
 var stamp = new Int32Array(0);
@@ -19536,8 +19536,8 @@ var THIN = 4;
 var THIN_REACH = 5;
 var THIN_MARGIN = 2;
 var FINE_Z = 0.6;
-function segDist(px, py, ax, ay, bx, by) {
-  return Math.sqrt(segDist2(px, py, ax, ay, bx, by));
+function segDist(px2, py, ax, ay, bx, by) {
+  return Math.sqrt(segDist2(px2, py, ax, ay, bx, by));
 }
 function edgeDistance(polys, x, y) {
   let best = Infinity;
@@ -19885,10 +19885,10 @@ function rimPoint(g, c0, c1, surface, sd, h86, inside, outside, xy, n) {
   xy[n + 1] = y;
   return n + 2;
 }
-function levels(flat, round2, steps) {
+function levels(flat, round3, steps) {
   const out = [];
   for (let k = 1; k < steps; k++)
-    out.push(flat + round2 * Math.sin(k / steps * (Math.PI / 2)));
+    out.push(flat + round3 * Math.sin(k / steps * (Math.PI / 2)));
   return out;
 }
 function buildVolume(def, volume = 1, body = analyzeBody(def.body.path)) {
@@ -20474,12 +20474,12 @@ function renderAvatarScene(definition, options = {}) {
 var r4 = (n) => Math.round(n * 1e4) / 1e4;
 var SLICE_GAP_PX = 0.75;
 function sliceDetail(p, stack, size) {
-  const px = Number.isFinite(size) && size > 0 ? Math.round(size) : 0;
-  const key = `${stack}${px}`;
+  const px2 = Number.isFinite(size) && size > 0 ? Math.round(size) : 0;
+  const key = `${stack}${px2}`;
   let keep = p.detail.get(key);
   if (keep)
     return keep;
-  const gap = px ? SLICE_GAP_PX * 100 / px : 0;
+  const gap = px2 ? SLICE_GAP_PX * 100 / px2 : 0;
   keep = p.vol.parts.flatMap((part) => {
     const slices = stack === "z" ? part.zSlices : part.xSlices;
     let last = -Infinity;
@@ -21146,9 +21146,9 @@ function useGaze(ref, enabled) {
       const node = ref.current;
       if (!node || !point || reducedEffects()) return;
       const box = node.getBoundingClientRect();
-      const clamp6 = (value) => Math.max(-1, Math.min(1, value));
-      node.style.setProperty("--bt-gx", clamp6((point.x - box.left - box.width / 2) / 160).toFixed(2));
-      node.style.setProperty("--bt-gy", clamp6((point.y - box.top - box.height / 2) / 160).toFixed(2));
+      const clamp7 = (value) => Math.max(-1, Math.min(1, value));
+      node.style.setProperty("--bt-gx", clamp7((point.x - box.left - box.width / 2) / 160).toFixed(2));
+      node.style.setProperty("--bt-gy", clamp7((point.y - box.top - box.height / 2) / 160).toFixed(2));
     };
     const onMove = (event) => {
       if (reducedEffects() || document.body?.dataset.btMotion === "quiet") return;
@@ -38005,29 +38005,323 @@ var TASK_CSS = `
 .bt-task-history .bt-task{opacity:.85}
 `;
 
+// src/client/thought-fan.js
+var PILL_HEIGHT = 28;
+var DEPTH_SCALE = [1, 0.94, 0.89, 0.84];
+var RING_GAP = 5;
+var RING_BLEED = 8;
+var CARD_WIDTH = 220;
+var CARD_LABEL_WIDTH = 248;
+var CHEVRON = 18;
+var STAGGER_MS = 60;
+var RING2 = {
+  t: ["middle", -2],
+  b: ["middle", 2],
+  ul: ["left", -1],
+  l: ["left", 0],
+  ll: ["left", 1],
+  ur: ["right", -1],
+  r: ["right", 0],
+  lr: ["right", 1]
+};
+var RINGS = {
+  1: ["t"],
+  2: ["l r", "t b", "ul lr"],
+  3: ["t ll lr", "ul ur b"],
+  4: ["ul ur ll lr", "t l r b"],
+  5: ["t ul ur ll lr", "ul ur ll lr b", "t l r ll lr"],
+  6: ["t ul ur ll lr b", "ul ur l r ll lr"],
+  7: ["t ul ur l r ll lr", "ul ur l r ll lr b"],
+  8: ["t ul ur l r ll lr b"]
+};
+for (const count of Object.keys(RINGS)) RINGS[count] = RINGS[count].map((names) => names.split(" "));
+var FAN_MAX = 8;
+var clamp6 = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
+var round2 = (value, digits = 1) => Number(value.toFixed(digits));
+var sideOf = (name) => RING2[name][0];
+function across(a, b) {
+  const [side, row] = RING2[a];
+  const [otherSide, otherRow] = RING2[b];
+  return side === "middle" ? otherSide === "middle" && row !== otherRow : otherSide !== "middle" && side !== otherSide;
+}
+function depthsOf(places) {
+  const rows2 = [...new Set(places.map((name) => RING2[name][1]))].sort((a, b) => b - a);
+  return places.map((name) => {
+    const at = rows2.indexOf(RING2[name][1]);
+    return Math.min(at, Math.round(at * (DEPTH_SCALE.length - 1) / Math.max(1, rows2.length - 1)));
+  });
+}
+function ringPills(width, avatar, places, widths) {
+  const rx = avatar.width / 2 + RING_GAP;
+  const ry = avatar.height / 2 + RING_GAP;
+  const row = Math.max(PILL_HEIGHT + 3, avatar.height / 2 + 4);
+  const depths = depthsOf(places);
+  return places.map((name, index) => {
+    const [side, rows2] = RING2[name];
+    const scale = DEPTH_SCALE[depths[index]];
+    const height = PILL_HEIGHT * scale;
+    const beside = places.some((other) => RING2[other][1] === Math.sign(rows2));
+    const y = side === "middle" ? Math.sign(rows2) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows2 * row;
+    const near2 = Math.max(0, Math.abs(y) - height / 2);
+    const inner = side === "middle" ? 0 : Math.max(4, ry > near2 ? rx * Math.sqrt(1 - (near2 / ry) ** 2) : 0);
+    const full2 = Math.min(widths[index], side === "middle" ? width : Math.floor((width / 2 - inner + RING_BLEED) / scale));
+    const own2 = full2 * scale;
+    const left = side === "middle" ? width / 2 - own2 / 2 : side === "left" ? width / 2 - inner - own2 : width / 2 + inner;
+    return { left, top: avatar.height / 2 + y - height / 2, width: own2, height, scale, full: full2, depth: depths[index] };
+  });
+}
+function outward(width, avatar, box) {
+  const x = box.left + box.width / 2 - width / 2;
+  const y = box.top + box.height / 2 - avatar.height / 2;
+  const length = Math.hypot(x, y) || 1;
+  return { dx: x / length, dy: y / length };
+}
+var sameRow = (a, b) => a?.label === b?.label && a?.state === b?.state;
+function placeThoughts(previous, rows2, animate) {
+  const shown = rows2.length > FAN_MAX ? rows2.slice(0, FAN_MAX - 1) : rows2;
+  const wanted = shown.map((row) => ({ key: row.key, row }));
+  if (shown.length < rows2.length) wanted.push({ key: null, overflow: rows2.length - shown.length });
+  const next = wanted.map((item) => {
+    const old = previous.find((other) => other.key === item.key);
+    return old && !old.leaving && old.overflow === item.overflow && sameRow(old.row, item.row) ? old : item;
+  });
+  const ended = animate ? previous.filter((old) => old.key !== null && !rows2.some((row) => row.key === old.key)) : [];
+  const room2 = Math.min(ended.length, Math.max(0, FAN_MAX - next.length));
+  for (const old of ended.slice(ended.length - room2)) {
+    const ahead = previous.slice(0, previous.indexOf(old)).reverse().find((other) => next.some((item) => item.key === other.key));
+    next.splice(ahead ? next.findIndex((item) => item.key === ahead.key) + 1 : 0, 0, old.leaving ? old : { ...old, leaving: true });
+  }
+  return next.length === previous.length && next.every((item, index) => item === previous[index]) ? previous : next;
+}
+var cheaper = (a, b) => {
+  const at = a.findIndex((value, index) => value !== b[index]);
+  return at !== -1 && a[at] < b[at];
+};
+function seatFan(before, keys2, world) {
+  const count = keys2.length;
+  if (count === 0) return null;
+  const stays = before?.count === count;
+  if (stays && keys2.every((key) => before.seats.has(key))) return before;
+  const kept2 = new Map(stays ? keys2.filter((key) => before.seats.has(key)).map((key) => [key, before.seats.get(key)]) : []);
+  const fresh = keys2.filter((key) => !kept2.has(key));
+  const taken = new Set(kept2.values());
+  const free = RINGS[count][0].map((_, seat) => seat).filter((seat) => !taken.has(seat));
+  const was = before ? RINGS[before.count][before.ring] : [];
+  const running = world.running ?? /* @__PURE__ */ new Set();
+  let best = null;
+  for (const ring of stays ? [before.ring] : RINGS[count].keys()) {
+    const places = RINGS[count][ring];
+    const depths = depthsOf(places);
+    const seated = (order2) => {
+      const seats = new Map(kept2);
+      fresh.forEach((key, index) => seats.set(key, order2[index]));
+      const widths = places.map(() => 0);
+      for (const [key, seat] of seats) widths[seat] = world.widths.get(key);
+      const boxes = ringPills(world.width, world.avatar, places, widths);
+      const sum = (value) => keys2.reduce((total, key) => total + value(key, seats.get(key)), 0);
+      const cost = [
+        sum((key, seat) => before?.seats.has(key) && across(was[before.seats.get(key)], places[seat]) ? 1 : 0),
+        sum((key, seat) => {
+          const lost = Math.min(world.width, world.widths.get(key)) - boxes[seat].full;
+          return lost >= 1 ? 1 + Math.round(lost / 8) : 0;
+        }),
+        sum((key, seat) => running.has(key) ? depths[seat] : 0),
+        ring,
+        Math.round(sum((key, seat) => {
+          const from = world.centers.get(key);
+          return from ? Math.hypot(boxes[seat].left + boxes[seat].width / 2 - from.x, boxes[seat].top + boxes[seat].height / 2 - from.y) : 0;
+        }))
+      ];
+      return { count, ring, seats, cost, order: order2 };
+    };
+    const eager = fresh.map((_, index) => index).sort((i, j) => running.has(fresh[j]) - running.has(fresh[i]) || i - j);
+    const nearest = [...free].sort((a, b) => depths[a] - depths[b] || a - b);
+    const start = [];
+    eager.forEach((index, at) => {
+      start[index] = nearest[at];
+    });
+    for (const first of [free.slice(0, fresh.length), start]) {
+      let here = seated(first);
+      for (let better = here; better !== null; ) {
+        here = better;
+        better = null;
+        for (let a = 0; a < here.order.length; a += 1) {
+          for (let b = a + 1; b < here.order.length; b += 1) {
+            const order2 = [...here.order];
+            order2[a] = here.order[b];
+            order2[b] = here.order[a];
+            const next = seated(order2);
+            if (cheaper(next.cost, (better ?? here).cost)) better = next;
+          }
+        }
+      }
+      if (best === null || cheaper(here.cost, best.cost)) best = here;
+    }
+  }
+  return { count, ring: best.ring, seats: best.seats };
+}
+var px = (value) => `${round2(value)}px`;
+var styleOf = (node) => node.ownerDocument.defaultView.getComputedStyle(node);
+var laidWidth = (node) => parseFloat(styleOf(node).width) || 0;
+var edges = (node) => (parseFloat(styleOf(node).borderLeftWidth) || 0) + (parseFloat(styleOf(node).borderRightWidth) || 0);
+function createFanMotion(env) {
+  const { shape, still = () => false, now = () => performance.now() } = env;
+  const frame2 = env.frame === void 0 ? typeof requestAnimationFrame === "function" ? (run2) => requestAnimationFrame(run2) : null : env.frame;
+  const unframe = env.unframe ?? ((id) => cancelAnimationFrame(id));
+  const observe = env.observe ?? ((run2) => typeof ResizeObserver === "function" ? new ResizeObserver(run2) : null);
+  const lift = createSpring(shape);
+  const drop = createSpring(shape);
+  const pills = /* @__PURE__ */ new Map();
+  let stage = null;
+  let observer = null;
+  let seating = null;
+  let drawn2 = [];
+  let world = { width: 0, avatar: { width: 0, height: 0 } };
+  let watched = /* @__PURE__ */ new Set();
+  let laid = false;
+  let tick2 = null;
+  let last = 0;
+  function paint() {
+    for (const [name, room2] of [["--bt-thought-lift", lift], ["--bt-thought-drop", drop]]) {
+      if (room2.value === 0 && drawn2.length === 0) stage.style.removeProperty(name);
+      else stage.style.setProperty(name, px(room2.value));
+    }
+    for (const { key, slot } of drawn2) {
+      const { x, y } = pills.get(key);
+      slot.style.transform = x.moving || y.moving ? `translate(${round2(x.value)}px,${round2(y.value)}px)` : "";
+    }
+  }
+  function step(time) {
+    tick2 = null;
+    if (!stage) return;
+    const seconds = Math.min(0.5, Math.max(1e-3, (time - last) / 1e3));
+    last = time;
+    let moving = [lift.step(seconds), drop.step(seconds)].some(Boolean);
+    for (const pill2 of pills.values()) moving = [pill2.x.step(seconds), pill2.y.step(seconds)].some(Boolean) || moving;
+    paint();
+    if (moving) tick2 = frame2(step);
+  }
+  function enter({ slot }, box, order2) {
+    const back = { x: (world.width / 2 - box.x - box.full / 2) * 0.8, y: (world.avatar.height / 2 - box.y - PILL_HEIGHT / 2) * 0.8 };
+    slot.firstElementChild?.animate?.([
+      { opacity: 0, transform: `translate(${round2(back.x)}px,${round2(back.y)}px) scale(.3)` },
+      { opacity: 1, offset: 0.45 },
+      { opacity: 1, transform: "none" }
+    ], { duration: shape.duration, easing: shape.easing, delay: order2 * STAGGER_MS, fill: "backwards" });
+  }
+  function sync(glide2) {
+    if (!stage) return;
+    const face = stage.querySelector(".bt-thoughts-avatar");
+    drawn2 = [...stage.querySelectorAll(".bt-thoughts-thought")].map((node) => ({
+      key: node.dataset.thought,
+      node,
+      slot: node.querySelector(".bt-thoughts-slot"),
+      chip: node.querySelector(".bt-thoughts-chip"),
+      label: node.querySelector(".bt-thoughts-label")
+    }));
+    world = { width: stage.clientWidth, avatar: { width: face?.offsetWidth ?? 0, height: face?.offsetHeight ?? 0 } };
+    const keys2 = drawn2.map((entry) => entry.key);
+    const widths = new Map(drawn2.map(({ key, slot, chip, label }) => {
+      const open = slot.dataset.overlay !== void 0 && pills.has(key);
+      return [key, open ? pills.get(key).width : laidWidth(chip) + edges(slot.firstElementChild) + Math.max(0, label.scrollWidth - label.clientWidth)];
+    }));
+    const centers = new Map([...pills].map(([key, pill2]) => [key, { x: pill2.box.left + pill2.box.width / 2, y: pill2.box.top + pill2.box.height / 2 }]));
+    seating = seatFan(seating, keys2, { ...world, widths, centers, running: new Set(drawn2.filter((entry) => entry.node.dataset.state === "running").map((entry) => entry.key)) });
+    const places = seating ? RINGS[seating.count][seating.ring] : [];
+    const seats = places.map(() => 0);
+    for (const key of keys2) seats[seating.seats.get(key)] = widths.get(key);
+    const rings = ringPills(world.width, world.avatar, places, seats);
+    const boxes = keys2.map((key) => rings[seating.seats.get(key)]);
+    const quiet = still() || frame2 === null;
+    const moving = glide2 && laid && !quiet;
+    const entering = [];
+    for (const key of [...pills.keys()]) if (!keys2.includes(key)) pills.delete(key);
+    drawn2.forEach((entry, index) => {
+      const box = boxes[index];
+      Object.assign(box, { x: box.left + box.width / 2 - box.full / 2, y: box.top + box.height / 2 - PILL_HEIGHT / 2 });
+      const pill2 = pills.get(entry.key);
+      if (pill2 === void 0) {
+        pills.set(entry.key, { x: createSpring(shape), y: createSpring(shape), box, width: widths.get(entry.key) });
+        if (moving) entering.push(index);
+      } else {
+        if (moving) {
+          pill2.x.value += pill2.box.x - box.x;
+          pill2.y.value += pill2.box.y - box.y;
+        } else if (quiet) {
+          pill2.x.jump(0);
+          pill2.y.jump(0);
+        }
+        Object.assign(pill2, { box, width: widths.get(entry.key) });
+      }
+      const place = places[seating.seats.get(entry.key)];
+      entry.node.dataset.place = String(seating.seats.get(entry.key));
+      entry.node.dataset.side = sideOf(place);
+      entry.node.dataset.depth = String(box.depth);
+      const { dx, dy } = outward(world.width, world.avatar, box);
+      entry.node.style.setProperty("--bt-thought-dx", String(round2(dx, 3)));
+      entry.node.style.setProperty("--bt-thought-dy", String(round2(dy, 3)));
+      entry.slot.style.setProperty("--bt-thought-scale", String(box.scale));
+      entry.slot.style.setProperty("--bt-thought-z", String(1 + boxes.filter((other) => other.top + other.height < box.top + box.height).length));
+      const card = Math.min(world.width, Math.max(box.full, CARD_WIDTH, Math.min(widths.get(entry.key) + CHEVRON, CARD_LABEL_WIDTH)));
+      entry.slot.toggleAttribute("data-wrap", widths.get(entry.key) + CHEVRON > card);
+      Object.assign(entry.slot.style, { left: px(box.x), top: px(box.y) });
+      if (box.full < widths.get(entry.key)) entry.slot.style.setProperty("--bt-thought-max", px(box.full));
+      else entry.slot.style.removeProperty("--bt-thought-max");
+      entry.slot.style.setProperty("--bt-thought-w", px(box.full));
+      entry.slot.style.setProperty("--bt-thought-in", px(clamp6(box.x, -RING_BLEED, world.width + RING_BLEED - box.full) - box.x));
+      entry.slot.style.setProperty("--bt-thought-card-w", px(card));
+      entry.slot.style.setProperty("--bt-thought-card-x", px(clamp6(box.x + box.full / 2 - card / 2, 0, world.width - card) - box.x));
+    });
+    const rooms = [
+      [lift, boxes.reduce((most, box) => Math.max(most, -box.top), 0)],
+      [drop, boxes.reduce((most, box) => Math.max(most, box.top + box.height - world.avatar.height), 0)]
+    ];
+    for (const [side, room2] of rooms) {
+      if (moving) side.target = room2;
+      else if (!laid || quiet) side.jump(room2);
+      else Object.assign(side, { value: side.value + room2 - side.target, target: room2 });
+    }
+    laid = true;
+    paint();
+    entering.forEach((index, order2) => enter(drawn2[index], boxes[index], order2));
+    const sized2 = new Set([stage, face, ...drawn2.map((entry) => entry.chip)].filter(Boolean));
+    for (const node of watched) if (!sized2.has(node)) observer?.unobserve(node);
+    for (const node of sized2) if (!watched.has(node)) observer?.observe(node);
+    watched = sized2;
+    const going = lift.moving || drop.moving || [...pills.values()].some((pill2) => pill2.x.moving || pill2.y.moving);
+    if (going && !quiet && tick2 === null) {
+      last = now();
+      tick2 = frame2(step);
+    }
+  }
+  return {
+    /** @param {HTMLElement} node - the stage */
+    attach(node) {
+      stage = node;
+      laid = false;
+      observer = observe(() => sync(false));
+    },
+    detach() {
+      if (tick2 !== null) unframe(tick2);
+      tick2 = null;
+      observer?.disconnect();
+      observer = null;
+      watched = /* @__PURE__ */ new Set();
+      stage = null;
+      seating = null;
+      drawn2 = [];
+      pills.clear();
+      lift.jump(0);
+      drop.jump(0);
+    },
+    sync
+  };
+}
+
 // src/client/background-thought-bubbles.js
 var import_react47 = require("react");
-var SIDES = ["left", "right"];
 var EXIT_MS = 900;
-function placeThoughts(previous, rows2, animate) {
-  const wanted = rows2.slice(0, rows2.length > 2 ? 1 : 2).map((row) => ({ row, key: row.key }));
-  if (rows2.length > 2) wanted.push({ key: null, overflow: rows2.length - 1 });
-  const slots = previous.map((old) => {
-    if (!old) return null;
-    const current2 = wanted.find((item) => item.key === old.key);
-    if (current2) {
-      return !old.leaving && old.row === current2.row && old.overflow === current2.overflow ? old : current2;
-    }
-    if (!animate || old.key === null || rows2.some((row) => row.key === old.key)) return null;
-    return old.leaving ? old : { ...old, leaving: true };
-  });
-  for (const item of wanted) {
-    const i = slots.indexOf(null);
-    if (i !== -1 && !slots.some((slot) => slot?.key === item.key)) slots[i] = item;
-  }
-  return slots.every((slot, i) => slot === previous[i]) ? previous : slots;
-}
-function ThoughtBubble({ item, side, expanded, panelId, panel, open, close, expire, children }) {
+function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
   const { row, overflow, leaving } = item;
   const label = row?.label ?? t("and {count} more tasks", { count: overflow });
   const state = row?.state;
@@ -38040,46 +38334,48 @@ function ThoughtBubble({ item, side, expanded, panelId, panel, open, close, expi
   }, [expire, item, leaving]);
   return (0, import_react47.createElement)(
     "div",
-    {
-      className: "bt-thoughts-slot",
-      "data-side": side,
-      "data-open": expanded || void 0,
-      "data-overlay": Boolean(body) || void 0,
-      "data-leaving": leaving || void 0
-    },
+    { className: "bt-thoughts-thought", "data-thought": item.key ?? "", "data-state": state, "data-leaving": leaving || void 0 },
     (0, import_react47.createElement)(
       "div",
-      { className: "bt-thoughts-surface" },
+      {
+        className: "bt-thoughts-slot",
+        "data-open": expanded || void 0,
+        "data-overlay": Boolean(body) || void 0,
+        "data-leaving": leaving || void 0
+      },
       (0, import_react47.createElement)(
-        "button",
-        {
-          type: "button",
-          className: "bt-thoughts-chip",
-          "data-side": side,
-          "data-state": state,
-          "data-leaving": leaving || void 0,
-          disabled: leaving || void 0,
-          "aria-hidden": leaving || void 0,
-          "aria-expanded": leaving ? void 0 : expanded,
-          "aria-controls": expanded ? panelId : void 0,
-          "aria-label": leaving || status === void 0 ? void 0 : `${label} · ${status}`,
-          title: leaving ? void 0 : label,
-          onClick: (event) => open(item.key, event.currentTarget)
-        },
-        state === void 0 ? null : (0, import_react47.createElement)("span", { className: "bt-thoughts-dot", "aria-hidden": true }),
-        (0, import_react47.createElement)("span", { className: "bt-thoughts-label" }, label),
-        expanded ? (0, import_react47.createElement)(ChevronUpIcon) : null
-      ),
-      (0, import_react47.createElement)("div", { className: "bt-thoughts-reveal" }, body ? (0, import_react47.createElement)("section", {
-        id: expanded ? panelId : void 0,
-        ref: expanded ? panel : void 0,
-        tabIndex: expanded ? -1 : void 0,
-        className: "bt-thoughts-panel",
-        "aria-label": row?.label ?? t("Background jobs"),
-        "aria-hidden": expanded ? void 0 : true,
-        inert: expanded ? void 0 : "",
-        "data-overflow": row === void 0 || void 0
-      }, body) : null)
+        "div",
+        { className: "bt-thoughts-surface" },
+        (0, import_react47.createElement)(
+          "button",
+          {
+            type: "button",
+            className: "bt-thoughts-chip",
+            "data-state": state,
+            "data-leaving": leaving || void 0,
+            disabled: leaving || void 0,
+            "aria-hidden": leaving || void 0,
+            "aria-expanded": leaving ? void 0 : expanded,
+            "aria-controls": expanded ? panelId : void 0,
+            "aria-label": leaving || status === void 0 ? void 0 : `${label} · ${status}`,
+            title: leaving ? void 0 : label,
+            onClick: (event) => open(item.key, event.currentTarget)
+          },
+          state === void 0 ? null : (0, import_react47.createElement)("span", { className: "bt-thoughts-dot", "aria-hidden": true }),
+          (0, import_react47.createElement)("span", { className: "bt-thoughts-label" }, label),
+          expanded ? (0, import_react47.createElement)(ChevronUpIcon) : null
+        ),
+        (0, import_react47.createElement)("div", { className: "bt-thoughts-reveal" }, body ? (0, import_react47.createElement)("section", {
+          id: expanded ? panelId : void 0,
+          ref: expanded ? panel : void 0,
+          tabIndex: expanded ? -1 : void 0,
+          className: "bt-thoughts-panel",
+          "aria-label": row?.label ?? t("Background jobs"),
+          "aria-hidden": expanded ? void 0 : true,
+          inert: expanded ? void 0 : "",
+          "data-overflow": row === void 0 || void 0
+        }, body) : null)
+      )
     ),
     expanded ? (0, import_react47.createElement)(ThoughtEscape, { close }) : null
   );
@@ -38088,19 +38384,30 @@ function ThoughtEscape({ close }) {
   useEscape(close);
   return null;
 }
-function BackgroundThoughtBubbles({ avatar, children, group = false, rows: rows2, renderPanel }) {
+function BackgroundThoughtBubbles({ avatar, children, rows: rows2, renderPanel }) {
   const panelId = (0, import_react47.useId)();
   const root = (0, import_react47.useRef)(null);
+  const stage = (0, import_react47.useRef)(null);
   const panel = (0, import_react47.useRef)(null);
   const trigger = (0, import_react47.useRef)(null);
+  const motion = (0, import_react47.useRef)(null);
+  if (motion.current === null) motion.current = createFanMotion({ shape: SPRING_SHAPE, still: reducedEffects });
   const [selected, select] = (0, import_react47.useState)(void 0);
-  const [slots, setSlots] = (0, import_react47.useState)(() => placeThoughts([null, null], rows2, false));
-  const expanded = selected !== void 0 && slots.some((slot) => slot?.key === selected && !slot.leaving) && (selected === null ? rows2.length > SIDES.length : rows2.some((row) => row.key === selected));
+  const [items, setItems] = (0, import_react47.useState)(() => placeThoughts([], rows2, false));
+  const expanded = selected !== void 0 && items.some((item) => item.key === selected && !item.leaving) && (selected === null ? rows2.length > FAN_MAX : rows2.some((row) => row.key === selected));
   (0, import_react47.useLayoutEffect)(() => {
-    const next = placeThoughts(slots, rows2, !reducedEffects());
-    if (next !== slots) setSlots(next);
-  }, [rows2, slots]);
-  const expire = (0, import_react47.useCallback)((item) => setSlots((current2) => current2.map((slot) => slot === item ? null : slot)), []);
+    const next = placeThoughts(items, rows2, !reducedEffects());
+    if (next !== items) setItems(next);
+  }, [rows2, items]);
+  (0, import_react47.useLayoutEffect)(() => {
+    const fan = motion.current;
+    fan.attach(stage.current);
+    return () => fan.detach();
+  }, []);
+  (0, import_react47.useLayoutEffect)(() => {
+    motion.current.sync(true);
+  });
+  const expire = (0, import_react47.useCallback)((item) => setItems((current2) => current2.filter((other) => other !== item)), []);
   const close = (0, import_react47.useCallback)(() => {
     select(void 0);
     const previous = trigger.current;
@@ -38134,18 +38441,18 @@ function BackgroundThoughtBubbles({ avatar, children, group = false, rows: rows2
   };
   return (0, import_react47.createElement)(
     "div",
-    { className: "bt-thoughts", "data-group": group || void 0, ref: root, tabIndex: -1 },
+    { className: "bt-thoughts", ref: root, tabIndex: -1 },
     (0, import_react47.createElement)(
       "div",
-      { className: "bt-thoughts-stage" },
+      { className: "bt-thoughts-stage", ref: stage },
+      // The avatar comes first in the document: the mark that flies between the panel's
+      // strip and this page lands on the first mark it finds here.
       (0, import_react47.createElement)("div", { className: "bt-thoughts-avatar" }, avatar),
-      slots.map((item, i) => {
-        if (!item) return null;
+      items.length === 0 ? null : (0, import_react47.createElement)("div", { className: "bt-thoughts-fan" }, items.map((item) => {
         const isOpen = expanded && selected === item.key;
-        return (0, import_react47.createElement)(ThoughtBubble, {
-          key: item.key ?? "overflow",
+        return (0, import_react47.createElement)(Thought, {
+          key: item.key ?? "",
           item,
-          side: SIDES[i],
           panelId,
           panel,
           open,
@@ -38153,88 +38460,97 @@ function BackgroundThoughtBubbles({ avatar, children, group = false, rows: rows2
           expire,
           expanded: isOpen
         }, isOpen ? renderPanel(selected) : null);
-      })
+      }))
     ),
     children
   );
 }
+var FULL_EFFECTS = "body:not([data-bt-effects=reduced],[data-bt-effects=off])";
+var LESS_EFFECTS = "body:is([data-bt-effects=reduced],[data-bt-effects=off])";
 var BACKGROUND_THOUGHT_CSS = `
-.bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0;container:bt-thoughts / inline-size}
+.bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);column-gap:14px;align-items:start;margin-bottom:16px}
-.bt-thoughts-avatar{grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:center;line-height:0}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,0px) var(--bt-thought-drop,0px);margin-bottom:16px}
+.bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
-.bt-thoughts-slot{
-  --bt-thought-inset:9px;
-  --bt-thought-max:min(100%,132px);
+.bt-thoughts-fan{
   --bt-thought-fill:color-mix(in srgb,var(--bt-accent) 5%,var(--bt-hover));
   --bt-thought-edge:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-line));
-  display:grid;grid-template:30px / minmax(0,1fr);grid-row:1;position:relative;
-  min-width:0;max-width:var(--bt-thought-max);
-  animation:bt-thought-appear .2s ease-out both;transition:${spring(SPRING_SHAPE, "min-width")}
+  position:absolute;left:0;right:0;top:var(--bt-thought-lift,0px);height:0;z-index:1;pointer-events:none
+}
+.bt-thoughts-thought{display:contents}
+.bt-thoughts-thought[data-place="0"]{--bt-thought-period:2.9s;--bt-thought-phase:-1.3s}
+.bt-thoughts-thought[data-place="1"]{--bt-thought-period:2.5s;--bt-thought-phase:-3.1s}
+.bt-thoughts-thought[data-place="2"]{--bt-thought-period:3.2s;--bt-thought-phase:-.4s}
+.bt-thoughts-thought[data-place="3"]{--bt-thought-period:2.7s;--bt-thought-phase:-2.2s}
+.bt-thoughts-thought[data-place="4"]{--bt-thought-period:3s;--bt-thought-phase:-1.8s}
+.bt-thoughts-thought[data-place="5"]{--bt-thought-period:2.6s;--bt-thought-phase:-.9s}
+.bt-thoughts-thought[data-place="6"]{--bt-thought-period:3.1s;--bt-thought-phase:-2.6s}
+.bt-thoughts-thought[data-place="7"]{--bt-thought-period:2.8s;--bt-thought-phase:-1.6s}
+.bt-thoughts-slot{
+  --bt-thought-inset:10px;
+  position:absolute;left:0;top:0;z-index:var(--bt-thought-z,1);display:grid;grid-template:28px / minmax(0,1fr);
+  box-sizing:border-box;width:max-content;max-width:var(--bt-thought-max,100%)
 }
 .bt-thoughts-surface{
-  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 0fr;align-self:start;
-  min-width:0;box-sizing:border-box;border:1px solid var(--bt-thought-edge);border-radius:16px;
-  background:var(--bt-thought-fill);color:var(--bt-ink-2);
-  transition:${spring(SPRING_SHAPE, "grid-template-rows", "border-radius")},background-color .14s ease,border-color .14s ease,color .14s ease
+  position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:min-content 0fr;align-self:start;
+  min-width:var(--bt-thought-w,0px);box-sizing:border-box;border:1px solid var(--bt-thought-edge);border-radius:16px;corner-shape:round;
+  background:var(--bt-main);color:color-mix(in srgb,var(--bt-ink-2) calc(100% - var(--bt-thought-pale,0%)*.35),transparent);box-shadow:0 0 0 1px var(--bt-main);
+  scale:var(--bt-thought-scale,1);transform-origin:50% 14px;pointer-events:auto;
+  transition:${spring(SPRING_SHAPE, "grid-template-rows", "border-radius", "min-width", "margin-left", "scale")},border-color .14s ease,color .14s ease
 }
-.bt-thoughts-slot[data-side=left]{--bt-thought-in:5px;grid-column:1;justify-self:end;margin-top:4px}
-.bt-thoughts-slot[data-side=right]{--bt-thought-in:-5px;grid-column:3;justify-self:start;margin-top:30px}
-.bt-thoughts-surface:has(>.bt-thoughts-chip:is(:hover,:focus-visible)){background:color-mix(in srgb,var(--bt-accent) 10%,var(--bt-active));border-color:var(--bt-line-2);color:var(--bt-ink)}
-.bt-thoughts-slot[data-overlay]{z-index:1}
-.bt-thoughts-slot[data-open]{z-index:2;min-width:var(--bt-thought-max)}
-.bt-thoughts-slot[data-overlay]>.bt-thoughts-surface{background:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-card));border-color:var(--bt-line-2);color:var(--bt-ink);box-shadow:var(--bt-card-shadow)}
-.bt-thoughts-slot[data-open]>.bt-thoughts-surface{grid-template-rows:auto 1fr;border-radius:12px}
+.bt-thoughts-surface::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;corner-shape:round;background:var(--bt-thought-fill);opacity:calc(100% - var(--bt-thought-pale,0%));transition:background-color .14s ease,opacity .14s ease}
+.bt-thoughts-thought[data-depth="1"]{--bt-thought-pale:25%}
+.bt-thoughts-thought[data-depth="2"]{--bt-thought-pale:45%}
+.bt-thoughts-thought[data-depth="3"]{--bt-thought-pale:60%}
+.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay]){--bt-thought-pale:0%}
+.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay])>.bt-thoughts-surface{scale:1;margin-left:var(--bt-thought-in,0px)}
+.bt-thoughts-surface:has(>.bt-thoughts-chip:is(:hover,:focus-visible)){border-color:var(--bt-line-2);color:var(--bt-ink)}
+.bt-thoughts-surface:has(>.bt-thoughts-chip:is(:hover,:focus-visible))::before{background:color-mix(in srgb,var(--bt-accent) 10%,var(--bt-active))}
+.bt-thoughts-slot:is(:hover,:focus-within){z-index:10}
+.bt-thoughts-slot[data-overlay]{z-index:11}
+.bt-thoughts-slot[data-open]{z-index:12}
+.bt-thoughts-slot[data-overlay]>.bt-thoughts-surface{background:var(--bt-card);border-color:var(--bt-line-2);color:var(--bt-ink);box-shadow:var(--bt-card-shadow)}
+.bt-thoughts-slot[data-overlay]>.bt-thoughts-surface::before{background:color-mix(in srgb,var(--bt-accent) 12%,transparent)}
+.bt-thoughts-slot[data-open]>.bt-thoughts-surface{grid-template-rows:min-content 1fr;border-radius:12px;min-width:var(--bt-thought-card-w,100%);max-width:var(--bt-thought-card-w,100%);margin-left:var(--bt-thought-card-x,0px)}
 .bt-thoughts-slot[data-overlay]:not([data-open])>.bt-thoughts-surface{pointer-events:none}
 .bt-thoughts-slot[data-overlay]:not([data-open],[data-leaving]) .bt-thoughts-chip{pointer-events:auto}
-.bt-thoughts-slot[data-leaving]{pointer-events:none;animation:bt-thought-fade ${EXIT_MS}ms ease-in-out both}
+.bt-thoughts-slot[data-leaving]>.bt-thoughts-surface{pointer-events:none}
+.bt-thoughts-slot[data-leaving]>.bt-thoughts-surface{animation:bt-thought-leave ${EXIT_MS}ms ease-in both}
 .bt-thoughts-chip{
-  display:flex;align-items:center;gap:5px;min-width:0;min-height:28px;padding:4px var(--bt-thought-inset);
-  border:0;border-radius:inherit;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:12px;line-height:18px;text-align:start
+  display:flex;align-items:center;gap:6px;justify-self:start;box-sizing:border-box;min-width:0;max-width:100%;min-height:26px;padding:4px var(--bt-thought-inset);
+  border:0;border-radius:inherit;corner-shape:round;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:12px;line-height:18px;text-align:start
 }
+.bt-thoughts-slot[data-overlay] .bt-thoughts-chip{justify-self:stretch}
 .bt-thoughts-chip:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
 .bt-thoughts-chip>svg{flex:none;width:12px;height:12px;margin-inline-start:auto}
 .bt-thoughts-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-thoughts-dot{flex:none;width:5px;height:5px;box-sizing:border-box;border-radius:50%;background:var(--bt-ink-3)}
+.bt-thoughts-slot[data-open][data-wrap] .bt-thoughts-label{white-space:normal;overflow-wrap:anywhere}
+.bt-thoughts-dot{flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;corner-shape:round;background:var(--bt-ink-3)}
 .bt-thoughts-chip[data-state=running] .bt-thoughts-dot{background:color-mix(in srgb,var(--bt-green) 66%,var(--bt-ink-3))}
 .bt-thoughts-chip[data-state=paused] .bt-thoughts-dot{background:transparent;border:1px solid var(--bt-ink-2)}
-.bt-thoughts[data-group] .bt-thoughts-stage{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:6px}
-.bt-thoughts[data-group] .bt-thoughts-avatar{grid-column:1/-1}
-.bt-thoughts[data-group] .bt-thoughts-slot{grid-row:2;margin:0}
-.bt-thoughts[data-group] .bt-thoughts-slot[data-side=right]{grid-column:2}
 .bt-thoughts-reveal{min-height:0;overflow:hidden;contain:inline-size;opacity:0;transition:opacity .16s ease}
 .bt-thoughts-slot[data-open] .bt-thoughts-reveal{opacity:1}
 .bt-thoughts-panel{
   align-self:stretch;max-height:min(36dvh,240px);overflow-y:auto;overscroll-behavior:contain;
-  padding:0 var(--bt-thought-inset) 8px;box-sizing:border-box;color:var(--bt-ink);font-size:12px;line-height:18px;text-align:start
+  padding:3px var(--bt-thought-inset) 8px;box-sizing:border-box;color:var(--bt-ink);font-size:12px;line-height:18px;text-align:start
 }
 .bt-thoughts-panel[data-overflow] .bt-bg-row{align-items:flex-start;flex-direction:column;gap:4px}
 .bt-thoughts-panel[data-overflow] .bt-bg-row>.bt-soft-sm{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .bt-thoughts-panel:focus{outline:none}
 .bt-thoughts-panel:focus-visible{outline:1px solid var(--bt-accent);outline-offset:-2px;border-radius:8px}
-@keyframes bt-thought-appear{from{opacity:0;transform:translate(var(--bt-thought-in,0),2px) scale(.95)}}
-@keyframes bt-thought-fade{to{opacity:0}}
-@container bt-thoughts (max-width:310px){
-  .bt-thoughts-chip>svg{display:none}
-}
-@container bt-thoughts (max-width:265px){
-  .bt-thoughts-stage{column-gap:11px}
-  .bt-thoughts-slot{--bt-thought-inset:7px}
-  .bt-thoughts-chip{gap:4px}
-}
-@container bt-thoughts (max-width:220px){
-  .bt-thoughts-stage{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:6px}
-  .bt-thoughts-avatar{grid-column:1/-1}
-  .bt-thoughts-slot[data-side]{grid-row:2;margin:0}
-  .bt-thoughts-slot[data-side=right]{grid-column:2}
+@keyframes bt-thought-float{0%,100%{translate:0 1.5px}50%{translate:0 -1.5px}}
+@keyframes bt-thought-leave{to{opacity:0;transform:translate(calc(var(--bt-thought-dx,0)*6px),calc(var(--bt-thought-dy,0)*6px))}}
+@media(prefers-reduced-motion:no-preference){
+  ${FULL_EFFECTS} .bt-thoughts-thought[data-state=running]>.bt-thoughts-slot{animation:bt-thought-float var(--bt-thought-period,5s) ease-in-out var(--bt-thought-phase,0s) infinite}
+  ${FULL_EFFECTS} .bt-thoughts-thought>.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay]){animation-play-state:paused}
 }
 @media(prefers-reduced-motion:reduce){
-  .bt-thoughts-slot,.bt-thoughts-surface,.bt-thoughts-reveal{animation:none;transition:none}
-  .bt-thoughts-slot[data-leaving]{display:none}
+  .bt-thoughts-surface,.bt-thoughts-surface::before,.bt-thoughts-reveal{animation:none;transition:none}
+  .bt-thoughts-thought[data-leaving]{display:none}
 }
-body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is(.bt-thoughts-slot,.bt-thoughts-surface,.bt-thoughts-reveal){animation:none;transition:none}
-body:is([data-bt-effects=reduced],[data-bt-effects=off]) .bt-thoughts-slot[data-leaving]{display:none}
+${LESS_EFFECTS} :is(.bt-thoughts-surface,.bt-thoughts-reveal),${LESS_EFFECTS} .bt-thoughts-surface::before{animation:none;transition:none}
+${LESS_EFFECTS} .bt-thoughts-thought[data-leaving]{display:none}
 `;
 
 // src/client/background-panel.js
@@ -38438,7 +38754,7 @@ function BackgroundAvatar({ avatar, children, sources, botId, room: room2, bots,
       group.items.map((row) => renderRow(row))
     ));
   };
-  return (0, import_react48.createElement)(BackgroundThoughtBubbles, { avatar, rows: summaries, renderPanel, group: room2 !== void 0 }, children);
+  return (0, import_react48.createElement)(BackgroundThoughtBubbles, { avatar, rows: summaries, renderPanel }, children);
 }
 var BACKGROUND_CSS = BACKGROUND_THOUGHT_CSS + `
 .bt-bg-group+.bt-bg-group{margin-top:10px}
@@ -41760,7 +42076,7 @@ var import_react57 = require("react");
 var HEAT_WEEKS = 53;
 var TOP_SERIES = 7;
 var RING_R = 42;
-var RING2 = 2 * Math.PI * RING_R;
+var RING3 = 2 * Math.PI * RING_R;
 var rangeLabel = (id) => ({ "24h": t("24 hours"), "7d": t("7 days"), "30d": t("30 days"), "12w": t("12 weeks"), "12m": t("12 months") })[id];
 var unitLabel = (unit) => ({ hour: t("Per hour"), day: t("Per day"), week: t("Per week"), month: t("Per month") })[unit];
 var MODEL_INKS = ["deepseek", "tangerine", "green", "violet", "sky", "rose", "yellow", "cyan", "magenta", "brown"];
@@ -42026,7 +42342,7 @@ function ListCard({ title, count, index, children }) {
   );
 }
 function Profile({ face, share, range }) {
-  const arc2 = Math.max(0, Math.min(1, share)) * RING2;
+  const arc2 = Math.max(0, Math.min(1, share)) * RING3;
   return (0, import_react57.createElement)(
     "section",
     { className: "bt-us-profile" },
@@ -42042,7 +42358,7 @@ function Profile({ face, share, range }) {
           face.stops.map(([offset, color]) => (0, import_react57.createElement)("stop", { key: offset, offset, stopColor: color }))
         )) : null,
         (0, import_react57.createElement)("circle", { className: "bt-us-ring-track", cx: 48, cy: 48, r: RING_R }),
-        arc2 > 0 ? (0, import_react57.createElement)("circle", { className: "bt-us-ring-arc", cx: 48, cy: 48, r: RING_R, style: { stroke: face.stops ? "url(#bt-us-ring-paint)" : face.paint, strokeDasharray: `${arc2} ${RING2}` } }) : null
+        arc2 > 0 ? (0, import_react57.createElement)("circle", { className: "bt-us-ring-arc", cx: 48, cy: 48, r: RING_R, style: { stroke: face.stops ? "url(#bt-us-ring-paint)" : face.paint, strokeDasharray: `${arc2} ${RING3}` } }) : null
       ),
       (0, import_react57.createElement)("span", { className: "bt-us-ring-face" }, face.glyph(64))
     ),
@@ -42612,7 +42928,7 @@ button.bt-us-row:hover{background:var(--bt-hover)}
 @keyframes bt-us-drop{from{opacity:0;transform:translateY(-4px) scale(.96)}}
 @keyframes bt-us-fade{from{opacity:0}}
 @keyframes bt-us-cell{from{opacity:0;transform:scale(.5)}}
-@keyframes bt-us-ring{from{stroke-dasharray:0 ${Math.ceil(RING2)}}}
+@keyframes bt-us-ring{from{stroke-dasharray:0 ${Math.ceil(RING3)}}}
 @keyframes bt-us-pulse{50%{opacity:.25}}
 @keyframes bt-us-shine{from{background-position:200% 0}to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.bt-us *,.bt-us *::before{animation:none!important;transition:none!important}}
@@ -44903,7 +45219,7 @@ function QrCode2({ text }) {
   );
 }
 function QrLogin({ actions, platform, botId, onDone }) {
-  const [round2, setRound] = (0, import_react60.useState)(0);
+  const [round3, setRound] = (0, import_react60.useState)(0);
   const [login, setLogin] = (0, import_react60.useState)(null);
   const [status, setStatus] = (0, import_react60.useState)("waiting");
   const [error, setError] = (0, import_react60.useState)(null);
@@ -44934,7 +45250,7 @@ function QrLogin({ actions, platform, botId, onDone }) {
     return () => {
       live = false;
     };
-  }, [botId, round2]);
+  }, [botId, round3]);
   const expired2 = status === "expired" || error !== null;
   const caption = error ? hostText(error) : status === "scanned" ? t("Scanned — confirm on the phone") : status === "expired" ? t("Code expired") : login ? t("Scan with WeChat") : t("Getting a code…");
   return (0, import_react60.createElement)(
@@ -51503,7 +51819,7 @@ function readPage(limits) {
   const flow = (text2) => text2.split("\n").map((line) => line.replace(/[ \t\f\v\u00a0\u2028\u2029]+/g, " ").trim().replace(/^· /, "")).join("\n").replace(/\n{3,}/g, "\n\n").replace(/\u0003\n\n(?=\u0001\d+\u0003)/g, "\n").trim();
   const block = (text2) => expand(flow(text2));
   const oneLine = (text2) => block(text2).replace(/\s*\n+\s*/g, " ").trim();
-  const styleOf = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
+  const styleOf2 = (el) => (el.ownerDocument.defaultView || window).getComputedStyle(el);
   const childrenOf = (el) => {
     if (el.shadowRoot) return el.shadowRoot.childNodes;
     if (el.localName === "slot" && typeof el.assignedNodes === "function") {
@@ -51561,7 +51877,7 @@ ${fence}`;
         if (loose) lines.push(loose);
         continue;
       }
-      const style = styleOf(child);
+      const style = styleOf2(child);
       if (style.display === "none") continue;
       let body2 = block(children(child, { ...ctx, depth: ctx.depth + 1, shown: style.visibility === "visible" }));
       if (!body2.includes("```")) body2 = body2.replace(/\n{2,}/g, "\n");
@@ -51580,7 +51896,7 @@ ${fence}`;
     return !rows2.some((row) => row.cells.length > 1);
   };
   const tableMarkdown = (table, ctx) => {
-    const rows2 = [...table.rows].filter((row) => styleOf(row).display !== "none");
+    const rows2 = [...table.rows].filter((row) => styleOf2(row).display !== "none");
     const caption = table.caption ? oneLine(children(table.caption, ctx)) : "";
     if (layoutTable(table, rows2)) {
       return rows2.map((row) => [...row.cells].map((cell) => `
@@ -51605,7 +51921,7 @@ ${children(cell, ctx)}
       };
       for (const cell of row.cells) {
         place();
-        if (styleOf(cell).display === "none") continue;
+        if (styleOf2(cell).display === "none") continue;
         const text2 = cellText3(cell, ctx);
         const span = Math.max(1, Math.min(limits.tableCols, Number(cell.colSpan) || 1));
         const down = Math.max(1, Math.min(limits.tableRows, Number(cell.rowSpan) || 1));
@@ -51684,7 +52000,7 @@ ${body2 || "(no text)"}
     const el = node;
     const tag = el.localName;
     if (SKIP.has(tag) || ctx.depth > limits.depth || over2()) return "";
-    const style = styleOf(el);
+    const style = styleOf2(el);
     const display = style.display;
     if (display === "none" || style.contentVisibility === "hidden") return "";
     const shown = style.visibility === "visible";
