@@ -25,16 +25,21 @@ const FAILURES = {
   unavailable: 'The company console cannot be reached from this Muse right now.',
 }
 
-// Whether the turn answers a message the owner typed in Muse: not one from a chat app, and not one from
-// another person using this Muse (`principal`). An answer to a question card continues the turn that
-// asked, so the message before it decides.
-export function askedInMuse(messages) {
+// The source of the message the turn answers. An answer to a question card continues the turn that asked,
+// so the message before it decides.
+export function askingSource(messages) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const { role, source } = messages[index] ?? {}
-    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
-    return source.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
+    if (role === 'user' && ASKING.has(source?.kind) && source.kind !== REPLY_KIND) return source
   }
-  return false
+  return undefined
+}
+
+// Whether the turn answers a message the owner typed in Muse: not one from a chat app, and not one from
+// another person using this Muse (`principal`).
+export function askedInMuse(messages) {
+  const source = askingSource(messages)
+  return source?.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
 }
 
 // A name in the call that fits nobody, or more than one.

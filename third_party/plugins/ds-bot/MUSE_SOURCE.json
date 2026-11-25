@@ -27,6 +27,7 @@
     "src/client/spider-motion.js",
     "src/client/team-dock-motion.js",
     "src/client/terminal-cards.js",
+    "src/host/card-gate.js",
     "src/host/card-sources.js",
     "src/host/central-members.js",
     "src/host/company-credit.js",
@@ -40,6 +41,7 @@
     "src/shared/usage-time.js",
     "test/animated-avatar.test.js",
     "test/bubble-cards.test.js",
+    "test/card-gate.test.js",
     "test/card-sources.test.js",
     "test/central-members.test.js",
     "test/company-credit.test.js",
@@ -277,7 +279,7 @@
     "The Muse spider moves its legs (`src/client/spider-motion.js`): `dev/spider.mjs` also takes the traced drawing apart into the torso and six legs (three behind the torso, three in front), each leg an ellipse fitted to the artwork with the point it turns about, and completes a part where another covers it, so at rest the parts are the same picture as the whole drawing. `characterMarkup(shape, color, true)` draws the parts for a mark with `rig` (the details avatar and a Main Bot's tile; `data-rig` on the mark), the far legs and the eyes inside the torso's group; every other mark keeps the whole drawing unchanged. The motion is CSS transforms by `data-state` (rest, thinking, working, a question for the user, waiting, done, petting) whose loops start and end at rest; Bot animation Quiet keeps the spider still at rest, reduced interface motion leaves only the blink, and motion off stops it. The details page's whole-figure keyframes in `details-avatar.js` are replaced by these",
     "Company for administrators (`company-page.js`, `sidebar.js`, `settings.js`, `host/company.js`, `tools.js`, `im/index.js` `imOriginOf`): for a Muse account the gateway confirms as an administrator, Settings → Company and a sidebar button show company systems, people, estimated spend and generation records, read-only; the Main Bot reads the same with `company_status`, offered only in its own chat and answered only for a message the owner typed in Muse (not a chat app, another person using this Muse, another Bot or a schedule), and refused while a chat app's group or another person also reaches that Bot (`imSharesChat`)",
     "Jingliu credit (`company-credit.js`, `approvals.js` and `constants.js` `OWNER_ONLY_TOOLS`, `company-page.js`, `quota.js` `readCredit`): the company page's Credit tab lists the balances of the people the account manages, and the Main Bot's `company_credit` lists, gives and takes back credit. Each transfer waits for the owner's own answer on DSH's approval card in the Bot's chat; approvals of `OWNER_ONLY_TOOLS` skip the team's own answers, so chat apps and the phone never see them. What was confirmed is read again before sending, every call has one number the studio applies at most once, and a lost answer is looked up, not sent again",
-    "Services a generated card may read (`src/host/card-sources.js`), offered to the visualize plugin's bridge where a composition has one: the data station's transcription board, model tokens and Jingliu credit, Script Workshop's library, and a Jingliu production and its shots. Each is read as the signed-in Muse account and answers with JSON for the card and one line for the model",
+    "Services a generated card may read (`src/host/card-sources.js`), offered to the visualize plugin's bridge where a composition has one: the data station's transcription board, model tokens and Jingliu credit, Script Workshop's library, and a Jingliu production and its shots. Each is read as the signed-in Muse account and answers with JSON for the card and one line for the model. Who may have each is `src/host/card-gate.js`, asked when a card is made and at every later read: money and productions only for a message the owner typed in Muse in a chat no chat app shares; the board and the script library also for the owner's schedules",
     "A card another plugin draws for a tool call (the keyed slot `bot.tool.card`, `src/client/bubble-cards.js`) is part of the bubble of the words it goes with: those of its own step, else the next ones of its turn, else a bubble of its own. The text blocks of that message then join, and the card is drawn into one element that moves with its bubble"
   ]
 }

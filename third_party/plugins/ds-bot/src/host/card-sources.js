@@ -1,7 +1,9 @@
 // The services a generated card may read (dsh-visualize's bridge): each one is read on this
 // host as the signed-in Muse account and answers with JSON for the card and one line for
-// the model. Which of them cards may use is the bridge's own configuration.
+// the model. Which of them cards may use is the bridge's own configuration; who may have
+// each one is card-gate.js.
 import { DAY_MS, HOUR_MS, dayKey, hourMs, mondayOf } from '../shared/usage-time.js'
+import { ownerGate, teamGate } from './card-gate.js'
 import { hourKeys } from './usage.js'
 
 // A drama that left the running list stays on the board this long, so its end shows.
@@ -285,9 +287,11 @@ function shotsSource(rt) {
 
 // ---------------------------------------------------------------- offering them
 export function cardSources(rt) {
-  return [boardSource, spendSource, scriptsSource, projectSource, shotsSource].map(build => {
+  const owner = ownerGate(rt)
+  const team = teamGate(rt)
+  return [[boardSource, team], [spendSource, owner], [scriptsSource, team], [projectSource, owner], [shotsSource, owner]].map(([build, gate]) => {
     const source = build(rt)
-    return { ...source, read: async request => source.read(request).catch((error) => { throw failureOf(error) }) }
+    return { ...source, ...gate, read: async request => source.read(request).catch((error) => { throw failureOf(error) }) }
   })
 }
 
