@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DownloadError } from './errors.js';
 const require = createRequire(import.meta.url);
 const { revision } = require('../SOURCE.json');
-const sourceNames = { web: '网页', app: 'App', api: '旧接口' };
+const sourceNames = { web: '网页', app: 'App', api: '旧接口', sdk: 'SDK', openhongguo: 'openhongguo' };
 
 /** Keep only enumerated upstream failure codes; upstream messages can carry request details. */
 function sourceFailures(info) {
@@ -27,7 +27,7 @@ function sourceFailures(info) {
  */
 function transientFailure(info, failures) {
   if (info?.locked) return false;
-  if (failures.some(item => item.source === 'app' && /^(?:DEVICE_REGISTRATION_FAILED|HTTP_(?:403|429)|BUSINESS_REJECTED|SECURITY_BLOCKED)$/.test(item.code))) return false;
+  if (failures.some(item => item.code === 'DEVICE_REJECTED' || item.source === 'app' && /^(?:DEVICE_REGISTRATION_FAILED|HTTP_(?:403|429)|BUSINESS_REJECTED|SECURITY_BLOCKED)$/.test(item.code))) return false;
   const emptyOrMissing = item => item.code === 'EMPTY_RESPONSE' || item.source === 'web' && /^HTTP_(?:404|410)$/.test(item.code);
   const onlyEmptyOrPreview = failures.some(emptyOrMissing)
     && failures.every(item => emptyOrMissing(item) || item.source === 'web' && item.code === 'PREVIEW_ONLY');

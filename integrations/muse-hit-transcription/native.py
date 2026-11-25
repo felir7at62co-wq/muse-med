@@ -202,7 +202,7 @@ def download_error(result):
     if isinstance(rows, list):
         failures = []
         for row in rows[:6]:
-            if not isinstance(row, dict) or row.get("source") not in ("app", "web", "api"):
+            if not isinstance(row, dict) or row.get("source") not in ("app", "web", "api", "sdk", "openhongguo"):
                 continue
             code = row.get("code")
             if not isinstance(code, str) or not SOURCE_CODES.fullmatch(code):

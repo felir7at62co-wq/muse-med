@@ -90,8 +90,8 @@ function assessEpisode(lines: readonly string[], range: { episode: number; start
     if (kind.kind === 'scene_heading') {
       const description = plain.replace(/^\d+\s*[-—－]\s*\d+\s*[.、]?\s*/u, '').trim()
       const time = SCENE_TIME.exec(description)
-      if (time === null) errors.add(`第${number}行场次「${plain}」缺少日/夜与内/外，应写成「${range.episode}-1 地点 日 内」；来源无法确认日夜时写「日夜待核」。`)
-      else if (time[1] !== undefined) warnings.add(`第${number}行场次「${plain}」的日夜待核，尚未确认来源时段。`)
+      if (time === null) errors.add(`第${number}行场次「${plain}」缺少日/夜与内/外，应写成「${range.episode}-1 地点 日 内」；来源没有直接交代时按画面和前后场次写日或夜，依据记入核对单。`)
+      else if (time[1] !== undefined) warnings.add(`第${number}行场次「${plain}」写着日夜待核；按画面和前后场次写日或夜，依据记入核对单。`)
       scenes.push({ line: number, description, cast: undefined, awaitingCast: true, actions: 0 })
       lastBody = { line: number, hookOnly: false }
       continue

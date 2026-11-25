@@ -36,6 +36,7 @@
     "src/media-tools.ts",
     "src/douyin-station.ts",
     "src/admin-console.ts",
+    "src/administrators.ts",
     "src/data-station.ts",
     "src/data-tools.ts",
     "src/douyin-tools.ts"

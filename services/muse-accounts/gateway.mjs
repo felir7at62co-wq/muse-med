@@ -16,7 +16,7 @@ import {createWorkbenchLogin,loadWorkbenchClients} from './workbench-login.mjs';
 import {createFeishuLogin,loadFeishuLoginConfig} from './feishu-login.mjs';
 import {renderAccountIdentity,renderAdminAccounts,renderAccountDetails,renderAccountGroups} from './account-pages.mjs';
 import {resolveFeishuOnlyLogin} from './auth-policy.mjs';
-import {createAdministrators} from './administrators.mjs';
+import {createAdministrators,resolveOwnerId} from './administrators.mjs';
 import {createFeishuOrgCoordinator} from './feishu-organization-coordinator.mjs';
 import {randomBytes} from 'node:crypto';
 import {readFile,access,stat} from 'node:fs/promises';
@@ -557,7 +557,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const feishuConfig=await loadFeishuLoginConfig(process.env.MUSE_FEISHU_LOGIN_CONFIG,{publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn',environment:process.env.MUSE_ENVIRONMENT||(process.env.MUSE_DEV_ONLY_ADMIN==='true'?'development':'production')});
  const feishuOnlyLogin=resolveFeishuOnlyLogin(process.env.MUSE_FEISHU_ONLY_LOGIN,!!feishuConfig);
  const workbenchClients=await loadWorkbenchClients(process.env.MUSE_WORKBENCH_LOGIN_CONFIG);
- const {createRuntime}=await import('./runtime.mjs');const store=await openStore(accountFile,process.env.MUSE_OWNER_ACCOUNT_ID?{ownerId:process.env.MUSE_OWNER_ACCOUNT_ID}:{});const runtime=await createRuntime();
+ const {createRuntime}=await import('./runtime.mjs');const ownerId=resolveOwnerId(process.env.MUSE_OWNER_ACCOUNT_ID);const store=await openStore(accountFile,ownerId===undefined?{}:{ownerId});const runtime=await createRuntime();
  const productionFees=await loadProductionFees(process.env.MUSE_PRODUCTION_APPROVAL_CONFIG,{accounts:store,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn'});
  let nativeJubianAdmission;
  try{nativeJubianAdmission=await loadNativeJubianAdmission(process.env.MUSE_NATIVE_JUBIAN_ADMISSION_CONFIG,{accounts:store,nativeApprovals:productionFees?{verify:productionFees.verifyNativeJubian.bind(productionFees),verifyObservation:productionFees.verifyNativeJubianObservation.bind(productionFees),verifyBudget:productionFees.verifyNativeJubianBudget.bind(productionFees),verifySourceConsent:productionFees.verifyNativeJubianSourceConsent.bind(productionFees),verifySourceManaged:productionFees.verifyNativeJubianSourceManaged.bind(productionFees)}:undefined});}

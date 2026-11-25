@@ -119,7 +119,7 @@ test('the Flash entry is opt-in and publishes one credential-free model with sha
  // The default selected catalog keeps its whitelist; the shared entry replaces the whitelisted Flash sources.
  assert.deepEqual(desktopModelCatalog(globalModels,undefined,flashRouting).providers.map(provider=>[provider.id,provider.models.map(item=>item.id)]),
   [[route,[model]]]);
- assert.deepEqual(enabled.providers.at(-1).models[0],{id:model,name:'DeepSeek V4.1 Flash',contextWindow:900000,
+ assert.deepEqual(enabled.providers.at(-1).models[0],{id:model,name:model,contextWindow:900000,
   maxTokens:90000,input:['text'],reasoningEfforts:{off:null,high:'high'},defaultReasoningEffort:'high'});
  assert.doesNotMatch(JSON.stringify(enabled),/gw\.jubian|aliyuncs|key-example|apiKey/);
  await writeFile(options.configFile,JSON.stringify({...seed,hide:[{provider:'jubian-pro',model:'deepseek-v4-pro'}]}));

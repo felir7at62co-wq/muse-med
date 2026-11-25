@@ -178,6 +178,11 @@ _SCENE_GATE_HINT = ("镜头脚本要对着场景图写：先用 run_asset_fill(k
                     "确属特殊情况（这一镜不需要场景图）传 allow_missing_scene_assets=true")
 
 
+def _body_state_note(dropped: int) -> dict:
+    """去掉了「身体状态」行就在结果里写明去了几行；没去掉不加字段。"""
+    return {"body_state_lines_removed": dropped} if dropped else {}
+
+
 def _flag(value) -> bool:
     """严格解读「放行」类开关（见 `shot_edit.flag`）：字符串 "false" 不算真。"""
     from ..shot_edit import flag
@@ -230,12 +235,13 @@ async def revise_asset_prompt(ctx: ToolCtx, asset_id: str, instruction: str,
     risk="write",
     role="editor",
     description="按原文片段修改某镜的视频提示词：edits = [{old: 原文里的一段（原样复制）, new: 换成什么}]，"
-                "其余部分保持不动。适合只动其中几句的情况；new 留空即删掉那一段。"
+                "其余部分保持不动（独立成行的「身体状态」除外：写入时去掉，去了几行见 body_state_lines_removed）。"
+                "适合只动其中几句的情况；new 留空即删掉那一段。"
                 "一镜的多处修改可以一次传完。旧稿记在结果 previous_prompt 里。",
 )
 async def edit_shot_prompt(ctx: ToolCtx, shot_id: str, edits: list[dict],
                            reason: str = "") -> dict:
-    from ..prompt_sanitize import strip_editor_chrome
+    from ..prompt_sanitize import strip_body_state, strip_editor_chrome
 
     if not edits:
         return {"ok": False, "error": "edits 为空"}
@@ -256,10 +262,15 @@ async def edit_shot_prompt(ctx: ToolCtx, shot_id: str, edits: list[dict],
                         f"第 {i + 1} 处修改的 old 在当前提示词里出现了 {n} 次，不知道该换哪一处。"
                         "请从 read_shots 返回的原文里原样复制，并多带几个字使它唯一。"}
             text = text.replace(old, new, 1)
-        state = _write_prompt(sh, ov, text.strip(), lock=False, was_manual=was_manual)
+        text, dropped = strip_body_state(text)
+        text = text.strip()
+        if not text:
+            return {"ok": False, "error": "改完只剩「身体状态」行，没有可保存的正文"}
+        state = _write_prompt(sh, ov, text, lock=False, was_manual=was_manual)
         s.commit()
     return {"ok": True, "shot_id": shot_id, "edits": len(edits), "prompt_state": state,
             "reason": reason or None, "previous_prompt": before,
+            **_body_state_note(dropped),
             "note": "已局部修改底稿；它还没有锁定，出片不会用它——确认后用 set_shot_prompt(lock=true) 锁定"
                     if state == "draft" else "已修改锁定的镜头脚本；出片时原样发送"}
 
@@ -274,15 +285,18 @@ async def edit_shot_prompt(ctx: ToolCtx, shot_id: str, edits: list[dict],
                 "⚠️ 镜头脚本要对着场景图写，所以锁定前这一镜的**场景资产必须已经有图**"
                 "（get_episode_readiness 能看到）：没有就拒绝并返回 missing_scene_assets；"
                 "确属特殊情况（这一镜不需要场景图）传 allow_missing_scene_assets=true。\n"
+                "长相、衣服和场景道具的样子由参考图给，不写进提示词；独立成行的「身体状态」写入时去掉，"
+                "去了几行见结果 body_state_lines_removed。\n"
                 "旧稿记在结果 previous_prompt 里。\n"
                 "「引用写法：在提示词里写 @角色名 / @场景名 / @道具名 引用它的参考图，写 @角色名的音色 引用该角色音色；出片时自动换成模型认的 图片N / 音频N 编号。只有本镜实际送出的素材能被引用：要引用本镜还没送的角色或场景，先 set_ref_overrides 加进来（道具用 patch_shot 的 props），音色先 set_shot_voices 挂上。」",
 )
 async def set_shot_prompt(ctx: ToolCtx, shot_id: str, prompt: str,
                           lock: bool = False,
                           allow_missing_scene_assets: bool = False) -> dict:
-    from ..prompt_sanitize import strip_editor_chrome
+    from ..prompt_sanitize import strip_body_state, strip_editor_chrome
 
-    text = strip_editor_chrome(prompt or "").strip()
+    text, dropped = strip_body_state(strip_editor_chrome(prompt or ""))
+    text = text.strip()
     if not text:
         return {"ok": False, "error": "提示词不能为空"}
     with get_session() as s:
@@ -302,6 +316,7 @@ async def set_shot_prompt(ctx: ToolCtx, shot_id: str, prompt: str,
     return {"ok": True, "shot_id": shot_id, "prompt_state": state,
             "was_manual": was_manual, "previous_prompt": previous or None,
             "stale": still_stale,
+            **_body_state_note(dropped),
             "note": (_NOTE_LOCKED if state == "manual" else _NOTE_DRAFT)}
 
 
@@ -327,12 +342,14 @@ def _clip(text: str | None) -> str | None:
                 "（**出片只认锁定稿**，正式稿都用这个）；lock=false：只存未锁定的底稿，出片不会用它。\n"
                 "⚠️ lock=true 时，场景资产还没有图的镜头会被拒绝（那几条 ok=false，并汇总在 missing_scene_assets 里），"
                 "其余照常写入；确属特殊情况传 allow_missing_scene_assets=true。\n"
+                "长相、衣服和场景道具的样子由参考图给，不写进提示词；独立成行的「身体状态」写入时去掉，"
+                "去了几行见各条结果的 body_state_lines_removed。\n"
                 "逐条独立：某一条失败不影响其余，结果里逐条列出。旧稿截取前 300 字带回。\n"
                 "「引用写法：在提示词里写 @角色名 / @场景名 / @道具名 引用它的参考图，写 @角色名的音色 引用该角色音色；出片时自动换成模型认的 图片N / 音频N 编号。只有本镜实际送出的素材能被引用：要引用本镜还没送的角色或场景，先 set_ref_overrides 加进来（道具用 patch_shot 的 props），音色先 set_shot_voices 挂上。」",
 )
 async def set_shot_prompts(ctx: ToolCtx, items: list[dict], lock: bool = False,
                            allow_missing_scene_assets: bool = False) -> dict:
-    from ..prompt_sanitize import strip_editor_chrome
+    from ..prompt_sanitize import strip_body_state, strip_editor_chrome
 
     if not items:
         return {"ok": False, "error": "items 为空"}
@@ -344,7 +361,8 @@ async def set_shot_prompts(ctx: ToolCtx, items: list[dict], lock: bool = False,
         gate_cache: dict = {}
         for it in items:
             sid = str((it or {}).get("shot_id") or "")
-            text = strip_editor_chrome((it or {}).get("prompt") or "").strip()
+            text, dropped = strip_body_state(strip_editor_chrome((it or {}).get("prompt") or ""))
+            text = text.strip()
             if not sid or not text:
                 results.append({"shot_id": sid or None, "ok": False, "error": "缺 shot_id 或 prompt"})
                 continue
@@ -363,6 +381,7 @@ async def set_shot_prompts(ctx: ToolCtx, items: list[dict], lock: bool = False,
             previous, ov, was_manual = _current_prompt(sh)
             state = _write_prompt(sh, ov, text, lock=lock, was_manual=was_manual)
             results.append({"shot_id": sid, "ok": True, "prompt_state": state,
+                            **_body_state_note(dropped),
                             "previous_prompt": _clip(previous)})
         s.commit()
     done = sum(1 for r in results if r["ok"])

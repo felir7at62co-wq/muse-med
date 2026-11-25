@@ -105,6 +105,46 @@ def strip_editor_chrome(text: str | None) -> str:
     return out
 
 
+#: 「身体状态：【阶段；服装；发型】；」字段的开头：字段名可以加粗，冒号半角全角都认。
+_BODY_STATE_FIELD = r"(?:\*\*)?身体状态(?:\*\*)?[ \t\u3000]*[:：]"
+#: 一行开头：半角/全角空格、`- ` 一类列表符号、`【姓名】-` 前缀，之后紧跟字段。
+_BODY_STATE_LEAD = re.compile(
+    r"[ \t\u3000]*(?:[-*+•][ \t\u3000]+)?(?:【[^】\r\n]+】[ \t\u3000]*-?[ \t\u3000]*)?" + _BODY_STATE_FIELD)
+#: 字段的值：`【阶段；服装；发型】` 加可有可无的收尾分号。
+_BODY_STATE_VALUE = re.compile(r"[ \t\u3000]*【[^】\r\n]*】[；;]?")
+#: 和位置、动作写在同一行时，只去掉中间这一段（前面必须是上一个字段的分号）。
+_BODY_STATE_SEGMENT = re.compile(r"(?<=[；;])[ \t\u3000]*" + _BODY_STATE_FIELD + r"[ \t\u3000]*【[^】\r\n]*】[；;]?")
+
+
+def strip_body_state(text: str | None) -> tuple[str, int]:
+    """去掉镜头脚本里的「身体状态」字段，返回 `(正文, 去掉的处数)`。
+
+    那个字段是 Muse 编译时挑参考图版本用的。长相和衣服由参考图给，
+    写进视频提示词会和参考图打架，所以镜头脚本入库前去掉。
+    认三种位置：独立成行（行首可有空格、列表符号、`【姓名】-`，字段名可加粗）；
+    行首的字段后面还有别的字段时，只去掉这一段、保留后面的；
+    夹在同一行别的字段中间（前一个字段以分号结尾）时，只去掉这一段。
+    句子里提到「身体状态」四个字的不动。幂等。
+    """
+    removed = 0
+    out: list[str] = []
+    for line in (text or "").splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        eol = line[len(body):]
+        lead = _BODY_STATE_LEAD.match(body)
+        if lead:
+            removed += 1
+            value = _BODY_STATE_VALUE.match(body, lead.end())
+            rest = body[value.end():] if value else ""
+            if rest.strip():
+                out.append(rest.lstrip(" \t\u3000") + eol)
+            continue
+        body, count = _BODY_STATE_SEGMENT.subn("", body)
+        removed += count
+        out.append(body + eol)
+    return "".join(out), removed
+
+
 def has_editor_chrome(text: str | None) -> bool:
     """只判断、不改动。给自检/巡检脚本用。"""
     if not text:

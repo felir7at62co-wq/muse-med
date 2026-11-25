@@ -89,7 +89,7 @@ export async function openModelUsage(file,{now=Date.now,onError=()=>console.erro
    for(const [key,column] of [['accountId','account_id'],['provider','provider'],['model','model']])if(query[key]){conditions.push(column+'=?');args.push(query[key]);}
    const where=' FROM requests WHERE '+conditions.join(' AND ');
    const group=(select,key)=>db.prepare('SELECT '+select+','+metricSql+where+' GROUP BY '+key+' ORDER BY requests DESC LIMIT 1001').all(...args).map(project);
-   const users=group('account_id AS accountId','account_id'),models=group('provider,model','provider,model');
+   const users=group('account_id AS accountId','account_id'),models=group('model','model');
    const days=group("strftime('%Y-%m-%d',started_at/1000,'unixepoch','+8 hours') AS date",'date').sort((a,b)=>a.date.localeCompare(b.date));
    return {filters:{from:query.from,to:query.to,...query.accountId?{accountId:query.accountId}:{},...query.provider?{provider:query.provider}:{},...query.model?{model:query.model}:{}},
     timezone:'Asia/Shanghai',recordingSince:new Date(since).toISOString(),totals:project(db.prepare('SELECT '+metricSql+where).get(...args)),

@@ -1,4 +1,4 @@
-import {publicModelCatalog,publicModelMetadata} from './public-model-catalog.mjs';
+import {publicModelCatalog,publicModelMetadata,neutralModelNames} from './public-model-catalog.mjs';
 import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
@@ -178,7 +178,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    let current=config?.private()||{};
    if(req.url==='/v1/muse-config'&&req.method==='GET'){
     const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog);
-    const catalog=flashRouting?flashRouting.catalog(directory,published):published;
+    const catalog=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);
     res.setHeader('content-type','application/json');res.setHeader('cache-control','no-store');res.end(JSON.stringify({revision:current.revision,configured:!!current.apiKey,model:'muse-shared',name:current.name,contextWindow:current.contextWindow,maxTokens:current.maxTokens,...catalog}));return;
    }
    const route=req.url.match(/^\/v1\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/)?.[1];
@@ -193,7 +193,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择管理员配置的统一模型');return;}
    const isFlash=flashRouting?.matches(route,body.model);
    const flash=isFlash?flashRouting.resolve():undefined;
-   if(isFlash&&!flash){fail(503,'DeepSeek Flash 线路暂不可用，请联系管理员检查配置');return;}
+   if(isFlash&&!flash){fail(503,'该模型线路暂不可用，请联系管理员检查配置');return;}
    if(route){current=flash?.config??globalModels?.resolve(route,body.model);if(!current){fail(400,'请选择管理员配置的模型');return;}
    }else if(body.model!=='muse-shared'){fail(400,'请选择管理员配置的统一模型');return;}
    else if(globalModels){current=globalModels.resolve('muse-shared',current.model);if(!current){fail(400,'统一模型已撤回，请重新选择管理员配置的模型');return;}
