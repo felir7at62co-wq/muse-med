@@ -1,6 +1,6 @@
-# One person's own Muse Web host, instance name = that person's 16-hex Muse account id.
-# person.sh writes muse-person@<id>.service.d/release.conf (ExecStart, release binds, the one port it may bind) and
-# /etc/muse-person/<id>.env (paths only). The host listens on 127.0.0.1; only muse-person-web forwards to it.
+# One person's own Muse Web host, instance name = that person's handle (e.g. libaogang).
+# person.sh writes muse-person@<handle>.service.d/release.conf (ExecStart, release binds, the one port it may bind) and
+# /etc/muse-person/<handle>.env (paths only). The host listens on 127.0.0.1; only muse-person-web forwards to it.
 [Unit]
 Description=Muse for one person (%i), private on loopback
 After=network-online.target muse-person-fence.service

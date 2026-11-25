@@ -3,7 +3,7 @@
  * allowlist; person mode serves each listed person their own host and nobody else's.
  */
 import { createServer, request } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { pathToFileURL } from 'node:url'
 
@@ -11,6 +11,72 @@ const cookieName = '__Host-muse'
 const accountIdPattern = /^[a-f0-9]{16}$/
 const mountPattern = /^\/[a-z][a-z0-9-]{0,30}$/
 const titlePattern = /^[^<>&"'\r\n]{1,40}$/
+const handlePattern = /^[a-z][a-z0-9-]{1,23}$/
+const claimTextPattern = /^[^\u0000-\u001f<>&"'/]{1,64}$/
+
+function validClaim(claim) {
+  return typeof claim === 'object' && claim !== null && !Array.isArray(claim) &&
+    Object.keys(claim).every(key => key === 'name' || key === 'department') &&
+    typeof claim.name === 'string' && claimTextPattern.test(claim.name) &&
+    (claim.department === undefined || (typeof claim.department === 'string' && claimTextPattern.test(claim.department)))
+}
+
+/**
+ * Whether a gateway profile is the person a claim names: a Feishu identity with exactly that name, and membership of
+ * the company directory the gateway synchronizes (with the named department when the claim has one). Both come from
+ * the gateway's own Feishu sign-in and directory sync, never from the browser.
+ */
+function matchesClaim(profile, claim) {
+  const organization = profile?.organization
+  if (organization?.status !== 'available' || !Array.isArray(organization.departments)) return false
+  const identities = Array.isArray(profile.account?.feishuIdentities) ? profile.account.feishuIdentities : []
+  if (!identities.some(identity => identity?.name === claim.name)) return false
+  return claim.department === undefined || organization.departments.some(department =>
+    department?.name === claim.department ||
+    (typeof department?.path === 'string' && department.path.split(' / ').includes(claim.department)))
+}
+
+/**
+ * File-backed record of which account each claimed person's host belongs to. A binding is written once, atomically,
+ * and never changes here; removing one is an operator action (`person.sh unlock`) followed by a restart.
+ * @param {string} file JSON object of handle → 16-hex account id, created on the first binding.
+ * @returns {Promise<{get(handle: string): string | undefined, claim(handle: string, accountId: string): Promise<boolean>}>}
+ *   `claim` binds an unbound handle to an account that holds no other handle; it resolves true when the handle is (now)
+ *   bound to that account.
+ */
+export async function openBindingStore(file) {
+  let map = {}
+  try {
+    map = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    // A missing file means nobody has claimed a host yet; anything else is an unreadable record and stops startup.
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (typeof map !== 'object' || map === null || Array.isArray(map) ||
+      Object.entries(map).some(([handle, id]) => !handlePattern.test(handle) || !accountIdPattern.test(id)) ||
+      new Set(Object.values(map)).size !== Object.keys(map).length) {
+    throw new Error('Invalid person bindings')
+  }
+  let queue = Promise.resolve()
+  return {
+    get: handle => (Object.hasOwn(map, handle) ? map[handle] : undefined),
+    claim(handle, accountId) {
+      const run = queue.then(async () => {
+        if (Object.hasOwn(map, handle)) return map[handle] === accountId
+        if (Object.values(map).includes(accountId)) return false
+        const next = { ...map, [handle]: accountId }
+        const temporary = `${file}.${process.pid}.tmp`
+        await writeFile(temporary, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 })
+        await rename(temporary, file)
+        map = next
+        console.log(`[person-web] ${handle} is now bound to account ${accountId}`)
+        return true
+      })
+      queue = run.catch(() => undefined)
+      return run
+    },
+  }
+}
 
 function loginPage(title, mount) {
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{color-scheme:light dark;font:16px system-ui;max-width:26rem;margin:12vh auto;padding:0 1.25rem}form,label{display:grid;gap:.5rem}form{gap:1rem;margin-top:2rem}input,button{font:inherit;padding:.55rem}</style><h1>${title}</h1><p><a href="/login" target="_blank" rel="noopener">用飞书登录</a>，完成后<a href="${mount}/">返回${title}</a>。</p><form method="post" action="${mount}/login"><label>管理员账号<input name="username" required autocomplete="username"></label><label>密码<input name="password" type="password" required autocomplete="current-password"></label><button>登录${title}</button></form></html>`
@@ -156,13 +222,15 @@ function boundBackendResponse(proxy, timeoutMs, onTimeout) {
 
 /**
  * Serve private Muse Web hosts under `mount` using the current Muse account session and a private Host cookie.
- * Central mode (`backendOrigin` + `getBackendCookie`) sends every allowed account to one host. Person mode (`people`)
- * sends each listed account only to its own host and redirects the owner to `ownerPath`; any other account is refused.
+ * Central mode (`backendOrigin` + `getBackendCookie`) sends every allowed account to one host. Person mode (`people`,
+ * keyed by person handle) sends each person's account only to that person's host and redirects the owner to
+ * `ownerPath`; any other account is refused. A person entry names its account (`accountId`) or a `claim` (Feishu name,
+ * optional department): the first signed-in account the gateway profile matches is bound through `bindings` for good.
  * @param {object} config Trusted deployment settings and native authentication readers.
  * @returns {import('node:http').Server} A server ready to listen on loopback.
  */
 export function createCentralServer({
-  publicOrigin, accountsOrigin, backendOrigin, ownerAccountId, allowedAccountIds, getBackendCookie, people,
+  publicOrigin, accountsOrigin, backendOrigin, ownerAccountId, allowedAccountIds, getBackendCookie, people, bindings,
   mount = '/central', title = '中央 Muse', ownerPath = '/central/', authorizationIntervalMs = 5000,
   backendResponseTimeoutMs = 15_000, authorizationFailureLimit = 6,
 }) {
@@ -171,15 +239,29 @@ export function createCentralServer({
   const personMode = people !== undefined
   const peopleRows = personMode && typeof people === 'object' && people !== null && !Array.isArray(people)
     ? Object.entries(people) : []
+  const fixedIds = peopleRows.map(([, person]) => person?.accountId).filter(id => id !== undefined)
   if (personMode && (peopleRows.length === 0 || backendOrigin !== undefined || getBackendCookie !== undefined ||
-      allowedAccountIds !== undefined || peopleRows.some(([id, route]) => !accountIdPattern.test(id) ||
-        id === ownerAccountId || typeof route?.getBackendCookie !== 'function'))) {
+      allowedAccountIds !== undefined || new Set(fixedIds).size !== fixedIds.length ||
+      peopleRows.some(([handle, person]) => !handlePattern.test(handle) || typeof person?.getBackendCookie !== 'function' ||
+        (person.accountId === undefined) === (person.claim === undefined) ||
+        (person.accountId !== undefined && (!accountIdPattern.test(person.accountId) || person.accountId === ownerAccountId)) ||
+        (person.claim !== undefined && !validClaim(person.claim))) ||
+      (peopleRows.some(([, person]) => person?.claim !== undefined) &&
+        (typeof bindings?.get !== 'function' || typeof bindings?.claim !== 'function')))) {
     throw new Error('Invalid Central Web configuration')
   }
-  /** Account id → the one host that account may reach. */
+  /**
+   * Person handle → its host. A person is either fixed to an account (`accountId`) or named by a `claim` that the
+   * first matching sign-in turns into a lasting binding.
+   */
   const routes = new Map(personMode
-    ? peopleRows.map(([id, route]) => [id, { backend: privateOrigin(route.backendOrigin), getBackendCookie: route.getBackendCookie }])
+    ? peopleRows.map(([handle, person]) => [handle, {
+        backend: privateOrigin(person.backendOrigin), getBackendCookie: person.getBackendCookie,
+        accountId: person.accountId, claim: person.claim,
+      }])
     : [])
+  const boundTo = (handle, route) => route.accountId ?? bindings?.get(handle)
+  const routeOf = accountId => [...routes].find(([handle, route]) => boundTo(handle, route) === accountId)?.[1]
   const shared = personMode ? undefined : { backend: privateOrigin(backendOrigin), getBackendCookie }
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/' ||
       !accountIdPattern.test(ownerAccountId) || (!personMode && typeof getBackendCookie !== 'function') ||
@@ -221,8 +303,10 @@ export function createCentralServer({
       const accountId = profile?.accountId
       if (profile?.environment !== 'production') return { status: 403 }
       if (personMode) {
-        const route = routes.get(accountId)
-        return route === undefined ? { status: 403, owner: accountId === ownerAccountId } : { status: 200, accountId, route }
+        if (accountId === ownerAccountId) return { status: 403, owner: true }
+        if (!accountIdPattern.test(accountId ?? '')) return { status: 403 }
+        const route = routeOf(accountId)
+        return route === undefined ? await claimHost(cookie, accountId) : { status: 200, accountId, route }
       }
       const allowed = allowedAccountIds === undefined
         ? accountId === ownerAccountId && profile.admin === true
@@ -231,6 +315,33 @@ export function createCentralServer({
     } catch {
       return { status: 503 }
     }
+  }
+
+  /**
+   * Bind the one unclaimed host whose claim this signed-in account matches; the gateway's profile of the same session
+   * is the only evidence used.
+   */
+  async function claimHost(cookie, accountId) {
+    const open = [...routes].filter(([handle, route]) => route.claim !== undefined && boundTo(handle, route) === undefined)
+    if (open.length === 0) return { status: 403 }
+    let profile
+    try {
+      const reply = await fetch(new URL('/api/muse/profile', account), {
+        headers: { cookie, accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(2500),
+      })
+      if (reply.status !== 200 || !reply.headers.get('content-type')?.startsWith('application/json')) {
+        await reply.body?.cancel()
+        return { status: reply.status === 401 || reply.status === 403 ? reply.status : 503 }
+      }
+      profile = await reply.json()
+    } catch {
+      return { status: 503 }
+    }
+    if (profile?.account?.id !== accountId) return { status: 403 }
+    const matches = open.filter(([, route]) => matchesClaim(profile, route.claim))
+    if (matches.length !== 1) return { status: 403 }
+    const [handle, route] = matches[0]
+    return await bindings.claim(handle, accountId) ? { status: 200, accountId, route } : { status: 403 }
   }
 
   /** Re-check a live connection: the same account must still be allowed. */
@@ -363,7 +474,7 @@ export function createCentralServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = JSON.parse(await readFile(process.env.MUSE_CENTRAL_CONFIG, 'utf8'))
-  const { backendCookieFile, port, people, ...settings } = config
+  const { backendCookieFile, port, people, bindingsFile, ...settings } = config
   const cookieReader = file => {
     if (typeof file !== 'string') throw new Error('Invalid Central Web cookie location')
     return async () => (await readFile(file, 'utf8')).trim()
@@ -374,8 +485,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ...(people === undefined
       ? { getBackendCookie: cookieReader(backendCookieFile) }
       : {
-          people: Object.fromEntries(Object.entries(people).map(([id, person]) =>
-            [id, { backendOrigin: person?.backendOrigin, getBackendCookie: cookieReader(person?.backendCookieFile) }])),
+          people: Object.fromEntries(Object.entries(people).map(([handle, { backendCookieFile: file, ...person }]) =>
+            [handle, { ...person, getBackendCookie: cookieReader(file) }])),
+          ...(typeof bindingsFile === 'string' ? { bindings: await openBindingStore(bindingsFile) } : {}),
         }),
   }).listen(port, '127.0.0.1')
 }

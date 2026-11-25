@@ -3,11 +3,17 @@
 # the repository (git archive of the reviewed commit). Never prints environment values, tokens, cookies or journal
 # lines; never touches muse-cloud.service, the account gateway or Jingliu.
 #
-#   person.sh check    <account id> <port>   read-only preconditions
-#   person.sh prepare  <account id> <port>   system user, directory, profile, config, units (nothing started)
-#   person.sh start    <account id>          fence, host, fence self-test, cookie, front door on loopback
-#   person.sh publish                        add /me/ to nginx, test, reload; enable the units at boot
-#   person.sh rollback <account id>          stop that person's host; take /me/ off nginx when nobody is left
+#   person.sh check    <handle> <port>                        read-only preconditions
+#   person.sh prepare  <handle> <port> <Feishu name> [dept]   system user, directory, profile, config, units (nothing started)
+#   person.sh start    <handle>                               host, self-test inside it, cookie, front door on loopback
+#   person.sh publish                                         add /me/ to nginx, test, reload; enable the units at boot
+#   person.sh status                                          people, ports and the account each host is locked to
+#   person.sh unlock   <handle>                               forget the account a host is locked to (next match claims it)
+#   person.sh rollback <handle>                               stop that person's host; take /me/ off nginx when nobody is left
+#
+# <handle> names the person's host (lowercase letters, digits, hyphens, e.g. libaogang). The host is locked to the
+# first signed-in Muse account whose gateway profile has exactly <Feishu name> and belongs to the company directory
+# (and to [dept], when given); nobody else can enter it before or after. No account id or account store is needed.
 set -euo pipefail
 
 KIT=$(cd "$(dirname "$0")/.." && pwd)               # deploy/person-muse
@@ -15,12 +21,13 @@ REPO=$(cd "$KIT/../.." && pwd)
 NODE_DIR=/opt/muse/cloud/runtime/node-v24.21.0
 NODE=$NODE_DIR/bin/node
 CLOUD_CONFIG=/opt/muse/cloud/config/cloud.patch.yml
-PERSON_ROOT=/opt/muse/person                         # read-only for hosts: person.patch.yml, people/<id>.patch.yml
+PERSON_ROOT=/opt/muse/person                         # read-only for hosts: person.patch.yml, people/<handle>.patch.yml
 STATE_ROOT=/var/lib/muse-person
-ETC=/etc/muse-person                                 # root-only: <id>.env, people.tsv, fence.nft
+ETC=/etc/muse-person                                 # root-only: <handle>.env, <handle>.claim.json, people.tsv, fence.nft
 WEB_ETC=/etc/muse-person-web
 WEB_CONFIG=$WEB_ETC/config.json
 WEB_PORT=19596
+BINDINGS=/var/lib/muse-person-web/bindings.json      # handle -> account id, written by the front door
 CENTRAL_CONFIG=/etc/muse-central-web/config-v3.json
 NGINX_SITE=/etc/nginx/sites-available/muse.aigc-pipeline.cn.conf
 NGINX_CENTRAL_INCLUDE='include /etc/nginx/muse-central-web.locations.conf;'
@@ -36,8 +43,8 @@ say() { printf '== %s %s\n' "$(TZ=Asia/Shanghai date +%H:%M:%S)" "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
 
-cmd=${1:-}; ID=${2:-}; PORT=${3:-}
-valid_id() { [[ "$ID" =~ ^[a-f0-9]{16}$ ]] || die "account id must be 16 lowercase hex characters"; }
+cmd=${1:-}; ID=${2:-}; PORT=${3:-}; CLAIM_NAME=${4:-}; CLAIM_DEPARTMENT=${5:-}
+valid_id() { [[ "$ID" =~ ^[a-z][a-z0-9-]{1,23}$ ]] || die "handle must be 2-24 lowercase letters, digits or hyphens, starting with a letter"; }
 valid_port() { [[ "$PORT" =~ ^19[89][0-9][0-9]$ ]] && [ "$PORT" -ge 19801 ] && [ "$PORT" -le 19899 ] || die "port must be 19801-19899"; }
 USER_NAME() { printf 'muse-p-%s' "$ID"; }
 port_in_use() { ss -ltnH | awk '{print $4}' | grep -qE "[:.]$1\$"; }
@@ -129,9 +136,9 @@ reload_fence() {
 }
 
 write_web_config() {
-  python3 - "$REGISTRY" "$CENTRAL_CONFIG" "$WEB_PORT" > "$WEB_CONFIG.new" <<'PY'
+  python3 - "$REGISTRY" "$CENTRAL_CONFIG" "$WEB_PORT" "$ETC" "$BINDINGS" > "$WEB_CONFIG.new" <<'PY'
 import json, sys
-registry, central_path, port = sys.argv[1:]
+registry, central_path, port, etc, bindings = sys.argv[1:]
 central = json.load(open(central_path, encoding="utf-8"))
 rows = [line.split() for line in open(registry, encoding="ascii") if line.strip()]
 config = {
@@ -140,8 +147,10 @@ config = {
     "ownerAccountId": central["ownerAccountId"],
     "mount": "/me", "title": "我的 Muse", "ownerPath": "/central/",
     "port": int(port),
-    "people": {pid: {"backendOrigin": f"http://127.0.0.1:{pport}", "backendCookieFile": f"/run/muse-person-web-auth/{pid}"}
-               for pid, _, pport in rows},
+    "bindingsFile": bindings,
+    "people": {handle: {"backendOrigin": f"http://127.0.0.1:{pport}", "backendCookieFile": f"/run/muse-person-web-auth/{handle}",
+                        "claim": json.load(open(f"{etc}/{handle}.claim.json", encoding="utf-8"))}
+               for handle, _, pport in rows},
 }
 print(json.dumps(config, ensure_ascii=False, indent=2))
 PY
@@ -157,8 +166,6 @@ do_check() {
   [ -x "$NODE" ] && [ -f "$CLOUD_CONFIG" ] && [ -f "$CENTRAL_CONFIG" ] || die "runtime, cloud.patch.yml or Central config missing"
   ! grep -qiE 'secret|password|token|apikey|api_key' "$CLOUD_CONFIG" || die "cloud.patch.yml now names a secret; review before sharing it with person hosts"
   copied_env > /dev/null || die "Central's path settings are not plain paths"
-  python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if sys.argv[2] != c["ownerAccountId"] else 1)' "$CENTRAL_CONFIG" "$ID" \
-    || die "$ID is the owner: the owner's Muse is Central"
   if registered "$ID"; then
     echo "already registered: $(awk -v id="$ID" '$1 == id' "$REGISTRY")"
   else
@@ -241,7 +248,7 @@ PY
   say "config (paths only)"
   install -m 0644 -o root -g root "$KIT/person.patch.yml" "$PERSON_ROOT/person.patch.yml"
   cat > "$PERSON_ROOT/people/$ID.patch.yml" <<YML
-# Generated by person.sh for account $ID.
+# Generated by person.sh for person $ID.
 - id: webserver
   disabled: false
   config:
@@ -262,13 +269,28 @@ YML
   } > "$ETC/$ID.env.new"
   chmod 600 "$ETC/$ID.env.new"; mv "$ETC/$ID.env.new" "$ETC/$ID.env"
 
+  say "claim: who may lock this host"
+  if [ -n "$CLAIM_NAME" ]; then
+    python3 -I - "$ETC/$ID.claim.json" "$CLAIM_NAME" "$CLAIM_DEPARTMENT" <<'PY' || die "the Feishu name and department must be 1-64 characters without control characters, quotes, <, >, & or /"
+import json, os, re, sys
+path, name, department = sys.argv[1:]
+text = re.compile(r"[^\x00-\x1f<>&\"'/]{1,64}")
+if not text.fullmatch(name) or (department and not text.fullmatch(department)): sys.exit(1)
+claim = {"name": name, **({"department": department} if department else {})}
+with open(path + ".new", "w", encoding="utf-8") as out: json.dump(claim, out, ensure_ascii=False)
+os.chmod(path + ".new", 0o600); os.replace(path + ".new", path)
+PY
+  fi
+  [ -s "$ETC/$ID.claim.json" ] || die "give the person's Feishu name: person.sh prepare $ID $PORT <Feishu name> [department]"
+  echo "claim: $(cat "$ETC/$ID.claim.json")"
+
   say "units"
   install -m 0644 "$KIT/muse-person@.service" "$KIT/muse-person-fence.service" "$KIT/muse-person-web.service" \
     "$KIT/muse-person-backend-cookie.service" "$KIT/muse-person-backend-cookie.timer" /etc/systemd/system/
   install -m 0644 "$KIT/muse-person-web.tmpfiles.conf" /etc/tmpfiles.d/muse-person-web.conf
   install -d -m 0755 "/etc/systemd/system/muse-person@$ID.service.d"
   cat > "/etc/systemd/system/muse-person@$ID.service.d/release.conf" <<UNIT
-# Release $(basename "$release") for account $ID (written by person.sh; Central runs the same release).
+# Release $(basename "$release") for person $ID (written by person.sh; Central runs the same release).
 [Service]
 BindReadOnlyPaths=$release $archives
 SocketBindAllow=tcp:$PORT
@@ -417,6 +439,37 @@ PY
   echo "published: https://muse.aigc-pipeline.cn/me/ (/central/ still answers)"
 }
 
+# ---------- status / unlock ----------
+do_status() {
+  [ -s "$REGISTRY" ] || { echo "nobody is registered"; return; }
+  python3 - "$REGISTRY" "$BINDINGS" "$ETC" <<'PY'
+import json, os, sys
+registry, bindings, etc = sys.argv[1:]
+bound = json.load(open(bindings, encoding="utf-8")) if os.path.exists(bindings) else {}
+for line in open(registry, encoding="ascii"):
+    if not line.strip(): continue
+    handle, uid, port = line.split()
+    claim = json.load(open(f"{etc}/{handle}.claim.json", encoding="utf-8"))
+    print(f"{handle} uid={uid} port={port} claim={json.dumps(claim, ensure_ascii=False)} locked-to={bound.get(handle, '(nobody yet)')}")
+PY
+  for unit in muse-person-fence muse-person-web; do echo "$unit: $(systemctl is-active "$unit" 2> /dev/null || true)"; done
+}
+
+do_unlock() {
+  valid_id; registered "$ID" || die "$ID is not registered"; with_lock
+  [ -f "$BINDINGS" ] || { echo "$ID is not locked"; return; }
+  say "unlock $ID (the next matching sign-in locks it again)"
+  python3 - "$BINDINGS" "$ID" <<'PY'
+import json, os, sys
+path, handle = sys.argv[1:]
+bound = json.load(open(path, encoding="utf-8"))
+print("was locked to:", bound.pop(handle, "(nobody)"))
+with open(path + ".new", "w", encoding="utf-8") as out: json.dump(bound, out, indent=2); out.write("\n")
+st = os.stat(path); os.chown(path + ".new", st.st_uid, st.st_gid); os.chmod(path + ".new", 0o600); os.replace(path + ".new", path)
+PY
+  systemctl restart muse-person-web.service
+}
+
 # ---------- rollback ----------
 do_rollback() {
   valid_id; with_lock
@@ -445,7 +498,7 @@ PY
   fi
   systemctl disable --now muse-person-web.service muse-person-backend-cookie.timer 2> /dev/null || true
   systemctl disable --now muse-person-fence.service 2> /dev/null || true
-  echo "withdrawn: nobody left on /me/; /central/ untouched"
+  echo "withdrawn: nobody left on /me/; /central/ untouched (locks are kept in $BINDINGS)"
 }
 
 case $cmd in
@@ -453,6 +506,8 @@ case $cmd in
   prepare) do_prepare ;;
   start) do_start ;;
   publish) do_publish ;;
+  status) do_status ;;
+  unlock) do_unlock ;;
   rollback) do_rollback ;;
-  *) sed -n '2,12p' "$0"; exit 64 ;;
+  *) sed -n '2,18p' "$0"; exit 64 ;;
 esac

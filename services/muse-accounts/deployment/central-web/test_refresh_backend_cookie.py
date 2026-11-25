@@ -8,7 +8,7 @@ SPEC = importlib.util.spec_from_file_location("refresh", Path(__file__).with_nam
 refresh = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(refresh)
 
-PERSON = "0123456789abcdef"
+PERSON = "libaogang"
 
 
 class Targets(unittest.TestCase):
@@ -20,7 +20,7 @@ class Targets(unittest.TestCase):
         self.assertEqual([(unit, origin.port, str(path)) for unit, origin, path in rows],
                          [("muse-cloud.service", 19490, "/run/muse-central-web-auth/backend-cookie")])
 
-    def test_person_settings_derive_unit_and_cookie_from_the_account(self):
+    def test_person_settings_derive_unit_and_cookie_from_the_handle(self):
         rows = refresh.targets({"people": {PERSON: {
             "backendOrigin": "http://127.0.0.1:19801",
             "backendCookieFile": f"/run/muse-person-web-auth/{PERSON}",
@@ -32,9 +32,10 @@ class Targets(unittest.TestCase):
         good = {"backendOrigin": "http://127.0.0.1:19801", "backendCookieFile": f"/run/muse-person-web-auth/{PERSON}"}
         for people in (
             {},
-            {"not-an-id": good},
+            {"Not-a-handle": good},
+            {"0123456789abcdef": good},
             {PERSON: {**good, "backendCookieFile": "/run/muse-central-web-auth/backend-cookie"}},
-            {PERSON: {**good, "backendCookieFile": f"/run/muse-person-web-auth/{'f' * 16}"}},
+            {PERSON: {**good, "backendCookieFile": "/run/muse-person-web-auth/qiulinen"}},
             {PERSON: {**good, "backendOrigin": "http://100.123.97.104:19801"}},
             {PERSON: {**good, "backendOrigin": "https://127.0.0.1:19801"}},
             {PERSON: {**good, "backendOrigin": "http://127.0.0.1:19801/x"}},

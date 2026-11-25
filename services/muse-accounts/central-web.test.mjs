@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import http from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket,WebSocketServer} from 'ws';
-import {createCentralServer} from './central-web.mjs';
+import {createCentralServer,openBindingStore} from './central-web.mjs';
 import {createAccountServer} from './gateway.mjs';
 import {openStore} from './store.mjs';
 
@@ -336,7 +336,7 @@ async function personFixture(t){
   t.after(()=>{for(const socket of sockets.clients)socket.terminate();sockets.close();});
   return {backendOrigin:await listen(t,server),getBackendCookie:async()=>`dsh=${name}`};
  };
- const people={[aliceAccount.id]:await host('alice'),[bobAccount.id]:await host('bob')};
+ const people={alice:{...await host('alice'),accountId:aliceAccount.id},bob:{...await host('bob'),accountId:bobAccount.id}};
  const front=createCentralServer({publicOrigin,accountsOrigin,ownerAccountId:ownerAccount.id,mount:'/me',title:'我的 Muse',authorizationIntervalMs:100,people});
  const origin=await listen(t,front);
  const request=(path,cookie,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...(cookie?{cookie}:{}),...init.headers}});
@@ -412,20 +412,106 @@ test('person mode WebSockets reach only the viewer host and close when that acco
 test('person mode refuses configurations that could mix hosts',()=>{
  const ownerAccountId='0123456789abcdef',person='fedcba9876543210';
  const base={publicOrigin,accountsOrigin:'http://127.0.0.1:1',ownerAccountId,mount:'/me',title:'我的 Muse'};
- const route={backendOrigin:'http://127.0.0.1:2',getBackendCookie:async()=>nativeCookie};
- assert.doesNotThrow(()=>createCentralServer({...base,people:{[person]:route}}));
+ const host={backendOrigin:'http://127.0.0.1:2',getBackendCookie:async()=>nativeCookie};
+ const fixed={...host,accountId:person},claimed={...host,claim:{name:'李保刚'}};
+ const bindings={get:()=>undefined,claim:async()=>true};
+ assert.doesNotThrow(()=>createCentralServer({...base,people:{alice:fixed}}));
+ assert.doesNotThrow(()=>createCentralServer({...base,people:{libaogang:claimed},bindings}));
  for(const settings of [
   {people:{}},
-  {people:{[ownerAccountId]:route}},
-  {people:{'not-an-account':route}},
-  {people:{[person]:{backendOrigin:'http://127.0.0.1:2'}}},
-  {people:{[person]:route},backendOrigin:'http://127.0.0.1:3'},
-  {people:{[person]:route},allowedAccountIds:[ownerAccountId]},
-  {people:{[person]:route},mount:'/central',ownerPath:'/central/'},
-  {people:{[person]:route},title:'<b>'},
-  {people:{[person]:route},mount:'me'},
+  {people:{alice:{...host,accountId:ownerAccountId}}},
+  {people:{'Not-a-handle':fixed}},
+  {people:{alice:host}},
+  {people:{alice:{...fixed,claim:{name:'李保刚'}}},bindings},
+  {people:{alice:fixed,bob:fixed}},
+  {people:{libaogang:claimed}},
+  {people:{libaogang:{...host,claim:{name:'<b>'}}},bindings},
+  {people:{libaogang:{...host,claim:{name:'李保刚',team:'x'}}},bindings},
+  {people:{alice:{backendOrigin:'http://127.0.0.1:2',accountId:person}}},
+  {people:{alice:fixed},backendOrigin:'http://127.0.0.1:3'},
+  {people:{alice:fixed},allowedAccountIds:[ownerAccountId]},
+  {people:{alice:fixed},mount:'/central',ownerPath:'/central/'},
+  {people:{alice:fixed},title:'<b>'},
+  {people:{alice:fixed},mount:'me'},
  ]){
-  assert.throws(()=>createCentralServer({...base,...settings}),/Invalid Central Web configuration|private HTTP origin/u,JSON.stringify(Object.keys(settings)));
+  assert.throws(()=>createCentralServer({...base,...settings}),/Invalid Central Web configuration|private HTTP origin/u,JSON.stringify(settings.people??Object.keys(settings)));
  }
- assert.throws(()=>createCentralServer({...base,people:{[person]:{...route,backendOrigin:'http://10.0.0.1:2'}}}),/private HTTP origin/u);
+ assert.throws(()=>createCentralServer({...base,people:{alice:{...fixed,backendOrigin:'http://10.0.0.1:2'}}}),/private HTTP origin/u);
+});
+
+async function claimFixture(t){
+ const ids={owner:'0123456789abcdef',li:'1111111111111111',twin:'2222222222222222',outsider:'3333333333333333',sales:'4444444444444444',carol:'5555555555555555'};
+ const department=(name,path)=>({id:'od-'+name,name,path,pathIds:path.split(' / ').map((_,i)=>'od-'+i)});
+ const inCompany=departments=>({status:'available',updatedAt:null,departments});
+ const profile=(who,name,organization)=>({version:1,account:{id:ids[who],username:'feishu_'+ids[who],feishuIdentities:[{name,tenantKey:'tenant'}]},groups:[],organization});
+ const profiles={
+  li:profile('li','李保刚',inCompany([department('技术部','公司 / 技术部')])),
+  twin:profile('twin','李保刚',inCompany([department('技术部','公司 / 技术部')])),
+  outsider:profile('outsider','李保刚',{status:'unavailable',updatedAt:null,departments:[]}),
+  sales:profile('sales','李保刚',inCompany([department('销售部','公司 / 销售部')])),
+  carol:profile('carol','王五',inCompany([department('技术部','公司 / 技术部')])),
+  owner:profile('owner','主人',inCompany([])),
+ };
+ const profileReads=[];
+ const accounts=http.createServer((req,res)=>{
+  const who=/^__Host-muse=(\w+)$/u.exec(req.headers.cookie??'')?.[1];
+  if(!who||!ids[who]){res.writeHead(401);res.end();return;}
+  res.writeHead(200,{'content-type':'application/json'});
+  if(req.url==='/api/muse/profile'){profileReads.push(who);res.end(JSON.stringify(profiles[who]));return;}
+  res.end(JSON.stringify({accountId:ids[who],admin:who==='owner',environment:'production'}));
+ });
+ const accountsOrigin=await listen(t,accounts);
+ const requests=[];
+ const backend=http.createServer((req,res)=>{requests.push(req.headers.cookie);res.writeHead(200,{'content-type':'text/plain'});res.end('host li');});
+ const backendOrigin=await listen(t,backend);
+ const dir=await mkdtemp(join(tmpdir(),'muse-person-bindings-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'bindings.json');
+ const bindings=await openBindingStore(file);
+ const front=createCentralServer({publicOrigin,accountsOrigin,ownerAccountId:ids.owner,mount:'/me',title:'我的 Muse',authorizationIntervalMs:100,bindings,
+  people:{libaogang:{backendOrigin,getBackendCookie:async()=>'dsh=li',claim:{name:'李保刚',department:'技术部'}}}});
+ const origin=await listen(t,front);
+ const request=(path,who)=>fetch(origin+path,{redirect:'manual',headers:who?{cookie:'__Host-muse='+who}:{}});
+ return {ids,file,bindings,request,requests,profileReads};
+}
+
+test('a claimed host is locked to the first matching sign-in and refuses everyone else',async t=>{
+ const f=await claimFixture(t);
+ for(const who of ['carol','outsider','sales']){
+  const response=await f.request('/me/',who);
+  assert.equal(response.status,403,who);
+  assert.match(await response.text(),/还没开通/u);
+ }
+ const owner=await f.request('/me/','owner');
+ assert.equal(owner.status,303);
+ assert.equal(owner.headers.get('location'),'/central/');
+ assert.equal(f.bindings.get('libaogang'),undefined);
+ assert.deepEqual(f.requests,[]);
+ const li=await f.request('/me/','li');
+ assert.equal(li.status,200);
+ assert.equal(await li.text(),'host li');
+ assert.equal(f.bindings.get('libaogang'),f.ids.li);
+ assert.deepEqual(JSON.parse(await readFile(f.file,'utf8')),{libaogang:f.ids.li});
+ assert.equal((await f.request('/me/','twin')).status,403,'the same name and department cannot take a locked host');
+ const reads=f.profileReads.length;
+ assert.equal((await f.request('/me/bundle.js','li')).status,200);
+ assert.equal(f.profileReads.length,reads,'a bound account is routed without reading its profile again');
+ assert.deepEqual(f.requests,['dsh=li','dsh=li']);
+});
+
+test('person bindings are written once and survive a restart',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-person-bindings-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'bindings.json'),first='1111111111111111',second='2222222222222222';
+ const store=await openBindingStore(file);
+ assert.deepEqual(await Promise.all([store.claim('libaogang',first),store.claim('libaogang',second)]),[true,false]);
+ assert.equal(await store.claim('libaogang',first),true);
+ assert.equal(await store.claim('qiulinen',first),false,'one account holds one host');
+ const reopened=await openBindingStore(file);
+ assert.equal(reopened.get('libaogang'),first);
+ assert.equal(reopened.get('qiulinen'),undefined);
+ await writeFile(file,JSON.stringify({libaogang:first,qiulinen:first}));
+ await assert.rejects(openBindingStore(file),/Invalid person bindings/u);
+ await writeFile(file,'{');
+ await assert.rejects(openBindingStore(file),SyntaxError);
 });

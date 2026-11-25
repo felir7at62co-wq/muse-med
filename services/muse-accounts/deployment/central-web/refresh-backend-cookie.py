@@ -1,7 +1,7 @@
 """Refresh the front door's server-side browser cookies from the active Muse Web processes.
 
 Central mode refreshes the one cookie of muse-cloud.service. Person mode (a ``people`` map in the same settings)
-refreshes one cookie per person from that person's muse-person@<account id>.service.
+refreshes one cookie per person from that person's muse-person@<handle>.service.
 """
 
 import http.client
@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 UNIT = "muse-cloud.service"
 COOKIE_DIRECTORY = Path("/run/muse-central-web-auth")
 PERSON_COOKIE_DIRECTORY = Path("/run/muse-person-web-auth")
-ACCOUNT_ID = re.compile(r"[a-f0-9]{16}")
+HANDLE = re.compile(r"[a-z][a-z0-9-]{1,23}")
 BOOTSTRAP_PATTERN = r"https?://[^\s<>\"']+[?&]token=[A-Za-z0-9_-]+"
 
 
@@ -121,13 +121,13 @@ def targets(config):
     if not isinstance(people, dict) or not people:
         raise ValueError("Invalid backend settings")
     rows = []
-    for account_id, person in sorted(people.items()):
-        if not ACCOUNT_ID.fullmatch(account_id) or not isinstance(person, dict):
+    for handle, person in sorted(people.items()):
+        if not HANDLE.fullmatch(handle) or not isinstance(person, dict):
             raise ValueError("Invalid backend settings")
         target = Path(person["backendCookieFile"])
-        if target != PERSON_COOKIE_DIRECTORY / account_id:
+        if target != PERSON_COOKIE_DIRECTORY / handle:
             raise ValueError("Invalid backend settings")
-        rows.append((f"muse-person@{account_id}.service", backend_origin(person["backendOrigin"], True), target))
+        rows.append((f"muse-person@{handle}.service", backend_origin(person["backendOrigin"], True), target))
     return rows
 
 
