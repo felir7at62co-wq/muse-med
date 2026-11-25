@@ -477,11 +477,19 @@ async function claimFixture(t){
 
 test('a claimed host is locked to the first matching sign-in and refuses everyone else',async t=>{
  const f=await claimFixture(t);
- for(const who of ['carol','outsider','sales']){
-  const response=await f.request('/me/',who);
-  assert.equal(response.status,403,who);
-  assert.match(await response.text(),/还没开通/u);
- }
+ const logged=[],log=console.log;
+ console.log=line=>logged.push(line);
+ try{
+  for(const who of ['carol','outsider','sales']){
+   const response=await f.request('/me/',who);
+   assert.equal(response.status,403,who);
+   assert.match(await response.text(),/还没开通/u);
+  }
+ }finally{console.log=log;}
+ assert.deepEqual(logged,[
+  `[person-web] account ${f.ids.outsider} has the Feishu name claimed for libaogang but is not in the company directory`,
+  `[person-web] account ${f.ids.sales} has the Feishu name claimed for libaogang but is not in the claimed department`,
+ ],'only same-name sign-ins are explained, by account id');
  const owner=await f.request('/me/','owner');
  assert.equal(owner.status,303);
  assert.equal(owner.headers.get('location'),'/central/');

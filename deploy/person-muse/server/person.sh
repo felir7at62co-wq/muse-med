@@ -8,6 +8,7 @@
 #   person.sh start    <handle>                               host, self-test inside it, cookie, front door on loopback
 #   person.sh publish                                         add /me/ to nginx, test, reload; enable the units at boot
 #   person.sh status                                          people, ports and the account each host is locked to
+#   person.sh claim    <handle> <Feishu name> [dept]          change who may lock a host that is not locked yet
 #   person.sh unlock   <handle>                               forget the account a host is locked to (next match claims it)
 #   person.sh rollback <handle>                               stop that person's host; take /me/ off nginx when nobody is left
 #
@@ -157,6 +158,19 @@ PY
   chown root:muse-person-web "$WEB_CONFIG.new"; chmod 640 "$WEB_CONFIG.new"; mv "$WEB_CONFIG.new" "$WEB_CONFIG"
 }
 
+# Write /etc/muse-person/<handle>.claim.json: the Feishu name (and optional department) the first sign-in must have.
+write_claim() {
+  python3 -I - "$ETC/$ID.claim.json" "$1" "${2:-}" <<'PY' || die "the Feishu name and department must be 1-64 characters without control characters, quotes, <, >, & or /"
+import json, os, re, sys
+path, name, department = sys.argv[1:]
+text = re.compile(r"[^\x00-\x1f<>&\"'/]{1,64}")
+if not text.fullmatch(name) or (department and not text.fullmatch(department)): sys.exit(1)
+claim = {"name": name, **({"department": department} if department else {})}
+with open(path + ".new", "w", encoding="utf-8") as out: json.dump(claim, out, ensure_ascii=False)
+os.chmod(path + ".new", 0o600); os.replace(path + ".new", path)
+PY
+}
+
 # ---------- check ----------
 do_check() {
   valid_id; valid_port
@@ -270,17 +284,7 @@ YML
   chmod 600 "$ETC/$ID.env.new"; mv "$ETC/$ID.env.new" "$ETC/$ID.env"
 
   say "claim: who may lock this host"
-  if [ -n "$CLAIM_NAME" ]; then
-    python3 -I - "$ETC/$ID.claim.json" "$CLAIM_NAME" "$CLAIM_DEPARTMENT" <<'PY' || die "the Feishu name and department must be 1-64 characters without control characters, quotes, <, >, & or /"
-import json, os, re, sys
-path, name, department = sys.argv[1:]
-text = re.compile(r"[^\x00-\x1f<>&\"'/]{1,64}")
-if not text.fullmatch(name) or (department and not text.fullmatch(department)): sys.exit(1)
-claim = {"name": name, **({"department": department} if department else {})}
-with open(path + ".new", "w", encoding="utf-8") as out: json.dump(claim, out, ensure_ascii=False)
-os.chmod(path + ".new", 0o600); os.replace(path + ".new", path)
-PY
-  fi
+  if [ -n "$CLAIM_NAME" ]; then write_claim "$CLAIM_NAME" "$CLAIM_DEPARTMENT"; fi
   [ -s "$ETC/$ID.claim.json" ] || die "give the person's Feishu name: person.sh prepare $ID $PORT <Feishu name> [department]"
   echo "claim: $(cat "$ETC/$ID.claim.json")"
 
@@ -455,6 +459,20 @@ PY
   for unit in muse-person-fence muse-person-web; do echo "$unit: $(systemctl is-active "$unit" 2> /dev/null || true)"; done
 }
 
+# Change who may lock a host that is not locked yet (for example a department the company directory names differently).
+do_claim() {
+  valid_id; registered "$ID" || die "$ID is not registered"; with_lock
+  local name=${PORT:-} department=${CLAIM_NAME:-}   # person.sh claim <handle> <Feishu name> [department]
+  [ -n "$name" ] || die "give the Feishu name: person.sh claim $ID <Feishu name> [department]"
+  if [ -f "$BINDINGS" ] && python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])) else 1)' "$BINDINGS" "$ID"; then
+    die "$ID is already locked; person.sh unlock $ID first if the lock is wrong"
+  fi
+  write_claim "$name" "$department"
+  write_web_config
+  if systemctl is-active -q muse-person-web.service; then systemctl restart muse-person-web.service; fi
+  echo "claim for $ID: $(cat "$ETC/$ID.claim.json")"
+}
+
 do_unlock() {
   valid_id; registered "$ID" || die "$ID is not registered"; with_lock
   [ -f "$BINDINGS" ] || { echo "$ID is not locked"; return; }
@@ -507,7 +525,8 @@ case $cmd in
   start) do_start ;;
   publish) do_publish ;;
   status) do_status ;;
+  claim) do_claim ;;
   unlock) do_unlock ;;
   rollback) do_rollback ;;
-  *) sed -n '2,18p' "$0"; exit 64 ;;
+  *) sed -n '2,19p' "$0"; exit 64 ;;
 esac

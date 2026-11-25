@@ -22,18 +22,20 @@ function validClaim(claim) {
 }
 
 /**
- * Whether a gateway profile is the person a claim names: a Feishu identity with exactly that name, and membership of
- * the company directory the gateway synchronizes (with the named department when the claim has one). Both come from
- * the gateway's own Feishu sign-in and directory sync, never from the browser.
+ * Why a gateway profile is not the person a claim names, or undefined when it is: the person has a Feishu identity
+ * with exactly that name (`name`), membership of the company directory the gateway synchronizes (`directory`), and
+ * the named department when the claim has one (`department`). All of it comes from the gateway's own Feishu sign-in
+ * and directory sync, never from the browser.
  */
-function matchesClaim(profile, claim) {
-  const organization = profile?.organization
-  if (organization?.status !== 'available' || !Array.isArray(organization.departments)) return false
-  const identities = Array.isArray(profile.account?.feishuIdentities) ? profile.account.feishuIdentities : []
-  if (!identities.some(identity => identity?.name === claim.name)) return false
-  return claim.department === undefined || organization.departments.some(department =>
+function claimMismatch(profile, claim) {
+  const identities = Array.isArray(profile?.account?.feishuIdentities) ? profile.account.feishuIdentities : []
+  if (!identities.some(identity => identity?.name === claim.name)) return 'name'
+  const organization = profile.organization
+  if (organization?.status !== 'available' || !Array.isArray(organization.departments)) return 'directory'
+  const inDepartment = claim.department === undefined || organization.departments.some(department =>
     department?.name === claim.department ||
     (typeof department?.path === 'string' && department.path.split(' / ').includes(claim.department)))
+  return inDepartment ? undefined : 'department'
 }
 
 /**
@@ -338,7 +340,16 @@ export function createCentralServer({
       return { status: 503 }
     }
     if (profile?.account?.id !== accountId) return { status: 403 }
-    const matches = open.filter(([, route]) => matchesClaim(profile, route.claim))
+    const matches = open.filter(([handle, route]) => {
+      const mismatch = claimMismatch(profile, route.claim)
+      // Someone with the claimed Feishu name who still does not match: say why, by account id only, so an operator
+      // can correct a department or directory problem without reading the account store.
+      if (mismatch === 'directory' || mismatch === 'department') {
+        console.log(`[person-web] account ${accountId} has the Feishu name claimed for ${handle} but ${
+          mismatch === 'directory' ? 'is not in the company directory' : 'is not in the claimed department'}`)
+      }
+      return mismatch === undefined
+    })
     if (matches.length !== 1) return { status: 403 }
     const [handle, route] = matches[0]
     return await bindings.claim(handle, accountId) ? { status: 200, accountId, route } : { status: 403 }
