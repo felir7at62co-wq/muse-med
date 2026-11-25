@@ -218,3 +218,21 @@ test('random edits keep the list packed, and undo reaches the first list', () =>
     assert.equal(cut.toJson(), first)
   }
 })
+
+test('a clip knows its shot, and the pieces of a split keep it', () => {
+  const cut = new Cut(FIRST.map((clip, index) => ({ ...clip, shot: `s${String(index + 1)}` })))
+  assert.deepEqual(cut.clips().map(clip => clip.shot), ['s1', 's2', 's3'])
+  cut.splitAt(6000)
+  assert.deepEqual(cut.clips().map(clip => clip.shot), ['s1', 's2', 's2', 's3'])
+  assert.equal(cut.join('a2'), true)
+  assert.deepEqual(cut.clips().map(clip => clip.shot), ['s1', 's2', 's3'])
+  cut.move('a3', 0)
+  assert.deepEqual(cut.clips().map(clip => [clip.id, clip.shot]), [['a3', 's3'], ['a1', 's1'], ['a2', 's2']])
+  assert.equal('shot' in new Cut(FIRST).clip('a1'), false, 'a clip without a shot shows none')
+})
+
+test('neighbours of different shots are not joined', () => {
+  const left = { id: 'p1', span: span('A', 0, 4100), take: A0 }, right = { id: 'p2', span: span('A', 4100, 8667), take: A0 }
+  assert.equal(new Cut([{ ...left, shot: 'x' }, { ...right, shot: 'x' }]).continuation('p1')?.id, 'p2')
+  assert.equal(new Cut([{ ...left, shot: 'x' }, { ...right, shot: 'y' }]).continuation('p1'), undefined)
+})

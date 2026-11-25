@@ -30,10 +30,12 @@ export interface Clip extends Span {
   readonly outMs: number
   /** 0 is muted, 1 is the original level. */
   readonly volume: number
+  /** The production's shot this clip shows, when the clip comes from one. Pieces of a split keep it. */
+  readonly shot?: string
 }
 
 /** A clip to put into the list, with the version that shows it. */
-export interface NewClip { readonly id: string; readonly span: Span; readonly take: Take }
+export interface NewClip { readonly id: string; readonly span: Span; readonly take: Take; readonly shot?: string }
 
 /** The shortest clip a trim or split leaves behind. */
 export const MIN_CLIP_MS = 100
@@ -68,14 +70,16 @@ export function covers(take: Span, span: Span): boolean {
   return take.video === span.video && take.from <= span.from + 1 && take.to >= span.to - 1
 }
 
-function rowOf({ id, span, take }: NewClip): Row {
+function rowOf({ id, span, take, shot }: NewClip): Row {
   const [lo, hi] = rangeOf(take, span)
-  return { id, video: span.video, from: span.from, to: span.to, take: take.key, source: take.source, lo, hi, inMs: lo, outMs: hi, volume: 1, volumeBeforeMute: 1, trims: {} }
+  const row: Row = { id, video: span.video, from: span.from, to: span.to, take: take.key, source: take.source, lo, hi, inMs: lo, outMs: hi, volume: 1, volumeBeforeMute: 1, trims: {} }
+  return shot === undefined ? row : { ...row, shot }
 }
 
 function clipOf(row: Row): Clip {
-  const { id, video, from, to, take, source, lo, hi, inMs, outMs, volume } = row
-  return { id, video, from, to, take, source, lo, hi, inMs, outMs, volume }
+  const { id, video, from, to, take, source, lo, hi, inMs, outMs, volume, shot } = row
+  const clip: Clip = { id, video, from, to, take, source, lo, hi, inMs, outMs, volume }
+  return shot === undefined ? clip : { ...clip, shot }
 }
 
 const listOf = (rows: Rows): string => `${JSON.stringify(rows.map(clipOf), null, 2)}\n`
@@ -230,7 +234,7 @@ export class Cut {
   }
 
   /**
-   * The next clip, when it goes on where this one stops: same video, same version, no cut between them in the media.
+   * The next clip, when it goes on where this one stops: same video, same shot, same version, no cut between them in the media.
    * @param id - The clip.
    * @returns The next clip, or undefined.
    */
@@ -238,7 +242,7 @@ export class Cut {
     const index = this.#present.findIndex(row => row.id === id)
     const left = this.#present[index], right = this.#present[index + 1]
     if (left === undefined || right === undefined) return undefined
-    const goesOn = left.video === right.video && left.take === right.take && left.source === right.source && left.hi === right.lo && Math.abs(left.to - right.from) < 1
+    const goesOn = left.video === right.video && left.shot === right.shot && left.take === right.take && left.source === right.source && left.hi === right.lo && Math.abs(left.to - right.from) < 1
     return goesOn ? clipOf(right) : undefined
   }
 
