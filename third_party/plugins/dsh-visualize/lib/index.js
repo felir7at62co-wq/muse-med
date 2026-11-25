@@ -439,6 +439,63 @@ function workspaceFiles(ctx, exec) {
 		}
 	};
 }
+//#endregion
+//#region src/confine.ts
+/**
+* The document of a card that shows live data. Its script is written by a
+* model that has read other people's text, and the card holds figures, so the
+* document reaches no host at all: not by a load, not by a request, and not by
+* the ways a Content-Security-Policy does not cover.
+*
+* - The policy allows inline script and style, and `blob:` and `data:` alone.
+* - A frame may navigate itself, and the address can carry the figures. The
+*   model's document therefore stands in a second frame inside one of this
+*   plugin's own: the outer document allows no framed address, so the inner
+*   one can go nowhere. The outer document only passes messages on.
+* - A resource hint connects to its host without asking the policy, and so
+*   does a peer connection. The guard, which runs first in the inner document,
+*   takes both away: no script can make or parse a `<link>` there, nor a frame
+*   whose own fresh globals would have them again. Markup a script parses goes
+*   through a Trusted Types policy no script can replace.
+*
+* A browser without Trusted Types gets no live data in its cards (see
+* {@link canConfine}). DOM-free, so the node-side specs exercise it directly;
+* `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
+*
+* @module @nagi-ovo/dsh-visualize/confine
+*/
+const LOCAL = "blob: data:";
+[
+	"default-src 'none'",
+	`script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${LOCAL}`,
+	`style-src 'unsafe-inline' ${LOCAL}`,
+	`img-src ${LOCAL}`,
+	`font-src ${LOCAL}`,
+	`media-src ${LOCAL}`,
+	"worker-src blob:",
+	"connect-src 'none'",
+	"frame-src 'none'",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"webrtc 'block'"
+].join("; ");
+/**
+* Elements a live card's document never holds: resource hints and loads by
+* `<link>`, documents with their own globals, and `<meta>` and `<base>`.
+*/
+const DENIED_ELEMENTS = [
+	"link",
+	"meta",
+	"base",
+	"iframe",
+	"frame",
+	"frameset",
+	"object",
+	"embed",
+	"fencedframe",
+	"portal"
+];
 String.raw`
   function still() {
     return document.documentElement.hasAttribute('data-viz-still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -687,6 +744,16 @@ const LINT_RULES = {
 		message: "image from a host the card blocks",
 		fix: "write data-viz-src=\"<the same URL>\" instead of src; the tool fetches the image and embeds it in the card"
 	},
+	VZ012: {
+		severity: "error",
+		message: "a card with live sources loads nothing from outside",
+		fix: "inline it, or draw it with SVG or canvas; fonts are the system ones"
+	},
+	VZ013: {
+		severity: "error",
+		message: "a card with live sources holds no frame, object, link, meta or base element",
+		fix: "delete the element"
+	},
 	VZ101: {
 		severity: "warn",
 		message: "hard-coded colour, which ignores the host theme",
@@ -737,11 +804,12 @@ const LINT_RULES = {
 * Lint one fragment against the inline contract.
 * @param fragment - the markup the card would render.
 * @param maxBytes - deployment size ceiling for one fragment.
+* @param live - whether the card declares live sources, and so loads nothing from outside.
 * @returns the size and every finding; the caller decides what to reject.
 */
-function lintFragment(fragment, maxBytes) {
+function lintFragment(fragment, maxBytes, live = false) {
 	const sizeBytes = new TextEncoder().encode(fragment).length;
-	const sink = new FindingSink(fragment);
+	const sink = new FindingSink(fragment, live);
 	if (fragment.trim().length === 0) {
 		sink.add("VZ001", 0, 0);
 		return {
@@ -788,6 +856,7 @@ const RULE_STAGES = [
 	["escaped-markup", (doc, sink) => checkEscapedMarkup(doc, sink)],
 	["resources", (doc, sink) => checkResources(doc, sink)],
 	["forms", (doc, sink) => checkForms(doc, sink)],
+	["live", (doc, sink) => checkLive(doc, sink)],
 	["scripts", (doc, sink) => checkScripts(doc, sink)],
 	["styles", (doc, sink) => checkStyles(doc, sink)],
 	["ids", (doc, sink) => checkIds(doc, sink)]
@@ -872,12 +941,18 @@ function formatFindings(findings) {
 }
 /** Collects findings with positions resolved against the fragment. */
 var FindingSink = class {
+	live;
 	src;
 	lineStarts = [0];
 	items = [];
 	/** Index into {@link items} per code and offset. */
 	seen = /* @__PURE__ */ new Map();
-	constructor(src) {
+	/**
+	* @param src - the fragment.
+	* @param live - whether the card declares live sources, and so loads nothing from outside.
+	*/
+	constructor(src, live = false) {
+		this.live = live;
 		this.src = src;
 		for (let i = src.indexOf("\n"); i !== -1; i = src.indexOf("\n", i + 1)) this.lineStarts.push(i + 1);
 	}
@@ -1494,6 +1569,11 @@ function scanCss(src, from, to) {
 function checkSkeleton(doc, sink) {
 	for (const m of doc.markup.matchAll(/<!doctype\b|<\s*(?:\/\s*)?(?:html|head|body)\b/giu)) sink.add("VZ003", m.index, m[0].length, JSON.stringify(m[0]));
 }
+/** VZ013: an element the document of a card with live sources never holds. */
+function checkLive(doc, sink) {
+	if (!sink.live) return;
+	for (const tag of doc.tags) if (!tag.closing && DENIED_ELEMENTS.some((name) => name === tag.name)) sink.add("VZ013", tag.start, tag.name.length + 1, `<${tag.name}>`);
+}
 /** Escape sequences that only appear in markup when it was JSON-stringified. */
 const ESCAPE_SEQ = /\\[nrt]/gu;
 /**
@@ -1616,7 +1696,11 @@ function reportUrl(sink, raw, offset, context, importMap, cap, image = false) {
 		return;
 	}
 	const host = parsed.host.toLowerCase();
-	if (!ALLOWED_HOSTS.includes(host)) {
+	if (sink.live && !image) {
+		sink.add("VZ012", at, url.length, host || url, cap);
+		return;
+	}
+	if (sink.live || !ALLOWED_HOSTS.includes(host)) {
 		const embeddable = image && (scheme === void 0 || scheme === "http" || scheme === "https");
 		sink.add(embeddable ? "VZ011" : "VZ005", at, url.length, `${host || url} is not on the allowlist`, cap);
 		return;
@@ -2990,7 +3074,7 @@ var FragmentLintGate = class {
 	* @throws Error with the coded findings when any error remains.
 	*/
 	check(input) {
-		const { sizeBytes, findings } = lintFragment(input.fragment, input.maxBytes);
+		const { sizeBytes, findings } = lintFragment(input.fragment, input.maxBytes, input.live);
 		const placed = input.base === void 0 ? findings.map((finding) => ({
 			finding,
 			origin: "new"
@@ -3306,7 +3390,8 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				fragment,
 				maxBytes: maxFragmentBytes,
 				sessionId,
-				base
+				base,
+				live: uses.length > 0
 			});
 			assertDeclared(fragment, uses);
 			const title = action === "update" ? required(args.title, "title", action).trim() : args.title?.trim() || "Visualization";
