@@ -619,3 +619,14 @@ test('a new pick on a hidden route is refused, while a ref a Bot or default alre
     { provider: 'muse-cloud-yunying', model: 'gpt-6-sol', checked: false },
   ])
 })
+
+test('a bare model id offered only by a hidden route is refused as a new pick, and kept by a Bot that stored it', async () => {
+  const { rt } = hiddenRouteBench(undefined)
+  const served = { 'muse-cloud-yunying': [{ id: 'gpt-6-sol', name: 'gpt-6-sol', selectable: false }], 'muse-cloud-ark': [{ id: 'glm-5.3-flash', name: 'glm-5.3-flash' }] }
+  rt.ctx.llm.listProviders = () => Object.keys(served).map(id => ({ id, name: 'Muse' }))
+  rt.ctx.llm.listModels = async id => served[id]
+  // create_bot (no stored ref) and update_bot (another model stored) with the bare id.
+  await assert.rejects(rt.resolveModel('gpt-6-sol'), /not available/)
+  await assert.rejects(rt.resolveModel('gpt-6-sol', ['muse-cloud-ark/glm-5.3-flash']), /not available\. Available models: muse-cloud-ark\/glm-5\.3-flash$/)
+  assert.equal(await rt.resolveModel('gpt-6-sol', ['muse-cloud-yunying/gpt-6-sol']), 'muse-cloud-yunying/gpt-6-sol')
+})

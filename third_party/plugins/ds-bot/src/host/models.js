@@ -279,12 +279,15 @@ export function install(rt) {
     if (exact && (exact.selectable !== false || stored.includes(exact.ref))) return exact.ref
     const key = normalize(wanted)
     const matching = entries.filter(entry => normalize(entry.id) === key || normalize(entry.name) === key)
-    // A model id offered by several routes is one model: the first offered route serves it.
+    // What a Bot already stored keeps its route; otherwise a bare id reaches only routes open to new picks,
+    // and a model id offered by several of them is one model, served by the first.
+    const kept = matching.find(entry => stored.includes(entry.ref))
+    if (kept) return kept.ref
     const offered = matching.filter(entry => entry.selectable !== false)
-    const named = (offered.length > 0 ? offered : matching).filter((entry, at, list) =>
+    const named = offered.filter((entry, at, list) =>
       !entry.provider.startsWith('muse-cloud-') || list.findIndex(other => other.provider.startsWith('muse-cloud-') && other.id === entry.id) === at)
     if (named.length === 1) return named[0].ref
-    const known = entries.map(entry => entry.ref).join(', ') || 'none'
+    const known = entries.filter(entry => entry.selectable !== false || stored.includes(entry.ref)).map(entry => entry.ref).join(', ') || 'none'
     throw new Error(named.length > 1
       ? `Model ${wanted} is served by more than one provider; use one of ${named.map(entry => entry.ref).join(', ')}`
       : `Model ${wanted} is not available. Available models: ${known}`)
