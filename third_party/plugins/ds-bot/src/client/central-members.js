@@ -112,7 +112,6 @@ export function CentralMembers() {
   const [state, setState] = useState(null)
   const [error, setError] = useState('')
   const [revision, refresh] = useState(0)
-  const [search, setSearch] = useState('')
   const [visible, setVisible] = useState(PAGE)
   const [menu, setMenu] = useState(null)
   const [dialog, setDialog] = useState(null)
@@ -131,18 +130,14 @@ export function CentralMembers() {
   const closeMenu = restore => { if (restore) menu?.trigger.focus(); setMenu(null) }
   const chosen = mode => { setDialog({ member: menu.member, mode, trigger: menu.trigger }); setMenu(null) }
   const closeDialog = () => { dialog?.trigger.focus(); setDialog(null) }
-  const matches = (state?.members ?? []).filter(member =>
-    [member.name, ...member.groups.map(group => group.name)].some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
+  const members = state?.members ?? []
   return h('section', { className: 'bt-central', 'aria-label': t('Company members') },
     h('button', { type: 'button', className: 'bt-central-plain bt-central-expand', 'aria-expanded': expanded,
       onClick: () => setExpanded(open => !open) }, t('Company members'), h(expanded ? ChevronDownIcon : ChevronRightIcon)),
     expanded ? h('div', { className: 'bt-central' },
       error ? h('div', { className: 'bt-hint', role: 'alert' }, error, h('button', { type: 'button', className: 'bt-central-plain', onClick: reload }, t('Refresh'))) : null,
       state === null && !error ? h('p', { className: 'bt-hint', role: 'status' }, t('Loading members…')) : null,
-      state !== null ? h('input', { type: 'search', className: 'bt-central-search', 'aria-label': t('Find a member'), placeholder: t('Find a member'),
-        value: search, onChange: event => { setSearch(event.currentTarget.value); setVisible(PAGE) } }) : null,
-      state !== null && matches.length === 0 ? h('p', { className: 'bt-hint' }, t('No matching members')) : null,
-      matches.slice(0, visible).map(member => h('div', { key: member.id, className: 'bt-central-row' },
+      members.slice(0, visible).map(member => h('div', { key: member.id, className: 'bt-central-row' },
         h('button', { type: 'button', className: 'bt-row', onClick: event => setDialog({ member, mode: 'details', trigger: event.currentTarget }),
           onContextMenu: event => { event.preventDefault(); pick(member, event.currentTarget, event.clientX, event.clientY) } },
           h(BotAvatar, { bot: { id: member.id, name: member.name }, size: 30 }),
@@ -151,7 +146,7 @@ export function CentralMembers() {
             h('span', { className: 'bt-row-preview' }, t(member.disabled ? 'Account disabled' : 'Waiting for desktop 2.0')))),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('Member actions'),
           onClick: event => { const box = event.currentTarget.getBoundingClientRect(); pick(member, event.currentTarget, box.left, box.bottom) } }, h(DotsIcon)))),
-      visible < matches.length ? h('button', { type: 'button', className: 'bt-central-plain', onClick: () => setVisible(value => value + PAGE) }, t('Show more members')) : null) : null,
+      visible < members.length ? h('button', { type: 'button', className: 'bt-central-plain', onClick: () => setVisible(value => value + PAGE) }, t('Show more members')) : null) : null,
     menu ? h(MemberMenu, { menu, close: closeMenu, choose: chosen }) : null,
     dialog ? h(MemberDialog, { ...dialog, close: closeDialog, refresh: reload }) : null)
 }

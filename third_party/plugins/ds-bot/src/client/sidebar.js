@@ -1354,8 +1354,7 @@ export const SIDEBAR_CSS = `
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }
 .bt-central-plain:disabled { opacity:.5; cursor:default; }
 .bt-central-expand { display:flex; align-items:center; justify-content:space-between; text-align:left; }
-.bt-central-search { margin:4px 6px 2px; }
-.bt-central-search, .bt-central-dialog input { border:1px solid var(--bt-line); border-radius:6px; padding:6px; font:inherit; color:inherit; background:transparent; min-width:0; }
+.bt-central-dialog input { border:1px solid var(--bt-line); border-radius:6px; padding:6px; font:inherit; color:inherit; background:transparent; min-width:0; }
 .bt-central-row { position:relative; display:flex; align-items:center; }
 .bt-central-row .bt-row { flex:1; min-width:0; }
 .bt-central-row > .bt-round { flex:none; }
@@ -1376,7 +1375,11 @@ export const SIDEBAR_CSS = `
 .bt-confirm-go{height:28px;padding:0 14px;border:0;border-radius:999px;background:var(--bt-accent);color:var(--bt-accent-ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:opacity .12s ease}
 .bt-confirm-go:hover:not(:disabled){opacity:.9}
 .bt-confirm-go:disabled{opacity:.6;cursor:default}
-.bt-side-top .bt-brand{cursor:default;padding-left:6px;gap:8px}
+/* The open column's top row seats four buttons beside the brand. Each keeps a fixed circle
+   that fits the narrowest column, instead of shrinking into an oval there. */
+.bt-side .bt-side-top{gap:6px;min-height:36px}
+.bt-side-top>.bt-round{flex:none;width:28px;height:28px}
+.bt-side-top .bt-brand{cursor:default;padding-left:6px;padding-right:0;gap:8px}
 .bt-account.bt-me{flex:0 1 auto;width:auto;max-width:150px;min-width:0;height:36px;gap:6px;align-items:center;padding:0 12px 0 5px;border-radius:999px;background:color-mix(in srgb,var(--bt-ink) 5%,var(--bt-sidebar));color:var(--bt-ink);font:inherit;font-size:13px;font-weight:500}
 .bt-account.bt-me:hover,.bt-account.bt-me[aria-expanded=true]{background:color-mix(in srgb,var(--bt-ink) 9%,var(--bt-sidebar))}
 .bt-account.bt-me .bt-you{width:26px;height:26px;background:none!important}

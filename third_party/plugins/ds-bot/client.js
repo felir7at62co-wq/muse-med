@@ -2017,14 +2017,12 @@ var JA = {
   "This task changed. Refresh and try again": "このタスクは変更されました。更新してからもう一度お試しください",
   // Company members (Muse Central)
   "Company members": "社内メンバー",
-  "Find a member": "メンバーを検索",
   "Waiting for desktop 2.0": "デスクトップ 2.0 の接続待ち",
   "Account disabled": "アカウント停止中",
   "Member details": "メンバーの詳細",
   "Edit groups": "グループを編集",
   "Disable account": "アカウントを停止",
   "Enable account": "アカウントを有効化",
-  "No matching members": "一致するメンバーはいません",
   "Show more members": "さらにメンバーを表示",
   "Central member list unavailable": "社内メンバーを読み込めません",
   "Sign in with an administrator Muse account.": "管理者の Muse アカウントでサインインしてください。",
@@ -4675,14 +4673,12 @@ var KO = {
   "This task changed. Refresh and try again": "이 작업이 변경되었습니다. 새로고침한 후 다시 시도하세요",
   // Company members (Muse Central)
   "Company members": "회사 구성원",
-  "Find a member": "구성원 검색",
   "Waiting for desktop 2.0": "데스크톱 2.0 연결 대기 중",
   "Account disabled": "계정 비활성화됨",
   "Member details": "구성원 정보",
   "Edit groups": "그룹 편집",
   "Disable account": "계정 비활성화",
   "Enable account": "계정 활성화",
-  "No matching members": "일치하는 구성원이 없습니다",
   "Show more members": "구성원 더 보기",
   "Central member list unavailable": "회사 구성원 목록을 불러올 수 없습니다",
   "Sign in with an administrator Muse account.": "관리자 Muse 계정으로 로그인하세요.",
@@ -7334,14 +7330,12 @@ var ES = {
   "This task changed. Refresh and try again": "Esta tarea ha cambiado. Actualiza e inténtalo de nuevo",
   // Company members (Muse Central)
   "Company members": "Miembros de la empresa",
-  "Find a member": "Buscar un miembro",
   "Waiting for desktop 2.0": "Pendiente del escritorio 2.0",
   "Account disabled": "Cuenta desactivada",
   "Member details": "Detalles del miembro",
   "Edit groups": "Editar grupos",
   "Disable account": "Desactivar cuenta",
   "Enable account": "Activar cuenta",
-  "No matching members": "No hay miembros que coincidan",
   "Show more members": "Mostrar más miembros",
   "Central member list unavailable": "La lista de miembros de la empresa no está disponible",
   "Sign in with an administrator Muse account.": "Inicia sesión con una cuenta de Muse de administrador.",
@@ -9949,14 +9943,12 @@ var FR = {
   "This task changed. Refresh and try again": "Cette tâche a changé. Actualisez et réessayez",
   // Company members (Muse Central)
   "Company members": "Membres de l’entreprise",
-  "Find a member": "Rechercher un membre",
   "Waiting for desktop 2.0": "En attente de la version bureau 2.0",
   "Account disabled": "Compte désactivé",
   "Member details": "Détails du membre",
   "Edit groups": "Modifier les groupes",
   "Disable account": "Désactiver le compte",
   "Enable account": "Activer le compte",
-  "No matching members": "Aucun membre correspondant",
   "Show more members": "Afficher plus de membres",
   "Central member list unavailable": "Liste des membres de l’entreprise indisponible",
   "Sign in with an administrator Muse account.": "Connectez-vous avec un compte Muse administrateur.",
@@ -12607,14 +12599,12 @@ var DE = {
   "This task changed. Refresh and try again": "Diese Aufgabe wurde geändert. Aktualisiere und versuche es erneut",
   // Company members (Muse Central)
   "Company members": "Firmenmitglieder",
-  "Find a member": "Mitglied suchen",
   "Waiting for desktop 2.0": "Wartet auf Desktop 2.0",
   "Account disabled": "Konto deaktiviert",
   "Member details": "Mitgliedsdetails",
   "Edit groups": "Gruppen bearbeiten",
   "Disable account": "Konto deaktivieren",
   "Enable account": "Konto aktivieren",
-  "No matching members": "Keine passenden Mitglieder",
   "Show more members": "Weitere Mitglieder anzeigen",
   "Central member list unavailable": "Mitgliederliste der Firma nicht verfügbar",
   "Sign in with an administrator Muse account.": "Melde dich mit einem Muse-Administratorkonto an.",
@@ -15166,14 +15156,12 @@ var ZH = {
   "This session is still running. Wait for it to finish, or stop it.": "这个会话还在运行。等它结束，或先停止它。",
   // Company members (Muse Central)
   "Company members": "公司成员",
-  "Find a member": "搜索成员",
   "Waiting for desktop 2.0": "待接入桌面端",
   "Account disabled": "账号已停用",
   "Member details": "查看成员",
   "Edit groups": "调整分组",
   "Disable account": "停用账号",
   "Enable account": "启用账号",
-  "No matching members": "没有符合条件的成员",
   "Show more members": "显示更多成员",
   "Central member list unavailable": "暂时无法读取公司成员",
   "Sign in with an administrator Muse account.": "请用管理员 Muse 账号登录",
@@ -40169,7 +40157,6 @@ function CentralMembers() {
   const [state, setState] = (0, import_react53.useState)(null);
   const [error, setError] = (0, import_react53.useState)("");
   const [revision2, refresh] = (0, import_react53.useState)(0);
-  const [search, setSearch] = (0, import_react53.useState)("");
   const [visible, setVisible] = (0, import_react53.useState)(PAGE2);
   const [menu, setMenu] = (0, import_react53.useState)(null);
   const [dialog, setDialog] = (0, import_react53.useState)(null);
@@ -40200,7 +40187,7 @@ function CentralMembers() {
     dialog?.trigger.focus();
     setDialog(null);
   };
-  const matches2 = (state?.members ?? []).filter((member) => [member.name, ...member.groups.map((group) => group.name)].some((value) => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
+  const members = state?.members ?? [];
   return (0, import_react53.createElement)(
     "section",
     { className: "bt-central", "aria-label": t("Company members") },
@@ -40215,19 +40202,7 @@ function CentralMembers() {
       { className: "bt-central" },
       error ? (0, import_react53.createElement)("div", { className: "bt-hint", role: "alert" }, error, (0, import_react53.createElement)("button", { type: "button", className: "bt-central-plain", onClick: reload }, t("Refresh"))) : null,
       state === null && !error ? (0, import_react53.createElement)("p", { className: "bt-hint", role: "status" }, t("Loading members…")) : null,
-      state !== null ? (0, import_react53.createElement)("input", {
-        type: "search",
-        className: "bt-central-search",
-        "aria-label": t("Find a member"),
-        placeholder: t("Find a member"),
-        value: search,
-        onChange: (event) => {
-          setSearch(event.currentTarget.value);
-          setVisible(PAGE2);
-        }
-      }) : null,
-      state !== null && matches2.length === 0 ? (0, import_react53.createElement)("p", { className: "bt-hint" }, t("No matching members")) : null,
-      matches2.slice(0, visible).map((member) => (0, import_react53.createElement)(
+      members.slice(0, visible).map((member) => (0, import_react53.createElement)(
         "div",
         { key: member.id, className: "bt-central-row" },
         (0, import_react53.createElement)(
@@ -40259,7 +40234,7 @@ function CentralMembers() {
           }
         }, (0, import_react53.createElement)(DotsIcon))
       )),
-      visible < matches2.length ? (0, import_react53.createElement)("button", { type: "button", className: "bt-central-plain", onClick: () => setVisible((value) => value + PAGE2) }, t("Show more members")) : null
+      visible < members.length ? (0, import_react53.createElement)("button", { type: "button", className: "bt-central-plain", onClick: () => setVisible((value) => value + PAGE2) }, t("Show more members")) : null
     ) : null,
     menu ? (0, import_react53.createElement)(MemberMenu, { menu, close: closeMenu, choose: chosen }) : null,
     dialog ? (0, import_react53.createElement)(MemberDialog, { ...dialog, close: closeDialog, refresh: reload }) : null
@@ -41693,8 +41668,7 @@ var SIDEBAR_CSS = `
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }
 .bt-central-plain:disabled { opacity:.5; cursor:default; }
 .bt-central-expand { display:flex; align-items:center; justify-content:space-between; text-align:left; }
-.bt-central-search { margin:4px 6px 2px; }
-.bt-central-search, .bt-central-dialog input { border:1px solid var(--bt-line); border-radius:6px; padding:6px; font:inherit; color:inherit; background:transparent; min-width:0; }
+.bt-central-dialog input { border:1px solid var(--bt-line); border-radius:6px; padding:6px; font:inherit; color:inherit; background:transparent; min-width:0; }
 .bt-central-row { position:relative; display:flex; align-items:center; }
 .bt-central-row .bt-row { flex:1; min-width:0; }
 .bt-central-row > .bt-round { flex:none; }
@@ -41715,7 +41689,11 @@ var SIDEBAR_CSS = `
 .bt-confirm-go{height:28px;padding:0 14px;border:0;border-radius:999px;background:var(--bt-accent);color:var(--bt-accent-ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:opacity .12s ease}
 .bt-confirm-go:hover:not(:disabled){opacity:.9}
 .bt-confirm-go:disabled{opacity:.6;cursor:default}
-.bt-side-top .bt-brand{cursor:default;padding-left:6px;gap:8px}
+/* The open column's top row seats four buttons beside the brand. Each keeps a fixed circle
+   that fits the narrowest column, instead of shrinking into an oval there. */
+.bt-side .bt-side-top{gap:6px;min-height:36px}
+.bt-side-top>.bt-round{flex:none;width:28px;height:28px}
+.bt-side-top .bt-brand{cursor:default;padding-left:6px;padding-right:0;gap:8px}
 .bt-account.bt-me{flex:0 1 auto;width:auto;max-width:150px;min-width:0;height:36px;gap:6px;align-items:center;padding:0 12px 0 5px;border-radius:999px;background:color-mix(in srgb,var(--bt-ink) 5%,var(--bt-sidebar));color:var(--bt-ink);font:inherit;font-size:13px;font-weight:500}
 .bt-account.bt-me:hover,.bt-account.bt-me[aria-expanded=true]{background:color-mix(in srgb,var(--bt-ink) 9%,var(--bt-sidebar))}
 .bt-account.bt-me .bt-you{width:26px;height:26px;background:none!important}

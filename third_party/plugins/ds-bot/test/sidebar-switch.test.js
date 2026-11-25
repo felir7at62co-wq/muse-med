@@ -524,6 +524,20 @@ test('the rail spaces its icons on the open column\'s rhythm', () => {
   assert.match(bodyOf('.bt-rail'), /(^|;)gap:6px/)
 })
 
+// The open column's top row seats four buttons beside the brand. Left to shrink, the
+// narrowest column squeezed them into ovals: each keeps one square box under the round
+// corner, sized so the brand and all four fit that column (SIDEBAR_MIN).
+test('the open column\'s top-row buttons stay circles at every column width', () => {
+  const all = [...rulesOf(SHELL_CSS), ...rulesOf(SIDEBAR_CSS)]
+  const bodyOf = selector => all.filter(rule => rule.selector === selector).map(rule => rule.body).pop() ?? ''
+  const box = bodyOf('.bt-side-top>.bt-round')
+  assert.match(box, /(^|;)flex:none/)
+  const side = /(^|;)width:(\d+px)/.exec(box)?.[2]
+  assert.ok(side, 'the top-row button has its own width')
+  assert.equal(/(^|;)height:(\d+px)/.exec(box)?.[2], side)
+  assert.match(bodyOf('.bt-round'), /(^|;)border-radius:50%/)
+})
+
 // The Plugins shortcut calls DSH's plugin page; a host without that navigation
 // face has no page to open, so the button stays out of the foot entirely.
 test('the Plugins shortcut stays out where the host has no plugin navigation', () => {
