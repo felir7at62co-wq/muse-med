@@ -91,7 +91,7 @@ export function BotCard({ callId, block, hold, visualizePrompt, visualizeSession
       callId={`bubble:${callId}`}
       prompt={visualizePrompt}
       stateKey={cardStateKey(visualizeSession, meta.path, callId)}
-      place={{ live: visualizeLive, sessionId: visualizeSession, seq: block.seq }}
+      place={{ live: visualizeLive, sessionId: visualizeSession, seq: block.seq, callId }}
       lang={lang}
     />
   )

@@ -33,8 +33,8 @@ import { SKILL_BODY_PATH, SKILL_RESOURCE_DIR } from './skill.ts'
 import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
-import type { BridgeReading, DataSource, VisualizeBridge } from './bridge.ts'
-import { dataKey, dataParamsFrom, type CardData, type DataParams } from './data-protocol.ts'
+import type { BridgeReading, DataCaller, DataSource, VisualizeBridge } from './bridge.ts'
+import { dataKey, dataParamsFrom, isRefused, type CardData, type DataParams } from './data-protocol.ts'
 import {
   applyFragmentPatch,
   isVisualizeMode,
@@ -318,7 +318,8 @@ export function visualizeTool(
         limits: imageLimits,
         signal: exec.signal,
       })
-      const readings = await Promise.all(uses.map(use => use.read(sessionId)))
+      const caller: DataCaller = { sessionId, messages: () => exec.agent?.session.deriveMessages() ?? [] }
+      const readings = await Promise.all(uses.map(use => use.read(caller)))
       // Read as optional: specs drive execute without a signal.
       const signal: AbortSignal | undefined = exec.signal
       signal?.throwIfAborted()
@@ -354,6 +355,7 @@ export function visualizeTool(
       const data = uses.map(({ source, params }, index): CardData => ({
         source: source.name, label: source.label, params, reading: readings[index]!.reading,
       }))
+      if (sessionId !== undefined && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data)
       return {
         action,
         path: target.displayPath,
@@ -390,7 +392,7 @@ export function visualizeTool(
 interface DeclaredUse {
   readonly source: DataSource
   readonly params: DataParams
-  readonly read: (sessionId: string | undefined) => Promise<BridgeReading>
+  readonly read: (caller: DataCaller) => Promise<BridgeReading>
 }
 
 /**
@@ -414,7 +416,7 @@ function declaredUses(list: readonly { readonly source: string; readonly params?
     const key = dataKey(source.name, params)
     if (seen.has(key)) return []
     seen.add(key)
-    return [{ source, params, read: sessionId => bridge.read(source, { params, sessionId }) } satisfies DeclaredUse]
+    return [{ source, params, read: caller => bridge.read(source, { params, caller }) } satisfies DeclaredUse]
   })
 }
 
@@ -437,7 +439,7 @@ function assertDeclared(fragment: string, uses: readonly DeclaredUse[]): void {
 
 /**
  * The model-facing lines on the live sources: what each one reported when the
- * card was made.
+ * card was made. A refused source is named with who may have it, and nothing else.
  * @param uses - the declared sources.
  * @param readings - their readings, in the same order.
  * @returns the report.
@@ -445,6 +447,7 @@ function assertDeclared(fragment: string, uses: readonly DeclaredUse[]): void {
 function dataReport(uses: readonly DeclaredUse[], readings: readonly BridgeReading[]): string {
   return ['Live sources now:', ...uses.map(({ source }, index) => {
     const { reading, summary } = readings[index]!
+    if (isRefused(reading)) return `- ${source.name}: refused. ${summary}`
     return 'failure' in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`
   })].join('\n')
 }

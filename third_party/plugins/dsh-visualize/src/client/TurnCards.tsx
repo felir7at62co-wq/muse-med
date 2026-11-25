@@ -176,7 +176,7 @@ export function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visua
           callId={`turn-tail:${card.callId}`}
           prompt={visualizePrompt}
           stateKey={cardStateKey(visualizeSession, card.meta.path, card.callId)}
-          place={{ live: visualizeLive, sessionId: visualizeSession, seq: card.seq }}
+          place={{ live: visualizeLive, sessionId: visualizeSession, seq: card.seq, callId: card.callId }}
           lang={lang}
         />
       ))}

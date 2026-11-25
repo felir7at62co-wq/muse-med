@@ -1,8 +1,8 @@
 /**
  * The card's side of `dshViz.data`. A frame runs model-written script, so the
  * card decides: only messages from its own frame window count, only a source
- * the call declared is read (the persisted meta says which, never the
- * message), and a frame holds a bounded number of subscriptions. Reads change
+ * the call declared and was given is read (the persisted meta says which,
+ * never the message), and a frame holds a bounded number of subscriptions. Reads change
  * nothing, so they need no gesture.
  *
  * Only the newest card of a conversation follows its sources. An older one,
@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { dataKey, grantedParams, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, readDataMessage, type CardData, type DataParams, type DataReading } from '../data-protocol.ts'
+import { dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, readDataMessage, type CardData, type DataParams, type DataReading } from '../data-protocol.ts'
 import type { DataFeed, DataHold } from './data-feed.ts'
 
 /** Where a card stands among the mounted cards of its group. */
@@ -68,6 +68,8 @@ export interface LivePlace {
   readonly live: LiveData | undefined
   readonly sessionId: string | undefined
   readonly seq: number | undefined
+  /** The call that made the card. */
+  readonly callId?: string | undefined
 }
 
 const NEVER = (): (() => void) => () => undefined
@@ -144,7 +146,7 @@ interface Subscription {
  * @param latest - where readings are kept.
  */
 export function useDataRelay(
-  frameRef: RefObject<HTMLIFrameElement | null>, token: string | undefined, { live, sessionId }: LivePlace,
+  frameRef: RefObject<HTMLIFrameElement | null>, token: string | undefined, { live, sessionId, callId }: LivePlace,
   following: boolean, data: readonly CardData[] | undefined, latest: LatestReadings,
 ): void {
   // The same declaration arrives as a new object on every render.
@@ -153,7 +155,7 @@ export function useDataRelay(
   const active = useRef(following)
   const sync = useRef<() => void>(() => undefined)
   useEffect(() => {
-    if (token === undefined || live === undefined || sessionId === undefined) return
+    if (token === undefined || live === undefined || sessionId === undefined || callId === undefined) return
     const subscriptions = new Map<number, Subscription>()
     let visible = true
     const run = (): void => {
@@ -162,7 +164,7 @@ export function useDataRelay(
           held.hold?.release()
           held.hold = undefined
         } else if (held.hold === undefined) {
-          held.hold = live.feed.watch({ source: held.source, params: held.params, sessionId }, (reading) => {
+          held.hold = live.feed.watch({ source: held.source, params: held.params, sessionId, callId }, (reading) => {
             if ('data' in reading) latest.set(dataKey(held.source, held.params), reading)
             // The frame has an opaque origin, which no target origin can name.
             frameRef.current?.contentWindow?.postMessage({ type: READING_MESSAGE_TYPE, token, id, reading }, '*')
@@ -183,7 +185,7 @@ export function useDataRelay(
         return
       }
       if (subscriptions.has(request.id) || subscriptions.size >= MAX_SUBSCRIPTIONS) return
-      const params = grantedParams(declared.current ?? [], request.source, request.params)
+      const params = grantedParams(followable(declared.current ?? []), request.source, request.params)
       if (params === undefined) return
       subscriptions.set(request.id, { source: request.source, params, hold: undefined })
       run()
@@ -203,7 +205,7 @@ export function useDataRelay(
       sync.current = () => undefined
       for (const { hold } of subscriptions.values()) hold?.release()
     }
-  }, [frameRef, token, live, sessionId, latest])
+  }, [frameRef, token, live, sessionId, callId, latest])
   useEffect(() => {
     active.current = following
     sync.current()

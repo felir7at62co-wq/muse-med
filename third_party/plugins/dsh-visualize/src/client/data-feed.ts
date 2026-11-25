@@ -5,7 +5,7 @@
  * hidden, or every card of it has scrolled away) rarely.
  */
 
-import { DATA_ROUTE_PATH, dataKey, dataReadingFrom, type DataParams, type DataReading } from '../data-protocol.ts'
+import { DATA_ROUTE_PATH, dataKey, dataReadingFrom, refusedReading, type DataParams, type DataReading } from '../data-protocol.ts'
 
 /** Wait after a reading that changed, one that did not, and one nobody sees. */
 export const FAST_MS = 5_000
@@ -16,7 +16,9 @@ export const HIDDEN_MS = 60_000
 export interface DataWatch {
   readonly source: string
   readonly params: DataParams
+  /** The call that made the card; the Host reads only what it recorded for that call. */
   readonly sessionId: string
+  readonly callId: string
 }
 
 /** A follower's hold on the feed. */
@@ -89,7 +91,7 @@ export function createDataFeed(host: DataFeedHost): DataFeed {
 
   return {
     watch(watch, show) {
-      const key = `${watch.sessionId}\n${dataKey(watch.source, watch.params)}`
+      const key = `${watch.sessionId}\n${watch.callId}\n${dataKey(watch.source, watch.params)}`
       let entry = entries.get(key)
       if (entry === undefined) {
         entry = { watch, holders: new Set(), reading: undefined, json: undefined, changed: true, at: Number.NEGATIVE_INFINITY, busy: false, timer: undefined }
@@ -129,6 +131,9 @@ const READ_TIMEOUT_MS = 30_000
 /** Text shown where the Host could not be asked at all. */
 const UNREACHABLE = '暂时读不到'
 
+/** The Host's status where it has no such card, or the card never got the source. */
+const REFUSED_STATUS = 403
+
 /**
  * Read one source through the plugin's route.
  * @param watch - what to read.
@@ -147,6 +152,8 @@ export async function readThroughRoute(watch: DataWatch, fetchImpl: typeof fetch
     if (response.ok) {
       const reading = dataReadingFrom((await response.json() as { reading?: unknown }).reading)
       if (reading !== undefined) return reading
+    } else if (response.status === REFUSED_STATUS) {
+      return refusedReading(Date.now())
     }
   } catch {
     // Offline, timed out, or not JSON: the card keeps what it has.

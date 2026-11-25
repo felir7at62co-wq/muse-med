@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DataReading } from '../src/data-protocol.ts'
+import { REFUSED_TEXT, type DataReading } from '../src/data-protocol.ts'
 import { createDataFeed, FAST_MS, HIDDEN_MS, pageDataFeed, readThroughRoute, STILL_MS, type DataFeedHost } from '../src/client/data-feed.ts'
 
 /** A clock and a service under the test's hand. */
@@ -40,7 +40,7 @@ function world() {
     },
   }
 }
-const board = { source: 'board', params: {}, sessionId: 's' }
+const board = { source: 'board', params: {}, sessionId: 's', callId: 'call-1' }
 
 describe('the feed', () => {
   it('asks again soon after a change, later when nothing changed, and rarely when nobody looks', async () => {
@@ -123,10 +123,15 @@ describe('the route', () => {
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0]!
     expect(String(url)).toBe(new URL('api/dsh-visualize/data', document.baseURI).href)
     expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin' })
-    expect(JSON.parse(String(init!.body))).toEqual({ source: 'board', params: { q: 'x' }, sessionId: 's', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    expect(JSON.parse(String(init!.body))).toEqual({ source: 'board', params: { q: 'x' }, sessionId: 's', callId: 'call-1', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
   })
 
-  it('reads a refusal, a malformed answer and an unreachable host as a failure', async () => {
+  it('takes a forbidden read for a refusal', async () => {
+    const forbidden = async () => Response.json({ code: 'no-card' }, { status: 403 })
+    expect(await readThroughRoute(board, forbidden as unknown as typeof fetch)).toEqual({ at: expect.any(Number), failure: REFUSED_TEXT, refused: true })
+  })
+
+  it('reads an unknown source, a malformed answer and an unreachable host as a failure', async () => {
     for (const answer of [
       async () => new Response('', { status: 404 }), async () => Response.json({}), async () => new Response('x'),
       async () => { throw new TypeError('offline') },

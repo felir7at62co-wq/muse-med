@@ -17,6 +17,7 @@ type DataReading = {
 } | {
   at: number;
   failure: string;
+  refused?: true;
 };
 /** One source a card declared, and the reading its call recorded. */
 interface CardData {
@@ -32,7 +33,18 @@ interface CardData {
 //#region src/bridge.d.ts
 /** Cordis plugin name. */
 declare const name = "dsh-visualize-bridge";
-/** Who and what one read is for. */
+/** Who asks for a reading, as the Host knows it. */
+interface DataCaller {
+  /** The conversation the card belongs to. */
+  readonly sessionId: string | undefined;
+  /**
+   * The messages of that conversation, newest last, while the call that makes a
+   * card runs. A later read has none: the turn that made the card is over, and
+   * was asked about when it ran.
+   */
+  readonly messages?: (() => readonly unknown[]) | undefined;
+}
+/** What one read is for. */
 interface DataReadRequest {
   readonly params: DataParams;
   /** The conversation the card belongs to, for sources that mean something inside one. */
@@ -60,6 +72,14 @@ interface DataSource {
   readonly freshMs: number;
   /** Field of `data` holding rows; rows go from its end until the answer fits, and `more` counts them. */
   readonly rows?: string | undefined;
+  /** For the model, where a call gets nothing: who may have this source. */
+  readonly rule: string;
+  /**
+   * Whether this caller may have the source now. Asked before every read, also
+   * one that would be answered from an earlier reading, and again before the
+   * answer is given.
+   */
+  admits(caller: DataCaller): boolean | Promise<boolean>;
   /**
    * Read the service now. An error whose `expose` is true has a message for
    * the reader; any other reads as unavailable.
@@ -86,6 +106,10 @@ interface Config {
 declare const Config: z<Config>;
 /** Failure text where a source gave none for the reader. */
 declare const UNAVAILABLE = "\u6682\u65F6\u8BFB\u4E0D\u5230";
+/** What a call declared and was given. */
+type CardUse = Pick<CardData, 'source' | 'params'>;
+/** Find a call in the Host's record of its conversation; undefined when it made no card. */
+type CardLookup = (sessionId: string, callId: string) => Promise<readonly CardData[] | undefined>;
 /**
  * Fit an answer into the size ceiling by dropping rows from its end.
  * @param data - the answer.
@@ -98,9 +122,16 @@ declare function boundData(data: DataValue, rows: string | undefined, maxBytes: 
 declare class VisualizeBridge {
   private readonly config;
   private readonly now;
+  private readonly lookup;
   private readonly registered;
   private readonly readings;
-  constructor(config: Config, now?: () => number);
+  private readonly cards;
+  /**
+   * @param config - validated deployment configuration.
+   * @param now - the clock.
+   * @param lookup - the Host's record of calls; without one, only the calls of this run are known.
+   */
+  constructor(config: Config, now?: () => number, lookup?: CardLookup);
   /** Sources one card may declare. */
   get maxSources(): number;
   /**
@@ -121,13 +152,40 @@ declare class VisualizeBridge {
    */
   source(source: string): DataSource | undefined;
   /**
-   * Read one source, or give the reading that is young enough. A failure is a
-   * reading too, so a card and the model can say what is missing.
+   * Remember what a call that just made a card declared, for its later reads.
+   * @param sessionId - the conversation of the call.
+   * @param callId - the call.
+   * @param data - what it declared, with the readings it was given.
+   */
+  noteCard(sessionId: string, callId: string, data: readonly CardData[]): void;
+  /**
+   * What a recorded call declared and was given.
+   * @param sessionId - the conversation the call is said to belong to.
+   * @param callId - the call.
+   * @returns its declared sources, or undefined when that conversation has no such card.
+   */
+  card(sessionId: string, callId: string): Promise<readonly CardUse[] | undefined>;
+  private remember;
+  /**
+   * Read one source for a caller, or give the reading that is young enough. A
+   * failure is a reading too, so a card and the model can say what is missing;
+   * a refusal says nothing of the source.
    * @param source - a source from {@link sources}.
-   * @param request - parameters, conversation and zone.
+   * @param request - caller, parameters and zone.
    * @returns the reading and the model's line.
    */
-  read(source: DataSource, request: Omit<DataReadRequest, 'signal'>): Promise<BridgeReading>;
+  read(source: DataSource, {
+    caller,
+    params,
+    timeZone
+  }: {
+    readonly caller: DataCaller;
+    readonly params: DataParams;
+    readonly timeZone?: string | undefined;
+  }): Promise<BridgeReading>;
+  private admits;
+  private refuse;
+  private shared;
   private ask;
 }
 declare module '@deepseek-ai/cordis' {
@@ -137,19 +195,30 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 /**
- * Answer one read from a card's browser half.
+ * Answer one read from a card's browser half. The page names a call; what it
+ * may read is what the Host recorded for that call in that conversation.
  * @param bridge - the registry.
- * @param request - an authenticated request from the dsh web page.
+ * @param request - an authenticated request from the owner's dsh web page.
  * @returns `{ reading }`, or an error status.
  */
 declare function handleDataRequest(bridge: VisualizeBridge, request: Request): Promise<Response>;
 /**
+ * Find a call's card in the record of its conversation.
+ * @param events - the conversation's events, in log order.
+ * @param callId - the call.
+ * @returns its declared sources with the readings it was given, or undefined when the call made no card.
+ */
+declare function recordedCard(events: readonly {
+  readonly type: string;
+  readonly data: unknown;
+}[], callId: string): readonly CardData[] | undefined;
+/**
  * Provide the registry and, where the Host has the `/api` channel, the route
- * the cards read through. The channel authenticates the browser and checks
- * Host and Origin before the route runs.
+ * the cards read through. The channel authenticates the browser, checks Host
+ * and Origin, and lets only the owner reach the route.
  * @param ctx - registrant context.
  * @param config - validated deployment configuration.
  */
 declare function apply(ctx: Context, config: Config): void;
 //#endregion
-export { DataSource as a, apply as c, name as d, CardData as f, DataReadRequest as i, boundData as l, Config as n, UNAVAILABLE as o, DataAnswer as r, VisualizeBridge as s, BridgeReading as t, handleDataRequest as u };
+export { DataAnswer as a, DataSource as c, apply as d, boundData as f, CardData as g, recordedCard as h, Config as i, UNAVAILABLE as l, name as m, CardLookup as n, DataCaller as o, handleDataRequest as p, CardUse as r, DataReadRequest as s, BridgeReading as t, VisualizeBridge as u };

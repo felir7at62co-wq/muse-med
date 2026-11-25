@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cardDataFrom, DATA_MESSAGE_TYPE, dataKey, dataParamsFrom, dataReadingFrom, grantedParams, readDataMessage } from '../src/data-protocol.ts'
+import { cardDataFrom, DATA_MESSAGE_TYPE, dataKey, dataParamsFrom, dataReadingFrom, grantedParams, readDataMessage, REFUSED_TEXT } from '../src/data-protocol.ts'
 import { visualizeMetaFrom } from '../src/fragment.ts'
 
 describe('data parameters', () => {
@@ -65,6 +65,9 @@ describe('persisted readings', () => {
     const failed = { ...entry, source: 'spending', reading: { at: 6, failure: '没有登录' } }
     expect(cardDataFrom([entry, null, { ...entry, source: '' }, { ...entry, label: 1 }, { ...entry, params: 'x' }, { ...entry, reading: {} }, failed])).toEqual([entry, failed])
     expect(cardDataFrom('x')).toEqual([])
+    expect(dataReadingFrom({ at: 1, failure: 'anything', refused: true })).toEqual({ at: 1, failure: REFUSED_TEXT, refused: true })
+    expect(dataReadingFrom({ at: 1, data: { n: 1 }, refused: true })).toEqual({ at: 1, failure: REFUSED_TEXT, refused: true })
+    expect(dataReadingFrom({ at: 1, failure: 'x', refused: 'yes' })).toEqual({ at: 1, failure: 'x' })
     expect(dataReadingFrom({ at: 1, data: [] })).toBeUndefined()
     expect(dataReadingFrom({ at: 1, data: null })).toBeUndefined()
     expect(dataReadingFrom(7)).toBeUndefined()

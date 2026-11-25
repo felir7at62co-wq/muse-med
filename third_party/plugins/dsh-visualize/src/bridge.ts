@@ -10,17 +10,39 @@
  * for the same thing, one request is under way, and an answer younger than
  * the source's own `freshMs` is given again.
  *
+ * Every source says who may have it, and is asked at each read: when a call
+ * makes a card, and whenever a card's browser half reads on. What a page says
+ * about itself decides nothing. A page names the call that made its card; the
+ * Host finds that call in its own record, reads only what the call declared
+ * and was given, and asks the source about the conversation the record names.
+ *
  * @module @nagi-ovo/dsh-visualize/bridge
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { dataKey, dataParamsFrom, isDataName, DATA_ROUTE_PATH, type DataParams, type DataReading, type DataValue } from './data-protocol.ts'
+import {
+  dataKey, dataParamsFrom, followable, grantedParams, isDataName, refusedReading, DATA_ROUTE_PATH,
+  type CardData, type DataParams, type DataReading, type DataValue,
+} from './data-protocol.ts'
+import { visualizeMetaFrom } from './fragment.ts'
 
 /** Cordis plugin name. */
 export const name = 'dsh-visualize-bridge'
 
-/** Who and what one read is for. */
+/** Who asks for a reading, as the Host knows it. */
+export interface DataCaller {
+  /** The conversation the card belongs to. */
+  readonly sessionId: string | undefined
+  /**
+   * The messages of that conversation, newest last, while the call that makes a
+   * card runs. A later read has none: the turn that made the card is over, and
+   * was asked about when it ran.
+   */
+  readonly messages?: (() => readonly unknown[]) | undefined
+}
+
+/** What one read is for. */
 export interface DataReadRequest {
   readonly params: DataParams
   /** The conversation the card belongs to, for sources that mean something inside one. */
@@ -50,6 +72,14 @@ export interface DataSource {
   readonly freshMs: number
   /** Field of `data` holding rows; rows go from its end until the answer fits, and `more` counts them. */
   readonly rows?: string | undefined
+  /** For the model, where a call gets nothing: who may have this source. */
+  readonly rule: string
+  /**
+   * Whether this caller may have the source now. Asked before every read, also
+   * one that would be answered from an earlier reading, and again before the
+   * answer is given.
+   */
+  admits(caller: DataCaller): boolean | Promise<boolean>
   /**
    * Read the service now. An error whose `expose` is true has a message for
    * the reader; any other reads as unavailable.
@@ -89,6 +119,16 @@ export const UNAVAILABLE = '暂时读不到'
 /** Readings kept for sharing. */
 const KEPT_READINGS = 100
 
+/** Cards whose call is remembered, and how long an unknown one stays unknown. */
+const KEPT_CARDS = 500
+const UNKNOWN_MS = 30_000
+
+/** What a call declared and was given. */
+export type CardUse = Pick<CardData, 'source' | 'params'>
+
+/** Find a call in the Host's record of its conversation; undefined when it made no card. */
+export type CardLookup = (sessionId: string, callId: string) => Promise<readonly CardData[] | undefined>
+
 const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? '')
 
 /**
@@ -120,8 +160,17 @@ const failureText = (error: unknown): string => {
 export class VisualizeBridge {
   private readonly registered = new Map<string, DataSource>()
   private readonly readings = new Map<string, { at: number; value?: BridgeReading; pending?: Promise<BridgeReading> }>()
+  private readonly cards = new Map<string, { at: number; uses: Promise<readonly CardUse[] | undefined>; known: boolean }>()
 
-  constructor(private readonly config: Config, private readonly now: () => number = Date.now) {}
+  /**
+   * @param config - validated deployment configuration.
+   * @param now - the clock.
+   * @param lookup - the Host's record of calls; without one, only the calls of this run are known.
+   */
+  constructor(
+    private readonly config: Config, private readonly now: () => number = Date.now,
+    private readonly lookup: CardLookup = () => Promise.resolve(undefined),
+  ) {}
 
   /** Sources one card may declare. */
   get maxSources(): number { return this.config.maxSources }
@@ -163,13 +212,70 @@ export class VisualizeBridge {
   }
 
   /**
-   * Read one source, or give the reading that is young enough. A failure is a
-   * reading too, so a card and the model can say what is missing.
+   * Remember what a call that just made a card declared, for its later reads.
+   * @param sessionId - the conversation of the call.
+   * @param callId - the call.
+   * @param data - what it declared, with the readings it was given.
+   */
+  noteCard(sessionId: string, callId: string, data: readonly CardData[]): void {
+    this.remember(`${sessionId}\n${callId}`, Promise.resolve(followable(data)), true)
+  }
+
+  /**
+   * What a recorded call declared and was given.
+   * @param sessionId - the conversation the call is said to belong to.
+   * @param callId - the call.
+   * @returns its declared sources, or undefined when that conversation has no such card.
+   */
+  card(sessionId: string, callId: string): Promise<readonly CardUse[] | undefined> {
+    const key = `${sessionId}\n${callId}`
+    const held = this.cards.get(key)
+    if (held !== undefined && (held.known || this.now() - held.at < UNKNOWN_MS)) return held.uses
+    const uses = this.lookup(sessionId, callId).then(data => data === undefined ? undefined : followable(data), () => undefined)
+    const entry = this.remember(key, uses, false)
+    void uses.then((found) => { entry.known = found !== undefined })
+    return uses
+  }
+
+  private remember(key: string, uses: Promise<readonly CardUse[] | undefined>, known: boolean): { known: boolean } {
+    const entry = { at: this.now(), uses, known }
+    this.cards.delete(key)
+    this.cards.set(key, entry)
+    while (this.cards.size > KEPT_CARDS) this.cards.delete(this.cards.keys().next().value as string)
+    return entry
+  }
+
+  /**
+   * Read one source for a caller, or give the reading that is young enough. A
+   * failure is a reading too, so a card and the model can say what is missing;
+   * a refusal says nothing of the source.
    * @param source - a source from {@link sources}.
-   * @param request - parameters, conversation and zone.
+   * @param request - caller, parameters and zone.
    * @returns the reading and the model's line.
    */
-  read(source: DataSource, request: Omit<DataReadRequest, 'signal'>): Promise<BridgeReading> {
+  async read(
+    source: DataSource,
+    { caller, params, timeZone }: { readonly caller: DataCaller; readonly params: DataParams; readonly timeZone?: string | undefined },
+  ): Promise<BridgeReading> {
+    if (!await this.admits(source, caller)) return this.refuse(source)
+    const value = await this.shared(source, { params, sessionId: caller.sessionId, timeZone })
+    // Who may have it can change while the service answers.
+    return await this.admits(source, caller) ? value : this.refuse(source)
+  }
+
+  private async admits(source: DataSource, caller: DataCaller): Promise<boolean> {
+    try {
+      return await source.admits(caller)
+    } catch {
+      return false
+    }
+  }
+
+  private refuse(source: DataSource): BridgeReading {
+    return { reading: refusedReading(this.now()), summary: source.rule }
+  }
+
+  private shared(source: DataSource, request: Omit<DataReadRequest, 'signal'>): Promise<BridgeReading> {
     const key = `${source.name}\n${dataKey(source.name, request.params)}\n${request.sessionId ?? ''}\n${request.timeZone ?? ''}`
     const known = this.readings.get(key)
     if (known?.pending !== undefined) return known.pending
@@ -212,9 +318,10 @@ const MAX_REQUEST_CHARS = 4096
 const reply = (value: unknown, status = 200): Response => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 
 /**
- * Answer one read from a card's browser half.
+ * Answer one read from a card's browser half. The page names a call; what it
+ * may read is what the Host recorded for that call in that conversation.
  * @param bridge - the registry.
- * @param request - an authenticated request from the dsh web page.
+ * @param request - an authenticated request from the owner's dsh web page.
  * @returns `{ reading }`, or an error status.
  */
 export async function handleDataRequest(bridge: VisualizeBridge, request: Request): Promise<Response> {
@@ -233,11 +340,43 @@ export async function handleDataRequest(bridge: VisualizeBridge, request: Reques
   const source = bridge.source(body['source'])
   if (source === undefined) return reply({ code: 'not-offered' }, 404)
   const short = (value: unknown): string | undefined => typeof value === 'string' && value !== '' && value.length <= MAX_PARAM_TEXT ? value : undefined
-  const { reading } = await bridge.read(source, { params, sessionId: short(body['sessionId']), timeZone: short(body['timeZone']) })
+  const sessionId = short(body['sessionId'])
+  const callId = short(body['callId'])
+  if (sessionId === undefined || callId === undefined) return reply({ code: 'invalid' }, 400)
+  const uses = await bridge.card(sessionId, callId)
+  const granted = uses === undefined ? undefined : grantedParams(uses, source.name, params)
+  if (granted === undefined) return reply({ code: uses === undefined ? 'no-card' : 'not-declared' }, 403)
+  const { reading } = await bridge.read(source, { caller: { sessionId }, params: granted, timeZone: short(body['timeZone']) })
   return reply({ reading })
 }
 
 const MAX_PARAM_TEXT = 200
+
+/** The slice of the Host's session query a lookup needs. */
+interface SessionQuery {
+  observeSession(sessionId: string, options: { readonly signal: AbortSignal; readonly projectionMode: 'none' }): Promise<{
+    readonly events: readonly { readonly type: string; readonly data: unknown }[]
+    [Symbol.dispose](): void
+  }>
+}
+
+/**
+ * Find a call's card in the record of its conversation.
+ * @param events - the conversation's events, in log order.
+ * @param callId - the call.
+ * @returns its declared sources with the readings it was given, or undefined when the call made no card.
+ */
+export function recordedCard(events: readonly { readonly type: string; readonly data: unknown }[], callId: string): readonly CardData[] | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const { type, data } = events[index]!
+    if (type !== 'tool/result') continue
+    const { message, meta: recorded } = data as { message?: { isError?: unknown; source?: { callId?: unknown } }; meta?: unknown }
+    if (message?.source?.callId !== callId) continue
+    const meta = message.isError === true ? undefined : visualizeMetaFrom(recorded)
+    return meta === undefined ? undefined : meta.data ?? []
+  }
+  return undefined
+}
 
 /** The exact-route registry on the host's authenticated `/api` channel (dsh 0.1.7+). */
 interface ConnectionFetch {
@@ -251,13 +390,22 @@ interface ConnectionFetch {
 
 /**
  * Provide the registry and, where the Host has the `/api` channel, the route
- * the cards read through. The channel authenticates the browser and checks
- * Host and Origin before the route runs.
+ * the cards read through. The channel authenticates the browser, checks Host
+ * and Origin, and lets only the owner reach the route.
  * @param ctx - registrant context.
  * @param config - validated deployment configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  const bridge = new VisualizeBridge(config)
+  const bridge = new VisualizeBridge(config, Date.now, async (sessionId, callId) => {
+    const query = ctx.get('sessionQuery') as Partial<SessionQuery> | undefined
+    if (typeof query?.observeSession !== 'function') return undefined
+    const observation = await query.observeSession(sessionId, { signal: AbortSignal.timeout(config.readTimeoutMs), projectionMode: 'none' })
+    try {
+      return recordedCard(observation.events, callId)
+    } finally {
+      observation[Symbol.dispose]()
+    }
+  })
   ctx.provide('visualizeBridge', bridge)
   ctx.inject(['connection'], (scope) => {
     const fetch = (scope.get('connection') as { fetch?: Partial<ConnectionFetch> } | undefined)?.fetch

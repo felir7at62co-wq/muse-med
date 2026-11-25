@@ -4,6 +4,7 @@ import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
 import { sourcesSection, visualizeSkillProvider } from '../src/skill.ts'
 import { visualizeTool } from '../src/tool.ts'
 import { visualizeMetaFrom } from '../src/fragment.ts'
+import { REFUSED_TEXT } from '../src/data-protocol.ts'
 
 /**
  * The `uses` argument: a card declares the live sources it reads, the tool
@@ -11,9 +12,9 @@ import { visualizeMetaFrom } from '../src/fragment.ts'
  * each, and the model is told what they said.
  */
 const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000 }
-const board: DataSource = { name: 'board', label: '转写', description: 'the board. No parameters.', freshMs: 1000, read: async () => ({ data: { active: 3 }, summary: '在做 3 部' }) }
+const board: DataSource = { name: 'board', label: '转写', description: 'the board. No parameters.', freshMs: 1000, rule: 'anyone', admits: () => true, read: async () => ({ data: { active: 3 }, summary: '在做 3 部' }) }
 const library: DataSource = {
-  name: 'library', label: '剧本库', description: 'scripts. Parameter: `q`.', freshMs: 1000,
+  name: 'library', label: '剧本库', description: 'scripts. Parameter: `q`.', freshMs: 1000, rule: 'anyone', admits: () => true,
   read: async ({ params, sessionId }) => {
     if (params['q'] === 'boom') throw Object.assign(new Error('剧本工坊没有登录'), { expose: true })
     return { data: { q: params['q'] ?? null, session: sessionId ?? null }, summary: '共 130 部' }
@@ -31,8 +32,9 @@ function setup(bridge: VisualizeBridge | undefined = offered()) {
     },
   } as unknown as Context
   const tool = visualizeTool(ctx, 10_000, 'whale', { delivery: () => false }, () => bridge)
-  const call = (args: Record<string, unknown>) => tool.execute(args as never, { agent: { session: { header: { id: 'conversation', cwd: '/work' } } } } as never) as Promise<Record<string, unknown>>
-  return { tool, call, written }
+  const messages = [{ role: 'user', source: { kind: 'user' } }]
+  const call = (args: Record<string, unknown>) => tool.execute(args as never, { callId: 'call-1', agent: { session: { header: { id: 'conversation', cwd: '/work' }, deriveMessages: () => messages } } } as never) as Promise<Record<string, unknown>>
+  return { tool, call, written, messages }
 }
 function offered(...sources: DataSource[]) {
   const bridge = new VisualizeBridge(CONFIG, () => 7)
@@ -59,6 +61,33 @@ describe('uses', () => {
     const value = await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'library', params: { q: 'boom' } }] } })
     expect((value['data'] as { reading: unknown }[])[1]!.reading).toEqual({ at: 7, failure: '剧本工坊没有登录' })
     expect(JSON.stringify(tool.output!.render!({} as never, value as never))).toContain('- library: could not be read (剧本工坊没有登录)')
+  })
+
+  it('asks a source about the conversation and its turn, and keeps and tells only that it was refused', async () => {
+    const read = vi.fn<DataSource['read']>(async () => ({ data: { balance: 87 }, summary: '余额 87' }))
+    const admits = vi.fn<DataSource['admits']>(() => false)
+    const bridge = offered(board, { ...library, name: 'library', label: '花费', rule: 'It is only for the owner.', admits, read })
+    const { tool, call, messages } = setup(bridge)
+    const value = await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'library', params: { q: 'x' } }] } })
+    const asked = admits.mock.calls[0]![0]
+    expect([asked.sessionId, asked.messages!()]).toEqual(['conversation', messages])
+    expect((value['data'] as unknown[])[1]).toEqual({ source: 'library', label: '花费', params: { q: 'x' }, reading: { at: 7, failure: REFUSED_TEXT, refused: true } })
+    expect(tool.output!.render!({} as never, value as never)).toContainEqual({ type: 'text', text: 'Live sources now:\n- board: 在做 3 部\n- library: refused. It is only for the owner.' })
+    expect(JSON.stringify([value, tool.output!.presentationMeta!({} as never, value as never)])).not.toContain('87')
+    expect(read).not.toHaveBeenCalled()
+    // Later reads: the source it was given, and not the one it was refused.
+    expect(await bridge.card('conversation', 'call-1')).toMatchObject([{ source: 'board' }])
+  })
+
+  it('is asked again on an update, whatever the card was given before', async () => {
+    let open = true
+    const bridge = offered({ ...board, admits: () => open })
+    const { call } = setup(bridge)
+    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x">', new_str: '<p id="x" class="y">', uses: { data: [{ source: 'board' }] } }
+    expect((await call(patch))['data']).toMatchObject([{ reading: { data: { active: 3 } } }])
+    open = false
+    expect((await call(patch))['data']).toMatchObject([{ reading: { refused: true } }])
+    expect(await bridge.card('conversation', 'call-1')).toEqual([])
   })
 
   it('leaves a card without live sources as it was', async () => {

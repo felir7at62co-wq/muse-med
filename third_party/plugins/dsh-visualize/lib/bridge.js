@@ -1,4 +1,4 @@
-import { a as isDataName, i as dataParamsFrom, r as dataKey, t as DATA_ROUTE_PATH } from "./shared-data-protocol.js";
+import { _ as followable, g as dataParamsFrom, h as dataKey, m as DATA_ROUTE_PATH, s as visualizeMetaFrom, v as grantedParams, x as refusedReading, y as isDataName } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 //#region src/bridge.ts
 /** Cordis plugin name. */
@@ -14,6 +14,9 @@ const Config = z.object({
 const UNAVAILABLE = "暂时读不到";
 /** Readings kept for sharing. */
 const KEPT_READINGS = 100;
+/** Cards whose call is remembered, and how long an unknown one stays unknown. */
+const KEPT_CARDS = 500;
+const UNKNOWN_MS = 3e4;
 const bytesOf = (value) => Buffer.byteLength(JSON.stringify(value) ?? "");
 /**
 * Fit an answer into the size ceiling by dropping rows from its end.
@@ -45,11 +48,19 @@ const failureText = (error) => {
 var VisualizeBridge = class {
 	config;
 	now;
+	lookup;
 	registered = /* @__PURE__ */ new Map();
 	readings = /* @__PURE__ */ new Map();
-	constructor(config, now = Date.now) {
+	cards = /* @__PURE__ */ new Map();
+	/**
+	* @param config - validated deployment configuration.
+	* @param now - the clock.
+	* @param lookup - the Host's record of calls; without one, only the calls of this run are known.
+	*/
+	constructor(config, now = Date.now, lookup = () => Promise.resolve(void 0)) {
 		this.config = config;
 		this.now = now;
+		this.lookup = lookup;
 	}
 	/** Sources one card may declare. */
 	get maxSources() {
@@ -89,13 +100,73 @@ var VisualizeBridge = class {
 		return this.config.sources.includes(source) ? this.registered.get(source) : void 0;
 	}
 	/**
-	* Read one source, or give the reading that is young enough. A failure is a
-	* reading too, so a card and the model can say what is missing.
+	* Remember what a call that just made a card declared, for its later reads.
+	* @param sessionId - the conversation of the call.
+	* @param callId - the call.
+	* @param data - what it declared, with the readings it was given.
+	*/
+	noteCard(sessionId, callId, data) {
+		this.remember(`${sessionId}\n${callId}`, Promise.resolve(followable(data)), true);
+	}
+	/**
+	* What a recorded call declared and was given.
+	* @param sessionId - the conversation the call is said to belong to.
+	* @param callId - the call.
+	* @returns its declared sources, or undefined when that conversation has no such card.
+	*/
+	card(sessionId, callId) {
+		const key = `${sessionId}\n${callId}`;
+		const held = this.cards.get(key);
+		if (held !== void 0 && (held.known || this.now() - held.at < UNKNOWN_MS)) return held.uses;
+		const uses = this.lookup(sessionId, callId).then((data) => data === void 0 ? void 0 : followable(data), () => void 0);
+		const entry = this.remember(key, uses, false);
+		uses.then((found) => {
+			entry.known = found !== void 0;
+		});
+		return uses;
+	}
+	remember(key, uses, known) {
+		const entry = {
+			at: this.now(),
+			uses,
+			known
+		};
+		this.cards.delete(key);
+		this.cards.set(key, entry);
+		while (this.cards.size > KEPT_CARDS) this.cards.delete(this.cards.keys().next().value);
+		return entry;
+	}
+	/**
+	* Read one source for a caller, or give the reading that is young enough. A
+	* failure is a reading too, so a card and the model can say what is missing;
+	* a refusal says nothing of the source.
 	* @param source - a source from {@link sources}.
-	* @param request - parameters, conversation and zone.
+	* @param request - caller, parameters and zone.
 	* @returns the reading and the model's line.
 	*/
-	read(source, request) {
+	async read(source, { caller, params, timeZone }) {
+		if (!await this.admits(source, caller)) return this.refuse(source);
+		const value = await this.shared(source, {
+			params,
+			sessionId: caller.sessionId,
+			timeZone
+		});
+		return await this.admits(source, caller) ? value : this.refuse(source);
+	}
+	async admits(source, caller) {
+		try {
+			return await source.admits(caller);
+		} catch {
+			return false;
+		}
+	}
+	refuse(source) {
+		return {
+			reading: refusedReading(this.now()),
+			summary: source.rule
+		};
+	}
+	shared(source, request) {
 		const key = `${source.name}\n${dataKey(source.name, request.params)}\n${request.sessionId ?? ""}\n${request.timeZone ?? ""}`;
 		const known = this.readings.get(key);
 		if (known?.pending !== void 0) return known.pending;
@@ -150,9 +221,10 @@ const reply = (value, status = 200) => Response.json(value, {
 	headers: { "cache-control": "no-store" }
 });
 /**
-* Answer one read from a card's browser half.
+* Answer one read from a card's browser half. The page names a call; what it
+* may read is what the Host recorded for that call in that conversation.
 * @param bridge - the registry.
-* @param request - an authenticated request from the dsh web page.
+* @param request - an authenticated request from the owner's dsh web page.
 * @returns `{ reading }`, or an error status.
 */
 async function handleDataRequest(bridge, request) {
@@ -171,23 +243,57 @@ async function handleDataRequest(bridge, request) {
 	const source = bridge.source(body["source"]);
 	if (source === void 0) return reply({ code: "not-offered" }, 404);
 	const short = (value) => typeof value === "string" && value !== "" && value.length <= MAX_PARAM_TEXT ? value : void 0;
+	const sessionId = short(body["sessionId"]);
+	const callId = short(body["callId"]);
+	if (sessionId === void 0 || callId === void 0) return reply({ code: "invalid" }, 400);
+	const uses = await bridge.card(sessionId, callId);
+	const granted = uses === void 0 ? void 0 : grantedParams(uses, source.name, params);
+	if (granted === void 0) return reply({ code: uses === void 0 ? "no-card" : "not-declared" }, 403);
 	const { reading } = await bridge.read(source, {
-		params,
-		sessionId: short(body["sessionId"]),
+		caller: { sessionId },
+		params: granted,
 		timeZone: short(body["timeZone"])
 	});
 	return reply({ reading });
 }
 const MAX_PARAM_TEXT = 200;
 /**
+* Find a call's card in the record of its conversation.
+* @param events - the conversation's events, in log order.
+* @param callId - the call.
+* @returns its declared sources with the readings it was given, or undefined when the call made no card.
+*/
+function recordedCard(events, callId) {
+	for (let index = events.length - 1; index >= 0; index -= 1) {
+		const { type, data } = events[index];
+		if (type !== "tool/result") continue;
+		const { message, meta: recorded } = data;
+		if (message?.source?.callId !== callId) continue;
+		const meta = message.isError === true ? void 0 : visualizeMetaFrom(recorded);
+		return meta === void 0 ? void 0 : meta.data ?? [];
+	}
+}
+/**
 * Provide the registry and, where the Host has the `/api` channel, the route
-* the cards read through. The channel authenticates the browser and checks
-* Host and Origin before the route runs.
+* the cards read through. The channel authenticates the browser, checks Host
+* and Origin, and lets only the owner reach the route.
 * @param ctx - registrant context.
 * @param config - validated deployment configuration.
 */
 function apply(ctx, config) {
-	const bridge = new VisualizeBridge(config);
+	const bridge = new VisualizeBridge(config, Date.now, async (sessionId, callId) => {
+		const query = ctx.get("sessionQuery");
+		if (typeof query?.observeSession !== "function") return void 0;
+		const observation = await query.observeSession(sessionId, {
+			signal: AbortSignal.timeout(config.readTimeoutMs),
+			projectionMode: "none"
+		});
+		try {
+			return recordedCard(observation.events, callId);
+		} finally {
+			observation[Symbol.dispose]();
+		}
+	});
 	ctx.provide("visualizeBridge", bridge);
 	ctx.inject(["connection"], (scope) => {
 		const fetch = scope.get("connection")?.fetch;
@@ -202,4 +308,4 @@ function apply(ctx, config) {
 	});
 }
 //#endregion
-export { Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleDataRequest, name };
+export { Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleDataRequest, name, recordedCard };

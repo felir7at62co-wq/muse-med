@@ -10,7 +10,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, type CardData, type DataReading } from '../src/data-protocol.ts'
+import { DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
 import type { VisualizeMeta } from '../src/fragment.ts'
 import { buildFrameDoc } from '../src/shell.ts'
 import { createLiveCards, type LiveData } from '../src/client/data-bridge.ts'
@@ -122,7 +122,7 @@ describe('around the frame', () => {
     const at = document.body.appendChild(document.createElement('div'))
     const root = createRoot(at)
     roots.push(root)
-    const draw = () => act(() => root.render(<Frame meta={meta(data, path)} callId={`call-${seq}`} place={{ live, sessionId: session ?? undefined, seq }} lang="zh" />))
+    const draw = () => act(() => root.render(<Frame meta={meta(data, path)} callId={`call-${seq}`} place={{ live, sessionId: session ?? undefined, seq, callId: `call-${seq}` }} lang="zh" />))
     draw()
     const frame = () => at.querySelector('iframe')!
     const token = () => /var DATA_TOKEN = "([^"]+)"/u.exec(frame().getAttribute('srcdoc')!)?.[1]
@@ -138,7 +138,7 @@ describe('around the frame', () => {
     const card = mount(DATA, 1)
     card.listen()
     card.send({})
-    expect(watched.map(entry => entry.watch)).toEqual([{ source: 'board', params: {}, sessionId: 's' }])
+    expect(watched.map(entry => entry.watch)).toEqual([{ source: 'board', params: {}, sessionId: 's', callId: 'call-1' }])
     expect(watched[0]!.seen).toEqual([true])
     watched[0]!.show({ at: 2, data: { n: 4 } })
     expect(card.posted).toEqual([{ type: READING_MESSAGE_TYPE, token: card.token(), id: 1, reading: { at: 2, data: { n: 4 } } }])
@@ -160,6 +160,23 @@ describe('around the frame', () => {
     for (let id = 1; id <= MAX_SUBSCRIPTIONS + 1; id++) card.send({ id, params: { q: String(id) } })
     card.send({ id: 1 })
     expect(watched).toHaveLength(MAX_SUBSCRIPTIONS)
+  })
+
+  it('asks nothing more of a source its call was refused, and nothing without the call', () => {
+    const card = mount([{ ...DATA[0]!, reading: { at: 1, failure: REFUSED_TEXT, refused: true } }, DATA[1]!], 1)
+    card.send({})
+    expect(watched).toEqual([])
+    card.send({ id: 2, source: 'shots' })
+    expect(watched.map(entry => entry.watch.source)).toEqual(['shots'])
+    const loose = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(loose)
+    roots.push(root)
+    act(() => root.render(<Frame meta={meta(DATA, 'loose')} callId="loose" place={{ live, sessionId: 's', seq: 9 }} lang="zh" />))
+    const frame = loose.querySelector('iframe')!
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: DATA_MESSAGE_TYPE, token: /var DATA_TOKEN = "([^"]+)"/u.exec(frame.getAttribute('srcdoc')!)?.[1], op: 'open', id: 1, source: 'board', params: {} }, source: frame.contentWindow }))
+    })
+    expect(watched).toHaveLength(1)
   })
 
   it('does not reload the frame or forget its subscriptions when it is drawn again', () => {

@@ -1,4 +1,4 @@
-import { i as dataParamsFrom, n as cardDataFrom, r as dataKey } from "./shared-data-protocol.js";
+import { a as applyFragmentPatch, b as isRefused, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, g as dataParamsFrom, h as dataKey, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -12,421 +12,6 @@ import { request as request$1 } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import { BUNDLED_SKILL_RANK } from "@deepseek-ai/dsh-skill";
-//#region src/style.ts
-/**
-* Card style presets: the user-chosen half of a card's look. The base
-* contract (fragment rules, CSP, size, theme-variable use, the 11px floor,
-* lint) belongs to the plugin and no style can change it; a style only
-* supplies
-*
-* - hard style, injected by the frame shell and therefore deterministic:
-*   values for the frame's `--dsh-viz-*` hooks (one `light-dark()` value
-*   covers both appearances, because the frame's `color-scheme` follows the
-*   host), an optional webfont stylesheet, a small scoped CSS block, and the
-*   chart defaults `dshViz.chartDefaults` applies on top of the tokens;
-* - soft style, a short prose guide (`assets/styles/<id>.md`) the skill
-*   provider appends to the skill body, which overrides only the taste
-*   guidance in `references/design.md`.
-*
-* Every preset leaves the background transparent so the card sits on the
-* host's chat surface. Values were contrast- and colour-vision-checked
-* against the host surfaces (light #ffffff/#f5f6f7, dark #151517/#232324).
-*
-* Pure and DOM-free: the node half reads ids and prose paths, the browser
-* card reads the hard style for the id persisted in each card's meta.
-*
-* @module @nagi-ovo/dsh-visualize/style
-*/
-/** Every built-in style id, in settings order; the first is the default. */
-const STYLE_IDS = [
-	"whale",
-	"editorial",
-	"paper",
-	"sketch",
-	"terminal"
-];
-/** The style a card takes when its meta names none, or one this build lacks. */
-const DEFAULT_STYLE = "whale";
-const SYSTEM_SANS = "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif";
-/** `light-dark()` shorthand for the tables below. */
-function ld(light, dark) {
-	return `light-dark(${light}, ${dark})`;
-}
-/** Six series as `--dsh-viz-series-N` entries. */
-function series(pairs) {
-	return Object.fromEntries(pairs.map(([light, dark], i) => [`series-${i + 1}`, ld(light, dark)]));
-}
-const GOOGLE_FONTS = "https://fonts.googleapis.com/css2?";
-/** The built-in styles by id. */
-const STYLES = {
-	whale: {
-		id: "whale",
-		label: "鲸蓝 · Whale (default)",
-		vars: {},
-		chart: {}
-	},
-	editorial: {
-		id: "editorial",
-		label: "报刊 · Editorial",
-		vars: {
-			"foreground": ld("#1a1a1a", "#f2efe9"),
-			"muted-foreground": ld("#5f5f5f", "#a8a39b"),
-			"card": ld("rgb(140 110 60 / 6%)", "rgb(255 235 205 / 5%)"),
-			"border": ld("rgb(0 0 0 / 12%)", "rgb(255 255 255 / 14%)"),
-			"primary": ld("#b24032", "#f07a62"),
-			"primary-foreground": ld("#ffffff", "#151517"),
-			...series([
-				["#b24032", "#f07a62"],
-				["#28659d", "#78ade8"],
-				["#26826b", "#5eccab"],
-				["#a87810", "#e3b04b"],
-				["#7a4e8c", "#c395d2"],
-				["#6e6259", "#b2a696"]
-			]),
-			"context": ld("#8a8a8a", "#6f6f6f"),
-			"grid": ld("rgb(0 0 0 / 8%)", "rgb(255 255 255 / 9%)"),
-			"axis": ld("rgb(26 26 26 / 60%)", "rgb(242 239 233 / 60%)"),
-			"font-display": "'Source Serif 4', 'Noto Serif SC', 'Songti SC', serif",
-			"font-sans": "'Libre Franklin', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif",
-			"radius": "2px"
-		},
-		fontHref: `${GOOGLE_FONTS}family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Libre+Franklin:wght@400;500;600&family=Noto+Serif+SC:wght@500;700&display=swap`,
-		extraCss: "h1, h2, h3 { font-weight: 600; letter-spacing: -0.005em; }",
-		chart: {
-			pointRadius: 0,
-			valueAxisLine: false
-		}
-	},
-	paper: {
-		id: "paper",
-		label: "论文 · Paper",
-		vars: {
-			"foreground": ld("#111111", "#ececec"),
-			"muted-foreground": ld("#555555", "#a6a6a6"),
-			"card": ld("rgb(0 0 0 / 2.5%)", "rgb(255 255 255 / 4%)"),
-			"border": ld("rgb(0 0 0 / 18%)", "rgb(255 255 255 / 18%)"),
-			"primary": ld("#0072b2", "#58b6ed"),
-			"primary-foreground": ld("#ffffff", "#111111"),
-			...series([
-				["#0072b2", "#58b6ed"],
-				["#d55e00", "#e8743b"],
-				["#0c9c67", "#35b67e"],
-				["#c774a4", "#da91bd"],
-				["#9d7d36", "#e69f00"],
-				["#3b3b3b", "#d0d0d0"]
-			]),
-			"grid": ld("rgb(0 0 0 / 6%)", "rgb(255 255 255 / 7%)"),
-			"grid-axes": "none",
-			"axis": ld("rgb(17 17 17 / 70%)", "rgb(236 236 236 / 70%)"),
-			"line-width": "1.5",
-			"font-display": "'STIX Two Text', 'Noto Serif SC', 'Songti SC', serif",
-			"font-sans": "'STIX Two Text', 'Noto Serif SC', 'Songti SC', serif",
-			"radius": "2px"
-		},
-		fontHref: `${GOOGLE_FONTS}family=STIX+Two+Text:wght@400;500;600&family=Noto+Serif+SC:wght@400;600&display=swap`,
-		chart: {
-			pointRadius: 3,
-			pointStyles: [
-				"circle",
-				"triangle",
-				"rect",
-				"rectRot",
-				"crossRot",
-				"star"
-			],
-			dashes: [
-				[],
-				[6, 3],
-				[2, 2],
-				[
-					8,
-					3,
-					2,
-					3
-				]
-			]
-		}
-	},
-	sketch: {
-		id: "sketch",
-		label: "手绘 · Sketch",
-		vars: {
-			"foreground": ld("#1e1e1e", "#ececec"),
-			"muted-foreground": ld("#5c5f66", "#a6a7ab"),
-			"card": ld("rgb(250 176 5 / 9%)", "rgb(250 176 5 / 7%)"),
-			"border": ld("rgb(30 30 30 / 35%)", "rgb(236 236 236 / 35%)"),
-			"primary": ld("#2d71b7", "#74c0fc"),
-			"primary-foreground": ld("#ffffff", "#1e1e1e"),
-			...series([
-				["#2d71b7", "#74c0fc"],
-				["#cb1913", "#ff8787"],
-				["#36a047", "#91ea91"],
-				["#7048e8", "#9775fa"],
-				["#e8590c", "#ffa94d"],
-				["#108f6c", "#55e6c6"]
-			]),
-			"grid-axes": "none",
-			"axis": ld("rgb(30 30 30 / 60%)", "rgb(236 236 236 / 60%)"),
-			"line-width": "2.5",
-			"font-display": "'Kalam', 'LXGW WenKai TC', 'Kaiti SC', 'STKaiti', cursive",
-			"font-sans": "'Kalam', 'LXGW WenKai TC', 'Kaiti SC', 'STKaiti', cursive",
-			"font-mono": "'LXGW WenKai Mono TC', ui-monospace, monospace",
-			"font-size-base": "15px",
-			"radius": "10px"
-		},
-		fontHref: `${GOOGLE_FONTS}family=Kalam:wght@400;700&family=LXGW+WenKai+TC:wght@400;700&family=LXGW+WenKai+Mono+TC:wght@400&display=swap`,
-		extraCss: `.card { border-width: 1.5px; border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px; }
-.viz-stat-value, table { font-family: ${SYSTEM_SANS}; }`,
-		chart: {
-			tension: .35,
-			pointRadius: 0,
-			axisWidth: 1.5
-		}
-	},
-	terminal: {
-		id: "terminal",
-		label: "终端 · Terminal",
-		vars: {
-			"foreground": ld("#1f2328", "#d6dccf"),
-			"muted-foreground": ld("#59636e", "#8f9a8c"),
-			"card": ld("rgb(0 0 0 / 3.5%)", "rgb(50 216 135 / 5%)"),
-			"border": ld("rgb(0 0 0 / 16%)", "rgb(214 220 207 / 16%)"),
-			"primary": ld("#177a46", "#32d887"),
-			"primary-foreground": ld("#ffffff", "#0d0f0d"),
-			...series([
-				["#1e9157", "#32d887"],
-				["#8c5e03", "#f2b33d"],
-				["#3a757f", "#8ac9d4"],
-				["#9b0b9e", "#e07ce0"],
-				["#cf222e", "#ff6b6b"],
-				["#0a50ae", "#79a8ff"]
-			]),
-			"grid": ld("rgb(0 0 0 / 10%)", "rgb(214 220 207 / 10%)"),
-			"grid-axes": "both",
-			"grid-dash": "2 4",
-			"line-width": "1.5",
-			"font-display": "'JetBrains Mono', 'LXGW WenKai Mono TC', 'Sarasa Mono SC', ui-monospace, 'SF Mono', monospace",
-			"font-sans": "'JetBrains Mono', 'LXGW WenKai Mono TC', 'Sarasa Mono SC', ui-monospace, 'SF Mono', monospace",
-			"font-mono": "'JetBrains Mono', 'LXGW WenKai Mono TC', 'Sarasa Mono SC', ui-monospace, 'SF Mono', monospace",
-			"font-size-base": "13px",
-			"radius": "0px"
-		},
-		fontHref: `${GOOGLE_FONTS}family=JetBrains+Mono:wght@400;500;700&family=LXGW+WenKai+Mono+TC:wght@400;700&display=swap`,
-		extraCss: "body { font-variant-numeric: tabular-nums; }",
-		chart: {
-			tension: 0,
-			pointRadius: 2,
-			pointStyles: ["rect"]
-		}
-	}
-};
-/**
-* `globalThis` property the node half sets on every DSH web page it serves —
-* `{ style }`, the configured card style — so the browser half knows the
-* active style before any card in the page has settled.
-*/
-const PAGE_CONFIG_GLOBAL = "__DSH_VISUALIZE_CONFIG__";
-/**
-* Path of the node half's style-file route on the host's `/api` channel,
-* which the settings page calls (style-files.ts).
-*/
-const STYLE_FILES_PATH = "/api/dsh-visualize/style-files";
-/**
-* Narrow a persisted or configured value to a style id. Wire data may come
-* from an older card (no style) or a newer build (an id this one lacks); both
-* render in the default rather than declining the card.
-* @param value - the raw value.
-* @returns a known style id.
-*/
-function styleIdFrom(value) {
-	return typeof value === "string" && STYLE_IDS.includes(value) ? value : DEFAULT_STYLE;
-}
-//#endregion
-//#region src/fragment.ts
-/**
-* Pure fragment contract shared by the tool (validation at execute time), the
-* browser card (meta narrowing at render time), and the specs. No I/O and no
-* DOM so both halves and vitest can load it unchanged.
-*
-* A *fragment* is the model-authored inline-HTML body of one visualization:
-* literal markup without a document skeleton. The card owns the skeleton — it
-* wraps the fragment in a sandboxed iframe document with its own CSP — so a
-* fragment that ships its own `<!doctype>`/`<html>`/`<head>`/`<body>` would
-* nest documents and is rejected loudly instead of rendered broken (see
-* `lint.ts` for that rule and the rest of the contract's rule table).
-*
-* @module @nagi-ovo/dsh-visualize/fragment
-*/
-/**
-* Wire name of the tool, the keyed toolview, and the streaming-preview match.
-* Lives in this pure module so the browser half can import it without pulling
-* the node-side tool implementation into the client bundle.
-*/
-const VISUALIZE_TOOL_NAME = "visualize";
-/** Every {@link VisualizeMode}, in the order the tool schema lists them. */
-const VISUALIZE_MODES = [
-	"inline",
-	"wide",
-	"page"
-];
-/**
-* Narrow one wire value to a {@link VisualizeMode}.
-* @param value - the raw value.
-* @returns whether it names a known mode.
-*/
-function isVisualizeMode(value) {
-	return value === "inline" || value === "wide" || value === "page";
-}
-/** Every {@link CardImageType}. */
-const CARD_IMAGE_TYPES = [
-	"image/png",
-	"image/jpeg",
-	"image/gif",
-	"image/webp",
-	"image/svg+xml"
-];
-/**
-* Exact route on the host's authenticated `/api` channel (dsh 0.1.7+) that
-* serves a stored card image by its {@link CardImage.id}.
-*/
-const IMAGE_ROUTE_PATH = "/api/dsh-visualize/image";
-/**
-* Characters of real card content quoted back when a patch fails to apply, so
-* the model can correct `old_str` from the true bytes without re-reading the
-* whole card.
-*/
-const PATCH_CONTEXT_CHARS = 160;
-/**
-* Shortest matching prefix of a failed `old_str` still worth reporting as a
-* location hint; below this any HTML shares enough characters to point
-* somewhere misleading.
-*/
-const MIN_ANCHOR_CHARS = 12;
-/**
-* Replace one exact, unique occurrence of `oldStr` in a rendered card's
-* fragment. Iterating by patch instead of re-emitting the whole fragment is
-* what keeps a small correction small: the model re-states only the changed
-* region, and the card's markup never enters its output twice.
-*
-* A patch that does not resolve to exactly one site is refused rather than
-* guessed at, because both wrong outcomes are silent — a near-miss would edit
-* markup the model never saw, and an ambiguous match would edit an arbitrary
-* one of several sites. The thrown message carries the surrounding real
-* content so the caller can correct `old_str` within the same turn.
-*
-* @param base - the current fragment of the card being patched.
-* @param oldStr - exact text to replace, whitespace included.
-* @param newStr - replacement text; empty deletes the matched region.
-* @returns the patched fragment.
-* @throws Error naming why the patch did not apply; the tool surfaces it as `isError`.
-*/
-function applyFragmentPatch(base, oldStr, newStr) {
-	if (oldStr.length === 0) throw new Error("invalid visualization patch: old_str is empty — pass the exact card text to replace");
-	const first = base.indexOf(oldStr);
-	if (first === -1) throw new Error(`invalid visualization patch: old_str does not appear in the card. ${nearestAnchor(base, oldStr)}`);
-	if (base.indexOf(oldStr, first + oldStr.length) !== -1) throw new Error(`invalid visualization patch: old_str appears ${countOccurrences(base, oldStr)} times in the card — extend it with neighbouring lines until exactly one site matches`);
-	return base.slice(0, first) + newStr + base.slice(first + oldStr.length);
-}
-/**
-* Describe where a failed `old_str` stopped matching: the longest prefix of it
-* that does occur, and the card's real text at that site. Prefix occurrence is
-* monotone in length, so the longest one is a binary search.
-* @param base - the current fragment of the card being patched.
-* @param oldStr - the `old_str` that failed to match.
-* @returns a sentence naming the divergence point, or advising a full re-render.
-*/
-function nearestAnchor(base, oldStr) {
-	let matched = 0;
-	let beyond = oldStr.length;
-	while (matched < beyond) {
-		const mid = Math.ceil((matched + beyond) / 2);
-		if (base.includes(oldStr.slice(0, mid))) matched = mid;
-		else beyond = mid - 1;
-	}
-	if (matched < MIN_ANCHOR_CHARS) return "None of it matched, so the card is not in the state you assumed — re-render the whole card instead.";
-	const at = base.indexOf(oldStr.slice(0, matched));
-	return `Its first ${matched} characters do match, at offset ${at}, where the card actually reads ${JSON.stringify(base.slice(at, at + PATCH_CONTEXT_CHARS))} — correct old_str against that and retry.`;
-}
-/**
-* Count non-overlapping occurrences of a needle, matching the replacement
-* semantics {@link applyFragmentPatch} would apply.
-* @param base - the text to scan.
-* @param needle - the non-empty needle to count.
-* @returns the number of non-overlapping occurrences.
-*/
-function countOccurrences(base, needle) {
-	let count = 0;
-	for (let at = base.indexOf(needle); at !== -1; at = base.indexOf(needle, at + needle.length)) count += 1;
-	return count;
-}
-/**
-* Narrow one persisted `tool/result` meta value to a {@link VisualizeMeta}.
-* Wire data cannot be trusted to match the compiled shape (an older or newer
-* host may have logged it), so a mismatch declines to `undefined` — the caller
-* falls back to the generic presentation instead of throwing on replay.
-* @param meta - the raw persisted meta value.
-* @returns the narrowed descriptor, or `undefined` for the generic path.
-*/
-function visualizeMetaFrom(meta) {
-	if (typeof meta !== "object" || meta === null) return void 0;
-	const record = meta;
-	if (record["kind"] !== "visualize") return void 0;
-	const { fragment, title, mode, path, summary } = record;
-	if (typeof fragment !== "string" || typeof title !== "string" || typeof path !== "string") return void 0;
-	if (!isVisualizeMode(mode)) return void 0;
-	return {
-		kind: "visualize",
-		fragment,
-		title,
-		mode,
-		path,
-		...summaryField(summary),
-		style: styleIdFrom(record["style"]),
-		...imagesField(record["images"]),
-		...dataField(record["data"])
-	};
-}
-/**
-* The declared live sources as a spreadable field.
-* @param data - the raw wire value.
-* @returns `{ data }` with every well-formed entry, or an empty object.
-*/
-function dataField(data) {
-	const list = cardDataFrom(data);
-	return list.length > 0 ? { data: list } : {};
-}
-/**
-* The optional image references as a spreadable field. A malformed entry is
-* dropped on its own: that image shows its placeholder, the card still renders.
-* @param images - the raw wire value.
-* @returns `{ images }` with every well-formed entry, or an empty object.
-*/
-function imagesField(images) {
-	if (!Array.isArray(images)) return {};
-	const list = images.flatMap((entry) => {
-		if (typeof entry !== "object" || entry === null) return [];
-		const { src, id, type, bytes } = entry;
-		if (typeof src !== "string" || typeof id !== "string" || typeof bytes !== "number") return [];
-		if (!CARD_IMAGE_TYPES.includes(type)) return [];
-		return [{
-			src,
-			id,
-			type,
-			bytes
-		}];
-	});
-	return list.length > 0 ? { images: list } : {};
-}
-/**
-* The optional summary as a spreadable field: a missing or malformed one is
-* dropped rather than declining the whole card over a caption.
-* @param summary - the raw wire value.
-* @returns `{ summary }` for a non-blank string, otherwise an empty object.
-*/
-function summaryField(summary) {
-	return typeof summary === "string" && summary.trim().length > 0 ? { summary: summary.trim() } : {};
-}
-//#endregion
 //#region src/storage.ts
 /**
 * Where a card's settled fragment lives on disk, and how an `update` finds it
@@ -3740,7 +3325,11 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				limits: imageLimits,
 				signal: exec.signal
 			});
-			const readings = await Promise.all(uses.map((use) => use.read(sessionId)));
+			const caller = {
+				sessionId,
+				messages: () => exec.agent?.session.deriveMessages() ?? []
+			};
+			const readings = await Promise.all(uses.map((use) => use.read(caller)));
 			const signal = exec.signal;
 			signal?.throwIfAborted();
 			let fragmentSaved = false;
@@ -3773,6 +3362,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				params,
 				reading: readings[index].reading
 			}));
+			if (sessionId !== void 0 && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data);
 			return {
 				action,
 				path: target.displayPath,
@@ -3831,9 +3421,9 @@ function declaredUses(list, bridge) {
 		return [{
 			source,
 			params,
-			read: (sessionId) => bridge.read(source, {
+			read: (caller) => bridge.read(source, {
 				params,
-				sessionId
+				caller
 			})
 		}];
 	});
@@ -3855,7 +3445,7 @@ function assertDeclared(fragment, uses) {
 }
 /**
 * The model-facing lines on the live sources: what each one reported when the
-* card was made.
+* card was made. A refused source is named with who may have it, and nothing else.
 * @param uses - the declared sources.
 * @param readings - their readings, in the same order.
 * @returns the report.
@@ -3863,6 +3453,7 @@ function assertDeclared(fragment, uses) {
 function dataReport(uses, readings) {
 	return ["Live sources now:", ...uses.map(({ source }, index) => {
 		const { reading, summary } = readings[index];
+		if (isRefused(reading)) return `- ${source.name}: refused. ${summary}`;
 		return "failure" in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`;
 	})].join("\n");
 }

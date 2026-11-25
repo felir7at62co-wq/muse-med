@@ -39,7 +39,37 @@ export type DataValue = Record<string, DataJson>
 /** One reading of a source: its data, or why there is none. */
 export type DataReading =
   | { at: number; data: DataValue }
-  | { at: number; failure: string }
+  | { at: number; failure: string; refused?: true }
+
+/** Failure text of a source this conversation may not have. */
+export const REFUSED_TEXT = '这段对话里看不到'
+
+/**
+ * The reading of a source the asking conversation may not have. It says only that.
+ * @param at - when it was refused.
+ * @returns the reading.
+ */
+export function refusedReading(at: number): DataReading {
+  return { at, failure: REFUSED_TEXT, refused: true }
+}
+
+/**
+ * Whether a reading says the conversation may not have the source.
+ * @param reading - the reading.
+ * @returns true for a refusal, false for data and for any other failure.
+ */
+export function isRefused(reading: DataReading): boolean {
+  return 'failure' in reading && reading.refused === true
+}
+
+/**
+ * The declared sources a card may go on reading: not the ones its call was refused.
+ * @param data - the sources as recorded.
+ * @returns the rest, in order.
+ */
+export function followable<Use extends Pick<CardData, 'reading'>>(data: readonly Use[]): Use[] {
+  return data.filter(entry => !isRefused(entry.reading))
+}
 
 /** One source a card declared, and the reading its call recorded. */
 export interface CardData {
@@ -117,8 +147,9 @@ export function grantedParams(uses: readonly Pick<CardData, 'source' | 'params'>
  */
 export function dataReadingFrom(value: unknown): DataReading | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const { at, data, failure } = value as Record<string, unknown>
+  const { at, data, failure, refused } = value as Record<string, unknown>
   if (typeof at !== 'number' || !Number.isFinite(at)) return undefined
+  if (refused === true) return refusedReading(at)
   if (typeof failure === 'string') return { at, failure }
   return typeof data === 'object' && data !== null && !Array.isArray(data) ? { at, data: data as DataValue } : undefined
 }

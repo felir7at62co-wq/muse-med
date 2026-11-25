@@ -206,19 +206,19 @@
     "commit": "cf6b3a3f5a3f02b83a380890a5b672a350715344",
     "license": "BSD-3-Clause",
     "localModifications": {
-      "description": "Admit the reviewed Muse Host; isolate Session cards, preserve partial save receipts, parse Windows home aliases and retry bounded atomic rename sharing conflicts, bind native Client lifecycles and locale, protect frame and composer ownership, and render Desktop pages in place. Let a card follow live Host services it declared: a registry and route in their own composition row, `dshViz.data` in the frame, gates and polling on the card's side, one recorded reading per source; and give frames the moving parts cards share.",
+      "description": "Admit the reviewed Muse Host; isolate Session cards, preserve partial save receipts, parse Windows home aliases and retry bounded atomic rename sharing conflicts, bind native Client lifecycles and locale, protect frame and composer ownership, and render Desktop pages in place. Let a card follow live Host services it declared: a registry and route in their own composition row, `dshViz.data` in the frame, gates and polling on the card's side, one recorded reading per source, who may have a source asked at every read, and later reads only of cards the Host recorded; and give frames the moving parts cards share.",
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "9bcb68fb2ec77fa5346fcd90f46fccad5280070e65bd70c8cee7676d9abddd7a"
+          "sha256": "447b6e5f81c5bae698eab75f68e98e8107d8c9fab1a55881f3ea1b47f055548c"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
-          "sha256": "5e3e46cc82905ba861c6a14ece2e4185f41e2cbe409b4818383fde92986f8be3"
+          "sha256": "7047125322dee09759e77c2452bf113f591d51aedcbe893e3bddcdb0611f749d"
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "2376d4f044dd96b8c7c047b980438d1295e31fc3f654e8bf540e0d3aba4b655e"
+          "sha256": "8ac26967f888f2636877a563868cc2b7af1da805fc08a3b7aedc23711cdb4731"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -234,7 +234,7 @@
         },
         "src/client/TurnCards.tsx": {
           "upstreamSha256": "758dba0856a94568176a142dd915fcccfb6d1c63f21bdf155687795ae2259ec0",
-          "sha256": "71fd3c668994136a8891812bdd3ff4f08c7006e36c23282a894ad8cbdbaf5557"
+          "sha256": "f5960af7fac5f29c723fe49ed527caeff4f24da9b8ae99854373fe2ccd1acba3"
         },
         "src/client/VisualizeCard.tsx": {
           "upstreamSha256": "bbe05e38b2bc903a2860fa9d361ee935eb3520e2ac61e8390323af0cae02bc60",
@@ -262,7 +262,7 @@
         },
         "src/tool.ts": {
           "upstreamSha256": "403dfd8dab2fd4b724b0938e0dd77bcfc00190afde15b94114ff4720484319f4",
-          "sha256": "1e7ada7e86a8f54c558d8e548979db6348c0be718f92f97ab517b7b5ad876daa"
+          "sha256": "c198b4c85a3e94f4f2591f93caeabf596875e425f94f28eafd4cd5279b426286"
         },
         "tests/frame-height.spec.tsx": {
           "upstreamSha256": null,
@@ -302,7 +302,7 @@
         },
         "assets/visualize-skill.md": {
           "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
-          "sha256": "131ce50a6e139ddcf55423fb3661551078533863716fc8beb953ef7bd2e0ff50"
+          "sha256": "b970c6b3535ce126d7d8e982b2adca740b4cb896df02bfdb50c9dc87406743b4"
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
@@ -310,19 +310,19 @@
         },
         "src/bridge.ts": {
           "upstreamSha256": null,
-          "sha256": "307c74ec1e089c163aeb97e8c7f0595f2831521968a0af2ccb06649cb8624b81"
+          "sha256": "d3f1e7fc3fee26be9144ae564c24539117ae46b258834a72e999193f11158e0d"
         },
         "src/client/data-bridge.ts": {
           "upstreamSha256": null,
-          "sha256": "d71bec1c1159e9be9443fa986adfb5853438144399e0e09ec5f506f1f07b4c50"
+          "sha256": "9807a7c3e4d184acc8afe6f5045d4372ab517297377b70509bfcb8efe91ddf22"
         },
         "src/client/data-feed.ts": {
           "upstreamSha256": null,
-          "sha256": "d9ae33c61d5a6a583e27921d745e93499b8c60486d2a8af83ccc9347eadc8f9a"
+          "sha256": "b7fb031bbc3b9a5cd4b591907d09f8c52325154f4c75f56ca07c32b15ae93fa1"
         },
         "src/data-protocol.ts": {
           "upstreamSha256": null,
-          "sha256": "80f99a7d827dff6f039f59a0771d88ebe2d0c926f2242ef771801d1364953b6a"
+          "sha256": "0c5900f3e1093759aae4780b73f93d5db8178727747ff9ac2630dd02612fcf91"
         },
         "src/fragment.ts": {
           "upstreamSha256": "c2cbb16e0bfd8007c348d4bb8a9472078d9776b4360d9f3f30153a8eb3a75a1c",
@@ -350,19 +350,19 @@
         },
         "tests/bridge.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "cb15d78fa89567e1a408b61e99a3bd9b7a675a322bacc705ef0b78b1e20f59bf"
+          "sha256": "bb2486d24908e3d4de25aaf094fdf4a45074ecd25e7b32e192b5f61cecb3769b"
         },
         "tests/data-bridge.spec.tsx": {
           "upstreamSha256": null,
-          "sha256": "42e6c661735dd2add6da3351edaf1b705541e2bddf90bb15297b59c61eb374ac"
+          "sha256": "afe10e0171788904f7a42df9d35b0f752a77fb2e267c6934441806d665dfce77"
         },
         "tests/data-feed.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "a189a855a6126325fcd1689315bbaac12a7bf0f9d3bd233f64376d0daab8a28d"
+          "sha256": "41ee7ce4053566ceb259bcfd7381942a2160d5f46b1fc98aa21abf168fdd3596"
         },
         "tests/data-protocol.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "05688022c3efd4de24724fbbaf793da16441bce719ff3a0c0bd92c93fe0958a8"
+          "sha256": "ceb73a21825ba5bd5cae7eaccaba8df3000cb89a36b528f69cd4c3d93946d2e4"
         },
         "tests/kit.spec.ts": {
           "upstreamSha256": null,
@@ -370,7 +370,7 @@
         },
         "tests/live-uses.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "662db47dd3d08d4570d2d4d2301dc99cc43fab500cf9470d77c908eb7321240f"
+          "sha256": "8fec46a32db872af91544aac8c3177c69b39530cc44fb9634eb97f436069e2d8"
         },
         "tsconfig.client.json": {
           "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",
@@ -386,7 +386,7 @@
         },
         "src/client/BotCard.tsx": {
           "upstreamSha256": null,
-          "sha256": "2e198bcfb7e1d02c00074c8da765b7ba9f6d1a45d3ff60f038ac57b631a3e123"
+          "sha256": "b51f950f3ba03a95a082417d4cab581db05303fdb6cffa316550b91d6bf4d5d1"
         },
         "src/frame-css.ts": {
           "upstreamSha256": "e1f679add2b0160539d941bd323c1a2eda4bdaaab352b2aec50a784d77a1cf08",
@@ -402,19 +402,19 @@
         },
         "lib/bridge.d.ts": {
           "upstreamSha256": null,
-          "sha256": "17e071fc6cec4ee544d6bfe7ad7f685bb17545605c93ae5dfa63c8922075ed69"
+          "sha256": "44642458c12234ee6b5a01fad51abb270dc8e6f083f64b9f686891d8b195212b"
         },
         "lib/bridge.js": {
           "upstreamSha256": null,
-          "sha256": "f13d7af3e3e240abc0aa88590a72ac64b54cd05571c6c9f6b991988d33806fa3"
+          "sha256": "5983da8e32d24d1aee70f1f01fc8caf47aa9ae8bb837c9e7e6c846a2ae2a2ab6"
         },
         "lib/shared-bridge.d.ts": {
           "upstreamSha256": null,
-          "sha256": "e7de8d9c22edf72657e001ab9b95200bd876ff5606d33f816735b2213f37a2f6"
+          "sha256": "dcd68af6bbc5fb6a3b088fe8b4089348eac68c06ded491876bbeccdea2c35e83"
         },
-        "lib/shared-data-protocol.js": {
+        "lib/shared-fragment.js": {
           "upstreamSha256": null,
-          "sha256": "0936dff5995b3126392361b68333ce4a834aa8f6b47395db9316a92f35741117"
+          "sha256": "aa2896db93a3e6bfc6ffa4575173cff38bba8e989e0daa146306fb5e1f96ac05"
         }
       }
     }

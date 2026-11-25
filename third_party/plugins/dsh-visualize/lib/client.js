@@ -25,6 +25,36 @@ window.__ModuleLoader__.load({
 		const DATA_MESSAGE_TYPE = "dsh-visualize:data";
 		/** Wire type of the card→frame reading of one subscription. */
 		const READING_MESSAGE_TYPE = "dsh-visualize:reading";
+		/** Failure text of a source this conversation may not have. */
+		const REFUSED_TEXT = "这段对话里看不到";
+		/**
+		* The reading of a source the asking conversation may not have. It says only that.
+		* @param at - when it was refused.
+		* @returns the reading.
+		*/
+		function refusedReading(at) {
+			return {
+				at,
+				failure: REFUSED_TEXT,
+				refused: true
+			};
+		}
+		/**
+		* Whether a reading says the conversation may not have the source.
+		* @param reading - the reading.
+		* @returns true for a refusal, false for data and for any other failure.
+		*/
+		function isRefused(reading) {
+			return "failure" in reading && reading.refused === true;
+		}
+		/**
+		* The declared sources a card may go on reading: not the ones its call was refused.
+		* @param data - the sources as recorded.
+		* @returns the rest, in order.
+		*/
+		function followable(data) {
+			return data.filter((entry) => !isRefused(entry.reading));
+		}
 		const NAME = /^[a-z][a-z0-9_]{0,39}$/u;
 		/**
 		* Whether a value names a source or a parameter.
@@ -87,8 +117,9 @@ window.__ModuleLoader__.load({
 		*/
 		function dataReadingFrom(value) {
 			if (typeof value !== "object" || value === null) return void 0;
-			const { at, data, failure } = value;
+			const { at, data, failure, refused } = value;
 			if (typeof at !== "number" || !Number.isFinite(at)) return void 0;
+			if (refused === true) return refusedReading(at);
 			if (typeof failure === "string") return {
 				at,
 				failure
@@ -2473,8 +2504,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		/**
 		* The card's side of `dshViz.data`. A frame runs model-written script, so the
 		* card decides: only messages from its own frame window count, only a source
-		* the call declared is read (the persisted meta says which, never the
-		* message), and a frame holds a bounded number of subscriptions. Reads change
+		* the call declared and was given is read (the persisted meta says which,
+		* never the message), and a frame holds a bounded number of subscriptions. Reads change
 		* nothing, so they need no gesture.
 		*
 		* Only the newest card of a conversation follows its sources. An older one,
@@ -2586,13 +2617,13 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param data - the sources the card declared.
 		* @param latest - where readings are kept.
 		*/
-		function useDataRelay(frameRef, token, { live, sessionId }, following, data, latest) {
+		function useDataRelay(frameRef, token, { live, sessionId, callId }, following, data, latest) {
 			const declared = (0, react.useRef)(data);
 			declared.current = data;
 			const active = (0, react.useRef)(following);
 			const sync = (0, react.useRef)(() => void 0);
 			(0, react.useEffect)(() => {
-				if (token === void 0 || live === void 0 || sessionId === void 0) return;
+				if (token === void 0 || live === void 0 || sessionId === void 0 || callId === void 0) return;
 				const subscriptions = /* @__PURE__ */ new Map();
 				let visible = true;
 				const run = () => {
@@ -2603,7 +2634,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						held.hold = live.feed.watch({
 							source: held.source,
 							params: held.params,
-							sessionId
+							sessionId,
+							callId
 						}, (reading) => {
 							if ("data" in reading) latest.set(dataKey(held.source, held.params), reading);
 							frameRef.current?.contentWindow?.postMessage({
@@ -2628,7 +2660,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						return;
 					}
 					if (subscriptions.has(request.id) || subscriptions.size >= 8) return;
-					const params = grantedParams(declared.current ?? [], request.source, request.params);
+					const params = grantedParams(followable(declared.current ?? []), request.source, request.params);
 					if (params === void 0) return;
 					subscriptions.set(request.id, {
 						source: request.source,
@@ -2655,6 +2687,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				token,
 				live,
 				sessionId,
+				callId,
 				latest
 			]);
 			(0, react.useEffect)(() => {
@@ -3905,7 +3938,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				place: {
 					live: visualizeLive,
 					sessionId: visualizeSession,
-					seq: block.seq
+					seq: block.seq,
+					callId
 				},
 				lang
 			});
@@ -4037,7 +4071,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					place: {
 						live: visualizeLive,
 						sessionId: visualizeSession,
-						seq: card.seq
+						seq: card.seq,
+						callId: card.callId
 					},
 					lang
 				}, card.callId))
@@ -4898,7 +4933,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			});
 			return {
 				watch(watch, show) {
-					const key = `${watch.sessionId}\n${dataKey(watch.source, watch.params)}`;
+					const key = `${watch.sessionId}\n${watch.callId}\n${dataKey(watch.source, watch.params)}`;
 					let entry = entries.get(key);
 					if (entry === void 0) {
 						entry = {
@@ -4947,6 +4982,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		const READ_TIMEOUT_MS = 3e4;
 		/** Text shown where the Host could not be asked at all. */
 		const UNREACHABLE = "暂时读不到";
+		/** The Host's status where it has no such card, or the card never got the source. */
+		const REFUSED_STATUS = 403;
 		/**
 		* Read one source through the plugin's route.
 		* @param watch - what to read.
@@ -4968,7 +5005,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				if (response.ok) {
 					const reading = dataReadingFrom((await response.json()).reading);
 					if (reading !== void 0) return reading;
-				}
+				} else if (response.status === REFUSED_STATUS) return refusedReading(Date.now());
 			} catch {}
 			return {
 				at: Date.now(),
