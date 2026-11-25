@@ -9,4 +9,4 @@ User=root
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
-TimeoutStartSec=240
+TimeoutStartSec=300
