@@ -26,7 +26,7 @@ const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, '@deepseek-ai/
 
 export default [
   {
-    entry: { index: 'src/index.ts' },
+    entry: { index: 'src/index.ts', bridge: 'src/bridge.ts' },
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',
@@ -34,6 +34,8 @@ export default [
     fixedExtension: false,
     dts: true,
     clean: true,
+    // Both entries share modules; fixed names keep the committed artifacts stable.
+    outputOptions: { chunkFileNames: 'shared-[name].js' },
     deps: {
       // schemastery stays unbundled because the Loader validates the plugin's
       // `Config` schema and must see its own schemastery instance; cordis is

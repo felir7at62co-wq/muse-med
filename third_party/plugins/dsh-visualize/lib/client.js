@@ -6,6 +6,146 @@ window.__ModuleLoader__.load({
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 		let react = require("react");
 		let react_jsx_runtime = require("react/jsx-runtime");
+		//#region src/data-protocol.ts
+		/**
+		* What a card, the card's browser half and the Host agree on about live data:
+		* the declared uses persisted with a card, the readings behind them, and the
+		* messages between a frame and the card around it. Pure, so the node half,
+		* the browser half and the specs load it unchanged.
+		*
+		* A frame never reaches a service. It asks the card around it for a source
+		* the call declared; the card reads it through the Host and posts the
+		* readings in. Everything here is read-only.
+		*
+		* @module @nagi-ovo/dsh-visualize/data-protocol
+		*/
+		/** Exact route on the host's authenticated `/api` channel that reads one source. */
+		const DATA_ROUTE_PATH = "/api/dsh-visualize/data";
+		/** Wire type of the frame→card request to open or close one subscription. */
+		const DATA_MESSAGE_TYPE = "dsh-visualize:data";
+		/** Wire type of the card→frame reading of one subscription. */
+		const READING_MESSAGE_TYPE = "dsh-visualize:reading";
+		const NAME = /^[a-z][a-z0-9_]{0,39}$/u;
+		/**
+		* Whether a value names a source or a parameter.
+		* @param value - the raw value.
+		* @returns true for a lowercase identifier.
+		*/
+		function isDataName(value) {
+			return typeof value === "string" && NAME.test(value);
+		}
+		/**
+		* Narrow raw parameters.
+		* @param value - the raw value; absent reads as none.
+		* @returns the parameters, or undefined when one is malformed.
+		*/
+		function dataParamsFrom(value) {
+			if (value === void 0 || value === null) return {};
+			if (typeof value !== "object" || Array.isArray(value)) return void 0;
+			const entries = Object.entries(value);
+			if (entries.length > 8) return void 0;
+			const params = {};
+			for (const [name, entry] of entries) {
+				if (!isDataName(name)) return void 0;
+				if (entry === void 0 || entry === null || entry === "") continue;
+				if (typeof entry === "string" ? entry.length > 200 : typeof entry === "number" ? !Number.isFinite(entry) : typeof entry !== "boolean") return void 0;
+				params[name] = entry;
+			}
+			return params;
+		}
+		/**
+		* One text for one read, whatever order its parameters were given in.
+		* @param source - the source name.
+		* @param params - its parameters.
+		* @returns the key.
+		*/
+		function dataKey(source, params) {
+			return JSON.stringify([source, ...Object.keys(params).sort().map((name) => [name, params[name]])]);
+		}
+		/**
+		* What a frame may read for one request: the declared parameters, plus what
+		* the request adds to them.
+		* @param uses - the card's declared sources.
+		* @param source - the source asked for.
+		* @param params - the parameters asked for.
+		* @returns the parameters to read with, or undefined when the card declared no such read.
+		*/
+		function grantedParams(uses, source, params) {
+			for (const use of uses) {
+				if (use.source !== source) continue;
+				if (Object.entries(use.params).some(([name, value]) => Object.hasOwn(params, name) && params[name] !== value)) continue;
+				return {
+					...params,
+					...use.params
+				};
+			}
+		}
+		/**
+		* Narrow one reading off the wire or out of persisted meta.
+		* @param value - the raw value.
+		* @returns the reading, or undefined when malformed.
+		*/
+		function dataReadingFrom(value) {
+			if (typeof value !== "object" || value === null) return void 0;
+			const { at, data, failure } = value;
+			if (typeof at !== "number" || !Number.isFinite(at)) return void 0;
+			if (typeof failure === "string") return {
+				at,
+				failure
+			};
+			return typeof data === "object" && data !== null && !Array.isArray(data) ? {
+				at,
+				data
+			} : void 0;
+		}
+		/**
+		* Narrow the declared sources in persisted meta. A malformed entry is dropped
+		* on its own: that source answers nothing, the card still renders.
+		* @param value - the raw value.
+		* @returns every well-formed entry.
+		*/
+		function cardDataFrom(value) {
+			if (!Array.isArray(value)) return [];
+			return value.flatMap((entry) => {
+				if (typeof entry !== "object" || entry === null) return [];
+				const { source, label, params, reading } = entry;
+				const fixed = dataParamsFrom(params);
+				const recorded = dataReadingFrom(reading);
+				if (!isDataName(source) || typeof label !== "string" || fixed === void 0 || recorded === void 0) return [];
+				return [{
+					source,
+					label,
+					params: fixed,
+					reading: recorded
+				}];
+			});
+		}
+		/**
+		* Read one frame message as a data request.
+		* @param data - the message payload.
+		* @param token - this frame's data token.
+		* @returns the request, or undefined when the message is not one.
+		*/
+		function readDataMessage(data, token) {
+			if (typeof data !== "object" || data === null) return void 0;
+			const message = data;
+			if (message["type"] !== "dsh-visualize:data" || message["token"] !== token) return void 0;
+			const id = message["id"];
+			if (!Number.isSafeInteger(id)) return void 0;
+			if (message["op"] === "close") return {
+				op: "close",
+				id
+			};
+			const params = dataParamsFrom(message["params"]);
+			if (message["op"] !== "open" || !isDataName(message["source"]) || params === void 0) return void 0;
+			return {
+				op: "open",
+				id,
+				source: message["source"],
+				params
+			};
+		}
+		//#endregion
 		//#region src/style.ts
 		/**
 		* Card style presets: the user-chosen half of a card's look. The base
@@ -279,8 +419,18 @@ window.__ModuleLoader__.load({
 				path,
 				...summaryField(summary),
 				style: styleIdFrom(record["style"]),
-				...imagesField(record["images"])
+				...imagesField(record["images"]),
+				...dataField(record["data"])
 			};
+		}
+		/**
+		* The declared live sources as a spreadable field.
+		* @param data - the raw wire value.
+		* @returns `{ data }` with every well-formed entry, or an empty object.
+		*/
+		function dataField(data) {
+			const list = cardDataFrom(data);
+			return list.length > 0 ? { data: list } : {};
 		}
 		/**
 		* The optional image references as a spreadable field. A malformed entry is
@@ -606,7 +756,7 @@ svg text { fill: var(--foreground); font-size: var(--font-size-small); }
   margin-bottom: 12px;
 }
 .viz-stat .viz-stat-label,
-.viz-stat > :first-child { font-size: var(--font-size-small); color: var(--muted-foreground); }
+.viz-stat > :first-child:not(.viz-stat-value) { font-size: var(--font-size-small); color: var(--muted-foreground); }
 .viz-stat-value { font-size: 1.4em; font-weight: 500; line-height: 1.2; }
 .viz-badge {
   display: inline-block;
@@ -684,6 +834,172 @@ body { min-height: 100vh; }
 }
 `;
 		//#endregion
+		//#region src/kit.ts
+		/**
+		* The moving parts generated cards share: numbers whose digits roll, bars
+		* that fill, keyed rows that move to their new place, and the sweep of a
+		* thing that just finished. They follow the frame's theme tokens, and where
+		* the reader asks for less motion, or the host does, they jump to their end
+		* states.
+		*
+		* - `<viz-num value="130">` rolls each digit to its new value. `unit` follows
+		*   the number; every other attribute name of `dshViz.fmt` (`digits`, `sig`,
+		*   `percent`, `compact`, `sign`, `currency`) formats it.
+		* - `<viz-bar value="17" max="40">` fills to `value` of `max`; `done` turns it
+		*   to the finished colour.
+		* - `dshViz.rows(list, items, { key, render, done })` draws one child of
+		*   `list` per item: `render(item, row)` fills the row element, `key(item)`
+		*   names it, so a row keeps its element, moves when the order changes, and
+		*   leaves when its item does. A row whose `done(item)` becomes true sweeps.
+		* - `dshViz.sweep(el)` plays the finishing sweep over an element once.
+		*
+		* @module @nagi-ovo/dsh-visualize/kit
+		*/
+		/** Styles of the kit, appended to the frame stylesheet. */
+		const KIT_CSS = `
+:root { --viz-ease: cubic-bezier(0.3, 1.25, 0.5, 1); --viz-done: light-dark(rgb(0 168 96), rgb(38 196 122)); }
+viz-num { display: inline-block; font-variant-numeric: tabular-nums; }
+viz-bar { display: block; height: 6px; }
+.viz-sweep { position: relative; overflow: clip; }
+.viz-sweep::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--viz-done) 34%, transparent) 50%, transparent 80%); animation: viz-sweep 0.9s ease-out both; }
+@keyframes viz-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.viz-row-in { animation: viz-row-in 0.35s ease-out both; }
+@keyframes viz-row-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+`;
+		/**
+		* The kit's part of the frame helper. It stands inside the helper's closure,
+		* after `fmt` and `own`. The elements draw in shadow trees, so the streaming
+		* preview, which reconciles the markup by child index, leaves them alone.
+		*/
+		const KIT_SCRIPT = String.raw`
+  function still() {
+    return document.documentElement.hasAttribute('data-viz-still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+  var FORMATS = ['digits', 'sig', 'currency', 'unit'], SWITCHES = ['percent', 'compact', 'sign'];
+  function numText(el) {
+    var raw = el.getAttribute('value'), n = raw === null || raw === '' ? NaN : Number(raw), o = {};
+    if (raw !== null && raw !== '' && n !== n) return raw;
+    FORMATS.forEach(function (k) { if (el.hasAttribute(k)) o[k] = k === 'unit' || k === 'currency' ? el.getAttribute(k) : Number(el.getAttribute(k)); });
+    SWITCHES.forEach(function (k) { if (el.hasAttribute(k)) o[k] = true; });
+    return fmt(n, o);
+  }
+  // Characters are counted from the end, so a digit keeps its column when the
+  // number grows by one.
+  function drawNum(el, box) {
+    var text = numText(el);
+    if (el.vizText === text) return;
+    var first = el.vizText === undefined;
+    el.vizText = text;
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', text);
+    var chars = text.split(''), have = [].slice.call(box.children).reverse(), next = [];
+    for (var at = 0; at < chars.length; at++) {
+      var ch = chars[chars.length - 1 - at], digit = ch >= '0' && ch <= '9', cell = have[at];
+      if (!cell || cell.className !== (digit ? 'd' : 'c')) {
+        cell = document.createElement('span');
+        cell.className = digit ? 'd' : 'c';
+        if (digit) {
+          var strip = document.createElement('span');
+          strip.className = 's';
+          for (var d = 0; d < 10; d++) strip.appendChild(document.createElement('span')).textContent = String(d);
+          cell.appendChild(strip);
+        }
+      }
+      if (digit) {
+        cell.firstChild.style.transitionDelay = (first ? 0 : Math.min(at, 8) * 24) + 'ms';
+        cell.firstChild.style.transform = 'translateY(' + (-10 * Number(ch)) + '%)';
+      } else cell.textContent = ch;
+      next.unshift(cell);
+    }
+    have.forEach(function (cell) { if (next.indexOf(cell) === -1) cell.remove(); });
+    next.forEach(function (cell, i) { if (box.children[i] !== cell) box.insertBefore(cell, box.children[i] || null); });
+  }
+  function drawBar(el, box) {
+    var max = Number(el.getAttribute('max') || 1), value = Number(el.getAttribute('value') || 0);
+    var part = max > 0 && isFinite(value) ? Math.max(0, Math.min(1, value / max)) : 0;
+    el.setAttribute('role', 'progressbar');
+    el.setAttribute('aria-valuemin', '0');
+    el.setAttribute('aria-valuemax', String(max));
+    el.setAttribute('aria-valuenow', String(value));
+    box.firstChild.style.width = Number((part * 100).toFixed(2)) + '%';
+  }
+  function element(tag, watched, css, inner, draw) {
+    function Part() { return Reflect.construct(HTMLElement, [], Part); }
+    Part.prototype = Object.create(HTMLElement.prototype);
+    Part.prototype.constructor = Part;
+    Object.setPrototypeOf(Part, HTMLElement);
+    Part.observedAttributes = watched;
+    function redraw(el) {
+      var root = el.shadowRoot;
+      if (!root) {
+        root = el.attachShadow({ mode: 'open' });
+        root.innerHTML = '<style>' + css + '</style>' + inner;
+      }
+      root.lastChild.classList.toggle('still', still());
+      draw(el, root.lastChild);
+    }
+    Part.prototype.connectedCallback = function () { redraw(this); };
+    Part.prototype.attributeChangedCallback = function () { if (this.isConnected) redraw(this); };
+    customElements.define(tag, Part);
+  }
+  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}")}, '<span class="n"></span>', drawNum);
+  element('viz-bar', ['value', 'max'], ${JSON.stringify(":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}")}, '<div class="t"><div class="f"></div></div>', drawBar);
+  function sweep(el) {
+    if (!el || still()) return;
+    el.classList.remove('viz-sweep');
+    void el.offsetWidth;
+    el.classList.add('viz-sweep');
+    setTimeout(function () { el.classList.remove('viz-sweep'); }, 1000);
+  }
+  function numbers(el) {
+    return [].slice.call(el.querySelectorAll('viz-num,viz-bar')).map(function (part) { return { el: part, value: part.getAttribute('value') }; });
+  }
+  // A row that was drawn anew goes on from the numbers it showed before.
+  function carry(before, after) {
+    after.forEach(function (part, i) {
+      var was = before[i];
+      if (!was || was.el === part.el || was.el.tagName !== part.el.tagName || was.value === null || was.value === part.value) return;
+      part.el.setAttribute('value', was.value);
+      void part.el.offsetWidth;
+      part.el.setAttribute('value', part.value === null ? '' : part.value);
+    });
+  }
+  function rows(list, items, options) {
+    list = typeof list === 'string' ? document.querySelector(list) : list;
+    var tag = options.tag || 'div', held = list.vizRows || (list.vizRows = new Map()), first = list.vizDrawn !== true;
+    var before = new Map(), quiet = still(), keep = new Map();
+    held.forEach(function (row, key) { before.set(key, row.el.getBoundingClientRect()); });
+    items.forEach(function (item, index) {
+      var key = String(options.key ? options.key(item) : index);
+      if (keep.has(key)) return;
+      var row = held.get(key) || { el: document.createElement(tag), done: undefined };
+      if (!held.has(key) && !first && !quiet) row.el.classList.add('viz-row-in');
+      var parts = held.has(key) ? numbers(row.el) : [];
+      options.render(item, row.el);
+      carry(parts, numbers(row.el));
+      var done = options.done ? options.done(item) === true : false;
+      if (done && row.done === false) sweep(row.el);
+      row.done = done;
+      keep.set(key, row);
+    });
+    held.forEach(function (row, key) { if (!keep.has(key)) row.el.remove(); });
+    var at = 0;
+    keep.forEach(function (row) {
+      if (list.children[at] !== row.el) list.insertBefore(row.el, list.children[at] || null);
+      at++;
+    });
+    list.vizRows = keep;
+    list.vizDrawn = true;
+    if (quiet) return;
+    keep.forEach(function (row, key) {
+      var was = before.get(key);
+      if (!was || !row.el.animate) return;
+      var now = row.el.getBoundingClientRect(), dx = was.left - now.left, dy = was.top - now.top;
+      if (dx || dy) row.el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.3, 1.25, 0.5, 1)' });
+    });
+  }
+`;
+		//#endregion
 		//#region src/viz-helper.ts
 		/** Wire type of the frame→card composer prompt (`dshViz.prompt`). */
 		const PROMPT_MESSAGE_TYPE = "dsh-visualize:prompt";
@@ -708,9 +1024,10 @@ body { min-height: 100vh; }
 		* @param promptToken - correlation token for `dshViz.prompt` messages, or
 		*   undefined where the embedding card relays no prompts.
 		* @param state - saved values to start from, and the token to save under.
+		* @param data - declared live sources with their recorded readings, and the token to follow them under.
 		* @returns the script body.
 		*/
-		function vizHelperScript(style, chart, promptToken, state = {}) {
+		function vizHelperScript(style, chart, promptToken, state = {}, data = {}) {
 			return compact(`
 (function () {
   var STYLE = ${JSON.stringify(style)};
@@ -718,6 +1035,12 @@ body { min-height: 100vh; }
   var PROMPT_TOKEN = ${JSON.stringify(promptToken ?? null)};
   var STATE_TOKEN = ${JSON.stringify(state.token ?? null)};
   var saved = ${scriptJson(state.values ?? {})};
+  var DATA_TOKEN = ${JSON.stringify(data.token ?? null)};
+  var USES = ${scriptJson((data.declared ?? []).map(({ source, params, reading }) => ({
+				source,
+				params,
+				reading
+			})))};
   var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|emoji|math)$/;
   var paint = null;
   function host(root) { return root || document.body || document.documentElement; }
@@ -1078,10 +1401,60 @@ body { min-height: 100vh; }
       if (on) selectTab(list, on, false);
     });
   });
+  // Live sources. The card around the frame decides what may be read and
+  // posts the readings in; a request the call did not declare goes nowhere.
+  var follows = Object.create(null), nextFollow = 0;
+  function usable(source, params) {
+    for (var i = 0; i < USES.length; i++) {
+      var use = USES[i], ok = use.source === source;
+      for (var k in use.params) if (own(params, k) && params[k] !== use.params[k]) ok = false;
+      if (!ok) continue;
+      var merged = {}, extra = 0;
+      for (k in params) if (own(params, k) && params[k] !== undefined && params[k] !== null && params[k] !== '') merged[k] = params[k];
+      for (k in merged) if (!own(use.params, k)) extra++;
+      for (k in use.params) merged[k] = use.params[k];
+      return { params: merged, reading: extra === 0 ? use.reading : null };
+    }
+    return null;
+  }
+  function tell(follow, reading, live) {
+    if (reading.data) follow.last = reading.data;
+    var info = { at: reading.at, live: live };
+    if (reading.failure) info.failure = reading.failure;
+    try { follow.show(follow.last, info); } catch (error) { setTimeout(function () { throw error; }); }
+  }
+  function data(source, params, show) {
+    if (typeof params === 'function') { show = params; params = {}; }
+    var use = usable(String(source), params || {});
+    if (use === null || typeof show !== 'function') {
+      console.warn('dshViz.data: "' + source + '" is not declared in uses.data');
+      return function () {};
+    }
+    var id = ++nextFollow, follow = follows[id] = { show: show, last: null };
+    if (use.reading) tell(follow, use.reading, false);
+    if (DATA_TOKEN !== null) {
+      parent.postMessage({ type: ${JSON.stringify(DATA_MESSAGE_TYPE)}, token: DATA_TOKEN, op: 'open', id: id, source: String(source), params: use.params }, '*');
+    }
+    return function () {
+      if (!follows[id]) return;
+      delete follows[id];
+      if (DATA_TOKEN !== null) parent.postMessage({ type: ${JSON.stringify(DATA_MESSAGE_TYPE)}, token: DATA_TOKEN, op: 'close', id: id }, '*');
+    };
+  }
+  if (DATA_TOKEN !== null) {
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(READING_MESSAGE_TYPE)} || m.token !== DATA_TOKEN) return;
+      var follow = follows[m.id];
+      if (follow && m.reading) tell(follow, m.reading, true);
+    });
+  }
+  ${KIT_SCRIPT}
   window.dshViz = {
     style: STYLE, color: color, chartDefaults: chartDefaults, fontsReady: fontsReady,
     canPrompt: PROMPT_TOKEN !== null, prompt: prompt,
     bind: bind, fmt: fmt, chart: chart,
+    data: data, rows: rows, sweep: sweep,
     state: {
       get: getState,
       set: function (key, value) { return setState(String(key), value); },
@@ -1145,19 +1518,22 @@ body { min-height: 100vh; }
 				...style.vars
 			}).map(([name, value]) => [name, sanitizeCssValue(value)]).filter(([, value]) => value.length > 0).map(([name, value]) => `--dsh-viz-${name}: ${value};`).join(" ");
 			return `<!doctype html>
-<html lang="en">
+<html lang="en"${options.still === true ? " data-viz-still" : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">
 <title>${escapeHtml$1(options.title)}</title>
-${style.fontHref === void 0 ? "" : `<link rel="stylesheet" href="${escapeHtml$1(style.fontHref)}">\n`}<style>${FRAME_CSS}${options.variant === "page" ? PAGE_CSS : ""}
+${style.fontHref === void 0 ? "" : `<link rel="stylesheet" href="${escapeHtml$1(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === "page" ? PAGE_CSS : ""}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === "page" ? "" : "body { padding: 4px 2px; }"}${style.extraCss === void 0 ? "" : `\n${style.extraCss}`}</style>
 <script>${vizHelperScript(style.id, style.chart, options.promptable === true ? options.reportToken : void 0, {
 				values: options.savedState,
 				token: options.savesState === true ? options.reportToken : void 0
+			}, {
+				declared: options.data,
+				token: options.dataToken
 			})}<\/script>
 </head>
 <body>
@@ -1178,11 +1554,17 @@ ${options.fragment}
 			const token = JSON.stringify(reportToken);
 			return `
 (function () {
+  var beyond = 0;
   var post = function () {
+    // The scroll height is never less than the frame's own, so a frame that
+    // was once tall would stay tall: the root's box says what the content
+    // needs now, and the scroll height what reaches beyond that box.
+    var el = document.documentElement, box = Math.ceil(el.getBoundingClientRect().height);
+    if (el.scrollHeight > el.clientHeight) beyond = Math.max(0, el.scrollHeight - box);
     parent.postMessage({
       type: ${JSON.stringify(HEIGHT_MESSAGE_TYPE)},
       token: ${token},
-      height: document.documentElement.scrollHeight,
+      height: box + beyond,
     }, '*');
   };
   new ResizeObserver(post).observe(document.documentElement);
@@ -2087,6 +2469,220 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			});
 		}
 		//#endregion
+		//#region src/client/data-bridge.ts
+		/**
+		* The card's side of `dshViz.data`. A frame runs model-written script, so the
+		* card decides: only messages from its own frame window count, only a source
+		* the call declared is read (the persisted meta says which, never the
+		* message), and a frame holds a bounded number of subscriptions. Reads change
+		* nothing, so they need no gesture.
+		*
+		* Only the newest card of a conversation follows its sources. An older one,
+		* and every card of a conversation no one has open, shows the readings
+		* recorded with it.
+		*/
+		/**
+		* Build a register of mounted cards by group.
+		* @returns the register.
+		*/
+		function createLiveCards() {
+			const cards = /* @__PURE__ */ new Map();
+			const listeners = /* @__PURE__ */ new Set();
+			const changed = () => {
+				for (const listener of [...listeners]) listener();
+			};
+			return {
+				note(group, token, seq) {
+					const own = cards.get(group) ?? /* @__PURE__ */ new Map();
+					cards.set(group, own);
+					own.set(token, seq);
+					changed();
+					return () => {
+						own.delete(token);
+						if (own.size === 0 && cards.get(group) === own) cards.delete(group);
+						changed();
+					};
+				},
+				newest: (group, seq) => [...cards.get(group)?.values() ?? []].every((other) => other <= seq),
+				subscribe(listener) {
+					listeners.add(listener);
+					return () => {
+						listeners.delete(listener);
+					};
+				}
+			};
+		}
+		const NEVER$1 = () => () => void 0;
+		/**
+		* Whether this card follows its declared sources now.
+		* @param place - the card's conversation and position.
+		* @param data - its declared sources.
+		* @returns true for the newest card of its conversation that declared any.
+		*/
+		function useFollowing({ live, sessionId, seq }, data) {
+			const token = (0, react.useId)();
+			const placed = live !== void 0 && sessionId !== void 0 && seq !== void 0 && data !== void 0;
+			(0, react.useLayoutEffect)(() => placed ? live.cards.note(sessionId, token, seq) : void 0, [
+				placed,
+				live,
+				sessionId,
+				token,
+				seq
+			]);
+			return (0, react.useSyncExternalStore)(live?.cards.subscribe ?? NEVER$1, () => placed && live.cards.newest(sessionId, seq));
+		}
+		/**
+		* Whether no later call of the conversation drew the same card: a patch keeps
+		* its card's path, and the patched card stands where it was patched.
+		* @param live - the register of mounted cards.
+		* @param sessionId - the conversation.
+		* @param path - the card's path.
+		* @param seq - the call's position.
+		* @returns true for the latest call of its card.
+		*/
+		function useFollowingPath(live, sessionId, path, seq) {
+			const token = (0, react.useId)();
+			const key = live === void 0 || sessionId === void 0 || path === void 0 || path === "" ? void 0 : `${sessionId}\n${path}`;
+			(0, react.useLayoutEffect)(() => key === void 0 ? void 0 : live?.paths.note(key, token, seq), [
+				live,
+				key,
+				token,
+				seq
+			]);
+			return (0, react.useSyncExternalStore)(live?.paths.subscribe ?? NEVER$1, () => key === void 0 || live === void 0 || live.paths.newest(key, seq));
+		}
+		/** Distinguishes the documents one frame loads over time. */
+		let documents = 0;
+		/**
+		* A token for one frame document. A reloaded frame numbers its subscriptions
+		* from one again, so requests and readings name the document they belong to.
+		* @param deps - what makes a new document.
+		* @param answered - whether the card answers data requests at all.
+		* @returns the token, or undefined where nothing answers.
+		*/
+		function useDataToken(deps, answered) {
+			return (0, react.useMemo)(() => answered ? `data:${String(++documents)}` : void 0, [...deps, answered]);
+		}
+		/**
+		* The declared sources with the newest reading of each.
+		* @param data - the sources as recorded.
+		* @param latest - what the card got since.
+		* @returns the sources a frame starts from.
+		*/
+		function withLatest(data, latest) {
+			return data?.map((entry) => ({
+				...entry,
+				reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading
+			}));
+		}
+		/**
+		* Answer this frame's `dshViz.data` requests while the card follows its
+		* sources. A card that stops following keeps showing what it last got, and
+		* goes on from there if it becomes the newest again.
+		* @param frameRef - the card's iframe.
+		* @param token - the token of the document in it, or undefined to answer nothing.
+		* @param place - the card's conversation.
+		* @param following - whether the card follows its sources now.
+		* @param data - the sources the card declared.
+		* @param latest - where readings are kept.
+		*/
+		function useDataRelay(frameRef, token, { live, sessionId }, following, data, latest) {
+			const declared = (0, react.useRef)(data);
+			declared.current = data;
+			const active = (0, react.useRef)(following);
+			const sync = (0, react.useRef)(() => void 0);
+			(0, react.useEffect)(() => {
+				if (token === void 0 || live === void 0 || sessionId === void 0) return;
+				const subscriptions = /* @__PURE__ */ new Map();
+				let visible = true;
+				const run = () => {
+					for (const [id, held] of subscriptions) if (!active.current) {
+						held.hold?.release();
+						held.hold = void 0;
+					} else if (held.hold === void 0) {
+						held.hold = live.feed.watch({
+							source: held.source,
+							params: held.params,
+							sessionId
+						}, (reading) => {
+							if ("data" in reading) latest.set(dataKey(held.source, held.params), reading);
+							frameRef.current?.contentWindow?.postMessage({
+								type: READING_MESSAGE_TYPE,
+								token,
+								id,
+								reading
+							}, "*");
+						});
+						held.hold.seen(visible);
+					}
+				};
+				sync.current = run;
+				const onMessage = (event) => {
+					const frame = frameRef.current;
+					if (frame === null || event.source !== frame.contentWindow) return;
+					const request = readDataMessage(event.data, token);
+					if (request === void 0) return;
+					if (request.op === "close") {
+						subscriptions.get(request.id)?.hold?.release();
+						subscriptions.delete(request.id);
+						return;
+					}
+					if (subscriptions.has(request.id) || subscriptions.size >= 8) return;
+					const params = grantedParams(declared.current ?? [], request.source, request.params);
+					if (params === void 0) return;
+					subscriptions.set(request.id, {
+						source: request.source,
+						params,
+						hold: void 0
+					});
+					run();
+				};
+				addEventListener("message", onMessage);
+				const frame = frameRef.current;
+				const observer = frame === null || typeof IntersectionObserver !== "function" ? void 0 : new IntersectionObserver((entries) => {
+					visible = entries.some((entry) => entry.isIntersecting);
+					for (const { hold } of subscriptions.values()) hold?.seen(visible);
+				}, { rootMargin: "200px 0px" });
+				if (frame !== null) observer?.observe(frame);
+				return () => {
+					removeEventListener("message", onMessage);
+					observer?.disconnect();
+					sync.current = () => void 0;
+					for (const { hold } of subscriptions.values()) hold?.release();
+				};
+			}, [
+				frameRef,
+				token,
+				live,
+				sessionId,
+				latest
+			]);
+			(0, react.useEffect)(() => {
+				active.current = following;
+				sync.current();
+			}, [following]);
+		}
+		/**
+		* Whether the host asks for no motion: DS Bot's own effects setting marks the
+		* page body, beside the reader's system preference the frame sees itself.
+		* @returns true when the kit should jump to its end states.
+		*/
+		function useStill() {
+			const [still, setStill] = (0, react.useState)(readStill);
+			(0, react.useEffect)(() => {
+				const observer = new MutationObserver(() => setStill(readStill()));
+				observer.observe(document.body, {
+					attributes: true,
+					attributeFilter: ["data-bt-effects"]
+				});
+				return () => observer.disconnect();
+			}, []);
+			return still;
+		}
+		function readStill() {
+			return document.body.dataset["btEffects"] === "off" || document.body.dataset["btEffects"] === "reduced";
+		}
+		//#endregion
 		//#region src/client/VisualizeCard.tsx
 		/**
 		* The `visualize` toolview: renders the persisted fragment from the call's
@@ -2210,7 +2806,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				style: meta.style,
 				reportToken: `window:${callId}`,
 				variant,
-				savedState: stateKey === void 0 ? void 0 : cardStates.read(stateKey)
+				savedState: stateKey === void 0 ? void 0 : cardStates.read(stateKey),
+				data: meta.data
 			});
 			const background = (variant === "page" ? themeVars.page : themeVars.card) ?? "";
 			const page = buildWindowDoc({
@@ -2297,9 +2894,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param variant - surface the document lays out for.
 		* @param promptable - whether the frame's `dshViz.prompt` is relayed.
 		* @param state - the card's saved-state key, when it has one.
+		* @param latest - the card's newest readings, where its `dshViz.data` requests are answered.
 		* @returns the srcdoc string and its scheme, for the iframe's own `color-scheme`.
 		*/
-		function useFrameDoc(meta, reportToken, variant, promptable = false, state) {
+		function useFrameDoc(meta, reportToken, variant, promptable = false, state, latest) {
 			const theme = (0, react.useMemo)(() => resolveTheme(), [meta, useThemeTick()]);
 			const themeKey = JSON.stringify(theme);
 			const stateKey = state?.key;
@@ -2312,6 +2910,21 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				variant
 			]);
 			const savesState = state?.saves === true;
+			const still = useStill();
+			const dataKey = JSON.stringify(meta.data ?? null);
+			const dataToken = useDataToken([
+				meta.fragment,
+				meta.title,
+				meta.style,
+				reportToken,
+				variant,
+				promptable,
+				themeKey,
+				savedState,
+				savesState,
+				still,
+				dataKey
+			], latest !== void 0 && meta.data !== void 0);
 			return (0, react.useMemo)(() => {
 				return {
 					doc: buildFrameDoc({
@@ -2324,18 +2937,28 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						style: meta.style,
 						promptable,
 						savedState,
-						savesState
+						savesState,
+						still,
+						data: latest === void 0 ? meta.data : withLatest(meta.data, latest),
+						dataToken
 					}),
-					colorScheme: theme.colorScheme
+					colorScheme: theme.colorScheme,
+					dataToken
 				};
 			}, [
-				meta,
+				meta.fragment,
+				meta.title,
+				meta.style,
 				reportToken,
 				variant,
 				promptable,
-				theme,
+				themeKey,
 				savedState,
-				savesState
+				savesState,
+				still,
+				dataKey,
+				dataToken,
+				latest
 			]);
 		}
 		/**
@@ -2394,8 +3017,15 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				prompt
 			]);
 		}
+		const NO_PLACE = {
+			live: void 0,
+			sessionId: void 0,
+			seq: void 0
+		};
 		/** The sandboxed frame, sized to its content's reported height up to the mode's cap. */
-		function SizedFrame({ meta, callId, prompt, stateKey }) {
+		function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared }) {
+			const own = (0, react.useRef)(/* @__PURE__ */ new Map()).current;
+			const latest = shared ?? own;
 			const [height, setHeight] = (0, react.useState)(MIN_HEIGHT);
 			const frameRef = (0, react.useRef)(null);
 			usePromptRelay(frameRef, callId, prompt);
@@ -2413,10 +3043,11 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				addEventListener("message", onMessage);
 				return () => removeEventListener("message", onMessage);
 			}, [callId, meta.mode]);
-			const { doc, colorScheme } = useFrameDoc(meta, callId, variantOf(meta), prompt !== void 0, stateKey === void 0 ? void 0 : {
+			const { doc, colorScheme, dataToken } = useFrameDoc(meta, callId, variantOf(meta), prompt !== void 0, stateKey === void 0 ? void 0 : {
 				key: stateKey,
 				saves: true
-			});
+			}, place.live === void 0 ? void 0 : latest);
+			useDataRelay(frameRef, dataToken, place, following, meta.data, latest);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("iframe", {
 				ref: frameRef,
 				sandbox: FRAME_SANDBOX,
@@ -2436,8 +3067,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* turn tail, replay — goes through here. Popup controls appear only where
 		* Blob windows are supported; page cards otherwise expand in the conversation.
 		*/
-		function Frame({ meta: persisted, callId, prompt, stateKey, lang = documentLang() }) {
+		function Frame({ meta: persisted, callId, prompt, stateKey, place = NO_PLACE, lang = documentLang() }) {
 			const meta = useCardImages(persisted);
+			const following = useFollowing(place, persisted.data);
+			const latest = (0, react.useRef)(/* @__PURE__ */ new Map()).current;
 			if (meta === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				style: headerStyle,
 				children: [
@@ -2451,6 +3084,9 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				callId,
 				prompt,
 				stateKey,
+				place,
+				following,
+				latest,
 				lang
 			});
 			const label = translator(lang)("openWindow");
@@ -2465,9 +3101,13 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 							style: titleStyle,
 							children: meta.title
 						}),
-						meta.path !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						meta.data === void 0 ? meta.path !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							style: pathStyle$1,
 							children: meta.path
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DataChips, {
+							data: withLatest(meta.data, latest) ?? [],
+							following,
+							lang
 						}),
 						opens && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -2482,8 +3122,30 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					meta,
 					callId,
 					prompt,
-					stateKey
+					stateKey,
+					place,
+					following,
+					latest
 				})]
+			});
+		}
+		/**
+		* The live sources a card reads, in its header: their names, and the time of
+		* the newest reading on a card that no longer follows them.
+		*/
+		function DataChips({ data, following, lang }) {
+			const names = [...new Set(data.map((entry) => entry.label))].join(" · ");
+			const at = Math.max(...data.map((entry) => entry.reading.at));
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				style: pathStyle$1,
+				"data-visualize-sources": "",
+				"data-live": following ? "" : void 0,
+				children: following ? names : `${names} · ${new Date(at).toLocaleString(lang === "zh" ? "zh-CN" : "en", {
+					month: "numeric",
+					day: "numeric",
+					hour: "2-digit",
+					minute: "2-digit"
+				})}`
 			});
 		}
 		/**
@@ -2636,7 +3298,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* tab opened without a user gesture is a blocked popup. Where no tab can be
 		* opened at all, the page renders in place as a regular card.
 		*/
-		function PageLauncher({ meta, callId, prompt, stateKey, lang = documentLang() }) {
+		function PageLauncher({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest, lang = documentLang() }) {
 			const opens = canOpenWindow();
 			const [expanded, setExpanded] = (0, react.useState)(!opens);
 			const labels = launcherLabels(lang);
@@ -2648,7 +3310,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					meta,
 					callId,
 					prompt,
-					stateKey
+					stateKey,
+					place,
+					following,
+					...latest === void 0 ? {} : { latest }
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PageThumbnail, {
 					meta,
 					callId,
@@ -2690,7 +3355,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* the fragment in the call's own arguments for nested dispatches — mounts
 		* the frame. Only a settled card relays prompts.
 		*/
-		function VisualizeCard({ callId, block, visualizePrompt, visualizeSession, useVisualizeLocale }) {
+		function VisualizeCard({ callId, block, visualizePrompt, visualizeSession, visualizeLive, useVisualizeLocale }) {
 			const lang = useVisualizeLocale?.((snapshot) => settingsLang(snapshot.active)) ?? documentLang();
 			const t = translator(lang);
 			const argsRaw = "kind" in block ? block.call?.argsRaw : "argsRaw" in block ? block.argsRaw : void 0;
@@ -2737,6 +3402,11 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				callId,
 				prompt: visualizePrompt,
 				stateKey: cardStateKey(visualizeSession, meta.path, callId),
+				place: {
+					live: visualizeLive,
+					sessionId: visualizeSession,
+					seq: block.seq
+				},
 				lang
 			});
 		}
@@ -2744,12 +3414,16 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* What a slot registration injects for one session.
 		* @param prompt - the session's composer sink.
 		* @param sessionId - the session id the registration's inject received.
+		* @param live - the page's live-data feed.
+		* @param bubbles - the cards shown in message bubbles.
 		* @returns the injected props.
 		*/
-		function sessionInjection(prompt, sessionId) {
+		function sessionInjection(prompt, sessionId, live, bubbles) {
 			return {
 				visualizePrompt: prompt,
-				visualizeSession: typeof sessionId === "string" && sessionId !== "" ? sessionId : void 0
+				visualizeSession: typeof sessionId === "string" && sessionId !== "" ? sessionId : void 0,
+				visualizeLive: live,
+				visualizeBubbles: bubbles
 			};
 		}
 		//#endregion
@@ -3156,6 +3830,87 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			};
 		}
 		//#endregion
+		//#region src/client/BotCard.tsx
+		/**
+		* The card inside a Bot's message bubble. A Bot team plugin that hides tool
+		* rows declares the slot `bot.tool.card`, keyed by tool name, and gives the
+		* card a place in the bubble of the words it goes with. The card says whether
+		* it draws, so the bubble only makes room for one that does; the turn tail
+		* then leaves the same card out.
+		*/
+		/**
+		* Build the register of cards shown in bubbles.
+		* @returns the register.
+		*/
+		function createBubbleCalls() {
+			const calls = /* @__PURE__ */ new Map();
+			const listeners = /* @__PURE__ */ new Set();
+			const changed = () => {
+				for (const listener of [...listeners]) listener();
+			};
+			return {
+				add(callId) {
+					calls.set(callId, (calls.get(callId) ?? 0) + 1);
+					changed();
+					return () => {
+						const left = (calls.get(callId) ?? 1) - 1;
+						if (left > 0) calls.set(callId, left);
+						else calls.delete(callId);
+						changed();
+					};
+				},
+				has: (callId) => calls.has(callId),
+				subscribe(listener) {
+					listeners.add(listener);
+					return () => {
+						listeners.delete(listener);
+					};
+				}
+			};
+		}
+		const NEVER = () => () => void 0;
+		/**
+		* Which of some calls a bubble shows the card of.
+		* @param calls - the register, where there is one.
+		* @param callIds - the calls.
+		* @returns whether a bubble shows one of them now.
+		*/
+		function useInBubble(calls, callIds) {
+			(0, react.useSyncExternalStore)(calls?.subscribe ?? NEVER, () => callIds.filter((callId) => calls?.has(callId) === true).join("\n"));
+			return (callId) => calls?.has(callId) === true;
+		}
+		/** The settled card of one call; a card a later call patched draws there instead. */
+		function BotCard({ callId, block, hold, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }) {
+			const lang = useVisualizeLocale?.((snapshot) => settingsLang(snapshot.active)) ?? documentLang();
+			const meta = visualizeMetaFrom(block.meta);
+			const latest = useFollowingPath(visualizeLive, visualizeSession, meta?.path, block.seq);
+			const draws = meta !== void 0 && latest;
+			(0, react.useLayoutEffect)(() => {
+				hold(draws);
+				return () => {
+					hold(false);
+				};
+			}, [hold, draws]);
+			(0, react.useLayoutEffect)(() => draws ? visualizeBubbles?.add(callId) : void 0, [
+				draws,
+				visualizeBubbles,
+				callId
+			]);
+			if (!draws) return null;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Frame, {
+				meta,
+				callId: `bubble:${callId}`,
+				prompt: visualizePrompt,
+				stateKey: cardStateKey(visualizeSession, meta.path, callId),
+				place: {
+					live: visualizeLive,
+					sessionId: visualizeSession,
+					seq: block.seq
+				},
+				lang
+			});
+		}
+		//#endregion
 		//#region src/client/TurnCards.tsx
 		/** Definition kind and Turn data key; namespaced by package to stay unique. */
 		const TURN_CARDS_KEY = "dsh-visualize";
@@ -3265,10 +4020,12 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param props - turn owner props plus the injected folding selector.
 		* @returns the turn's cards, or null.
 		*/
-		function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visualizeSession, useVisualizeLocale }) {
+		function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }) {
 			const folds = useVisualizeFolds((value) => value);
 			const lang = useVisualizeLocale?.((snapshot) => settingsLang(snapshot.active)) ?? documentLang();
-			const cards = cardsBefore(turn, seq);
+			const all = cardsBefore(turn, seq);
+			const inBubble = useInBubble(visualizeBubbles, all.map((card) => card.callId));
+			const cards = all.filter((card) => !inBubble(card.callId));
 			if (!folds || cards.length === 0) return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				style: listStyle,
@@ -3277,6 +4034,11 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					callId: `turn-tail:${card.callId}`,
 					prompt: visualizePrompt,
 					stateKey: cardStateKey(visualizeSession, card.meta.path, card.callId),
+					place: {
+						live: visualizeLive,
+						sessionId: visualizeSession,
+						seq: card.seq
+					},
 					lang
 				}, card.callId))
 			});
@@ -4089,6 +4851,148 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			});
 		}
 		//#endregion
+		//#region src/client/data-feed.ts
+		/**
+		* What the live cards on the page read: one request per source and
+		* parameters, however many cards show it. A reading that just changed is
+		* asked again soon, an unchanged one later, and one nobody sees (the page is
+		* hidden, or every card of it has scrolled away) rarely.
+		*/
+		/** Wait after a reading that changed, one that did not, and one nobody sees. */
+		const FAST_MS = 5e3;
+		const STILL_MS = 3e4;
+		const HIDDEN_MS = 6e4;
+		/**
+		* Build a feed.
+		* @param host - how it reads and waits.
+		* @returns the feed.
+		*/
+		function createDataFeed(host) {
+			const entries = /* @__PURE__ */ new Map();
+			let live = true;
+			const schedule = (entry) => {
+				host.cancel(entry.timer);
+				if (!live || entry.holders.size === 0 || entry.busy) return;
+				const wait = host.hidden() || ![...entry.holders].some((holder) => holder.visible) ? HIDDEN_MS : entry.changed ? FAST_MS : STILL_MS;
+				entry.timer = host.later(() => {
+					tick(entry);
+				}, Math.max(0, entry.at + wait - host.now()));
+			};
+			const tick = async (entry) => {
+				if (entry.busy) return;
+				entry.busy = true;
+				const reading = await host.read(entry.watch);
+				entry.busy = false;
+				entry.at = host.now();
+				const json = JSON.stringify("data" in reading ? reading.data : { failure: reading.failure });
+				entry.changed = json !== entry.json && "data" in reading;
+				if (json !== entry.json) {
+					entry.json = json;
+					entry.reading = reading;
+					for (const holder of [...entry.holders]) holder.show(reading);
+				}
+				schedule(entry);
+			};
+			const offVisibility = host.onVisibility(() => {
+				for (const entry of entries.values()) schedule(entry);
+			});
+			return {
+				watch(watch, show) {
+					const key = `${watch.sessionId}\n${dataKey(watch.source, watch.params)}`;
+					let entry = entries.get(key);
+					if (entry === void 0) {
+						entry = {
+							watch,
+							holders: /* @__PURE__ */ new Set(),
+							reading: void 0,
+							json: void 0,
+							changed: true,
+							at: Number.NEGATIVE_INFINITY,
+							busy: false,
+							timer: void 0
+						};
+						entries.set(key, entry);
+					}
+					const held = entry;
+					const holder = {
+						visible: false,
+						show
+					};
+					held.holders.add(holder);
+					if (held.reading !== void 0) show(held.reading);
+					schedule(held);
+					return {
+						seen(visible) {
+							if (holder.visible === visible) return;
+							holder.visible = visible;
+							if (visible) schedule(held);
+						},
+						release() {
+							held.holders.delete(holder);
+							if (held.holders.size > 0) return schedule(held);
+							host.cancel(held.timer);
+							if (entries.get(key) === held) entries.delete(key);
+						}
+					};
+				},
+				dispose() {
+					live = false;
+					offVisibility();
+					for (const entry of entries.values()) host.cancel(entry.timer);
+					entries.clear();
+				}
+			};
+		}
+		/** How long one read may take on this side. */
+		const READ_TIMEOUT_MS = 3e4;
+		/** Text shown where the Host could not be asked at all. */
+		const UNREACHABLE = "暂时读不到";
+		/**
+		* Read one source through the plugin's route.
+		* @param watch - what to read.
+		* @param fetchImpl - the fetch to use.
+		* @returns the reading; an unreachable Host is a failed reading.
+		*/
+		async function readThroughRoute(watch, fetchImpl = (...args) => fetch(...args)) {
+			try {
+				const response = await fetchImpl(new URL(DATA_ROUTE_PATH.slice(1), document.baseURI).href, {
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						...watch,
+						timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+					}),
+					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
+				});
+				if (response.ok) {
+					const reading = dataReadingFrom((await response.json()).reading);
+					if (reading !== void 0) return reading;
+				}
+			} catch {}
+			return {
+				at: Date.now(),
+				failure: UNREACHABLE
+			};
+		}
+		/**
+		* The feed of one plugin activation on this page.
+		* @returns the feed.
+		*/
+		function pageDataFeed() {
+			return createDataFeed({
+				read: (watch) => readThroughRoute(watch),
+				hidden: () => document.hidden,
+				onVisibility: (listener) => {
+					document.addEventListener("visibilitychange", listener);
+					return () => document.removeEventListener("visibilitychange", listener);
+				},
+				now: () => Date.now(),
+				later: (run, ms) => setTimeout(run, ms),
+				cancel: (timer) => clearTimeout(timer)
+			});
+		}
+		//#endregion
 		//#region src/client/index.tsx
 		const name = "dsh-visualize";
 		const inject = ["slots"];
@@ -4111,7 +5015,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param host - client context, for the folding preference.
 		* @returns the register options.
 		*/
-		function turnTailOptions(host, promptFor) {
+		function turnTailOptions(host, promptFor, live, bubbles) {
 			const folds = foldingSource(host);
 			const locale = localeInjection(host);
 			return {
@@ -4125,7 +5029,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						...locale.hooks,
 						visualizeFolds: folds
 					},
-					...sessionInjection(promptFor(host, sessionId), sessionId)
+					...sessionInjection(promptFor(host, sessionId), sessionId, live, bubbles)
 				})
 			};
 		}
@@ -4139,14 +5043,29 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		function apply(ctx) {
 			const bridge = createPromptBridge();
 			ctx.effect(() => bridge.dispose, "visualize: prompt bridge");
+			const live = {
+				feed: pageDataFeed(),
+				cards: createLiveCards(),
+				paths: createLiveCards()
+			};
+			const bubbles = createBubbleCalls();
+			ctx.effect(() => live.feed.dispose, "visualize: live data feed");
 			ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
 				name: "tool.call.toolview",
 				key: "visualize",
 				inject: (sessionId) => ({
 					...localeInjection(ctx),
-					...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId)
+					...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId, live)
 				})
 			}, VisualizeCard));
+			ctx.slots.inject("bot.tool.card", () => ctx.slots.register({
+				name: "bot.tool.card",
+				key: "visualize",
+				inject: (sessionId) => ({
+					...localeInjection(ctx),
+					...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId, live, bubbles)
+				})
+			}, BotCard));
 			ctx.inject(["uiConversation"], (scope) => {
 				return conversationEvents(scope)?.register(streamDefinition);
 			});
@@ -4160,7 +5079,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				const events = conversationEvents(ctx);
 				if (events === void 0) return () => void 0;
 				const disposeDefinition = events.register(turnCardsDefinition);
-				const disposeTail = ctx.slots.register(turnTailOptions(ctx, bridge.sinkFor), TurnCards);
+				const disposeTail = ctx.slots.register(turnTailOptions(ctx, bridge.sinkFor, live, bubbles), TurnCards);
 				return () => {
 					disposeTail();
 					disposeDefinition();

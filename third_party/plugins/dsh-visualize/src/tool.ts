@@ -33,6 +33,8 @@ import { SKILL_BODY_PATH, SKILL_RESOURCE_DIR } from './skill.ts'
 import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
+import type { BridgeReading, DataSource, VisualizeBridge } from './bridge.ts'
+import { dataKey, dataParamsFrom, type CardData, type DataParams } from './data-protocol.ts'
 import {
   applyFragmentPatch,
   isVisualizeMode,
@@ -90,6 +92,7 @@ const NO_IMAGE_ROUTE = 'this dsh host cannot deliver images to cards (the image 
  *   to the next card. The description names the style read when the
  *   definition is built; the plugin rebuilds it when the setting changes.
  * @param images - image embedding; by default no route, so every image is reported undeliverable.
+ * @param bridge - the live sources cards may use; by default none, so declaring one is an error.
  * @returns the tool definition to register on `ctx.tools`.
  */
 export function visualizeTool(
@@ -97,6 +100,7 @@ export function visualizeTool(
   maxFragmentBytes: number,
   style: StyleId | (() => StyleId) = DEFAULT_STYLE,
   images: ToolImageOptions = { delivery: () => false },
+  bridge: () => VisualizeBridge | undefined = () => undefined,
 ): ToolDefinition {
   const lint = new FragmentLintGate()
   const currentStyle = typeof style === 'function' ? style : () => style
@@ -138,6 +142,26 @@ export function visualizeTool(
         description:
           'page mode: one short line under the launcher title saying what the page lets the user do. '
           + 'Restate it on update.',
+      },
+      uses: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                source: { type: 'string', required: true, description: 'Source name.' },
+                params: { type: 'object', additionalProperties: true, description: 'Parameters of that source.' },
+              },
+            },
+          },
+        },
+        description:
+          'Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no '
+          + 'source that is not declared here. On update, restate them; without `uses` the card keeps none.',
       },
       path: {
         type: 'string',
@@ -182,6 +206,20 @@ export function visualizeTool(
             },
           },
           imageReport: { type: 'string' },
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                source: { type: 'string', required: true },
+                label: { type: 'string', required: true },
+                params: { type: 'object', required: true, additionalProperties: true },
+                reading: { type: 'object', required: true, additionalProperties: true },
+              },
+            },
+          },
+          dataReport: { type: 'string' },
         },
       },
       // Model-facing text stays a confirmation: the fragment is already in the
@@ -194,7 +232,8 @@ export function visualizeTool(
         type: 'text',
         text: resultText(value),
       }, ...value.warnings ? [{ type: 'text' as const, text: value.warnings }] : [],
-      ...value.imageReport ? [{ type: 'text' as const, text: value.imageReport }] : []],
+      ...value.imageReport ? [{ type: 'text' as const, text: value.imageReport }] : [],
+      ...value.dataReport ? [{ type: 'text' as const, text: value.dataReport }] : []],
       // Project the fragment into persisted meta so the card survives replay:
       // the canonical value is not on the wire, only content + meta are.
       presentationMeta: (_args, value) => ({
@@ -207,6 +246,8 @@ export function visualizeTool(
         style: value.style ?? DEFAULT_STYLE,
         // References only; the card fetches the bytes from the image route.
         ...value.images?.length ? { images: value.images } : {},
+        // One bounded reading per declared source, so replay draws the numbers the card was made with.
+        ...value.data?.length ? { data: value.data } : {},
       }),
     },
     // A create writes only a content-addressed card file; concurrent
@@ -245,8 +286,11 @@ export function visualizeTool(
       } else {
         fragment = required(args.fragment, 'fragment', action)
       }
+      const uses = declaredUses(args.uses?.data ?? [], bridge())
       // Coded lint: errors throw (nothing renders or is written), warnings ride on the result.
-      const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId: exec.agent?.session.header?.id, base })
+      const sessionId = exec.agent?.session.header?.id
+      const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId, base })
+      assertDeclared(fragment, uses)
       // A patched card keeps its identity only if the caller restates it, so
       // the title is required on update rather than silently re-defaulted.
       const title = action === 'update' ? required(args.title, 'title', action).trim() : args.title?.trim() || 'Visualization'
@@ -274,6 +318,7 @@ export function visualizeTool(
         limits: imageLimits,
         signal: exec.signal,
       })
+      const readings = await Promise.all(uses.map(use => use.read(sessionId)))
       // Read as optional: specs drive execute without a signal.
       const signal: AbortSignal | undefined = exec.signal
       signal?.throwIfAborted()
@@ -306,6 +351,9 @@ export function visualizeTool(
       }
       const embedded = resolved.images.map(cardImageOf)
       const report = imageReport(embedded, resolved.failures)
+      const data = uses.map(({ source, params }, index): CardData => ({
+        source: source.name, label: source.label, params, reading: readings[index]!.reading,
+      }))
       return {
         action,
         path: target.displayPath,
@@ -318,6 +366,7 @@ export function visualizeTool(
         ...warnings ? { warnings } : {},
         ...embedded.length > 0 ? { images: embedded } : {},
         ...report === undefined ? {} : { imageReport: report },
+        ...data.length === 0 ? {} : { data, dataReport: dataReport(uses, readings) },
       }
     },
     presentCall: () => ({
@@ -335,6 +384,69 @@ export function visualizeTool(
       return { card: 'generic', title: `Visualization · ${meta.title}` }
     },
   })
+}
+
+/** One declared source, checked against what this deployment offers. */
+interface DeclaredUse {
+  readonly source: DataSource
+  readonly params: DataParams
+  readonly read: (sessionId: string | undefined) => Promise<BridgeReading>
+}
+
+/**
+ * Check the `uses` argument against the sources cards may use.
+ * @param list - the declared sources.
+ * @param bridge - the registry, where this host has one.
+ * @returns the declared sources, each ready to read.
+ * @throws Error naming what is wrong and what is offered.
+ */
+function declaredUses(list: readonly { readonly source: string; readonly params?: unknown }[], bridge: VisualizeBridge | undefined): DeclaredUse[] {
+  if (list.length === 0) return []
+  const offered = bridge?.sources().map(source => source.name) ?? []
+  if (bridge === undefined || offered.length === 0) throw new Error('invalid visualization: this host offers no live sources')
+  if (list.length > bridge.maxSources) throw new Error(`invalid visualization: a card reads at most ${bridge.maxSources} live sources`)
+  const seen = new Set<string>()
+  return list.flatMap((entry) => {
+    const source = bridge.source(entry.source)
+    if (source === undefined) throw new Error(`invalid visualization: no live source "${entry.source}"; offered sources: ${offered.join(', ')}`)
+    const params = dataParamsFrom(entry.params)
+    if (params === undefined) throw new Error(`invalid visualization: malformed params for "${source.name}"; ${source.description}`)
+    const key = dataKey(source.name, params)
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ source, params, read: sessionId => bridge.read(source, { params, sessionId }) } satisfies DeclaredUse]
+  })
+}
+
+/** A `dshViz.data('name'` call in a fragment's script. */
+const DATA_CALL = /\bdshViz\s*\.\s*data\s*\(\s*(['"`])([a-z][a-z0-9_]*)\1/gu
+
+/**
+ * Refuse a fragment that reads a source its call did not declare: the card
+ * would show nothing for it and say nothing about it.
+ * @param fragment - the linted fragment.
+ * @param uses - the declared sources.
+ * @throws Error naming the undeclared source.
+ */
+function assertDeclared(fragment: string, uses: readonly DeclaredUse[]): void {
+  for (const match of fragment.matchAll(DATA_CALL)) {
+    if (uses.some(use => use.source.name === match[2])) continue
+    throw new Error(`invalid visualization: the card reads "${match[2]}" but \`uses.data\` does not declare it`)
+  }
+}
+
+/**
+ * The model-facing lines on the live sources: what each one reported when the
+ * card was made.
+ * @param uses - the declared sources.
+ * @param readings - their readings, in the same order.
+ * @returns the report.
+ */
+function dataReport(uses: readonly DeclaredUse[], readings: readonly BridgeReading[]): string {
+  return ['Live sources now:', ...uses.map(({ source }, index) => {
+    const { reading, summary } = readings[index]!
+    return 'failure' in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`
+  })].join('\n')
 }
 
 /** File-name suffix of a page card, from which an update recovers the mode. */

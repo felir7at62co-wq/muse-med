@@ -13,6 +13,7 @@
  * @module @nagi-ovo/dsh-visualize/fragment
  */
 
+import { cardDataFrom, type CardData } from './data-protocol.ts'
 import { DEFAULT_STYLE, styleIdFrom, type StyleId } from './style.ts'
 
 /**
@@ -73,6 +74,11 @@ export interface VisualizeMeta {
    * the card through {@link IMAGE_ROUTE_PATH}. Absent when there are none.
    */
   images?: CardImage[]
+  /**
+   * Live sources the call declared, each with the reading recorded then.
+   * Absent on cards that declared none.
+   */
+  data?: CardData[]
 }
 
 /** Image formats a card embeds; the tool verifies each by its magic bytes. */
@@ -201,7 +207,18 @@ export function visualizeMetaFrom(meta: unknown): VisualizeMeta | undefined {
   return {
     kind: 'visualize', fragment, title, mode, path, ...summaryField(summary), style: styleIdFrom(record['style']),
     ...imagesField(record['images']),
+    ...dataField(record['data']),
   }
+}
+
+/**
+ * The declared live sources as a spreadable field.
+ * @param data - the raw wire value.
+ * @returns `{ data }` with every well-formed entry, or an empty object.
+ */
+function dataField(data: unknown): { data?: CardData[] } {
+  const list = cardDataFrom(data)
+  return list.length > 0 ? { data: list } : {}
 }
 
 /**

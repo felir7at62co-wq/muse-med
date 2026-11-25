@@ -133,7 +133,7 @@ svg text { fill: var(--foreground); font-size: var(--font-size-small); }
   margin-bottom: 12px;
 }
 .viz-stat .viz-stat-label,
-.viz-stat > :first-child { font-size: var(--font-size-small); color: var(--muted-foreground); }
+.viz-stat > :first-child:not(.viz-stat-value) { font-size: var(--font-size-small); color: var(--muted-foreground); }
 .viz-stat-value { font-size: 1.4em; font-weight: 500; line-height: 1.2; }
 .viz-badge {
   display: inline-block;

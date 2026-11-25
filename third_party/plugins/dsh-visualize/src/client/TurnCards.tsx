@@ -22,6 +22,7 @@ import type { HostObservable, InjectFace, PropsRuntime } from '@deepseek-ai/dsh-
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { visualizeMetaFrom, type VisualizeMeta } from '../fragment.ts'
 import { Frame, type VisualizePromptInjected } from './VisualizeCard.tsx'
+import { useInBubble } from './BotCard.tsx'
 import { cardStateKey } from './card-state.ts'
 import { documentLang, settingsLang, type VisualizeLocaleInjected } from './settings-locale.ts'
 
@@ -156,10 +157,12 @@ const listStyle: CSSProperties = {
  * @param props - turn owner props plus the injected folding selector.
  * @returns the turn's cards, or null.
  */
-export function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visualizeSession, useVisualizeLocale }: PropsRuntime<'conversation.chat.turnTail'> & TurnCardsInjected & VisualizeLocaleInjected) {
+export function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }: PropsRuntime<'conversation.chat.turnTail'> & TurnCardsInjected & VisualizeLocaleInjected) {
   const folds = useVisualizeFolds(value => value)
   const lang = useVisualizeLocale?.(snapshot => settingsLang(snapshot.active)) ?? documentLang()
-  const cards = cardsBefore(turn, seq)
+  const all = cardsBefore(turn, seq)
+  const inBubble = useInBubble(visualizeBubbles, all.map(card => card.callId))
+  const cards = all.filter(card => !inBubble(card.callId))
   if (!folds || cards.length === 0) return null
   return (
     <div style={listStyle}>
@@ -173,6 +176,7 @@ export function TurnCards({ turn, seq, useVisualizeFolds, visualizePrompt, visua
           callId={`turn-tail:${card.callId}`}
           prompt={visualizePrompt}
           stateKey={cardStateKey(visualizeSession, card.meta.path, card.callId)}
+          place={{ live: visualizeLive, sessionId: visualizeSession, seq: card.seq }}
           lang={lang}
         />
       ))}

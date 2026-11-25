@@ -176,6 +176,49 @@ dshViz.bind('#my-viz', function (p) {
 - `dshViz.chart` creates a Chart.js chart that `render` can feed from its
   first call; see `references/charts.md`.
 
+## Live data
+
+A card can read services of this host. `uses: { data: [{ source, params }] }`
+on the call declares which; "Live sources" at the end of this skill lists
+them with their parameters and fields. In the card:
+
+```js
+dshViz.data('source_name', function (data, info) { draw(data); });
+dshViz.data('source_name', { q: text }, function (data, info) { draw(data); });
+```
+
+- The function runs at once with the reading recorded with the card, then
+  after each change while the card is the newest one of the conversation
+  that reads live data. `info.at` is when the reading was taken (ms),
+  `info.live` whether it came after the card was made.
+- Where a source cannot be read, `info.failure` says why and `data` is the
+  last reading, or null.
+- Parameters in `uses` are fixed; a call in the card may add others. The
+  recorded reading belongs to the declared parameters alone.
+- `dshViz.data` returns a function that stops it. A card holds at most 8 at
+  a time, and a source `uses` does not declare answers nothing.
+- The tool result says what each source reported when the card was made.
+  On update, restate `uses`.
+
+## Moving parts
+
+The frame has these ready. They follow the theme, and jump to their end
+state where the reader asks for less motion.
+
+- `<viz-num value="1280">` shows a number whose digits roll when `value`
+  changes. Attributes `digits`, `sig`, `unit`, `percent`, `compact`, `sign`
+  and `currency` format it as `dshViz.fmt` does. It takes the font of its
+  parent.
+- `<viz-bar value="17" max="40">` is a progress bar, 6px high unless sized;
+  with `done` it takes the finished colour (`--viz-done`).
+- `dshViz.rows(list, items, { key, render, done, tag })` keeps one child of
+  `list` per item. `key(item)` names the row; `render(item, row)` fills its
+  element and gets the same one, still filled, each time; rows move to their
+  new place, arrive and leave as `items` changes. Numbers and bars in a row
+  that is filled anew go on from what they showed. A row sweeps when its
+  `done(item)` becomes true. `tag` defaults to `div`.
+- `dshViz.sweep(el)` plays the finishing sweep over an element once.
+
 ## Images
 
 The card cannot read workspace files or load images from hosts off the

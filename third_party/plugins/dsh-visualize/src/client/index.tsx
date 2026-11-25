@@ -21,6 +21,9 @@ import { selectTurnCards, turnCardsDefinition, TurnCards } from './TurnCards.tsx
 import { registerSettingsSection } from './settings.tsx'
 import { createPromptBridge } from './prompt-bridge.ts'
 import { localeInjection } from './settings-locale.ts'
+import { BotCard, createBubbleCalls, type BubbleCalls } from './BotCard.tsx'
+import { createLiveCards, type LiveData } from './data-bridge.ts'
+import { pageDataFeed } from './data-feed.ts'
 
 export const name = 'dsh-visualize'
 
@@ -51,7 +54,7 @@ function conversationEvents(host: FoldingHost): ConversationEvents | undefined {
  * @param host - client context, for the folding preference.
  * @returns the register options.
  */
-function turnTailOptions(host: FoldingHost, promptFor: ReturnType<typeof createPromptBridge>['sinkFor']) {
+function turnTailOptions(host: FoldingHost, promptFor: ReturnType<typeof createPromptBridge>['sinkFor'], live: LiveData, bubbles: BubbleCalls) {
   const folds = foldingSource(host)
   const locale = localeInjection(host)
   return {
@@ -62,7 +65,7 @@ function turnTailOptions(host: FoldingHost, promptFor: ReturnType<typeof createP
     select: selectTurnCards,
     inject: (sessionId: unknown) => ({
       hooks: { ...locale.hooks, visualizeFolds: folds },
-      ...sessionInjection(promptFor(host, sessionId), sessionId),
+      ...sessionInjection(promptFor(host, sessionId), sessionId, live, bubbles),
     }),
   } as const
 }
@@ -77,6 +80,9 @@ function turnTailOptions(host: FoldingHost, promptFor: ReturnType<typeof createP
 export function apply(ctx: ClientContext): void {
   const bridge = createPromptBridge()
   ctx.effect(() => bridge.dispose, 'visualize: prompt bridge')
+  const live: LiveData = { feed: pageDataFeed(), cards: createLiveCards(), paths: createLiveCards() }
+  const bubbles = createBubbleCalls()
+  ctx.effect(() => live.feed.dispose, 'visualize: live data feed')
   // A session-scope registration's inject receives the session id; the sink
   // it builds lets a settled card put `dshViz.prompt` text into the composer,
   // and the id keys the card's saved state.
@@ -84,9 +90,18 @@ export function apply(ctx: ClientContext): void {
     {
       name: 'tool.call.toolview',
       key: 'visualize',
-      inject: (sessionId: unknown) => ({ ...localeInjection(ctx), ...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId) }),
+      inject: (sessionId: unknown) => ({ ...localeInjection(ctx), ...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId, live) }),
     },
     VisualizeCard,
+  ))
+  // Only a Bot team plugin declares this hole; its chat shows no tool rows.
+  ctx.slots.inject('bot.tool.card', () => ctx.slots.register(
+    {
+      name: 'bot.tool.card',
+      key: 'visualize',
+      inject: (sessionId: unknown) => ({ ...localeInjection(ctx), ...sessionInjection(bridge.sinkFor(ctx, sessionId), sessionId, live, bubbles) }),
+    },
+    BotCard,
   ))
   // The dock reads the argument stream from Turn data the stream Definition
   // folds; without the registry (dsh 0.1.1) it reads the session partial. The
@@ -105,7 +120,7 @@ export function apply(ctx: ClientContext): void {
     const events = conversationEvents(ctx)
     if (events === undefined) return () => undefined
     const disposeDefinition = events.register(turnCardsDefinition as ConversationNodeDefinition)
-    const disposeTail = ctx.slots.register(turnTailOptions(ctx, bridge.sinkFor), TurnCards)
+    const disposeTail = ctx.slots.register(turnTailOptions(ctx, bridge.sinkFor, live, bubbles), TurnCards)
     return () => {
       disposeTail()
       disposeDefinition()

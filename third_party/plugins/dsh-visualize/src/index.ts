@@ -20,6 +20,7 @@ import { handleStyleFiles, styleFilesHost } from './style-files.ts'
 import { IMAGE_ROUTE_PATH } from './fragment.ts'
 import { handleImageRequest, storeRoot } from './storage.ts'
 import { installSelfRepair } from './self-repair.ts'
+import type { VisualizeBridge } from './bridge.ts'
 
 export { VISUALIZE_TOOL_NAME } from './tool.ts'
 export { visualizeMetaFrom, type VisualizeMeta, type VisualizeMode } from './fragment.ts'
@@ -79,15 +80,18 @@ export function apply(ctx: Context, config: Config): void {
   // The tool's description names the style, so it is rebuilt when the
   // setting changes; calls already read the style per call.
   let toolStyle = style()
-  let disposeTool = ctx.tools.register(visualizeTool(ctx, config.maxFragmentBytes, style, images))
+  // The bridge is its own composition row; a host without it has cards without live data.
+  const bridge = (): VisualizeBridge | undefined => ctx.get('visualizeBridge')
+  const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge)
+  let disposeTool = ctx.tools.register(tool())
   const events = ctx as unknown as { on(name: 'loader/volatile-update', listener: () => void): unknown }
   events.on('loader/volatile-update', () => {
     if (style() === toolStyle) return
     disposeTool()
     toolStyle = style()
-    disposeTool = ctx.tools.register(visualizeTool(ctx, config.maxFragmentBytes, style, images))
+    disposeTool = ctx.tools.register(tool())
   })
-  ctx.skills.registerProvider(() => visualizeSkillProvider(style, cwd => styleFileLocations(ctx, cwd)))
+  ctx.skills.registerProvider(() => visualizeSkillProvider(style, cwd => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []))
   injectPageConfig(ctx, style)
   registerStyleFiles(ctx)
   declineGeneratedSettingsPage(ctx)

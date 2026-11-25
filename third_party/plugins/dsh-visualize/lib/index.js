@@ -1,3 +1,4 @@
+import { i as dataParamsFrom, n as cardDataFrom, r as dataKey } from "./shared-data-protocol.js";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -381,8 +382,18 @@ function visualizeMetaFrom(meta) {
 		path,
 		...summaryField(summary),
 		style: styleIdFrom(record["style"]),
-		...imagesField(record["images"])
+		...imagesField(record["images"]),
+		...dataField(record["data"])
 	};
+}
+/**
+* The declared live sources as a spreadable field.
+* @param data - the raw wire value.
+* @returns `{ data }` with every well-formed entry, or an empty object.
+*/
+function dataField(data) {
+	const list = cardDataFrom(data);
+	return list.length > 0 ? { data: list } : {};
 }
 /**
 * The optional image references as a spreadable field. A malformed entry is
@@ -843,6 +854,134 @@ function workspaceFiles(ctx, exec) {
 		}
 	};
 }
+String.raw`
+  function still() {
+    return document.documentElement.hasAttribute('data-viz-still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+  var FORMATS = ['digits', 'sig', 'currency', 'unit'], SWITCHES = ['percent', 'compact', 'sign'];
+  function numText(el) {
+    var raw = el.getAttribute('value'), n = raw === null || raw === '' ? NaN : Number(raw), o = {};
+    if (raw !== null && raw !== '' && n !== n) return raw;
+    FORMATS.forEach(function (k) { if (el.hasAttribute(k)) o[k] = k === 'unit' || k === 'currency' ? el.getAttribute(k) : Number(el.getAttribute(k)); });
+    SWITCHES.forEach(function (k) { if (el.hasAttribute(k)) o[k] = true; });
+    return fmt(n, o);
+  }
+  // Characters are counted from the end, so a digit keeps its column when the
+  // number grows by one.
+  function drawNum(el, box) {
+    var text = numText(el);
+    if (el.vizText === text) return;
+    var first = el.vizText === undefined;
+    el.vizText = text;
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', text);
+    var chars = text.split(''), have = [].slice.call(box.children).reverse(), next = [];
+    for (var at = 0; at < chars.length; at++) {
+      var ch = chars[chars.length - 1 - at], digit = ch >= '0' && ch <= '9', cell = have[at];
+      if (!cell || cell.className !== (digit ? 'd' : 'c')) {
+        cell = document.createElement('span');
+        cell.className = digit ? 'd' : 'c';
+        if (digit) {
+          var strip = document.createElement('span');
+          strip.className = 's';
+          for (var d = 0; d < 10; d++) strip.appendChild(document.createElement('span')).textContent = String(d);
+          cell.appendChild(strip);
+        }
+      }
+      if (digit) {
+        cell.firstChild.style.transitionDelay = (first ? 0 : Math.min(at, 8) * 24) + 'ms';
+        cell.firstChild.style.transform = 'translateY(' + (-10 * Number(ch)) + '%)';
+      } else cell.textContent = ch;
+      next.unshift(cell);
+    }
+    have.forEach(function (cell) { if (next.indexOf(cell) === -1) cell.remove(); });
+    next.forEach(function (cell, i) { if (box.children[i] !== cell) box.insertBefore(cell, box.children[i] || null); });
+  }
+  function drawBar(el, box) {
+    var max = Number(el.getAttribute('max') || 1), value = Number(el.getAttribute('value') || 0);
+    var part = max > 0 && isFinite(value) ? Math.max(0, Math.min(1, value / max)) : 0;
+    el.setAttribute('role', 'progressbar');
+    el.setAttribute('aria-valuemin', '0');
+    el.setAttribute('aria-valuemax', String(max));
+    el.setAttribute('aria-valuenow', String(value));
+    box.firstChild.style.width = Number((part * 100).toFixed(2)) + '%';
+  }
+  function element(tag, watched, css, inner, draw) {
+    function Part() { return Reflect.construct(HTMLElement, [], Part); }
+    Part.prototype = Object.create(HTMLElement.prototype);
+    Part.prototype.constructor = Part;
+    Object.setPrototypeOf(Part, HTMLElement);
+    Part.observedAttributes = watched;
+    function redraw(el) {
+      var root = el.shadowRoot;
+      if (!root) {
+        root = el.attachShadow({ mode: 'open' });
+        root.innerHTML = '<style>' + css + '</style>' + inner;
+      }
+      root.lastChild.classList.toggle('still', still());
+      draw(el, root.lastChild);
+    }
+    Part.prototype.connectedCallback = function () { redraw(this); };
+    Part.prototype.attributeChangedCallback = function () { if (this.isConnected) redraw(this); };
+    customElements.define(tag, Part);
+  }
+  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}")}, '<span class="n"></span>', drawNum);
+  element('viz-bar', ['value', 'max'], ${JSON.stringify(":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}")}, '<div class="t"><div class="f"></div></div>', drawBar);
+  function sweep(el) {
+    if (!el || still()) return;
+    el.classList.remove('viz-sweep');
+    void el.offsetWidth;
+    el.classList.add('viz-sweep');
+    setTimeout(function () { el.classList.remove('viz-sweep'); }, 1000);
+  }
+  function numbers(el) {
+    return [].slice.call(el.querySelectorAll('viz-num,viz-bar')).map(function (part) { return { el: part, value: part.getAttribute('value') }; });
+  }
+  // A row that was drawn anew goes on from the numbers it showed before.
+  function carry(before, after) {
+    after.forEach(function (part, i) {
+      var was = before[i];
+      if (!was || was.el === part.el || was.el.tagName !== part.el.tagName || was.value === null || was.value === part.value) return;
+      part.el.setAttribute('value', was.value);
+      void part.el.offsetWidth;
+      part.el.setAttribute('value', part.value === null ? '' : part.value);
+    });
+  }
+  function rows(list, items, options) {
+    list = typeof list === 'string' ? document.querySelector(list) : list;
+    var tag = options.tag || 'div', held = list.vizRows || (list.vizRows = new Map()), first = list.vizDrawn !== true;
+    var before = new Map(), quiet = still(), keep = new Map();
+    held.forEach(function (row, key) { before.set(key, row.el.getBoundingClientRect()); });
+    items.forEach(function (item, index) {
+      var key = String(options.key ? options.key(item) : index);
+      if (keep.has(key)) return;
+      var row = held.get(key) || { el: document.createElement(tag), done: undefined };
+      if (!held.has(key) && !first && !quiet) row.el.classList.add('viz-row-in');
+      var parts = held.has(key) ? numbers(row.el) : [];
+      options.render(item, row.el);
+      carry(parts, numbers(row.el));
+      var done = options.done ? options.done(item) === true : false;
+      if (done && row.done === false) sweep(row.el);
+      row.done = done;
+      keep.set(key, row);
+    });
+    held.forEach(function (row, key) { if (!keep.has(key)) row.el.remove(); });
+    var at = 0;
+    keep.forEach(function (row) {
+      if (list.children[at] !== row.el) list.insertBefore(row.el, list.children[at] || null);
+      at++;
+    });
+    list.vizRows = keep;
+    list.vizDrawn = true;
+    if (quiet) return;
+    keep.forEach(function (row, key) {
+      var was = before.get(key);
+      if (!was || !row.el.animate) return;
+      var now = row.el.getBoundingClientRect(), dx = was.left - now.left, dy = was.top - now.top;
+      if (dx || dy) row.el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.3, 1.25, 0.5, 1)' });
+    });
+  }
+`;
 //#endregion
 //#region src/shell.ts
 /** CDN origins a fragment may load static resources from. */
@@ -3223,9 +3362,10 @@ const CANDIDATE = {
 *   every load so a changed setting reaches the next load.
 * @param locate - where the user's style files are for a lookup's workspace
 *   (`cwd`; absent when the lookup has no session, which reads the global file alone).
+* @param sources - the live sources cards may use now.
 * @returns the provider.
 */
-function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({})) {
+function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sources = () => []) {
 	return {
 		name: PROVIDER_NAME,
 		list: () => Promise.resolve([CANDIDATE]),
@@ -3238,10 +3378,20 @@ function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({})) {
 				provider: CANDIDATE.provider,
 				source: CANDIDATE.source,
 				resourceBase: RESOURCE_BASE,
-				content: body + await activeStyleSection(typeof style === "function" ? style() : style, locate(options?.cwd))
+				content: body + sourcesSection(sources()) + await activeStyleSection(typeof style === "function" ? style() : style, locate(options?.cwd))
 			};
 		}
 	};
+}
+/**
+* The live sources a card may declare, as the skill's last section before the
+* card style.
+* @param sources - the sources cards may use now.
+* @returns the section, or empty when there are none.
+*/
+function sourcesSection(sources) {
+	if (sources.length === 0) return "";
+	return `\n## Live sources\n\nSources a card can declare here:\n\n${sources.map((source) => `- \`${source.name}\` (${source.label}): ${source.description}`).join("\n")}\n`;
 }
 /** Sessions whose retry streaks are remembered; the oldest is dropped beyond this. */
 const MAX_SESSIONS = 256;
@@ -3361,9 +3511,10 @@ const NO_IMAGE_ROUTE = "this dsh host cannot deliver images to cards (the image 
 *   to the next card. The description names the style read when the
 *   definition is built; the plugin rebuilds it when the setting changes.
 * @param images - image embedding; by default no route, so every image is reported undeliverable.
+* @param bridge - the live sources cards may use; by default none, so declaring one is an error.
 * @returns the tool definition to register on `ctx.tools`.
 */
-function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { delivery: () => false }) {
+function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { delivery: () => false }, bridge = () => void 0) {
 	const lint = new FragmentLintGate();
 	const currentStyle = typeof style === "function" ? style : () => style;
 	const imageLimits = images.limits ?? DEFAULT_IMAGE_LIMITS;
@@ -3393,6 +3544,30 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 			summary: {
 				type: "string",
 				description: "page mode: one short line under the launcher title saying what the page lets the user do. Restate it on update."
+			},
+			uses: {
+				type: "object",
+				additionalProperties: false,
+				properties: { data: {
+					type: "array",
+					items: {
+						type: "object",
+						additionalProperties: false,
+						properties: {
+							source: {
+								type: "string",
+								required: true,
+								description: "Source name."
+							},
+							params: {
+								type: "object",
+								additionalProperties: true,
+								description: "Parameters of that source."
+							}
+						}
+					}
+				} },
+				description: "Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none."
 			},
 			path: {
 				type: "string",
@@ -3466,7 +3641,35 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 							}
 						}
 					},
-					imageReport: { type: "string" }
+					imageReport: { type: "string" },
+					data: {
+						type: "array",
+						items: {
+							type: "object",
+							additionalProperties: false,
+							properties: {
+								source: {
+									type: "string",
+									required: true
+								},
+								label: {
+									type: "string",
+									required: true
+								},
+								params: {
+									type: "object",
+									required: true,
+									additionalProperties: true
+								},
+								reading: {
+									type: "object",
+									required: true,
+									additionalProperties: true
+								}
+							}
+						}
+					},
+					dataReport: { type: "string" }
 				}
 			},
 			render: (_args, value) => [
@@ -3481,6 +3684,10 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				...value.imageReport ? [{
 					type: "text",
 					text: value.imageReport
+				}] : [],
+				...value.dataReport ? [{
+					type: "text",
+					text: value.dataReport
 				}] : []
 			],
 			presentationMeta: (_args, value) => ({
@@ -3491,7 +3698,8 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				path: value.path,
 				...value.summary === void 0 ? {} : { summary: value.summary },
 				style: value.style ?? "whale",
-				...value.images?.length ? { images: value.images } : {}
+				...value.images?.length ? { images: value.images } : {},
+				...value.data?.length ? { data: value.data } : {}
 			})
 		},
 		isConcurrencySafe: (args) => (args.action ?? "create") === "create",
@@ -3507,12 +3715,15 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				base = await source.read();
 				fragment = applyFragmentPatch(base, required(args.old_str, "old_str", action), present(args.new_str, "new_str", action));
 			} else fragment = required(args.fragment, "fragment", action);
+			const uses = declaredUses(args.uses?.data ?? [], bridge());
+			const sessionId = exec.agent?.session.header?.id;
 			const { sizeBytes, warnings } = lint.check({
 				fragment,
 				maxBytes: maxFragmentBytes,
-				sessionId: exec.agent?.session.header?.id,
+				sessionId,
 				base
 			});
+			assertDeclared(fragment, uses);
 			const title = action === "update" ? required(args.title, "title", action).trim() : args.title?.trim() || "Visualization";
 			const summary = args.summary?.replaceAll(/\s+/gu, " ").trim().slice(0, MAX_SUMMARY_CHARS);
 			const configured = currentStyle();
@@ -3529,6 +3740,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				limits: imageLimits,
 				signal: exec.signal
 			});
+			const readings = await Promise.all(uses.map((use) => use.read(sessionId)));
 			const signal = exec.signal;
 			signal?.throwIfAborted();
 			let fragmentSaved = false;
@@ -3555,6 +3767,12 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 			}
 			const embedded = resolved.images.map(cardImageOf);
 			const report = imageReport(embedded, resolved.failures);
+			const data = uses.map(({ source, params }, index) => ({
+				source: source.name,
+				label: source.label,
+				params,
+				reading: readings[index].reading
+			}));
 			return {
 				action,
 				path: target.displayPath,
@@ -3566,7 +3784,11 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				style: cardStyle,
 				...warnings ? { warnings } : {},
 				...embedded.length > 0 ? { images: embedded } : {},
-				...report === void 0 ? {} : { imageReport: report }
+				...report === void 0 ? {} : { imageReport: report },
+				...data.length === 0 ? {} : {
+					data,
+					dataReport: dataReport(uses, readings)
+				}
 			};
 		},
 		presentCall: () => ({
@@ -3584,6 +3806,65 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 			};
 		}
 	});
+}
+/**
+* Check the `uses` argument against the sources cards may use.
+* @param list - the declared sources.
+* @param bridge - the registry, where this host has one.
+* @returns the declared sources, each ready to read.
+* @throws Error naming what is wrong and what is offered.
+*/
+function declaredUses(list, bridge) {
+	if (list.length === 0) return [];
+	const offered = bridge?.sources().map((source) => source.name) ?? [];
+	if (bridge === void 0 || offered.length === 0) throw new Error("invalid visualization: this host offers no live sources");
+	if (list.length > bridge.maxSources) throw new Error(`invalid visualization: a card reads at most ${bridge.maxSources} live sources`);
+	const seen = /* @__PURE__ */ new Set();
+	return list.flatMap((entry) => {
+		const source = bridge.source(entry.source);
+		if (source === void 0) throw new Error(`invalid visualization: no live source "${entry.source}"; offered sources: ${offered.join(", ")}`);
+		const params = dataParamsFrom(entry.params);
+		if (params === void 0) throw new Error(`invalid visualization: malformed params for "${source.name}"; ${source.description}`);
+		const key = dataKey(source.name, params);
+		if (seen.has(key)) return [];
+		seen.add(key);
+		return [{
+			source,
+			params,
+			read: (sessionId) => bridge.read(source, {
+				params,
+				sessionId
+			})
+		}];
+	});
+}
+/** A `dshViz.data('name'` call in a fragment's script. */
+const DATA_CALL = /\bdshViz\s*\.\s*data\s*\(\s*(['"`])([a-z][a-z0-9_]*)\1/gu;
+/**
+* Refuse a fragment that reads a source its call did not declare: the card
+* would show nothing for it and say nothing about it.
+* @param fragment - the linted fragment.
+* @param uses - the declared sources.
+* @throws Error naming the undeclared source.
+*/
+function assertDeclared(fragment, uses) {
+	for (const match of fragment.matchAll(DATA_CALL)) {
+		if (uses.some((use) => use.source.name === match[2])) continue;
+		throw new Error(`invalid visualization: the card reads "${match[2]}" but \`uses.data\` does not declare it`);
+	}
+}
+/**
+* The model-facing lines on the live sources: what each one reported when the
+* card was made.
+* @param uses - the declared sources.
+* @param readings - their readings, in the same order.
+* @returns the report.
+*/
+function dataReport(uses, readings) {
+	return ["Live sources now:", ...uses.map(({ source }, index) => {
+		const { reading, summary } = readings[index];
+		return "failure" in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`;
+	})].join("\n");
 }
 /** File-name suffix of a page card, from which an update recovers the mode. */
 const PAGE_SUFFIX = ".page.html";
@@ -4354,14 +4635,16 @@ function apply(ctx, config) {
 	const imageRoute = registerImageRoute(ctx);
 	const images = { delivery: () => imageRoute.ready };
 	let toolStyle = style();
-	let disposeTool = ctx.tools.register(visualizeTool(ctx, config.maxFragmentBytes, style, images));
+	const bridge = () => ctx.get("visualizeBridge");
+	const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge);
+	let disposeTool = ctx.tools.register(tool());
 	ctx.on("loader/volatile-update", () => {
 		if (style() === toolStyle) return;
 		disposeTool();
 		toolStyle = style();
-		disposeTool = ctx.tools.register(visualizeTool(ctx, config.maxFragmentBytes, style, images));
+		disposeTool = ctx.tools.register(tool());
 	});
-	ctx.skills.registerProvider(() => visualizeSkillProvider(style, (cwd) => styleFileLocations(ctx, cwd)));
+	ctx.skills.registerProvider(() => visualizeSkillProvider(style, (cwd) => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []));
 	injectPageConfig(ctx, style);
 	registerStyleFiles(ctx);
 	declineGeneratedSettingsPage(ctx);

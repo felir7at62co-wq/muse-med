@@ -1,3 +1,4 @@
+import { f as CardData } from "./shared-bridge.js";
 import z from "@deepseek-ai/schemastery";
 import { Context } from "@deepseek-ai/cordis";
 
@@ -89,6 +90,11 @@ interface VisualizeMeta {
    * the card through {@link IMAGE_ROUTE_PATH}. Absent when there are none.
    */
   images?: CardImage[];
+  /**
+   * Live sources the call declared, each with the reading recorded then.
+   * Absent on cards that declared none.
+   */
+  data?: CardData[];
 }
 /** Image formats a card embeds; the tool verifies each by its magic bytes. */
 type CardImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'image/svg+xml';

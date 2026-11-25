@@ -16,7 +16,9 @@
 
 import { FRAME_CSS, PAGE_CSS } from './frame-css.ts'
 import { DEFAULT_STYLE, STYLES, type StyleId } from './style.ts'
+import { KIT_CSS } from './kit.ts'
 import { vizHelperScript, type CardState } from './viz-helper.ts'
+import type { CardData } from './data-protocol.ts'
 
 /** CDN origins a fragment may load static resources from. */
 export const RESOURCE_ORIGINS = [
@@ -107,6 +109,16 @@ export interface FrameDocOptions {
    * document.
    */
   savesState?: boolean
+  /** Live sources the card declared, with the readings recorded with it. */
+  data?: readonly CardData[] | undefined
+  /**
+   * Correlation token under which the embedding card answers
+   * `dshViz.data`: only a settled in-chat card that follows its sources has
+   * one. Elsewhere the frame keeps the recorded readings.
+   */
+  dataToken?: string | undefined
+  /** Whether the host asks for no motion beyond what the reader's system asks; the kit then jumps to its end states. */
+  still?: boolean
 }
 
 /** Surface a frame document is laid out for. */
@@ -125,20 +137,20 @@ export function buildFrameDoc(options: FrameDocOptions): string {
     .map(([name, value]) => `--dsh-viz-${name}: ${value};`)
     .join(' ')
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${options.still === true ? ' data-viz-still' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">
 <title>${escapeHtml(options.title)}</title>
-${style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
+${style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCss === undefined ? '' : `\n${style.extraCss}`}</style>
 <script>${vizHelperScript(style.id, style.chart, options.promptable === true ? options.reportToken : undefined, {
     values: options.savedState,
     token: options.savesState === true ? options.reportToken : undefined,
-  })}</script>
+  }, { declared: options.data, token: options.dataToken })}</script>
 </head>
 <body>
 ${options.fragment}
@@ -159,11 +171,17 @@ function heightReporter(reportToken: string): string {
   const token = JSON.stringify(reportToken)
   return `
 (function () {
+  var beyond = 0;
   var post = function () {
+    // The scroll height is never less than the frame's own, so a frame that
+    // was once tall would stay tall: the root's box says what the content
+    // needs now, and the scroll height what reaches beyond that box.
+    var el = document.documentElement, box = Math.ceil(el.getBoundingClientRect().height);
+    if (el.scrollHeight > el.clientHeight) beyond = Math.max(0, el.scrollHeight - box);
     parent.postMessage({
       type: ${JSON.stringify(HEIGHT_MESSAGE_TYPE)},
       token: ${token},
-      height: document.documentElement.scrollHeight,
+      height: box + beyond,
     }, '*');
   };
   new ResizeObserver(post).observe(document.documentElement);

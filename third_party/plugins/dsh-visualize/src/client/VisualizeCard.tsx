@@ -51,7 +51,9 @@ import { resolveTheme } from './theme.ts'
 import { liveStyle, noteSettledStyle } from './style.ts'
 import { useCardImages } from './images.ts'
 import { cardStateKey, cardStates, readStateMessage } from './card-state.ts'
+import { useDataRelay, useDataToken, useFollowing, useStill, withLatest, type LatestReadings, type LiveData, type LivePlace } from './data-bridge.ts'
 import { documentLang, settingsLang, translator, type SettingsLang, type VisualizeLocaleInjected } from './settings-locale.ts'
+import type { BubbleCalls } from './BotCard.tsx'
 
 /** Iframe height bounds; content beyond the cap scrolls inside the frame. */
 const MIN_HEIGHT = 48
@@ -131,6 +133,8 @@ export function openInWindow(meta: VisualizeMeta, callId: string, stateKey?: str
     reportToken: `window:${callId}`,
     variant,
     savedState: stateKey === undefined ? undefined : cardStates.read(stateKey),
+    // A tab keeps the readings recorded with the card.
+    data: meta.data,
   })
   const background = (variant === 'page' ? themeVars.page : themeVars.card) ?? ''
   const page = buildWindowDoc({ frameDoc, title: meta.title, colorScheme, background, variant })
@@ -221,6 +225,8 @@ interface FrameDoc {
    * just as the new `srcdoc` alone would.
    */
   colorScheme: 'light' | 'dark'
+  /** Token of this document's live-data messages; absent where nothing answers them. */
+  dataToken: string | undefined
 }
 
 /** Which saved state a frame document starts from, and whether it saves changes. */
@@ -236,10 +242,11 @@ interface FrameStateUse {
  * @param variant - surface the document lays out for.
  * @param promptable - whether the frame's `dshViz.prompt` is relayed.
  * @param state - the card's saved-state key, when it has one.
+ * @param latest - the card's newest readings, where its `dshViz.data` requests are answered.
  * @returns the srcdoc string and its scheme, for the iframe's own `color-scheme`.
  */
 function useFrameDoc(
-  meta: VisualizeMeta, reportToken: string, variant: FrameVariant, promptable = false, state?: FrameStateUse,
+  meta: VisualizeMeta, reportToken: string, variant: FrameVariant, promptable = false, state?: FrameStateUse, latest?: LatestReadings,
 ): FrameDoc {
   const themeTick = useThemeTick()
   // Re-resolved as often as before (each new meta, each theme tick); themeTick
@@ -255,13 +262,22 @@ function useFrameDoc(
     [stateKey, themeKey, meta.fragment, meta.title, meta.style, variant],
   )
   const savesState = state?.saves === true
+  const still = useStill()
+  const dataKey = JSON.stringify(meta.data ?? null)
+  // One token per document, so it changes exactly when the document does.
+  const dataToken = useDataToken(
+    [meta.fragment, meta.title, meta.style, reportToken, variant, promptable, themeKey, savedState, savesState, still, dataKey],
+    latest !== undefined && meta.data !== undefined,
+  )
   return useMemo(() => {
     const doc = buildFrameDoc({
       fragment: meta.fragment, title: meta.title, themeVars: theme.themeVars, colorScheme: theme.colorScheme,
-      reportToken, variant, style: meta.style, promptable, savedState, savesState,
+      reportToken, variant, style: meta.style, promptable, savedState, savesState, still,
+      // As with saved state, read only when the document changes for its own reasons.
+      data: latest === undefined ? meta.data : withLatest(meta.data, latest), dataToken,
     })
-    return { doc, colorScheme: theme.colorScheme }
-  }, [meta, reportToken, variant, promptable, theme, savedState, savesState])
+    return { doc, colorScheme: theme.colorScheme, dataToken }
+  }, [meta.fragment, meta.title, meta.style, reportToken, variant, promptable, themeKey, savedState, savesState, still, dataKey, dataToken, latest])
 }
 
 /**
@@ -321,11 +337,21 @@ interface FrameProps {
   prompt?: PromptSink | undefined
   /** The card's saved-state key ({@link cardStateKey}); absent for a card still streaming. */
   stateKey?: string | undefined
+  /** The card's place among its conversation's live cards. */
+  place?: LivePlace | undefined
+  /** Whether the card follows its declared live sources; the card header shows it too. */
+  following?: boolean
+  /** What the card last got from its sources. */
+  latest?: LatestReadings
   lang?: SettingsLang
 }
 
+const NO_PLACE: LivePlace = { live: undefined, sessionId: undefined, seq: undefined }
+
 /** The sandboxed frame, sized to its content's reported height up to the mode's cap. */
-function SizedFrame({ meta, callId, prompt, stateKey }: FrameProps) {
+function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared }: FrameProps) {
+  const own = useRef<LatestReadings>(new Map()).current
+  const latest = shared ?? own
   const [height, setHeight] = useState(MIN_HEIGHT)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   usePromptRelay(frameRef, callId, prompt)
@@ -343,9 +369,10 @@ function SizedFrame({ meta, callId, prompt, stateKey }: FrameProps) {
     addEventListener('message', onMessage)
     return () => removeEventListener('message', onMessage)
   }, [callId, meta.mode])
-  const { doc, colorScheme } = useFrameDoc(
-    meta, callId, variantOf(meta), prompt !== undefined, stateKey === undefined ? undefined : { key: stateKey, saves: true },
+  const { doc, colorScheme, dataToken } = useFrameDoc(
+    meta, callId, variantOf(meta), prompt !== undefined, stateKey === undefined ? undefined : { key: stateKey, saves: true }, place.live === undefined ? undefined : latest,
   )
+  useDataRelay(frameRef, dataToken, place, following, meta.data, latest)
   return (
     <iframe
       ref={frameRef}
@@ -365,18 +392,22 @@ function SizedFrame({ meta, callId, prompt, stateKey }: FrameProps) {
  * turn tail, replay — goes through here. Popup controls appear only where
  * Blob windows are supported; page cards otherwise expand in the conversation.
  */
-export function Frame({ meta: persisted, callId, prompt, stateKey, lang = documentLang() }: FrameProps) {
+export function Frame({ meta: persisted, callId, prompt, stateKey, place = NO_PLACE, lang = documentLang() }: Omit<FrameProps, 'following'>) {
   // Every surface below builds from this meta, images already embedded.
   const meta = useCardImages(persisted)
+  const following = useFollowing(place, persisted.data)
+  const latest = useRef<LatestReadings>(new Map()).current
   if (meta === undefined) return <div style={headerStyle}>{persisted.title} · {translator(lang)('loadingImages')}</div>
-  if (meta.mode === 'page') return <PageLauncher meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} lang={lang} />
+  if (meta.mode === 'page') return <PageLauncher meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} latest={latest} lang={lang} />
   const label = translator(lang)('openWindow')
   const opens = canOpenWindow()
   return (
     <div style={cardStyle}>
       <div style={headerStyle} title={meta.path === '' ? meta.title : meta.path}>
         <span style={titleStyle}>{meta.title}</span>
-        {meta.path !== '' && <span style={pathStyle}>{meta.path}</span>}
+        {meta.data === undefined
+          ? meta.path !== '' && <span style={pathStyle}>{meta.path}</span>
+          : <DataChips data={withLatest(meta.data, latest) ?? []} following={following} lang={lang} />}
         {opens && <button
           type="button"
           style={openStyle}
@@ -387,8 +418,24 @@ export function Frame({ meta: persisted, callId, prompt, stateKey, lang = docume
           <OpenIcon />
         </button>}
       </div>
-      <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} />
+      <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} latest={latest} />
     </div>
+  )
+}
+
+/**
+ * The live sources a card reads, in its header: their names, and the time of
+ * the newest reading on a card that no longer follows them.
+ */
+function DataChips({ data, following, lang }: { data: NonNullable<VisualizeMeta['data']>; following: boolean; lang: SettingsLang }) {
+  const names = [...new Set(data.map(entry => entry.label))].join(' · ')
+  const at = Math.max(...data.map(entry => entry.reading.at))
+  return (
+    <span style={pathStyle} data-visualize-sources="" data-live={following ? '' : undefined}>
+      {following
+        ? names
+        : `${names} · ${new Date(at).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`}
+    </span>
   )
 }
 
@@ -525,7 +572,7 @@ function PageThumbnail({ meta, callId, stateKey, onOpen }: FrameProps & { onOpen
  * tab opened without a user gesture is a blocked popup. Where no tab can be
  * opened at all, the page renders in place as a regular card.
  */
-function PageLauncher({ meta, callId, prompt, stateKey, lang = documentLang() }: FrameProps) {
+function PageLauncher({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest, lang = documentLang() }: FrameProps) {
   const opens = canOpenWindow()
   const [expanded, setExpanded] = useState(!opens)
   const labels = launcherLabels(lang)
@@ -533,7 +580,7 @@ function PageLauncher({ meta, callId, prompt, stateKey, lang = documentLang() }:
   return (
     <div style={launcherStyle} data-visualize-launcher="">
       {expanded
-        ? <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} />
+        ? <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} {...latest === undefined ? {} : { latest }} />
         : <PageThumbnail meta={meta} callId={callId} stateKey={stateKey} onOpen={open} />}
       <div style={launcherBarStyle}>
         <div style={launcherTextStyle} title={meta.path === '' ? meta.title : meta.path}>
@@ -562,7 +609,7 @@ function PageLauncher({ meta, callId, prompt, stateKey, lang = documentLang() }:
  * the fragment in the call's own arguments for nested dispatches — mounts
  * the frame. Only a settled card relays prompts.
  */
-export function VisualizeCard({ callId, block, visualizePrompt, visualizeSession, useVisualizeLocale }: ToolCallViewProps & VisualizePromptInjected & VisualizeLocaleInjected) {
+export function VisualizeCard({ callId, block, visualizePrompt, visualizeSession, visualizeLive, useVisualizeLocale }: ToolCallViewProps & VisualizePromptInjected & VisualizeLocaleInjected) {
   const lang = useVisualizeLocale?.(snapshot => settingsLang(snapshot.active)) ?? documentLang()
   const t = translator(lang)
   // dsh 0.1.7 adds a preparing phase whose block carries no arguments yet.
@@ -584,7 +631,16 @@ export function VisualizeCard({ callId, block, visualizePrompt, visualizeSession
     // show the durable result text instead of guessing at markup.
     return <div style={headerStyle}>{firstResultLine(block.content, lang)}</div>
   }
-  return <Frame meta={meta} callId={callId} prompt={visualizePrompt} stateKey={cardStateKey(visualizeSession, meta.path, callId)} lang={lang} />
+  return (
+    <Frame
+      meta={meta}
+      callId={callId}
+      prompt={visualizePrompt}
+      stateKey={cardStateKey(visualizeSession, meta.path, callId)}
+      place={{ live: visualizeLive, sessionId: visualizeSession, seq: block.seq }}
+      lang={lang}
+    />
+  )
 }
 
 /** Props a slot registration injects so cards can reach their session. */
@@ -593,17 +649,25 @@ export interface VisualizePromptInjected {
   visualizePrompt?: PromptSink | undefined
   /** The session the card renders in, part of its saved-state key; absent where the host passes none. */
   visualizeSession?: string | undefined
+  /** The page's live-data feed; absent where nothing can be followed. */
+  visualizeLive?: LiveData | undefined
+  /** The cards shown in message bubbles, which the turn tail leaves out. */
+  visualizeBubbles?: BubbleCalls | undefined
 }
 
 /**
  * What a slot registration injects for one session.
  * @param prompt - the session's composer sink.
  * @param sessionId - the session id the registration's inject received.
+ * @param live - the page's live-data feed.
+ * @param bubbles - the cards shown in message bubbles.
  * @returns the injected props.
  */
-export function sessionInjection(prompt: PromptSink | undefined, sessionId: unknown): VisualizePromptInjected {
+export function sessionInjection(prompt: PromptSink | undefined, sessionId: unknown, live?: LiveData, bubbles?: BubbleCalls): VisualizePromptInjected {
   return {
     visualizePrompt: prompt,
     visualizeSession: typeof sessionId === 'string' && sessionId !== '' ? sessionId : undefined,
+    visualizeLive: live,
+    visualizeBubbles: bubbles,
   }
 }

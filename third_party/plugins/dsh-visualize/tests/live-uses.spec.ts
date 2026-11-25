@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
+import { sourcesSection, visualizeSkillProvider } from '../src/skill.ts'
+import { visualizeTool } from '../src/tool.ts'
+import { visualizeMetaFrom } from '../src/fragment.ts'
+
+/**
+ * The `uses` argument: a card declares the live sources it reads, the tool
+ * checks them against what the deployment offers and records one reading of
+ * each, and the model is told what they said.
+ */
+const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000 }
+const board: DataSource = { name: 'board', label: '转写', description: 'the board. No parameters.', freshMs: 1000, read: async () => ({ data: { active: 3 }, summary: '在做 3 部' }) }
+const library: DataSource = {
+  name: 'library', label: '剧本库', description: 'scripts. Parameter: `q`.', freshMs: 1000,
+  read: async ({ params, sessionId }) => {
+    if (params['q'] === 'boom') throw Object.assign(new Error('剧本工坊没有登录'), { expose: true })
+    return { data: { q: params['q'] ?? null, session: sessionId ?? null }, summary: '共 130 部' }
+  },
+}
+
+function setup(bridge: VisualizeBridge | undefined = offered()) {
+  const written: string[] = []
+  const ctx = {
+    get: () => undefined,
+    fs: {
+      resolve: async (path: string) => ({ displayPath: path, path }),
+      readText: async () => "<p id=\"x\"></p><script>dshViz.data('board', f)</script>",
+      writeText: async (_target: unknown, content: string) => { written.push(content); return { version: 1 } },
+    },
+  } as unknown as Context
+  const tool = visualizeTool(ctx, 10_000, 'whale', { delivery: () => false }, () => bridge)
+  const call = (args: Record<string, unknown>) => tool.execute(args as never, { agent: { session: { header: { id: 'conversation', cwd: '/work' } } } } as never) as Promise<Record<string, unknown>>
+  return { tool, call, written }
+}
+function offered(...sources: DataSource[]) {
+  const bridge = new VisualizeBridge(CONFIG, () => 7)
+  for (const source of sources.length === 0 ? [board, library] : sources) bridge.register(source)
+  return bridge
+}
+const CARD = "<p id=\"x\"></p><script>dshViz.data('board', function () {})</script>"
+
+describe('uses', () => {
+  it('records a reading of each source, and tells the model what they said', async () => {
+    const { tool, call } = setup()
+    const value = await call({ fragment: CARD, title: 'Board', uses: { data: [{ source: 'board' }, { source: 'library', params: { q: '盛夏' } }] } })
+    expect(value['data']).toEqual([
+      { source: 'board', label: '转写', params: {}, reading: { at: 7, data: { active: 3 } } },
+      { source: 'library', label: '剧本库', params: { q: '盛夏' }, reading: { at: 7, data: { q: '盛夏', session: 'conversation' } } },
+    ])
+    expect(tool.output!.render!({} as never, value as never)).toContainEqual({ type: 'text', text: 'Live sources now:\n- board: 在做 3 部\n- library: 共 130 部' })
+    const meta = tool.output!.presentationMeta!({} as never, value as never)
+    expect(visualizeMetaFrom(meta)?.data).toEqual(value['data'])
+  })
+
+  it('makes the card although a source cannot be read, and says which', async () => {
+    const { tool, call } = setup()
+    const value = await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'library', params: { q: 'boom' } }] } })
+    expect((value['data'] as { reading: unknown }[])[1]!.reading).toEqual({ at: 7, failure: '剧本工坊没有登录' })
+    expect(JSON.stringify(tool.output!.render!({} as never, value as never))).toContain('- library: could not be read (剧本工坊没有登录)')
+  })
+
+  it('leaves a card without live sources as it was', async () => {
+    const { tool, call } = setup()
+    for (const uses of [undefined, {}, { data: [] }]) {
+      const value = await call({ fragment: '<p>x</p>', ...uses === undefined ? {} : { uses } })
+      expect(value).not.toHaveProperty('data')
+      expect(tool.output!.render!({} as never, value as never)).toHaveLength(1)
+      expect(tool.output!.presentationMeta!({} as never, value as never)).not.toHaveProperty('data')
+    }
+  })
+
+  it('refuses a source that is not offered, names those that are, and writes nothing', async () => {
+    const { call, written } = setup()
+    await expect(call({ fragment: CARD, uses: { data: [{ source: 'spending' }] } })).rejects.toThrow('no live source "spending"; offered sources: board, library')
+    await expect(call({ fragment: CARD, uses: { data: [null] } })).rejects.toThrow('invalid arguments')
+    await expect(call({ fragment: CARD, uses: { data: 'board' } })).rejects.toThrow('invalid arguments')
+    await expect(call({ fragment: CARD, uses: { data: [{ source: 'library', params: { q: {} } }] } })).rejects.toThrow('malformed params for "library"; scripts. Parameter: `q`.')
+    await expect(call({ fragment: CARD, uses: { data: [1, 2, 3].map(q => ({ source: 'library', params: { q } })) } })).rejects.toThrow('at most 2 live sources')
+    await expect(call({ fragment: CARD, uses: { data: [{ source: 'library' }] } })).rejects.toThrow('the card reads "board" but `uses.data` does not declare it')
+    await expect(call({ fragment: CARD })).rejects.toThrow('does not declare it')
+    expect(written).toEqual([])
+  })
+
+  it('counts a source declared twice once', async () => {
+    const { call } = setup()
+    expect((await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'board', params: {} }] } }))['data']).toHaveLength(1)
+  })
+
+  it('says so on a host that offers none', async () => {
+    const none = /this host offers no live sources/u
+    await expect(setup(new VisualizeBridge(CONFIG)).call({ fragment: CARD, uses: { data: [{ source: 'board' }] } })).rejects.toThrow(none)
+    const tool = visualizeTool({ get: () => undefined } as unknown as Context, 10_000)
+    await expect(tool.execute({ fragment: CARD, uses: { data: [{ source: 'board' }] } } as never, {} as never)).rejects.toThrow(none)
+  })
+
+  it('is restated on an update', async () => {
+    const { call } = setup()
+    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x">', new_str: '<p id="x" class="y">' }
+    await expect(call(patch)).rejects.toThrow('does not declare it')
+    expect((await call({ ...patch, uses: { data: [{ source: 'board' }] } }))['data']).toHaveLength(1)
+  })
+})
+
+describe('the skill', () => {
+  it('lists the sources a card can declare now', async () => {
+    const list = vi.fn(() => [board, library])
+    const content = async (sources?: () => readonly DataSource[]) => (await visualizeSkillProvider('whale', () => ({}), sources).get({} as never, {} as never))!.content
+    const text = await content(list)
+    expect(text).toContain('## Live sources\n\nSources a card can declare here:\n\n- `board` (转写): the board. No parameters.\n- `library` (剧本库): scripts. Parameter: `q`.\n')
+    expect(text.indexOf('## Live sources')).toBeLessThan(text.indexOf('## Active card style'))
+    expect(await content()).not.toContain('## Live sources')
+    expect(sourcesSection([])).toBe('')
+  })
+})

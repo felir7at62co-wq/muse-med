@@ -23,7 +23,7 @@ it('keeps source reads inside the canonical repository and rejects non-files and
   }
 })
 
-it('qualifies the complete reviewed 32 immutable and 5 maintained real upstream files', () => {
+it('qualifies the complete reviewed 31 immutable and 6 maintained real upstream files', () => {
   const root = resolve(import.meta.dirname, '..')
   const origins = readRetainedPluginOrigins(root)
   const lineNumber = (text: string, line: string): number => {
@@ -33,8 +33,8 @@ it('qualifies the complete reviewed 32 immutable and 5 maintained real upstream 
     return first + 1
   }
   expect(origins.size).toBe(37)
-  expect([...origins.values()].filter(origin => origin.kind === 'exact')).toHaveLength(32)
-  expect([...origins.values()].filter(origin => origin.kind === 'maintained')).toHaveLength(5)
+  expect([...origins.values()].filter(origin => origin.kind === 'exact')).toHaveLength(31)
+  expect([...origins.values()].filter(origin => origin.kind === 'maintained')).toHaveLength(6)
   const storage = origins.get('third_party/plugins/dsh-visualize/tests/storage.spec.ts')
   expect(storage?.kind).toBe('maintained')
   if (storage?.kind !== 'maintained') throw new Error('Reviewed storage source must retain its original text')

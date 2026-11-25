@@ -196,3 +196,29 @@ describe('tabs', () => {
     expect(running.document.getElementById('p-a')!.hidden).toBe(true)
   })
 })
+
+describe('the height report', () => {
+  it('follows the content down as well as up, with what reaches beyond its box', () => {
+    let box = 100, scroll = 150, viewport = 48
+    let observed: (() => void) | undefined
+    const { window, posted } = runFrame(buildFrameDoc({ ...BASE, fragment: '' }), (win) => {
+      ;(win as unknown as Record<string, unknown>)['ResizeObserver'] = class { constructor(run: () => void) { observed = run } observe() {} disconnect() {} }
+      const root = (win as unknown as { HTMLHtmlElement: typeof HTMLHtmlElement }).HTMLHtmlElement.prototype
+      Object.defineProperty(root, 'scrollHeight', { get: () => Math.max(scroll, viewport) })
+      Object.defineProperty(root, 'clientHeight', { get: () => viewport })
+      root.getBoundingClientRect = () => ({ height: box }) as DOMRect
+    })
+    const heights = () => posted.flatMap(message => (message as { height?: number }).height ?? [])
+    expect(heights().at(-1)).toBe(150)
+    viewport = 150
+    observed!()
+    expect(heights().at(-1)).toBe(150)
+    box = 400; scroll = 450
+    observed!()
+    expect(heights().at(-1)).toBe(450)
+    viewport = 450; box = 60; scroll = 110
+    observed!()
+    expect(heights().at(-1)).toBe(110)
+    expect(window.document.title).toBe('T')
+  })
+})

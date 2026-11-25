@@ -48,6 +48,13 @@
  *   `update(labels, data0, data1…)` works before that too: the first draw
  *   then animates in with the latest data. `theme.fade(color, a?)` is the
  *   house vertical gradient fill.
+ * - `dshViz.data(source, params?, show)` follows one live source the call
+ *   declared. `show(data, info)` runs with the reading recorded with the card
+ *   (at once) and then with each newer one, while the card is live; `info`
+ *   holds `at`, `live` and, where the source could not be read, `failure`
+ *   (`data` is then the last one, or null). It returns a function that stops.
+ * - The kit (kit.ts): `<viz-num>`, `<viz-bar>`, `dshViz.rows` and
+ *   `dshViz.sweep`, the moving parts cards share.
  * - `.viz-tabs` work without script: a click selects its `.viz-tab`, and a
  *   tab's `aria-controls` panel shows while the others hide; a `.viz-tabs`
  *   with an id, marked or inside a `data-viz-keep` container, keeps the pick.
@@ -56,6 +63,8 @@
  */
 
 import type { ChartPreset, StyleId } from './style.ts'
+import { DATA_MESSAGE_TYPE, READING_MESSAGE_TYPE, type CardData } from './data-protocol.ts'
+import { KIT_SCRIPT } from './kit.ts'
 
 /** Wire type of the frame→card composer prompt (`dshViz.prompt`). */
 export const PROMPT_MESSAGE_TYPE = 'dsh-visualize:prompt'
@@ -77,6 +86,14 @@ export interface FrameState {
   token?: string | undefined
 }
 
+/** The live sources a frame starts with, and whether it may follow them. */
+export interface FrameData {
+  /** The declared sources with their recorded readings. */
+  declared?: readonly CardData[] | undefined
+  /** Correlation token for data messages, or undefined where nothing follows them. */
+  token?: string | undefined
+}
+
 /**
  * JSON for an inline `<script>`: `<`, `>`, `&` and the two JS line
  * separators are escaped, so no value can close the script, open a comment,
@@ -95,9 +112,10 @@ export function scriptJson(value: unknown): string {
  * @param promptToken - correlation token for `dshViz.prompt` messages, or
  *   undefined where the embedding card relays no prompts.
  * @param state - saved values to start from, and the token to save under.
+ * @param data - declared live sources with their recorded readings, and the token to follow them under.
  * @returns the script body.
  */
-export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?: string, state: FrameState = {}): string {
+export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?: string, state: FrameState = {}, data: FrameData = {}): string {
   // JSON of plugin-owned constants; `<` cannot occur, so the script cannot close early.
   return compact(`
 (function () {
@@ -106,6 +124,8 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
   var PROMPT_TOKEN = ${JSON.stringify(promptToken ?? null)};
   var STATE_TOKEN = ${JSON.stringify(state.token ?? null)};
   var saved = ${scriptJson(state.values ?? {})};
+  var DATA_TOKEN = ${JSON.stringify(data.token ?? null)};
+  var USES = ${scriptJson((data.declared ?? []).map(({ source, params, reading }) => ({ source, params, reading })))};
   var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|emoji|math)$/;
   var paint = null;
   function host(root) { return root || document.body || document.documentElement; }
@@ -466,10 +486,60 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       if (on) selectTab(list, on, false);
     });
   });
+  // Live sources. The card around the frame decides what may be read and
+  // posts the readings in; a request the call did not declare goes nowhere.
+  var follows = Object.create(null), nextFollow = 0;
+  function usable(source, params) {
+    for (var i = 0; i < USES.length; i++) {
+      var use = USES[i], ok = use.source === source;
+      for (var k in use.params) if (own(params, k) && params[k] !== use.params[k]) ok = false;
+      if (!ok) continue;
+      var merged = {}, extra = 0;
+      for (k in params) if (own(params, k) && params[k] !== undefined && params[k] !== null && params[k] !== '') merged[k] = params[k];
+      for (k in merged) if (!own(use.params, k)) extra++;
+      for (k in use.params) merged[k] = use.params[k];
+      return { params: merged, reading: extra === 0 ? use.reading : null };
+    }
+    return null;
+  }
+  function tell(follow, reading, live) {
+    if (reading.data) follow.last = reading.data;
+    var info = { at: reading.at, live: live };
+    if (reading.failure) info.failure = reading.failure;
+    try { follow.show(follow.last, info); } catch (error) { setTimeout(function () { throw error; }); }
+  }
+  function data(source, params, show) {
+    if (typeof params === 'function') { show = params; params = {}; }
+    var use = usable(String(source), params || {});
+    if (use === null || typeof show !== 'function') {
+      console.warn('dshViz.data: "' + source + '" is not declared in uses.data');
+      return function () {};
+    }
+    var id = ++nextFollow, follow = follows[id] = { show: show, last: null };
+    if (use.reading) tell(follow, use.reading, false);
+    if (DATA_TOKEN !== null) {
+      parent.postMessage({ type: ${JSON.stringify(DATA_MESSAGE_TYPE)}, token: DATA_TOKEN, op: 'open', id: id, source: String(source), params: use.params }, '*');
+    }
+    return function () {
+      if (!follows[id]) return;
+      delete follows[id];
+      if (DATA_TOKEN !== null) parent.postMessage({ type: ${JSON.stringify(DATA_MESSAGE_TYPE)}, token: DATA_TOKEN, op: 'close', id: id }, '*');
+    };
+  }
+  if (DATA_TOKEN !== null) {
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(READING_MESSAGE_TYPE)} || m.token !== DATA_TOKEN) return;
+      var follow = follows[m.id];
+      if (follow && m.reading) tell(follow, m.reading, true);
+    });
+  }
+  ${KIT_SCRIPT}
   window.dshViz = {
     style: STYLE, color: color, chartDefaults: chartDefaults, fontsReady: fontsReady,
     canPrompt: PROMPT_TOKEN !== null, prompt: prompt,
     bind: bind, fmt: fmt, chart: chart,
+    data: data, rows: rows, sweep: sweep,
     state: {
       get: getState,
       set: function (key, value) { return setState(String(key), value); },

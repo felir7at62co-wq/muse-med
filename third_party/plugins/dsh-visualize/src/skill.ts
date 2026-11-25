@@ -19,6 +19,7 @@ import {
 } from '@deepseek-ai/dsh-skill'
 import { activeStyleSection, type StyleFileLocations } from './style-guide.ts'
 import { DEFAULT_STYLE, type StyleId } from './style.ts'
+import type { DataSource } from './bridge.ts'
 
 const PROVIDER_NAME = 'dsh-visualize'
 const SKILL_BODY_URL = new URL('../assets/visualize-skill.md', import.meta.url)
@@ -58,11 +59,13 @@ const CANDIDATE: SkillCandidate = {
  *   every load so a changed setting reaches the next load.
  * @param locate - where the user's style files are for a lookup's workspace
  *   (`cwd`; absent when the lookup has no session, which reads the global file alone).
+ * @param sources - the live sources cards may use now.
  * @returns the provider.
  */
 export function visualizeSkillProvider(
   style: StyleId | (() => StyleId) = DEFAULT_STYLE,
   locate: (cwd: string | undefined) => StyleFileLocations = () => ({}),
+  sources: () => readonly DataSource[] = () => [],
 ): SkillProvider {
   return {
     name: PROVIDER_NAME,
@@ -76,8 +79,20 @@ export function visualizeSkillProvider(
         provider: CANDIDATE.provider,
         source: CANDIDATE.source,
         resourceBase: RESOURCE_BASE,
-        content: body + await activeStyleSection(typeof style === 'function' ? style() : style, locate(options?.cwd)),
+        content: body + sourcesSection(sources()) + await activeStyleSection(typeof style === 'function' ? style() : style, locate(options?.cwd)),
       }
     },
   }
+}
+
+/**
+ * The live sources a card may declare, as the skill's last section before the
+ * card style.
+ * @param sources - the sources cards may use now.
+ * @returns the section, or empty when there are none.
+ */
+export function sourcesSection(sources: readonly DataSource[]): string {
+  if (sources.length === 0) return ''
+  const lines = sources.map(source => `- \`${source.name}\` (${source.label}): ${source.description}`)
+  return `\n## Live sources\n\nSources a card can declare here:\n\n${lines.join('\n')}\n`
 }

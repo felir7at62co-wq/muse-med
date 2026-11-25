@@ -2,3 +2,9 @@
 - insert:
     - id: dsh-visualize
       name: '@nagi-ovo/dsh-visualize'
+    # Services generated cards may read. A source is readable only when it is listed here
+    # and a plugin registered it.
+    - id: dsh-visualize-bridge
+      name: '@nagi-ovo/dsh-visualize/bridge'
+      config:
+        sources: [transcription_board, spending, script_library, jingliu_project, jingliu_shots]

@@ -148,7 +148,9 @@
       "repository": "https://github.com/felir7at62co-wq/dsh-visualize",
       "commit": "cf6b3a3f5a3f02b83a380890a5b672a350715344",
       "sha256": "c54cff730cdde17c71dccdda1d21ccbb6badb54af646ca44a15bfa7ca0beafb8",
-      "license": "BSD-3-Clause"
+      "upstreamText": "scripts/fixtures/retained-plugin-origins/dsh-visualize/src/index.ts.upstream.txt",
+      "license": "BSD-3-Clause",
+      "licenseFile": "third_party/plugins/dsh-visualize/LICENSE"
     },
     {
       "path": "third_party/plugins/dsh-visualize/src/self-repair.ts",
