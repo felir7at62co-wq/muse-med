@@ -820,6 +820,7 @@ export const ES = {
   Messages: 'Mensajes',
   Commands: 'Comandos',
   'Search Bots, chats and messages': 'Buscar Bots, chats y mensajes',
+  'Search Bots, members, chats and messages': 'Buscar Bots, miembros, chats y mensajes',
   'Search this group': 'Buscar en este grupo',
   'Search this group’s messages': 'Buscar en los mensajes de este grupo',
   'Search messages in {name}': 'Buscar mensajes en {name}',

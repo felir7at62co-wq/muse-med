@@ -938,6 +938,7 @@ var JA = {
   "Messages": "メッセージ",
   "Commands": "コマンド",
   "Search Bots, chats and messages": "Bot、チャット、メッセージを検索",
+  "Search Bots, members, chats and messages": "Bot、メンバー、チャット、メッセージを検索",
   "Search this group": "このグループを検索",
   "Search this group’s messages": "このグループのメッセージを検索",
   "Search messages in {name}": "{name} のメッセージを検索",
@@ -3576,6 +3577,7 @@ var KO = {
   Messages: "메시지",
   Commands: "명령어",
   "Search Bots, chats and messages": "Bot, 대화 및 메시지 검색",
+  "Search Bots, members, chats and messages": "Bot, 구성원, 대화 및 메시지 검색",
   "Search this group": "이 그룹 검색",
   "Search this group’s messages": "이 그룹의 메시지 검색",
   "Search messages in {name}": "{name}의 메시지 검색",
@@ -6233,6 +6235,7 @@ var ES = {
   Messages: "Mensajes",
   Commands: "Comandos",
   "Search Bots, chats and messages": "Buscar Bots, chats y mensajes",
+  "Search Bots, members, chats and messages": "Buscar Bots, miembros, chats y mensajes",
   "Search this group": "Buscar en este grupo",
   "Search this group’s messages": "Buscar en los mensajes de este grupo",
   "Search messages in {name}": "Buscar mensajes en {name}",
@@ -8864,6 +8867,7 @@ var FR = {
   "Messages": "Messages",
   "Commands": "Commandes",
   "Search Bots, chats and messages": "Rechercher des Bots, discussions et messages",
+  "Search Bots, members, chats and messages": "Rechercher des Bots, membres, discussions et messages",
   "Search this group": "Rechercher dans ce groupe",
   "Search this group’s messages": "Rechercher dans les messages de ce groupe",
   "Search messages in {name}": "Rechercher des messages dans {name}",
@@ -11502,6 +11506,7 @@ var DE = {
   Messages: "Nachrichten",
   Commands: "Befehle",
   "Search Bots, chats and messages": "Bots, Chats und Nachrichten durchsuchen",
+  "Search Bots, members, chats and messages": "Bots, Mitglieder, Chats und Nachrichten durchsuchen",
   "Search this group": "Diese Gruppe durchsuchen",
   "Search this group’s messages": "Nachrichten dieser Gruppe durchsuchen",
   "Search messages in {name}": "Nachrichten in {name} durchsuchen",
@@ -14282,6 +14287,7 @@ var ZH = {
   Messages: "消息",
   Commands: "命令",
   "Search Bots, chats and messages": "搜索 Bot、对话和消息",
+  "Search Bots, members, chats and messages": "搜索 Bot、成员、对话和消息",
   "Clear search": "清除搜索",
   Results: "结果",
   "No results": "没有结果",
@@ -39998,6 +40004,8 @@ var QUOTA_CSS = `
 var import_react53 = require("react");
 var import_react_dom8 = require("react-dom");
 var PAGE2 = 24;
+var SEARCH_LIMIT = 30;
+var FOUND_MS = 2e3;
 async function central(action, fields, signal) {
   const response = await fetch("api/bot/central-members", {
     method: "POST",
@@ -40152,7 +40160,27 @@ function MemberDialog({ member, mode, close, refresh }) {
     )
   ), document.body);
 }
-function CentralMembers() {
+function matchMembers(members, wanted) {
+  if (wanted === "") return [];
+  return members.filter((member) => [member.name, ...member.groups.map((group) => group.name)].some((value) => value.toLocaleLowerCase().includes(wanted))).slice(0, SEARCH_LIMIT);
+}
+function useMemberSearch(on, wanted) {
+  const [members, setMembers] = (0, import_react53.useState)([]);
+  const asked = (0, import_react53.useRef)(false);
+  if (on && wanted !== "") asked.current = true;
+  const reading = asked.current;
+  (0, import_react53.useEffect)(() => {
+    if (!reading) return void 0;
+    const controller = new AbortController();
+    void central("list", {}, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setMembers(value.members);
+    }).catch(() => {
+    });
+    return () => controller.abort();
+  }, [reading]);
+  return matchMembers(members, wanted);
+}
+function CentralMembers({ useUi, actions }) {
   const [expanded, setExpanded] = (0, import_react53.useState)(false);
   const [state, setState] = (0, import_react53.useState)(null);
   const [error, setError] = (0, import_react53.useState)("");
@@ -40160,6 +40188,9 @@ function CentralMembers() {
   const [visible, setVisible] = (0, import_react53.useState)(PAGE2);
   const [menu, setMenu] = (0, import_react53.useState)(null);
   const [dialog, setDialog] = (0, import_react53.useState)(null);
+  const sought = useUi((value) => value.memberFocus ?? null);
+  const [found, setFound] = (0, import_react53.useState)(null);
+  const rootRef = (0, import_react53.useRef)(null);
   const reload = () => refresh((value) => value + 1);
   (0, import_react53.useEffect)(() => {
     if (!expanded) return;
@@ -40188,9 +40219,28 @@ function CentralMembers() {
     setDialog(null);
   };
   const members = state?.members ?? [];
+  (0, import_react53.useEffect)(() => {
+    if (sought === null) return;
+    setExpanded(true);
+    if (state === null) return;
+    const at = members.findIndex((member) => member.id === sought.id);
+    if (at >= 0) {
+      setVisible((value) => Math.max(value, (Math.floor(at / PAGE2) + 1) * PAGE2));
+      setFound(sought.id);
+    }
+    actions.clearMemberFocus(sought.token);
+  }, [sought?.token, state]);
+  (0, import_react53.useEffect)(() => {
+    if (found === null) return void 0;
+    const row = rootRef.current?.querySelector("[data-found]");
+    row?.scrollIntoView({ block: "center" });
+    row?.querySelector(".bt-row")?.focus({ preventScroll: true });
+    const timer = setTimeout(() => setFound(null), FOUND_MS);
+    return () => clearTimeout(timer);
+  }, [found]);
   return (0, import_react53.createElement)(
     "section",
-    { className: "bt-central", "aria-label": t("Company members") },
+    { ref: rootRef, className: "bt-central", "aria-label": t("Company members") },
     (0, import_react53.createElement)("button", {
       type: "button",
       className: "bt-central-plain bt-central-expand",
@@ -40204,7 +40254,7 @@ function CentralMembers() {
       state === null && !error ? (0, import_react53.createElement)("p", { className: "bt-hint", role: "status" }, t("Loading members…")) : null,
       members.slice(0, visible).map((member) => (0, import_react53.createElement)(
         "div",
-        { key: member.id, className: "bt-central-row" },
+        { key: member.id, className: "bt-central-row", "data-found": member.id === found || void 0 },
         (0, import_react53.createElement)(
           "button",
           {
@@ -41183,7 +41233,7 @@ function TeamSidebar(props) {
         onDragOverSec,
         onDropSec
       })),
-      wideContent && roster.centralMembers ? (0, import_react54.createElement)(CentralMembers) : null
+      wideContent && roster.centralMembers ? (0, import_react54.createElement)(CentralMembers, { useUi, actions }) : null
     ),
     foot
   );
@@ -41672,6 +41722,7 @@ var SIDEBAR_CSS = `
 .bt-central-row { position:relative; display:flex; align-items:center; }
 .bt-central-row .bt-row { flex:1; min-width:0; }
 .bt-central-row > .bt-round { flex:none; }
+.bt-central-row[data-found] .bt-row { background:var(--bt-active); }
 .bt-central-dialog { color:var(--bt-ink); background:var(--bt-panel-bg, Canvas); border:1px solid var(--bt-line); border-radius:16px; width:min(420px, calc(100vw - 32px)); max-height:80vh; padding:18px; font:inherit; }
 .bt-central-dialog::backdrop { background:rgba(0,0,0,.35); }
 .bt-central-dialog h2 { margin:0 0 12px; font-size:16px; font-weight:500; overflow-wrap:anywhere; }
@@ -50279,6 +50330,7 @@ function CommandPalette({ start, token, roster, actions, useSessions }) {
     }
     return JSON.stringify(hits);
   });
+  const members = useMemberSearch(Boolean(roster.centralMembers), wanted);
   const matchesName = (...fields) => wanted === "" || fields.some((field) => (field ?? "").toLowerCase().includes(wanted));
   const sections2 = [];
   const people = [
@@ -50306,6 +50358,15 @@ function CommandPalette({ start, token, roster, actions, useSessions }) {
     }))
   ];
   if (people.length) sections2.push([t("Bots"), people]);
+  const staff = members.map((member) => ({
+    key: `member:${member.id}`,
+    avatar: (0, import_react76.createElement)(BotAvatar, { bot: { id: member.id, name: member.name }, size: 24, badge: false, live: false }),
+    title: member.name,
+    subtitle: member.groups.map((group) => group.name).join(" · "),
+    badge: member.disabled ? t("Account disabled") : void 0,
+    run: () => actions.revealMember(member.id)
+  }));
+  if (staff.length) sections2.push([t("Company members"), staff]);
   const agents = (roster.agents ?? []).filter(() => matchesName(t("Muse sessions"))).map((agent) => ({
     key: agent.id,
     avatar: (0, import_react76.createElement)("span", { className: "bt-palette-agent" }, (0, import_react76.createElement)(ChatsIcon)),
@@ -50363,7 +50424,7 @@ ${shown}`, { axis: "y", ...QUICK_EDGES });
         (0, import_react76.createElement)("input", {
           autoFocus: true,
           value: query,
-          placeholder: t("Search Bots, chats and messages"),
+          placeholder: roster.centralMembers ? t("Search Bots, members, chats and messages") : t("Search Bots, chats and messages"),
           "aria-label": t("Search"),
           role: "combobox",
           "aria-expanded": true,
@@ -54784,6 +54845,14 @@ function apply2(ctx) {
       frame2.set((state) => state.sidebarWidth === width ? state : { ...state, sidebarWidth: width });
     },
     setLeftDrawer: (on) => ui2.set((state) => state.leftDrawer === on ? state : { ...state, leftDrawer: on }),
+    // Muse: a company member picked in the top search. Their row is in the open column's
+    // list, so a folded or hidden column comes back, floating as a drawer where it cannot
+    // dock; the token keeps the list from clearing a later pick.
+    revealMember: (id) => {
+      if (sidebarPref.getSnapshot() !== "open") actions.setSidebarPref("open");
+      ui2.set((state) => ({ ...state, leftDrawer: true, panelYield: false, memberFocus: { id, token: Date.now() } }));
+    },
+    clearMemberFocus: (token) => ui2.set((state) => state.memberFocus?.token === token ? { ...state, memberFocus: null } : state),
     setPanelYield: (on) => ui2.set((state) => state.panelYield === on ? state : { ...state, panelYield: on }),
     // Agent mode hands the surface back to the shell; everything open on the Bot
     // surface closes first so nothing stale reopens on the way back.

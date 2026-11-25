@@ -772,6 +772,14 @@ export function apply(ctx) {
       frame.set(state => (state.sidebarWidth === width ? state : { ...state, sidebarWidth: width }))
     },
     setLeftDrawer: (on) => ui.set(state => (state.leftDrawer === on ? state : { ...state, leftDrawer: on })),
+    // Muse: a company member picked in the top search. Their row is in the open column's
+    // list, so a folded or hidden column comes back, floating as a drawer where it cannot
+    // dock; the token keeps the list from clearing a later pick.
+    revealMember: (id) => {
+      if (sidebarPref.getSnapshot() !== 'open') actions.setSidebarPref('open')
+      ui.set(state => ({ ...state, leftDrawer: true, panelYield: false, memberFocus: { id, token: Date.now() } }))
+    },
+    clearMemberFocus: token => ui.set(state => (state.memberFocus?.token === token ? { ...state, memberFocus: null } : state)),
     setPanelYield: (on) => ui.set(state => (state.panelYield === on ? state : { ...state, panelYield: on })),
     // Agent mode hands the surface back to the shell; everything open on the Bot
     // surface closes first so nothing stale reopens on the way back.

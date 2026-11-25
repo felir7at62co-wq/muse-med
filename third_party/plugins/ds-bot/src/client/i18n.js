@@ -953,6 +953,7 @@ const ZH = {
   Messages: '消息',
   Commands: '命令',
   'Search Bots, chats and messages': '搜索 Bot、对话和消息',
+  'Search Bots, members, chats and messages': '搜索 Bot、成员、对话和消息',
   'Clear search': '清除搜索',
   Results: '结果',
   'No results': '没有结果',

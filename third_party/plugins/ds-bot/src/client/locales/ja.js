@@ -814,6 +814,7 @@ export const JA = {
   "Messages": "メッセージ",
   "Commands": "コマンド",
   "Search Bots, chats and messages": "Bot、チャット、メッセージを検索",
+  "Search Bots, members, chats and messages": "Bot、メンバー、チャット、メッセージを検索",
   'Search this group': 'このグループを検索',
   'Search this group’s messages': 'このグループのメッセージを検索',
   'Search messages in {name}': '{name} のメッセージを検索',

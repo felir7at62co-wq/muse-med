@@ -889,7 +889,7 @@ export function TeamSidebar(props) {
         onDragOverSec,
         onDropSec,
       })),
-      wideContent && roster.centralMembers ? h(CentralMembers) : null),
+      wideContent && roster.centralMembers ? h(CentralMembers, { useUi, actions }) : null),
     foot)
   return h(Fragment, null,
     h(TitleToggle, { hidden: mode === 'hidden', onToggle }),
@@ -1358,6 +1358,7 @@ export const SIDEBAR_CSS = `
 .bt-central-row { position:relative; display:flex; align-items:center; }
 .bt-central-row .bt-row { flex:1; min-width:0; }
 .bt-central-row > .bt-round { flex:none; }
+.bt-central-row[data-found] .bt-row { background:var(--bt-active); }
 .bt-central-dialog { color:var(--bt-ink); background:var(--bt-panel-bg, Canvas); border:1px solid var(--bt-line); border-radius:16px; width:min(420px, calc(100vw - 32px)); max-height:80vh; padding:18px; font:inherit; }
 .bt-central-dialog::backdrop { background:rgba(0,0,0,.35); }
 .bt-central-dialog h2 { margin:0 0 12px; font-size:16px; font-weight:500; overflow-wrap:anywhere; }

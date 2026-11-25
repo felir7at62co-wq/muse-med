@@ -814,6 +814,7 @@ export const FR = {
   "Messages": "Messages",
   "Commands": "Commandes",
   "Search Bots, chats and messages": "Rechercher des Bots, discussions et messages",
+  "Search Bots, members, chats and messages": "Rechercher des Bots, membres, discussions et messages",
   'Search this group': 'Rechercher dans ce groupe',
   'Search this group’s messages': 'Rechercher dans les messages de ce groupe',
   'Search messages in {name}': 'Rechercher des messages dans {name}',

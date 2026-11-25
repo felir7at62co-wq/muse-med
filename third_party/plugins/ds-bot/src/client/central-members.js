@@ -6,6 +6,10 @@ import { stepMenuFocus, viewBottom } from './motion.js'
 import { t } from './i18n.js'
 
 const PAGE = 24
+// How many members one search in the top palette lists.
+const SEARCH_LIMIT = 30
+// How long a member's row stays marked after the top search opened the list on it.
+const FOUND_MS = 2000
 
 async function central(action, fields, signal) {
   const response = await fetch('api/bot/central-members', {
@@ -107,7 +111,30 @@ function MemberDialog({ member, mode, close, refresh }) {
           t(mode === 'groups' ? 'Save' : member.disabled ? 'Enable account' : 'Disable account')) : null))), document.body)
 }
 
-export function CentralMembers() {
+// The members a search for `wanted` (trimmed, lower case) lists: their name or one of their
+// groups' names holds it. Nothing typed lists nobody, so the palette opens as it always did.
+export function matchMembers(members, wanted) {
+  if (wanted === '') return []
+  return members.filter(member => [member.name, ...member.groups.map(group => group.name)].some(value => value.toLocaleLowerCase().includes(wanted))).slice(0, SEARCH_LIMIT)
+}
+
+// The roster for the top search: read once, the first time something is typed, and kept
+// while the palette stays open. A failed read leaves the search without members.
+export function useMemberSearch(on, wanted) {
+  const [members, setMembers] = useState([])
+  const asked = useRef(false)
+  if (on && wanted !== '') asked.current = true
+  const reading = asked.current
+  useEffect(() => {
+    if (!reading) return undefined
+    const controller = new AbortController()
+    void central('list', {}, controller.signal).then((value) => { if (!controller.signal.aborted) setMembers(value.members) }).catch(() => {})
+    return () => controller.abort()
+  }, [reading])
+  return matchMembers(members, wanted)
+}
+
+export function CentralMembers({ useUi, actions }) {
   const [expanded, setExpanded] = useState(false)
   const [state, setState] = useState(null)
   const [error, setError] = useState('')
@@ -115,6 +142,11 @@ export function CentralMembers() {
   const [visible, setVisible] = useState(PAGE)
   const [menu, setMenu] = useState(null)
   const [dialog, setDialog] = useState(null)
+  // A member picked in the top search (`revealMember`): the list opens, pages down to
+  // them, brings their row into view and marks it for a moment.
+  const sought = useUi(value => value.memberFocus ?? null)
+  const [found, setFound] = useState(null)
+  const rootRef = useRef(null)
   const reload = () => refresh(value => value + 1)
   useEffect(() => {
     if (!expanded) return
@@ -131,13 +163,32 @@ export function CentralMembers() {
   const chosen = mode => { setDialog({ member: menu.member, mode, trigger: menu.trigger }); setMenu(null) }
   const closeDialog = () => { dialog?.trigger.focus(); setDialog(null) }
   const members = state?.members ?? []
-  return h('section', { className: 'bt-central', 'aria-label': t('Company members') },
+  useEffect(() => {
+    if (sought === null) return
+    setExpanded(true)
+    if (state === null) return
+    const at = members.findIndex(member => member.id === sought.id)
+    if (at >= 0) {
+      setVisible(value => Math.max(value, (Math.floor(at / PAGE) + 1) * PAGE))
+      setFound(sought.id)
+    }
+    actions.clearMemberFocus(sought.token)
+  }, [sought?.token, state])
+  useEffect(() => {
+    if (found === null) return undefined
+    const row = rootRef.current?.querySelector('[data-found]')
+    row?.scrollIntoView({ block: 'center' })
+    row?.querySelector('.bt-row')?.focus({ preventScroll: true })
+    const timer = setTimeout(() => setFound(null), FOUND_MS)
+    return () => clearTimeout(timer)
+  }, [found])
+  return h('section', { ref: rootRef, className: 'bt-central', 'aria-label': t('Company members') },
     h('button', { type: 'button', className: 'bt-central-plain bt-central-expand', 'aria-expanded': expanded,
       onClick: () => setExpanded(open => !open) }, t('Company members'), h(expanded ? ChevronDownIcon : ChevronRightIcon)),
     expanded ? h('div', { className: 'bt-central' },
       error ? h('div', { className: 'bt-hint', role: 'alert' }, error, h('button', { type: 'button', className: 'bt-central-plain', onClick: reload }, t('Refresh'))) : null,
       state === null && !error ? h('p', { className: 'bt-hint', role: 'status' }, t('Loading members…')) : null,
-      members.slice(0, visible).map(member => h('div', { key: member.id, className: 'bt-central-row' },
+      members.slice(0, visible).map(member => h('div', { key: member.id, className: 'bt-central-row', 'data-found': member.id === found || undefined },
         h('button', { type: 'button', className: 'bt-row', onClick: event => setDialog({ member, mode: 'details', trigger: event.currentTarget }),
           onContextMenu: event => { event.preventDefault(); pick(member, event.currentTarget, event.clientX, event.clientY) } },
           h(BotAvatar, { bot: { id: member.id, name: member.name }, size: 30 }),

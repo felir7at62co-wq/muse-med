@@ -3,13 +3,15 @@ import { isMainOf } from './sources.js'
 import { currentPart, stripHeader } from './text.js'
 import { ChatsIcon, PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon } from './icons.js'
 import { BotAvatar, RoomAvatar } from './mark.js'
+import { useMemberSearch } from './central-members.js'
 import { useEscape } from './overlay-hooks.js'
 import { QUICK_EDGES, useFlip, useGlide } from './motion.js'
 import { t } from './i18n.js'
 
 // Search is a command palette: a 560px dialog, a search header, and 49px
 // rows (24px avatar, title, subtitle). Bots and groups match on name and role; past
-// messages match on their text.
+// messages match on their text. Muse: for an administrator of Muse Central it is also the
+// one search for company members, by name or group; a picked member shows in the sidebar's list.
 const PALETTE_EXIT_MS = 160
 export function CommandPalette({ start, token, roster, actions, useSessions }) {
   const [query, setQuery] = useState(start ?? '')
@@ -45,6 +47,7 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
     }
     return JSON.stringify(hits)
   })
+  const members = useMemberSearch(Boolean(roster.centralMembers), wanted)
   const matchesName = (...fields) => wanted === '' || fields.some(field => (field ?? '').toLowerCase().includes(wanted))
   const sections = []
   const people = [
@@ -60,6 +63,12 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
     })),
   ]
   if (people.length) sections.push([t('Bots'), people])
+  const staff = members.map(member => ({
+    key: `member:${member.id}`, avatar: h(BotAvatar, { bot: { id: member.id, name: member.name }, size: 24, badge: false, live: false }), title: member.name,
+    subtitle: member.groups.map(group => group.name).join(' · '), badge: member.disabled ? t('Account disabled') : undefined,
+    run: () => actions.revealMember(member.id),
+  }))
+  if (staff.length) sections.push([t('Company members'), staff])
   const agents = (roster.agents ?? []).filter(() => matchesName(t('Muse sessions'))).map(agent => ({
     key: agent.id, avatar: h('span', { className: 'bt-palette-agent' }, h(ChatsIcon)), title: t('Muse sessions'),
     subtitle: t('Plain dsh session'),
@@ -104,7 +113,7 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
       h('div', { className: 'bt-palette-head' },
         h('span', { className: 'bt-palette-glyph', 'aria-hidden': true }, h(SearchIcon)),
         h('input', {
-          autoFocus: true, value: query, placeholder: t('Search Bots, chats and messages'), 'aria-label': t('Search'),
+          autoFocus: true, value: query, placeholder: roster.centralMembers ? t('Search Bots, members, chats and messages') : t('Search Bots, chats and messages'), 'aria-label': t('Search'),
           role: 'combobox', 'aria-expanded': true, 'aria-controls': 'bt-palette-list',
           onChange: (event) => { setQuery(event.target.value); setCursor(0) },
           onKeyDown: (event) => {

@@ -820,6 +820,7 @@ export const KO = {
   Messages: '메시지',
   Commands: '명령어',
   'Search Bots, chats and messages': 'Bot, 대화 및 메시지 검색',
+  'Search Bots, members, chats and messages': 'Bot, 구성원, 대화 및 메시지 검색',
   'Search this group': '이 그룹 검색',
   'Search this group’s messages': '이 그룹의 메시지 검색',
   'Search messages in {name}': '{name}의 메시지 검색',
