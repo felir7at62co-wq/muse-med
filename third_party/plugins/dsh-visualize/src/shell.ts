@@ -107,7 +107,9 @@ export interface FrameDocOptions {
    * Values the card saved through `dshViz.state` and `data-viz-keep` on an
    * earlier load, baked into the document so fragment scripts read them
    * before anything async. Every surface that knows the card passes them; a
-   * thumbnail or a new tab thus opens where the reader left the card.
+   * thumbnail or a new tab thus opens where the reader left the card. A card
+   * with live data neither gets nor keeps any: a control's value can be a
+   * figure, and a later version of the card without live data runs scripts.
    */
   savedState?: CardState | undefined
   /**
@@ -157,10 +159,10 @@ ${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta
 ${live || style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCss === undefined ? '' : `\n${style.extraCss}`}</style>
-${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : undefined, {
-    values: options.savedState,
-    token: options.savesState === true ? options.reportToken : undefined,
-  }, { declared: options.data, token: options.dataToken }))}
+${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : undefined, live
+    ? {}
+    : { values: options.savedState, token: options.savesState === true ? options.reportToken : undefined },
+  { declared: options.data, token: options.dataToken }))}
 ${live ? `${script(heightReporter(options.reportToken))}\n` : ''}</head>
 <body>
 ${live ? withoutDenied(options.fragment) : options.fragment}

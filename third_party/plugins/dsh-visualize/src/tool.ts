@@ -436,6 +436,9 @@ function declaredUses(list: readonly { readonly source: string; readonly params?
  */
 function assertBindings(fragment: string, uses: readonly DeclaredUse[]): void {
   const bindings = bindingsOf(fragment)
+  if (/<style\b[^>]*\sdata-viz-/iu.test(fragment)) {
+    throw new Error('invalid visualization: a data-viz-* attribute on a <style> element would turn a figure into CSS; set --viz-name with data-viz-var, or data-state, and style them in your own CSS')
+  }
   for (const { attribute, value, problem, source } of bindings) {
     if (problem !== undefined) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" must be ${problem}`)
     if (source === undefined) continue

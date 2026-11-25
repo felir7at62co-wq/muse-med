@@ -112,7 +112,7 @@ export const LINT_RULES = {
   },
   VZ013: {
     severity: 'error',
-    message: 'a card with live sources holds no frame, object, link, meta or base element',
+    message: 'a card with live sources holds no frame, object, link, meta, base or template element',
     fix: 'delete the element',
   },
   VZ014: {
@@ -1029,9 +1029,17 @@ function checkLive(doc: Doc, sink: FindingSink): void {
       }
       if (/^on[a-z]/u.test(a.name)) sink.add('VZ014', a.start, a.name.length, a.name)
       else if (/^[\s\u0000-\u001f]*javascript:/iu.test(a.value)) sink.add('VZ014', a.valueStart, Math.min(a.value.length, 12), `${a.name}="javascript:…"`)
-      else if ((a.name === 'href' || a.name === 'xlink:href') && !a.value.trimStart().startsWith('#') && tag.name !== 'use') sink.add('VZ015', a.valueStart, Math.min(a.value.length, 40), a.value.slice(0, 40))
     }
   }
+  // Read as text, not as tags: a browser and this reader do not always agree where a comment, a style or
+  // a foreign element ends, and a link they disagree about is still a link. What the text holds that only
+  // looks like one is refused as well.
+  for (const m of doc.src.matchAll(/(?<![A-Za-z0-9_])(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]*))/giu)) {
+    const url = (m[1] ?? m[2] ?? m[3] ?? '').trimStart()
+    if (!url.startsWith('#')) sink.add('VZ015', m.index, m[0].length, m[0].slice(0, 40))
+  }
+  // An animation can point a link, and anything else, somewhere else.
+  for (const m of doc.src.matchAll(/attributeName\s*=\s*["']?\s*(?:xlink:)?href/giu)) sink.add('VZ015', m.index, m[0].length, m[0].slice(0, 40))
 }
 
 /** Escape sequences that only appear in markup when it was JSON-stringified. */

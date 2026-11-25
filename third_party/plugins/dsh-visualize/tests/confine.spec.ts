@@ -59,6 +59,16 @@ describe('the document of a card with live data', () => {
     expect(plain).toContain('var PROMPT_TOKEN = "r";')
   })
 
+  it('gets and keeps no saved state, which a later version of the card without live data would run scripts on', () => {
+    const live = buildFrameDoc({ ...BASE, data: DATA, savedState: { 'keep:pick': 'k7secret' }, savesState: true, fragment: CARD })
+    expect(live).not.toContain('k7secret')
+    expect(live).toContain('var STATE_TOKEN = null;')
+    expect(live).toContain('var saved = {};')
+    const plain = buildFrameDoc({ ...BASE, savedState: { 'keep:pick': 'k7secret' }, savesState: true, fragment: CARD })
+    expect(plain).toContain('k7secret')
+    expect(plain).toContain('var STATE_TOKEN = "r";')
+  })
+
   it('leaves a card without live data as it was', () => {
     for (const data of [undefined, []]) {
       const doc = buildFrameDoc({ ...BASE, data, fragment: '<link rel="stylesheet" href="https://esm.sh/a@1.0.0/b.css"><script>run()</script>' })

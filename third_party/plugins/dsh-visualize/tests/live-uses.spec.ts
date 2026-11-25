@@ -128,7 +128,7 @@ describe('uses', () => {
       await expect(call({ fragment: CARD + outside, uses })).rejects.toThrow('VZ012')
     }
     await expect(call({ fragment: CARD + '<img src="https://cdn.jsdelivr.net/a.png" alt="a">', uses })).rejects.toThrow('VZ011')
-    for (const held of ['<iframe srcdoc="x"></iframe>', '<link rel="preconnect" href="#">', '<meta http-equiv="refresh" content="1">', '<object></object>']) {
+    for (const held of ['<iframe srcdoc="x"></iframe>', '<link rel="preconnect" href="#">', '<meta http-equiv="refresh" content="1">', '<object></object>', '<div><template shadowrootmode="open"><a href="#">x</a></template></div>']) {
       await expect(call({ fragment: CARD + held, uses })).rejects.toThrow('VZ013')
     }
     expect((await call({ fragment: '<p id="y"></p><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>' }))['path']).toBeDefined()
@@ -140,7 +140,14 @@ describe('uses', () => {
     for (const script of ['<script>run()</script>', '<script type="module">run()</script>', '<svg><script>run()</script></svg>', '<img src="data:," onerror="run()">', '<p onclick="run()">x</p>', '<a href="javascript:run()">x</a>', '<a href=" JavaScript:run()">x</a>']) {
       await expect(call({ fragment: CARD + script, uses }), script).rejects.toThrow('VZ014')
     }
-    for (const out of ['<a href="https://example.com/">x</a>', '<a href="//example.com/">x</a>', '<a href="mailto:a@b.c">x</a>', '<svg><a href="https://example.com/"><text>x</text></a></svg>']) {
+    for (const out of [
+      '<a href="https://example.com/">x</a>', '<a href="//example.com/">x</a>', '<a href="mailto:a@b.c">x</a>', '<svg><a href="https://example.com/"><text>x</text></a></svg>',
+      // Where a browser and a reader of tags disagree about where a comment or a style ends:
+      '<!--> <a href="https://example.com/">x</a> -->', '<!-- x --!> <a href=https://example.com/>x</a> -->',
+      '<svg><style><div><a href="https://example.com/">x</a></div></style></svg>',
+      '<svg><a href="#x"><set attributeName="href" to="https://example.com/"/></a></svg>', '<svg><a href="#x"><animate attributeName=xlink:href values="https://example.com/"/></a></svg>',
+      '<a href="">x</a>', '<a href = "&#104;ttps://example.com/">x</a>',
+    ]) {
       await expect(call({ fragment: CARD + out, uses }), out).rejects.toThrow('VZ015')
     }
     expect((await call({ fragment: CARD + '<a href="#top">up</a><svg><use href="#a"/></svg>', uses }))['path']).toBeDefined()
@@ -155,6 +162,7 @@ describe('uses', () => {
     await expect(call({ fragment: CARD + '<i data-viz-at="Board"></i>', uses })).rejects.toThrow('must be a source name')
     await expect(call({ fragment: CARD + '<ul data-viz-each="board.rows"><li data-viz-key="board.id"></li></ul>', uses })).rejects.toThrow('starting with a dot')
     await expect(call({ fragment: CARD + '<i data-viz-text="board#2.active"></i>', uses })).rejects.toThrow('declares 1')
+    await expect(call({ fragment: CARD + '<style data-viz-text="board.active">p {}</style>', uses })).rejects.toThrow('would turn a figure into CSS')
     await expect(call({ fragment: '<p>nothing live</p>', uses })).rejects.toThrow('reads none of them')
     await expect(call({ fragment: '<p data-viz-text=".title"></p>', uses })).rejects.toThrow('reads none of them')
   })

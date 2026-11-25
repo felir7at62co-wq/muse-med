@@ -1056,6 +1056,12 @@ viz-bar { display: block; height: 6px; }
 		* - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
 		*   writes why it could not be, and hides itself otherwise.
 		*
+		* A card with live data has no link out: once the document is parsed every
+		* link that leaves the card loses its address, an animation of an address is
+		* removed, and a click on one that is left is cancelled; only a link to a
+		* place in the card (`#…`) stays. The text of a `<style>` is
+		* never set, so a figure never becomes CSS.
+		*
 		* A path is a source name, `#2` for the second declaration of a source, then
 		* `.name` and `[0]` steps. Only the own properties of what the source gave can
 		* be read. Pure, so the node-side checks and the frame share one grammar.
@@ -1217,6 +1223,8 @@ viz-bar { display: block; height: 6px; }
     });
   }
   function draw(el, scope) {
+    // The text of a style is CSS, and a figure is never that.
+    if (el.localName === 'style' || el.localName === 'script') return;
     [].slice.call(el.attributes).forEach(function (a) {
       var m = BIND_ATTR.exec(a.name);
       if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as') put(el, m[1], a.value, scope);
@@ -1226,11 +1234,41 @@ viz-bar { display: block; height: 6px; }
   }
   function redraw() { bindQueued = false; draw(bindRoot, null); }
   function queue() { if (bindSeen && !bindQueued) { bindQueued = true; Promise.resolve().then(redraw); } }
+  // A link out is a navigation, and a navigation takes the whole card away; a press on one makes a browser
+  // connect to its host before any handler runs. Only a link to a place in the card may stay.
+  function unlink() {
+    [].slice.call(document.querySelectorAll('a, area')).forEach(function (a) {
+      ['href', 'xlink:href'].forEach(function (name) {
+        var value = a.getAttribute(name);
+        if (value !== null && value.charAt(0) !== '#') a.removeAttribute(name);
+      });
+    });
+    // An animation can point a link, and anything else, somewhere else.
+    [].slice.call(document.querySelectorAll('set, animate, animateTransform, animateMotion')).forEach(function (a) {
+      if (/href/i.test(a.getAttribute('attributeName') || '')) a.remove();
+    });
+  }
+  if (USES.length > 0) {
+    var here = document.URL.split('#')[0];
+    var inCard = function (a) {
+      var url = String(typeof a.href === 'string' ? a.href : a.href && a.href.animVal || '');
+      var hash = url.indexOf('#');
+      return hash === 0 || (hash > 0 && url.slice(0, hash) === here);
+    };
+    var follow = function (event) {
+      var path = event.composedPath(), link = null;
+      for (var i = 0; i < path.length && link === null; i++) if (path[i].localName === 'a' || path[i].localName === 'area') link = path[i];
+      if (link && !inCard(link)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    ['click', 'auxclick'].forEach(function (type) { document.addEventListener(type, follow, true); });
+    // A link dragged out of the card, or one dropped in, navigates as well.
+    ['dragstart', 'dragover', 'drop'].forEach(function (type) { document.addEventListener(type, function (event) { event.preventDefault(); }, true); });
+  }
   // The sources are followed from the helper's own script, before any markup of the card exists.
   USES.forEach(function (use, i) {
     data(use.source, use.params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
   });
-  document.addEventListener('DOMContentLoaded', function () { bindSeen = true; redraw(); });
+  document.addEventListener('DOMContentLoaded', function () { if (USES.length > 0) unlink(); bindSeen = true; redraw(); });
   })();
 `;
 		//#endregion
@@ -1726,9 +1764,11 @@ viz-bar { display: block; height: 6px; }
 		*   element that loads a document or a script of its own. The server's filter
 		*   and the document's policy are two checks of the same rule: the first
 		*   leaves the markup as plain text, the second does not run what is left.
-		* - What stays open: a reader's click on a link makes a full Chromium look the
-		*   host up and connect once before the policy refuses the navigation. Lint
-		*   refuses a link out in a card with live data.
+		* - A press on a link makes a full Chromium connect to its host before any
+		*   handler runs, and a click takes the whole card there. The plugin's own
+		*   script therefore takes every link that leaves the card out of the document
+		*   once it is parsed, and cancels a click on one that is left. Lint refuses a
+		*   link out in a card with live data as well.
 		*
 		* DOM-free, so the node-side specs exercise it directly;
 		* `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
@@ -1769,7 +1809,9 @@ viz-bar { display: block; height: 6px; }
 		}
 		/**
 		* Elements a live card's document never holds: scripts, resource hints and
-		* loads by `<link>`, documents with their own globals, and `<meta>` and `<base>`.
+		* loads by `<link>`, documents with their own globals, `<meta>` and `<base>`,
+		* and `<template>`, whose declarative shadow tree would hold links and the
+		* like where the document's own pass cannot see them.
 		*/
 		const DENIED_ELEMENTS = [
 			"script",
@@ -1782,7 +1824,8 @@ viz-bar { display: block; height: 6px; }
 			"object",
 			"embed",
 			"fencedframe",
-			"portal"
+			"portal",
+			"template"
 		];
 		/** A character that ends a tag's name in markup, and `<`, which no prefix holds. */
 		const NAME_END = "\\t\\n\\f\\r />";
@@ -1855,7 +1898,7 @@ ${live ? "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">\n" : ""}<
 ${live || style.fontHref === void 0 ? "" : `<link rel="stylesheet" href="${escapeHtml$1(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === "page" ? PAGE_CSS : ""}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === "page" ? "" : "body { padding: 4px 2px; }"}${style.extraCss === void 0 ? "" : `\n${style.extraCss}`}</style>
-${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : void 0, {
+${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : void 0, live ? {} : {
 				values: options.savedState,
 				token: options.savesState === true ? options.reportToken : void 0
 			}, {

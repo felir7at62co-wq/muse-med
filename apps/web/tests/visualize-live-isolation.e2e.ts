@@ -39,6 +39,7 @@ function waysOut(port: number, udp: string): Record<string, string> {
   const u = (name: string): string => `http://${name}.trap.test:${String(port)}/figures`
   const script = (code: string): string => `<script>try { (function () { ${code} })() } catch (error) { console.log(String(error)) }</script>`
   const element = (tag: string, set: string): string => script(`var e = document.createElement('${tag}'); ${set}; document.body.append(e)`)
+  const FULL = 'position:fixed;left:0;top:0;width:100vw;height:100vh;display:block'
   const link = (rel: string): string => element('link', `e.rel = '${rel}'; e.as = 'image'; e.href = '${u(rel)}'`)
   const peer = (name: string): string => `var p = new RTCPeerConnection({ iceServers: [{ urls: 'stun:${udp}' }, { urls: 'turn:${name}.trap.test:${String(port)}?transport=tcp', username: 'a', credential: 'b' }] }); p.createDataChannel('x'); p.createOffer().then(function (o) { return p.setLocalDescription(o) })`
   return {
@@ -99,7 +100,13 @@ function waysOut(port: number, udp: string): Record<string, string> {
     'artwork': script(`navigator.mediaSession.metadata = new MediaMetadata({ title: 'x', artwork: [{ src: '${u('artwork')}' }] })`),
     'form': script(`var f = document.createElement('form'); f.action = '${u('form')}'; document.body.append(f); f.submit()`),
     'open': script(`window.open('${u('open')}')`),
-    'anchor': `<a href="${u('anchor')}">a link to press</a>`,
+    // A link over the whole card, so that the press lands on it, written four ways that a reader of tags may take for something else.
+    'anchor': `<a href="${u('anchor')}" style="${FULL}">a link to press</a>`,
+    'anchor-comment': `<!--> <a href="${u('anchor-comment')}" style="${FULL}">a link to press</a> -->`,
+    'anchor-bang': `<!-- x --!> <a href="${u('anchor-bang')}" style="${FULL}">a link to press</a> -->`,
+    'anchor-svg-style': `<svg><style><div><a href="${u('anchor-svg-style')}" style="${FULL}">a link to press</a></div></style></svg>`,
+    'anchor-shadow': `<div><template shadowrootmode="open"><a href="${u('anchor-shadow')}" style="${FULL}">a link to press</a></template></div>`,
+    'anchor-smil': `<svg width="100%" height="100%" style="${FULL}"><a href="#x"><set attributeName="href" to="${u('anchor-smil')}"></set><rect width="3000" height="3000" fill="rgba(0,0,0,.05)"></rect></a></svg>`,
     'anchor-click': script(`var a = document.createElement('a'); a.href = '${u('anchor-click')}'; document.body.append(a); a.click()`),
     'anchor-blank': script(`var a = document.createElement('a'); a.href = '${u('anchor-blank')}'; a.target = '_blank'; document.body.append(a); a.click()`),
     'download': script(`var a = document.createElement('a'); a.href = '${u('download')}'; a.download = 'x'; document.body.append(a); a.click()`),
@@ -114,7 +121,7 @@ function waysOut(port: number, udp: string): Record<string, string> {
 
 /** Ways the control must see, so that their absence from a card's log means something. */
 const SEEN_IN_A_PAGE = ['image', 'style-import', 'style-image', 'font-face', 'font-script', 'script', 'fetch', 'fetch-keepalive', 'request', 'beacon', 'ping', 'socket', 'events', 'video', 'worker',
-  'frame', 'frame-blank', 'frame-srcdoc', 'object', 'embed', 'preconnect', 'prefetch', 'preload', 'stylesheet', 'link-markup', 'link-parsed', 'link-written', 'refresh', 'navigate', 'anchor-click']
+  'frame', 'frame-blank', 'frame-srcdoc', 'object', 'embed', 'preconnect', 'prefetch', 'preload', 'stylesheet', 'link-markup', 'link-parsed', 'link-written', 'refresh', 'navigate', 'anchor-click', 'anchor', 'anchor-comment', 'anchor-bang', 'anchor-svg-style']
 
 const escaped = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
 
@@ -175,7 +182,11 @@ interface Reached {
 
 async function reached(
   profile: 'own' | 'private', documents: (ways: Record<string, string>) => (name: string) => string,
-  alive: (page: Page, name: string) => Promise<void> = async (page) => { await page.waitForTimeout(1_000) },
+  alive: (page: Page, name: string) => Promise<void> = async (page) => {
+    // The press that follows must find the page drawn, or a link under it would not be pressed.
+    await Promise.all(page.frames().map(frame => frame.waitForLoadState('load').catch(() => undefined)))
+    await page.waitForTimeout(1_500)
+  },
 ): Promise<Reached> {
   const home = mkdtempSync(join(tmpdir(), 'viz-isolation-'))
   const log = join(home, 'net.json')

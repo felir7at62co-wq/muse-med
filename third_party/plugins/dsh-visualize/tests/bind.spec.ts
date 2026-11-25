@@ -112,7 +112,62 @@ describe('in the frame', () => {
   })
 })
 
+describe('a link', () => {
+  const click = (frame: RunningFrame, selector: string, type = 'click'): boolean => {
+    const target = frame.document.querySelector(selector)!
+    const event = new (frame.window as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent(type, { bubbles: true, cancelable: true })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('goes nowhere unless it is to a place in the card', async () => {
+    const frame = await show([
+      '<a id="out" href="https://example.com/">x</a><a id="rel" href="other.html">x</a><a id="empty" href="">x</a><a id="mail" href="mailto:a@b.c">x</a>',
+      '<a id="in" href="#top"><b id="inner">up</b></a><area id="area" href="https://example.com/"><area id="areain" href="#top">',
+    ].join(''))
+    for (const id of ['#out', '#rel', '#empty', '#mail', '#area']) expect(click(frame, id), id).toBe(true)
+    for (const id of ['#in', '#inner', '#areain']) expect(click(frame, id), id).toBe(false)
+    expect(click(frame, '#out', 'auxclick')).toBe(true)
+  })
+
+  it('loses its address once the card is parsed, unless it stays in the card', async () => {
+    const frame = await show([
+      '<a id="a" href="https://example.com/">x</a><a id="b" href="#top">x</a><a id="c" href=" https://example.com/">x</a><a id="n">no address</a>',
+      '<svg><a id="d" xlink:href="https://example.com/"><text>x</text></a><a id="e" href="#x"><set id="s" attributeName="xlink:href" to="https://example.com/"/><animate id="t" attributeName="width" to="3"/></a></svg>',
+    ].join(''))
+    const get = (id: string, name = 'href'): string | null => frame.document.getElementById(id)!.getAttribute(name)
+    expect([get('a'), get('b'), get('c'), get('n')]).toEqual([null, '#top', null, null])
+    expect(get('d', 'xlink:href')).toBeNull()
+    expect(get('e')).toBe('#x')
+    expect(frame.document.getElementById('s')).toBeNull()
+    expect(frame.document.getElementById('t')).not.toBeNull()
+  })
+
+  it('is stopped from a link inside it, however the markup was written', async () => {
+    const frame = await show('<div id="box"><span><a id="deep" href="https://example.com/"><i id="leaf">x</i></a></span></div>')
+    expect(click(frame, '#leaf')).toBe(true)
+  })
+
+  it('is not dragged out of the card, nor dropped in', async () => {
+    const frame = await show('<a id="out" href="https://example.com/">x</a>')
+    for (const type of ['dragstart', 'dragover', 'drop']) expect(click(frame, '#out', type), type).toBe(true)
+  })
+
+  it('is left to a card without live data', async () => {
+    const frame = runFrame(buildFrameDoc({ ...BASE, fragment: '<a id="out" href="https://example.com/">x</a>' }))
+    await frame.settle()
+    expect(click(frame, '#out')).toBe(false)
+  })
+})
+
 describe('what an attribute puts in', () => {
+  it('never fills a style, whose text is CSS, or runs a script element', async () => {
+    const frame = await show('<style id="s" data-viz-text="board.name">p { color: red }</style><svg><style id="v" data-viz-text="board.name">a {}</style></svg><i id="t" data-viz-text="board.name"></i>')
+    expect(text(frame, '#s')).toBe('p { color: red }')
+    expect(text(frame, '#v')).toBe('a {}')
+    expect(text(frame, '#t')).toBe('A<b>x</b>')
+  })
+
   it('hides an element for good where it is hidden, whatever the card gives it to display', () => {
     expect(KIT_CSS).toContain('[hidden] { display: none !important; }')
   })

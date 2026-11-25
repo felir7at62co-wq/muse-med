@@ -13,9 +13,11 @@
  *   element that loads a document or a script of its own. The server's filter
  *   and the document's policy are two checks of the same rule: the first
  *   leaves the markup as plain text, the second does not run what is left.
- * - What stays open: a reader's click on a link makes a full Chromium look the
- *   host up and connect once before the policy refuses the navigation. Lint
- *   refuses a link out in a card with live data.
+ * - A press on a link makes a full Chromium connect to its host before any
+ *   handler runs, and a click takes the whole card there. The plugin's own
+ *   script therefore takes every link that leaves the card out of the document
+ *   once it is parsed, and cancels a click on one that is left. Lint refuses a
+ *   link out in a card with live data as well.
  *
  * DOM-free, so the node-side specs exercise it directly;
  * `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
@@ -60,9 +62,11 @@ export function newNonce(): string {
 
 /**
  * Elements a live card's document never holds: scripts, resource hints and
- * loads by `<link>`, documents with their own globals, and `<meta>` and `<base>`.
+ * loads by `<link>`, documents with their own globals, `<meta>` and `<base>`,
+ * and `<template>`, whose declarative shadow tree would hold links and the
+ * like where the document's own pass cannot see them.
  */
-export const DENIED_ELEMENTS = ['script', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'fencedframe', 'portal'] as const
+export const DENIED_ELEMENTS = ['script', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'fencedframe', 'portal', 'template'] as const
 
 /** A character that ends a tag's name in markup, and `<`, which no prefix holds. */
 const NAME_END = '\\t\\n\\f\\r />'

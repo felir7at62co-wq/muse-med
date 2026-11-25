@@ -232,10 +232,13 @@ be read; a step that is not there gives no figure.
   the last figures and says why in `data-viz-failure`.
 - Parameters in `uses` are fixed. The tool result says what each source
   reported when the card was made. On update, restate `uses`.
+- A link in the card keeps its address only if it is to a place in the card
+  (`#id`); any other loses it. A card has no `<template>` element, and an element is never filled into a `<style>`: for CSS that follows a figure
+  use `data-viz-var` or `data-viz-state`.
 - The card runs no script, so it has no `<script>`, no `on…` attributes, no
   `javascript:` URLs, no `dshViz.*` calls, and Chart.js and D3 do not run: draw
   with HTML, CSS, SVG and the parts below. It loads nothing from outside, fonts
-  and images included, holds no frame, object, link, meta or base element, has
+  and images included, holds no frame, object, link, meta, base or template element, has
   no link out, and `dshViz.canPrompt` is false. Tabs (`.viz-tabs`) still work.
 
 ## Moving parts

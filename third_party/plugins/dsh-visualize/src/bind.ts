@@ -21,6 +21,12 @@
  * - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
  *   writes why it could not be, and hides itself otherwise.
  *
+ * A card with live data has no link out: once the document is parsed every
+ * link that leaves the card loses its address, an animation of an address is
+ * removed, and a click on one that is left is cancelled; only a link to a
+ * place in the card (`#…`) stays. The text of a `<style>` is
+ * never set, so a figure never becomes CSS.
+ *
  * A path is a source name, `#2` for the second declaration of a source, then
  * `.name` and `[0]` steps. Only the own properties of what the source gave can
  * be read. Pure, so the node-side checks and the frame share one grammar.
@@ -258,6 +264,8 @@ export const BIND_SCRIPT = String.raw`
     });
   }
   function draw(el, scope) {
+    // The text of a style is CSS, and a figure is never that.
+    if (el.localName === 'style' || el.localName === 'script') return;
     [].slice.call(el.attributes).forEach(function (a) {
       var m = BIND_ATTR.exec(a.name);
       if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as') put(el, m[1], a.value, scope);
@@ -267,10 +275,40 @@ export const BIND_SCRIPT = String.raw`
   }
   function redraw() { bindQueued = false; draw(bindRoot, null); }
   function queue() { if (bindSeen && !bindQueued) { bindQueued = true; Promise.resolve().then(redraw); } }
+  // A link out is a navigation, and a navigation takes the whole card away; a press on one makes a browser
+  // connect to its host before any handler runs. Only a link to a place in the card may stay.
+  function unlink() {
+    [].slice.call(document.querySelectorAll('a, area')).forEach(function (a) {
+      ['href', 'xlink:href'].forEach(function (name) {
+        var value = a.getAttribute(name);
+        if (value !== null && value.charAt(0) !== '#') a.removeAttribute(name);
+      });
+    });
+    // An animation can point a link, and anything else, somewhere else.
+    [].slice.call(document.querySelectorAll('set, animate, animateTransform, animateMotion')).forEach(function (a) {
+      if (/href/i.test(a.getAttribute('attributeName') || '')) a.remove();
+    });
+  }
+  if (USES.length > 0) {
+    var here = document.URL.split('#')[0];
+    var inCard = function (a) {
+      var url = String(typeof a.href === 'string' ? a.href : a.href && a.href.animVal || '');
+      var hash = url.indexOf('#');
+      return hash === 0 || (hash > 0 && url.slice(0, hash) === here);
+    };
+    var follow = function (event) {
+      var path = event.composedPath(), link = null;
+      for (var i = 0; i < path.length && link === null; i++) if (path[i].localName === 'a' || path[i].localName === 'area') link = path[i];
+      if (link && !inCard(link)) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    ['click', 'auxclick'].forEach(function (type) { document.addEventListener(type, follow, true); });
+    // A link dragged out of the card, or one dropped in, navigates as well.
+    ['dragstart', 'dragover', 'drop'].forEach(function (type) { document.addEventListener(type, function (event) { event.preventDefault(); }, true); });
+  }
   // The sources are followed from the helper's own script, before any markup of the card exists.
   USES.forEach(function (use, i) {
     data(use.source, use.params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
   });
-  document.addEventListener('DOMContentLoaded', function () { bindSeen = true; redraw(); });
+  document.addEventListener('DOMContentLoaded', function () { if (USES.length > 0) unlink(); bindSeen = true; redraw(); });
   })();
 `
