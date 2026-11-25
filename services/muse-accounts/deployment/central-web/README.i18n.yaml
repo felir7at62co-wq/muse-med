@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write services/muse-accounts/deployment/central-web/README.md
 /central-muse-web-deployment:
-  en: 2c9f4f3f9ca9dd1e
-  zh: 27c57a873aed2fab
+  en: ce1b08c94e5a17b4
+  zh: 374432c581d2851a
 /central-muse-web-deployment/install-privately:
   en: d680b84631823c4b
   zh: e44d3318a5b503c0
