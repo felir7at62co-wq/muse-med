@@ -188,7 +188,8 @@ it('plays a stored video from this computer, else from its direct address, else 
     const stop = new AbortController()
     const frames = provider?.open(address, { signal: stop.signal })[Symbol.asyncIterator]()
     const first = await frames?.next()
-    return { value: first?.value as unknown, done: async () => { stop.abort(); await frames?.next() } }
+    const value: unknown = first?.value
+    return { value, done: async () => { stop.abort(); await frames?.next() } }
   }
   expect((await read()).value).toEqual({ ok: true, value: 'https://tos.example/v.mp4' })
   expect(api.localVideo).toHaveBeenCalledWith({ sessionId: 'part-1', projectId: 'p1', path: '/fw/media/v.mp4' }, expect.any(AbortSignal))
