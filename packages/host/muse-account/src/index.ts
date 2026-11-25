@@ -25,6 +25,7 @@ import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
+import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -162,6 +163,8 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
+  readonly administrators: boolean
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
@@ -232,6 +235,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
+  administrators: Schema.boolean().default(true),
   activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
   remoteAccess: Schema.boolean().default(false),
@@ -360,7 +364,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
+  let administrators: MuseAdministratorsClient | undefined
+  if (config.administrators) {
+    const roles = new MuseAdministratorsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { roles.dispose() }, 'muse-account: stop administrator changes')
+    administrators = roles
+  }
   const service = ctx.plugin(MuseAccountService, { controller, workbench, browserLogin, asr, models, feedback, voiceSlots,
-    ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }) })
+    ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
+    ...(administrators === undefined ? {} : { administrators }) })
   await service.await()
 }

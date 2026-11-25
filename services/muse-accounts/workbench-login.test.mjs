@@ -23,6 +23,8 @@ async function fixture(t, options = {}) {
   t.after(() => rm(dir, { recursive: true, force: true }))
   const store = await openStore(join(dir, 'accounts.json'))
   const user = await store.create('writer', 'password', { admin: true })
+  // A second administrator, so disabling the writer never leaves the company without one.
+  await store.create('keeper', 'password', { admin: true })
   const server = createAccountServer({ store, publicOrigin: origin, workbenchClients, workspaceMode: 'desktop', ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections() }))

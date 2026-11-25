@@ -1898,6 +1898,18 @@ var JA = {
   "Give {name} (number {id}) credit: ": "{name}（番号 {id}）にクレジットを割り当て：",
   "Balance": "残高",
   "Administrator": "管理者",
+  "Make administrator": "管理者にする",
+  "Remove administrator": "管理者を外す",
+  "Make {name} a full administrator": "{name} を全権管理者にする",
+  "Remove {name} as administrator": "{name} の管理者権限を外す",
+  "Administrator password": "管理者パスワード",
+  "Signed up": "登録日",
+  "Wrong administrator password": "管理者パスワードが違います",
+  "Too many wrong passwords. Try again in 15 minutes": "パスワードの誤りが多すぎます。15 分後にもう一度お試しください",
+  "This confirmation expired. Start again": "確認の期限が切れました。最初からやり直してください",
+  "This person's role just changed. Refresh and try again": "この人の役割が変わったばかりです。更新してもう一度お試しください",
+  "This person has not signed in to Muse with the company Feishu": "この人はまだ会社の Feishu で Muse にサインインしていません",
+  "The change did not happen. Try again": "変更できませんでした。もう一度お試しください",
   "Online": "オンライン",
   "Ask Muse": "Muse に聞く",
   "Average time": "平均時間",
@@ -4544,6 +4556,18 @@ var KO = {
   "Give {name} (number {id}) credit: ": "{name}(번호 {id})에게 크레딧 배정: ",
   "Balance": "잔액",
   "Administrator": "관리자",
+  "Make administrator": "관리자로 지정",
+  "Remove administrator": "관리자 해제",
+  "Make {name} a full administrator": "{name}을(를) 전체 권한 관리자로 지정",
+  "Remove {name} as administrator": "{name}의 관리자 권한 해제",
+  "Administrator password": "관리자 비밀번호",
+  "Signed up": "가입일",
+  "Wrong administrator password": "관리자 비밀번호가 틀렸습니다",
+  "Too many wrong passwords. Try again in 15 minutes": "비밀번호 오류가 너무 많습니다. 15분 후 다시 시도하세요",
+  "This confirmation expired. Start again": "확인이 만료되었습니다. 처음부터 다시 하세요",
+  "This person's role just changed. Refresh and try again": "이 사람의 역할이 방금 바뀌었습니다. 새로고침 후 다시 시도하세요",
+  "This person has not signed in to Muse with the company Feishu": "이 사람은 아직 회사 Feishu로 Muse에 로그인하지 않았습니다",
+  "The change did not happen. Try again": "변경되지 않았습니다. 다시 시도하세요",
   "Online": "온라인",
   "Ask Muse": "Muse에게 묻기",
   "Average time": "평균 시간",
@@ -7191,6 +7215,18 @@ var ES = {
   "Give {name} (number {id}) credit: ": "Asigna crédito a {name} (número {id}): ",
   "Balance": "Saldo",
   "Administrator": "Administrador",
+  "Make administrator": "Hacer administrador",
+  "Remove administrator": "Quitar administrador",
+  "Make {name} a full administrator": "Hacer a {name} administrador con todos los permisos",
+  "Remove {name} as administrator": "Quitar a {name} como administrador",
+  "Administrator password": "Contraseña de administrador",
+  "Signed up": "Registro",
+  "Wrong administrator password": "Contraseña de administrador incorrecta",
+  "Too many wrong passwords. Try again in 15 minutes": "Demasiadas contraseñas incorrectas. Inténtalo de nuevo en 15 minutos",
+  "This confirmation expired. Start again": "Esta confirmación caducó. Empieza de nuevo",
+  "This person's role just changed. Refresh and try again": "El rol de esta persona acaba de cambiar. Actualiza e inténtalo de nuevo",
+  "This person has not signed in to Muse with the company Feishu": "Esta persona aún no ha iniciado sesión en Muse con el Feishu de la empresa",
+  "The change did not happen. Try again": "El cambio no se realizó. Inténtalo de nuevo",
   "Online": "En línea",
   "Ask Muse": "Preguntar a Muse",
   "Average time": "Tiempo medio",
@@ -9794,6 +9830,18 @@ var FR = {
   "Give {name} (number {id}) credit: ": "Attribuer du crédit à {name} (numéro {id}) : ",
   "Balance": "Solde",
   "Administrator": "Administrateur",
+  "Make administrator": "Nommer administrateur",
+  "Remove administrator": "Retirer administrateur",
+  "Make {name} a full administrator": "Nommer {name} administrateur avec tous les droits",
+  "Remove {name} as administrator": "Retirer les droits d’administrateur de {name}",
+  "Administrator password": "Mot de passe administrateur",
+  "Signed up": "Inscription",
+  "Wrong administrator password": "Mot de passe administrateur incorrect",
+  "Too many wrong passwords. Try again in 15 minutes": "Trop de mots de passe incorrects. Réessayez dans 15 minutes",
+  "This confirmation expired. Start again": "Cette confirmation a expiré. Recommencez",
+  "This person's role just changed. Refresh and try again": "Le rôle de cette personne vient de changer. Actualisez et réessayez",
+  "This person has not signed in to Muse with the company Feishu": "Cette personne ne s’est pas encore connectée à Muse avec le Feishu de l’entreprise",
+  "The change did not happen. Try again": "Le changement n’a pas eu lieu. Réessayez",
   "Online": "En ligne",
   "Ask Muse": "Demander à Muse",
   "Average time": "Temps moyen",
@@ -12440,6 +12488,18 @@ var DE = {
   "Give {name} (number {id}) credit: ": "Gib {name} (Nummer {id}) Guthaben: ",
   "Balance": "Guthaben",
   "Administrator": "Administrator",
+  "Make administrator": "Zum Administrator machen",
+  "Remove administrator": "Administrator entfernen",
+  "Make {name} a full administrator": "{name} zum Administrator mit allen Rechten machen",
+  "Remove {name} as administrator": "{name} als Administrator entfernen",
+  "Administrator password": "Administratorpasswort",
+  "Signed up": "Registriert",
+  "Wrong administrator password": "Falsches Administratorpasswort",
+  "Too many wrong passwords. Try again in 15 minutes": "Zu viele falsche Passwörter. In 15 Minuten erneut versuchen",
+  "This confirmation expired. Start again": "Diese Bestätigung ist abgelaufen. Bitte neu beginnen",
+  "This person's role just changed. Refresh and try again": "Die Rolle dieser Person hat sich gerade geändert. Aktualisieren und erneut versuchen",
+  "This person has not signed in to Muse with the company Feishu": "Diese Person hat sich noch nicht mit dem Feishu des Unternehmens bei Muse angemeldet",
+  "The change did not happen. Try again": "Die Änderung wurde nicht übernommen. Erneut versuchen",
   "Online": "Online",
   "Ask Muse": "Muse fragen",
   "Average time": "Durchschnittliche Zeit",
@@ -14116,6 +14176,18 @@ var ZH = {
   "Give {name} (number {id}) credit: ": "给 {name}（编号 {id}）分配积分：",
   "Balance": "余额",
   "Administrator": "管理员",
+  "Make administrator": "设为管理员",
+  "Remove administrator": "取消管理员",
+  "Make {name} a full administrator": "让 {name} 成为全权管理员",
+  "Remove {name} as administrator": "收回 {name} 的管理员",
+  "Administrator password": "管理员口令",
+  "Signed up": "注册",
+  "Wrong administrator password": "管理员口令不对",
+  "Too many wrong passwords. Try again in 15 minutes": "口令错太多次，15 分钟后再试",
+  "This confirmation expired. Start again": "确认已过期，请重来",
+  "This person's role just changed. Refresh and try again": "这个人的角色刚变过，刷新后再试",
+  "This person has not signed in to Muse with the company Feishu": "这个人还没用公司飞书登录过 Muse",
+  "The change did not happen. Try again": "这次没有改成，请重试",
   "Online": "在线",
   "Ask Muse": "让 Muse 查一下",
   "Average time": "平均用时",
@@ -47258,6 +47330,14 @@ var ERRORS = {
   "muse-admin/console-unavailable": "The company console is not answering",
   "muse-admin/timeout": "The company console is not answering"
 };
+var ROLE_ERRORS = {
+  "muse-admin/password-incorrect": "Wrong administrator password",
+  "muse-admin/password-locked": "Too many wrong passwords. Try again in 15 minutes",
+  "muse-admin/confirmation-expired": "This confirmation expired. Start again",
+  "muse-admin/role-changed": "This person's role just changed. Refresh and try again",
+  "muse-admin/company-sign-in-required": "This person has not signed in to Muse with the company Feishu"
+};
+var roleError = (code) => t(ROLE_ERRORS[code] ?? "The change did not happen. Try again");
 var creditError = (code) => t(code === "JINGLIU_CREDIT_NOT_MANAGER" ? "This account does not manage Jingliu credit" : "Could not read Jingliu credit");
 var errorText = (code) => t(ERRORS[code] ?? "Could not read company data");
 var number = (value) => value === null || value === void 0 ? "—" : new Intl.NumberFormat(dateLocale()).format(value);
@@ -47371,18 +47451,78 @@ function Systems({ admin, useUi, ask, Section: Section2, Row: Row4 }) {
     shown || bad.length === 0 ? null : bad.map((item) => (0, import_react68.createElement)(Detail, { key: item.id, item, ask, Section: Section2, Row: Row4 }))
   );
 }
+function roleChangeable(member, roles) {
+  return roles?.available === true && member.id !== roles.self && member.id !== roles.ownerId && !member.disabled;
+}
+function RoleChange({ admin, change, setChange, done, Section: Section2, Row: Row4 }) {
+  const [password, setPassword] = (0, import_react68.useState)("");
+  const { member, to, prepared, error, busy } = change;
+  const begin = () => {
+    setChange({ member, to, busy: true });
+    void Promise.resolve().then(() => admin.prepareRole({ id: member.id, admin: to, expected: !to })).then(
+      (result) => setChange(result.ok ? { member, to, prepared: result.value } : { member, to, error: result.error?.code ?? "" }),
+      () => setChange({ member, to, error: "" })
+    );
+  };
+  const confirm = () => {
+    const secret = password;
+    setPassword("");
+    setChange({ member, to, prepared, busy: true });
+    void Promise.resolve().then(() => admin.confirmRole({ confirmation: prepared.confirmation, password: secret })).then(
+      (result) => result.ok ? done(member.id, result.value.admin) : setChange({ member, to, error: result.error?.code ?? "" }),
+      () => setChange({ member, to, error: "" })
+    );
+  };
+  (0, import_react68.useEffect)(() => {
+    if (!prepared && error === void 0 && !busy) begin();
+  }, []);
+  const name = prepared?.account.name ?? member.name;
+  return (0, import_react68.createElement)(
+    Section2,
+    { title: to ? t("Make {name} a full administrator", { name }) : t("Remove {name} as administrator", { name }) },
+    prepared && error === void 0 ? [
+      (0, import_react68.createElement)(Row4, { key: "department", label: t("Department") }, (0, import_react68.createElement)("span", { className: "bt-set-value" }, prepared.account.departments.join("; ") || "—")),
+      (0, import_react68.createElement)(Row4, { key: "joined", label: t("Signed up") }, (0, import_react68.createElement)("span", { className: "bt-set-value" }, new Date(prepared.account.createdAt).toLocaleDateString(dateLocale()))),
+      (0, import_react68.createElement)(
+        Row4,
+        { key: "password", label: t("Administrator password") },
+        (0, import_react68.createElement)("input", { className: "bt-input", type: "password", autoComplete: "off", value: password, "aria-label": t("Administrator password"), onChange: (event) => setPassword(event.target.value) })
+      )
+    ] : null,
+    error === void 0 ? null : (0, import_react68.createElement)(Row4, { key: "error", label: roleError(error), role: "alert" }),
+    (0, import_react68.createElement)(
+      "div",
+      { className: "bt-co-bar" },
+      error === void 0 ? (0, import_react68.createElement)("button", { type: "button", className: "bt-mini", disabled: busy === true || !prepared || password === "", onClick: confirm }, t("Confirm")) : (0, import_react68.createElement)("button", { type: "button", className: "bt-mini", onClick: begin }, t("Retry")),
+      (0, import_react68.createElement)("button", { type: "button", className: "bt-mini", onClick: () => {
+        setPassword("");
+        setChange(null);
+      } }, t("Cancel"))
+    )
+  );
+}
 function People({ admin, Section: Section2, Row: Row4 }) {
   const read = useCompanyRead(admin.people, "people", PEOPLE_REFRESH_MS);
+  const roles = useCompanyRead(admin.administrators ?? null, "administrators", 0);
   const [query, setQuery] = (0, import_react68.useState)("");
   const [online, setOnline] = (0, import_react68.useState)(false);
+  const [changed, setChanged] = (0, import_react68.useState)({});
+  const [change, setChange] = (0, import_react68.useState)(null);
   const value = read.value;
   if (!value) return (0, import_react68.createElement)("div", null, (0, import_react68.createElement)(Failure, { read }));
+  const isAdmin = (member) => changed[member.id] ?? member.admin;
+  const done = (id, role) => {
+    setChanged((current2) => ({ ...current2, [id]: role }));
+    setChange(null);
+    roles.again();
+  };
   const words = query.trim().toLocaleLowerCase();
   const found = value.members.filter((member) => (words === "" || `${member.name} ${member.department ?? ""}`.toLocaleLowerCase().includes(words)) && (!online || member.devices.length > 0)).sort((a, b) => Number(b.devices.length > 0) - Number(a.devices.length > 0) || a.name.localeCompare(b.name, dateLocale()));
   return (0, import_react68.createElement)(
     "div",
     { className: "bt-settings-form" },
     (0, import_react68.createElement)(Failure, { read }),
+    change ? (0, import_react68.createElement)(RoleChange, { key: `${change.member.id}:${change.to}`, admin, change, setChange, done, Section: Section2, Row: Row4 }) : null,
     (0, import_react68.createElement)(
       "div",
       { className: "bt-co-bar" },
@@ -47392,11 +47532,16 @@ function People({ admin, Section: Section2, Row: Row4 }) {
     (0, import_react68.createElement)(
       Section2,
       { title: t("{shown} of {total}, {online} online", { shown: number(found.length), total: number(value.total), online: number(value.online) }) },
-      found.slice(0, 200).map((member) => (0, import_react68.createElement)(Row4, {
-        key: member.id,
-        label: (0, import_react68.createElement)("span", { className: "bt-co-name" }, (0, import_react68.createElement)(Light, { level: member.disabled ? "bad" : member.devices.length > 0 ? "ok" : "unknown" }), member.name, member.admin ? (0, import_react68.createElement)("span", { className: "bt-tag" }, t("Administrator")) : null, member.disabled ? (0, import_react68.createElement)("span", { className: "bt-tag" }, t("Disabled")) : null),
-        hint: member.department
-      }, (0, import_react68.createElement)("span", { className: "bt-set-value" }, member.devices.map((device) => device.mainBot ?? device.name).join(", ") || "—")))
+      found.slice(0, 200).map((member) => (0, import_react68.createElement)(
+        Row4,
+        {
+          key: member.id,
+          label: (0, import_react68.createElement)("span", { className: "bt-co-name" }, (0, import_react68.createElement)(Light, { level: member.disabled ? "bad" : member.devices.length > 0 ? "ok" : "unknown" }), member.name, isAdmin(member) ? (0, import_react68.createElement)("span", { className: "bt-tag" }, t("Administrator")) : null, member.disabled ? (0, import_react68.createElement)("span", { className: "bt-tag" }, t("Disabled")) : null),
+          hint: member.department
+        },
+        (0, import_react68.createElement)("span", { className: "bt-set-value" }, member.devices.map((device) => device.mainBot ?? device.name).join(", ") || "—"),
+        roleChangeable(member, roles.value) && change === null ? (0, import_react68.createElement)("button", { type: "button", className: "bt-mini", onClick: () => setChange({ member, to: !isAdmin(member) }) }, isAdmin(member) ? t("Remove administrator") : t("Make administrator")) : null
+      ))
     )
   );
 }
@@ -54776,7 +54921,14 @@ function apply2(ctx) {
     let live2 = true;
     museAccount = scope.remote.museAccount;
     const remote = scope.remote.museAccount;
-    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: (request) => remote.adminSpend(request), records: (request) => remote.adminRecords(request) };
+    const company = {
+      systems: () => remote.adminSystems(),
+      people: () => remote.adminPeople(),
+      spend: (request) => remote.adminSpend(request),
+      records: (request) => remote.adminRecords(request),
+      // Full administrator changes, where the account service offers them; each one needs the gateway's administrator password.
+      ...typeof remote.adminAdministrators === "function" ? { administrators: () => remote.adminAdministrators(), prepareRole: (request) => remote.adminPrepareRole(request), confirmRole: (request) => remote.adminConfirmRole(request) } : {}
+    };
     const confirm = () => {
       if (typeof remote.adminSystems !== "function") return;
       void remote.status({ verify: true }).then((result) => {

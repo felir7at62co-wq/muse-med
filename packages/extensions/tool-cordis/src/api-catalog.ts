@@ -2989,6 +2989,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Request metadata, newest first, and the next page\'s cursor.',
       },
       {
+        signature: '@Remote(\'adminAdministrators\') async adminAdministrators(): Promise<MuseAdministrators>',
+        description: 'Enabled full administrators and whether the gateway can change the role, as the signed-in administrator.',
+        parameters: [],
+        returns: 'The list, the signed-in account, the owner account and availability.',
+      },
+      {
+        signature: '@Remote(\'adminPrepareRole\') async adminPrepareRole(request: MuseAdministratorChangeRequest): Promise<MuseAdministratorConfirmation>',
+        description: 'A one-time confirmation of one full administrator role change; nothing changes yet.',
+        parameters: [{ name: 'request', description: 'The account, the role it should have, and the role the page showed.' }],
+        returns: 'The confirmation and the account it names.',
+      },
+      {
+        signature: '@Remote(\'adminConfirmRole\') async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange>',
+        description: 'Make a prepared role change with the administrator password, which is sent once and neither logged nor stored.',
+        parameters: [{ name: 'request', description: 'The confirmation and the administrator password.' }],
+        returns: 'The account\'s role after the change.',
+      },
+      {
         signature: '@Remote(\'feedback\') async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt>',
         description: 'Submit one explicitly authored remark to the signed-in Muse account\'s inbox.',
         parameters: [{ name: 'request', description: 'Target, category, note and optional related-excerpt choice.' }],
@@ -9642,6 +9660,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseAdminDevice',
     declaration: 'export interface MuseAdminDevice {\n    readonly name: string;\n    readonly role: string;\n    readonly platform: string | null;\n    readonly botStatus: string;\n    readonly mainBot: string | null;\n    readonly activeTasks: number;\n}',
+  },
+  {
+    name: 'MuseAdministratorChange',
+    declaration: 'export interface MuseAdministratorChange {\n    readonly id: string;\n    readonly admin: boolean;\n}',
+  },
+  {
+    name: 'MuseAdministratorChangeRequest',
+    declaration: 'export interface MuseAdministratorChangeRequest {\n    readonly id: string;\n    readonly admin: boolean;\n    readonly expected: boolean;\n}',
+  },
+  {
+    name: 'MuseAdministratorConfirmation',
+    declaration: 'export interface MuseAdministratorConfirmation {\n    readonly confirmation: string;\n    readonly expiresAt: number;\n    readonly to: boolean;\n    readonly account: {\n        readonly id: string;\n        readonly name: string;\n        readonly admin: boolean;\n        readonly disabled: boolean;\n        readonly createdAt: string;\n        readonly lastLoginAt: string | null;\n        readonly departments: readonly string[];\n    };\n}',
+  },
+  {
+    name: 'MuseAdministratorConfirmRequest',
+    declaration: 'export interface MuseAdministratorConfirmRequest {\n    readonly confirmation: string;\n    readonly password: string;\n}',
+  },
+  {
+    name: 'MuseAdministrators',
+    declaration: 'export interface MuseAdministrators {\n    readonly self: string;\n    readonly ownerId: string | null;\n    readonly available: boolean;\n    readonly administrators: readonly {\n        readonly id: string;\n        readonly name: string;\n    }[];\n}',
   },
   {
     name: 'MuseAdminPeople',
