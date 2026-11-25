@@ -37,6 +37,10 @@ systemctl start muse-central-web.service
 
 可选的 `backendResponseTimeoutMs` 默认是 15000 毫秒。网关分别限制连接等待时间和完整转发请求后的响应头等待时间，任一环节超时即返回 HTTP 504。连接建立后的上传和收到响应头后的流式传输沿用原有行为。
 
+## 为每个人提供自己的主机
+
+同一网关提供用于[个人云端 Muse](../../../../deploy/person-muse/README.zh.md) 的个人模式。其配置以 `people` 取代 `backendOrigin`、`backendCookieFile` 和 `allowedAccountIds`，`people` 将每个生产账号 ID 映射到该用户的 `backendOrigin`（`127.0.0.1` 源）和 `backendCookieFile`（`/run/muse-person-web-auth/<账号 ID>`），并设置 `mount`（`/me`）、`title` 和 `ownerPath`（`/central/`）。每个请求只会到达已登录账号自己的主机。拥有者不能列入映射，会被重定向到 `ownerPath`；其他账号一律拒绝。Cookie 刷新程序根据映射推出每台主机的单元 `muse-person@<账号 ID>.service`，某台主机失败时继续刷新其余主机。
+
 ## 启用 HTTPS 访问
 
 将 `nginx.central-web.conf` 复制到 `/etc/nginx`，并将其加入生产账号域名现有 HTTPS server 块的 include。保留现有账号网关及工作台路由。配置的回环端口变化时，同步更新 include 中的端口。重新加载 Nginx 前运行 `nginx -t`。

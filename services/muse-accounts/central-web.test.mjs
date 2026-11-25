@@ -302,3 +302,130 @@ test('a live central WebSocket rides out a busy account gateway and closes only 
  await ended;
  assert.equal(closed,true);
 });
+
+async function personFixture(t){
+ const dir=await mkdtemp(join(tmpdir(),'muse-person-web-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=await openStore(join(dir,'accounts.json'));
+ const ownerAccount=await store.create('owner',secret,{admin:true});
+ const aliceAccount=await store.create('alice',secret);
+ const bobAccount=await store.create('bob',secret,{admin:true});
+ await store.create('carol',secret);
+ const accounts=createAccountServer({store,publicOrigin,workspaceMode:'desktop',devOnlyAdmin:false,environment:'production',cookieName:'__Host-muse'});
+ const accountsOrigin=await listen(t,accounts);
+ const login=async(username)=>{
+  const response=await fetch(accountsOrigin+'/login',{method:'POST',headers:{origin:publicOrigin},body:new URLSearchParams({username,password:secret}),redirect:'manual'});
+  assert.equal(response.status,303);
+  return response.headers.get('set-cookie')?.split(';')[0];
+ };
+ const [owner,alice,bob,carol]=await Promise.all(['owner','alice','bob','carol'].map(login));
+ const requests=[];
+ const host=async name=>{
+  const server=http.createServer((req,res)=>{
+   requests.push([name,req.url,req.headers.cookie]);
+   if(req.headers.cookie!==`dsh=${name}`){res.writeHead(401);res.end();return;}
+   res.writeHead(200,{'content-type':'text/plain'});
+   res.end(`host ${name} ${req.url}`);
+  });
+  const sockets=new WebSocketServer({noServer:true});
+  server.on('upgrade',(req,socket,head)=>{
+   requests.push([name,req.url,req.headers.cookie]);
+   if(req.headers.cookie!==`dsh=${name}`){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return;}
+   sockets.handleUpgrade(req,socket,head,client=>client.on('message',()=>client.send(name)));
+  });
+  t.after(()=>{for(const socket of sockets.clients)socket.terminate();sockets.close();});
+  return {backendOrigin:await listen(t,server),getBackendCookie:async()=>`dsh=${name}`};
+ };
+ const people={[aliceAccount.id]:await host('alice'),[bobAccount.id]:await host('bob')};
+ const front=createCentralServer({publicOrigin,accountsOrigin,ownerAccountId:ownerAccount.id,mount:'/me',title:'我的 Muse',authorizationIntervalMs:100,people});
+ const origin=await listen(t,front);
+ const request=(path,cookie,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...(cookie?{cookie}:{}),...init.headers}});
+ const openSocket=cookie=>{
+  const socket=new WebSocket(origin.replace('http:','ws:')+'/me/api/remote.mux',{headers:{...(cookie?{cookie}:{}),origin:publicOrigin}});
+  socket.on('error',()=>{});
+  t.after(()=>socket.terminate());
+  return socket;
+ };
+ return {store,ownerAccount,aliceAccount,bobAccount,owner,alice,bob,carol,accountsOrigin,people,requests,request,openSocket};
+}
+
+test('person mode sends each listed person only to their own host',async t=>{
+ const f=await personFixture(t);
+ for(const [cookie,name] of [[f.alice,'alice'],[f.bob,'bob']]){
+  const response=await f.request('/me/bundle.js',cookie);
+  assert.equal(response.status,200);
+  assert.equal(await response.text(),`host ${name} /bundle.js`);
+ }
+ assert.deepEqual(f.requests,[['alice','/bundle.js','dsh=alice'],['bob','/bundle.js','dsh=bob']]);
+ const unlisted=await f.request('/me/',f.carol);
+ assert.equal(unlisted.status,403);
+ assert.match(await unlisted.text(),/还没开通/u);
+ const owner=await f.request('/me/',f.owner);
+ assert.equal(owner.status,303);
+ assert.equal(owner.headers.get('location'),'/central/');
+ assert.equal((await f.request('/me/bundle.js',f.owner)).status,403);
+ assert.equal((await f.request('/central/',f.alice)).status,404);
+ assert.equal(f.requests.length,2);
+ const entry=await f.request('/me/');
+ assert.equal(entry.status,200);
+ const html=await entry.text();
+ assert.match(html,/<title>我的 Muse<\/title>/u);
+ assert.match(html,/action="\/me\/login"/u);
+ assert.match(html,/href="\/me\/"/u);
+});
+
+test('person mode password sign-in lands on the right Muse',async t=>{
+ const f=await personFixture(t);
+ const passwordLogin=username=>f.request('/me/login',undefined,{method:'POST',headers:{origin:publicOrigin},body:new URLSearchParams({username,password:secret})});
+ const alice=await passwordLogin('alice');
+ assert.equal(alice.status,303);
+ assert.equal(alice.headers.get('location'),'/me/');
+ const owner=await passwordLogin('owner');
+ assert.equal(owner.status,303);
+ assert.equal(owner.headers.get('location'),'/central/');
+ const carol=await passwordLogin('carol');
+ assert.equal(carol.status,403);
+ assert.equal(carol.headers.get('set-cookie'),null);
+});
+
+test('person mode WebSockets reach only the viewer host and close when that account is disabled',async t=>{
+ const f=await personFixture(t);
+ for(const [cookie,name] of [[f.alice,'alice'],[f.bob,'bob']]){
+  const socket=f.openSocket(cookie);
+  await once(socket,'open',{signal:AbortSignal.timeout(3000)});
+  const received=once(socket,'message',{signal:AbortSignal.timeout(3000)});
+  socket.send('who');
+  assert.equal((await received)[0].toString(),name);
+ }
+ for(const cookie of [f.carol,f.owner]){
+  const [,response]=await once(f.openSocket(cookie),'unexpected-response',{signal:AbortSignal.timeout(3000)});
+  response.destroy();
+  assert.equal(response.statusCode,403);
+ }
+ const alice=f.openSocket(f.alice);
+ await once(alice,'open',{signal:AbortSignal.timeout(3000)});
+ const closed=once(alice,'close',{signal:AbortSignal.timeout(3000)});
+ await f.store.setDisabled(f.aliceAccount.id,true);
+ await closed;
+});
+
+test('person mode refuses configurations that could mix hosts',()=>{
+ const ownerAccountId='0123456789abcdef',person='fedcba9876543210';
+ const base={publicOrigin,accountsOrigin:'http://127.0.0.1:1',ownerAccountId,mount:'/me',title:'我的 Muse'};
+ const route={backendOrigin:'http://127.0.0.1:2',getBackendCookie:async()=>nativeCookie};
+ assert.doesNotThrow(()=>createCentralServer({...base,people:{[person]:route}}));
+ for(const settings of [
+  {people:{}},
+  {people:{[ownerAccountId]:route}},
+  {people:{'not-an-account':route}},
+  {people:{[person]:{backendOrigin:'http://127.0.0.1:2'}}},
+  {people:{[person]:route},backendOrigin:'http://127.0.0.1:3'},
+  {people:{[person]:route},allowedAccountIds:[ownerAccountId]},
+  {people:{[person]:route},mount:'/central',ownerPath:'/central/'},
+  {people:{[person]:route},title:'<b>'},
+  {people:{[person]:route},mount:'me'},
+ ]){
+  assert.throws(()=>createCentralServer({...base,...settings}),/Invalid Central Web configuration|private HTTP origin/u,JSON.stringify(Object.keys(settings)));
+ }
+ assert.throws(()=>createCentralServer({...base,people:{[person]:{...route,backendOrigin:'http://10.0.0.1:2'}}}),/private HTTP origin/u);
+});

@@ -37,6 +37,10 @@ When `allowedAccountIds` is present, it must include `ownerAccountId` and every 
 
 The optional `backendResponseTimeoutMs` defaults to 15000 milliseconds. The gateway bounds the time to connect and, after it forwards the entire request, the time to receive the response headers. It returns HTTP 504 when either wait expires. Uploads after connection and streams after the headers arrive use their existing behavior.
 
+## Serve each person their own host
+
+The same gateway has a person mode for [personal cloud Muse](../../../../deploy/person-muse/README.md). Its configuration replaces `backendOrigin`, `backendCookieFile` and `allowedAccountIds` with `people`, a map from each production account ID to that person's `backendOrigin` (a `127.0.0.1` origin) and `backendCookieFile` (`/run/muse-person-web-auth/<account ID>`), and sets `mount` (`/me`), `title` and `ownerPath` (`/central/`). Every request reaches only the host of the signed-in account. The owner, who cannot be listed, is redirected to `ownerPath`; every other account is refused. The cookie refresher derives each host unit, `muse-person@<account ID>.service`, from the map and keeps refreshing the others when one host fails.
+
 ## Enable HTTPS access
 
 Copy `nginx.central-web.conf` into `/etc/nginx` and add it as an include inside the existing HTTPS server block for the production account domain. Keep the existing account gateway and workbench route definitions. If the loopback port in the config changes, update the include to match it. Run `nginx -t` before reloading Nginx.
