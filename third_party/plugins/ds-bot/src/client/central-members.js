@@ -10,6 +10,9 @@ const PAGE = 24
 const SEARCH_LIMIT = 30
 // How long a member's row stays marked after the top search opened the list on it.
 const FOUND_MS = 2000
+// A pick the list first meets later than this is dropped: opening on it then would move
+// the list unasked.
+const PICK_FRESH_MS = 10000
 
 async function central(action, fields, signal) {
   const response = await fetch('api/bot/central-members', {
@@ -122,9 +125,8 @@ export function matchMembers(members, wanted) {
 // while the palette stays open. A failed read leaves the search without members.
 export function useMemberSearch(on, wanted) {
   const [members, setMembers] = useState([])
-  const asked = useRef(false)
-  if (on && wanted !== '') asked.current = true
-  const reading = asked.current
+  const [reading, setReading] = useState(false)
+  if (on && wanted !== '' && !reading) setReading(true)
   useEffect(() => {
     if (!reading) return undefined
     const controller = new AbortController()
@@ -145,6 +147,7 @@ export function CentralMembers({ useUi, actions }) {
   // A member picked in the top search (`revealMember`): the list opens, pages down to
   // them, brings their row into view and marks it for a moment.
   const sought = useUi(value => value.memberFocus ?? null)
+  const taken = useRef(null)
   const [found, setFound] = useState(null)
   const rootRef = useRef(null)
   const reload = () => refresh(value => value + 1)
@@ -165,7 +168,12 @@ export function CentralMembers({ useUi, actions }) {
   const members = state?.members ?? []
   useEffect(() => {
     if (sought === null) return
-    setExpanded(true)
+    if (taken.current !== sought.token) {
+      // The pick waited while this list was not on screen (a panel had folded the column).
+      if (Date.now() - sought.token > PICK_FRESH_MS) { actions.clearMemberFocus(sought.token); return }
+      taken.current = sought.token
+      setExpanded(true)
+    }
     if (state === null) return
     const at = members.findIndex(member => member.id === sought.id)
     if (at >= 0) {
@@ -178,7 +186,9 @@ export function CentralMembers({ useUi, actions }) {
     if (found === null) return undefined
     const row = rootRef.current?.querySelector('[data-found]')
     row?.scrollIntoView({ block: 'center' })
-    row?.querySelector('.bt-row')?.focus({ preventScroll: true })
+    // The row takes the focus the closing palette gives up, never one the user has since put elsewhere.
+    const active = document.activeElement
+    if (!active || active === document.body || active.closest('.bt-palette-layer')) row?.querySelector('.bt-row')?.focus({ preventScroll: true })
     const timer = setTimeout(() => setFound(null), FOUND_MS)
     return () => clearTimeout(timer)
   }, [found])

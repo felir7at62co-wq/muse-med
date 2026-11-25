@@ -105,7 +105,8 @@ test('a search lists the members whose name or group holds what was typed, and n
 })
 
 test('a member picked in the top search opens the list on their row and marks it for a moment', async () => {
-  const ui = { memberFocus: { id: 'member-30', token: 7 } }
+  const token = Date.now()
+  const ui = { memberFocus: { id: 'member-30', token } }
   const { draw, cleared } = mount(ui)
   const open = await draw()
   assert.equal(buttonOf(open, 'Company members').props['aria-expanded'], true)
@@ -113,16 +114,29 @@ test('a member picked in the top search opens the list on their row and marks it
   assert.equal(rowsOf(open).length, 48)
   const marked = rowsOf(open).filter(row => row.props['data-found'])
   assert.deepEqual(marked.map(nameOf), ['Member 30'])
-  assert.deepEqual(cleared, [7])
+  assert.deepEqual(cleared, [token])
   assert.deepEqual(timers.map(timer => timer.ms), [2000])
   timers[0].run()
   assert.deepEqual(rowsOf(await draw()).filter(row => row.props['data-found']), [])
 })
 
 test('a picked member the roster no longer holds opens the list and marks nothing', async () => {
-  const { draw, cleared } = mount({ memberFocus: { id: 'gone', token: 9 } })
+  const token = Date.now()
+  const { draw, cleared } = mount({ memberFocus: { id: 'gone', token } })
   const open = await draw()
   assert.equal(rowsOf(open).length, 24)
   assert.deepEqual(rowsOf(open).filter(row => row.props['data-found']), [])
-  assert.deepEqual(cleared, [9])
+  assert.deepEqual(cleared, [token])
+})
+
+// The list is off screen while a panel folds the column to its rail. A pick made then
+// must not open the list minutes later, when the column happens to widen again.
+test('a pick the list first meets long after it was made is dropped without opening the list', async () => {
+  const token = Date.now() - 60000
+  const { draw, cleared } = mount({ memberFocus: { id: 'member-30', token } })
+  const closed = await draw()
+  assert.equal(buttonOf(closed, 'Company members').props['aria-expanded'], false)
+  assert.equal(rowsOf(closed).length, 0)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(cleared, [token])
 })

@@ -40006,6 +40006,7 @@ var import_react_dom8 = require("react-dom");
 var PAGE2 = 24;
 var SEARCH_LIMIT = 30;
 var FOUND_MS = 2e3;
+var PICK_FRESH_MS = 1e4;
 async function central(action, fields, signal) {
   const response = await fetch("api/bot/central-members", {
     method: "POST",
@@ -40166,9 +40167,8 @@ function matchMembers(members, wanted) {
 }
 function useMemberSearch(on, wanted) {
   const [members, setMembers] = (0, import_react53.useState)([]);
-  const asked = (0, import_react53.useRef)(false);
-  if (on && wanted !== "") asked.current = true;
-  const reading = asked.current;
+  const [reading, setReading] = (0, import_react53.useState)(false);
+  if (on && wanted !== "" && !reading) setReading(true);
   (0, import_react53.useEffect)(() => {
     if (!reading) return void 0;
     const controller = new AbortController();
@@ -40189,6 +40189,7 @@ function CentralMembers({ useUi, actions }) {
   const [menu, setMenu] = (0, import_react53.useState)(null);
   const [dialog, setDialog] = (0, import_react53.useState)(null);
   const sought = useUi((value) => value.memberFocus ?? null);
+  const taken = (0, import_react53.useRef)(null);
   const [found, setFound] = (0, import_react53.useState)(null);
   const rootRef = (0, import_react53.useRef)(null);
   const reload = () => refresh((value) => value + 1);
@@ -40221,7 +40222,14 @@ function CentralMembers({ useUi, actions }) {
   const members = state?.members ?? [];
   (0, import_react53.useEffect)(() => {
     if (sought === null) return;
-    setExpanded(true);
+    if (taken.current !== sought.token) {
+      if (Date.now() - sought.token > PICK_FRESH_MS) {
+        actions.clearMemberFocus(sought.token);
+        return;
+      }
+      taken.current = sought.token;
+      setExpanded(true);
+    }
     if (state === null) return;
     const at = members.findIndex((member) => member.id === sought.id);
     if (at >= 0) {
@@ -40234,7 +40242,8 @@ function CentralMembers({ useUi, actions }) {
     if (found === null) return void 0;
     const row = rootRef.current?.querySelector("[data-found]");
     row?.scrollIntoView({ block: "center" });
-    row?.querySelector(".bt-row")?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest(".bt-palette-layer")) row?.querySelector(".bt-row")?.focus({ preventScroll: true });
     const timer = setTimeout(() => setFound(null), FOUND_MS);
     return () => clearTimeout(timer);
   }, [found]);
