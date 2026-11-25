@@ -22,6 +22,8 @@ install -m 0644 "$HERE/muse-cloud-health.service" "$HERE/muse-cloud-health.timer
 install -d -m 0750 /var/log/muse-cloud-health
 install -d -m 0700 /var/lib/muse-cloud-health
 systemctl daemon-reload
+# A unit without an [Install] section reads "static" and cannot be enabled for boot.
+[ "$(systemctl is-enabled muse-cloud.service 2>/dev/null || true)" != static ] || { echo "STOP: muse-cloud.service has no [Install] section" >&2; exit 1; }
 systemctl enable muse-cloud.service
 systemctl enable --now muse-cloud-health.timer
 echo "muse-cloud: $(systemctl is-enabled muse-cloud.service), active $(systemctl is-active muse-cloud.service)"
