@@ -189,3 +189,61 @@ test('a company account outside the bindings file reads the Workshop library and
     assert.throws(() => createEdge({ origin, apps: { 'script-workshop': { ...workshop, autoAccounts } } }), TypeError)
   }
 })
+
+test('a company account outside the bindings file reaches every Jingliu route with the account Jingliu opens', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'muse-wb-jingliu-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const origin = 'https://muse.example'
+  const bindings = join(dir, 'bindings.json')
+  await writeFile(bindings, JSON.stringify({ issuer: origin, users: { editor: 27 } }))
+  const workshop = { secret: 'workshop', nativeLogin: 'http://workshop.test/session', bindings }
+  const jingliu = { secret: 'jingliu', nativeLogin: 'http://jingliu.test/session', bindings, autoAccounts: { feishuTenants: ['company'] } }
+  const tenants = { member: ['company'], outsider: ['elsewhere'], personal: [] }
+  let openedId = 1000001
+  const logins = []
+  const edge = createEdge({ origin, gateway: 'http://muse.test', cookieName: 'muse', apps: { 'script-workshop': workshop, jingliu } }, async (url, request) => {
+    const accountId = request.headers.cookie?.slice('muse='.length)
+    if (url === 'http://muse.test/api/muse/identity') return Response.json({ accountId, username: '林晨' })
+    if (url === 'http://muse.test/api/muse/profile') {
+      return Response.json({ version: 1, account: { id: accountId, feishuIdentities: tenants[accountId].map(tenantKey => ({ name: '林晨', tenantKey })) } })
+    }
+    const body = JSON.parse(request.body)
+    logins.push([url, request.headers.authorization, body])
+    return Response.json({ token: body.sub + '-token', user: { id: body.sub === 'editor' ? 27 : openedId } })
+  })
+  edge.listen(0, '127.0.0.1')
+  await once(edge, 'listening')
+  t.after(() => new Promise(resolve => edge.close(resolve)))
+  const base = 'http://127.0.0.1:' + edge.address().port
+  function check(path, { account = 'member', method = 'GET', kind = 'check', mount = 'jingliu' } = {}) {
+    return fetch(base + '/' + kind + '/' + mount, {
+      method: kind === 'session' ? 'POST' : 'GET',
+      headers: { origin, cookie: 'muse=' + account, 'x-workbench-method': method, 'x-workbench-origin': origin, 'x-workbench-path': path },
+    })
+  }
+  // An account without a Feishu identity of a listed tenant never reaches Jingliu's sign-in.
+  for (const account of ['outsider', 'personal']) {
+    assert.equal((await check('/jingliu/fwp/v2/projects', { account })).status, 403, account)
+    assert.equal((await check('/jingliu/fwp/v2/auth/muse/challenge', { account, method: 'POST' })).status, 403, account)
+  }
+  assert.deepEqual(logins, [])
+  const member = await check('/jingliu/fwp/v2/projects')
+  assert.equal(member.status, 204)
+  assert.equal(member.headers.get('x-workbench-authorization'), 'Bearer member-token')
+  assert.deepEqual(logins, [['http://jingliu.test/session', 'Bearer jingliu', { sub: 'member', username: '林晨', company: true }]])
+  for (const [path, method] of [
+    ['/jingliu/fwp/v2/jobs', 'POST'], ['/jingliu/fwp/v2/budget/me', 'GET'], ['/jingliu/fwp/media/generated/a.png', 'GET'], ['/jingliu/sfp/', 'GET'],
+  ]) assert.equal((await check(path, { method })).status, 204, method + ' ' + path)
+  const session = await check('/jingliu/_session', { kind: 'session' })
+  assert.deepEqual([session.status, await session.json()], [200, { token: 'member-token', user: { id: 1000001 } }])
+  assert.equal(logins.length, 1)
+  // The other app has no company tenants, so the same account stays outside it.
+  assert.equal((await check('/jubengongfang/v1/script-library', { mount: 'jubengongfang' })).status, 403)
+  // A bound account signs in as its listed owner without the company check.
+  assert.equal((await check('/jingliu/fwp/v2/projects', { account: 'editor' })).status, 204)
+  assert.deepEqual(logins.at(-1), ['http://jingliu.test/session', 'Bearer jingliu', { sub: 'editor' }])
+  // Signing out drops the cached session; Jingliu must then answer with an account that no binding owns.
+  assert.equal((await check('/jingliu/fwp/v2/auth/logout', { method: 'POST' })).status, 204)
+  openedId = 27
+  assert.equal((await check('/jingliu/fwp/v2/projects')).status, 503)
+})

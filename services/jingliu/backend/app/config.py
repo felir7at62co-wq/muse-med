@@ -529,6 +529,12 @@ class Settings(BaseSettings):
     #: 所以打开它并不会拦住还未登记进组织的人。
     budget_enforced: bool = True
 
+    # ---- Muse 账号自动开通（2026-11-24）----
+    #: Muse 账号第一次登录镜流时自动开通镜流账号（用户裁定「只要有 Muse 账号的就开通」，
+    #: 见 app/muse_accounts.py）。设 FW_MUSE_AUTO_PROVISION=0 = 只认绑定文件和已经开通的人，
+    #: 其余 Muse 账号照旧 403。
+    muse_auto_provision: bool = True
+
     #: **本服务自己的**管理员名单（逗号分隔的上游用户 id，如 "3"）。2026-10-15 加。
     #:
     #: 本服务没有自己的角色体系：登录时照抄上游（剧变时代平台）给的 role。

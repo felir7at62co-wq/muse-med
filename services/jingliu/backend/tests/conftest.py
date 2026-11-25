@@ -38,9 +38,11 @@ _config.get_settings.cache_clear()
 
 # `create_app()` 挂 Muse 登录（app/muse_login.py），它启动时要 `FW_AUTH_UPSTREAM` 和整套
 # `MUSE_WORKBENCH_*` 配置，缺了就报错。这里的测试只建应用、不测登录，所以换成空函数；
-# 登录本身由 services/muse-workbenches/test_muse_login.py 测。
+# 登录适配本身由 services/muse-workbenches/test_muse_login.py 测。
 from app import muse_login as _muse_login  # noqa: E402
 
+#: 原本的装配函数：test_muse_accounts.py 用它建一个只有登录路由的应用，测新账号从登录到拿到会话。
+configure_muse_login = _muse_login.configure_muse_login
 _muse_login.configure_muse_login = lambda app, audience: None
 
 

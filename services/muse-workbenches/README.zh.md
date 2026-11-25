@@ -40,7 +40,7 @@ HTTP 开发地址限本机回环。工坊须配置 `AUTH_REQUIRED=true`、独立
 
 ### 旧账号关联
 
-请管理员从 Muse 账号记录核对稳定的账户 ID，从原业务库核对工坊 `users.id` 或镜流 `known_users.user_id`。每个服务维护自己的映射，同一个 Muse 用户可在两份数据库中对应不同编号。绑定文件优先于自动开通的账号，管理员随时可以把某个 Muse 账号绑到已有账号上。没有自动开通时，新成员先在业务库中由管理员建立或确认个人账户，再加入对应绑定。原库中的同名、邮箱和飞书标识均不会触发自动认领。未绑定或被禁用的用户登录时会收到明确提示。镜流后端开启自动开通（`FW_MUSE_AUTO_PROVISION`，默认开启）时，绑定文件里没有的 Muse 账号第一次登录镜流即开通一个积分为 0 的账号，记在镜流自己的库里。同域部署时，绑定文件里没有的账号只能作为[公司账号](#company-accounts)进入工作台。
+请管理员从 Muse 账号记录核对稳定的账户 ID，从原业务库核对工坊 `users.id` 或镜流 `known_users.user_id`。每个服务维护自己的映射，同一个 Muse 用户可在两份数据库中对应不同编号。绑定文件优先于自动开通的账号，管理员随时可以把某个 Muse 账号绑到已有账号上。没有自动开通时，新成员先在业务库中由管理员建立或确认个人账户，再加入对应绑定。原库中的同名、邮箱和飞书标识均不会触发自动认领。未绑定或被禁用的用户登录时会收到明确提示。绑定文件里没有的 Muse 账号第一次登录镜流即开通一个积分为 0 的账号，记在镜流自己的库里；设 `FW_MUSE_AUTO_PROVISION=0` 则不开通（见 [Muse 登录使用的账号](../jingliu/README.zh.md#muse-accounts)）。同域部署时，绑定文件里没有的账号只能作为[公司账号](#company-accounts)进入工作台。
 
 ```json
 {"issuer":"https://accounts.example.com","users":{"verified-muse-subject":74111}}
@@ -75,13 +75,13 @@ location /fwp/ { proxy_pass http://jingliu_api/; }
 
 只有当边缘 JSON 中该应用的条目列出公司的飞书租户标识时，同域边缘代理才放行工作台映射之外的公司 Muse 账号，例如在 `apps["script-workshop"]` 下写 `"autoAccounts": {"feishuTenants": ["<租户标识>"]}`。租户标识就是 Muse 账号页上飞书身份旁显示的组织标识。没有 `autoAccounts` 时，未映射的账号一律拒绝。对未映射的账号，边缘代理用该账号自己的 Muse cookie 读取 `/api/muse/profile`，只有其中某个飞书身份属于所列租户才继续。随后它把 `company: true` 和 Muse 用户名交给工作台的 internal-session，并且只接受没有被任何映射占用的原生用户。缓存的原生会话五分钟后过期，届时重新检查。
 
-剧本工坊用 `app/muse_readers.py` 返回一个定稿剧本库读者：每个 Muse 账号一个工坊用户，`login_id` 为 `muse:<账户 ID>`，角色 `user`，没有密码和功能开关。边缘代理只为读者转发 `GET /v1/auth/me`、`POST /v1/auth/logout`、`/v1/script-library` 的列表和阅读、定稿上传，以及对单个剧本的选用和投产登记。读者的网页入口、浏览器会话和其余 API 一律拒绝。工坊要求选用须有 `script_pick`，读者定稿上传须有 `script_finalize`。管理员通过 `PATCH /v1/admin-api/users/{id}` 提交完整的 `feature_flags` 开通权限，把读者状态设为 `disabled` 即停用。把该账号加入映射（映射到读者账号或其他用户）即解除边缘代理的限制；读者账号定稿上传仍需 `script_finalize`。镜流后端能自动开通账号后也接受同样的 `autoAccounts` 条目，边缘代理不限制镜流的路径。
+剧本工坊用 `app/muse_readers.py` 返回一个定稿剧本库读者：每个 Muse 账号一个工坊用户，`login_id` 为 `muse:<账户 ID>`，角色 `user`，没有密码和功能开关。边缘代理只为读者转发 `GET /v1/auth/me`、`POST /v1/auth/logout`、`/v1/script-library` 的列表和阅读、定稿上传，以及对单个剧本的选用和投产登记。读者的网页入口、浏览器会话和其余 API 一律拒绝。工坊要求选用须有 `script_pick`，读者定稿上传须有 `script_finalize`。管理员通过 `PATCH /v1/admin-api/users/{id}` 提交完整的 `feature_flags` 开通权限，把读者状态设为 `disabled` 即停用。把该账号加入映射（映射到读者账号或其他用户）即解除边缘代理的限制；读者账号定稿上传仍需 `script_finalize`。镜流在 `apps.jingliu` 下接受同样的 `autoAccounts` 条目，返回它为该 Muse 账号开通的账号。边缘代理不限制镜流的路径。
 
 ### Muse 桌面与独立站
 
 工坊面板以 `/v1/auth/muse/embed`、镜流面板以 `/fwp/v2/auth/muse/embed` 启动。Muse 切换账号或退出时，宿主销毁当前 iframe。重新进入时，新文档从空白登录页获取挑战，经父页面确认当前 Muse 会话后换取业务凭据，再跳到工坊的 `/v2` 或镜流的 `/sfp/`。嵌入页只接受来自配置的父 origin 和父窗口的响应。其本地存储按浏览器标签页、工作台、已绑定的业务用户隔离。独立打开网页时通过顶层浏览器跳转，在 Muse 登录、确认，再回到原工作台，沿用原站原生存储。
 
-聊天工具通过同一服务的 `POST .../auth/muse/challenge` 获得 `requestId`、`challenge`，通过当前 Muse 登录获取该 audience 的一次性授权码，再向 `POST .../auth/muse/exchange` 发送 `{"requestId":"…","code":"…"}`。两端以原格式返回自己的会话。后台任务和项目读取继续遵守各工作台原有权限。工作台已签发的独立站令牌按原产品有效期和撤销方式管理，移除绑定会阻止新登录。切换时要立即撤销历史独立站会话，应同步在两套原应用中处理会话或禁用相应用户。
+聊天工具通过同一服务的 `POST .../auth/muse/challenge` 获得 `requestId`、`challenge`，通过当前 Muse 登录获取该 audience 的一次性授权码，再向 `POST .../auth/muse/exchange` 发送 `{"requestId":"…","code":"…"}`。两端以原格式返回自己的会话。后台任务和项目读取继续遵守各工作台原有权限。工作台已签发的独立站令牌按原产品有效期和撤销方式管理，移除绑定会阻止以原绑定用户的身份新登录；公司账号，以及同域部署之外的镜流上的任何 Muse 账号，此后登录进入工作台为它开通的账号。切换时要立即撤销历史独立站会话，应同步在两套原应用中处理会话或禁用相应用户。
 
 ## Muse 视频反推
 

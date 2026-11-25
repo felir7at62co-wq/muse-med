@@ -1228,6 +1228,23 @@ class BudgetLedger(Base):
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class MuseAccount(Base):
+    """登录时自动开通的镜流账号：Muse 账号 → 镜流用户（2026-11-24）。读写只走 `app/muse_accounts.py`。
+
+    管理员手写的绑定文件（`MUSE_WORKBENCH_BINDINGS`）镜流进程只读：那份文件是人工核对过的
+    对应关系。自动开通的记在这里，查的时候文件优先、这张表其次。
+    两个唯一键保证同一个 Muse 账号只开通一次、一个镜流用户只归一个 Muse 账号。
+    """
+
+    __tablename__ = "muse_accounts"
+
+    muse_user: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(unique=True)
+    #: 开通时拿到的 Muse 用户名；只用于显示和排查，登录按 `muse_user`
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 class NotifyTemplate(Base):
     """飞书通知文案的可覆盖副本（2026-10-15）。表里没有的事件用代码里的默认文案。
 

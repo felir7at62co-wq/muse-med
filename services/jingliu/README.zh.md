@@ -8,6 +8,17 @@
 
 Muse 通过已登录的[镜流连接](../../packages/drama/jingliu-connection/README.zh.md)访问制片站的 `/fwp/v2` 接口。包括 `jingliu_run` 在内的[镜流工具](../../packages/drama/tool-jingliu/README.zh.md)从 `GET /desktop-agent/tools` 读取流程目录，用 `POST /desktop-agent/quote` 报价，再用 `POST /desktop-agent/tool` 执行。Muse 的制片面板使用同一连接。
 
+<a id="muse-accounts"></a>
+## Muse 登录使用的账号
+
+管理员的绑定文件（`MUSE_WORKBENCH_BINDINGS`，见[登录适配](../muse-workbenches/README.zh.md)）里列出的 Muse 账号，以文件里对应的镜流用户登录。其余 Muse 账号第一次从任一登录入口（`/v2/auth/muse/internal-session` 或 `/v2/auth/muse/exchange`）登录时，`app/muse_accounts.py` 为它开通一个镜流账号，此后每次登录都是同一个用户。设 `FW_MUSE_AUTO_PROVISION=0` 即不再开通新账号，已开通的账号照常登录。同域部署时，哪些未绑定的 Muse 账号能到达镜流由边缘代理决定（见[公司账号](../muse-workbenches/README.zh.md#company-accounts)）。
+
+开通在一个事务里写三行：用户名录 `known_users` 中角色为 `user` 的一行、`muse_accounts` 中该 Muse 账号的一行，以及余额为 0 的个人积分池 `u:<id>`。账号以 Muse 用户名命名；登录没有带用户名时先用 `muse-` 加 Muse 账户 ID 的前 12 个字符，之后的登录带来用户名再换上。用户 ID 从 1000001 起，跳过绑定文件、用户名录、积分账户和积分池已经用到的 ID。`muse_accounts` 上的两个唯一键保证同一个 Muse 账号同时到达的几次首次登录得到同一个镜流用户，两个 Muse 账号得到不同的用户。已有的数据库在服务启动时自动建这张表。
+
+绑定文件优先，镜流对它只读。文件不存在、读不了或内容无效期间，所有 Muse 账号都无法登录，也不开通任何账号；`app/muse_accounts.py` 报 503。文件把某个自动开通的用户绑给另一个 Muse 账号后，原先为之开通的那个 Muse 账号登录会被 403 拒绝。
+
+新账号没有积分账户，余额为 0。`FW_BUDGET_ENFORCED` 是另一项设置，开通账号既不读它也不改它：它开着时，新用户提交需要积分的生成请求会收到 402，直到管理员在积分页把他拉进组并划拨积分；积分页把他列在无组人员中。
+
 ## 来源
 
 此目录基于云端发布 `20261121-jingliu-mkwait-01` 的后端，该发布即 2026-11-17 工作台备份加上五项已部署改动。镜头脚本改由 Muse 撰写并锁定，取代镜流自己的提示词撰写。存库的报错、任务结果和日志中的密钥已脱敏。`FW_ARK_TRUSTED_ASSETS` 把人像参考图入库交给模型网关，首帧生成已下线。站位图单独保存并绑定到镜头。字幕擦除等待火山 MediaKit 出片的上限放宽；字幕擦除和超分在状态查询失败时继续轮询，也不再发送取消请求，因为该接口不支持取消。
@@ -33,9 +44,9 @@ Muse 通过已登录的[镜流连接](../../packages/drama/jingliu-connection/RE
 - 本地副本：`FW_MEDIA_KEEP_LOCAL=false` 时，任务结束时删掉它写出或回填的文件的本地副本；另一个仍在运行的任务读过的文件，由那个任务结束时再删。其他本地副本由巡检在满一小时后删除。只有台账和一次 HEAD 请求都表明桶里有同样大小的文件时才删本地副本，之后要用文件的代码经 `media.ensure_local` 从桶里取回。默认值 `true` 保留所有本地副本。
 - 部署之前：最初几轮巡检会把还没进台账的托管文件全部传进桶，每轮 300 个，其中包括此前从未上传过的整个 `character-references/` 和 `exports/`。先在服务器的数据目录里看一下它们有多大（`du -sh character-references exports`），心里有数这次补传要多久、给桶添多少用量。
 
-除以下几处外，`backend/app` 与云端运行的后端（发布 `20261123-workshop-readers-01`）逐字节一致。`app/at_refs.py`、`app/auth.py`、`app/budget.py`、`app/jobs.py`、`app/notify.py`、`app/routers/library.py`、`app/routers/shots.py` 和 `app/user_directory.py` 的注释与文档字符串用占位值代替用户和管理员的姓名、一个昵称和 IP 地址。`app/config.py` 中 `feishu_notify_contact` 的默认值是「管理员」，而不是一位管理员的姓名，所以从此目录构建的发布要设置 `FW_FEISHU_NOTIFY_CONTACT`。`app/muse_login.py` 是当前的适配；云端运行的是加入镜流自动开户之前的版本，由于此目录没有 `app/muse_accounts.py`，两者放行的账号相同。
+除以下几处外，`backend/app` 与云端运行的后端（发布 `20261123-workshop-readers-01`）逐字节一致。`app/at_refs.py`、`app/auth.py`、`app/budget.py`、`app/jobs.py`、`app/notify.py`、`app/routers/library.py`、`app/routers/shots.py` 和 `app/user_directory.py` 的注释与文档字符串用占位值代替用户和管理员的姓名、一个昵称和 IP 地址。`app/config.py` 中 `feishu_notify_contact` 的默认值是「管理员」，而不是一位管理员的姓名，所以从此目录构建的发布要设置 `FW_FEISHU_NOTIFY_CONTACT`。`app/muse_login.py` 是当前的适配；云端运行的是加入镜流自动开户之前的版本，只放行已绑定的账号。云端没有 [Muse 登录使用的账号](#muse-accounts)这部分：`app/muse_accounts.py`、`app/db.py` 中的 `muse_accounts` 表和 `app/config.py` 中的 `muse_auto_provision`。
 
-Muse 登录适配已在此目录中。`app/muse_login.py`、`app/muse_login.js`、`app/muse_storage.js` 和 `app/muse_references.py` 与 [`../muse-workbenches`](../muse-workbenches/README.zh.md) 中的同名文件逐字节相同，由一项测试核对。`app/main.py` 注册 Muse 登录路由，`app/routers/library.py` 把共享角色参考加入素材库，并拒绝把它们绑定到项目。因此 `create_app()` 需要 `FW_AUTH_UPSTREAM` 和 `MUSE_WORKBENCH_*` 配置；测试把登录设置换成不做任何事的函数。对此目录运行 [`../muse-workbenches/install.py`](../muse-workbenches/install.py) `--audience jingliu` 只会改动剪映导出 `app/routers/jianying.py` 和 `app/nd/export.py`，云端没有运行这项适配。
+Muse 登录适配已在此目录中。`app/muse_login.py`、`app/muse_login.js`、`app/muse_storage.js` 和 `app/muse_references.py` 与 [`../muse-workbenches`](../muse-workbenches/README.zh.md) 中的同名文件逐字节相同，由一项测试核对。`app/main.py` 注册 Muse 登录路由，`app/routers/library.py` 把共享角色参考加入素材库，并拒绝把它们绑定到项目。因此 `create_app()` 需要 `FW_AUTH_UPSTREAM` 和 `MUSE_WORKBENCH_*` 配置；测试把登录设置换成不做任何事的函数，`tests/test_muse_accounts.py` 则在一个只有登录路由的应用上调用原本的设置。对此目录运行 [`../muse-workbenches/install.py`](../muse-workbenches/install.py) `--audience jingliu` 只会改动剪映导出 `app/routers/jianying.py` 和 `app/nd/export.py`，云端没有运行这项适配。
 
 ## 目录结构
 
