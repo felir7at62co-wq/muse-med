@@ -4,7 +4,8 @@
 [ -n "${S:-}" ] || { echo "env.sh: S is not set" >&2; exit 64; }
 [[ "$S" =~ ^[0-9a-f]{40}$ ]] || { echo "env.sh: S must be a full 40-character commit sha" >&2; exit 64; }
 SHORT=${S:0:10}
-OPS=/opt/muse/cloud/operations/release-main-$SHORT          # this release's scripts, logs, receipts, backups
+OPERATIONS=/opt/muse/cloud/operations
+OPS=$OPERATIONS/release-main-$SHORT          # this release's scripts, logs, receipts, backups
 NODE_DIR=/opt/muse/cloud/runtime/node-v24.21.0
 NODE=$NODE_DIR/bin/node
 PNPM_DIR=/opt/muse/cloud/toolchain/pnpm-11.28.5
@@ -13,6 +14,7 @@ PROFILES=$HOME_DIR/profiles
 LIVE=$PROFILES/muse-cloud
 NEXT=$PROFILES/muse-cloud-next
 BEFORE=$PROFILES/muse-cloud.before-$SHORT
+OPERATED_PLUGINS=muse-hongguo-download   # their operator updates these in the live profile, outside releases
 UNIT=muse-cloud.service
 DROPIN_DIR=/etc/systemd/system/muse-cloud.service.d
 NEW_DROPIN_NAME=release.conf
