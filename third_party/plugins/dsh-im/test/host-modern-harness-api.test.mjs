@@ -1312,7 +1312,7 @@ forEachSessionApi('a question cancelled with its turn', async (sessionApi) => {
   assert.equal(answer, 'turn unwound');
 });
 
-function competitiveApprovalFixture({ native = new Promise(() => {}), deliver } = {}) {
+function competitiveApprovalFixture({ native = new Promise(() => {}), deliver, toolName = 'bash' } = {}) {
   const fixture = fakeContext({ invoke() {}, stream() {} });
   let offered;
   let nativeSignal;
@@ -1329,16 +1329,23 @@ function competitiveApprovalFixture({ native = new Promise(() => {}), deliver } 
   const { events, session } = sessionFixture('snapshotEvents');
   events.push(
     { type: 'turn/start', data: { turn: 1 } },
-    { type: 'tool/code-dispatch-start', data: { subCallId: 'call', name: 'bash', arguments: { command: 'printf safe' } } },
-    { type: 'approval/asked', data: { id: 'approval', callId: 'call', toolName: 'bash' } },
+    { type: 'tool/code-dispatch-start', data: { subCallId: 'call', name: toolName, arguments: { command: 'printf safe' } } },
+    { type: 'approval/asked', data: { id: 'approval', callId: 'call', toolName } },
   );
-  const request = { agent: { session }, toolName: 'bash', callId: 'call', signal: turn.signal };
+  const request = { agent: { session }, toolName, callId: 'call', signal: turn.signal };
   const result = fixture.waterfall('approval/request', request, () => {
     nativeSignal = request.signal;
     return native;
   });
-  return { fixture, completion, request, result, turn, nativeSignal: () => nativeSignal };
+  return { fixture, completion, request, result, turn, offered: () => offered, nativeSignal: () => nativeSignal };
 }
+
+test('an owner-only confirmation goes to Web alone, even with a chat synced with the Session', async () => {
+  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'company_credit' });
+  assert.equal(await f.result, 'allowed-once');
+  assert.equal(f.offered(), undefined);
+  assert.equal(f.nativeSignal(), f.turn.signal);
+});
 
 for (const winner of ['web', 'im']) {
   for (const decision of ['allowed-once', 'rejected']) {
