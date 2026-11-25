@@ -82,7 +82,7 @@ test('a grant asks with the person, amount and balance, then moves once', async 
   assert.equal(side.balance(2), 205_000)
   assert.equal(questions.length, 1)
   assert.equal(questions[0].toolName, 'company_credit')
-  assert.equal(questions[0].reason, '给 周砚（大组长 · 林岸，编号 2）分配 2,000.00 积分。余额 50.00 积分 → 2,050.00 积分。管理员分配，不扣你的积分，记为未审批')
+  assert.equal(questions[0].reason, '给 周砚（大组长 · 林岸，编号 2）分配 2,000.00 积分。\n余额 50.00 积分 → 2,050.00 积分。\n管理员分配，不扣你的积分，记为未审批')
 })
 
 test('nothing moves without the owner\'s own yes', async (t) => {
@@ -250,7 +250,7 @@ test('what cannot work is refused before asking', async (t) => {
   assert.deepEqual([questions.length, side.sends()], [0, 0])
   assert.equal((await json({ action: 'grant', person: '吴桐', user_id: 4, amount: 1 })).user_id, 4)
   assert.equal((await json({ action: 'revoke', person: '周砚', amount: 50 })).balance, '0.00 积分')
-  assert.match(questions.at(-1).reason, /^从 周砚.*收回 50\.00 积分。余额 50\.00 积分 → 0\.00 积分。收回后不进任何人的账户$/)
+  assert.match(questions.at(-1).reason, /^从 周砚.*收回 50\.00 积分。\n余额 50\.00 积分 → 0\.00 积分。\n收回后不进任何人的账户$/)
 })
 
 test('a lead spends their own credit', async (t) => {

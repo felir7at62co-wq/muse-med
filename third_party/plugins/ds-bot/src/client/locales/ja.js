@@ -1761,6 +1761,7 @@ export const JA = {
   'Jingliu': 'Jingliu',
   Scripts: '脚本',
   'Asset library': 'アセットライブラリ',
+  '{tool} needs your approval': '{tool} には承認が必要です',
   'Credit': 'クレジット',
   'This account does not manage Jingliu credit': 'このアカウントは Jingliu のクレジットを管理していません',
   'Could not read Jingliu credit': 'Jingliu のクレジットを読み込めませんでした',

@@ -1,0 +1,106 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { build } from 'esbuild'
+
+// Muse: an approval in the transcript. A stand-in React draws one tree; effects run when the test says so.
+const { outputFiles } = await build({
+  stdin: { contents: "export * from './src/client/approval-card.js'; export { ToolCell } from './src/client/cells.js'", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent', external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
+})
+const effects = []
+const react = {
+  Component: class {}, createElement: (type, props, ...children) => ({ type, props: { ...props, children } }), Fragment: Symbol('Fragment'),
+  useEffect() {}, useLayoutEffect: run => effects.push(run), useCallback: fn => fn, useRef: current => ({ current }), useMemo: make => make(), useId: () => 'id',
+  useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useSyncExternalStore: (_subscribe, get) => get(),
+  createContext: value => ({ Provider: 'Provider', value }), useContext: context => context.value, memo: component => component, forwardRef: render => render,
+}
+const module = { exports: {} }
+runInNewContext(outputFiles[0].text, { module, exports: module.exports, Intl, window: { innerWidth: 1280, matchMedia: () => ({ matches: false }), addEventListener() {} }, document: { documentElement: {}, addEventListener() {} }, navigator: {},
+  requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise, Proxy,
+  require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })) })
+const { ApprovalCell, ApprovalSeat, approvalDetail, approvalText, drawsApproval, withPending, withSettled, withoutPending } = module.exports
+const plain = value => JSON.parse(JSON.stringify(value))
+const expand = node => (Array.isArray(node) ? node.map(expand) : node && typeof node.type === 'function' ? expand(node.type(node.props)) : node && typeof node === 'object' && node.props ? { ...node, props: { ...node.props, children: expand(node.props.children) } } : node)
+const walk = (node, match, out = []) => { if (Array.isArray(node)) node.forEach(child => walk(child, match, out)); else if (node && typeof node === 'object') { if (match(node)) out.push(node); walk(node.props?.children, match, out) } return out }
+const textOf = node => (typeof node === 'string' ? node : Array.isArray(node) ? node.map(textOf).join('|') : node?.props ? textOf(node.props.children) : '')
+const buttons = tree => walk(tree, node => node.type === 'button')
+
+const request = (fields = {}) => {
+  const answers = []
+  return { kind: 'approval', key: 'approval:1', sessionId: 's', callId: 'c1', toolName: 'company_credit', reason: '给 周砚 分配 2,000.00 积分。\n余额 50.00 积分 → 2,050.00 积分', answerable: true, answers, answer: async (outcome) => { answers.push(outcome) }, ...fields }
+}
+const none = () => undefined
+
+test('the card asks in the first line and keeps the rest below it', () => {
+  assert.deepEqual(plain(approvalText(request())), { title: '给 周砚 分配 2,000.00 积分。', lines: '余额 50.00 积分 → 2,050.00 积分' })
+  assert.deepEqual(plain(approvalText(request({ reason: undefined }))), { title: 'company_credit needs your approval', lines: '' })
+  assert.equal(approvalText(request({ displayReason: { en: 'Run it?', zh: '运行？' } })).title, 'Run it?')
+})
+
+test('a command, path or address is shown whole', () => {
+  const long = 'x'.repeat(2000)
+  assert.equal(approvalDetail('bash', key => ({ command: long })[key]), long)
+  assert.equal(approvalDetail('web_fetch', key => ({ url: 'https://example.com' })[key]), 'https://example.com')
+  assert.equal(approvalDetail('terminal_send', key => ({ command: 'no', text: 'ls' })[key]), 'ls')
+  assert.equal(approvalDetail('company_credit', none), undefined)
+})
+
+test('only its own two buttons answer, once', async () => {
+  const pending = request(), noted = []
+  const draw = () => expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { pending }, actions: { noteApprovalAnswer: (_pending, entry) => noted.push(entry?.outcome) } }))
+  const tree = draw()
+  assert.deepEqual(buttons(tree).map(textOf), ['Allow once', 'Reject'])
+  assert.equal(walk(tree, node => node.props.onKeyDown !== undefined || node.props['aria-keyshortcuts'] !== undefined).length, 0)
+  buttons(tree)[0].props.onClick()
+  assert.deepEqual([pending.answers, noted], [['allowed-once'], ['allowed']])
+  const rejected = request()
+  buttons(expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { pending: rejected }, actions: {} })))[1].props.onClick()
+  assert.deepEqual(rejected.answers, ['rejected'])
+  const gone = request({ answerable: false })
+  buttons(expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { pending: gone }, actions: {} })))[0].props.onClick()
+  assert.deepEqual(gone.answers, [])
+})
+
+test('an answered card folds and has no buttons that answer', () => {
+  for (const [outcome, label] of [['allowed', 'Allow once'], ['rejected', 'Reject']]) {
+    const tree = expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { settled: { c1: { key: 'approval:1', title: 'x', outcome } } }, actions: {} }))
+    assert.match(textOf(tree), new RegExp(label))
+    assert.equal(buttons(tree).some(button => /bt-q-opt/.test(button.props.className)), false)
+  }
+})
+
+test('a call id used again asks again', () => {
+  const pending = request({ key: 'approval:2' })
+  const tree = expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { pending, settled: { c1: { key: 'approval:1', title: 'x', outcome: 'allowed' } } }, actions: {} }))
+  assert.deepEqual(buttons(tree).map(textOf), ['Allow once', 'Reject'])
+})
+
+test('a window keeps one pending approval per Session and a bounded number of answered ones', () => {
+  const first = request(), second = request({ key: 'approval:2' })
+  let state = withPending(withPending({}, first), second)
+  assert.equal(withoutPending(state, first), state)
+  state = withoutPending(state, second)
+  assert.equal(state.s.pending, undefined)
+  for (let i = 0; i < 80; i += 1) state = withSettled(state, 's', `c${i}`, { key: String(i), outcome: 'allowed' })
+  assert.deepEqual([Object.keys(state.s.settled).length, state.s.settled.c79.key, state.s.settled.c0], [50, '79', undefined])
+  assert.deepEqual([drawsApproval({ pending: first }, 'c1'), drawsApproval({ pending: first }, 'c2'), drawsApproval({ pending: request({ callId: undefined }) }, undefined)], [true, false, false])
+})
+
+test('the seat brings the message box back only when the transcript carries the card', () => {
+  const pending = request(), noted = []
+  const actions = { notePendingApproval: (value) => { noted.push(value); return () => {} } }
+  const factory = (name, input) => ({ type: name, props: { input, children: [] } })
+  const seat = cards => ApprovalSeat({ matched: pending, renderFactorySlot: factory, useCards: select => select(cards), actions })
+  effects.length = 0
+  assert.equal(seat({ s: { c1: 1 } }).props.className, 'bt-approval-seat')
+  effects.forEach(run => run())
+  assert.deepEqual(noted, [pending])
+  const card = seat({})
+  assert.equal(card.type, 'conversation.approval.card')
+  assert.equal(card.props.input.title, '给 周砚 分配 2,000.00 积分。 余额 50.00 积分 → 2,050.00 积分')
+  void card.props.input.onReject()
+  assert.deepEqual(pending.answers, ['rejected'])
+  assert.equal(ApprovalSeat({ matched: request({ callId: undefined }), renderFactorySlot: factory, useCards: select => select({ s: {} }), actions }).type, 'conversation.approval.card')
+})

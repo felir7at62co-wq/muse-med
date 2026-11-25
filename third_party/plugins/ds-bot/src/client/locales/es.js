@@ -1796,6 +1796,7 @@ export const ES = {
   'Jingliu': 'Jingliu',
   Scripts: 'Guiones',
   'Asset library': 'Biblioteca de recursos',
+  '{tool} needs your approval': '{tool} necesita tu aprobación',
   'Credit': 'Crédito',
   'This account does not manage Jingliu credit': 'Esta cuenta no gestiona el crédito de Jingliu',
   'Could not read Jingliu credit': 'No se pudo leer el crédito de Jingliu',

@@ -1796,6 +1796,7 @@ export const KO = {
   'Jingliu': 'Jingliu',
   Scripts: '대본',
   'Asset library': '에셋 라이브러리',
+  '{tool} needs your approval': '{tool}에 승인이 필요합니다',
   'Credit': '크레딧',
   'This account does not manage Jingliu credit': '이 계정은 Jingliu 크레딧을 관리하지 않습니다',
   'Could not read Jingliu credit': 'Jingliu 크레딧을 읽을 수 없습니다',

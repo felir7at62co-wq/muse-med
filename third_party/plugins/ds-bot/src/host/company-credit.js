@@ -70,7 +70,7 @@ function question(credit, person, kind, fen, doubt) {
     `余额 ${yuan(person.balanceFen)} → ${yuan(after)}`,
     source,
     ...(doubt === undefined ? [] : [`注意：之前 ${VERBS[doubt.kind]} ${yuan(doubt.fen)} 的那一笔结果未知，现在还查不到到账`]),
-  ].join('。')
+  ].join('。\n')
 }
 
 export function install(rt) {

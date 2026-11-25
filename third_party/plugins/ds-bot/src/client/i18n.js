@@ -820,6 +820,7 @@ const ZH = {
   'Muse sessions': 'Muse 会话',
   Jingliu: '镜流',
   'Asset library': '资产库',
+  '{tool} needs your approval': '{tool} 需要你确认',
   'Credit': '额度',
   'This account does not manage Jingliu credit': '当前账号在镜流不是管理员或组长',
   'Could not read Jingliu credit': '读不到镜流积分',
