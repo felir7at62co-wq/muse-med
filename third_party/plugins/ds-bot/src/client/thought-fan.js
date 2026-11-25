@@ -1,21 +1,16 @@
-// Muse: the fan of thoughts over a details avatar, drawn by background-thought-bubbles.js.
-// This file owns which tasks have a pill, where each pill stands and how far one may lie
-// over another, which task takes which place, and how the fan moves when its tasks
-// change. Everything is measured in the fan's own box: x from the stage's left edge, y
-// from the avatar's top edge, growing downward, so a pill's `top` is negative.
+// Muse: the ring of thoughts around a details avatar, drawn by background-thought-bubbles.js.
+// This file owns which tasks have a pill, where each pill stands around the avatar, which
+// task takes which place, and how the ring moves when its tasks change. Everything is
+// measured in the ring's own box: x from the stage's left edge, y from the avatar's top
+// edge, growing downward, so a pill above the avatar has a negative `top`.
 import { createSpring } from './team-dock-motion.js'
 
 export const PILL_HEIGHT = 28
-/**
- * How far two pills may lie over each other at full size: one above the other by OVERLAP_Y,
- * or side by side by OVERLAP_X at their ends. Either leaves both labels uncovered.
- */
-export const OVERLAP_Y = 4
-export const OVERLAP_X = 9
-/** The size of a pill in each row, the row at the avatar first: the further back, the smaller. */
-export const DEPTH_SCALE = [1, 0.92, 0.86, 0.82]
-// With more pills than this, a pill beside the avatar takes no more than its own side.
-const ROOMY = 5
+/** The size of a pill by how far back it is, the front first. */
+export const DEPTH_SCALE = [1, 0.94, 0.89, 0.84]
+/** From the avatar's edge to a pill, and how far a pill may reach past the stage into the drawer's padding. */
+const RING_GAP = 5
+export const RING_BLEED = 8
 const CARD_WIDTH = 220
 /** The widest an open pill grows only to show its label on one line, and the chevron it then shows. */
 const CARD_LABEL_WIDTH = 248
@@ -23,97 +18,98 @@ const CHEVRON = 18
 const STAGGER_MS = 60
 
 /**
- * The places for each count of pills: the horizontal bias of the pill's centre (-1 the
- * stage's left edge, 1 its right edge) and its tier above the avatar.
+ * The places around the avatar: which side of it, and how many rows above (negative) or
+ * below its middle. A place in the middle stands over or under the avatar.
  */
-export const FAN = {
-  1: [[0.3, 0]],
-  2: [[-0.8, 0], [0.75, 1]],
-  3: [[0.1, 1.1], [-0.92, 0], [0.94, 0.1]],
-  4: [[-0.12, 2], [-0.9, 0.85], [0.94, 1], [0.3, 0]],
-  5: [[-0.08, 2.1], [-0.94, 1], [0.94, 1.1], [-0.62, 0], [0.66, 0.1]],
-  6: [[-0.36, 2], [0.42, 2.15], [-0.96, 1], [0.98, 1.15], [-0.66, 0], [0.72, 0.1]],
-  7: [[0.06, 3.05], [-0.66, 2], [0.62, 2.15], [-0.98, 1], [0.95, 1.15], [-0.66, 0], [0.72, 0.1]],
-  8: [[-0.4, 3], [0.44, 3.15], [-0.74, 2], [0.7, 2.15], [-1, 1], [0.96, 1.15], [-0.66, 0], [0.72, 0.1]],
+export const RING = {
+  t: ['middle', -2], b: ['middle', 2],
+  ul: ['left', -1], l: ['left', 0], ll: ['left', 1],
+  ur: ['right', -1], r: ['right', 0], lr: ['right', 1],
 }
-/** The most pills a fan holds. */
+/** The ways to stand around the avatar for each count of pills, the preferred first. */
+export const RINGS = {
+  1: ['t'],
+  2: ['l r', 't b', 'ul lr'],
+  3: ['t ll lr', 'ul ur b'],
+  4: ['ul ur ll lr', 't l r b'],
+  5: ['t ul ur ll lr', 'ul ur ll lr b', 't l r ll lr'],
+  6: ['t ul ur ll lr b', 'ul ur l r ll lr'],
+  7: ['t ul ur l r ll lr', 'ul ur l r ll lr b'],
+  8: ['t ul ur l r ll lr b'],
+}
+for (const count of Object.keys(RINGS)) RINGS[count] = RINGS[count].map(names => names.split(' '))
+/** The most pills a ring holds. */
 export const FAN_MAX = 8
-// From the avatar's top to the bottom edge of each row's pills.
-const TIER_BASE = 8
-const ROW_UP = DEPTH_SCALE.reduce((ups, scale, row) => [...ups, row === 0 ? TIER_BASE
-  : ups[row - 1] + PILL_HEIGHT * DEPTH_SCALE[row - 1] - OVERLAP_Y * scale], [])
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high))
 const round = (value, digits = 1) => Number(value.toFixed(digits))
 
 /**
- * The places of a fan of `count` pills, as drawn or mirrored left to right.
- * @param {number} count - 1 to FAN_MAX
- * @param {boolean} mirrored
- * @returns {[number, number][]} Each place's bias and tier.
- */
-export const fanPlaces = (count, mirrored) => FAN[count].map(([bias, tier]) => [mirrored ? -bias : bias, tier])
-
-/**
  * The side of the avatar a place is on.
- * @param {[number, number]} place
- * @returns {'left'|'right'|'top'}
+ * @param {string} name - a place of RING
+ * @returns {'left'|'right'|'middle'}
  */
-export const sideOf = ([bias]) => (bias <= -0.5 ? 'left' : bias >= 0.5 ? 'right' : 'top')
+export const sideOf = name => RING[name][0]
 
-/**
- * How far back a place is, as a row of DEPTH_SCALE.
- * @param {[number, number]} place
- * @returns {number}
- */
-export const depthOf = ([, tier]) => clamp(Math.round(tier), 0, DEPTH_SCALE.length - 1)
-
-function tierUp(tier) {
-  const row = Math.min(Math.floor(tier), ROW_UP.length - 2)
-  return ROW_UP[row] + (ROW_UP[row + 1] - ROW_UP[row]) * (tier - row)
-}
-
-// The upper of two pills is the one that may be covered.
-function apart(a, b) {
-  const behind = a.top + a.height <= b.top + b.height ? a : b
-  const front = behind === a ? b : a
-  const ends = OVERLAP_X * behind.scale
-  return a.left >= b.left + b.width - ends || b.left >= a.left + a.width - ends
-    || front.top >= behind.top + behind.height - OVERLAP_Y * behind.scale
+// A straight way from one place to the other leads over the avatar.
+function across(a, b) {
+  const [side, row] = RING[a]
+  const [otherSide, otherRow] = RING[b]
+  return side === 'middle' ? otherSide === 'middle' && row !== otherRow : otherSide !== 'middle' && side !== otherSide
 }
 
 /**
- * Where each pill stands. A pill never leaves the stage, whatever its width, and two
- * pills that would lie over each other further than that are parted by raising the upper one.
- * @param {number} width - the stage's width
- * @param {{width: number, place: [number, number]}[]} pills - each pill's width with its whole label, and its place
- * @returns {{left: number, top: number, width: number, height: number, scale: number, full: number, raised: number}[]}
- *   One box per pill, in the same order: the pill as drawn, `scale` its size, `full` its width
- *   at full size, `raised` how far it stands above its place.
+ * How far back each place of a ring is, as a row of DEPTH_SCALE: the ring lies tilted, its
+ * lowest row in front.
+ * @param {string[]} places
+ * @returns {number[]}
  */
-export function fanPills(width, pills) {
-  const boxes = pills.map(({ width: wanted, place }) => {
-    const [bias, tier] = place
-    const scale = DEPTH_SCALE[depthOf(place)]
-    const reach = Math.abs(bias)
-    const side = pills.length > ROOMY && sideOf(place) !== 'top'
-    const full = Math.min(side ? Math.floor((reach * width + OVERLAP_X) / (1 + reach) / scale) : width, wanted)
-    const own = full * scale
-    const height = PILL_HEIGHT * scale
-    return { left: width / 2 + bias * (width - own) / 2 - own / 2, top: -tierUp(tier) - height, width: own, height, scale, full, raised: 0 }
+export function depthsOf(places) {
+  const rows = [...new Set(places.map(name => RING[name][1]))].sort((a, b) => b - a)
+  return places.map((name) => {
+    const at = rows.indexOf(RING[name][1])
+    return Math.min(at, Math.round(at * (DEPTH_SCALE.length - 1) / Math.max(1, rows.length - 1)))
   })
-  const rising = boxes.map((_, index) => index).sort((a, b) => boxes[b].top + boxes[b].height - boxes[a].top - boxes[a].height || a - b)
-  const settled = []
-  for (const index of rising) {
-    const box = boxes[index]
-    for (let blocker; (blocker = settled.find(other => !apart(box, other))) !== undefined;) {
-      const top = blocker.top - box.height + OVERLAP_Y * box.scale
-      box.raised += box.top - top
-      box.top = top - 0.01
-    }
-    settled.push(box)
-  }
-  return boxes
+}
+
+/**
+ * Where each pill stands. A pill beside the avatar starts at the avatar's edge and runs
+ * outward as far as the drawer allows, so the ring is centred on the avatar whatever the
+ * labels; one over or under it is centred on it.
+ * @param {number} width - the stage's width
+ * @param {{width: number, height: number}} avatar - the avatar's box, centred on the stage
+ * @param {string[]} places - the places of one ring, in the pills' order
+ * @param {number[]} widths - each pill's width with its whole label
+ * @returns {{left: number, top: number, width: number, height: number, scale: number, full: number, depth: number}[]}
+ *   One box per pill: the pill as drawn, `scale` its size and `full` its width at full size.
+ */
+export function ringPills(width, avatar, places, widths) {
+  const rx = avatar.width / 2 + RING_GAP
+  const ry = avatar.height / 2 + RING_GAP
+  const row = Math.max(PILL_HEIGHT + 3, avatar.height / 2 + 4)
+  const depths = depthsOf(places)
+  return places.map((name, index) => {
+    const [side, rows] = RING[name]
+    const scale = DEPTH_SCALE[depths[index]]
+    const height = PILL_HEIGHT * scale
+    // Over and under, clear of the rows beside the avatar as well as of the avatar.
+    const beside = places.some(other => RING[other][1] === Math.sign(rows))
+    const y = side === 'middle' ? Math.sign(rows) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows * row
+    const near = Math.max(0, Math.abs(y) - height / 2)
+    const inner = side === 'middle' ? 0 : Math.max(4, ry > near ? rx * Math.sqrt(1 - (near / ry) ** 2) : 0)
+    const full = Math.min(widths[index], side === 'middle' ? width : Math.floor((width / 2 - inner + RING_BLEED) / scale))
+    const own = full * scale
+    const left = side === 'middle' ? width / 2 - own / 2 : side === 'left' ? width / 2 - inner - own : width / 2 + inner
+    return { left, top: avatar.height / 2 + y - height / 2, width: own, height, scale, full, depth: depths[index] }
+  })
+}
+
+// The unit direction from the avatar's middle to a pill's.
+function outward(width, avatar, box) {
+  const x = box.left + box.width / 2 - width / 2
+  const y = box.top + box.height / 2 - avatar.height / 2
+  const length = Math.hypot(x, y) || 1
+  return { dx: x / length, dy: y / length }
 }
 
 const sameRow = (a, b) => a?.label === b?.label && a?.state === b?.state
@@ -153,17 +149,15 @@ const cheaper = (a, b) => {
 
 /**
  * Which task takes which place. While the count of pills is unchanged every task keeps
- * its place and a new task takes a free one. When the count changes, the fan (as drawn or
- * mirrored) and the places are the ones that, in this order: move no task from the left
- * of the avatar to the right or back, cut labels the least, keep running tasks in front,
- * raise pills the least, move the tasks that stay the shortest way, put the widest label in
- * the highest place, and follow the tasks' own order.
- * @param {{count: number, mirrored: boolean, seats: Map<string, number>} | null} before - the last result
+ * its place and a new task takes a free one. When the count changes, the ring and the
+ * places are the ones that, in this order: move no task across the avatar, cut labels the least, keep running tasks in front, come first in RINGS,
+ * move the tasks that stay the shortest way, and follow the tasks' own order.
+ * @param {{count: number, ring: number, seats: Map<string, number>} | null} before - the last result
  * @param {string[]} keys - the tasks drawn now, at most FAN_MAX
- * @param {{width: number, widths: Map<string, number>, running?: Set<string>,
- *   centers: Map<string, {x: number, y: number}>}} world - the stage's width, each
+ * @param {{width: number, avatar: {width: number, height: number}, widths: Map<string, number>, running?: Set<string>,
+ *   centers: Map<string, {x: number, y: number}>}} world - the stage's width, the avatar's box, each
  *   pill's width with its whole label, the tasks that run, and where the pills that stay stand now
- * @returns {{count: number, mirrored: boolean, seats: Map<string, number>} | null} `before` itself
+ * @returns {{count: number, ring: number, seats: Map<string, number>} | null} `before` itself
  *   when nothing changes; null without tasks.
  */
 export function seatFan(before, keys, world) {
@@ -174,42 +168,40 @@ export function seatFan(before, keys, world) {
   const kept = new Map(stays ? keys.filter(key => before.seats.has(key)).map(key => [key, before.seats.get(key)]) : [])
   const fresh = keys.filter(key => !kept.has(key))
   const taken = new Set(kept.values())
-  const free = FAN[count].map((_, seat) => seat).filter(seat => !taken.has(seat))
-  const was = before ? fanPlaces(before.count, before.mirrored) : []
-  const widest = keys.reduce((a, b) => (world.widths.get(b) > world.widths.get(a) ? b : a))
+  const free = RINGS[count][0].map((_, seat) => seat).filter(seat => !taken.has(seat))
+  const was = before ? RINGS[before.count][before.ring] : []
   const running = world.running ?? new Set()
   let best = null
-  for (const mirrored of stays ? [before.mirrored] : [false, true]) {
-    const places = fanPlaces(count, mirrored)
-    const highest = places.reduce((top, place, seat) => (place[1] > places[top][1] ? seat : top), 0)
+  for (const ring of stays ? [before.ring] : RINGS[count].keys()) {
+    const places = RINGS[count][ring]
+    const depths = depthsOf(places)
     const seated = (order) => {
       const seats = new Map(kept)
       fresh.forEach((key, index) => seats.set(key, order[index]))
-      const boxes = fanPills(world.width, keys.map(key => ({ width: world.widths.get(key), place: places[seats.get(key)] })))
-      const sum = value => keys.reduce((total, key, index) => total + value(key, boxes[index]), 0)
+      const widths = places.map(() => 0)
+      for (const [key, seat] of seats) widths[seat] = world.widths.get(key)
+      const boxes = ringPills(world.width, world.avatar, places, widths)
+      const sum = value => keys.reduce((total, key) => total + value(key, seats.get(key)), 0)
       const cost = [
-        sum((key) => {
-          const side = before?.seats.has(key) ? sideOf(was[before.seats.get(key)]) : 'top'
-          const next = sideOf(places[seats.get(key)])
-          return side !== 'top' && next !== 'top' && side !== next ? 1 : 0
+        sum((key, seat) => (before?.seats.has(key) && across(was[before.seats.get(key)], places[seat]) ? 1 : 0)),
+        sum((key, seat) => {
+          const lost = Math.min(world.width, world.widths.get(key)) - boxes[seat].full
+          return lost >= 1 ? 1 + Math.round(lost / 8) : 0
         }),
-        Math.round(sum((key, box) => Math.min(world.width, world.widths.get(key)) - box.full) / 8),
-        sum(key => (running.has(key) ? depthOf(places[seats.get(key)]) : 0)),
-        Math.round(sum((_, box) => box.raised)),
-        Math.round(sum((key, box) => {
+        sum((key, seat) => (running.has(key) ? depths[seat] : 0)),
+        ring,
+        Math.round(sum((key, seat) => {
           const from = world.centers.get(key)
-          return from ? Math.hypot(box.left + box.width / 2 - from.x, box.top + box.height / 2 - from.y) : 0
+          return from ? Math.hypot(boxes[seat].left + boxes[seat].width / 2 - from.x, boxes[seat].top + boxes[seat].height / 2 - from.y) : 0
         })),
-        seats.get(widest) === highest ? 0 : 1,
-        mirrored ? 1 : 0,
       ]
-      return { count, mirrored, seats, cost, order }
+      return { count, ring, seats, cost, order }
     }
     // Every order of eight is too many to lay out: from two starts, take the swap that helps most.
-    const nearest = [...free].sort((a, b) => places[a][1] - places[b][1])
-    const eager = fresh.map((key, index) => [key, index]).sort(([a, i], [b, j]) => running.has(b) - running.has(a) || world.widths.get(a) - world.widths.get(b) || i - j)
+    const eager = fresh.map((_, index) => index).sort((i, j) => running.has(fresh[j]) - running.has(fresh[i]) || i - j)
+    const nearest = [...free].sort((a, b) => depths[a] - depths[b] || a - b)
     const start = []
-    eager.forEach(([, index], at) => { start[index] = nearest[at] })
+    eager.forEach((index, at) => { start[index] = nearest[at] })
     for (const first of [free.slice(0, fresh.length), start]) {
       let here = seated(first)
       for (let better = here; better !== null;) {
@@ -228,7 +220,7 @@ export function seatFan(before, keys, world) {
       if (best === null || cheaper(here.cost, best.cost)) best = here
     }
   }
-  return { count, mirrored: best.mirrored, seats: best.seats }
+  return { count, ring: best.ring, seats: best.seats }
 }
 
 const px = value => `${round(value)}px`
@@ -245,9 +237,10 @@ const edges = node => (parseFloat(styleOf(node).borderLeftWidth) || 0) + (parseF
  * (`.bt-thoughts-fan`) with one `.bt-thoughts-thought[data-thought]` per task, holding the
  * `.bt-thoughts-slot` whose `.bt-thoughts-chip` is measured. This file writes each pill's
  * `left`/`top`, the offset it glides by and which pill lies in front (`--bt-thought-z`, the
- * nearest to the avatar first), the stage's `--bt-thought-lift` (the room over the avatar),
- * and on each thought `data-place`, `data-side` and `data-depth`, with the size of its row
- * (`--bt-thought-scale`). A slot has the pill's full size; the pill is scaled about its middle.
+ * nearest to the avatar first), the stage's `--bt-thought-lift` and
+ * `--bt-thought-drop` (the room over and under the avatar),
+ * and on each thought `data-place`, `data-side` and `data-depth`, with its size
+ * (`--bt-thought-scale`) and its direction from the avatar (`--bt-thought-dx`/`-dy`). A slot has the pill's full size; the pill is scaled about its middle.
  *
  * A task that arrives, leaves or changes place moves every pill on one spring from where
  * it stands, with the speed it has; a change of size alone (the drawer's width, a label)
@@ -264,20 +257,23 @@ export function createFanMotion(env) {
   const unframe = env.unframe ?? (id => cancelAnimationFrame(id))
   const observe = env.observe ?? (run => (typeof ResizeObserver === 'function' ? new ResizeObserver(run) : null))
   const lift = createSpring(shape)
+  const drop = createSpring(shape)
   const pills = new Map()
   let stage = null
   let observer = null
   let seating = null
   let drawn = []
-  let world = { width: 0 }
+  let world = { width: 0, avatar: { width: 0, height: 0 } }
   let watched = new Set()
   let laid = false
   let tick = null
   let last = 0
 
   function paint() {
-    if (lift.value === 0 && drawn.length === 0) stage.style.removeProperty('--bt-thought-lift')
-    else stage.style.setProperty('--bt-thought-lift', px(lift.value))
+    for (const [name, room] of [['--bt-thought-lift', lift], ['--bt-thought-drop', drop]]) {
+      if (room.value === 0 && drawn.length === 0) stage.style.removeProperty(name)
+      else stage.style.setProperty(name, px(room.value))
+    }
     for (const { key, slot } of drawn) {
       const { x, y } = pills.get(key)
       slot.style.transform = x.moving || y.moving ? `translate(${round(x.value)}px,${round(y.value)}px)` : ''
@@ -289,15 +285,15 @@ export function createFanMotion(env) {
     if (!stage) return
     const seconds = Math.min(0.5, Math.max(0.001, (time - last) / 1000))
     last = time
-    let moving = lift.step(seconds)
+    let moving = [lift.step(seconds), drop.step(seconds)].some(Boolean)
     for (const pill of pills.values()) moving = [pill.x.step(seconds), pill.y.step(seconds)].some(Boolean) || moving
     paint()
     if (moving) tick = frame(step)
   }
 
-  // A new task's pill grows out of the avatar's head; several at once come one after another.
+  // A new task's pill grows out of the avatar; several at once come one after another.
   function enter({ slot }, box, order) {
-    const back = { x: (world.width / 2 - box.x - box.full / 2) * 0.8, y: (-box.y - PILL_HEIGHT / 2) * 0.8 }
+    const back = { x: (world.width / 2 - box.x - box.full / 2) * 0.8, y: (world.avatar.height / 2 - box.y - PILL_HEIGHT / 2) * 0.8 }
     slot.firstElementChild?.animate?.([
       { opacity: 0, transform: `translate(${round(back.x)}px,${round(back.y)}px) scale(.3)` },
       { opacity: 1, offset: 0.45 },
@@ -313,7 +309,7 @@ export function createFanMotion(env) {
       key: node.dataset.thought, node, slot: node.querySelector('.bt-thoughts-slot'), chip: node.querySelector('.bt-thoughts-chip'),
       label: node.querySelector('.bt-thoughts-label'),
     }))
-    world = { width: stage.clientWidth }
+    world = { width: stage.clientWidth, avatar: { width: face?.offsetWidth ?? 0, height: face?.offsetHeight ?? 0 } }
     const keys = drawn.map(entry => entry.key)
     // An open pill's chip spans its card: the pill keeps the width it had closed.
     const widths = new Map(drawn.map(({ key, slot, chip, label }) => {
@@ -321,9 +317,12 @@ export function createFanMotion(env) {
       return [key, open ? pills.get(key).width : laidWidth(chip) + edges(slot.firstElementChild) + Math.max(0, label.scrollWidth - label.clientWidth)]
     }))
     const centers = new Map([...pills].map(([key, pill]) => [key, { x: pill.box.left + pill.box.width / 2, y: pill.box.top + pill.box.height / 2 }]))
-    seating = seatFan(seating, keys, { width: world.width, widths, centers, running: new Set(drawn.filter(entry => entry.node.dataset.state === 'running').map(entry => entry.key)) })
-    const places = seating ? fanPlaces(seating.count, seating.mirrored) : []
-    const boxes = fanPills(world.width, keys.map(key => ({ width: widths.get(key), place: places[seating.seats.get(key)] })))
+    seating = seatFan(seating, keys, { ...world, widths, centers, running: new Set(drawn.filter(entry => entry.node.dataset.state === 'running').map(entry => entry.key)) })
+    const places = seating ? RINGS[seating.count][seating.ring] : []
+    const seats = places.map(() => 0)
+    for (const key of keys) seats[seating.seats.get(key)] = widths.get(key)
+    const rings = ringPills(world.width, world.avatar, places, seats)
+    const boxes = keys.map(key => rings[seating.seats.get(key)])
     const quiet = still() || frame === null
     const moving = glide && laid && !quiet
     const entering = []
@@ -349,7 +348,10 @@ export function createFanMotion(env) {
       const place = places[seating.seats.get(entry.key)]
       entry.node.dataset.place = String(seating.seats.get(entry.key))
       entry.node.dataset.side = sideOf(place)
-      entry.node.dataset.depth = String(depthOf(place))
+      entry.node.dataset.depth = String(box.depth)
+      const { dx, dy } = outward(world.width, world.avatar, box)
+      entry.node.style.setProperty('--bt-thought-dx', String(round(dx, 3)))
+      entry.node.style.setProperty('--bt-thought-dy', String(round(dy, 3)))
       entry.slot.style.setProperty('--bt-thought-scale', String(box.scale))
       entry.slot.style.setProperty('--bt-thought-z', String(1 + boxes.filter(other => other.top + other.height < box.top + box.height).length))
       const card = Math.min(world.width, Math.max(box.full, CARD_WIDTH, Math.min(widths.get(entry.key) + CHEVRON, CARD_LABEL_WIDTH)))
@@ -359,14 +361,19 @@ export function createFanMotion(env) {
       else entry.slot.style.removeProperty('--bt-thought-max')
       entry.slot.style.setProperty('--bt-thought-w', px(box.full))
       // At full size, under the pointer, it stays inside the stage.
-      entry.slot.style.setProperty('--bt-thought-in', px(clamp(box.x, 0, world.width - box.full) - box.x))
+      entry.slot.style.setProperty('--bt-thought-in', px(clamp(box.x, -RING_BLEED, world.width + RING_BLEED - box.full) - box.x))
       entry.slot.style.setProperty('--bt-thought-card-w', px(card))
       entry.slot.style.setProperty('--bt-thought-card-x', px(clamp(box.x + box.full / 2 - card / 2, 0, world.width - card) - box.x))
     })
-    const room = boxes.reduce((most, box) => Math.max(most, -box.top), 0)
-    if (moving) lift.target = room
-    else if (!laid || quiet) lift.jump(room)
-    else Object.assign(lift, { value: lift.value + room - lift.target, target: room })
+    const rooms = [
+      [lift, boxes.reduce((most, box) => Math.max(most, -box.top), 0)],
+      [drop, boxes.reduce((most, box) => Math.max(most, box.top + box.height - world.avatar.height), 0)],
+    ]
+    for (const [side, room] of rooms) {
+      if (moving) side.target = room
+      else if (!laid || quiet) side.jump(room)
+      else Object.assign(side, { value: side.value + room - side.target, target: room })
+    }
     laid = true
     paint()
     entering.forEach((index, order) => enter(drawn[index], boxes[index], order))
@@ -374,7 +381,7 @@ export function createFanMotion(env) {
     for (const node of watched) if (!sized.has(node)) observer?.unobserve(node)
     for (const node of sized) if (!watched.has(node)) observer?.observe(node)
     watched = sized
-    const going = lift.moving || [...pills.values()].some(pill => pill.x.moving || pill.y.moving)
+    const going = lift.moving || drop.moving || [...pills.values()].some(pill => pill.x.moving || pill.y.moving)
     if (going && !quiet && tick === null) {
       last = now()
       tick = frame(step)
@@ -399,6 +406,7 @@ export function createFanMotion(env) {
       drawn = []
       pills.clear()
       lift.jump(0)
+      drop.jump(0)
     },
     sync,
   }

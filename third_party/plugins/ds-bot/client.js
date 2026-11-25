@@ -38007,65 +38007,74 @@ var TASK_CSS = `
 
 // src/client/thought-fan.js
 var PILL_HEIGHT = 28;
-var OVERLAP_Y = 4;
-var OVERLAP_X = 9;
-var DEPTH_SCALE = [1, 0.92, 0.86, 0.82];
-var ROOMY = 5;
+var DEPTH_SCALE = [1, 0.94, 0.89, 0.84];
+var RING_GAP = 5;
+var RING_BLEED = 8;
 var CARD_WIDTH = 220;
 var CARD_LABEL_WIDTH = 248;
 var CHEVRON = 18;
 var STAGGER_MS = 60;
-var FAN = {
-  1: [[0.3, 0]],
-  2: [[-0.8, 0], [0.75, 1]],
-  3: [[0.1, 1.1], [-0.92, 0], [0.94, 0.1]],
-  4: [[-0.12, 2], [-0.9, 0.85], [0.94, 1], [0.3, 0]],
-  5: [[-0.08, 2.1], [-0.94, 1], [0.94, 1.1], [-0.62, 0], [0.66, 0.1]],
-  6: [[-0.36, 2], [0.42, 2.15], [-0.96, 1], [0.98, 1.15], [-0.66, 0], [0.72, 0.1]],
-  7: [[0.06, 3.05], [-0.66, 2], [0.62, 2.15], [-0.98, 1], [0.95, 1.15], [-0.66, 0], [0.72, 0.1]],
-  8: [[-0.4, 3], [0.44, 3.15], [-0.74, 2], [0.7, 2.15], [-1, 1], [0.96, 1.15], [-0.66, 0], [0.72, 0.1]]
+var RING2 = {
+  t: ["middle", -2],
+  b: ["middle", 2],
+  ul: ["left", -1],
+  l: ["left", 0],
+  ll: ["left", 1],
+  ur: ["right", -1],
+  r: ["right", 0],
+  lr: ["right", 1]
 };
+var RINGS = {
+  1: ["t"],
+  2: ["l r", "t b", "ul lr"],
+  3: ["t ll lr", "ul ur b"],
+  4: ["ul ur ll lr", "t l r b"],
+  5: ["t ul ur ll lr", "ul ur ll lr b", "t l r ll lr"],
+  6: ["t ul ur ll lr b", "ul ur l r ll lr"],
+  7: ["t ul ur l r ll lr", "ul ur l r ll lr b"],
+  8: ["t ul ur l r ll lr b"]
+};
+for (const count of Object.keys(RINGS)) RINGS[count] = RINGS[count].map((names) => names.split(" "));
 var FAN_MAX = 8;
-var TIER_BASE = 8;
-var ROW_UP = DEPTH_SCALE.reduce((ups, scale, row) => [...ups, row === 0 ? TIER_BASE : ups[row - 1] + PILL_HEIGHT * DEPTH_SCALE[row - 1] - OVERLAP_Y * scale], []);
 var clamp6 = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
 var round2 = (value, digits = 1) => Number(value.toFixed(digits));
-var fanPlaces = (count, mirrored) => FAN[count].map(([bias, tier]) => [mirrored ? -bias : bias, tier]);
-var sideOf = ([bias]) => bias <= -0.5 ? "left" : bias >= 0.5 ? "right" : "top";
-var depthOf = ([, tier]) => clamp6(Math.round(tier), 0, DEPTH_SCALE.length - 1);
-function tierUp(tier) {
-  const row = Math.min(Math.floor(tier), ROW_UP.length - 2);
-  return ROW_UP[row] + (ROW_UP[row + 1] - ROW_UP[row]) * (tier - row);
+var sideOf = (name) => RING2[name][0];
+function across(a, b) {
+  const [side, row] = RING2[a];
+  const [otherSide, otherRow] = RING2[b];
+  return side === "middle" ? otherSide === "middle" && row !== otherRow : otherSide !== "middle" && side !== otherSide;
 }
-function apart(a, b) {
-  const behind = a.top + a.height <= b.top + b.height ? a : b;
-  const front = behind === a ? b : a;
-  const ends2 = OVERLAP_X * behind.scale;
-  return a.left >= b.left + b.width - ends2 || b.left >= a.left + a.width - ends2 || front.top >= behind.top + behind.height - OVERLAP_Y * behind.scale;
-}
-function fanPills(width, pills) {
-  const boxes = pills.map(({ width: wanted, place }) => {
-    const [bias, tier] = place;
-    const scale = DEPTH_SCALE[depthOf(place)];
-    const reach = Math.abs(bias);
-    const side = pills.length > ROOMY && sideOf(place) !== "top";
-    const full2 = Math.min(side ? Math.floor((reach * width + OVERLAP_X) / (1 + reach) / scale) : width, wanted);
-    const own2 = full2 * scale;
-    const height = PILL_HEIGHT * scale;
-    return { left: width / 2 + bias * (width - own2) / 2 - own2 / 2, top: -tierUp(tier) - height, width: own2, height, scale, full: full2, raised: 0 };
+function depthsOf(places) {
+  const rows2 = [...new Set(places.map((name) => RING2[name][1]))].sort((a, b) => b - a);
+  return places.map((name) => {
+    const at = rows2.indexOf(RING2[name][1]);
+    return Math.min(at, Math.round(at * (DEPTH_SCALE.length - 1) / Math.max(1, rows2.length - 1)));
   });
-  const rising = boxes.map((_, index) => index).sort((a, b) => boxes[b].top + boxes[b].height - boxes[a].top - boxes[a].height || a - b);
-  const settled = [];
-  for (const index of rising) {
-    const box = boxes[index];
-    for (let blocker; (blocker = settled.find((other) => !apart(box, other))) !== void 0; ) {
-      const top = blocker.top - box.height + OVERLAP_Y * box.scale;
-      box.raised += box.top - top;
-      box.top = top - 0.01;
-    }
-    settled.push(box);
-  }
-  return boxes;
+}
+function ringPills(width, avatar, places, widths) {
+  const rx = avatar.width / 2 + RING_GAP;
+  const ry = avatar.height / 2 + RING_GAP;
+  const row = Math.max(PILL_HEIGHT + 3, avatar.height / 2 + 4);
+  const depths = depthsOf(places);
+  return places.map((name, index) => {
+    const [side, rows2] = RING2[name];
+    const scale = DEPTH_SCALE[depths[index]];
+    const height = PILL_HEIGHT * scale;
+    const beside = places.some((other) => RING2[other][1] === Math.sign(rows2));
+    const y = side === "middle" ? Math.sign(rows2) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows2 * row;
+    const near2 = Math.max(0, Math.abs(y) - height / 2);
+    const inner = side === "middle" ? 0 : Math.max(4, ry > near2 ? rx * Math.sqrt(1 - (near2 / ry) ** 2) : 0);
+    const full2 = Math.min(widths[index], side === "middle" ? width : Math.floor((width / 2 - inner + RING_BLEED) / scale));
+    const own2 = full2 * scale;
+    const left = side === "middle" ? width / 2 - own2 / 2 : side === "left" ? width / 2 - inner - own2 : width / 2 + inner;
+    return { left, top: avatar.height / 2 + y - height / 2, width: own2, height, scale, full: full2, depth: depths[index] };
+  });
+}
+function outward(width, avatar, box) {
+  const x = box.left + box.width / 2 - width / 2;
+  const y = box.top + box.height / 2 - avatar.height / 2;
+  const length = Math.hypot(x, y) || 1;
+  return { dx: x / length, dy: y / length };
 }
 var sameRow = (a, b) => a?.label === b?.label && a?.state === b?.state;
 function placeThoughts(previous, rows2, animate) {
@@ -38096,41 +38105,39 @@ function seatFan(before, keys2, world) {
   const kept2 = new Map(stays ? keys2.filter((key) => before.seats.has(key)).map((key) => [key, before.seats.get(key)]) : []);
   const fresh = keys2.filter((key) => !kept2.has(key));
   const taken = new Set(kept2.values());
-  const free = FAN[count].map((_, seat) => seat).filter((seat) => !taken.has(seat));
-  const was = before ? fanPlaces(before.count, before.mirrored) : [];
-  const widest = keys2.reduce((a, b) => world.widths.get(b) > world.widths.get(a) ? b : a);
+  const free = RINGS[count][0].map((_, seat) => seat).filter((seat) => !taken.has(seat));
+  const was = before ? RINGS[before.count][before.ring] : [];
   const running = world.running ?? /* @__PURE__ */ new Set();
   let best = null;
-  for (const mirrored of stays ? [before.mirrored] : [false, true]) {
-    const places = fanPlaces(count, mirrored);
-    const highest = places.reduce((top, place, seat) => place[1] > places[top][1] ? seat : top, 0);
+  for (const ring of stays ? [before.ring] : RINGS[count].keys()) {
+    const places = RINGS[count][ring];
+    const depths = depthsOf(places);
     const seated = (order2) => {
       const seats = new Map(kept2);
       fresh.forEach((key, index) => seats.set(key, order2[index]));
-      const boxes = fanPills(world.width, keys2.map((key) => ({ width: world.widths.get(key), place: places[seats.get(key)] })));
-      const sum = (value) => keys2.reduce((total, key, index) => total + value(key, boxes[index]), 0);
+      const widths = places.map(() => 0);
+      for (const [key, seat] of seats) widths[seat] = world.widths.get(key);
+      const boxes = ringPills(world.width, world.avatar, places, widths);
+      const sum = (value) => keys2.reduce((total, key) => total + value(key, seats.get(key)), 0);
       const cost = [
-        sum((key) => {
-          const side = before?.seats.has(key) ? sideOf(was[before.seats.get(key)]) : "top";
-          const next = sideOf(places[seats.get(key)]);
-          return side !== "top" && next !== "top" && side !== next ? 1 : 0;
+        sum((key, seat) => before?.seats.has(key) && across(was[before.seats.get(key)], places[seat]) ? 1 : 0),
+        sum((key, seat) => {
+          const lost = Math.min(world.width, world.widths.get(key)) - boxes[seat].full;
+          return lost >= 1 ? 1 + Math.round(lost / 8) : 0;
         }),
-        Math.round(sum((key, box) => Math.min(world.width, world.widths.get(key)) - box.full) / 8),
-        sum((key) => running.has(key) ? depthOf(places[seats.get(key)]) : 0),
-        Math.round(sum((_, box) => box.raised)),
-        Math.round(sum((key, box) => {
+        sum((key, seat) => running.has(key) ? depths[seat] : 0),
+        ring,
+        Math.round(sum((key, seat) => {
           const from = world.centers.get(key);
-          return from ? Math.hypot(box.left + box.width / 2 - from.x, box.top + box.height / 2 - from.y) : 0;
-        })),
-        seats.get(widest) === highest ? 0 : 1,
-        mirrored ? 1 : 0
+          return from ? Math.hypot(boxes[seat].left + boxes[seat].width / 2 - from.x, boxes[seat].top + boxes[seat].height / 2 - from.y) : 0;
+        }))
       ];
-      return { count, mirrored, seats, cost, order: order2 };
+      return { count, ring, seats, cost, order: order2 };
     };
-    const nearest = [...free].sort((a, b) => places[a][1] - places[b][1]);
-    const eager = fresh.map((key, index) => [key, index]).sort(([a, i], [b, j]) => running.has(b) - running.has(a) || world.widths.get(a) - world.widths.get(b) || i - j);
+    const eager = fresh.map((_, index) => index).sort((i, j) => running.has(fresh[j]) - running.has(fresh[i]) || i - j);
+    const nearest = [...free].sort((a, b) => depths[a] - depths[b] || a - b);
     const start = [];
-    eager.forEach(([, index], at) => {
+    eager.forEach((index, at) => {
       start[index] = nearest[at];
     });
     for (const first of [free.slice(0, fresh.length), start]) {
@@ -38151,7 +38158,7 @@ function seatFan(before, keys2, world) {
       if (best === null || cheaper(here.cost, best.cost)) best = here;
     }
   }
-  return { count, mirrored: best.mirrored, seats: best.seats };
+  return { count, ring: best.ring, seats: best.seats };
 }
 var px = (value) => `${round2(value)}px`;
 var styleOf = (node) => node.ownerDocument.defaultView.getComputedStyle(node);
@@ -38163,19 +38170,22 @@ function createFanMotion(env) {
   const unframe = env.unframe ?? ((id) => cancelAnimationFrame(id));
   const observe = env.observe ?? ((run2) => typeof ResizeObserver === "function" ? new ResizeObserver(run2) : null);
   const lift = createSpring(shape);
+  const drop = createSpring(shape);
   const pills = /* @__PURE__ */ new Map();
   let stage = null;
   let observer = null;
   let seating = null;
   let drawn2 = [];
-  let world = { width: 0 };
+  let world = { width: 0, avatar: { width: 0, height: 0 } };
   let watched = /* @__PURE__ */ new Set();
   let laid = false;
   let tick2 = null;
   let last = 0;
   function paint() {
-    if (lift.value === 0 && drawn2.length === 0) stage.style.removeProperty("--bt-thought-lift");
-    else stage.style.setProperty("--bt-thought-lift", px(lift.value));
+    for (const [name, room2] of [["--bt-thought-lift", lift], ["--bt-thought-drop", drop]]) {
+      if (room2.value === 0 && drawn2.length === 0) stage.style.removeProperty(name);
+      else stage.style.setProperty(name, px(room2.value));
+    }
     for (const { key, slot } of drawn2) {
       const { x, y } = pills.get(key);
       slot.style.transform = x.moving || y.moving ? `translate(${round2(x.value)}px,${round2(y.value)}px)` : "";
@@ -38186,13 +38196,13 @@ function createFanMotion(env) {
     if (!stage) return;
     const seconds = Math.min(0.5, Math.max(1e-3, (time - last) / 1e3));
     last = time;
-    let moving = lift.step(seconds);
+    let moving = [lift.step(seconds), drop.step(seconds)].some(Boolean);
     for (const pill2 of pills.values()) moving = [pill2.x.step(seconds), pill2.y.step(seconds)].some(Boolean) || moving;
     paint();
     if (moving) tick2 = frame2(step);
   }
   function enter({ slot }, box, order2) {
-    const back = { x: (world.width / 2 - box.x - box.full / 2) * 0.8, y: (-box.y - PILL_HEIGHT / 2) * 0.8 };
+    const back = { x: (world.width / 2 - box.x - box.full / 2) * 0.8, y: (world.avatar.height / 2 - box.y - PILL_HEIGHT / 2) * 0.8 };
     slot.firstElementChild?.animate?.([
       { opacity: 0, transform: `translate(${round2(back.x)}px,${round2(back.y)}px) scale(.3)` },
       { opacity: 1, offset: 0.45 },
@@ -38209,16 +38219,19 @@ function createFanMotion(env) {
       chip: node.querySelector(".bt-thoughts-chip"),
       label: node.querySelector(".bt-thoughts-label")
     }));
-    world = { width: stage.clientWidth };
+    world = { width: stage.clientWidth, avatar: { width: face?.offsetWidth ?? 0, height: face?.offsetHeight ?? 0 } };
     const keys2 = drawn2.map((entry) => entry.key);
     const widths = new Map(drawn2.map(({ key, slot, chip, label }) => {
       const open = slot.dataset.overlay !== void 0 && pills.has(key);
       return [key, open ? pills.get(key).width : laidWidth(chip) + edges(slot.firstElementChild) + Math.max(0, label.scrollWidth - label.clientWidth)];
     }));
     const centers = new Map([...pills].map(([key, pill2]) => [key, { x: pill2.box.left + pill2.box.width / 2, y: pill2.box.top + pill2.box.height / 2 }]));
-    seating = seatFan(seating, keys2, { width: world.width, widths, centers, running: new Set(drawn2.filter((entry) => entry.node.dataset.state === "running").map((entry) => entry.key)) });
-    const places = seating ? fanPlaces(seating.count, seating.mirrored) : [];
-    const boxes = fanPills(world.width, keys2.map((key) => ({ width: widths.get(key), place: places[seating.seats.get(key)] })));
+    seating = seatFan(seating, keys2, { ...world, widths, centers, running: new Set(drawn2.filter((entry) => entry.node.dataset.state === "running").map((entry) => entry.key)) });
+    const places = seating ? RINGS[seating.count][seating.ring] : [];
+    const seats = places.map(() => 0);
+    for (const key of keys2) seats[seating.seats.get(key)] = widths.get(key);
+    const rings = ringPills(world.width, world.avatar, places, seats);
+    const boxes = keys2.map((key) => rings[seating.seats.get(key)]);
     const quiet = still() || frame2 === null;
     const moving = glide2 && laid && !quiet;
     const entering = [];
@@ -38243,7 +38256,10 @@ function createFanMotion(env) {
       const place = places[seating.seats.get(entry.key)];
       entry.node.dataset.place = String(seating.seats.get(entry.key));
       entry.node.dataset.side = sideOf(place);
-      entry.node.dataset.depth = String(depthOf(place));
+      entry.node.dataset.depth = String(box.depth);
+      const { dx, dy } = outward(world.width, world.avatar, box);
+      entry.node.style.setProperty("--bt-thought-dx", String(round2(dx, 3)));
+      entry.node.style.setProperty("--bt-thought-dy", String(round2(dy, 3)));
       entry.slot.style.setProperty("--bt-thought-scale", String(box.scale));
       entry.slot.style.setProperty("--bt-thought-z", String(1 + boxes.filter((other) => other.top + other.height < box.top + box.height).length));
       const card = Math.min(world.width, Math.max(box.full, CARD_WIDTH, Math.min(widths.get(entry.key) + CHEVRON, CARD_LABEL_WIDTH)));
@@ -38252,14 +38268,19 @@ function createFanMotion(env) {
       if (box.full < widths.get(entry.key)) entry.slot.style.setProperty("--bt-thought-max", px(box.full));
       else entry.slot.style.removeProperty("--bt-thought-max");
       entry.slot.style.setProperty("--bt-thought-w", px(box.full));
-      entry.slot.style.setProperty("--bt-thought-in", px(clamp6(box.x, 0, world.width - box.full) - box.x));
+      entry.slot.style.setProperty("--bt-thought-in", px(clamp6(box.x, -RING_BLEED, world.width + RING_BLEED - box.full) - box.x));
       entry.slot.style.setProperty("--bt-thought-card-w", px(card));
       entry.slot.style.setProperty("--bt-thought-card-x", px(clamp6(box.x + box.full / 2 - card / 2, 0, world.width - card) - box.x));
     });
-    const room2 = boxes.reduce((most, box) => Math.max(most, -box.top), 0);
-    if (moving) lift.target = room2;
-    else if (!laid || quiet) lift.jump(room2);
-    else Object.assign(lift, { value: lift.value + room2 - lift.target, target: room2 });
+    const rooms = [
+      [lift, boxes.reduce((most, box) => Math.max(most, -box.top), 0)],
+      [drop, boxes.reduce((most, box) => Math.max(most, box.top + box.height - world.avatar.height), 0)]
+    ];
+    for (const [side, room2] of rooms) {
+      if (moving) side.target = room2;
+      else if (!laid || quiet) side.jump(room2);
+      else Object.assign(side, { value: side.value + room2 - side.target, target: room2 });
+    }
     laid = true;
     paint();
     entering.forEach((index, order2) => enter(drawn2[index], boxes[index], order2));
@@ -38267,7 +38288,7 @@ function createFanMotion(env) {
     for (const node of watched) if (!sized2.has(node)) observer?.unobserve(node);
     for (const node of sized2) if (!watched.has(node)) observer?.observe(node);
     watched = sized2;
-    const going = lift.moving || [...pills.values()].some((pill2) => pill2.x.moving || pill2.y.moving);
+    const going = lift.moving || drop.moving || [...pills.values()].some((pill2) => pill2.x.moving || pill2.y.moving);
     if (going && !quiet && tick2 === null) {
       last = now();
       tick2 = frame2(step);
@@ -38291,6 +38312,7 @@ function createFanMotion(env) {
       drawn2 = [];
       pills.clear();
       lift.jump(0);
+      drop.jump(0);
     },
     sync
   };
@@ -38448,7 +38470,7 @@ var LESS_EFFECTS = "body:is([data-bt-effects=reduced],[data-bt-effects=off])";
 var BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-top:var(--bt-thought-lift,0px);margin-bottom:16px}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,0px) var(--bt-thought-drop,0px);margin-bottom:16px}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{
@@ -38518,7 +38540,7 @@ var BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts-panel:focus{outline:none}
 .bt-thoughts-panel:focus-visible{outline:1px solid var(--bt-accent);outline-offset:-2px;border-radius:8px}
 @keyframes bt-thought-float{0%,100%{translate:0 1.5px}50%{translate:0 -1.5px}}
-@keyframes bt-thought-leave{to{opacity:0;transform:translateY(-6px)}}
+@keyframes bt-thought-leave{to{opacity:0;transform:translate(calc(var(--bt-thought-dx,0)*6px),calc(var(--bt-thought-dy,0)*6px))}}
 @media(prefers-reduced-motion:no-preference){
   ${FULL_EFFECTS} .bt-thoughts-thought[data-state=running]>.bt-thoughts-slot{animation:bt-thought-float var(--bt-thought-period,5s) ease-in-out var(--bt-thought-phase,0s) infinite}
   ${FULL_EFFECTS} .bt-thoughts-thought>.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay]){animation-play-state:paused}
@@ -42054,7 +42076,7 @@ var import_react57 = require("react");
 var HEAT_WEEKS = 53;
 var TOP_SERIES = 7;
 var RING_R = 42;
-var RING2 = 2 * Math.PI * RING_R;
+var RING3 = 2 * Math.PI * RING_R;
 var rangeLabel = (id) => ({ "24h": t("24 hours"), "7d": t("7 days"), "30d": t("30 days"), "12w": t("12 weeks"), "12m": t("12 months") })[id];
 var unitLabel = (unit) => ({ hour: t("Per hour"), day: t("Per day"), week: t("Per week"), month: t("Per month") })[unit];
 var MODEL_INKS = ["deepseek", "tangerine", "green", "violet", "sky", "rose", "yellow", "cyan", "magenta", "brown"];
@@ -42320,7 +42342,7 @@ function ListCard({ title, count, index, children }) {
   );
 }
 function Profile({ face, share, range }) {
-  const arc2 = Math.max(0, Math.min(1, share)) * RING2;
+  const arc2 = Math.max(0, Math.min(1, share)) * RING3;
   return (0, import_react57.createElement)(
     "section",
     { className: "bt-us-profile" },
@@ -42336,7 +42358,7 @@ function Profile({ face, share, range }) {
           face.stops.map(([offset, color]) => (0, import_react57.createElement)("stop", { key: offset, offset, stopColor: color }))
         )) : null,
         (0, import_react57.createElement)("circle", { className: "bt-us-ring-track", cx: 48, cy: 48, r: RING_R }),
-        arc2 > 0 ? (0, import_react57.createElement)("circle", { className: "bt-us-ring-arc", cx: 48, cy: 48, r: RING_R, style: { stroke: face.stops ? "url(#bt-us-ring-paint)" : face.paint, strokeDasharray: `${arc2} ${RING2}` } }) : null
+        arc2 > 0 ? (0, import_react57.createElement)("circle", { className: "bt-us-ring-arc", cx: 48, cy: 48, r: RING_R, style: { stroke: face.stops ? "url(#bt-us-ring-paint)" : face.paint, strokeDasharray: `${arc2} ${RING3}` } }) : null
       ),
       (0, import_react57.createElement)("span", { className: "bt-us-ring-face" }, face.glyph(64))
     ),
@@ -42906,7 +42928,7 @@ button.bt-us-row:hover{background:var(--bt-hover)}
 @keyframes bt-us-drop{from{opacity:0;transform:translateY(-4px) scale(.96)}}
 @keyframes bt-us-fade{from{opacity:0}}
 @keyframes bt-us-cell{from{opacity:0;transform:scale(.5)}}
-@keyframes bt-us-ring{from{stroke-dasharray:0 ${Math.ceil(RING2)}}}
+@keyframes bt-us-ring{from{stroke-dasharray:0 ${Math.ceil(RING3)}}}
 @keyframes bt-us-pulse{50%{opacity:.25}}
 @keyframes bt-us-shine{from{background-position:200% 0}to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.bt-us *,.bt-us *::before{animation:none!important;transition:none!important}}
