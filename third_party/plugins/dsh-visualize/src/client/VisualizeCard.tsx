@@ -44,6 +44,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { visualizeMetaFrom, visualizeMetaFromArgs, type VisualizeMeta } from '../fragment.ts'
+import { canConfine } from '../confine.ts'
 import { buildFrameDoc, HEIGHT_MESSAGE_TYPE, type FrameVariant } from '../shell.ts'
 import { PROMPT_INTERVAL_MS, readerIsInFrame, readPromptMessage, type PromptSink } from './prompt-bridge.ts'
 import { buildWindowDoc, FRAME_SANDBOX } from '../window-doc.ts'
@@ -51,7 +52,7 @@ import { resolveTheme } from './theme.ts'
 import { liveStyle, noteSettledStyle } from './style.ts'
 import { useCardImages } from './images.ts'
 import { cardStateKey, cardStates, readStateMessage } from './card-state.ts'
-import { useDataRelay, useDataToken, useFollowing, useStill, withLatest, type LatestReadings, type LiveData, type LivePlace } from './data-bridge.ts'
+import { confinedData, useDataRelay, useDataToken, useFollowing, useStill, withLatest, type LatestReadings, type LiveData, type LivePlace } from './data-bridge.ts'
 import { documentLang, settingsLang, translator, type SettingsLang, type VisualizeLocaleInjected } from './settings-locale.ts'
 import type { BubbleCalls } from './BotCard.tsx'
 
@@ -134,7 +135,7 @@ export function openInWindow(meta: VisualizeMeta, callId: string, stateKey?: str
     variant,
     savedState: stateKey === undefined ? undefined : cardStates.read(stateKey),
     // A tab keeps the readings recorded with the card.
-    data: meta.data,
+    data: confinedData(meta.data),
   })
   const background = (variant === 'page' ? themeVars.page : themeVars.card) ?? ''
   const page = buildWindowDoc({ frameDoc, title: meta.title, colorScheme, background, variant })
@@ -267,14 +268,14 @@ function useFrameDoc(
   // One token per document, so it changes exactly when the document does.
   const dataToken = useDataToken(
     [meta.fragment, meta.title, meta.style, reportToken, variant, promptable, themeKey, savedState, savesState, still, dataKey],
-    latest !== undefined && meta.data !== undefined,
+    latest !== undefined && meta.data !== undefined && canConfine(),
   )
   return useMemo(() => {
     const doc = buildFrameDoc({
       fragment: meta.fragment, title: meta.title, themeVars: theme.themeVars, colorScheme: theme.colorScheme,
       reportToken, variant, style: meta.style, promptable, savedState, savesState, still,
       // As with saved state, read only when the document changes for its own reasons.
-      data: latest === undefined ? meta.data : withLatest(meta.data, latest), dataToken,
+      data: confinedData(latest === undefined ? meta.data : withLatest(meta.data, latest)), dataToken,
     })
     return { doc, colorScheme: theme.colorScheme, dataToken }
   }, [meta.fragment, meta.title, meta.style, reportToken, variant, promptable, themeKey, savedState, savesState, still, dataKey, dataToken, latest])

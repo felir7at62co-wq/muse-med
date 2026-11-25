@@ -9,7 +9,9 @@
  * inside: inline script/style plus a fixed CDN allowlist, no fetch/XHR/
  * WebSocket (`connect-src` covers only blob/data), no nested frames, no form
  * posts. The allowlist is a protocol constant shared with the bundled skill
- * text, not configuration.
+ * text, not configuration. A card that declared live sources holds figures of
+ * the team, so its document gets no host at all and stands inside one that
+ * keeps it there (confine.ts).
  *
  * @module @nagi-ovo/dsh-visualize/shell
  */
@@ -18,6 +20,7 @@ import { FRAME_CSS, PAGE_CSS } from './frame-css.ts'
 import { DEFAULT_STYLE, STYLES, type StyleId } from './style.ts'
 import { KIT_CSS } from './kit.ts'
 import { vizHelperScript, type CardState } from './viz-helper.ts'
+import { confineDoc, guardScript, GUARD_CSP, LIVE_FRAME_CSP, withoutDenied } from './confine.ts'
 import type { CardData } from './data-protocol.ts'
 
 /** CDN origins a fragment may load static resources from. */
@@ -136,15 +139,16 @@ export function buildFrameDoc(options: FrameDocOptions): string {
     .filter(([, value]) => value.length > 0)
     .map(([name, value]) => `--dsh-viz-${name}: ${value};`)
     .join(' ')
-  return `<!doctype html>
+  const live = options.data !== undefined && options.data.length > 0
+  const doc = `<!doctype html>
 <html lang="en"${options.still === true ? ' data-viz-still' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">
-<title>${escapeHtml(options.title)}</title>
-${style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
+${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta http-equiv="Content-Security-Policy" content="${live ? `${LIVE_FRAME_CSP}; ${GUARD_CSP}` : FRAME_CSP}">
+${live ? `<script>${guardScript()}</script>\n` : ''}<title>${escapeHtml(options.title)}</title>
+${live || style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCss === undefined ? '' : `\n${style.extraCss}`}</style>
 <script>${vizHelperScript(style.id, style.chart, options.promptable === true ? options.reportToken : undefined, {
@@ -153,11 +157,12 @@ ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCs
   }, { declared: options.data, token: options.dataToken })}</script>
 </head>
 <body>
-${options.fragment}
+${live ? withoutDenied(options.fragment) : options.fragment}
 <script>${heightReporter(options.reportToken)}</script>
 </body>
 </html>
 `
+  return live ? confineDoc(doc, options.colorScheme) : doc
 }
 
 /**

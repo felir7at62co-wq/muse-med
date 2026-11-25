@@ -10,6 +10,16 @@
 
 import { JSDOM } from 'jsdom'
 
+/**
+ * The document a card's fragment runs in: a live card's stands inside another one.
+ * @param doc - the srcdoc string.
+ * @returns the inner document, or the same one where there is no other.
+ */
+export function innerDoc(doc: string): string {
+  const held = /<body><iframe sandbox="allow-scripts"[^>]* srcdoc="([^"]*)"/u.exec(doc)?.[1]
+  return held === undefined ? doc : held.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
+}
+
 /** A running frame. */
 export interface RunningFrame {
   window: Window & typeof globalThis & Record<string, unknown>
@@ -27,7 +37,7 @@ export interface RunningFrame {
  */
 export function runFrame(doc: string, setup?: (window: Window & typeof globalThis) => void): RunningFrame {
   const posted: unknown[] = []
-  const dom = new JSDOM(doc, {
+  const dom = new JSDOM(innerDoc(doc), {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(window) {

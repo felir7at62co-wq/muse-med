@@ -22,6 +22,7 @@
  * @module @nagi-ovo/dsh-visualize/lint
  */
 
+import { DENIED_ELEMENTS } from './confine.ts'
 import { RESOURCE_ORIGINS } from './shell.ts'
 
 /** Whether a finding blocks the call or only accompanies the rendered card. */
@@ -103,6 +104,16 @@ export const LINT_RULES = {
     severity: 'error',
     message: 'image from a host the card blocks',
     fix: 'write data-viz-src="<the same URL>" instead of src; the tool fetches the image and embeds it in the card',
+  },
+  VZ012: {
+    severity: 'error',
+    message: 'a card with live sources loads nothing from outside',
+    fix: 'inline it, or draw it with SVG or canvas; fonts are the system ones',
+  },
+  VZ013: {
+    severity: 'error',
+    message: 'a card with live sources holds no frame, object, link, meta or base element',
+    fix: 'delete the element',
   },
   VZ101: {
     severity: 'warn',
@@ -192,11 +203,12 @@ export interface LintReport {
  * Lint one fragment against the inline contract.
  * @param fragment - the markup the card would render.
  * @param maxBytes - deployment size ceiling for one fragment.
+ * @param live - whether the card declares live sources, and so loads nothing from outside.
  * @returns the size and every finding; the caller decides what to reject.
  */
-export function lintFragment(fragment: string, maxBytes: number): LintReport {
+export function lintFragment(fragment: string, maxBytes: number, live = false): LintReport {
   const sizeBytes = new TextEncoder().encode(fragment).length
-  const sink = new FindingSink(fragment)
+  const sink = new FindingSink(fragment, live)
   if (fragment.trim().length === 0) {
     sink.add('VZ001', 0, 0)
     return { sizeBytes, findings: sink.sorted() }
@@ -238,6 +250,7 @@ const RULE_STAGES: readonly (readonly [string, (doc: Doc, sink: FindingSink) => 
   ['escaped-markup', (doc, sink) => checkEscapedMarkup(doc, sink)],
   ['resources', (doc, sink) => checkResources(doc, sink)],
   ['forms', (doc, sink) => checkForms(doc, sink)],
+  ['live', (doc, sink) => checkLive(doc, sink)],
   ['scripts', (doc, sink) => checkScripts(doc, sink)],
   ['styles', (doc, sink) => checkStyles(doc, sink)],
   ['ids', (doc, sink) => checkIds(doc, sink)],
@@ -360,7 +373,11 @@ class FindingSink {
   /** Index into {@link items} per code and offset. */
   private readonly seen = new Map<string, number>()
 
-  constructor(src: string) {
+  /**
+   * @param src - the fragment.
+   * @param live - whether the card declares live sources, and so loads nothing from outside.
+   */
+  constructor(src: string, readonly live = false) {
     this.src = src
     for (let i = src.indexOf('\n'); i !== -1; i = src.indexOf('\n', i + 1)) this.lineStarts.push(i + 1)
   }
@@ -988,6 +1005,14 @@ function checkSkeleton(doc: Doc, sink: FindingSink): void {
   }
 }
 
+/** VZ013: an element the document of a card with live sources never holds. */
+function checkLive(doc: Doc, sink: FindingSink): void {
+  if (!sink.live) return
+  for (const tag of doc.tags) {
+    if (!tag.closing && DENIED_ELEMENTS.some(name => name === tag.name)) sink.add('VZ013', tag.start, tag.name.length + 1, `<${tag.name}>`)
+  }
+}
+
 /** Escape sequences that only appear in markup when it was JSON-stringified. */
 const ESCAPE_SEQ = /\\[nrt]/gu
 
@@ -1141,7 +1166,11 @@ function reportUrl(
     return
   }
   const host = parsed.host.toLowerCase()
-  if (!ALLOWED_HOSTS.includes(host)) {
+  if (sink.live && !image) {
+    sink.add('VZ012', at, url.length, host || url, cap)
+    return
+  }
+  if (sink.live || !ALLOWED_HOSTS.includes(host)) {
     // Any http(s) image can be embedded by the tool; other schemes cannot.
     const embeddable = image && (scheme === undefined || scheme === 'http' || scheme === 'https')
     sink.add(embeddable ? 'VZ011' : 'VZ005', at, url.length, `${host || url} is not on the allowlist`, cap)

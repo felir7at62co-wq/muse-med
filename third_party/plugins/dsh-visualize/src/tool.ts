@@ -289,7 +289,7 @@ export function visualizeTool(
       const uses = declaredUses(args.uses?.data ?? [], bridge())
       // Coded lint: errors throw (nothing renders or is written), warnings ride on the result.
       const sessionId = exec.agent?.session.header?.id
-      const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId, base })
+      const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId, base, live: uses.length > 0 })
       assertDeclared(fragment, uses)
       // A patched card keeps its identity only if the caller restates it, so
       // the title is required on update rather than silently re-defaulted.

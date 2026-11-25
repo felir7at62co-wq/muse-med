@@ -44,6 +44,8 @@ export interface LintGateInput {
   readonly sessionId: string | undefined
   /** For an update, the card before the patch; undefined for a create. */
   readonly base?: string | undefined
+  /** Whether the card declares live sources, and so loads nothing from outside. */
+  readonly live?: boolean | undefined
 }
 
 /** A passed check. */
@@ -65,7 +67,7 @@ export class FragmentLintGate {
    * @throws Error with the coded findings when any error remains.
    */
   check(input: LintGateInput): LintGatePass {
-    const { sizeBytes, findings } = lintFragment(input.fragment, input.maxBytes)
+    const { sizeBytes, findings } = lintFragment(input.fragment, input.maxBytes, input.live)
     const placed = input.base === undefined
       ? findings.map(finding => ({ finding, origin: 'new' as const }))
       : placeAgainstBase(findings, input.fragment, input.base, input.maxBytes)

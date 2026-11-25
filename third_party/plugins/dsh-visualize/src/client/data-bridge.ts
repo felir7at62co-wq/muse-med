@@ -11,7 +11,8 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, readDataMessage, type CardData, type DataParams, type DataReading } from '../data-protocol.ts'
+import { canConfine } from '../confine.ts'
+import { dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, readDataMessage, UNCONFINED_TEXT, type CardData, type DataParams, type DataReading } from '../data-protocol.ts'
 import type { DataFeed, DataHold } from './data-feed.ts'
 
 /** Where a card stands among the mounted cards of its group. */
@@ -127,6 +128,16 @@ export function useDataToken(deps: readonly unknown[], answered: boolean): strin
  */
 export function withLatest(data: readonly CardData[] | undefined, latest: LatestReadings): CardData[] | undefined {
   return data?.map(entry => ({ ...entry, reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading }))
+}
+
+/**
+ * The declared sources as a frame may have them: without any reading where the
+ * browser cannot keep the frame's document from the network.
+ * @param data - the sources with their readings.
+ * @returns the sources a frame starts from.
+ */
+export function confinedData(data: readonly CardData[] | undefined): readonly CardData[] | undefined {
+  return data === undefined || canConfine() ? data : data.map(entry => ({ ...entry, reading: { at: entry.reading.at, failure: UNCONFINED_TEXT } }))
 }
 
 /** One subscription a frame opened, and the read behind it while the card follows. */

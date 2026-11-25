@@ -121,6 +121,19 @@ describe('uses', () => {
     expect(written).toEqual([])
   })
 
+  it('refuses anything from outside in a card with live sources, and nothing else', async () => {
+    const { call } = setup()
+    const uses = { data: [{ source: 'board' }] }
+    for (const outside of ['<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kalam">', '<style>@import url(https://esm.sh/x@1.0.0/y.css);</style>']) {
+      await expect(call({ fragment: CARD + outside, uses })).rejects.toThrow('VZ012')
+    }
+    await expect(call({ fragment: CARD + '<img src="https://cdn.jsdelivr.net/a.png" alt="a">', uses })).rejects.toThrow('VZ011')
+    for (const held of ['<iframe srcdoc="x"></iframe>', '<link rel="preconnect" href="#">', '<meta http-equiv="refresh" content="1">', '<object></object>']) {
+      await expect(call({ fragment: CARD + held, uses })).rejects.toThrow('VZ013')
+    }
+    expect((await call({ fragment: '<p id="y"></p><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>' }))['path']).toBeDefined()
+  })
+
   it('counts a source declared twice once', async () => {
     const { call } = setup()
     expect((await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'board', params: {} }] } }))['data']).toHaveLength(1)

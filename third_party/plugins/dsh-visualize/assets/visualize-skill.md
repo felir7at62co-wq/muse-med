@@ -200,6 +200,10 @@ dshViz.data('source_name', { q: text }, function (data, info) { draw(data); });
   a time, and a source `uses` does not declare answers nothing.
 - The tool result says what each source reported when the card was made.
   On update, restate `uses`.
+- A card that declares sources loads nothing from outside: no script, style,
+  font or image from any host, the CDNs included. Its fonts are the system
+  ones, and it draws with HTML, SVG or canvas. It holds no frame, object,
+  link, meta or base element, and its script can make none.
 
 ## Moving parts
 

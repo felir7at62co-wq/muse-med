@@ -10,13 +10,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
+import { DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, UNCONFINED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
 import type { VisualizeMeta } from '../src/fragment.ts'
 import { buildFrameDoc } from '../src/shell.ts'
 import { createLiveCards, type LiveData } from '../src/client/data-bridge.ts'
 import type { DataWatch } from '../src/client/data-feed.ts'
 import { Frame, openInWindow } from '../src/client/VisualizeCard.tsx'
-import { runFrame } from './run-frame.ts'
+import { innerDoc, runFrame } from './run-frame.ts'
 
 const DATA: CardData[] = [
   { source: 'board', label: '转写', params: {}, reading: { at: 1_764_000_000_000, data: { n: 3 } } },
@@ -97,6 +97,7 @@ describe('around the frame', () => {
   let watched: { watch: DataWatch; show: (reading: DataReading) => void; open: boolean; seen: boolean[] }[]
   let live: LiveData
   beforeEach(() => {
+    vi.stubGlobal('trustedTypes', {})
     watched = []
     live = {
       cards: createLiveCards(),
@@ -125,13 +126,14 @@ describe('around the frame', () => {
     const draw = () => act(() => root.render(<Frame meta={meta(data, path)} callId={`call-${seq}`} place={{ live, sessionId: session ?? undefined, seq, callId: `call-${seq}` }} lang="zh" />))
     draw()
     const frame = () => at.querySelector('iframe')!
-    const token = () => /var DATA_TOKEN = "([^"]+)"/u.exec(frame().getAttribute('srcdoc')!)?.[1]
+    const doc = () => innerDoc(frame().getAttribute('srcdoc')!)
+    const token = () => /var DATA_TOKEN = "([^"]+)"/u.exec(doc())?.[1]
     const posted: unknown[] = []
     const listen = () => vi.spyOn(frame().contentWindow!, 'postMessage').mockImplementation(((message: unknown) => { posted.push(message) }) as never)
     const send = (message: object, source: unknown = frame().contentWindow) => act(() => {
       window.dispatchEvent(new MessageEvent('message', { data: { type: DATA_MESSAGE_TYPE, token: token(), op: 'open', id: 1, source: 'board', params: {}, ...message }, source: source as Window }))
     })
-    return { at, frame, token, send, posted, listen, draw, sources: () => at.querySelector('[data-visualize-sources]') }
+    return { at, frame, doc, token, send, posted, listen, draw, sources: () => at.querySelector('[data-visualize-sources]') }
   }
 
   it('reads a declared source for its own frame and hands the readings in', () => {
@@ -174,7 +176,7 @@ describe('around the frame', () => {
     act(() => root.render(<Frame meta={meta(DATA, 'loose')} callId="loose" place={{ live, sessionId: 's', seq: 9 }} lang="zh" />))
     const frame = loose.querySelector('iframe')!
     act(() => {
-      window.dispatchEvent(new MessageEvent('message', { data: { type: DATA_MESSAGE_TYPE, token: /var DATA_TOKEN = "([^"]+)"/u.exec(frame.getAttribute('srcdoc')!)?.[1], op: 'open', id: 1, source: 'board', params: {} }, source: frame.contentWindow }))
+      window.dispatchEvent(new MessageEvent('message', { data: { type: DATA_MESSAGE_TYPE, token: /var DATA_TOKEN = "([^"]+)"/u.exec(innerDoc(frame.getAttribute('srcdoc')!))?.[1], op: 'open', id: 1, source: 'board', params: {} }, source: frame.contentWindow }))
     })
     expect(watched).toHaveLength(1)
   })
@@ -219,15 +221,32 @@ describe('around the frame', () => {
     mount(DATA, 5)
     const time = new Date(1_764_000_900_000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     expect(older.sources()!.textContent).toBe(`转写 · 镜头 · ${time}`)
-    expect(older.frame().getAttribute('srcdoc')).not.toContain('"n":41')
+    expect(older.doc()).not.toContain('"n":41')
     const token = older.token()
     await act(async () => {
       document.body.style.colorScheme = 'dark'
       await Promise.resolve()
     })
-    expect(older.frame().getAttribute('srcdoc')).toContain('"n":41')
+    expect(older.doc()).toContain('"n":41')
     expect(older.token()).not.toBe(token)
     document.body.style.colorScheme = ''
+  })
+
+  it('gives a frame no reading, and asks for none, in a browser that cannot confine it', () => {
+    vi.unstubAllGlobals()
+    const card = mount(DATA, 1)
+    expect(card.doc()).toContain(UNCONFINED_TEXT)
+    expect(card.doc()).not.toContain('"n":3')
+    expect(card.token()).toBeUndefined()
+    let page: Blob | undefined
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: (blob: Blob) => { page = blob; return 'blob:x' } }))
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    openInWindow(meta(DATA), 'call-1')
+    return new Promise<void>((done) => {
+      const reader = new FileReader()
+      reader.onload = () => { expect(String(reader.result)).toContain(UNCONFINED_TEXT); expect(String(reader.result)).not.toContain('n&amp;quot;:3'); done() }
+      reader.readAsText(page!)
+    })
   })
 
   it('answers nothing outside a conversation, and shows no sources on a card without any', () => {
@@ -251,12 +270,12 @@ describe('around the frame', () => {
   it('draws without motion while the team asks for none', async () => {
     document.body.dataset['btEffects'] = 'off'
     const card = mount(DATA, 1)
-    expect(card.frame().getAttribute('srcdoc')).toContain('<html lang="en" data-viz-still>')
+    expect(card.doc()).toContain('<html lang="en" data-viz-still>')
     await act(async () => {
       document.body.dataset['btEffects'] = 'full'
       await Promise.resolve()
     })
-    expect(card.frame().getAttribute('srcdoc')).toContain('<html lang="en">')
+    expect(card.doc()).toContain('<html lang="en">')
     delete document.body.dataset['btEffects']
   })
 

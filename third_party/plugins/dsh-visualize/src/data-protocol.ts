@@ -71,6 +71,9 @@ export function followable<Use extends Pick<CardData, 'reading'>>(data: readonly
   return data.filter(entry => !isRefused(entry.reading))
 }
 
+/** Failure text in a browser that cannot keep a card's document from the network. */
+export const UNCONFINED_TEXT = '这个浏览器太旧，看不到实时数据'
+
 /** One source a card declared, and the reading its call recorded. */
 export interface CardData {
   source: string
