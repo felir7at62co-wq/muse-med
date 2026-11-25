@@ -192,7 +192,8 @@ dshViz.data('source_name', { q: text }, function (data, info) { draw(data); });
   that reads live data. `info.at` is when the reading was taken (ms),
   `info.live` whether it came after the card was made.
 - Where a source cannot be read, or this conversation may not have it,
-  `info.failure` says why and `data` is the last reading, or null.
+  `info.failure` says why and `data` is the last reading, or null. With
+  `data` null the card has no numbers; a 0 in it reads as a reading of 0.
 - Parameters in `uses` are fixed; a call in the card may add others. The
   recorded reading belongs to the declared parameters alone.
 - `dshViz.data` returns a function that stops it. A card holds at most 8 at

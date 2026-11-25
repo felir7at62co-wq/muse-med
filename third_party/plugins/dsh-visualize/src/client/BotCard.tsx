@@ -21,7 +21,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'bot.tool.card': {
       kind: 'keyed'
       scope: 'session'
-      owner: { callId: string; block: Extract<ToolCallOwnerProps, { phase: 'result' }>['block']; hold(this: void, draws: boolean): void }
+      owner: { callId: string; turn: number; block: Extract<ToolCallOwnerProps, { phase: 'result' }>['block']; hold(this: void, draws: boolean): void }
     }
   }
 }
@@ -73,11 +73,11 @@ export function useInBubble(calls: BubbleCalls | undefined, callIds: readonly st
   return callId => calls?.has(callId) === true
 }
 
-/** The settled card of one call; a card a later call patched draws there instead. */
-export function BotCard({ callId, block, hold, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }: PropsRuntime<'bot.tool.card'> & VisualizePromptInjected & VisualizeLocaleInjected) {
+/** The settled card of one call; a card a later call of its turn patched draws there instead. */
+export function BotCard({ callId, turn, block, hold, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }: PropsRuntime<'bot.tool.card'> & VisualizePromptInjected & VisualizeLocaleInjected) {
   const lang = useVisualizeLocale?.(snapshot => settingsLang(snapshot.active)) ?? documentLang()
   const meta = visualizeMetaFrom(block.meta)
-  const latest = useFollowingPath(visualizeLive, visualizeSession, meta?.path, block.seq)
+  const latest = useFollowingPath(visualizeLive, visualizeSession, turn, meta?.path, block.seq)
   const draws = meta !== undefined && latest
   useLayoutEffect(() => {
     hold(draws)

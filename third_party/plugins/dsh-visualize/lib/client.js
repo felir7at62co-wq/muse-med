@@ -2563,17 +2563,19 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			return (0, react.useSyncExternalStore)(live?.cards.subscribe ?? NEVER$1, () => placed && live.cards.newest(sessionId, seq));
 		}
 		/**
-		* Whether no later call of the conversation drew the same card: a patch keeps
-		* its card's path, and the patched card stands where it was patched.
+		* Whether no later call of the turn drew the same card: a patch keeps its
+		* card's path, and the patched card stands where it was patched. A later turn
+		* that draws the card again leaves the earlier one where it was.
 		* @param live - the register of mounted cards.
 		* @param sessionId - the conversation.
+		* @param turn - the call's turn.
 		* @param path - the card's path.
 		* @param seq - the call's position.
 		* @returns true for the latest call of its card.
 		*/
-		function useFollowingPath(live, sessionId, path, seq) {
+		function useFollowingPath(live, sessionId, turn, path, seq) {
 			const token = (0, react.useId)();
-			const key = live === void 0 || sessionId === void 0 || path === void 0 || path === "" ? void 0 : `${sessionId}\n${path}`;
+			const key = live === void 0 || sessionId === void 0 || path === void 0 || path === "" ? void 0 : `${sessionId}\n${String(turn)}\n${path}`;
 			(0, react.useLayoutEffect)(() => key === void 0 ? void 0 : live?.paths.note(key, token, seq), [
 				live,
 				key,
@@ -3912,11 +3914,11 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			(0, react.useSyncExternalStore)(calls?.subscribe ?? NEVER, () => callIds.filter((callId) => calls?.has(callId) === true).join("\n"));
 			return (callId) => calls?.has(callId) === true;
 		}
-		/** The settled card of one call; a card a later call patched draws there instead. */
-		function BotCard({ callId, block, hold, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }) {
+		/** The settled card of one call; a card a later call of its turn patched draws there instead. */
+		function BotCard({ callId, turn, block, hold, visualizePrompt, visualizeSession, visualizeLive, visualizeBubbles, useVisualizeLocale }) {
 			const lang = useVisualizeLocale?.((snapshot) => settingsLang(snapshot.active)) ?? documentLang();
 			const meta = visualizeMetaFrom(block.meta);
-			const latest = useFollowingPath(visualizeLive, visualizeSession, meta?.path, block.seq);
+			const latest = useFollowingPath(visualizeLive, visualizeSession, turn, meta?.path, block.seq);
 			const draws = meta !== void 0 && latest;
 			(0, react.useLayoutEffect)(() => {
 				hold(draws);

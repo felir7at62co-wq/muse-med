@@ -34,8 +34,8 @@ describe('a card in a bubble', () => {
     return { at, root, frames: () => at.querySelectorAll('iframe').length }
   }
   const live = (): LiveData => ({ feed: { watch: () => ({ seen() {}, release() {} }), dispose() {} }, cards: createLiveCards(), paths: createLiveCards() })
-  const card = (props: { callId?: string; seq?: number; meta?: unknown; hold?: (draws: boolean) => void; visualizeLive?: LiveData; visualizeBubbles?: ReturnType<typeof createBubbleCalls> }) => (
-    <BotCard {...{ callId: props.callId ?? 'c1', block: { seq: props.seq ?? 1, meta: 'meta' in props ? props.meta : meta() }, hold: props.hold ?? (() => {}), visualizeSession: 's', visualizeLive: props.visualizeLive, visualizeBubbles: props.visualizeBubbles } as never} />
+  const card = (props: { callId?: string; turn?: number; seq?: number; meta?: unknown; hold?: (draws: boolean) => void; visualizeLive?: LiveData; visualizeBubbles?: ReturnType<typeof createBubbleCalls> }) => (
+    <BotCard {...{ callId: props.callId ?? 'c1', turn: props.turn ?? 1, block: { seq: props.seq ?? 1, meta: 'meta' in props ? props.meta : meta() }, hold: props.hold ?? (() => {}), visualizeSession: 's', visualizeLive: props.visualizeLive, visualizeBubbles: props.visualizeBubbles } as never} />
   )
   const tail = (bubbles: ReturnType<typeof createBubbleCalls> | undefined) => (
     <TurnCards {...{
@@ -71,6 +71,13 @@ describe('a card in a bubble', () => {
     expect(patched.frames()).toBe(1)
     act(() => roots[1]!.unmount())
     expect(first.frames()).toBe(1)
+  })
+
+  it('keeps its place when a later turn draws the same card again', () => {
+    const shared = live()
+    const first = render(card({ visualizeLive: shared }))
+    const again = render(card({ callId: 'c2', turn: 2, seq: 9, visualizeLive: shared }))
+    expect([first.frames(), again.frames()]).toEqual([1, 1])
   })
 
   it('keeps a card without a path apart from any other', () => {

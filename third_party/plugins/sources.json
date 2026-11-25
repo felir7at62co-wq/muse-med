@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "447b6e5f81c5bae698eab75f68e98e8107d8c9fab1a55881f3ea1b47f055548c"
+          "sha256": "13f78e41e74e72ed4adc5748a3483d5885ebba2005f480539f65fa332aceb9b5"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -302,7 +302,7 @@
         },
         "assets/visualize-skill.md": {
           "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
-          "sha256": "b970c6b3535ce126d7d8e982b2adca740b4cb896df02bfdb50c9dc87406743b4"
+          "sha256": "3675ad2c9de6a294d7de6725f01bd42f517e2abe71b863bb50087a35e85c46a6"
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
@@ -314,7 +314,7 @@
         },
         "src/client/data-bridge.ts": {
           "upstreamSha256": null,
-          "sha256": "9807a7c3e4d184acc8afe6f5045d4372ab517297377b70509bfcb8efe91ddf22"
+          "sha256": "9d44709f5800e3963c85b0db6f80638dd6d3e96b3fc9982165076df93aec35fc"
         },
         "src/client/data-feed.ts": {
           "upstreamSha256": null,
@@ -386,7 +386,7 @@
         },
         "src/client/BotCard.tsx": {
           "upstreamSha256": null,
-          "sha256": "b51f950f3ba03a95a082417d4cab581db05303fdb6cffa316550b91d6bf4d5d1"
+          "sha256": "899204bcb39d3850bd43c9280d92a73ecf4e4dda4e5dba75643c814e21983d97"
         },
         "src/frame-css.ts": {
           "upstreamSha256": "e1f679add2b0160539d941bd323c1a2eda4bdaaab352b2aec50a784d77a1cf08",
@@ -394,7 +394,7 @@
         },
         "tests/bot-card.spec.tsx": {
           "upstreamSha256": null,
-          "sha256": "7b2be879526c3d19fd039c9e74a2b8aa7ed2af486fd8e3716221df3174f37858"
+          "sha256": "31e4b67ab0f528ae0c79066376c0106987d05efbe66f89e61bfdf0b375be1ef1"
         },
         "tests/frame-helpers.spec.ts": {
           "upstreamSha256": "aed27a3db0cbc18a4fa1a8bf1deb8e1d2b0152d7ac18ae7a77e41a6c644c0c7a",

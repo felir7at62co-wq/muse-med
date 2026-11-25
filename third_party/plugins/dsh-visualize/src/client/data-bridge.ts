@@ -56,7 +56,7 @@ export interface LiveData {
   readonly feed: DataFeed
   /** Mounted cards with live sources, by conversation. */
   readonly cards: LiveCards
-  /** Mounted cards in bubbles, by conversation and path. */
+  /** Mounted cards in bubbles, by conversation, turn and path. */
   readonly paths: LiveCards
 }
 
@@ -88,17 +88,19 @@ export function useFollowing({ live, sessionId, seq }: LivePlace, data: readonly
 }
 
 /**
- * Whether no later call of the conversation drew the same card: a patch keeps
- * its card's path, and the patched card stands where it was patched.
+ * Whether no later call of the turn drew the same card: a patch keeps its
+ * card's path, and the patched card stands where it was patched. A later turn
+ * that draws the card again leaves the earlier one where it was.
  * @param live - the register of mounted cards.
  * @param sessionId - the conversation.
+ * @param turn - the call's turn.
  * @param path - the card's path.
  * @param seq - the call's position.
  * @returns true for the latest call of its card.
  */
-export function useFollowingPath(live: LiveData | undefined, sessionId: string | undefined, path: string | undefined, seq: number): boolean {
+export function useFollowingPath(live: LiveData | undefined, sessionId: string | undefined, turn: number, path: string | undefined, seq: number): boolean {
   const token = useId()
-  const key = live === undefined || sessionId === undefined || path === undefined || path === '' ? undefined : `${sessionId}\n${path}`
+  const key = live === undefined || sessionId === undefined || path === undefined || path === '' ? undefined : `${sessionId}\n${String(turn)}\n${path}`
   useLayoutEffect(() => key === undefined ? undefined : live?.paths.note(key, token, seq), [live, key, token, seq])
   return useSyncExternalStore(live?.paths.subscribe ?? NEVER, () => key === undefined || live === undefined || live.paths.newest(key, seq))
 }

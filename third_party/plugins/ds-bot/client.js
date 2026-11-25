@@ -35770,7 +35770,7 @@ function CardCall({ call: call2, tool, place, sessionId, actions, useBubbleCards
   return (0, import_react43.createElement)(
     import_react43.Fragment,
     null,
-    (0, import_react_dom5.createPortal)(renderSlot(CARD_SLOT, { callId, block: call2, hold }, { entryKey: tool }), holder),
+    (0, import_react_dom5.createPortal)(renderSlot(CARD_SLOT, { callId, turn: place.turn, block: call2, hold }, { entryKey: tool }), holder),
     drawn2 && !hosted ? (0, import_react43.createElement)("div", { className: "bt-q-inline" }, (0, import_react43.createElement)(
       "div",
       { className: "bt-astack" },

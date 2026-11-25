@@ -84,7 +84,7 @@ export function CardCall({ call, tool, place, sessionId, actions, useBubbleCards
     return () => holder.remove()
   }, [box, holder])
   return h(Fragment, null,
-    createPortal(renderSlot(CARD_SLOT, { callId, block: call, hold }, { entryKey: tool }), holder),
+    createPortal(renderSlot(CARD_SLOT, { callId, turn: place.turn, block: call, hold }, { entryKey: tool }), holder),
     drawn && !hosted
       ? h('div', { className: 'bt-q-inline' }, h('div', { className: 'bt-astack' },
         h('div', { className: 'bt-msg', 'data-cards': '' },
