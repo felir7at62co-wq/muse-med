@@ -163,12 +163,12 @@ export const BACKGROUND_THOUGHT_CSS = `
 }
 .bt-thoughts-surface{
   position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:min-content 0fr;align-self:start;
-  min-width:var(--bt-thought-w,0px);box-sizing:border-box;border:1px solid var(--bt-thought-edge);border-radius:16px;
+  min-width:var(--bt-thought-w,0px);box-sizing:border-box;border:1px solid var(--bt-thought-edge);border-radius:16px;corner-shape:round;
   background:var(--bt-main);color:color-mix(in srgb,var(--bt-ink-2) calc(100% - var(--bt-thought-pale,0%)*.35),transparent);box-shadow:0 0 0 1px var(--bt-main);
   scale:var(--bt-thought-scale,1);transform-origin:50% 14px;pointer-events:auto;
   transition:${spring(SPRING_SHAPE, 'grid-template-rows', 'border-radius', 'min-width', 'margin-left', 'scale')},border-color .14s ease,color .14s ease
 }
-.bt-thoughts-surface::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--bt-thought-fill);opacity:calc(100% - var(--bt-thought-pale,0%));transition:background-color .14s ease,opacity .14s ease}
+.bt-thoughts-surface::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;corner-shape:round;background:var(--bt-thought-fill);opacity:calc(100% - var(--bt-thought-pale,0%));transition:background-color .14s ease,opacity .14s ease}
 .bt-thoughts-thought[data-depth="1"]{--bt-thought-pale:25%}
 .bt-thoughts-thought[data-depth="2"]{--bt-thought-pale:45%}
 .bt-thoughts-thought[data-depth="3"]{--bt-thought-pale:60%}
@@ -188,14 +188,14 @@ export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts-slot[data-leaving]>.bt-thoughts-surface{animation:bt-thought-leave ${EXIT_MS}ms ease-in both}
 .bt-thoughts-chip{
   display:flex;align-items:center;gap:6px;justify-self:start;box-sizing:border-box;min-width:0;max-width:100%;min-height:26px;padding:4px var(--bt-thought-inset);
-  border:0;border-radius:inherit;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:12px;line-height:18px;text-align:start
+  border:0;border-radius:inherit;corner-shape:round;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:12px;line-height:18px;text-align:start
 }
 .bt-thoughts-slot[data-overlay] .bt-thoughts-chip{justify-self:stretch}
 .bt-thoughts-chip:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
 .bt-thoughts-chip>svg{flex:none;width:12px;height:12px;margin-inline-start:auto}
 .bt-thoughts-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-thoughts-slot[data-open][data-wrap] .bt-thoughts-label{white-space:normal;overflow-wrap:anywhere}
-.bt-thoughts-dot{flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;background:var(--bt-ink-3)}
+.bt-thoughts-dot{flex:none;width:6px;height:6px;box-sizing:border-box;border-radius:50%;corner-shape:round;background:var(--bt-ink-3)}
 .bt-thoughts-chip[data-state=running] .bt-thoughts-dot{background:color-mix(in srgb,var(--bt-green) 66%,var(--bt-ink-3))}
 .bt-thoughts-chip[data-state=paused] .bt-thoughts-dot{background:transparent;border:1px solid var(--bt-ink-2)}
 .bt-thoughts-reveal{min-height:0;overflow:hidden;contain:inline-size;opacity:0;transition:opacity .16s ease}
