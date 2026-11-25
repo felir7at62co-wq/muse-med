@@ -1,4 +1,4 @@
-/** Record what a generated card's live sources tell the model, over services that answer from fixed data. */
+/** Record what a generated card's live sources tell the model, and what a refused one does, over services that answer from fixed data. */
 import { cp, mkdir, realpath, symlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -75,7 +75,12 @@ export async function apply(ctx) {
   }
   // The deployment lists the sources as the shipped composition row does; the moment of a reading is pinned.
   const bridge = new VisualizeBridge(Config({ sources: ['transcription_board', 'spending', 'script_library', 'jingliu_project', 'jingliu_shots'] }), () => READ_AT)
-  for (const entry of cardSources(runtime)) ctx.effect(() => bridge.register(entry), `generated cards recording: ${entry.name}`)
+  // Nobody types in Muse here. The first cards are recorded as the owner gets them, the one after them as the sources' own gate has it.
+  const owners = messages => !messages.some(message => message.source?.callId === 'call_spend')
+  for (const entry of cardSources(runtime)) {
+    const source = { ...entry, admits: caller => owners(caller.messages()) || entry.admits(caller) }
+    ctx.effect(() => bridge.register(source), `generated cards recording: ${entry.name}`)
+  }
   ctx.provide('visualizeBridge', bridge)
   // The refused calls are the point here; the plugin's own follow-up on them is recorded elsewhere.
   await ctx.plugin(await load('lib/index.js'), { selfRepair: false }).await()
