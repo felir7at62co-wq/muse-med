@@ -49,6 +49,32 @@ export function install(rt) {
   // Our own registrations notify `commands/change` too; skip the echo while applying.
   let applying = false
 
+  // Muse: the host's definitions before any agent's own, by name. A shadow of ours hides the
+  // definition it shadows from `list(agent)`; this view, which no agent-scoped registration
+  // reaches, is how a sync sees that such a definition was removed or replaced. `undefined`
+  // when the host cannot answer it: every shadow then counts as out of date.
+  const globalRows = (commands) => {
+    try {
+      const rows = commands.list(undefined)
+      return Array.isArray(rows) ? new Map(rows.map(row => [row.name, row])) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const lift = (shield, name) => {
+    const shadow = shield.shadows.get(name)
+    shield.shadows.delete(name)
+    try { shadow?.lift() } catch { /* already lifted */ }
+  }
+  const liftAll = (shield) => {
+    for (const name of [...shield.shadows.keys()]) lift(shield, name)
+    shield.refused.clear()
+  }
+
+  // Muse: a registration and its removal each announce `commands/change` to every open page,
+  // and a page answers by asking for the catalog again. A sync therefore changes only what is
+  // out of date and, where nothing is, announces nothing: it runs on every save of the team
+  // and on every registration any agent makes.
   const sync = (shield) => {
     const commands = shield.commands
     if (commands === undefined) return
@@ -56,35 +82,40 @@ export function install(rt) {
     // announces `commands/change`. A shield whose own context is already gone has nothing left
     // to register; trying would only report every command as a failure on each quit or unload.
     if (shield.child?.fiber?.uid === null) {
-      shield.lifts = []
+      shield.shadows.clear()
       return
     }
-    for (const lift of shield.lifts) { try { lift() } catch { /* already lifted */ } }
-    shield.lifts = []
     // The agent can arrive before its Bot or group is in the state (a Bot created a
     // moment ago); the shield mounts for every agent and waits for that Session to
     // become known, then registers its shadows on the next sync.
-    if (!covered(shield.sessionId)) return
-    // Lift first: `list(agent)` is the merged view, so only after our shadows are gone
+    if (!covered(shield.sessionId)) { liftAll(shield); return }
+    const copy = rowCopy(shield.sessionId)
+    const globals = globalRows(commands)
+    // Lift first: `list(agent)` is the merged view, so only after an outdated shadow is gone
     // does it answer what the host currently serves this agent.
-    const definitions = commands.list(shield.agent)
-    for (const definition of definitions) {
+    for (const [name, shadow] of [...shield.shadows]) {
+      if (globals === undefined || shadow.copy !== copy || globals.get(name) !== shadow.base) lift(shield, name)
+    }
+    for (const definition of commands.list(shield.agent)) {
+      if (shield.shadows.has(definition.name) || shield.refused.get(definition.name) === definition) continue
       try {
         // Keep the host descriptor's identity and input hint: the client uses them to
         // claim a typed line with arguments and to keep the row's first-party face.
         // Dropping them would leave `/name args` as a plain prompt.
-        const lift = commands.register({
+        const undo = commands.register({
           name: definition.name,
-          description: rowCopy(shield.sessionId),
+          description: copy,
           ...(definition.definitionId === undefined ? {} : { definitionId: definition.definitionId }),
           ...(definition.input === undefined ? {} : { input: definition.input }),
           handler: () => ({ kind: 'error', text: refusal(shield.sessionId, definition.name) }),
         })
-        if (typeof lift === 'function') shield.lifts.push(lift)
+        if (typeof undo === 'function') shield.shadows.set(definition.name, { lift: undo, copy, base: globals?.get(definition.name) })
       } catch (error) {
         // The context went away between the check above and this registration.
         if (error?.code === 'INACTIVE_EFFECT' || /inactive context/.test(String(error?.message))) return
-        // A same-name command already in this exact agent scope keeps its own handler.
+        // A same-name command already in this exact agent scope keeps its own handler; it is
+        // tried again only once another definition takes its place.
+        shield.refused.set(definition.name, definition)
         rt.warn?.('ds-bot: the DSH /%s command could not be shadowed for %s: %s', definition.name, shield.sessionId, error?.message ?? error)
       }
     }
@@ -101,7 +132,7 @@ export function install(rt) {
     // Test doubles and non-interactive hosts have no plugin seam; a Bot without it simply
     // keeps the DSH commands.
     if (typeof agent.ctx?.plugin !== 'function') return undefined
-    const shield = { sessionId, agent, child: undefined, lifts: [] }
+    const shield = { sessionId, agent, child: undefined, shadows: new Map(), refused: new Map() }
     shield.ready = new Promise((resolve) => { shield.resolveReady = resolve })
     shields.set(sessionId, shield)
     try {
@@ -149,8 +180,7 @@ export function install(rt) {
     const shield = shields.get(sessionId)
     if (shield === undefined) return
     shields.delete(sessionId)
-    for (const lift of shield.lifts) { try { lift() } catch { /* already lifted */ } }
-    shield.lifts = []
+    liftAll(shield)
     try { shield.fiber?.dispose?.() } catch { /* already gone */ }
   }
 
