@@ -5,6 +5,7 @@ import { BotAvatar, BotMark, RoomAvatar } from './mark.js'
 import { CalendarIcon, ChatsIcon, ChevronLeftIcon, ChevronRightIcon } from './icons.js'
 import { reducedMotion, useGlide } from './motion.js'
 import { dateLocale, t } from './i18n.js'
+import { isManagedRoute } from './agent-routes.js'
 import { DAY_MS, HOUR, HOUR_MS, MODEL, OWNER, RANGES, compact, dayKey, hourMs, mondayOf, percent, spanRange, summarize, tokensOf } from './usage-data.js'
 
 // Usage page: the host's ledger as hourly rows, summed here by hour, day, week, or
@@ -439,7 +440,7 @@ export function UsagePage({ roster, actions, focusId }) {
     const models = view.models.map((model, at) => {
       const name = model.name || model.model || t('Unknown model')
       const paint = modelPaint.get(at) ?? 'var(--bt-us-rest)'
-      return { kind: 'model', name, sub: model.providerName ?? model.provider, paint, glyph: size => h(ModelGlyph, { name, paint, size }) }
+      return { kind: 'model', name, sub: isManagedRoute(model.provider) ? '' : model.providerName ?? model.provider, paint, glyph: size => h(ModelGlyph, { name, paint, size }) }
     })
     const ownerAt = focus?.kind === 'owner' ? view.owners.findIndex(owner => owner.key === focus.key) : -1
     const modelAt = focus?.kind === 'model' ? view.models.findIndex(model => model.key === focus.key) : -1

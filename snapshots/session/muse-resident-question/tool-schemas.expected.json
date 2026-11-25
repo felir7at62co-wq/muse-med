@@ -354,7 +354,7 @@
     },
     {
       "name": "list_bot_models",
-      "description": "List the models a Bot can run on, as provider/model refs for create_bot and update_bot. A model in use also lists the thinking levels it serves.",
+      "description": "List the models a Bot can run on, as model ids or provider/model refs for create_bot and update_bot. A model in use also lists the thinking levels it serves.",
       "parameters": {
         "type": "object",
         "properties": {}

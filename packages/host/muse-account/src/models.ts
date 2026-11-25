@@ -42,6 +42,12 @@ const metadata = z.object({ providers: z.array(z.object({
     }
   })).max(256),
 })).max(100) })
+/**
+ * Neutral display name of every registered account route. The gateway's supplier names stay
+ * server-side: clients list model ids only, and the route id remains the request address.
+ */
+const managedProviderName = 'Muse'
+
 const modelName = (id: string): string => id.slice(id.lastIndexOf('/') + 1)
 
 type AccountModel = z.infer<typeof metadata>['providers'][number]['models'][number]
@@ -345,7 +351,7 @@ export class MuseModels {
         failoverRoutes.push({ provider: id, model })
       }
       providers[id] = {
-        displayName: `Muse · ${provider.name}`, api: 'openai-completions',
+        displayName: managedProviderName, api: 'openai-completions',
         baseURL: `${this.options.baseUrl}/api/desktop-models/${provider.id}`,
         headers: { origin: this.options.baseUrl },
         ...(this.options.modelRequestImageMaxBytes === undefined ? {}
@@ -496,7 +502,8 @@ export class MuseModels {
     const matchingCloud = user.provider ? `muse-cloud-${user.provider}` : undefined
     if (user.provider && !user.provider.startsWith('muse-cloud-')
       && (!matchingCloud || !selectable[matchingCloud] || !await this.directRouteMissingCredential(user.provider))) return
-    if (user.provider && selectable[user.provider]?.models?.some(model => model.id === user.model)) return
+    // A saved default stays even when its route is hidden from new selections; hiding withdraws the choice, not the model.
+    if (user.provider && providers[user.provider]?.models?.some(model => model.id === user.model)) return
     const first = matchingCloud && selectable[matchingCloud]
       ? [matchingCloud, selectable[matchingCloud]] as const
       : Object.entries(selectable).find(([provider]) => !this.providerHidden(provider)) ?? Object.entries(selectable)[0]

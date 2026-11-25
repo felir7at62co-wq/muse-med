@@ -545,3 +545,77 @@ test('a group retry that cannot read the catalog logs and keeps the retry, it do
   await rt.syncModels()
   assert.deepEqual(selected, ['r1:deepseek/v4-flash'])
 })
+
+// Managed Muse routes: `deepseek-official` is hidden from new picks (selectable: false) but still serves
+// what Bots saved; `ark` is visible and offers the same model id.
+function hiddenRouteBench(defaultSelection) {
+  const SAVED = 'deepseek-v4.1-flash-261017'
+  const providers = {
+    'muse-cloud-deepseek-official': [{ id: SAVED, name: SAVED, selectable: false }],
+    'muse-cloud-ark': [{ id: SAVED, name: SAVED }, { id: 'glm-5.3-flash', name: 'glm-5.3-flash' }],
+  }
+  const selected = []
+  const ctx = {
+    llm: {
+      listProviders: () => Object.keys(providers).map(id => ({ id, name: 'Muse' })),
+      listModels: async id => providers[id],
+      resolveModelInfo: async () => ({}),
+    },
+    get: name => (name === 'agentDefaultModel' ? { currentSelection: () => defaultSelection, saveSelection: async () => {} } : undefined),
+    sessionController: {
+      selectModel: async (request) => { selected.push({ ...request, checked: true }) },
+      selectSavedModel: async (request) => { selected.push({ ...request, checked: false }) },
+    },
+  }
+  const rt = { ctx, state: { bots: {} }, chatOf: id => id, groupSessionsOf: () => [], save: async () => {}, warn: () => {} }
+  install(rt)
+  return { rt, selected, saved: `muse-cloud-deepseek-official/${SAVED}` }
+}
+
+test('a Bot saved on a hidden managed route keeps that exact model and requests it from that route', async () => {
+  const { rt, selected, saved } = hiddenRouteBench({ provider: 'muse-cloud-ark', model: 'glm-5.3-flash' })
+  const bot = { id: 'b1', model: saved }
+  assert.equal(await rt.desiredModel(bot), saved)
+  assert.equal(await rt.applyModel(bot), saved)
+  assert.deepEqual(selected.map(({ sessionId, provider, model, checked }) => ({ sessionId, provider, model, checked })), [
+    { sessionId: 'b1', provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017', checked: false },
+  ])
+  assert.equal(bot.appliedModel, saved)
+})
+
+test('a saved default on a hidden managed route stays the default; a fresh pick never lands on it', async () => {
+  const { rt, saved } = hiddenRouteBench({ provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017' })
+  assert.equal(await rt.defaultModel(), saved)
+  const other = hiddenRouteBench(undefined)
+  assert.equal(await other.rt.defaultModel(), 'muse-cloud-ark/deepseek-v4.1-flash-261017')
+})
+
+test('a model id offered by a hidden and a visible managed route names the visible one, and no route name is listed', async () => {
+  const { rt } = hiddenRouteBench(undefined)
+  assert.equal(await rt.resolveModel('deepseek-v4.1-flash-261017'), 'muse-cloud-ark/deepseek-v4.1-flash-261017')
+  const entries = await rt.catalog({ fresh: true })
+  assert.equal(entries.length, 3)
+  for (const entry of entries) assert.equal(entry.providerName, undefined)
+  assert.equal(entries.find(entry => entry.provider === 'muse-cloud-deepseek-official').selectable, false)
+})
+
+test('a new pick on a hidden route is refused, while a ref a Bot or default already stored keeps working', async () => {
+  const { rt, selected } = hiddenRouteBench(undefined)
+  const hidden = 'muse-cloud-yunying/gpt-6-sol'
+  rt.ctx.llm.listProviders = () => [{ id: 'muse-cloud-yunying', name: 'Muse' }, { id: 'muse-cloud-ark', name: 'Muse' }]
+  const served = { 'muse-cloud-yunying': [{ id: 'gpt-6-sol', name: 'gpt-6-sol', selectable: false }, { id: 'gemini-3.1-pro', name: 'gemini-3.1-pro' }],
+    'muse-cloud-ark': [{ id: 'glm-5.3-flash', name: 'glm-5.3-flash' }] }
+  rt.ctx.llm.listModels = async id => served[id]
+  // create_bot / update_bot / the team default with a full hidden ref: refused.
+  await assert.rejects(rt.resolveModel(hidden), /not available/)
+  await assert.rejects(rt.resolveModel(hidden, ['muse-cloud-ark/glm-5.3-flash']), /not available/)
+  // The visible model of the same route is a new pick like any other.
+  assert.equal(await rt.resolveModel('muse-cloud-yunying/gemini-3.1-pro'), 'muse-cloud-yunying/gemini-3.1-pro')
+  // A Bot (or default) that already stored the hidden ref keeps exactly that one, and applies it unchecked-by-visibility.
+  assert.equal(await rt.resolveModel(hidden, [hidden]), hidden)
+  const bot = { id: 'b1', model: hidden }
+  assert.equal(await rt.applyModel(bot), hidden)
+  assert.deepEqual(selected.map(({ provider, model, checked }) => ({ provider, model, checked })), [
+    { provider: 'muse-cloud-yunying', model: 'gpt-6-sol', checked: false },
+  ])
+})

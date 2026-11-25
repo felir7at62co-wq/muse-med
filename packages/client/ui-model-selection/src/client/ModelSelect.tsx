@@ -94,8 +94,8 @@ export function ModelSelect(
 
   const accountProviderName = t('provider.account')
   const otherModelsName = t('provider.otherModels')
-  const groups = useMemo(() => groupModelChoices(state.groups, accountProviderName, otherModelsName),
-    [state.groups, accountProviderName, otherModelsName])
+  const groups = useMemo(() => groupModelChoices(state.groups, accountProviderName, otherModelsName, state.current),
+    [state.groups, accountProviderName, otherModelsName, state.current])
   const choices = useMemo(() => groups.flatMap(group => group.models), [groups])
   const showSearch = choices.length > 4
   const filteredGroups = useMemo(() => groups.map(group => ({
@@ -381,7 +381,8 @@ export function ModelSelect(
   const modelLabel = waiting
     ? t('trigger.loading')
     : currentChoice?.model.name
-      ?? t('trigger.fallback')
+      // A saved model on a route hidden from new picks still runs: show its id, never a route.
+      ?? (state.routable === true && state.current !== null ? state.current.model : t('trigger.fallback'))
   const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
   const recent = state.recentRequest
   const recentChoice = recent === null ? undefined : choices.find(choice =>

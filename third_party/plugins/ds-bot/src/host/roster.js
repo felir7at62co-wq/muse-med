@@ -430,7 +430,7 @@ export function install(rt) {
     await rt.checkPrivacyChange(bot, { flag, moving, workDir })
     const modelRef = patch.model === undefined ? undefined
       : patch.model === null || patch.model === '' ? null
-      : await rt.resolveModel(patch.model)
+      : await rt.resolveModel(patch.model, [bot.model, bot.appliedModel])
     // What a Bot runs on changes only from its settings, after the user confirmed: every
     // conversation of the Bot starts a new part for it. A Bot without a model runs on the
     // one it last ran on, and one that never ran runs on DS Bot's models.

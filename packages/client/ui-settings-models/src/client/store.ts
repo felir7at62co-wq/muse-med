@@ -61,7 +61,8 @@ export function joinProviderDirectory(
     ...entry.error === undefined ? {} : { error: entry.error },
   }))
   for (const provider of registered) {
-    if (declared.has(provider.id)) continue
+    // Account routes are addresses with nothing to configure; the model lists show models only.
+    if (declared.has(provider.id) || provider.id.startsWith('muse-cloud-')) continue
     rows.push({
       provider: provider.id,
       displayName: provider.name,

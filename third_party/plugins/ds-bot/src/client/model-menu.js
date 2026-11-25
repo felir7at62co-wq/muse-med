@@ -6,7 +6,7 @@ import { BotMark } from './mark.js'
 import { KeyIcon, MaskedInput } from './secret-card.js'
 import { SPRING_POP, SPRING_SHAPE, SPRING_TAP, spring, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
-import { isLocalRoute, modelsFor, routeOf } from './agent-routes.js'
+import { isLocalRoute, isManagedRoute, modelsFor, routeOf } from './agent-routes.js'
 
 const MENU_EXIT_MS = 120
 
@@ -42,9 +42,25 @@ function displayGroupOf(model) {
   return { id: provider, name: model.providerName ?? provider, managed: false }
 }
 
-export function groupModels(models) {
+// Managed models are offered by model id: a route hidden from new selections is not
+// offered, and an id served by several visible routes is one row, on the route the Bot
+// runs on, else the default model's route, else the first listed. Rows of other
+// providers are never merged.
+export function offeredModels(models, { current, defaultModel } = {}) {
+  const list = (models ?? []).filter(model => !isManagedModel(model) || model.selectable !== false)
+  const rank = model => (model.ref === current ? 0 : model.ref === defaultModel ? 1 : 2)
+  const best = new Map()
+  for (const model of list) {
+    if (!isManagedModel(model)) continue
+    const held = best.get(modelIdOf(model))
+    if (held === undefined || rank(model) < rank(held)) best.set(modelIdOf(model), model)
+  }
+  return list.filter(model => !isManagedModel(model) || best.get(modelIdOf(model)) === model)
+}
+
+export function groupModels(models, preference) {
   const groups = new Map()
-  for (const model of models ?? []) {
+  for (const model of offeredModels(models, preference)) {
     const group = displayGroupOf(model)
     if (!groups.has(group.id)) groups.set(group.id, { ...group, list: [] })
     groups.get(group.id).list.push(model)
@@ -53,6 +69,9 @@ export function groupModels(models) {
   for (const { name } of groups.values()) names.set(name, (names.get(name) ?? 0) + 1)
   return [...groups.values()].map(({ id, name, managed, list }) => [!managed && names.get(name) > 1 ? `${name} (${id})` : name, list])
 }
+
+// What names a provider that needs an API key: its name, never a managed route's address.
+const keyLabel = model => model.providerName ?? (isManagedRoute(model.provider) ? modelIdOf(model) : model.provider)
 
 const servedOf = (roster, ref) => (roster.models ?? []).find(model => model.ref === ref)
 
@@ -333,7 +352,7 @@ const NO_MANUAL = {}
 export const manualFor = (state, opening) => (state.opening === opening ? state.manual : NO_MANUAL)
 
 export function ModelRows({ roster, current, onPick, filtering = false, opening = 0 }) {
-  const groups = groupModels(roster.models)
+  const groups = groupModels(roster.models, { current, defaultModel: roster.defaultModel })
   const [state, setState] = useState({ opening, manual: NO_MANUAL })
   const manual = manualFor(state, opening)
   return h(ModelGroupList, {
@@ -616,14 +635,14 @@ export function ModelChoiceDock({ sessionId, useRoster, actions }) {
   const text = lost
     ? t('{model} is not available anymore. Pick another model for me.', { model: bot.model.split('/').slice(1).join('/') })
     : keyFor
-      ? t("Hi, I'm {name}. I need a {provider} API key before I can start.", { name: bot.name, provider: keyFor.providerName ?? keyFor.provider })
+      ? t("Hi, I'm {name}. I need a {provider} API key before I can start.", { name: bot.name, provider: keyLabel(keyFor) })
       : usable.length === 0
         ? t("Hi, I'm {name}. I don't have a model yet. How do you want to set one up?", { name: bot.name })
         : t("Hi, I'm {name}. Pick a model for me first. You can change it later in my details.", { name: bot.name })
   const choices = usable.length === 0
     ? setupChoices(actions, museSignIn).map(([label, run]) => h('button', { key: label, type: 'button', className: 'bt-model-chip', onClick: run }, label))
     : [
-        ...groupModels(usable).map(([name, list]) => h('div', { key: groupIdOf(list), className: 'bt-model-choice-group', role: 'group', 'aria-label': name },
+        ...groupModels(usable, { defaultModel: roster.defaultModel }).map(([name, list]) => h('div', { key: groupIdOf(list), className: 'bt-model-choice-group', role: 'group', 'aria-label': name },
           h('div', { className: 'bt-model-choice-provider', 'aria-hidden': true }, name),
           h('div', { className: 'bt-model-choice-chips' }, list.map(model => h('button', {
             key: model.ref, type: 'button', className: 'bt-model-chip', disabled: busy !== '', 'aria-busy': busy === model.ref || undefined,
@@ -653,7 +672,7 @@ export function ModelKeyCard({ model, actions, onSaved }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const label = t('{provider} API key', { provider: model.providerName ?? model.provider })
+  const label = t('{provider} API key', { provider: keyLabel(model) })
   const ready = value.trim() !== '' && !busy
   const save = () => {
     if (!ready) return

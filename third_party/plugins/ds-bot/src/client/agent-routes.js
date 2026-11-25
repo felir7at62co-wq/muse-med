@@ -50,6 +50,12 @@ export const badgeOf = (engine) => {
 // A model ref's provider part is a local-agent route when the CLIs serve it.
 export const isLocalRoute = ref => badgeOf(String(ref ?? '').split('/')[0]) !== undefined
 
+// A managed (Muse cloud) route is an address, never a name: only its model id is shown.
+export const isManagedRoute = provider => String(provider ?? '').startsWith('muse-cloud-')
+
+// The model id of a `provider/model` ref, without any route.
+export const modelIdOfRef = ref => String(ref ?? '').split('/').slice(1).join('/')
+
 export const routeOf = ref => String(ref ?? '').split('/')[0]
 
 // The models a pick can go to from `ref`: a local agent lists only its own, and

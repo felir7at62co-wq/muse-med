@@ -64,11 +64,18 @@ export async function buildModelCatalog(
   }))
   const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
     .filter(group => group.models.length > 0)
+  const retained = (await Promise.all(ctx.llm.listProviders().map(async (provider) => {
+    // A route that cannot list its models retains nothing; its failure is reported by the group above or stays unseen.
+    const models = await ctx.llm.listModels(provider.id).catch(() => [])
+    return models.filter(model => provider.selectable === false || model.selectable === false)
+      .map(model => ({ provider: provider.id, model: model.id }))
+  }))).flat()
   return {
     default: { ...defaultSelection },
     routableProviders: groups.map(group => group.id),
     groups,
     failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+    ...(retained.length === 0 ? {} : { retained }),
   }
 }
 
@@ -76,10 +83,12 @@ export async function buildModelCatalog(
  * Check a GUI selection against the current available provider catalog.
  * @param ctx - Host LLM registry.
  * @param selection - stored or explicitly requested selection.
+ * @param retainSaved - accept a route or model hidden from new selections, for re-applying a saved choice.
  * @returns whether the exact model is currently advertised as available.
  */
-export async function modelAvailable(ctx: Context, selection: ModelSelection): Promise<boolean> {
-  if (!ctx.llm.listProviders().some(provider => provider.id === selection.provider && provider.selectable !== false)) return false
+export async function modelAvailable(ctx: Context, selection: ModelSelection, retainSaved = false): Promise<boolean> {
+  if (!ctx.llm.listProviders().some(provider => provider.id === selection.provider
+    && (retainSaved || provider.selectable !== false))) return false
   let models: readonly LlmModelInfo[]
   try { models = await ctx.llm.listModels(selection.provider) }
   catch (error) {
@@ -87,7 +96,7 @@ export async function modelAvailable(ctx: Context, selection: ModelSelection): P
       error instanceof Error ? error.message : String(error),
       { provider: selection.provider, model: selection.model })
   }
-  return models.some(model => model.id === selection.model && model.selectable !== false)
+  return models.some(model => model.id === selection.model && (retainSaved || model.selectable !== false))
 }
 
 /**

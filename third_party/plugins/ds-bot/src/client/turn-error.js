@@ -4,6 +4,7 @@ import { CheckIcon, CopyIcon } from './icons.js'
 import { ModelKeyCard, manageModels } from './model-menu.js'
 import { knownFailure } from './diagnostics.js'
 import { hostText, t } from './i18n.js'
+import { isManagedRoute, modelIdOfRef, routeOf } from './agent-routes.js'
 
 // -------------------------------------------------------------------------
 // A failed turn in a Bot's chat: what went wrong and what the user can do about it,
@@ -118,9 +119,12 @@ const providerOf = (bot, roster) => {
 // A provider without a key may not be in the catalog yet, so DeepSeek's own two routes
 // keep a readable name instead of their id.
 const KNOWN_PROVIDERS = { 'deepseek-official': 'DeepSeek', 'deepseek-account': 'DeepSeek account' }
-const providerName = (roster, provider) => (provider === undefined
+export const providerName = (roster, provider, ref) => (provider === undefined
   ? t('The model service')
-  : (roster.models ?? []).find(model => model.provider === provider)?.providerName
+  // A managed route is never named: the model the Bot runs on is.
+  : isManagedRoute(provider)
+    ? (routeOf(ref) === provider && modelIdOfRef(ref) !== '' ? modelIdOfRef(ref) : t('The model service'))
+    : (roster.models ?? []).find(model => model.provider === provider)?.providerName
     ?? (KNOWN_PROVIDERS[provider] ? t(KNOWN_PROVIDERS[provider]) : provider))
 
 // What Technical details lists, and copies in English for a report.
@@ -170,7 +174,7 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
   const [joining, setJoining] = useState(null)
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : undefined
   const provider = blocked?.provider ?? host?.provider ?? providerOf(bot, roster)
-  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider), status: data.status ?? blocked?.status })
+  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status })
   const facts = failureFacts(data, blocked)
   const current = bot !== undefined && currentPart(bot) === sessionId && !later
   // The key route never takes the account's credential, so a sign-in alone leaves the Bot
@@ -247,7 +251,7 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
   return h('div', { className: 'bt-fail', role: 'status' },
     h('div', { className: 'bt-fail-head' }, h('span', { className: 'bt-fail-dot', 'aria-hidden': true }), h('span', { className: 'bt-fail-text' }, text)),
     h('div', { className: 'bt-fail-actions' }, row),
-    keying && keyHere ? h(ModelKeyCard, { model: { provider, providerName: providerName(roster, provider) }, actions, onSaved: () => setKeying(false) }) : null,
+    keying && keyHere ? h(ModelKeyCard, { model: { provider, providerName: providerName(roster, provider, bot?.model ?? bot?.appliedModel) }, actions, onSaved: () => setKeying(false) }) : null,
     error ? h('div', { className: 'bt-fail-error', role: 'alert' }, error) : null,
     h(TechnicalDetails, { facts }))
 }

@@ -167,10 +167,10 @@ export class SessionCommandController {
    * @param request - Session identity, requested model, and default-persistence choice.
    * @returns the validated selection recorded for the Session, without waiting for default persistence.
    */
-  async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+  async selectModel(request: SessionSelectModelRequest, retainSaved = false): Promise<SessionSelectModelValue> {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () =>
-      this.commitModelSelection(agent, request, await this.prepareModelSelection(request)))
+      this.commitModelSelection(agent, request, await this.prepareModelSelection(request, retainSaved)))
   }
 
   /**
@@ -190,9 +190,9 @@ export class SessionCommandController {
     })
   }
 
-  private async prepareModelSelection(request: SessionSelectModelRequest): Promise<AgentModelSelection> {
+  private async prepareModelSelection(request: SessionSelectModelRequest, retainSaved = false): Promise<AgentModelSelection> {
     try {
-      await this.requireModel(request)
+      await this.requireModel(request, retainSaved)
       const selected: AgentModelSelection = {
         provider: request.provider,
         model: request.model,
@@ -439,8 +439,8 @@ export class SessionCommandController {
     return receipts.requests.has(requestId)
   }
 
-  private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {
-    if (!await modelAvailable(this.ctx, selection)) {
+  private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>, retainSaved: boolean): Promise<void> {
+    if (!await modelAvailable(this.ctx, selection, retainSaved)) {
       throw new RemoteError('session/model-unavailable', 'Select an available model before sending a message.',
         { provider: selection.provider, model: selection.model })
     }

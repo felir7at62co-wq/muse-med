@@ -542,6 +542,27 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('lets only the Host-only saved-model method re-apply a model on a hidden route; a forged remote flag is ignored', async () => {
+    const { ctx, sessionId } = await harness()
+    ctx.llm.registerAdapter(['muse-cloud-yunying'], new class extends CatalogAdapter {
+      override providerInfo(provider: string): LlmProviderInfo {
+        return { id: provider, name: 'Muse', selectable: false }
+      }
+    }('Muse', [{ provider: 'muse-cloud-yunying', id: 'gpt-6-sol', name: 'gpt-6-sol' }]))
+    const defaults = { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp' }
+    const remote = await createSessionTestRemote(ctx, defaults)
+    const controller = await createSessionTestController(ctx, defaults)
+    const request = { sessionId, provider: 'muse-cloud-yunying', model: 'gpt-6-sol', saveDefault: false }
+    const forged = { ...request, retainSaved: true }
+    expect(await remote.selectModel(request)).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
+    expect(await remote.selectModel(forged)).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
+    expect(currentSelection(ctx, sessionId)).toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
+    await expect(controller.selectModel(forged)).rejects.toMatchObject({ code: 'session/model-unavailable' })
+    await expect(controller.selectSavedModel(request)).resolves.toMatchObject({ selected: { provider: 'muse-cloud-yunying', model: 'gpt-6-sol' } })
+    expect(currentSelection(ctx, sessionId)).toEqual({ provider: 'muse-cloud-yunying', model: 'gpt-6-sol' })
+    await ctx.fiber.dispose()
+  })
+
   it.each(['gpt-6.1-sol', 'gemini-3.1-pro'] as const)('keeps Yunying %s thinking levels local to the selected Session', async (model) => {
     const unsupportedEffort = model === 'gpt-6.1-sol' ? 'minimal' : 'max'
     const { ctx, agent, sessionId } = await harness({

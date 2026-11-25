@@ -35,7 +35,9 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
     ? null
     : formatCacheHitPercent(usage.cacheReadTokens, usage.totalTokens - usage.outputTokens, 1)
   const total = formatCompactCount(usage.totalTokens, t)
-  const routes = usage.routes?.map(route => `${route.provider}/${route.model}`).join(', ') ?? ''
+  // Managed account routes are addresses: only the model id is shown, once however many routes served it.
+  const routes = [...new Set(usage.routes?.map(route =>
+    route.provider.startsWith('muse-cloud-') ? route.model : `${route.provider}/${route.model}`))].join(', ')
 
   return (
     <span ref={rootRef} style={{ anchorName }} className={css.root}>
