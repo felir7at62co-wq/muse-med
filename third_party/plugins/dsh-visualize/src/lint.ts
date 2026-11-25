@@ -115,6 +115,16 @@ export const LINT_RULES = {
     message: 'a card with live sources holds no frame, object, link, meta or base element',
     fix: 'delete the element',
   },
+  VZ014: {
+    severity: 'error',
+    message: 'a card with live sources runs no script of its own',
+    fix: 'delete the script, event handler or javascript: URL; put each figure in with a data-viz-text, data-viz-value or data-viz-each attribute (see "Live data" in the skill)',
+  },
+  VZ015: {
+    severity: 'error',
+    message: 'a card with live sources has no link out',
+    fix: 'delete the href, or point it at an id inside the card with #',
+  },
   VZ101: {
     severity: 'warn',
     message: 'hard-coded colour, which ignores the host theme',
@@ -1005,11 +1015,22 @@ function checkSkeleton(doc: Doc, sink: FindingSink): void {
   }
 }
 
-/** VZ013: an element the document of a card with live sources never holds. */
+/** VZ013, VZ014, VZ015: what the document of a card with live sources never holds. */
 function checkLive(doc: Doc, sink: FindingSink): void {
   if (!sink.live) return
   for (const tag of doc.tags) {
-    if (!tag.closing && DENIED_ELEMENTS.some(name => name === tag.name)) sink.add('VZ013', tag.start, tag.name.length + 1, `<${tag.name}>`)
+    if (tag.closing) continue
+    if (tag.name === 'script') sink.add('VZ014', tag.start, tag.name.length + 1, '<script>')
+    else if (DENIED_ELEMENTS.some(name => name === tag.name)) sink.add('VZ013', tag.start, tag.name.length + 1, `<${tag.name}>`)
+    for (const a of tag.attrs) {
+      if (a.value === undefined) {
+        if (/^on[a-z]/u.test(a.name)) sink.add('VZ014', a.start, a.name.length, a.name)
+        continue
+      }
+      if (/^on[a-z]/u.test(a.name)) sink.add('VZ014', a.start, a.name.length, a.name)
+      else if (/^[\s\u0000-\u001f]*javascript:/iu.test(a.value)) sink.add('VZ014', a.valueStart, Math.min(a.value.length, 12), `${a.name}="javascript:…"`)
+      else if ((a.name === 'href' || a.name === 'xlink:href') && !a.value.trimStart().startsWith('#') && tag.name !== 'use') sink.add('VZ015', a.valueStart, Math.min(a.value.length, 40), a.value.slice(0, 40))
+    }
   }
 }
 

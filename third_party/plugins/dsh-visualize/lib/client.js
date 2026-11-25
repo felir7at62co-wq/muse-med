@@ -55,8 +55,6 @@ window.__ModuleLoader__.load({
 		function followable(data) {
 			return data.filter((entry) => !isRefused(entry.reading));
 		}
-		/** Failure text in a browser that cannot keep a card's document from the network. */
-		const UNCONFINED_TEXT = "这个浏览器太旧，看不到实时数据";
 		const NAME = /^[a-z][a-z0-9_]{0,39}$/u;
 		/**
 		* Whether a value names a source or a parameter.
@@ -654,211 +652,6 @@ window.__ModuleLoader__.load({
 			return /<\/script\s*>/iu.test(rest) ? fragment : fragment.slice(0, opener.index);
 		}
 		//#endregion
-		//#region src/confine.ts
-		/**
-		* The document of a card that shows live data. Its script is written by a
-		* model that has read other people's text, and the card holds figures, so the
-		* document reaches no host at all: not by a load, not by a request, and not by
-		* the ways a Content-Security-Policy does not cover.
-		*
-		* - The policy allows inline script and style, and `blob:` and `data:` alone.
-		* - A frame may navigate itself, and the address can carry the figures. The
-		*   model's document therefore stands in a second frame inside one of this
-		*   plugin's own: the outer document allows no framed address, so the inner
-		*   one can go nowhere. The outer document only passes messages on.
-		* - A resource hint connects to its host without asking the policy, and so
-		*   does a peer connection. The guard, which runs first in the inner document,
-		*   takes both away: no script can make or parse a `<link>` there, in any
-		*   namespace or under any prefix, nor a frame or a document of its own whose
-		*   fresh globals would have them again. Markup a script parses goes through a
-		*   Trusted Types policy no script can replace, and never into a `srcdoc`.
-		* - What stays open: a frame may navigate itself, and a full Chromium looks
-		*   the host up and connects once before the policy refuses the navigation,
-		*   so a host name can carry figures out. No page can stop it: `location`
-		*   cannot be replaced, `navigate-to` is not implemented, and the Navigation
-		*   API fires no event in a document of an opaque origin. The e2e names the
-		*   ways that do it, as the only ones it allows.
-		*
-		* A browser without Trusted Types gets no live data in its cards (see
-		* {@link canConfine}). DOM-free, so the node-side specs exercise it directly;
-		* `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
-		*
-		* @module @nagi-ovo/dsh-visualize/confine
-		*/
-		const LOCAL = "blob: data:";
-		/** The policy of the outer document, which the inner one inherits and adds to. */
-		const LIVE_FRAME_CSP = [
-			"default-src 'none'",
-			`script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${LOCAL}`,
-			`style-src 'unsafe-inline' ${LOCAL}`,
-			`img-src ${LOCAL}`,
-			`font-src ${LOCAL}`,
-			`media-src ${LOCAL}`,
-			"worker-src blob:",
-			"connect-src 'none'",
-			"frame-src 'none'",
-			"object-src 'none'",
-			"base-uri 'none'",
-			"form-action 'none'"
-		].join("; ");
-		/** What the inner document adds: every string a script parses as markup passes the guard's policy. */
-		const GUARD_CSP = "require-trusted-types-for 'script'; trusted-types default";
-		/**
-		* Elements a live card's document never holds: resource hints and loads by
-		* `<link>`, documents with their own globals, and `<meta>` and `<base>`.
-		*/
-		const DENIED_ELEMENTS = [
-			"link",
-			"meta",
-			"base",
-			"iframe",
-			"frame",
-			"frameset",
-			"object",
-			"embed",
-			"fencedframe",
-			"portal"
-		];
-		/** A character that ends a tag's name in markup, and `<`, which no prefix holds. */
-		const NAME_END = "\\t\\n\\f\\r />";
-		/**
-		* Markup with the denied elements taken out of it. A tag is an element by the
-		* letters right after its `<`, or, in an XML document, by the name after the
-		* last colon of what stands there: `<h:link xmlns:h="…xhtml">` is a `link`. A
-		* blank after the `<` makes text of the tag, and leaves a script that compares
-		* with a variable of that name as it was.
-		* @param markup - any markup, as the parser will read it.
-		* @returns the same markup with no start tag of a denied element.
-		*/
-		function withoutDenied(markup) {
-			const names = DENIED_ELEMENTS.join("|");
-			return markup.replace(new RegExp(`<(?=(?:${names})(?![a-z0-9-])|[^${NAME_END}<]*:(?:${names})(?![^${NAME_END}<]))`, "giu"), "< ");
-		}
-		/**
-		* Whether a browser can hold a live card's document to its rules.
-		* @param scope - the page's global object.
-		* @returns false where Trusted Types are missing.
-		*/
-		function canConfine(scope = globalThis) {
-			return "trustedTypes" in scope;
-		}
-		/**
-		* The guard, first script of the inner document. It keeps its own references:
-		* the fragment's script runs later and may replace any global or prototype.
-		* @returns the inline script body.
-		*/
-		function guardScript() {
-			return `
-try { (function () {
-  'use strict';
-  var call = Function.prototype.bind.bind(Function.prototype.call), slice = call(String.prototype.slice);
-  var define = Object.defineProperty, apply = Reflect.apply, letters = Object.create(null), denied = Object.create(null);
-  for (var i = 0; i < 26; i++) letters[String.fromCharCode(65 + i)] = letters[String.fromCharCode(97 + i)] = String.fromCharCode(97 + i);
-  for (var d = 0; d < 10; d++) letters[d] = '' + d;
-  letters['-'] = '-';
-  ${JSON.stringify(DENIED_ELEMENTS)}.forEach(function (name) { denied[name] = true; });
-  function nameAt(text, at) {
-    var name = '', letter;
-    while (at < text.length && name.length < 12 && (letter = letters[text[at]]) !== undefined) { name += letter; at++; }
-    return name;
-  }
-  // The name after the last colon of a tag, where the tag has a prefix: in an XML document it is the element's own.
-  function prefixed(text, at) {
-    var name = '', colon = false, c;
-    for (; at < text.length; at++) {
-      c = text[at];
-      if (c === ' ' || c === '\\t' || c === '\\n' || c === '\\f' || c === '\\r' || c === '/' || c === '>' || c === '<') break;
-      if (c === ':') { name = ''; colon = true; } else name += letters[c] === undefined ? c : letters[c];
-    }
-    return colon ? name : '';
-  }
-  function plain(value) {
-    var text = '' + value, out = '', from = 0;
-    for (var at = 0; at < text.length; at++) {
-      if (text[at] !== '<' || (denied[nameAt(text, at + 1)] !== true && denied[prefixed(text, at + 1)] !== true)) continue;
-      out += slice(text, from, at + 1) + ' '; from = at + 1;
-    }
-    return out + slice(text, from);
-  }
-  function local(name) {
-    var colon = -1;
-    for (var at = 0; at < name.length; at++) if (name[at] === ':') colon = at;
-    return nameAt(name, colon + 1);
-  }
-  function refuse() { throw new TypeError('a card with live data cannot do this'); }
-  function fix(target, name, value) {
-    define(target, name, { value: value, writable: false, configurable: false, enumerable: false });
-  }
-  // A frame's own document would run without this guard, whatever the markup around it says.
-  function html(value, type, sink) { return sink === 'HTMLIFrameElement srcdoc' ? refuse() : plain(value); }
-  if (window.trustedTypes) trustedTypes.createPolicy('default', { createHTML: html, createScript: String, createScriptURL: String });
-  var create = Document.prototype.createElement, createNS = Document.prototype.createElementNS, register = CustomElementRegistry.prototype.define;
-  fix(Document.prototype, 'createElement', function createElement(name) {
-    name = '' + name;
-    return denied[local(name)] === true ? refuse() : apply(create, this, [name]);
-  });
-  fix(Document.prototype, 'createElementNS', function createElementNS(space, name) {
-    name = '' + name;
-    return denied[local(name)] === true ? refuse() : apply(createNS, this, [space, name]);
-  });
-  // A document made here holds its root element without asking createElement, in any namespace.
-  fix(DOMImplementation.prototype, 'createDocument', refuse);
-  // A customized built-in would be one of the denied elements under another name.
-  fix(CustomElementRegistry.prototype, 'define', function (name, element) { return apply(register, this, [name, element]); });
-  // Markup that arrives in pieces, or past the policy.
-  ['write', 'writeln', 'open', 'execCommand'].forEach(function (name) { fix(Document.prototype, name, refuse); });
-  [Element.prototype, ShadowRoot.prototype, Document.prototype, Document, DocumentFragment.prototype].forEach(function (target) {
-    Object.getOwnPropertyNames(target).forEach(function (name) {
-      if (/html/i.test(name) && !/^(innerHTML|outerHTML|insertAdjacentHTML|getHTML)$/.test(name)) fix(target, name, refuse);
-    });
-  });
-  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceGatherer', 'RTCIceTransport', 'XSLTProcessor', 'DOMParser',
-    'XMLHttpRequest', 'PaymentRequest', 'PresentationRequest', 'MediaMetadata', 'SharedWorker', 'open'].forEach(function (name) { fix(window, name, undefined); });
-})(); } catch (error) {
-  // Without the whole guard, nothing of the card is read.
-  window.stop();
-  throw error;
-}
-`;
-		}
-		/** The outer document's script: pass what the two sides say to each other. */
-		const RELAY = `
-(function () {
-  addEventListener('message', function (event) {
-    var inner = frames[0];
-    if (inner === undefined) return;
-    if (event.source === inner) parent.postMessage(event.data, '*');
-    else if (event.source === parent) inner.postMessage(event.data, '*');
-  });
-})();
-`;
-		/**
-		* Put a model's document inside the outer one.
-		* @param inner - the complete inner document, guarded.
-		* @param colorScheme - the scheme both documents draw in, so the card stays transparent.
-		* @returns the outer document, for the card's iframe.
-		*/
-		function confineDoc(inner, colorScheme) {
-			const escaped = inner.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-			return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="x-dns-prefetch-control" content="off">
-<meta http-equiv="Content-Security-Policy" content="${LIVE_FRAME_CSP}">
-<style>
-:root { color-scheme: ${colorScheme}; background: transparent; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
-iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: ${colorScheme}; }
-</style>
-<script>${RELAY}<\/script>
-</head>
-<body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escaped}"></iframe></body>
-</html>
-`;
-		}
-		//#endregion
 		//#region src/frame-css.ts
 		/**
 		* The stylesheet injected into every visualization frame: theme tokens with
@@ -1086,7 +879,7 @@ body { min-height: 100vh; }
 		* - `<viz-bar value="17" max="40">` fills to `value` of `max`; `done` turns it
 		*   to the finished colour.
 		* - `dshViz.rows(list, items, { key, render, done })` draws one child of
-		*   `list` per item: `render(item, row)` fills the row element, `key(item)`
+		*   `list` per item: `render(item, row, index)` fills the row element, `key(item, index)`
 		*   names it, so a row keeps its element, moves when the order changes, and
 		*   leaves when its item does. A row whose `done(item)` becomes true sweeps.
 		* - `dshViz.sweep(el)` plays the finishing sweep over an element once.
@@ -1208,14 +1001,14 @@ viz-bar { display: block; height: 6px; }
     var before = new Map(), quiet = still(), keep = new Map();
     held.forEach(function (row, key) { before.set(key, row.el.getBoundingClientRect()); });
     items.forEach(function (item, index) {
-      var key = String(options.key ? options.key(item) : index);
+      var key = String(options.key ? options.key(item, index) : index);
       if (keep.has(key)) return;
       var row = held.get(key) || { el: document.createElement(tag), done: undefined };
       if (!held.has(key) && !first && !quiet) row.el.classList.add('viz-row-in');
       var parts = held.has(key) ? numbers(row.el) : [];
-      options.render(item, row.el);
+      options.render(item, row.el, index);
       carry(parts, numbers(row.el));
-      var done = options.done ? options.done(item) === true : false;
+      var done = options.done ? options.done(item, index) === true : false;
       if (done && row.done === false) sweep(row.el);
       row.done = done;
       keep.set(key, row);
@@ -1236,6 +1029,208 @@ viz-bar { display: block; height: 6px; }
       if (dx || dy) row.el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.3, 1.25, 0.5, 1)' });
     });
   }
+`;
+		//#endregion
+		//#region src/bind.ts
+		/**
+		* How a card with live data shows its figures without a script of its own.
+		* The model writes the layout; where a figure goes, an attribute says. The
+		* frame helper (the plugin's own script) reads the attributes, follows the
+		* sources the call declared, and puts what it reads into the text and
+		* attributes below, and nowhere else.
+		*
+		* - `data-viz-text="SOURCE.path"` sets the element's text; `data-viz-as`
+		*   (`time`, `datetime`, `date`) writes a time stamp, and a figure the source
+		*   did not give leaves the text empty and sets `data-viz-nodata`.
+		* - `data-viz-value`, `data-viz-max` set the attribute of that name, for
+		*   `<viz-num>` and `<viz-bar>`; `data-viz-done` turns `done` on or off.
+		* - `data-viz-show` shows the element where the figure is true, `data-viz-state`
+		*   sets `data-state` to a lowercase token, `data-viz-var="name:SOURCE.path"`
+		*   sets the number `--viz-name` for the card's own CSS.
+		* - `data-viz-each="SOURCE.path"` repeats its first child element for each item
+		*   of an array. Inside, a path starting with `.` reads the item (`.title`,
+		*   `.counts.done`, `.` for the item itself) and `#` is the row's number.
+		*   `data-viz-key=".id"` keeps a row's element when the order changes,
+		*   `data-viz-row-done=".finished"` plays the finishing sweep once.
+		* - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
+		*   writes why it could not be, and hides itself otherwise.
+		*
+		* A path is a source name, `#2` for the second declaration of a source, then
+		* `.name` and `[0]` steps. Only the own properties of what the source gave can
+		* be read. Pure, so the node-side checks and the frame share one grammar.
+		*
+		* @module @nagi-ovo/dsh-visualize/bind
+		*/
+		/** Attribute names (after `data-viz-`) that take a path. */
+		const PATH_ATTRIBUTES = [
+			"text",
+			"value",
+			"max",
+			"done",
+			"show",
+			"state",
+			"each",
+			"key",
+			"row-done"
+		];
+		/** Attribute names (after `data-viz-`) that name a source. */
+		const SOURCE_ATTRIBUTES = ["at", "failure"];
+		/** Every attribute the frame reads, with `var` which takes `name:path`. */
+		const BINDING_ATTRIBUTES = [
+			...PATH_ATTRIBUTES,
+			...SOURCE_ATTRIBUTES,
+			"var",
+			"as"
+		];
+		/** One step of a path: `.name` or `[3]`. */
+		const STEP = String.raw`\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]{1,4})\]`;
+		/** A source name, and which of its declarations. */
+		const SOURCE = String.raw`^([a-z][a-z0-9_]*)(?:#([1-9][0-9]?))?`;
+		/** A name for a custom property of the card, after `--viz-`. */
+		const VAR_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
+		new RegExp(String.raw`(?<![A-Za-z0-9_-])data-viz-(${BINDING_ATTRIBUTES.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`, "gu");
+		/**
+		* The frame's part of it, inside the helper's closure after the kit: the
+		* sources are read through `data`, the lists drawn through `rows`.
+		*/
+		const BIND_SCRIPT = String.raw`
+  (function () {
+  var BIND_STEP = new RegExp(${JSON.stringify(STEP)}, 'g'), BIND_SOURCE = new RegExp(${JSON.stringify(SOURCE)}), BIND_VAR = new RegExp(${JSON.stringify(VAR_NAME.source)});
+  var BIND_ATTR = new RegExp('^data-viz-(' + ${JSON.stringify(BINDING_ATTRIBUTES.join("|"))} + ')$');
+  var latest = [], bindSeen = false, bindQueued = false;
+  function steps(tail) {
+    var keys = [], at = 0, m;
+    BIND_STEP.lastIndex = 0;
+    while ((m = BIND_STEP.exec(tail)) !== null) {
+      if (m.index !== at) return null;
+      at += m[0].length;
+      keys.push(m[1] !== undefined ? m[1] : Number(m[2]));
+    }
+    return at === tail.length ? keys : null;
+  }
+  function parsePath(text) {
+    if (text === '#') return { row: true };
+    var keys;
+    if (text.charAt(0) === '.' || text.charAt(0) === '[') {
+      keys = steps(text === '.' ? '' : text);
+      return keys === null ? null : { rel: true, keys: keys };
+    }
+    var head = BIND_SOURCE.exec(text);
+    if (head === null) return null;
+    keys = steps(text.slice(head[0].length));
+    return keys === null ? null : { source: head[1], nth: head[2] ? Number(head[2]) : 1, keys: keys };
+  }
+  function useAt(name, nth) {
+    for (var i = 0, seen = 0; i < USES.length; i++) if (USES[i].source === name && ++seen === nth) return i;
+    return -1;
+  }
+  function step(value, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      if (value === null || typeof value !== 'object') return undefined;
+      if (Array.isArray(value) ? (typeof key === 'number' ? key >= value.length : key !== 'length') : (typeof key === 'number' || !own(value, key))) return undefined;
+      value = value[key];
+    }
+    return value;
+  }
+  function figure(text, scope) {
+    var path = parsePath(text);
+    if (path === null) return undefined;
+    if (path.row) return scope ? scope.index + 1 : undefined;
+    if (path.rel) return scope ? step(scope.item, path.keys) : undefined;
+    var i = useAt(path.source, path.nth);
+    return i === -1 || !latest[i] || !latest[i].data ? undefined : step(latest[i].data, path.keys);
+  }
+  function reading(text) {
+    var head = BIND_SOURCE.exec(text), i = head === null ? -1 : useAt(head[1], head[2] ? Number(head[2]) : 1);
+    return i === -1 ? null : latest[i] || null;
+  }
+  function scalar(value) { return value === undefined || value === null || typeof value === 'object' ? undefined : value; }
+  function truthy(value) { return value !== undefined && value !== null && value !== false && value !== 0 && value !== '' && value !== 'false'; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(value, as) {
+    var ms = typeof value === 'number' ? value : Date.parse(value), d = new Date(ms);
+    if (ms !== ms) return '';
+    var day = two(d.getMonth() + 1) + '-' + two(d.getDate()), time = two(d.getHours()) + ':' + two(d.getMinutes());
+    return as === 'time' ? time : as === 'date' ? day : day + ' ' + time;
+  }
+  function mark(el, missing) {
+    if (missing) el.setAttribute('data-viz-nodata', ''); else el.removeAttribute('data-viz-nodata');
+  }
+  function put(el, kind, raw, scope) {
+    var value, shown;
+    if (kind === 'at' || kind === 'failure') {
+      var seen = reading(raw), failure = seen && seen.info && seen.info.failure;
+      if (kind === 'failure') { el.textContent = failure ? String(failure).slice(0, 300) : ''; el.hidden = !failure; return; }
+      var when = seen && seen.info ? new Date(seen.info.at) : null;
+      el.textContent = when ? two(when.getHours()) + ':' + two(when.getMinutes()) + ':' + two(when.getSeconds()) : '';
+      return;
+    }
+    if (kind === 'var') {
+      var colon = raw.indexOf(':'), name = raw.slice(0, colon), n = figure(raw.slice(colon + 1), scope);
+      if (!BIND_VAR.test(name)) return;
+      if (typeof n === 'number' && isFinite(n)) el.style.setProperty('--viz-' + name, String(n)); else el.style.removeProperty('--viz-' + name);
+      return;
+    }
+    value = scalar(figure(raw, scope));
+    if (kind === 'text') {
+      shown = value === undefined ? '' : String(value).slice(0, 2000);
+      var as = el.getAttribute('data-viz-as');
+      el.textContent = value !== undefined && as ? stamp(value, as) : shown;
+      mark(el, value === undefined);
+    } else if (kind === 'value' || kind === 'max') {
+      if (value === undefined) el.removeAttribute(kind); else el.setAttribute(kind, String(value));
+      mark(el, value === undefined);
+    } else if (kind === 'done') {
+      if (truthy(value)) el.setAttribute('done', ''); else el.removeAttribute('done');
+    } else if (kind === 'show') {
+      el.hidden = !truthy(value);
+    } else if (kind === 'state') {
+      if (value === undefined) el.removeAttribute('data-state'); else el.setAttribute('data-state', String(value).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40));
+    }
+  }
+  function drawList(list, scope) {
+    var path = parsePath(list.getAttribute('data-viz-each'));
+    if (path === null) return;
+    if (!list.vizTemplate) {
+      var first = list.firstElementChild;
+      if (!first) return;
+      list.vizTemplate = first.cloneNode(true);
+      while (list.firstChild) list.removeChild(list.firstChild);
+    }
+    var found = figure(list.getAttribute('data-viz-each'), scope), items = Array.isArray(found) ? found.slice(0, 200) : [];
+    mark(list, !Array.isArray(found));
+    var key = list.getAttribute('data-viz-key'), done = list.getAttribute('data-viz-row-done'), template = list.vizTemplate;
+    rows(list, items, {
+      tag: template.localName,
+      key: key ? function (item, index) { var k = figure(key, { item: item, index: index }); return k === undefined || k === null ? index : k; } : null,
+      done: done ? function (item, index) { return truthy(figure(done, { item: item, index: index })); } : null,
+      render: function (item, el, index) {
+        if (!el.vizBuilt) {
+          [].forEach.call(template.attributes, function (a) { if (a.name !== 'id') el.setAttribute(a.name, a.value); });
+          [].slice.call(template.cloneNode(true).childNodes).forEach(function (node) { el.appendChild(node); });
+          el.vizBuilt = true;
+        }
+        draw(el, { item: item, index: index });
+      },
+    });
+  }
+  function draw(el, scope) {
+    [].slice.call(el.attributes).forEach(function (a) {
+      var m = BIND_ATTR.exec(a.name);
+      if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as') put(el, m[1], a.value, scope);
+    });
+    if (el.hasAttribute('data-viz-each')) { drawList(el, scope); return; }
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) draw(c, scope);
+  }
+  function redraw() { bindQueued = false; if (document.body) draw(document.body, null); }
+  function queue() { if (bindSeen && !bindQueued) { bindQueued = true; Promise.resolve().then(redraw); } }
+  // The sources are followed from the helper's own script, before any markup of the card exists.
+  USES.forEach(function (use, i) {
+    data(use.source, use.params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
+  });
+  document.addEventListener('DOMContentLoaded', function () { bindSeen = true; redraw(); });
+  })();
 `;
 		//#endregion
 		//#region src/viz-helper.ts
@@ -1688,11 +1683,12 @@ viz-bar { display: block; height: 6px; }
     });
   }
   ${KIT_SCRIPT}
+  ${BIND_SCRIPT}
   window.dshViz = {
     style: STYLE, color: color, chartDefaults: chartDefaults, fontsReady: fontsReady,
     canPrompt: PROMPT_TOKEN !== null, prompt: prompt,
     bind: bind, fmt: fmt, chart: chart,
-    data: data, rows: rows, sweep: sweep,
+    rows: rows, sweep: sweep,
     state: {
       get: getState,
       set: function (key, value) { return setState(String(key), value); },
@@ -1711,6 +1707,95 @@ viz-bar { display: block; height: 6px; }
 		*/
 		function compact(script) {
 			return script.replace(/^[ \t]+/gmu, "").replace(/^\/\/.*\n/gmu, "");
+		}
+		//#endregion
+		//#region src/confine.ts
+		/**
+		* The document of a card that shows live data. Its markup is written by a
+		* model that has read other people's text, and the card holds figures, so no
+		* script of the model's runs in it: the policy lets a script run only with the
+		* nonce this document was given, which only the plugin's own scripts carry,
+		* and none of them stands after the model's markup. The figures reach the
+		* page through the plugin's own code alone (bind.ts).
+		*
+		* - The policy allows `blob:` and `data:` images, fonts and media, inline
+		*   style, and nothing else: no script, request, frame, form or host.
+		* - A resource hint connects to its host without asking the policy, so a
+		*   `<link>`, `<meta>` or `<base>` never reaches the document, nor does any
+		*   element that loads a document or a script of its own. The server's filter
+		*   and the document's policy are two checks of the same rule: the first
+		*   leaves the markup as plain text, the second does not run what is left.
+		* - What stays open: a reader's click on a link makes a full Chromium look the
+		*   host up and connect once before the policy refuses the navigation. Lint
+		*   refuses a link out in a card with live data.
+		*
+		* DOM-free, so the node-side specs exercise it directly;
+		* `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
+		*
+		* @module @nagi-ovo/dsh-visualize/confine
+		*/
+		const LOCAL = "blob: data:";
+		/**
+		* The Content-Security-Policy of a card with live data.
+		* @param nonce - the nonce of this document's own scripts.
+		* @returns the policy text.
+		*/
+		function liveCsp(nonce) {
+			return [
+				"default-src 'none'",
+				`script-src 'nonce-${nonce}'`,
+				`style-src 'unsafe-inline' ${LOCAL}`,
+				`img-src ${LOCAL}`,
+				`font-src ${LOCAL}`,
+				`media-src ${LOCAL}`,
+				"worker-src 'none'",
+				"connect-src 'none'",
+				"frame-src 'none'",
+				"object-src 'none'",
+				"base-uri 'none'",
+				"form-action 'none'"
+			].join("; ");
+		}
+		/**
+		* A nonce for one document: unguessable, and never written into markup a
+		* model could read before the document is built.
+		* @returns 24 base64 characters.
+		*/
+		function newNonce() {
+			const bytes = /* @__PURE__ */ new Uint8Array(18);
+			globalThis.crypto.getRandomValues(bytes);
+			return btoa(String.fromCharCode(...bytes));
+		}
+		/**
+		* Elements a live card's document never holds: scripts, resource hints and
+		* loads by `<link>`, documents with their own globals, and `<meta>` and `<base>`.
+		*/
+		const DENIED_ELEMENTS = [
+			"script",
+			"link",
+			"meta",
+			"base",
+			"iframe",
+			"frame",
+			"frameset",
+			"object",
+			"embed",
+			"fencedframe",
+			"portal"
+		];
+		/** A character that ends a tag's name in markup, and `<`, which no prefix holds. */
+		const NAME_END = "\\t\\n\\f\\r />";
+		/**
+		* Markup with the denied elements taken out of it. A tag is an element by the
+		* letters right after its `<`, or, in an XML document, by the name after the
+		* last colon of what stands there: `<h:link xmlns:h="…xhtml">` is a `link`. A
+		* blank after the `<` makes text of the tag.
+		* @param markup - any markup, as the parser will read it.
+		* @returns the same markup with no start tag of a denied element.
+		*/
+		function withoutDenied(markup) {
+			const names = DENIED_ELEMENTS.join("|");
+			return markup.replace(new RegExp(`<(?=(?:${names})(?![a-z0-9-])|[^${NAME_END}<]*:(?:${names})(?![^${NAME_END}<]))`, "giu"), "< ");
 		}
 		const RESOURCE_SOURCES = [
 			"blob:",
@@ -1756,32 +1841,32 @@ viz-bar { display: block; height: 6px; }
 				...style.vars
 			}).map(([name, value]) => [name, sanitizeCssValue(value)]).filter(([, value]) => value.length > 0).map(([name, value]) => `--dsh-viz-${name}: ${value};`).join(" ");
 			const live = options.data !== void 0 && options.data.length > 0;
-			const doc = `<!doctype html>
+			const nonce = live ? options.nonce ?? newNonce() : void 0;
+			const script = (body) => `<script${nonce === void 0 ? "" : ` nonce="${nonce}"`}>${body}<\/script>`;
+			return `<!doctype html>
 <html lang="en"${options.still === true ? " data-viz-still" : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-${live ? "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">\n" : ""}<meta http-equiv="Content-Security-Policy" content="${live ? `${LIVE_FRAME_CSP}; ${GUARD_CSP}` : FRAME_CSP}">
-${live ? `<script>${guardScript()}<\/script>\n` : ""}<title>${escapeHtml$1(options.title)}</title>
+${live ? "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">\n" : ""}<meta http-equiv="Content-Security-Policy" content="${nonce === void 0 ? FRAME_CSP : liveCsp(nonce)}">
+<title>${escapeHtml$1(options.title)}</title>
 ${live || style.fontHref === void 0 ? "" : `<link rel="stylesheet" href="${escapeHtml$1(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === "page" ? PAGE_CSS : ""}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === "page" ? "" : "body { padding: 4px 2px; }"}${style.extraCss === void 0 ? "" : `\n${style.extraCss}`}</style>
-<script>${vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : void 0, {
+${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : void 0, {
 				values: options.savedState,
 				token: options.savesState === true ? options.reportToken : void 0
 			}, {
 				declared: options.data,
 				token: options.dataToken
-			})}<\/script>
-</head>
+			}))}
+${live ? `${script(heightReporter(options.reportToken))}\n` : ""}</head>
 <body>
 ${live ? withoutDenied(options.fragment) : options.fragment}
-<script>${heightReporter(options.reportToken)}<\/script>
-</body>
+${live ? "" : `<script>${heightReporter(options.reportToken)}<\/script>\n`}</body>
 </html>
 `;
-			return live ? confineDoc(doc, options.colorScheme) : doc;
 		}
 		/**
 		* The frame-side height reporter: posts the document's scroll height to the
@@ -2818,21 +2903,6 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			}));
 		}
 		/**
-		* The declared sources as a frame may have them: without any reading where the
-		* browser cannot keep the frame's document from the network.
-		* @param data - the sources with their readings.
-		* @returns the sources a frame starts from.
-		*/
-		function confinedData(data) {
-			return data === void 0 || canConfine() ? data : data.map((entry) => ({
-				...entry,
-				reading: {
-					at: entry.reading.at,
-					failure: UNCONFINED_TEXT
-				}
-			}));
-		}
-		/**
 		* Answer this frame's `dshViz.data` requests while the card follows its
 		* sources. A card that stops following keeps showing what it last got, and
 		* goes on from there if it becomes the newest again.
@@ -3066,7 +3136,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				reportToken: `window:${callId}`,
 				variant,
 				savedState: stateKey === void 0 ? void 0 : cardStates.read(stateKey),
-				data: confinedData(meta.data)
+				data: meta.data
 			});
 			const background = (variant === "page" ? themeVars.page : themeVars.card) ?? "";
 			const page = buildWindowDoc({
@@ -3183,7 +3253,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				savesState,
 				still,
 				dataKey
-			], latest !== void 0 && meta.data !== void 0 && canConfine());
+			], latest !== void 0 && meta.data !== void 0);
 			return (0, react.useMemo)(() => {
 				return {
 					doc: buildFrameDoc({
@@ -3198,7 +3268,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						savedState,
 						savesState,
 						still,
-						data: confinedData(latest === void 0 ? meta.data : withLatest(meta.data, latest)),
+						data: latest === void 0 ? meta.data : withLatest(meta.data, latest),
 						dataToken
 					}),
 					colorScheme: theme.colorScheme,

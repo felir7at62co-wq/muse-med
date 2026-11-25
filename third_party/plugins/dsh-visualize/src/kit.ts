@@ -11,7 +11,7 @@
  * - `<viz-bar value="17" max="40">` fills to `value` of `max`; `done` turns it
  *   to the finished colour.
  * - `dshViz.rows(list, items, { key, render, done })` draws one child of
- *   `list` per item: `render(item, row)` fills the row element, `key(item)`
+ *   `list` per item: `render(item, row, index)` fills the row element, `key(item, index)`
  *   names it, so a row keeps its element, moves when the order changes, and
  *   leaves when its item does. A row whose `done(item)` becomes true sweeps.
  * - `dshViz.sweep(el)` plays the finishing sweep over an element once.
@@ -146,14 +146,14 @@ export const KIT_SCRIPT = String.raw`
     var before = new Map(), quiet = still(), keep = new Map();
     held.forEach(function (row, key) { before.set(key, row.el.getBoundingClientRect()); });
     items.forEach(function (item, index) {
-      var key = String(options.key ? options.key(item) : index);
+      var key = String(options.key ? options.key(item, index) : index);
       if (keep.has(key)) return;
       var row = held.get(key) || { el: document.createElement(tag), done: undefined };
       if (!held.has(key) && !first && !quiet) row.el.classList.add('viz-row-in');
       var parts = held.has(key) ? numbers(row.el) : [];
-      options.render(item, row.el);
+      options.render(item, row.el, index);
       carry(parts, numbers(row.el));
-      var done = options.done ? options.done(item) === true : false;
+      var done = options.done ? options.done(item, index) === true : false;
       if (done && row.done === false) sweep(row.el);
       row.done = done;
       keep.set(key, row);

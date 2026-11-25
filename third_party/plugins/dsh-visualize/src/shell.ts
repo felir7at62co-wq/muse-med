@@ -10,8 +10,9 @@
  * WebSocket (`connect-src` covers only blob/data), no nested frames, no form
  * posts. The allowlist is a protocol constant shared with the bundled skill
  * text, not configuration. A card that declared live sources holds figures of
- * the team, so its document gets no host at all and stands inside one that
- * keeps it there (confine.ts).
+ * the team, so its document gets no host at all and runs no script of the
+ * model's: the plugin's own scripts carry a nonce, and the figures are put in
+ * by them (confine.ts, bind.ts).
  *
  * @module @nagi-ovo/dsh-visualize/shell
  */
@@ -20,7 +21,7 @@ import { FRAME_CSS, PAGE_CSS } from './frame-css.ts'
 import { DEFAULT_STYLE, STYLES, type StyleId } from './style.ts'
 import { KIT_CSS } from './kit.ts'
 import { vizHelperScript, type CardState } from './viz-helper.ts'
-import { confineDoc, guardScript, GUARD_CSP, LIVE_FRAME_CSP, withoutDenied } from './confine.ts'
+import { liveCsp, newNonce, withoutDenied } from './confine.ts'
 import type { CardData } from './data-protocol.ts'
 
 /** CDN origins a fragment may load static resources from. */
@@ -92,6 +93,8 @@ export interface FrameDocOptions {
    * `whale`, which adds nothing to the host bridge. Applies to both variants.
    */
   style?: StyleId
+  /** Nonce of a live card's own scripts; random unless a spec fixes it. */
+  nonce?: string | undefined
   /**
    * Whether the embedding card relays `dshViz.prompt` into the composer: only
    * a settled in-chat card on a host with a session input does, and never one
@@ -141,29 +144,29 @@ export function buildFrameDoc(options: FrameDocOptions): string {
     .map(([name, value]) => `--dsh-viz-${name}: ${value};`)
     .join(' ')
   const live = options.data !== undefined && options.data.length > 0
-  const doc = `<!doctype html>
+  const nonce = live ? options.nonce ?? newNonce() : undefined
+  const script = (body: string): string => `<script${nonce === undefined ? '' : ` nonce="${nonce}"`}>${body}</script>`
+  return `<!doctype html>
 <html lang="en"${options.still === true ? ' data-viz-still' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta http-equiv="Content-Security-Policy" content="${live ? `${LIVE_FRAME_CSP}; ${GUARD_CSP}` : FRAME_CSP}">
-${live ? `<script>${guardScript()}</script>\n` : ''}<title>${escapeHtml(options.title)}</title>
+${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta http-equiv="Content-Security-Policy" content="${nonce === undefined ? FRAME_CSP : liveCsp(nonce)}">
+<title>${escapeHtml(options.title)}</title>
 ${live || style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
 ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCss === undefined ? '' : `\n${style.extraCss}`}</style>
-<script>${vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : undefined, {
+${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : undefined, {
     values: options.savedState,
     token: options.savesState === true ? options.reportToken : undefined,
-  }, { declared: options.data, token: options.dataToken })}</script>
-</head>
+  }, { declared: options.data, token: options.dataToken }))}
+${live ? `${script(heightReporter(options.reportToken))}\n` : ''}</head>
 <body>
 ${live ? withoutDenied(options.fragment) : options.fragment}
-<script>${heightReporter(options.reportToken)}</script>
-</body>
+${live ? '' : `<script>${heightReporter(options.reportToken)}</script>\n`}</body>
 </html>
 `
-  return live ? confineDoc(doc, options.colorScheme) : doc
 }
 
 /**

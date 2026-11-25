@@ -885,7 +885,7 @@
           },
           "uses": {
             "type": "object",
-            "description": "Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none.",
+            "description": "Live sources the card shows, from the list in the `visualize` skill: the card puts each figure in with `data-viz-*` attributes and runs no script of its own. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none.",
             "additionalProperties": false,
             "properties": {
               "data": {

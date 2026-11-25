@@ -178,34 +178,65 @@ dshViz.bind('#my-viz', function (p) {
 
 ## Live data
 
-A card can read services of this host. `uses: { data: [{ source, params }] }`
+A card can show services of this host. `uses: { data: [{ source, params }] }`
 on the call declares which; "Live sources" at the end of this skill lists
-them with their parameters and fields. In the card:
+them with their parameters and fields. **A card that declares sources runs no
+script of its own.** You write the layout, in HTML and CSS; where a figure
+goes, an attribute says, and the frame puts it there and keeps it current:
 
-```js
-dshViz.data('source_name', function (data, info) { draw(data); });
-dshViz.data('source_name', { q: text }, function (data, info) { draw(data); });
+```html
+<p><viz-num data-viz-value="board.counts.active"></viz-num> in progress,
+   <span data-viz-text="board.counts.queued"></span> waiting</p>
+<ul data-viz-each="board.rows" data-viz-key=".id" data-viz-row-done=".finished">
+  <li>
+    <b data-viz-text=".title"></b>
+    <viz-bar data-viz-value=".done" data-viz-max=".total"></viz-bar>
+  </li>
+</ul>
+<small>read <span data-viz-at="board"></span>
+  <span data-viz-failure="board"></span></small>
 ```
 
-- The function runs at once with the reading recorded with the card, then
-  after each change while the card is the newest one of the conversation
-  that reads live data. `info.at` is when the reading was taken (ms),
-  `info.live` whether it came after the card was made.
-- Where a source cannot be read, or this conversation may not have it,
-  `info.failure` says why and `data` is the last reading, or null. With
-  `data` null the card has no numbers; a 0 in it reads as a reading of 0.
-- Parameters in `uses` are fixed; a call in the card may add others. The
-  recorded reading belongs to the declared parameters alone.
-- `dshViz.data` returns a function that stops it. A card holds at most 8 at
-  a time, and a source `uses` does not declare answers nothing.
-- The tool result says what each source reported when the card was made.
-  On update, restate `uses`.
-- A card that declares sources loads nothing from outside: no script, style,
-  font or image from any host, the CDNs included. Its fonts are the system
-  ones, and it draws with HTML, SVG or canvas. It holds no frame, object,
-  link, meta or base element, and its script can make none, nor a document
-  of its own. It goes nowhere: a link, a form or a script that navigates does
-  nothing, and `dshViz.canPrompt` is false.
+A path is the source's name, then `.name` and `[0]` steps into what it
+answers: `board.counts.active`, `spend.ranges.today.tokens`,
+`board.rows[0].title`. `board#2` is the second declaration of `board` in
+`uses` (the same source with other parameters). Only what the source gave can
+be read; a step that is not there gives no figure.
+
+- `data-viz-text="path"` sets the text of the element. With `data-viz-as="time"`
+  (also `datetime`, `date`) a time stamp (ms or ISO text) is written as a time.
+- `data-viz-value="path"` and `data-viz-max="path"` set `value` and `max`, for
+  `<viz-num>` and `<viz-bar>`; `data-viz-done="path"` turns `done` on where
+  the figure is true.
+- `data-viz-show="path"` shows the element where the figure is true.
+  `data-viz-state="path"` sets `data-state` to the figure as a lowercase token,
+  for your CSS (`[data-state="failed"] { … }`).
+- `data-viz-var="name:path"` sets the number `--viz-name` on the element, for
+  CSS of your own: `width: calc(var(--viz-pct) * 1%)`.
+- `data-viz-each="path"` repeats the element's first child for each item of
+  an array (at most 200, any other children are dropped). Inside, a path that
+  starts with `.` reads the item: `.title`, `.counts.done`, `.` for the item
+  itself, `[0]` for its first step; `#` is the row's number (1, 2, …).
+  `data-viz-key=".id"` keeps a row's element when the order changes, and
+  `data-viz-row-done=".finished"` plays the finishing sweep once when it becomes
+  true. Lists may nest.
+- `data-viz-at="source"` writes when the source was read (`14:05:32`);
+  `data-viz-failure="source"` writes why it could not be, and hides itself
+  when it could.
+- An element whose figure is not there is empty and has `data-viz-nodata`, and
+  `<viz-num>` shows a dash. A figure missing is never drawn as 0; style
+  `[data-viz-nodata]` for the empty state.
+- The frame shows the reading recorded with the card at once, then each newer
+  one while the card is the newest of the conversation that shows live data.
+  A source that cannot be read, or that this conversation may not have, keeps
+  the last figures and says why in `data-viz-failure`.
+- Parameters in `uses` are fixed. The tool result says what each source
+  reported when the card was made. On update, restate `uses`.
+- The card runs no script, so it has no `<script>`, no `on…` attributes, no
+  `javascript:` URLs, no `dshViz.*` calls, and Chart.js and D3 do not run: draw
+  with HTML, CSS, SVG and the parts below. It loads nothing from outside, fonts
+  and images included, holds no frame, object, link, meta or base element, has
+  no link out, and `dshViz.canPrompt` is false. Tabs (`.viz-tabs`) still work.
 
 ## Moving parts
 

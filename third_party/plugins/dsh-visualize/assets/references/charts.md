@@ -2,8 +2,9 @@
 
 ## Choosing the tool
 
-A card that declares live sources loads no library from outside, Chart.js and D3
-included, so it draws with HTML, SVG or canvas; what follows is for the others.
+A card that declares live sources runs no script, so no chart library either:
+it draws with HTML, CSS, SVG and the parts of the skill (`<viz-bar>`, rows,
+`data-viz-var`); what follows is for the others.
 
 - **Standard chart shapes** — line, area, bar, scatter, doughnut — use
   Chart.js, starting from `../examples/interactive-simulator.html`. The

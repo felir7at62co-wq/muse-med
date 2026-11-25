@@ -30,6 +30,7 @@ import {
   type UrlFetcher,
 } from './images.ts'
 import { SKILL_BODY_PATH, SKILL_RESOURCE_DIR } from './skill.ts'
+import { bindingsOf } from './bind.ts'
 import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
@@ -160,8 +161,9 @@ export function visualizeTool(
           },
         },
         description:
-          'Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no '
-          + 'source that is not declared here. On update, restate them; without `uses` the card keeps none.',
+          'Live sources the card shows, from the list in the `visualize` skill: the card puts each figure in with '
+          + '`data-viz-*` attributes and runs no script of its own. The card gets no source that is not declared here. '
+          + 'On update, restate them; without `uses` the card keeps none.',
       },
       path: {
         type: 'string',
@@ -290,7 +292,7 @@ export function visualizeTool(
       // Coded lint: errors throw (nothing renders or is written), warnings ride on the result.
       const sessionId = exec.agent?.session.header?.id
       const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId, base, live: uses.length > 0 })
-      assertDeclared(fragment, uses)
+      assertBindings(fragment, uses)
       // A patched card keeps its identity only if the caller restates it, so
       // the title is required on update rather than silently re-defaulted.
       const title = action === 'update' ? required(args.title, 'title', action).trim() : args.title?.trim() || 'Visualization'
@@ -424,20 +426,25 @@ function declaredUses(list: readonly { readonly source: string; readonly params?
   })
 }
 
-/** A `dshViz.data('name'` call in a fragment's script. */
-const DATA_CALL = /\bdshViz\s*\.\s*data\s*\(\s*(['"`])([a-z][a-z0-9_]*)\1/gu
-
 /**
- * Refuse a fragment that reads a source its call did not declare: the card
- * would show nothing for it and say nothing about it.
+ * Refuse a fragment whose `data-viz-*` attributes do not say where a figure
+ * comes from, or name a source its call did not declare: the card would show
+ * nothing for it and say nothing about it.
  * @param fragment - the linted fragment.
  * @param uses - the declared sources.
- * @throws Error naming the undeclared source.
+ * @throws Error naming the attribute and what is wrong.
  */
-function assertDeclared(fragment: string, uses: readonly DeclaredUse[]): void {
-  for (const match of fragment.matchAll(DATA_CALL)) {
-    if (uses.some(use => use.source.name === match[2])) continue
-    throw new Error(`invalid visualization: the card reads "${match[2]}" but \`uses.data\` does not declare it`)
+function assertBindings(fragment: string, uses: readonly DeclaredUse[]): void {
+  const bindings = bindingsOf(fragment)
+  for (const { attribute, value, problem, source } of bindings) {
+    if (problem !== undefined) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" must be ${problem}`)
+    if (source === undefined) continue
+    const declared = uses.filter(use => use.source.name === source.name).length
+    if (declared === 0) throw new Error(`invalid visualization: the card reads "${source.name}" but \`uses.data\` does not declare it`)
+    if (source.nth > declared) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" names declaration ${String(source.nth)} of "${source.name}", but \`uses.data\` declares ${String(declared)}`)
+  }
+  if (uses.length > 0 && !bindings.some(({ source }) => source !== undefined)) {
+    throw new Error('invalid visualization: the card declares live sources but reads none of them; put a figure in with data-viz-text, data-viz-value or data-viz-each')
   }
 }
 

@@ -48,11 +48,12 @@
  *   `update(labels, data0, data1…)` works before that too: the first draw
  *   then animates in with the latest data. `theme.fade(color, a?)` is the
  *   house vertical gradient fill.
- * - `dshViz.data(source, params?, show)` follows one live source the call
- *   declared. `show(data, info)` runs with the reading recorded with the card
- *   (at once) and then with each newer one, while the card is live; `info`
- *   holds `at`, `live` and, where the source could not be read, `failure`
- *   (`data` is then the last one, or null). It returns a function that stops.
+ * - The sources the call declared are followed by this script itself and put
+ *   into the attributes of bind.ts; a card with live data runs no script of
+ *   its own, so none of it is an API. Each reading arrives at once (the one
+ *   recorded with the card) and then with each newer one, while the card is
+ *   live; where a source could not be read the last data stays and `failure`
+ *   says why.
  * - The kit (kit.ts): `<viz-num>`, `<viz-bar>`, `dshViz.rows` and
  *   `dshViz.sweep`, the moving parts cards share.
  * - `.viz-tabs` work without script: a click selects its `.viz-tab`, and a
@@ -64,6 +65,7 @@
 
 import type { ChartPreset, StyleId } from './style.ts'
 import { DATA_MESSAGE_TYPE, READING_MESSAGE_TYPE, type CardData } from './data-protocol.ts'
+import { BIND_SCRIPT } from './bind.ts'
 import { KIT_SCRIPT } from './kit.ts'
 
 /** Wire type of the frame→card composer prompt (`dshViz.prompt`). */
@@ -535,11 +537,12 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
     });
   }
   ${KIT_SCRIPT}
+  ${BIND_SCRIPT}
   window.dshViz = {
     style: STYLE, color: color, chartDefaults: chartDefaults, fontsReady: fontsReady,
     canPrompt: PROMPT_TOKEN !== null, prompt: prompt,
     bind: bind, fmt: fmt, chart: chart,
-    data: data, rows: rows, sweep: sweep,
+    rows: rows, sweep: sweep,
     state: {
       get: getState,
       set: function (key, value) { return setState(String(key), value); },

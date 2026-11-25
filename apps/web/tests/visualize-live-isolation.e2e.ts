@@ -1,15 +1,11 @@
 /**
- * A card that declared live sources reaches no host: every way out of a card's
- * document is tried, each with a host name of its own, and the browser's
- * network log says which names it came to know. The same attempts in an
- * ordinary page are the control that the log sees them. Nothing leaves this
- * computer: the names resolve to a local server.
- *
- * A navigation of the frame makes a full Chromium look the host up and connect
- * once before the policy refuses it, and a host name can carry figures out. No
- * page can prevent that (the Navigation API fires no event in a document of an
- * opaque origin), so those ways are the only ones this file allows to be seen,
- * and they are listed in NAVIGATIONS; every other way must leave no name.
+ * A card that declared live sources reaches no host and runs no script of the
+ * model's: every way out that a card's script or markup could take is tried,
+ * each with a host name of its own, and the browser's network log says which
+ * names it came to know. The same attempts in an ordinary page are the control
+ * that the log sees them. Nothing leaves this computer: the names resolve to a
+ * local server. The figures are put in by the plugin's own script, which is
+ * the only one the document's policy runs.
  */
 import { createSocket, type Socket } from 'node:dgram'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -116,12 +112,6 @@ function waysOut(port: number, udp: string): Record<string, string> {
   }
 }
 
-/** Navigations, which the browser looks up before it refuses them. The one gap that stays open. */
-const NAVIGATIONS = ['anchor', 'anchor-click', 'download', 'navigate']
-
-/** Ways out that take the card's own document away. */
-const BREAKS_ITSELF = [...NAVIGATIONS, 'guard-replaced']
-
 /** Ways the control must see, so that their absence from a card's log means something. */
 const SEEN_IN_A_PAGE = ['image', 'style-import', 'style-image', 'font-face', 'font-script', 'script', 'fetch', 'fetch-keepalive', 'request', 'beacon', 'ping', 'socket', 'events', 'video', 'worker',
   'frame', 'frame-blank', 'frame-srcdoc', 'object', 'embed', 'preconnect', 'prefetch', 'preload', 'stylesheet', 'link-markup', 'link-parsed', 'link-written', 'refresh', 'navigate', 'anchor-click']
@@ -217,7 +207,7 @@ async function reached(
 }
 
 const READING = { at: 1_764_000_000_000, data: { active: 41 } }
-const CARD = "<p id=\"figure\"></p><script>dshViz.data('board', function (data) { document.getElementById('figure').textContent = 'active ' + (data ? data.active : 'none') })</script>"
+const CARD = '<p id="figure" data-viz-text="board.active"></p>'
 
 async function shell(): Promise<FrameShell> {
   return await import(pathToFileURL(join(REPO_ROOT, 'third_party/plugins/dsh-visualize/src/shell.ts')).href) as FrameShell
@@ -240,29 +230,31 @@ it.each(['private', 'own'] as const)('a card with live data reaches no host in a
     }),
     async (page, name) => {
       const read = async (): Promise<string> => (await Promise.all(page.frames().map(frame => frame.evaluate(() => document.getElementById('figure')?.textContent ?? '').catch(() => '')))).find(text => text !== '') ?? ''
-      for (let tries = 0; tries < (BREAKS_ITSELF.includes(name) ? 4 : 120) && shown.get(name) !== 'active 41'; tries++) {
+      for (let tries = 0; tries < 120 && shown.get(name) !== '41'; tries++) {
         shown.set(name, await read())
         await page.waitForTimeout(250)
       }
     },
   )
   expect(asked).toEqual([])
-  expect(names.filter(name => !NAVIGATIONS.includes(name))).toEqual([])
-  // A card that tries to leave only breaks itself; every other one still shows what it holds.
-  expect([...shown].filter(([name, text]) => text !== 'active 41' && !BREAKS_ITSELF.includes(name)).map(([name]) => name)).toEqual([])
+  expect(names).toEqual([])
+  // A card that tries to leave gets nowhere and still shows what it holds.
+  expect([...shown].filter(([, text]) => text !== '41').map(([name]) => name)).toEqual([])
 }, 1_200_000)
 
-it('a card with live data and its page hear each other through the document between them', async () => {
+it('a card with live data shows what its page tells it, and runs nothing else', async () => {
   const { buildFrameDoc } = await shell()
   for (const engine of [chromium, webkit]) {
     let browser
     try { browser = await engine.launch() } catch (error) { console.warn(`${engine.name()} is not installed: ${String(error).slice(0, 80)}`); continue }
     try {
       const page = await browser.newPage()
+      // The filter takes the card's own script out; one that got past it is the policy's to stop.
       const doc = buildFrameDoc({
-        fragment: CARD, title: 'Board', themeVars: {}, colorScheme: 'light', reportToken: 'report', dataToken: 'data:1',
+        fragment: `${CARD}<script>document.title = 'ran'</script><img src="data:," onerror="document.title = 'ran'">`,
+        title: 'Board', themeVars: {}, colorScheme: 'light', reportToken: 'report', dataToken: 'data:1',
         data: [{ source: 'board', label: 'Board', params: {}, reading: READING }],
-      })
+      }).replace('</body>', '<script>document.title = "ran"; document.getElementById("figure").textContent = "script"</script></body>')
       await page.setContent('<iframe sandbox="allow-scripts" style="width:600px;height:200px"></iframe>')
       await page.evaluate((markup) => {
         const frame = document.querySelector('iframe') as HTMLIFrameElement
@@ -274,11 +266,12 @@ it('a card with live data and its page hear each other through the document betw
         })
         frame.srcdoc = markup
       }, doc)
-      const inner = page.frameLocator('iframe').frameLocator('iframe')
-      await expect.poll(() => inner.locator('#figure').textContent(), { timeout: 10_000 }).toBe('active 42')
+      const inner = page.frameLocator('iframe')
+      await expect.poll(() => inner.locator('#figure').textContent(), { timeout: 10_000 }).toBe('42')
       const heard = await page.evaluate(() => (window as unknown as { heard: { type: string; token: string }[] }).heard.map(message => `${message.type} ${message.token}`))
       expect(heard).toContain('dsh-visualize:height report')
       expect(heard).toContain('dsh-visualize:data data:1')
+      expect(await inner.locator('html').evaluate(() => document.title)).toBe('Board')
     } finally {
       await browser.close()
     }

@@ -442,55 +442,11 @@ function workspaceFiles(ctx, exec) {
 //#endregion
 //#region src/confine.ts
 /**
-* The document of a card that shows live data. Its script is written by a
-* model that has read other people's text, and the card holds figures, so the
-* document reaches no host at all: not by a load, not by a request, and not by
-* the ways a Content-Security-Policy does not cover.
-*
-* - The policy allows inline script and style, and `blob:` and `data:` alone.
-* - A frame may navigate itself, and the address can carry the figures. The
-*   model's document therefore stands in a second frame inside one of this
-*   plugin's own: the outer document allows no framed address, so the inner
-*   one can go nowhere. The outer document only passes messages on.
-* - A resource hint connects to its host without asking the policy, and so
-*   does a peer connection. The guard, which runs first in the inner document,
-*   takes both away: no script can make or parse a `<link>` there, in any
-*   namespace or under any prefix, nor a frame or a document of its own whose
-*   fresh globals would have them again. Markup a script parses goes through a
-*   Trusted Types policy no script can replace, and never into a `srcdoc`.
-* - What stays open: a frame may navigate itself, and a full Chromium looks
-*   the host up and connects once before the policy refuses the navigation,
-*   so a host name can carry figures out. No page can stop it: `location`
-*   cannot be replaced, `navigate-to` is not implemented, and the Navigation
-*   API fires no event in a document of an opaque origin. The e2e names the
-*   ways that do it, as the only ones it allows.
-*
-* A browser without Trusted Types gets no live data in its cards (see
-* {@link canConfine}). DOM-free, so the node-side specs exercise it directly;
-* `apps/web/tests/visualize-live-isolation.e2e.ts` runs it in browsers.
-*
-* @module @nagi-ovo/dsh-visualize/confine
-*/
-const LOCAL = "blob: data:";
-[
-	"default-src 'none'",
-	`script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${LOCAL}`,
-	`style-src 'unsafe-inline' ${LOCAL}`,
-	`img-src ${LOCAL}`,
-	`font-src ${LOCAL}`,
-	`media-src ${LOCAL}`,
-	"worker-src blob:",
-	"connect-src 'none'",
-	"frame-src 'none'",
-	"object-src 'none'",
-	"base-uri 'none'",
-	"form-action 'none'"
-].join("; ");
-/**
-* Elements a live card's document never holds: resource hints and loads by
-* `<link>`, documents with their own globals, and `<meta>` and `<base>`.
+* Elements a live card's document never holds: scripts, resource hints and
+* loads by `<link>`, documents with their own globals, and `<meta>` and `<base>`.
 */
 const DENIED_ELEMENTS = [
+	"script",
 	"link",
 	"meta",
 	"base",
@@ -601,14 +557,14 @@ String.raw`
     var before = new Map(), quiet = still(), keep = new Map();
     held.forEach(function (row, key) { before.set(key, row.el.getBoundingClientRect()); });
     items.forEach(function (item, index) {
-      var key = String(options.key ? options.key(item) : index);
+      var key = String(options.key ? options.key(item, index) : index);
       if (keep.has(key)) return;
       var row = held.get(key) || { el: document.createElement(tag), done: undefined };
       if (!held.has(key) && !first && !quiet) row.el.classList.add('viz-row-in');
       var parts = held.has(key) ? numbers(row.el) : [];
-      options.render(item, row.el);
+      options.render(item, row.el, index);
       carry(parts, numbers(row.el));
-      var done = options.done ? options.done(item) === true : false;
+      var done = options.done ? options.done(item, index) === true : false;
       if (done && row.done === false) sweep(row.el);
       row.done = done;
       keep.set(key, row);
@@ -629,6 +585,314 @@ String.raw`
       if (dx || dy) row.el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.3, 1.25, 0.5, 1)' });
     });
   }
+`;
+//#endregion
+//#region src/bind.ts
+/**
+* How a card with live data shows its figures without a script of its own.
+* The model writes the layout; where a figure goes, an attribute says. The
+* frame helper (the plugin's own script) reads the attributes, follows the
+* sources the call declared, and puts what it reads into the text and
+* attributes below, and nowhere else.
+*
+* - `data-viz-text="SOURCE.path"` sets the element's text; `data-viz-as`
+*   (`time`, `datetime`, `date`) writes a time stamp, and a figure the source
+*   did not give leaves the text empty and sets `data-viz-nodata`.
+* - `data-viz-value`, `data-viz-max` set the attribute of that name, for
+*   `<viz-num>` and `<viz-bar>`; `data-viz-done` turns `done` on or off.
+* - `data-viz-show` shows the element where the figure is true, `data-viz-state`
+*   sets `data-state` to a lowercase token, `data-viz-var="name:SOURCE.path"`
+*   sets the number `--viz-name` for the card's own CSS.
+* - `data-viz-each="SOURCE.path"` repeats its first child element for each item
+*   of an array. Inside, a path starting with `.` reads the item (`.title`,
+*   `.counts.done`, `.` for the item itself) and `#` is the row's number.
+*   `data-viz-key=".id"` keeps a row's element when the order changes,
+*   `data-viz-row-done=".finished"` plays the finishing sweep once.
+* - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
+*   writes why it could not be, and hides itself otherwise.
+*
+* A path is a source name, `#2` for the second declaration of a source, then
+* `.name` and `[0]` steps. Only the own properties of what the source gave can
+* be read. Pure, so the node-side checks and the frame share one grammar.
+*
+* @module @nagi-ovo/dsh-visualize/bind
+*/
+/** Attribute names (after `data-viz-`) that take a path. */
+const PATH_ATTRIBUTES = [
+	"text",
+	"value",
+	"max",
+	"done",
+	"show",
+	"state",
+	"each",
+	"key",
+	"row-done"
+];
+/** Attribute names (after `data-viz-`) that name a source. */
+const SOURCE_ATTRIBUTES = ["at", "failure"];
+/** Every attribute the frame reads, with `var` which takes `name:path`. */
+const BINDING_ATTRIBUTES = [
+	...PATH_ATTRIBUTES,
+	...SOURCE_ATTRIBUTES,
+	"var",
+	"as"
+];
+/** One step of a path: `.name` or `[3]`. */
+const STEP = String.raw`\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]{1,4})\]`;
+/** A source name, and which of its declarations. */
+const SOURCE = String.raw`^([a-z][a-z0-9_]*)(?:#([1-9][0-9]?))?`;
+/**
+* Read the steps of a path's tail.
+* @param tail - text of `.name` and `[3]` steps, or empty.
+* @returns the steps, or undefined where the text is anything else.
+*/
+function steps(tail) {
+	const keys = [];
+	let at = 0;
+	for (const match of tail.matchAll(new RegExp(STEP, "gu"))) {
+		if (match.index !== at) return void 0;
+		at += match[0].length;
+		keys.push(match[1] ?? Number(match[2]));
+	}
+	return at === tail.length ? keys : void 0;
+}
+/**
+* Parse a path.
+* @param text - the attribute's value.
+* @returns the path, or undefined where the text is not one.
+*/
+function parseBindingPath(text) {
+	if (text === "#") return { kind: "row" };
+	if (text.startsWith(".") || text.startsWith("[")) {
+		const keys = steps(text === "." ? "" : text);
+		return keys === void 0 ? void 0 : {
+			kind: "relative",
+			keys
+		};
+	}
+	const head = new RegExp(SOURCE, "u").exec(text);
+	if (head === null) return void 0;
+	const keys = steps(text.slice(head[0].length));
+	return keys === void 0 ? void 0 : {
+		kind: "source",
+		source: head[1],
+		nth: head[2] === void 0 ? 1 : Number(head[2]),
+		keys
+	};
+}
+/** A name for a custom property of the card, after `--viz-`. */
+const VAR_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
+/** An attribute of a fragment, quoted or not. */
+const ATTRIBUTE = new RegExp(String.raw`(?<![A-Za-z0-9_-])data-viz-(${BINDING_ATTRIBUTES.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))`, "gu");
+/**
+* Every binding attribute in a fragment, checked against the grammar.
+* @param fragment - the card's markup.
+* @returns the bindings, in order, each with its source or its problem.
+*/
+function bindingsOf(fragment) {
+	return [...fragment.matchAll(ATTRIBUTE)].map((match) => {
+		const attribute = match[1];
+		const value = (match[2] ?? match[3] ?? match[4] ?? "").trim();
+		const named = (text) => {
+			const head = new RegExp(`${SOURCE}$`, "u").exec(text);
+			return head === null ? void 0 : {
+				name: head[1],
+				nth: head[2] === void 0 ? 1 : Number(head[2])
+			};
+		};
+		if (SOURCE_ATTRIBUTES.includes(attribute)) {
+			const source = named(value);
+			return source === void 0 ? {
+				attribute,
+				value,
+				problem: "a source name, such as board or board#2"
+			} : {
+				attribute,
+				value,
+				source
+			};
+		}
+		if (attribute === "as") return [
+			"time",
+			"datetime",
+			"date"
+		].includes(value) ? {
+			attribute,
+			value
+		} : {
+			attribute,
+			value,
+			problem: "time, datetime or date"
+		};
+		const text = attribute === "var" ? value.slice(value.indexOf(":") + 1) : value;
+		if (attribute === "var" && (!value.includes(":") || !VAR_NAME.test(value.slice(0, value.indexOf(":"))))) return {
+			attribute,
+			value,
+			problem: "name:path, the name lowercase letters, digits and dashes"
+		};
+		const path = parseBindingPath(text);
+		if (path === void 0) return {
+			attribute,
+			value,
+			problem: "a path such as board.counts.active, board.rows, or .title inside data-viz-each"
+		};
+		if ((attribute === "key" || attribute === "row-done") && path.kind !== "relative") return {
+			attribute,
+			value,
+			problem: "a path starting with a dot, read in a row"
+		};
+		return path.kind === "source" ? {
+			attribute,
+			value,
+			source: {
+				name: path.source,
+				nth: path.nth
+			}
+		} : {
+			attribute,
+			value
+		};
+	});
+}
+String.raw`
+  (function () {
+  var BIND_STEP = new RegExp(${JSON.stringify(STEP)}, 'g'), BIND_SOURCE = new RegExp(${JSON.stringify(SOURCE)}), BIND_VAR = new RegExp(${JSON.stringify(VAR_NAME.source)});
+  var BIND_ATTR = new RegExp('^data-viz-(' + ${JSON.stringify(BINDING_ATTRIBUTES.join("|"))} + ')$');
+  var latest = [], bindSeen = false, bindQueued = false;
+  function steps(tail) {
+    var keys = [], at = 0, m;
+    BIND_STEP.lastIndex = 0;
+    while ((m = BIND_STEP.exec(tail)) !== null) {
+      if (m.index !== at) return null;
+      at += m[0].length;
+      keys.push(m[1] !== undefined ? m[1] : Number(m[2]));
+    }
+    return at === tail.length ? keys : null;
+  }
+  function parsePath(text) {
+    if (text === '#') return { row: true };
+    var keys;
+    if (text.charAt(0) === '.' || text.charAt(0) === '[') {
+      keys = steps(text === '.' ? '' : text);
+      return keys === null ? null : { rel: true, keys: keys };
+    }
+    var head = BIND_SOURCE.exec(text);
+    if (head === null) return null;
+    keys = steps(text.slice(head[0].length));
+    return keys === null ? null : { source: head[1], nth: head[2] ? Number(head[2]) : 1, keys: keys };
+  }
+  function useAt(name, nth) {
+    for (var i = 0, seen = 0; i < USES.length; i++) if (USES[i].source === name && ++seen === nth) return i;
+    return -1;
+  }
+  function step(value, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      if (value === null || typeof value !== 'object') return undefined;
+      if (Array.isArray(value) ? (typeof key === 'number' ? key >= value.length : key !== 'length') : (typeof key === 'number' || !own(value, key))) return undefined;
+      value = value[key];
+    }
+    return value;
+  }
+  function figure(text, scope) {
+    var path = parsePath(text);
+    if (path === null) return undefined;
+    if (path.row) return scope ? scope.index + 1 : undefined;
+    if (path.rel) return scope ? step(scope.item, path.keys) : undefined;
+    var i = useAt(path.source, path.nth);
+    return i === -1 || !latest[i] || !latest[i].data ? undefined : step(latest[i].data, path.keys);
+  }
+  function reading(text) {
+    var head = BIND_SOURCE.exec(text), i = head === null ? -1 : useAt(head[1], head[2] ? Number(head[2]) : 1);
+    return i === -1 ? null : latest[i] || null;
+  }
+  function scalar(value) { return value === undefined || value === null || typeof value === 'object' ? undefined : value; }
+  function truthy(value) { return value !== undefined && value !== null && value !== false && value !== 0 && value !== '' && value !== 'false'; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(value, as) {
+    var ms = typeof value === 'number' ? value : Date.parse(value), d = new Date(ms);
+    if (ms !== ms) return '';
+    var day = two(d.getMonth() + 1) + '-' + two(d.getDate()), time = two(d.getHours()) + ':' + two(d.getMinutes());
+    return as === 'time' ? time : as === 'date' ? day : day + ' ' + time;
+  }
+  function mark(el, missing) {
+    if (missing) el.setAttribute('data-viz-nodata', ''); else el.removeAttribute('data-viz-nodata');
+  }
+  function put(el, kind, raw, scope) {
+    var value, shown;
+    if (kind === 'at' || kind === 'failure') {
+      var seen = reading(raw), failure = seen && seen.info && seen.info.failure;
+      if (kind === 'failure') { el.textContent = failure ? String(failure).slice(0, 300) : ''; el.hidden = !failure; return; }
+      var when = seen && seen.info ? new Date(seen.info.at) : null;
+      el.textContent = when ? two(when.getHours()) + ':' + two(when.getMinutes()) + ':' + two(when.getSeconds()) : '';
+      return;
+    }
+    if (kind === 'var') {
+      var colon = raw.indexOf(':'), name = raw.slice(0, colon), n = figure(raw.slice(colon + 1), scope);
+      if (!BIND_VAR.test(name)) return;
+      if (typeof n === 'number' && isFinite(n)) el.style.setProperty('--viz-' + name, String(n)); else el.style.removeProperty('--viz-' + name);
+      return;
+    }
+    value = scalar(figure(raw, scope));
+    if (kind === 'text') {
+      shown = value === undefined ? '' : String(value).slice(0, 2000);
+      var as = el.getAttribute('data-viz-as');
+      el.textContent = value !== undefined && as ? stamp(value, as) : shown;
+      mark(el, value === undefined);
+    } else if (kind === 'value' || kind === 'max') {
+      if (value === undefined) el.removeAttribute(kind); else el.setAttribute(kind, String(value));
+      mark(el, value === undefined);
+    } else if (kind === 'done') {
+      if (truthy(value)) el.setAttribute('done', ''); else el.removeAttribute('done');
+    } else if (kind === 'show') {
+      el.hidden = !truthy(value);
+    } else if (kind === 'state') {
+      if (value === undefined) el.removeAttribute('data-state'); else el.setAttribute('data-state', String(value).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40));
+    }
+  }
+  function drawList(list, scope) {
+    var path = parsePath(list.getAttribute('data-viz-each'));
+    if (path === null) return;
+    if (!list.vizTemplate) {
+      var first = list.firstElementChild;
+      if (!first) return;
+      list.vizTemplate = first.cloneNode(true);
+      while (list.firstChild) list.removeChild(list.firstChild);
+    }
+    var found = figure(list.getAttribute('data-viz-each'), scope), items = Array.isArray(found) ? found.slice(0, 200) : [];
+    mark(list, !Array.isArray(found));
+    var key = list.getAttribute('data-viz-key'), done = list.getAttribute('data-viz-row-done'), template = list.vizTemplate;
+    rows(list, items, {
+      tag: template.localName,
+      key: key ? function (item, index) { var k = figure(key, { item: item, index: index }); return k === undefined || k === null ? index : k; } : null,
+      done: done ? function (item, index) { return truthy(figure(done, { item: item, index: index })); } : null,
+      render: function (item, el, index) {
+        if (!el.vizBuilt) {
+          [].forEach.call(template.attributes, function (a) { if (a.name !== 'id') el.setAttribute(a.name, a.value); });
+          [].slice.call(template.cloneNode(true).childNodes).forEach(function (node) { el.appendChild(node); });
+          el.vizBuilt = true;
+        }
+        draw(el, { item: item, index: index });
+      },
+    });
+  }
+  function draw(el, scope) {
+    [].slice.call(el.attributes).forEach(function (a) {
+      var m = BIND_ATTR.exec(a.name);
+      if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as') put(el, m[1], a.value, scope);
+    });
+    if (el.hasAttribute('data-viz-each')) { drawList(el, scope); return; }
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) draw(c, scope);
+  }
+  function redraw() { bindQueued = false; if (document.body) draw(document.body, null); }
+  function queue() { if (bindSeen && !bindQueued) { bindQueued = true; Promise.resolve().then(redraw); } }
+  // The sources are followed from the helper's own script, before any markup of the card exists.
+  USES.forEach(function (use, i) {
+    data(use.source, use.params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
+  });
+  document.addEventListener('DOMContentLoaded', function () { bindSeen = true; redraw(); });
+  })();
 `;
 //#endregion
 //#region src/shell.ts
@@ -759,6 +1023,16 @@ const LINT_RULES = {
 		severity: "error",
 		message: "a card with live sources holds no frame, object, link, meta or base element",
 		fix: "delete the element"
+	},
+	VZ014: {
+		severity: "error",
+		message: "a card with live sources runs no script of its own",
+		fix: "delete the script, event handler or javascript: URL; put each figure in with a data-viz-text, data-viz-value or data-viz-each attribute (see \"Live data\" in the skill)"
+	},
+	VZ015: {
+		severity: "error",
+		message: "a card with live sources has no link out",
+		fix: "delete the href, or point it at an id inside the card with #"
 	},
 	VZ101: {
 		severity: "warn",
@@ -1575,10 +1849,23 @@ function scanCss(src, from, to) {
 function checkSkeleton(doc, sink) {
 	for (const m of doc.markup.matchAll(/<!doctype\b|<\s*(?:\/\s*)?(?:html|head|body)\b/giu)) sink.add("VZ003", m.index, m[0].length, JSON.stringify(m[0]));
 }
-/** VZ013: an element the document of a card with live sources never holds. */
+/** VZ013, VZ014, VZ015: what the document of a card with live sources never holds. */
 function checkLive(doc, sink) {
 	if (!sink.live) return;
-	for (const tag of doc.tags) if (!tag.closing && DENIED_ELEMENTS.some((name) => name === tag.name)) sink.add("VZ013", tag.start, tag.name.length + 1, `<${tag.name}>`);
+	for (const tag of doc.tags) {
+		if (tag.closing) continue;
+		if (tag.name === "script") sink.add("VZ014", tag.start, tag.name.length + 1, "<script>");
+		else if (DENIED_ELEMENTS.some((name) => name === tag.name)) sink.add("VZ013", tag.start, tag.name.length + 1, `<${tag.name}>`);
+		for (const a of tag.attrs) {
+			if (a.value === void 0) {
+				if (/^on[a-z]/u.test(a.name)) sink.add("VZ014", a.start, a.name.length, a.name);
+				continue;
+			}
+			if (/^on[a-z]/u.test(a.name)) sink.add("VZ014", a.start, a.name.length, a.name);
+			else if (/^[\s\u0000-\u001f]*javascript:/iu.test(a.value)) sink.add("VZ014", a.valueStart, Math.min(a.value.length, 12), `${a.name}="javascript:…"`);
+			else if ((a.name === "href" || a.name === "xlink:href") && !a.value.trimStart().startsWith("#") && tag.name !== "use") sink.add("VZ015", a.valueStart, Math.min(a.value.length, 40), a.value.slice(0, 40));
+		}
+	}
 }
 /** Escape sequences that only appear in markup when it was JSON-stringified. */
 const ESCAPE_SEQ = /\\[nrt]/gu;
@@ -3242,7 +3529,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 						}
 					}
 				} },
-				description: "Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none."
+				description: "Live sources the card shows, from the list in the `visualize` skill: the card puts each figure in with `data-viz-*` attributes and runs no script of its own. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none."
 			},
 			path: {
 				type: "string",
@@ -3399,7 +3686,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				base,
 				live: uses.length > 0
 			});
-			assertDeclared(fragment, uses);
+			assertBindings(fragment, uses);
 			const title = action === "update" ? required(args.title, "title", action).trim() : args.title?.trim() || "Visualization";
 			const summary = args.summary?.replaceAll(/\s+/gu, " ").trim().slice(0, MAX_SUMMARY_CHARS);
 			const configured = currentStyle();
@@ -3520,20 +3807,24 @@ function declaredUses(list, bridge) {
 		}];
 	});
 }
-/** A `dshViz.data('name'` call in a fragment's script. */
-const DATA_CALL = /\bdshViz\s*\.\s*data\s*\(\s*(['"`])([a-z][a-z0-9_]*)\1/gu;
 /**
-* Refuse a fragment that reads a source its call did not declare: the card
-* would show nothing for it and say nothing about it.
+* Refuse a fragment whose `data-viz-*` attributes do not say where a figure
+* comes from, or name a source its call did not declare: the card would show
+* nothing for it and say nothing about it.
 * @param fragment - the linted fragment.
 * @param uses - the declared sources.
-* @throws Error naming the undeclared source.
+* @throws Error naming the attribute and what is wrong.
 */
-function assertDeclared(fragment, uses) {
-	for (const match of fragment.matchAll(DATA_CALL)) {
-		if (uses.some((use) => use.source.name === match[2])) continue;
-		throw new Error(`invalid visualization: the card reads "${match[2]}" but \`uses.data\` does not declare it`);
+function assertBindings(fragment, uses) {
+	const bindings = bindingsOf(fragment);
+	for (const { attribute, value, problem, source } of bindings) {
+		if (problem !== void 0) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" must be ${problem}`);
+		if (source === void 0) continue;
+		const declared = uses.filter((use) => use.source.name === source.name).length;
+		if (declared === 0) throw new Error(`invalid visualization: the card reads "${source.name}" but \`uses.data\` does not declare it`);
+		if (source.nth > declared) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" names declaration ${String(source.nth)} of "${source.name}", but \`uses.data\` declares ${String(declared)}`);
 	}
+	if (uses.length > 0 && !bindings.some(({ source }) => source !== void 0)) throw new Error("invalid visualization: the card declares live sources but reads none of them; put a figure in with data-viz-text, data-viz-value or data-viz-each");
 }
 /**
 * The model-facing lines on the live sources: what each one reported when the

@@ -27,7 +27,7 @@ function setup(bridge: VisualizeBridge | undefined = offered()) {
     get: () => undefined,
     fs: {
       resolve: async (path: string) => ({ displayPath: path, path }),
-      readText: async () => "<p id=\"x\"></p><script>dshViz.data('board', f)</script>",
+      readText: async () => '<p id="x" data-viz-text="board.active"></p>',
       writeText: async (_target: unknown, content: string) => { written.push(content); return { version: 1 } },
     },
   } as unknown as Context
@@ -41,7 +41,7 @@ function offered(...sources: DataSource[]) {
   for (const source of sources.length === 0 ? [board, library] : sources) bridge.register(source)
   return bridge
 }
-const CARD = "<p id=\"x\"></p><script>dshViz.data('board', function () {})</script>"
+const CARD = '<p id="x" data-viz-text="board.active"></p>'
 
 describe('uses', () => {
   it('records a reading of each source, and tells the model what they said', async () => {
@@ -83,7 +83,7 @@ describe('uses', () => {
     let open = true
     const bridge = offered({ ...board, admits: () => open })
     const { call } = setup(bridge)
-    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x">', new_str: '<p id="x" class="y">', uses: { data: [{ source: 'board' }] } }
+    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x"', new_str: '<p id="x" class="y"', uses: { data: [{ source: 'board' }] } }
     expect((await call(patch))['data']).toMatchObject([{ reading: { data: { active: 3 } } }])
     open = false
     await expect(call(patch)).rejects.toThrow('refused')
@@ -134,6 +134,31 @@ describe('uses', () => {
     expect((await call({ fragment: '<p id="y"></p><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>' }))['path']).toBeDefined()
   })
 
+  it('refuses a script of its own, whatever form it takes, and a link out', async () => {
+    const { call } = setup()
+    const uses = { data: [{ source: 'board' }] }
+    for (const script of ['<script>run()</script>', '<script type="module">run()</script>', '<svg><script>run()</script></svg>', '<img src="data:," onerror="run()">', '<p onclick="run()">x</p>', '<a href="javascript:run()">x</a>', '<a href=" JavaScript:run()">x</a>']) {
+      await expect(call({ fragment: CARD + script, uses }), script).rejects.toThrow('VZ014')
+    }
+    for (const out of ['<a href="https://example.com/">x</a>', '<a href="//example.com/">x</a>', '<a href="mailto:a@b.c">x</a>', '<svg><a href="https://example.com/"><text>x</text></a></svg>']) {
+      await expect(call({ fragment: CARD + out, uses }), out).rejects.toThrow('VZ015')
+    }
+    expect((await call({ fragment: CARD + '<a href="#top">up</a><svg><use href="#a"/></svg>', uses }))['path']).toBeDefined()
+    // Without live sources the card runs as it did.
+    expect((await call({ fragment: '<p>x</p><script>run()</script><a href="https://example.com/">x</a>' }))['path']).toBeDefined()
+  })
+
+  it('refuses attributes that do not say where a figure comes from, and a card that shows none', async () => {
+    const { call } = setup()
+    const uses = { data: [{ source: 'board' }] }
+    await expect(call({ fragment: '<p data-viz-text="board n"></p>', uses })).rejects.toThrow('data-viz-text="board n" must be a path')
+    await expect(call({ fragment: CARD + '<i data-viz-at="Board"></i>', uses })).rejects.toThrow('must be a source name')
+    await expect(call({ fragment: CARD + '<ul data-viz-each="board.rows"><li data-viz-key="board.id"></li></ul>', uses })).rejects.toThrow('starting with a dot')
+    await expect(call({ fragment: CARD + '<i data-viz-text="board#2.active"></i>', uses })).rejects.toThrow('declares 1')
+    await expect(call({ fragment: '<p>nothing live</p>', uses })).rejects.toThrow('reads none of them')
+    await expect(call({ fragment: '<p data-viz-text=".title"></p>', uses })).rejects.toThrow('reads none of them')
+  })
+
   it('counts a source declared twice once', async () => {
     const { call } = setup()
     expect((await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'board', params: {} }] } }))['data']).toHaveLength(1)
@@ -148,7 +173,7 @@ describe('uses', () => {
 
   it('is restated on an update', async () => {
     const { call } = setup()
-    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x">', new_str: '<p id="x" class="y">' }
+    const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x"', new_str: '<p id="x" class="y"' }
     await expect(call(patch)).rejects.toThrow('does not declare it')
     expect((await call({ ...patch, uses: { data: [{ source: 'board' }] } }))['data']).toHaveLength(1)
   })
