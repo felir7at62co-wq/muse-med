@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The loopback gateway serves the existing Muse Web under `/central/`. It validates the existing Muse account session on every new request and restricts access to the configured production account IDs. The public account gateway still owns sign-in, device selection, and account revocation. The native Web Host keeps its private listener and browser authentication.
+The loopback gateway serves the existing Muse Web under `/central/`. It validates the existing Muse account session on every new request and restricts access to the configured production account IDs. The public account gateway still owns sign-in, device selection, and account revocation. The native Web Host keeps its private listener and browser authentication. Responses are `private, no-store` except content-versioned static files: hashed `assets/*` bundles, and `plugins/*` code stamped with `rev=` that the Host marks immutable, which the browser may keep for a year. An open stream or WebSocket re-checks the session every five seconds. A `401` or `403` closes it at once; a timeout or `503` counts as one failed check and closes it only after `authorizationFailureLimit` (default 6) in a row, so a busy account gateway cannot drop every live page. While the gateway does not answer at all, a connection of an account disabled in the meantime stays open for up to about 45 seconds (six checks, each the five-second interval plus the 2.5-second wait).
 
 ## Install privately
 
