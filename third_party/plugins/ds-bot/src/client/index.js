@@ -900,7 +900,11 @@ export function apply(ctx) {
     // Muse: the company page is listed for an administrator the gateway confirms. A confirmation that
     // fails keeps what the last one said; every read is authorized again by the gateway itself.
     const remote = scope.remote.museAccount
-    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: request => remote.adminSpend(request), records: request => remote.adminRecords(request) }
+    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: request => remote.adminSpend(request), records: request => remote.adminRecords(request),
+      // Full administrator changes, where the account service offers them; each one needs the gateway's administrator password.
+      ...(typeof remote.adminAdministrators === 'function'
+        ? { administrators: () => remote.adminAdministrators(), prepareRole: request => remote.adminPrepareRole(request), confirmRole: request => remote.adminConfirmRole(request) }
+        : {}) }
     const confirm = () => {
       if (typeof remote.adminSystems !== 'function') return
       void remote.status({ verify: true }).then((result) => {

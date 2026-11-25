@@ -332,6 +332,19 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-admin/invalid-response': {}
     'muse-admin/timeout': {}
     'muse-admin/unavailable': {}
+    'muse-admin/not-configured': {}
+    'muse-admin/password-incorrect': {}
+    'muse-admin/password-locked': {}
+    'muse-admin/confirmation-expired': {}
+    'muse-admin/role-changed': {}
+    'muse-admin/own-role': {}
+    'muse-admin/owner-protected': {}
+    'muse-admin/last-administrator': {}
+    'muse-admin/company-sign-in-required': {}
+    'muse-admin/account-disabled': {}
+    'muse-admin/account-not-found': {}
+    'muse-admin/record-unavailable': {}
+    'muse-admin/rate-limited': {}
     'muse-feedback/sign-in-required': {}
     'muse-feedback/account-changed': {}
     'muse-feedback/unconfirmed': {}
@@ -643,4 +656,54 @@ export interface MuseAdminRecords {
   readonly range: 'today' | '7d' | '30d'
   readonly rows: readonly MuseAdminRecord[]
   readonly next: string | null
+}
+
+/** Enabled full administrators, and whether this gateway can grant or remove the role. */
+export interface MuseAdministrators {
+  /** Account id of the signed-in administrator, who cannot change their own role. */
+  readonly self: string
+  /** Account id of the company owner, who keeps the role; null when the gateway has none configured. */
+  readonly ownerId: string | null
+  /** True only when the gateway has the owner account and the administrator password configured. */
+  readonly available: boolean
+  readonly administrators: readonly { readonly id: string; readonly name: string }[]
+}
+
+/** One full administrator role change, checked against the role the page showed. */
+export interface MuseAdministratorChangeRequest {
+  readonly id: string
+  /** The role the account should have: true grants full administration, false removes it. */
+  readonly admin: boolean
+  /** The role the page showed; a different current role refuses the change. */
+  readonly expected: boolean
+}
+
+/** A one-time, two-minute confirmation and the account it names. */
+export interface MuseAdministratorConfirmation {
+  readonly confirmation: string
+  readonly expiresAt: number
+  readonly to: boolean
+  readonly account: {
+    readonly id: string
+    readonly name: string
+    readonly admin: boolean
+    readonly disabled: boolean
+    /** ISO time the account was created. */
+    readonly createdAt: string
+    readonly lastLoginAt: string | null
+    /** Feishu department paths; empty when the organization is unavailable. */
+    readonly departments: readonly string[]
+  }
+}
+
+/** The prepared confirmation and the administrator password, sent once and kept nowhere. */
+export interface MuseAdministratorConfirmRequest {
+  readonly confirmation: string
+  readonly password: string
+}
+
+/** An account's role after a confirmed change. */
+export interface MuseAdministratorChange {
+  readonly id: string
+  readonly admin: boolean
 }

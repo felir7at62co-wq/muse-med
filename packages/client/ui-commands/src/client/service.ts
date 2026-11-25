@@ -58,6 +58,9 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Milliseconds during which further `commands/change` notices fold into one catalog repull. */
+const COMMANDS_CHANGE_WINDOW_MS = 1000
+
 /** Recover the command name from a line the Host confirmed as executed. */
 function submittedCommandName(line: string): string {
   const trimmed = line.trim()
@@ -122,7 +125,23 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       matchEnter: (session, line, signal, envelope) => this.matchEnter(session, line, signal, envelope),
       warm: (session) => { this.directory.warm(session.sessionId) },
     }), 'command: slash source')
-    ctx.remote.$on('commands/change', () => { this.directory.invalidateAll() })
+    // One command registration or removal announces `commands/change`, and saving a Bot team announces it
+    // hundreds of times in a row. Each announcement repulls every touched session's catalog, so the first one
+    // repulls at once and the rest of a burst share one more repull when the window closes.
+    let changeWindow: ReturnType<typeof setTimeout> | undefined
+    let changePending = false
+    const onCommandsChange = (): void => {
+      if (changeWindow !== undefined) { changePending = true; return }
+      this.directory.invalidateAll()
+      changeWindow = setTimeout(() => {
+        changeWindow = undefined
+        if (!changePending) return
+        changePending = false
+        onCommandsChange()
+      }, COMMANDS_CHANGE_WINDOW_MS)
+    }
+    ctx.remote.$on('commands/change', onCommandsChange)
+    ctx.effect(() => () => { clearTimeout(changeWindow); changeWindow = undefined }, 'command: change window')
     // A preset switch changes which commands one session's agent resolves and
     // registers nothing globally. Drop that key's old composition before
     // prewarming so a newly opened menu waits for the replacement catalog.

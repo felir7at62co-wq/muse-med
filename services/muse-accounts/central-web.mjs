@@ -44,7 +44,20 @@ function forwardHeaders(req, target, cookie, origin, upgrade = false) {
   return headers
 }
 
-function responseHeaders(headers, backend, path) {
+/**
+ * Files whose URL names their content: Vite's hashed bundles and the Host's revision-stamped plugin code. The
+ * Host already marks the plugin code immutable (mismatched revisions are refused, never served newer bytes);
+ * the bundle hash is the other half. Everything else under the mount stays uncacheable.
+ */
+function versionedAsset(path, status, upstreamCacheControl) {
+  if (status !== 200) return false
+  const route = path.split('?', 1)[0]
+  if (/^\/assets\/[^/]+-[\w-]{8}\.(?:js|css|woff2?|wasm)$/u.test(route)) return true
+  return route.startsWith('/plugins/') && /[?&]rev=[\w-]{6,}/u.test(path) &&
+    typeof upstreamCacheControl === 'string' && /\bimmutable\b/u.test(upstreamCacheControl)
+}
+
+function responseHeaders(headers, backend, path, status) {
   const result = { ...headers }
   for (const key of Object.keys(result)) {
     if (/^(?:access-control-.*|clear-site-data|connection|keep-alive|proxy-.*|set-cookie|transfer-encoding|upgrade)$/.test(key)) {
@@ -57,7 +70,11 @@ function responseHeaders(headers, backend, path) {
     else if (location.origin === backend.origin) result.location = mount + location.pathname + location.search + location.hash
   }
   if (result['service-worker-allowed']) result['service-worker-allowed'] = mount + '/'
-  result['cache-control'] = 'private, no-store'
+  // Muse: this front door is the only thing between the person and the Host, so the browser's own copy of a
+  // versioned file is safe (`private`: never a shared cache) and saves re-sending about 4.5 MB on every open.
+  result['cache-control'] = versionedAsset(path, status, headers['cache-control'])
+    ? 'private, max-age=31536000, immutable'
+    : 'private, no-store'
   result['referrer-policy'] = 'no-referrer'
   return result
 }
@@ -80,13 +97,20 @@ function upstreamPath(req) {
   return url.slice(mount.length)
 }
 
-function keepAuthorized(authorize, interval, shutdown) {
+function keepAuthorized(authorize, interval, shutdown, failureLimit = 1) {
   let stopped = false
   let timer
+  let failures = 0
   const tick = async () => {
     const status = await authorize()
     if (stopped) return
-    if (status !== 200) shutdown()
+    // 401 and 403 are the account gateway's own answer: the session ended or lost access, so end now.
+    // Anything else (a timeout or 503 while the gateway is busy) says nothing about the person; a live
+    // connection rides it out until `failureLimit` checks in a row have failed, because every dropped
+    // socket costs the page a full reconnect and re-download.
+    if (status === 401 || status === 403) { shutdown(); return }
+    failures = status === 200 ? 0 : failures + 1
+    if (failures >= failureLimit) shutdown()
     else schedule()
   }
   const schedule = () => {
@@ -129,7 +153,7 @@ function boundBackendResponse(proxy, timeoutMs, onTimeout) {
  */
 export function createCentralServer({
   publicOrigin, accountsOrigin, backendOrigin, ownerAccountId, allowedAccountIds, getBackendCookie, authorizationIntervalMs = 5000,
-  backendResponseTimeoutMs = 15_000,
+  backendResponseTimeoutMs = 15_000, authorizationFailureLimit = 6,
 }) {
   const account = privateOrigin(accountsOrigin, true)
   const backend = privateOrigin(backendOrigin)
@@ -140,6 +164,7 @@ export function createCentralServer({
         allowedAccountIds.some(id => typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id)) ||
         !allowedAccountIds.includes(ownerAccountId))) ||
       !Number.isSafeInteger(authorizationIntervalMs) || authorizationIntervalMs <= 0 ||
+      !Number.isSafeInteger(authorizationFailureLimit) || authorizationFailureLimit < 1 ||
       !Number.isSafeInteger(backendResponseTimeoutMs) || backendResponseTimeoutMs <= 0 || backendResponseTimeoutMs > 2_147_483_647) {
     throw new Error('Invalid Central Web configuration')
   }
@@ -220,7 +245,7 @@ export function createCentralServer({
         method: req.method, path, headers: forwardHeaders(req, backend, cookie, backend.origin),
       }, reply => {
         reply.once('error', () => res.destroy())
-        res.writeHead(reply.statusCode, responseHeaders(reply.headers, backend, path))
+        res.writeHead(reply.statusCode, responseHeaders(reply.headers, backend, path, reply.statusCode))
         reply.pipe(res)
       })
       boundBackendResponse(proxy, backendResponseTimeoutMs, () => {
@@ -230,7 +255,7 @@ export function createCentralServer({
       const stop = keepAuthorized(authorizeRequest, authorizationIntervalMs, () => {
         proxy.destroy()
         res.destroy()
-      })
+      }, authorizationFailureLimit)
       res.once('close', () => { stop(); proxy.destroy() })
       proxy.on('error', () => {
         if (res.writableEnded) return
@@ -258,7 +283,7 @@ export function createCentralServer({
       if (!cookie) { reject(503); return }
       if (socket.destroyed) return
       const proxy = request(backend, { path, headers: forwardHeaders(req, backend, cookie, backend.origin, true) })
-      const stop = keepAuthorized(authorizeRequest, authorizationIntervalMs, () => socket.destroy())
+      const stop = keepAuthorized(authorizeRequest, authorizationIntervalMs, () => socket.destroy(), authorizationFailureLimit)
       socket.once('close', () => { stop(); proxy.destroy() })
       proxy.setTimeout(15_000, () => proxy.destroy())
       proxy.once('error', () => reject(503))

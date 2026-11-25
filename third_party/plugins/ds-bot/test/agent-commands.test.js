@@ -12,7 +12,8 @@ function world({ config = {} } = {}) {
   const listeners = new Map()
   const agents = []
   const emit = (event, payload) => { for (const listener of listeners.get(event) ?? []) listener(payload) }
-  const notify = () => emit('commands/change', {})
+  let changes = 0
+  const notify = () => { changes += 1; emit('commands/change', {}) }
   const effective = (sessionId) => {
     const map = new Map(global)
     for (const [name, definition] of scoped.get(sessionId) ?? []) map.set(name, definition)
@@ -23,7 +24,8 @@ function world({ config = {} } = {}) {
     notify()
   }
   const service = {
-    list: agent => [...effective(agent.session.id).values()].sort((a, b) => (a.name < b.name ? -1 : 1)),
+    // No agent asks for the global definitions alone, as the real registry does.
+    list: agent => [...(agent === undefined ? global : effective(agent.session.id)).values()].sort((a, b) => (a.name < b.name ? -1 : 1)),
     find: (agent, name) => effective(agent.session.id).get(name),
     async execute(agent, line) {
       const at = line.indexOf(' ')
@@ -85,7 +87,7 @@ function world({ config = {} } = {}) {
     agents.push(entry)
     return entry
   }
-  return { cleanups, ctx, rt, service, registerGlobal, emit, agent, agents, runs: () => dshRuns }
+  return { cleanups, ctx, rt, service, registerGlobal, emit, agent, agents, runs: () => dshRuns, changes: () => changes }
 }
 
 test('the shield shadows every command a Bot sees and refuses a typed command with its arguments', () => {
@@ -224,4 +226,40 @@ test('unloading the plugin lifts commands from agents that stay alive', async ()
   assert.equal(w.service.find(a, 'plan').description, 'global plan')
   for (const saved of w.rt.saved) saved()
   assert.equal((await w.service.execute(a, '/plan')).result.kind, 'success')
+})
+
+test('a save or another agent\u2019s registration announces nothing while every shadow is current', () => {
+  const w = world()
+  install(w.rt)
+  w.rt.chatOwners.set('a', 'a')
+  w.registerGlobal('plan')
+  w.registerGlobal('compact')
+  const a = w.agent('a')
+  w.emit('agent/created', { agent: a })
+  assert.equal(w.service.list(a).length, 2)
+  const announced = w.changes()
+
+  for (const save of w.rt.saved) save()
+  w.emit('commands/change', {})
+
+  assert.equal(w.changes(), announced, 'no shadow was lifted or registered again')
+  assert.equal(w.service.list(a).length, 2)
+})
+
+test('a replaced global definition gets a fresh shadow without touching the others', () => {
+  const w = world()
+  install(w.rt)
+  w.rt.chatOwners.set('a', 'a')
+  w.registerGlobal('plan')
+  w.registerGlobal('compact')
+  const a = w.agent('a')
+  w.emit('agent/created', { agent: a })
+  const compact = w.service.find(a, 'compact')
+
+  w.registerGlobal('plan')
+
+  assert.equal(w.service.list(a).length, 2)
+  assert.match(w.service.find(a, 'plan').description, /Bot 对话里不可用/)
+  assert.equal(w.service.find(a, 'compact'), compact, 'the unchanged command keeps its shadow')
+  assert.equal(w.runs(), 0)
 })

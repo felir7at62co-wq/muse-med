@@ -25,6 +25,15 @@ const ERRORS = {
   'muse-admin/console-unavailable': 'The company console is not answering',
   'muse-admin/timeout': 'The company console is not answering',
 }
+// Why a full administrator change did not happen; anything else gets the general line.
+const ROLE_ERRORS = {
+  'muse-admin/password-incorrect': 'Wrong administrator password',
+  'muse-admin/password-locked': 'Too many wrong passwords. Try again in 15 minutes',
+  'muse-admin/confirmation-expired': 'This confirmation expired. Start again',
+  'muse-admin/role-changed': "This person's role just changed. Refresh and try again",
+  'muse-admin/company-sign-in-required': 'This person has not signed in to Muse with the company Feishu',
+}
+const roleError = code => t(ROLE_ERRORS[code] ?? 'The change did not happen. Try again')
 const creditError = code => t(code === 'JINGLIU_CREDIT_NOT_MANAGER' ? 'This account does not manage Jingliu credit' : 'Could not read Jingliu credit')
 const errorText = code => t(ERRORS[code] ?? 'Could not read company data')
 const number = value => (value === null || value === undefined ? '—' : new Intl.NumberFormat(dateLocale()).format(value))
@@ -121,27 +130,79 @@ function Systems({ admin, useUi, ask, Section, Row }) {
     shown || bad.length === 0 ? null : bad.map(item => h(Detail, { key: item.id, item, ask, Section, Row })))
 }
 
+/** Whether this row can be made or stopped being a full administrator by the signed-in administrator. */
+export function roleChangeable(member, roles) {
+  return roles?.available === true && member.id !== roles.self && member.id !== roles.ownerId && !member.disabled
+}
+
+// One full administrator change: the gateway's confirmation first, then the administrator password once.
+function RoleChange({ admin, change, setChange, done, Section, Row }) {
+  const [password, setPassword] = useState('')
+  const { member, to, prepared, error, busy } = change
+  const begin = () => {
+    setChange({ member, to, busy: true })
+    void Promise.resolve().then(() => admin.prepareRole({ id: member.id, admin: to, expected: !to })).then(
+      result => setChange(result.ok ? { member, to, prepared: result.value } : { member, to, error: result.error?.code ?? '' }),
+      () => setChange({ member, to, error: '' }))
+  }
+  const confirm = () => {
+    const secret = password
+    setPassword('')
+    setChange({ member, to, prepared, busy: true })
+    // Any attempt spends the confirmation, so a refusal starts over from the gateway.
+    void Promise.resolve().then(() => admin.confirmRole({ confirmation: prepared.confirmation, password: secret })).then(
+      result => (result.ok ? done(member.id, result.value.admin) : setChange({ member, to, error: result.error?.code ?? '' })),
+      () => setChange({ member, to, error: '' }))
+  }
+  useEffect(() => { if (!prepared && error === undefined && !busy) begin() }, [])
+  const name = prepared?.account.name ?? member.name
+  return h(Section, { title: to ? t('Make {name} a full administrator', { name }) : t('Remove {name} as administrator', { name }) },
+    prepared && error === undefined ? [
+      h(Row, { key: 'department', label: t('Department') }, h('span', { className: 'bt-set-value' }, prepared.account.departments.join('; ') || '—')),
+      h(Row, { key: 'joined', label: t('Signed up') }, h('span', { className: 'bt-set-value' }, new Date(prepared.account.createdAt).toLocaleDateString(dateLocale()))),
+      h(Row, { key: 'password', label: t('Administrator password') },
+        h('input', { className: 'bt-input', type: 'password', autoComplete: 'off', value: password, 'aria-label': t('Administrator password'), onChange: event => setPassword(event.target.value) })),
+    ] : null,
+    error === undefined ? null : h(Row, { key: 'error', label: roleError(error), role: 'alert' }),
+    h('div', { className: 'bt-co-bar' },
+      error === undefined
+        ? h('button', { type: 'button', className: 'bt-mini', disabled: busy === true || !prepared || password === '', onClick: confirm }, t('Confirm'))
+        : h('button', { type: 'button', className: 'bt-mini', onClick: begin }, t('Retry')),
+      h('button', { type: 'button', className: 'bt-mini', onClick: () => { setPassword(''); setChange(null) } }, t('Cancel'))))
+}
+
 function People({ admin, Section, Row }) {
   const read = useCompanyRead(admin.people, 'people', PEOPLE_REFRESH_MS)
+  const roles = useCompanyRead(admin.administrators ?? null, 'administrators', 0)
   const [query, setQuery] = useState('')
   const [online, setOnline] = useState(false)
+  // Roles confirmed here, shown at once: the company people list is refreshed only every few minutes.
+  const [changed, setChanged] = useState({})
+  const [change, setChange] = useState(null)
   const value = read.value
   if (!value) return h('div', null, h(Failure, { read }))
+  const isAdmin = member => changed[member.id] ?? member.admin
+  const done = (id, role) => { setChanged(current => ({ ...current, [id]: role })); setChange(null); roles.again() }
   const words = query.trim().toLocaleLowerCase()
   const found = value.members
     .filter(member => (words === '' || `${member.name} ${member.department ?? ''}`.toLocaleLowerCase().includes(words)) && (!online || member.devices.length > 0))
     .sort((a, b) => Number(b.devices.length > 0) - Number(a.devices.length > 0) || a.name.localeCompare(b.name, dateLocale()))
   return h('div', { className: 'bt-settings-form' },
     h(Failure, { read }),
+    change ? h(RoleChange, { key: `${change.member.id}:${change.to}`, admin, change, setChange, done, Section, Row }) : null,
     h('div', { className: 'bt-co-bar' },
       h('input', { className: 'bt-input', type: 'search', value: query, placeholder: t('Name or department'), 'aria-label': t('Name or department'), onChange: event => setQuery(event.target.value) }),
       h(Seg, { label: t('People'), options: [['all', 'All'], ['online', 'Online']], value: online ? 'online' : 'all', pick: id => setOnline(id === 'online') })),
     h(Section, { title: t('{shown} of {total}, {online} online', { shown: number(found.length), total: number(value.total), online: number(value.online) }) },
       found.slice(0, 200).map(member => h(Row, {
         key: member.id,
-        label: h('span', { className: 'bt-co-name' }, h(Light, { level: member.disabled ? 'bad' : member.devices.length > 0 ? 'ok' : 'unknown' }), member.name, member.admin ? h('span', { className: 'bt-tag' }, t('Administrator')) : null, member.disabled ? h('span', { className: 'bt-tag' }, t('Disabled')) : null),
+        label: h('span', { className: 'bt-co-name' }, h(Light, { level: member.disabled ? 'bad' : member.devices.length > 0 ? 'ok' : 'unknown' }), member.name, isAdmin(member) ? h('span', { className: 'bt-tag' }, t('Administrator')) : null, member.disabled ? h('span', { className: 'bt-tag' }, t('Disabled')) : null),
         hint: member.department,
-      }, h('span', { className: 'bt-set-value' }, member.devices.map(device => device.mainBot ?? device.name).join(', ') || '—')))))
+      },
+      h('span', { className: 'bt-set-value' }, member.devices.map(device => device.mainBot ?? device.name).join(', ') || '—'),
+      roleChangeable(member, roles.value) && change === null
+        ? h('button', { type: 'button', className: 'bt-mini', onClick: () => setChange({ member, to: !isAdmin(member) }) }, isAdmin(member) ? t('Remove administrator') : t('Make administrator'))
+        : null))))
 }
 
 const credits = fen => new Intl.NumberFormat(dateLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(fen / 100)
