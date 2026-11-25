@@ -148,23 +148,32 @@ export const BACKGROUND_THOUGHT_CSS = `
   position:absolute;left:0;right:0;top:var(--bt-thought-lift,0px);height:0;z-index:1;pointer-events:none
 }
 .bt-thoughts-thought{display:contents}
-.bt-thoughts-thought[data-place="0"]{--bt-thought-period:5.6s;--bt-thought-phase:-1.3s}
-.bt-thoughts-thought[data-place="1"]{--bt-thought-period:4.6s;--bt-thought-phase:-3.1s}
-.bt-thoughts-thought[data-place="2"]{--bt-thought-period:5.1s;--bt-thought-phase:-.4s}
-.bt-thoughts-thought[data-place="3"]{--bt-thought-period:4.2s;--bt-thought-phase:-2.2s}
-.bt-thoughts-thought[data-place="4"]{--bt-thought-period:5.9s;--bt-thought-phase:-4.4s}
+.bt-thoughts-thought[data-place="0"]{--bt-thought-period:2.9s;--bt-thought-phase:-1.3s}
+.bt-thoughts-thought[data-place="1"]{--bt-thought-period:2.5s;--bt-thought-phase:-3.1s}
+.bt-thoughts-thought[data-place="2"]{--bt-thought-period:3.2s;--bt-thought-phase:-.4s}
+.bt-thoughts-thought[data-place="3"]{--bt-thought-period:2.7s;--bt-thought-phase:-2.2s}
+.bt-thoughts-thought[data-place="4"]{--bt-thought-period:3s;--bt-thought-phase:-1.8s}
+.bt-thoughts-thought[data-place="5"]{--bt-thought-period:2.6s;--bt-thought-phase:-.9s}
+.bt-thoughts-thought[data-place="6"]{--bt-thought-period:3.1s;--bt-thought-phase:-2.6s}
+.bt-thoughts-thought[data-place="7"]{--bt-thought-period:2.8s;--bt-thought-phase:-1.6s}
 .bt-thoughts-slot{
   --bt-thought-inset:10px;
   position:absolute;left:0;top:0;z-index:var(--bt-thought-z,1);display:grid;grid-template:28px / minmax(0,1fr);
-  box-sizing:border-box;width:max-content;max-width:100%;pointer-events:auto
+  box-sizing:border-box;width:max-content;max-width:var(--bt-thought-max,100%)
 }
 .bt-thoughts-surface{
   position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:min-content 0fr;align-self:start;
   min-width:var(--bt-thought-w,0px);box-sizing:border-box;border:1px solid var(--bt-thought-edge);border-radius:16px;
-  background:var(--bt-main);color:var(--bt-ink-2);box-shadow:0 0 0 1px var(--bt-main);
-  transition:${spring(SPRING_SHAPE, 'grid-template-rows', 'border-radius', 'min-width', 'margin-left')},border-color .14s ease,color .14s ease
+  background:var(--bt-main);color:color-mix(in srgb,var(--bt-ink-2) calc(100% - var(--bt-thought-pale,0%)*.35),transparent);box-shadow:0 0 0 1px var(--bt-main);
+  scale:var(--bt-thought-scale,1);transform-origin:50% 14px;pointer-events:auto;
+  transition:${spring(SPRING_SHAPE, 'grid-template-rows', 'border-radius', 'min-width', 'margin-left', 'scale')},border-color .14s ease,color .14s ease
 }
-.bt-thoughts-surface::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--bt-thought-fill);transition:background-color .14s ease}
+.bt-thoughts-surface::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--bt-thought-fill);opacity:calc(100% - var(--bt-thought-pale,0%));transition:background-color .14s ease,opacity .14s ease}
+.bt-thoughts-thought[data-depth="1"]{--bt-thought-pale:25%}
+.bt-thoughts-thought[data-depth="2"]{--bt-thought-pale:45%}
+.bt-thoughts-thought[data-depth="3"]{--bt-thought-pale:60%}
+.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay]){--bt-thought-pale:0%}
+.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay])>.bt-thoughts-surface{scale:1;margin-left:var(--bt-thought-in,0px)}
 .bt-thoughts-surface:has(>.bt-thoughts-chip:is(:hover,:focus-visible)){border-color:var(--bt-line-2);color:var(--bt-ink)}
 .bt-thoughts-surface:has(>.bt-thoughts-chip:is(:hover,:focus-visible))::before{background:color-mix(in srgb,var(--bt-accent) 10%,var(--bt-active))}
 .bt-thoughts-slot:is(:hover,:focus-within){z-index:10}
@@ -175,7 +184,7 @@ export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts-slot[data-open]>.bt-thoughts-surface{grid-template-rows:min-content 1fr;border-radius:12px;min-width:var(--bt-thought-card-w,100%);max-width:var(--bt-thought-card-w,100%);margin-left:var(--bt-thought-card-x,0px)}
 .bt-thoughts-slot[data-overlay]:not([data-open])>.bt-thoughts-surface{pointer-events:none}
 .bt-thoughts-slot[data-overlay]:not([data-open],[data-leaving]) .bt-thoughts-chip{pointer-events:auto}
-.bt-thoughts-slot[data-leaving]{pointer-events:none}
+.bt-thoughts-slot[data-leaving]>.bt-thoughts-surface{pointer-events:none}
 .bt-thoughts-slot[data-leaving]>.bt-thoughts-surface{animation:bt-thought-leave ${EXIT_MS}ms ease-in both}
 .bt-thoughts-chip{
   display:flex;align-items:center;gap:6px;justify-self:start;box-sizing:border-box;min-width:0;max-width:100%;min-height:26px;padding:4px var(--bt-thought-inset);
@@ -199,8 +208,8 @@ export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts-panel[data-overflow] .bt-bg-row>.bt-soft-sm{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .bt-thoughts-panel:focus{outline:none}
 .bt-thoughts-panel:focus-visible{outline:1px solid var(--bt-accent);outline-offset:-2px;border-radius:8px}
-@keyframes bt-thought-float{50%{translate:calc(var(--bt-thought-dx,0)*2px) calc(var(--bt-thought-dy,0)*2px)}}
-@keyframes bt-thought-leave{to{opacity:0;transform:translate(calc(var(--bt-thought-dx,0)*6px),calc(var(--bt-thought-dy,0)*6px))}}
+@keyframes bt-thought-float{0%,100%{translate:0 1.5px}50%{translate:0 -1.5px}}
+@keyframes bt-thought-leave{to{opacity:0;transform:translateY(-6px)}}
 @media(prefers-reduced-motion:no-preference){
   ${FULL_EFFECTS} .bt-thoughts-thought[data-state=running]>.bt-thoughts-slot{animation:bt-thought-float var(--bt-thought-period,5s) ease-in-out var(--bt-thought-phase,0s) infinite}
   ${FULL_EFFECTS} .bt-thoughts-thought>.bt-thoughts-slot:is(:hover,:focus-within,[data-overlay]){animation-play-state:paused}

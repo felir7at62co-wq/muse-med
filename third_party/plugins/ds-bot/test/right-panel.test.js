@@ -723,14 +723,14 @@ test('a thought bubble opens over the details view, closes back to its trigger, 
     act(() => t.mock.timers.tick(900))
     assert.equal(chips().length, 0)
 
-    // Up to five tasks each have a pill; past that, the last one stands for the rest and opens the list.
-    const many = Array.from({ length: 7 }, (_, index) => ({ key: `job:${index}`, label: `Task ${index}`, state: 'running' }))
-    paint(many.slice(0, 5), 'owner-c')
-    assert.deepEqual(chips().map(chip => chip.textContent), ['Task 0', 'Task 1', 'Task 2', 'Task 3', 'Task 4'])
+    // Up to eight tasks each have a pill; past that, the last one stands for the rest and opens the list.
+    const many = Array.from({ length: 10 }, (_, index) => ({ key: `job:${index}`, label: `Task ${index}`, state: 'running' }))
+    paint(many.slice(0, 8), 'owner-c')
+    assert.deepEqual(chips().map(chip => chip.textContent), many.slice(0, 8).map(task => task.label))
     paint(many, 'owner-c')
-    assert.deepEqual(chips().map(chip => chip.textContent), ['Task 0', 'Task 1', 'Task 2', 'Task 3', 'and 3 more tasks'])
-    act(() => chips()[4].click())
-    assert.equal(globals.document.activeElement, detailsOf(chips()[4]))
+    assert.deepEqual(chips().map(chip => chip.textContent), [...many.slice(0, 7).map(task => task.label), 'and 3 more tasks'])
+    act(() => chips()[7].click())
+    assert.equal(globals.document.activeElement, detailsOf(chips()[7]))
     assert.equal(globals.document.activeElement.hasAttribute('data-overflow'), true)
 
     // With less motion a task that ends is gone at once.
