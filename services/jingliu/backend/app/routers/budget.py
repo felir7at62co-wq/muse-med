@@ -11,6 +11,8 @@
 | GET  | /v2/budget/candidates | 管理员：全平台人员；组长：只回无组的人 |
 | POST | /v2/budget/grant | 管理员 / 大小组长：下拨给子树里任何人（组长扣自己余额） |
 | POST | /v2/budget/revoke | 同上：收回（回到收回者身上） |
+| POST | /v2/budget/transfers | 同 grant / revoke，带编号：同一个编号只动一次钱（Muse 用） |
+| GET  | /v2/budget/transfers/{request_id} | 发起人本人：查这个编号动过钱没有 |
 | GET  | /v2/budget/users/{user_id} | 本人 / 子树上方任何一级 / 管理员：某人的账户与流水 |
 
 权限规则全在 `app/budget.py`（`Actor` / `in_scope` / `set_member` 的拒绝表），
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -228,15 +230,18 @@ def put_org(body: OrgIn) -> dict:
     return {"synced": n, **budget.list_org()}
 
 
-@router.post("/budget/grant")
-def grant(body: AmountIn) -> dict:
+class TransferIn(BaseModel):
+    #: 发起方给的编号：同一个编号只动一次钱
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{16,64}$")
+    kind: Literal["grant", "revoke"]
+    user_id: int
+    #: 单位「分」，整数。上限一千万积分，防手误多打几个零。
+    amount_fen: int = Field(gt=0, le=1_000_000_000, strict=True)
+
+
+def _notify_grant(user_id: int, fen: int) -> None:
+    """划拨成功后的飞书通知。失败不影响划拨结果。"""
     from .. import notify
-    try:
-        r = budget.grant_to_member(body.user_id, body.amount_yuan)
-    except PermissionError as e:
-        raise HTTPException(403, str(e)) from e
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
     # 通知在钱到账**之后**发，失败不影响分配结果。
     # 管理员分配 = 没走审批 → 已在 grant_to_member 事务里计入未审批台账，这里只提醒
     # **被分配的人**尽快补审批（通知里不写未审批金额：台账只给管理员看）；
@@ -244,12 +249,48 @@ def grant(body: AmountIn) -> dict:
     try:
         who = access.current_user_id()
         if budget.current_actor().is_root:
-            notify.on_direct_grant(body.user_id, int(r.get("granted_fen") or 0), who)
+            notify.on_direct_grant(user_id, fen, who)
         else:
-            notify.on_leader_grant(body.user_id, int(r.get("granted_fen") or 0), who)
+            notify.on_leader_grant(user_id, fen, who)
     except Exception:  # noqa: BLE001 通知失败不能连累下拨
         pass
+
+
+@router.post("/budget/grant")
+def grant(body: AmountIn) -> dict:
+    try:
+        r = budget.grant_to_member(body.user_id, body.amount_yuan)
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _notify_grant(body.user_id, int(r.get("granted_fen") or 0))
     return r
+
+
+@router.post("/budget/transfers")
+def transfer(body: TransferIn) -> dict:
+    try:
+        r = budget.transfer(body.request_id, body.kind, body.user_id, body.amount_fen)
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except budget.TransferConflict as e:
+        raise HTTPException(409, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if body.kind == "grant" and not r["repeated"]:
+        _notify_grant(body.user_id, body.amount_fen)
+    return r
+
+
+@router.get("/budget/transfers/{request_id}")
+def get_transfer(request_id: str) -> dict:
+    """`found: false` = 这个编号没有动过钱。没有这个接口的旧版本会回 404，与它区分得开。"""
+    try:
+        r = budget.find_transfer(request_id)
+    except PermissionError as e:
+        raise HTTPException(401, str(e)) from e
+    return {"found": r is not None, "transfer": r}
 
 
 @router.post("/budget/revoke")

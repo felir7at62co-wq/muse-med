@@ -63,7 +63,9 @@ from typing import Iterable, Optional
 
 from sqlalchemy import func
 
-from .db import BudgetLedger, BudgetPool, UserBudget, get_session
+from sqlalchemy.exc import IntegrityError
+
+from .db import BudgetLedger, BudgetPool, BudgetTransfer, UserBudget, get_session
 
 log = logging.getLogger(__name__)
 
@@ -1009,6 +1011,11 @@ def _pool_fen(s, uid: int) -> int:
 
 
 def grant_to_member(uid: int, amount_yuan) -> dict:
+    """下拨额度（金额按积分）。规则见 `_grant`。"""
+    return _grant(uid, _fen(amount_yuan), None)
+
+
+def _grant(uid: int, amount: int, request_id: str | None) -> dict:
     """下拨额度给自己组里的人（**可以跨级**，子树里任何人都行）。
 
     | 谁下拨 | 钱从哪来 |
@@ -1018,8 +1025,8 @@ def grant_to_member(uid: int, amount_yuan) -> dict:
 
     扣与加在**同一个事务**里，并写两条对称流水（我 `allot −x`、对方 `grant +x`），
     中途失败两边一起回滚 —— 否则会出现"钱扣了没到"或"凭空多出"。
+    带 `request_id` 时，同一事务里再记一行 `budget_transfers`（见 `transfer`）。
     """
-    amount = _fen(amount_yuan)
     if amount <= 0:
         raise ValueError("划拨金额必须大于 0")
     a = _require_editor()
@@ -1049,8 +1056,10 @@ def grant_to_member(uid: int, amount_yuan) -> dict:
         if a.is_root:
             # 管理员直接拨 = 没有审批依据 → 记进未审批台账（与拨款同一事务）
             _unapproved_add(s, uid, amount)
+        bal = _record_transfer(s, request_id, a.uid, "grant", uid, amount)
         s.commit()
-        bal = _pool_fen(s, uid)
+        if bal is None:
+            bal = _pool_fen(s, uid)
         mine = None if a.is_root else _pool_fen(s, a.uid)
     return {"user_id": uid, "granted_fen": amount,
             "available_fen": bal, "available_yuan": _yuan(bal),
@@ -1059,13 +1068,18 @@ def grant_to_member(uid: int, amount_yuan) -> dict:
 
 
 def revoke_from_member(uid: int, amount_yuan) -> dict:
+    """收回额度（金额按积分）。规则见 `_revoke`。"""
+    return _revoke(uid, _fen(amount_yuan), None)
+
+
+def _revoke(uid: int, amount: int, request_id: str | None) -> dict:
     """从自己组里的人收回额度。不能把对方收成负数。
 
     收回的钱**回到收回者身上**（与下拨对称）；管理员收回的钱直接消失
     （他是无限的，没有"回到哪"）。
+    带 `request_id` 时，同一事务里再记一行 `budget_transfers`（见 `transfer`）。
     """
     a = _require_editor()
-    amount = _fen(amount_yuan)
     if amount <= 0:
         raise ValueError("回收金额必须大于 0")
     if uid == a.uid:
@@ -1091,10 +1105,92 @@ def revoke_from_member(uid: int, amount_yuan) -> dict:
                                pool_id=_member_pool(a.uid), user_id=a.uid,
                                entry="reclaim", amount=amount,
                                note=f"从 {target.name} 收回（{a.uid}←{uid}）"[:255]))
+        bal = _record_transfer(s, request_id, a.uid, "revoke", uid, amount)
         s.commit()
-        bal = _pool_fen(s, uid)
+        if bal is None:
+            bal = _pool_fen(s, uid)
     return {"user_id": uid, "revoked_fen": amount,
             "available_fen": bal, "available_yuan": _yuan(bal)}
+
+
+# ---------------------------------------------------------- 带编号的划拨 / 收回
+
+class TransferConflict(Exception):
+    """这个编号已经用在另一笔上（人、金额或方向不同，或不是同一个操作人）。"""
+
+
+def _record_transfer(s, request_id: str | None, actor: int, kind: str, uid: int,
+                     amount: int) -> int | None:
+    """在划拨的事务里记下编号，返回这一笔之后对方的余额。没有编号时什么都不做。
+
+    编号撞了唯一键就抛 IntegrityError，整个事务回滚 —— 余额、流水、未审批一起退回。
+    """
+    if request_id is None:
+        return None
+    s.flush()
+    bal = _pool_fen(s, uid)
+    s.add(BudgetTransfer(request_id=request_id, actor_id=actor, kind=kind, user_id=uid,
+                         amount_fen=amount, available_fen=bal, created_at=_now()))
+    s.flush()
+    return bal
+
+
+def _transfer_out(t: BudgetTransfer, repeated: bool) -> dict:
+    return {"request_id": t.request_id, "kind": t.kind, "user_id": t.user_id,
+            "amount_fen": t.amount_fen, "available_fen": t.available_fen,
+            "available_yuan": _yuan(t.available_fen), "created_at": t.created_at,
+            "repeated": repeated}
+
+
+def find_transfer(request_id: str) -> dict | None:
+    """查自己发起的某个编号。没有 = 那一笔没有动钱。"""
+    from . import access
+    me = access.current_user_id()
+    if me is None:
+        raise PermissionError("需要登录")
+    with get_session() as s:
+        t = s.get(BudgetTransfer, request_id)
+        return _transfer_out(t, True) if t is not None and t.actor_id == me else None
+
+
+def transfer(request_id: str, kind: str, uid: int, amount_fen: int) -> dict:
+    """按编号划拨或收回，同一个编号只动一次钱。
+
+    权限与金额规则就是 `_grant` / `_revoke` 的那一套。编号已经用过：
+    同一笔 → 原样返回（`repeated: true`）；另一笔 → TransferConflict。
+    """
+    if kind not in ("grant", "revoke"):
+        raise ValueError("kind 只能是 grant / revoke")
+    actor = _require_editor().uid
+
+    def existing() -> dict | None:
+        with get_session() as s:
+            t = s.get(BudgetTransfer, request_id)
+            if t is None:
+                return None
+            if (t.actor_id, t.kind, t.user_id, t.amount_fen) != (actor, kind, uid, amount_fen):
+                raise TransferConflict("这个编号已经用在另一笔上")
+            return _transfer_out(t, True)
+
+    done = existing()
+    if done is not None:
+        return done
+    try:
+        (_grant if kind == "grant" else _revoke)(uid, amount_fen, request_id)
+    except IntegrityError:
+        # 同一编号的另一个请求先提交了：这一次已整体回滚，返回先提交的那一笔
+        done = existing()
+        if done is None:
+            raise
+        return done
+    except ValueError:
+        # 组长用光余额那一笔可能就是同一编号的并发请求：它已提交就不是"余额不足"
+        done = existing()
+        if done is None:
+            raise
+        return done
+    with get_session() as s:
+        return _transfer_out(s.get(BudgetTransfer, request_id), False)
 
 
 def _require_grant_target(uid: int, *, allow_inactive: bool = False) -> UserBudget:

@@ -1228,6 +1228,29 @@ class BudgetLedger(Base):
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+class BudgetTransfer(Base):
+    """带编号的划拨 / 收回（2026-11-25）：同一个编号只动一次钱。
+
+    Muse 里每确认一次就有一个编号。请求超时、结果不明时，用同一个编号再发或再查，
+    查到的就是那一笔，不会再划一次。这一行与余额、流水在**同一个事务**里写：
+    有这一行 = 钱已经动了，没有 = 没动。流水照旧写在 `budget_ledger`。
+    """
+
+    __tablename__ = "budget_transfers"
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    #: 操作人（镜流 user_id）
+    actor_id: Mapped[int] = mapped_column(index=True)
+    #: grant | revoke
+    kind: Mapped[str] = mapped_column(String(16))
+    #: 对方（镜流 user_id）
+    user_id: Mapped[int] = mapped_column()
+    amount_fen: Mapped[int] = mapped_column()
+    #: 这一笔之后对方的余额
+    available_fen: Mapped[int] = mapped_column()
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 class MuseAccount(Base):
     """登录时自动开通的镜流账号：Muse 账号 → 镜流用户（2026-11-24）。读写只走 `app/muse_accounts.py`。
 
