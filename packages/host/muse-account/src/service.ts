@@ -16,6 +16,8 @@ import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClien
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems } from './types.ts'
+import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
+import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
@@ -43,6 +45,8 @@ export interface MuseAccountServiceOptions {
   readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
   /** Administrator reads of company systems, people, spend and generation records; absent where the product does not offer them. */
   readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'spend' | 'records'>
+  /** Full administrator grants and removals; absent where the product does not offer them. */
+  readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
 }
 
 /** MUSE account Remote namespace. The Connection carrier authenticates every call. */
@@ -58,6 +62,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly voiceSlots: Pick<MuseVoiceSlotsClient, 'request'> | undefined
   private readonly data: MuseAccountServiceOptions['data']
   private readonly admin: MuseAccountServiceOptions['admin']
+  private readonly administrators: MuseAccountServiceOptions['administrators']
 
   /**
    * @param ctx - Host context owning the service.
@@ -76,6 +81,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.voiceSlots = options.voiceSlots
     this.data = options.data
     this.admin = options.admin
+    this.administrators = options.administrators
   }
 
   /**
@@ -257,6 +263,47 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('adminRecords')
   async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords> {
     return await this.withAdmin(admin => admin.records(request))
+  }
+
+  /**
+   * Enabled full administrators and whether the gateway can change the role, as the signed-in administrator.
+   * @returns The list, the signed-in account, the owner account and availability.
+   */
+  @Remote('adminAdministrators')
+  async adminAdministrators(): Promise<MuseAdministrators> {
+    return await this.withAdministrators(administrators => administrators.list())
+  }
+
+  /**
+   * A one-time confirmation of one full administrator role change; nothing changes yet.
+   * @param request - The account, the role it should have, and the role the page showed.
+   * @returns The confirmation and the account it names.
+   */
+  @Remote('adminPrepareRole')
+  async adminPrepareRole(request: MuseAdministratorChangeRequest): Promise<MuseAdministratorConfirmation> {
+    return await this.withAdministrators(administrators => administrators.prepare(request))
+  }
+
+  /**
+   * Make a prepared role change with the administrator password, which is sent once and neither logged nor stored.
+   * @param request - The confirmation and the administrator password.
+   * @returns The account's role after the change.
+   */
+  @Remote('adminConfirmRole')
+  async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange> {
+    return await this.withAdministrators(administrators => administrators.confirm(request))
+  }
+
+  private async withAdministrators<Result>(change: (administrators: NonNullable<MuseAccountServiceOptions['administrators']>) => Promise<Result>): Promise<Result> {
+    // The saved login is the owner's: another person using this Muse does not change roles with it.
+    if (principalOf(this.ctx.invocation) !== undefined) throw new RemoteError('muse-admin/administrator-required', 'MUSE administrators: administrator-required', {})
+    if (!this.administrators) throw new RemoteError('muse-admin/unavailable', 'MUSE administrators: unavailable', {})
+    try {
+      return await change(this.administrators)
+    } catch (error) {
+      const code = museAdministratorFailure(error).code
+      throw new RemoteError(`muse-admin/${code}`, `MUSE administrators: ${code}`, {})
+    }
   }
 
   private async withAdmin<Result>(read: (admin: NonNullable<MuseAccountServiceOptions['admin']>) => Promise<Result>): Promise<Result> {

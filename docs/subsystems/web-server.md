@@ -304,6 +304,26 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('adminRecords') async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords>
 
 /**
+ * Enabled full administrators and whether the gateway can change the role, as the signed-in administrator.
+ * @returns The list, the signed-in account, the owner account and availability.
+ */
+@Remote('adminAdministrators') async adminAdministrators(): Promise<MuseAdministrators>
+
+/**
+ * A one-time confirmation of one full administrator role change; nothing changes yet.
+ * @param request - The account, the role it should have, and the role the page showed.
+ * @returns The confirmation and the account it names.
+ */
+@Remote('adminPrepareRole') async adminPrepareRole(request: MuseAdministratorChangeRequest): Promise<MuseAdministratorConfirmation>
+
+/**
+ * Make a prepared role change with the administrator password, which is sent once and neither logged nor stored.
+ * @param request - The confirmation and the administrator password.
+ * @returns The account's role after the change.
+ */
+@Remote('adminConfirmRole') async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange>
+
+/**
  * Submit one explicitly authored remark to the signed-in Muse account's inbox.
  * @param request - Target, category, note and optional related-excerpt choice.
  * @returns A confirmed durable inbox receipt, without a cookie or transcript.
