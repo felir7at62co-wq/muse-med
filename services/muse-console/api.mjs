@@ -36,7 +36,7 @@ const answers={
  },
  async people({org,viewer}){
   const members=org.members.map(person);
-  return {organization:viewer.organization.organization?.status??'unavailable',departments:org.departmentOptions.map(([id,name])=>({id,name})),
+  return {organizationAt:viewer.organizationAt??null,organization:viewer.organization.organization?.status??'unavailable',departments:org.departmentOptions.map(([id,name])=>({id,name})),
    total:members.length,online:members.filter(member=>member.devices.length>0).length,members};
  },
  async spend({params,prices,records,org,now}){
@@ -74,7 +74,7 @@ export async function answerApi(req,res,{path,params,config,prices,gateway,recor
  const token=req.headers['x-muse-account-token'];
  if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
  try{
-  const viewer=await gateway.viewer(config.cookieName+'='+token);
+  const viewer=await gateway.viewer(config.cookieName+'='+token,{organization:name!=='systems'});
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
   if(viewer.state!=='admin'){send(403,{error:'administrator_required'});return;}
   send(200,{version:VERSION,at:now,...await answers[name]({params,config,prices,records,states,now,viewer,org:directory(viewer.organization)})});

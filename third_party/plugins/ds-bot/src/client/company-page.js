@@ -5,7 +5,9 @@ import { dateLocale, t } from './i18n.js'
 // Muse: the company as its signed-in administrator sees it — systems, people, spend and generation
 // records. Every read goes through the account service with that account's own sign-in, and the account
 // gateway decides who may read; `ui.museAdmin` only decides whether the page is listed.
-export const COMPANY_REFRESH_MS = 30_000
+// The gateway answers these reads on its only thread, so a hidden window reads nothing.
+export const COMPANY_REFRESH_MS = 60_000
+const PEOPLE_REFRESH_MS = 5 * 60_000
 const TABS = [['systems', 'Systems'], ['people', 'People'], ['credit', 'Credit'], ['spend', 'Spend'], ['records', 'Generation records']]
 const SPEND_RANGES = [['month', 'This month'], ['last', 'Last month'], ['7d', '7 days'], ['30d', '30 days']]
 const GROUPS = [['department', 'Department'], ['person', 'Person'], ['model', 'Model']]
@@ -49,6 +51,7 @@ export function useCompanyRead(read, key, interval = COMPANY_REFRESH_MS) {
       if (interval > 0) timer = setTimeout(load, interval)
     }
     const load = () => {
+      if (document.hidden) { timer = setTimeout(load, COMPANY_REFRESH_MS); return }
       void Promise.resolve().then(read).then(result => (result.ok ? settle(result.value, null) : settle(null, result.error?.code ?? '')), () => settle(null, ''))
     }
     load()
@@ -119,7 +122,7 @@ function Systems({ admin, useUi, ask, Section, Row }) {
 }
 
 function People({ admin, Section, Row }) {
-  const read = useCompanyRead(admin.people, 'people')
+  const read = useCompanyRead(admin.people, 'people', PEOPLE_REFRESH_MS)
   const [query, setQuery] = useState('')
   const [online, setOnline] = useState(false)
   const value = read.value

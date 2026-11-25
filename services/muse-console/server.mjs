@@ -36,7 +36,7 @@ export function createConsole({config,prices,gateway,records,states=serviceState
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,config,prices,gateway,records,states,now:now(),headers:HEADERS});return;}
-   const viewer=await gateway.viewer(req.headers.cookie);
+   const viewer=await gateway.viewer(req.headers.cookie,{organization:url.pathname!==base+'/services'});
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
    if(viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'管理台目前只对管理员开放。'}));return;}
    const org=directory(viewer.organization);

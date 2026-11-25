@@ -23,7 +23,7 @@ async function serve({viewer,seen=[],failing=false}={}){
  add({id:'r2',account_id:'u2',provider:'other',model:'m2',entry:'desktop',started_at:now-900,outcome:'failed',usage_state:'reported',http_status:402});
  rebuildDaily(db,now-86_400_000);db.close();
  const records=openRecords(path);
- const gateway={viewer:async cookie=>{seen.push(cookie);if(failing)throw Object.assign(Error('gateway_timeout'),{status:502});return viewer??{state:'admin',account:{id:'u1',name:'甲'},organization};}};
+ const gateway={viewer:async(cookie,needs)=>{seen.push(cookie);if(needs?.organization===false)return viewer??{state:'admin',account:{id:'u1',name:'甲'},organization:null,organizationAt:null};if(failing)throw Object.assign(Error('gateway_timeout'),{status:502});return viewer??{state:'admin',account:{id:'u1',name:'甲'},organization};}};
  const server=createServer(createConsole({config:{basePath:'/console',loginPath:'/account',cookieName:'__Host-muse',services:[]},prices,gateway,records:()=>records,
   states:async()=>[{id:'gateway',name:'账号网关',state:'running',since:'Fri 2026-11-20 10:00:00 CST',restarts:0,version:'r36'}]}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

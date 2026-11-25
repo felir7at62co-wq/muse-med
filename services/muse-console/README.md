@@ -24,7 +24,7 @@ An administrator's Muse reads the same data as JSON under `/console/api/`: `syst
 
 ## Access
 
-The console forwards the viewer's own `__Host-muse` session cookie to the account gateway on loopback. `/api/muse/profile` identifies the viewer; an answer to `/api/workbench?scope=organization` with `administrator: true` grants the console. Without a session the console answers 401 with a sign-in link; other accounts receive 403. Gateway failures return 502 and never fall back to a weaker check. Results are cached per session for 30 seconds. Department heads are not supported yet because the gateway does not persist department membership outside its process.
+The console forwards the viewer's own `__Host-muse` session cookie to the account gateway on loopback. `/api/muse/identity` says who the viewer is and whether they are an administrator, which grants the console; that answer is cached per session for 30 seconds. Without a session the console answers 401 with a sign-in link; other accounts receive 403. Names and departments come from `/api/workbench?scope=organization`, which also totals a day's usage on the gateway's only thread: one copy is read at most every 5 minutes, by one request at a time, and shown only to viewers whose identity answer says administrator. The service page and the `systems` interface do not need it. Gateway failures return 502 and never fall back to a weaker check. Department heads are not supported yet because the gateway does not persist department membership outside its process.
 
 ## Data
 

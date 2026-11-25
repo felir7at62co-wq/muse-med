@@ -46829,7 +46829,8 @@ function BalancePage({ useUi, actions, Section: Section2, Row: Row4 }) {
 
 // src/client/company-page.js
 var import_react68 = require("react");
-var COMPANY_REFRESH_MS = 3e4;
+var COMPANY_REFRESH_MS = 6e4;
+var PEOPLE_REFRESH_MS = 5 * 6e4;
 var TABS = [["systems", "Systems"], ["people", "People"], ["credit", "Credit"], ["spend", "Spend"], ["records", "Generation records"]];
 var SPEND_RANGES = [["month", "This month"], ["last", "Last month"], ["7d", "7 days"], ["30d", "30 days"]];
 var GROUPS = [["department", "Department"], ["person", "Person"], ["model", "Model"]];
@@ -46866,6 +46867,10 @@ function useCompanyRead(read, key, interval = COMPANY_REFRESH_MS) {
       if (interval > 0) timer = setTimeout(load, interval);
     };
     const load = () => {
+      if (document.hidden) {
+        timer = setTimeout(load, COMPANY_REFRESH_MS);
+        return;
+      }
       void Promise.resolve().then(read).then((result) => result.ok ? settle(result.value, null) : settle(null, result.error?.code ?? ""), () => settle(null, ""));
     };
     load();
@@ -46954,7 +46959,7 @@ function Systems({ admin, useUi, ask, Section: Section2, Row: Row4 }) {
   );
 }
 function People({ admin, Section: Section2, Row: Row4 }) {
-  const read = useCompanyRead(admin.people, "people");
+  const read = useCompanyRead(admin.people, "people", PEOPLE_REFRESH_MS);
   const [query, setQuery] = (0, import_react68.useState)("");
   const [online, setOnline] = (0, import_react68.useState)(false);
   const value = read.value;
