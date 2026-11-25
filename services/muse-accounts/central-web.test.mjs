@@ -248,3 +248,57 @@ test('the desktop chooser remains available when the central Host is down',async
  assert.equal(desktop.status,200);
  assert.match(await desktop.text(),/选择电脑/u);
 });
+
+test('only content-versioned static files may be cached by the browser',async t=>{
+ const immutable='public, max-age=31536000, immutable';
+ const f=await fixture(t,{serveNative:(req,res)=>{
+  const route=req.url.split('?')[0];
+  if(route==='/assets/missing-AbCd1234.js'){res.writeHead(404,{'cache-control':immutable});res.end();return true;}
+  if(route==='/assets/index-AbCd1234.js'||route==='/assets/app.js'){res.writeHead(200,{'content-type':'text/javascript'});res.end('x');return true;}
+  if(req.url==='/plugins/??pkg/client.js&rev=0123456789ab'||req.url==='/plugins/??pkg/client.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':immutable});res.end('x');return true;}
+  if(req.url==='/plugins/??pkg/client.js&rev=ba9876543210'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'max-age=60'});res.end('x');return true;}
+  return false;
+ }});
+ const cacheControl=async path=>(await f.request(path,f.owner)).headers.get('cache-control');
+ assert.equal(await cacheControl('/central/assets/index-AbCd1234.js'),'private, max-age=31536000, immutable');
+ assert.equal(await cacheControl('/central/plugins/??pkg/client.js&rev=0123456789ab'),'private, max-age=31536000, immutable');
+ for(const path of ['/central/','/central/assets/app.js','/central/assets/missing-AbCd1234.js','/central/plugins/??pkg/client.js','/central/plugins/??pkg/client.js&rev=ba9876543210']){
+  assert.equal(await cacheControl(path),'private, no-store',path);
+ }
+});
+
+test('a live central WebSocket rides out a busy account gateway and closes only when access is refused',async t=>{
+ const ownerAccountId='0123456789abcdef';
+ let answer=200;
+ const accounts=http.createServer((req,res)=>{
+  if(answer!==200){res.writeHead(answer);res.end();return;}
+  res.writeHead(200,{'content-type':'application/json'});
+  res.end(JSON.stringify({accountId:ownerAccountId,admin:true,environment:'production'}));
+ });
+ const accountsOrigin=await listen(t,accounts);
+ const sockets=new WebSocketServer({noServer:true});
+ const backend=http.createServer();
+ backend.on('upgrade',(req,socket,head)=>sockets.handleUpgrade(req,socket,head,()=>{}));
+ t.after(()=>{for(const socket of sockets.clients)socket.terminate();sockets.close();});
+ const backendOrigin=await listen(t,backend);
+ const central=createCentralServer({publicOrigin,accountsOrigin,backendOrigin,ownerAccountId,authorizationIntervalMs:50,authorizationFailureLimit:6,getBackendCookie:async()=>nativeCookie});
+ const origin=await listen(t,central);
+ const client=new WebSocket(origin.replace('http:','ws:')+'/central/api/remote.mux',{headers:{cookie:'__Host-muse=session',origin:publicOrigin}});
+ client.on('error',()=>{});
+ t.after(()=>client.terminate());
+ await once(client,'open',{signal:AbortSignal.timeout(3000)});
+ let closed=false;
+ const ended=once(client,'close',{signal:AbortSignal.timeout(3000)});
+ client.on('close',()=>{closed=true;});
+ answer=503;
+ await delay(130);
+ assert.equal(closed,false,'a few failed checks in a row do not drop the socket');
+ answer=200;
+ await delay(150);
+ answer=503;
+ await delay(130);
+ assert.equal(closed,false,'a good check resets the count');
+ answer=401;
+ await ended;
+ assert.equal(closed,true);
+});
