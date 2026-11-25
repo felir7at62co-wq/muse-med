@@ -173,6 +173,31 @@ def test_local_edit_drops_body_state_lines_left_by_an_older_write(proj):
     assert out["ok"] is False and _locked(proj, sid) == _WITHOUT_STATE.replace("推门", "开门")
 
 
+@pytest.mark.parametrize("name,text,expected,removed", [
+    ("行首全角空格", "\u3000\u3000身体状态：【青年；灰西装】；\n动作：开门", "动作：开门", 1),
+    ("列表符号", "- 身体状态：【青年；灰西装】；\n- 动作：开门", "- 动作：开门", 1),
+    ("字段名加粗", "**身体状态**：【青年；灰西装】；\n动作：开门", "动作：开门", 1),
+    ("夹在同一行中间", "位置：【门口】；身体状态：【青年；灰西装】；动作状态：【推门】；", "位置：【门口】；动作状态：【推门】；", 1),
+    ("在同一行开头、后面还有字段", "身体状态：【青年；灰西装】；动作状态：【推门】；", "动作状态：【推门】；", 1),
+    ("没写方括号的值整行去掉", "身体状态：青年，灰西装\n动作：开门", "动作：开门", 1),
+    ("句中提到的不动", "他说：“我身体状态：还行。”", "他说：“我身体状态：还行。”", 0),
+    ("台词里的分号后提到的不动", "台词：“好；身体状态很好。”", "台词：“好；身体状态很好。”", 0),
+    ("没有就原样返回", "动作：开门", "动作：开门", 0),
+])
+def test_strip_body_state_layouts(name, text, expected, removed):
+    from app.prompt_sanitize import strip_body_state
+    out, n = strip_body_state(text)
+    assert (out, n) == (expected, removed), name
+    # 幂等：再去一次什么都不变
+    assert strip_body_state(out) == (out, 0), name
+
+
+def test_strip_body_state_handles_empty_input():
+    from app.prompt_sanitize import strip_body_state
+    assert strip_body_state(None) == ("", 0)
+    assert strip_body_state("") == ("", 0)
+
+
 # ---------------------------------------------------------------- 锁定即清过期
 
 def test_locked_write_clears_stale(proj):
