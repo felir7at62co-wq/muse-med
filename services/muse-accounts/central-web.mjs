@@ -23,13 +23,18 @@ function validClaim(claim) {
 
 /**
  * Why a gateway profile is not the person a claim names, or undefined when it is: the person has a Feishu identity
- * with exactly that name (`name`), membership of the company directory the gateway synchronizes (`directory`), and
- * the named department when the claim has one (`department`). All of it comes from the gateway's own Feishu sign-in
- * and directory sync, never from the browser.
+ * with exactly that name (`name`); every Feishu identity on the account belongs to one and the same Feishu company
+ * (`identities`), because directory membership is per account while a person can bind further identities, such as
+ * a personal Feishu named like someone else; the account is in the company directory the gateway synchronizes
+ * (`directory`); and it is in the named department when the claim has one (`department`). All of it comes from the
+ * gateway's own Feishu sign-in and directory sync, never from the browser.
  */
 function claimMismatch(profile, claim) {
   const identities = Array.isArray(profile?.account?.feishuIdentities) ? profile.account.feishuIdentities : []
   if (!identities.some(identity => identity?.name === claim.name)) return 'name'
+  const tenants = new Set(identities.map(identity => identity?.tenantKey))
+  const [tenant] = tenants
+  if (tenants.size !== 1 || typeof tenant !== 'string' || tenant === '') return 'identities'
   const organization = profile.organization
   if (organization?.status !== 'available' || !Array.isArray(organization.departments)) return 'directory'
   const inDepartment = claim.department === undefined || organization.departments.some(department =>
@@ -344,9 +349,13 @@ export function createCentralServer({
       const mismatch = claimMismatch(profile, route.claim)
       // Someone with the claimed Feishu name who still does not match: say why, by account id only, so an operator
       // can correct a department or directory problem without reading the account store.
-      if (mismatch === 'directory' || mismatch === 'department') {
-        console.log(`[person-web] account ${accountId} has the Feishu name claimed for ${handle} but ${
-          mismatch === 'directory' ? 'is not in the company directory' : 'is not in the claimed department'}`)
+      const reasons = {
+        identities: 'holds Feishu identities from more than one company or without one',
+        directory: 'is not in the company directory',
+        department: 'is not in the claimed department',
+      }
+      if (Object.hasOwn(reasons, mismatch)) {
+        console.log(`[person-web] account ${accountId} has the Feishu name claimed for ${handle} but ${reasons[mismatch]}`)
       }
       return mismatch === undefined
     })

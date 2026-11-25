@@ -444,12 +444,25 @@ PY
 }
 
 # ---------- status / unlock ----------
+# The lock record lives in the front door's own directory. Root only ever reads or writes it as muse-person-web, so a
+# link placed there by a compromised front door reaches nothing that user could not reach already.
+bindings_json() {
+  runuser -u muse-person-web -- env -i PATH=/usr/bin:/bin python3 -I -c '
+import json, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    print("{}"); sys.exit(0)
+with os.fdopen(fd, encoding="utf-8") as source: print(json.dumps(json.load(source)))' "$BINDINGS"
+}
+
 do_status() {
   [ -s "$REGISTRY" ] || { echo "nobody is registered"; return; }
-  python3 - "$REGISTRY" "$BINDINGS" "$ETC" <<'PY'
-import json, os, sys
-registry, bindings, etc = sys.argv[1:]
-bound = json.load(open(bindings, encoding="utf-8")) if os.path.exists(bindings) else {}
+  local bound; bound=$(bindings_json) || die "cannot read $BINDINGS"
+  python3 - "$REGISTRY" "$bound" "$ETC" <<'PY'
+import json, sys
+registry, bound, etc = sys.argv[1:]
+bound = json.loads(bound)
 for line in open(registry, encoding="ascii"):
     if not line.strip(): continue
     handle, uid, port = line.split()
@@ -464,7 +477,8 @@ do_claim() {
   valid_id; registered "$ID" || die "$ID is not registered"; with_lock
   local name=${PORT:-} department=${CLAIM_NAME:-}   # person.sh claim <handle> <Feishu name> [department]
   [ -n "$name" ] || die "give the Feishu name: person.sh claim $ID <Feishu name> [department]"
-  if [ -f "$BINDINGS" ] && python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])) else 1)' "$BINDINGS" "$ID"; then
+  local bound; bound=$(bindings_json) || die "cannot read $BINDINGS"
+  if python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.loads(sys.argv[1]) else 1)' "$bound" "$ID"; then
     die "$ID is already locked; person.sh unlock $ID first if the lock is wrong"
   fi
   write_claim "$name" "$department"
@@ -475,17 +489,26 @@ do_claim() {
 
 do_unlock() {
   valid_id; registered "$ID" || die "$ID is not registered"; with_lock
-  [ -f "$BINDINGS" ] || { echo "$ID is not locked"; return; }
   say "unlock $ID (the next matching sign-in locks it again)"
-  python3 - "$BINDINGS" "$ID" <<'PY'
+  # Stop the front door first so it cannot write a binding between this read and the replace.
+  systemctl stop muse-person-web.service
+  runuser -u muse-person-web -- env -i PATH=/usr/bin:/bin python3 -I - "$BINDINGS" "$ID" <<'PY' || { systemctl start muse-person-web.service; die "unlock failed; the record is unchanged"; }
 import json, os, sys
 path, handle = sys.argv[1:]
-bound = json.load(open(path, encoding="utf-8"))
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    print("was locked to: (nobody)"); sys.exit(0)
+with os.fdopen(fd, encoding="utf-8") as source: bound = json.load(source)
 print("was locked to:", bound.pop(handle, "(nobody)"))
-with open(path + ".new", "w", encoding="utf-8") as out: json.dump(bound, out, indent=2); out.write("\n")
-st = os.stat(path); os.chown(path + ".new", st.st_uid, st.st_gid); os.chmod(path + ".new", 0o600); os.replace(path + ".new", path)
+temporary = path + ".unlock"
+try: os.unlink(temporary)
+except FileNotFoundError: pass
+fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as out: json.dump(bound, out, indent=2); out.write("\n")
+os.replace(temporary, path)
 PY
-  systemctl restart muse-person-web.service
+  systemctl start muse-person-web.service
 }
 
 # ---------- rollback ----------

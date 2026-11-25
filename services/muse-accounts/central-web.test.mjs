@@ -440,7 +440,7 @@ test('person mode refuses configurations that could mix hosts',()=>{
 });
 
 async function claimFixture(t){
- const ids={owner:'0123456789abcdef',li:'1111111111111111',twin:'2222222222222222',outsider:'3333333333333333',sales:'4444444444444444',carol:'5555555555555555'};
+ const ids={owner:'0123456789abcdef',li:'1111111111111111',twin:'2222222222222222',outsider:'3333333333333333',sales:'4444444444444444',carol:'5555555555555555',mixed:'6666666666666666',blank:'7777777777777777'};
  const department=(name,path)=>({id:'od-'+name,name,path,pathIds:path.split(' / ').map((_,i)=>'od-'+i)});
  const inCompany=departments=>({status:'available',updatedAt:null,departments});
  const profile=(who,name,organization)=>({version:1,account:{id:ids[who],username:'feishu_'+ids[who],feishuIdentities:[{name,tenantKey:'tenant'}]},groups:[],organization});
@@ -451,6 +451,11 @@ async function claimFixture(t){
   sales:profile('sales','李保刚',inCompany([department('销售部','公司 / 销售部')])),
   carol:profile('carol','王五',inCompany([department('技术部','公司 / 技术部')])),
   owner:profile('owner','主人',inCompany([])),
+  // A company member who also bound a personal or other-company Feishu named like the claimed person.
+  mixed:{...profile('mixed','王五',inCompany([department('技术部','公司 / 技术部')])),
+   account:{id:ids.mixed,username:'feishu_'+ids.mixed,feishuIdentities:[{name:'王五',tenantKey:'tenant'},{name:'李保刚',tenantKey:'elsewhere'}]}},
+  blank:{...profile('blank','李保刚',inCompany([department('技术部','公司 / 技术部')])),
+   account:{id:ids.blank,username:'feishu_'+ids.blank,feishuIdentities:[{name:'李保刚',tenantKey:null}]}},
  };
  const profileReads=[];
  const accounts=http.createServer((req,res)=>{
@@ -480,7 +485,7 @@ test('a claimed host is locked to the first matching sign-in and refuses everyon
  const logged=[],log=console.log;
  console.log=line=>logged.push(line);
  try{
-  for(const who of ['carol','outsider','sales']){
+  for(const who of ['carol','outsider','sales','mixed','blank']){
    const response=await f.request('/me/',who);
    assert.equal(response.status,403,who);
    assert.match(await response.text(),/还没开通/u);
@@ -489,6 +494,8 @@ test('a claimed host is locked to the first matching sign-in and refuses everyon
  assert.deepEqual(logged,[
   `[person-web] account ${f.ids.outsider} has the Feishu name claimed for libaogang but is not in the company directory`,
   `[person-web] account ${f.ids.sales} has the Feishu name claimed for libaogang but is not in the claimed department`,
+  `[person-web] account ${f.ids.mixed} has the Feishu name claimed for libaogang but holds Feishu identities from more than one company or without one`,
+  `[person-web] account ${f.ids.blank} has the Feishu name claimed for libaogang but holds Feishu identities from more than one company or without one`,
  ],'only same-name sign-ins are explained, by account id');
  const owner=await f.request('/me/','owner');
  assert.equal(owner.status,303);
