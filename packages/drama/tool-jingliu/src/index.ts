@@ -15,7 +15,7 @@ import { reviewedShots } from './shots.ts'
 import { imageTool, projectsTool } from './production.ts'
 import { narrationTool } from './narration.ts'
 import { mediaTool } from './media.ts'
-import { confirmPaid } from './pay.ts'
+import { confirmPaid, quotedFen } from './pay.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-jingliu'
@@ -120,10 +120,11 @@ export function workflowTools(deps: Dependencies): ToolDefinition[] {
             || !Number.isSafeInteger(quote.estimate_fen) || quote.estimate_fen < 0 || typeof quote.note !== 'string') {
           throw new HarnessError('未取得此工作流的有效报价。', 'JINGLIU_INVALID_QUOTE')
         }
-        const price = quote.estimate_fen > 0 ? '预计 ¥' + (quote.estimate_fen / 100).toFixed(2) : '费用以实际结算为准'
-        // A quote of zero is not a price: the studio settles by actual use.
+        const cost = quotedFen(quote)
+        // A zero the studio does not call a price is not one: it settles by actual use, and the spending rule treats it as large.
+        const price = cost === undefined ? '费用以实际结算为准（镜流没有给出价格）' : '预计 ¥' + (cost / 100).toFixed(2)
         await confirmPaid(deps, exec, subject + '\n' + price + (quote.note ? ' · ' + quote.note : '') + '\n' + workflow.description + (review ? '\n' + review.prompts.join('\n\n') : ''),
-          quote.estimate_fen > 0 ? quote.estimate_fen : undefined, '本次镜流操作未获确认。')
+          cost, '本次镜流操作未获确认。')
       } else if (workflow.risk !== 'read' || workflow.needs_confirm) {
         await ask(workflow.description)
       }

@@ -1,8 +1,8 @@
 // Muse: when spending money needs the owner's own yes. A spend whose cost is below the owner's limit goes ahead
 // without a card, in every permission mode; from the limit up it is asked on the card in the Bot's own chat,
-// and that card is asked under "完全权限" too (`approval.requestMoney`). What went ahead unasked within the last
-// hour counts toward the limit, so many small calls cannot add up to one big spend unseen. A cost that could
-// not be worked out counts as big. Where nobody is watching (another Bot's request, a chat app, a schedule, a
+// and that card is asked under "完全权限" too (`approval.requestMoney`). When the owner sets a window (off by
+// default), what went ahead unasked within it counts toward the limit, so many small calls cannot add up to
+// one big spend unseen. A cost the studio did not price counts as big. Where nobody is watching (another Bot's request, a chat app, a schedule, a
 // group, a sub-task), a spend that would be asked is refused at once instead of waiting for a card nobody sees.
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { companyRefusal, ownerChatRefusal } from './company.js'
@@ -101,7 +101,7 @@ export function install(rt) {
 
   rt.companyTools.push(defineTool({
     name: SPEND_LIMIT_TOOL,
-    description: 'Main Bot only. The owner\'s rule for when spending needs their own confirmation on a card in Muse: "get" reads it, "set" changes it. Spending below the limit goes ahead without a card, in every permission mode; from the limit up the owner is asked. `limit_yuan` is for paid work (the cost in yuan, 1 积分 = 1 元), `credit_limit_yuan` for giving credit to a person and taking it back (it follows `limit_yuan` until set), `window_minutes` is how long what went ahead unasked still counts toward the limit (0: each spend stands alone). Lowering a limit takes effect at once; raising one needs the owner\'s confirmation on a card.',
+    description: 'Main Bot only. The owner\'s rule for when spending needs their own confirmation on a card in Muse: "get" reads it, "set" changes it. Spending below the limit goes ahead without a card, in every permission mode; from the limit up the owner is asked. `limit_yuan` is for paid work (the cost in yuan, 1 积分 = 1 元), `credit_limit_yuan` for giving credit to a person and taking it back (it follows `limit_yuan` until set), `window_minutes` is how long what went ahead unasked still counts toward the limit (0, the default: each spend stands alone). Lowering a limit takes effect at once; raising one needs the owner\'s confirmation on a card.',
     parameters: {
       action: { type: 'string', required: true, enum: ['get', 'set'], description: 'What to do' },
       limit_yuan: { type: 'number', description: 'set: yuan, 0 to ask for every spend' },
@@ -127,8 +127,12 @@ export function install(rt) {
       const after = spendLimits({ spend: { ...rt.state.prefs?.spend, ...patch } })
       const looser = after.limitYuan > before.limitYuan || after.creditLimitYuan > before.creditLimitYuan || after.windowMinutes < before.windowMinutes
       if (looser) {
-        const lines = [`把花钱确认门槛放宽：付费工作 ${yuanText(before.limitYuan)} → ${yuanText(after.limitYuan)}，给人发积分或收回 ${yuanText(before.creditLimitYuan)} → ${yuanText(after.creditLimitYuan)}，累计窗口 ${before.windowMinutes} → ${after.windowMinutes} 分钟。`,
-          '放宽之后，低于新门槛的花费不再问你。']
+        const changes = [
+          after.limitYuan !== before.limitYuan && `付费工作 ${yuanText(before.limitYuan)} → ${yuanText(after.limitYuan)}`,
+          after.creditLimitYuan !== before.creditLimitYuan && `给人发积分或收回 ${yuanText(before.creditLimitYuan)} → ${yuanText(after.creditLimitYuan)}`,
+          after.windowMinutes < before.windowMinutes && `累计窗口 ${before.windowMinutes} → ${after.windowMinutes} 分钟`,
+        ].filter(Boolean)
+        const lines = [`把花钱确认门槛放宽：${changes.join('，')}。`, '放宽之后，低于新门槛的花费不再问你。']
         const answer = await ask({ exec, tool: SPEND_LIMIT_TOOL, reason: lines.join('\n'), nothing: '没有改门槛' })
         if (!answer.go) return JSON.stringify({ state: answer.state, reason: answer.reason })
         if (exec.signal?.aborted) return JSON.stringify({ state: 'refused', reason: '已停止，没有改门槛。' })

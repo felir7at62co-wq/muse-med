@@ -207,6 +207,10 @@ def _upscale_prehold(secs: float, n_items: int | None) -> tuple[int, str]:
     return fen, f"{head}{secs:.0f}s 素材 × 0.12 元/秒"
 
 
+#: `estimate` 说明的开头：这个 kind 没有计价规则，0 不是价格而是「报不出来」。
+UNPRICED = "未登记计价的类型："
+
+
 def estimate(kind: str, payload: dict) -> tuple[int, str]:
     """返回 (预计扣费分, 人类可读的说明)。估不出来返回 (0, 原因)。
 
@@ -368,9 +372,15 @@ def estimate(kind: str, payload: dict) -> tuple[int, str]:
         # 由本任务结算时按实际花费补扣，不在子任务里另行结算（子任务 `_billing=child`）。
         return fen, "一键成片：先收文本操作费，出片与生图在本任务结算时按实际花费补扣"
 
+    if kind == "vision_read":
+        # 看图（多模态模型）：一次调用按一次文本操作的价估，`urls` 给了几张就是几次。
+        # 它们不是任务、不预扣，这个数只用来报价（审批卡与 Muse 的花钱门槛要有价可看）。
+        n = len(p.get("urls") or []) or 1
+        return pricing.LLM_PER_OPERATION * n, f"看图 {n} 次 × {pricing.fen_to_yuan(pricing.LLM_PER_OPERATION)} 元（按次估）"
+
     # 未登记的 kind：**不静默放过**，记一条日志便于发现漏配
     log.warning("[charge] kind=%s 没有计价规则，按 0 处理", kind)
-    return 0, f"未登记计价的类型：{kind}"
+    return 0, f"{UNPRICED}{kind}"
 
 
 # --------------------------------------------------------------- 预扣与结算

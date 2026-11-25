@@ -146,9 +146,11 @@ def quote_tool(body: QuoteIn) -> dict:
     args = dict(body.args or {})
     if "project_id" in spec.args_schema.model_fields:
         args["project_id"] = body.project_id
-    est, note = policy.estimate_for(spec, args)
+    est, note, priced = policy.estimate_priced(spec, args)
+    # `priced` 为 False：0 不是价格而是「报不出来」（花钱的工具没有计价规则、报价出错），
+    # 调用方（Muse 的花钱门槛）要把它当大额处理；True 的 0 是真的不用花钱。
     return {"tool": spec.name, "costs": bool(spec.costs), "estimate_fen": int(est),
-            "estimate_yuan": f"{int(est) / 100:.2f}", "note": note}
+            "estimate_yuan": f"{int(est) / 100:.2f}", "note": note, "priced": priced}
 
 
 @router.post("/desktop-agent/tool")

@@ -1,6 +1,7 @@
 /** Confirmation of paid work, shared by the tools that submit it. @module */
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Dependencies } from './index.ts'
 
 /**
@@ -24,4 +25,21 @@ export async function confirmPaid(
     if (stopped !== undefined) throw new HarnessError(stopped, 'JINGLIU_APPROVAL_REQUIRED')
   }
   exec.signal.throwIfAborted()
+}
+
+/**
+ * What the work costs, in fen, from a studio quote. The studio's `cost_fen` is the price of the work itself and
+ * `estimate_fen` what this account would be charged (0 for an administrator or while charging is off), so the
+ * price is the larger sign of money in either. A zero counts as a price only when the studio says the quote is
+ * `priced` (nothing to buy); an older studio that does not say, or one that says it could not price the work,
+ * leaves it unknown.
+ * @param quote - the studio's quote object, with `estimate_fen` already checked.
+ * @returns the cost in fen, or undefined when the studio gave no price.
+ */
+export function quotedFen(quote: Record<string, JsonValue>): number | undefined {
+  if (quote.priced === false) return undefined
+  const own = quote.cost_fen
+  const fen = typeof own === 'number' && Number.isSafeInteger(own) && own >= 0 ? own : Number(quote.estimate_fen)
+  if (fen > 0) return fen
+  return quote.priced === true ? 0 : undefined
 }

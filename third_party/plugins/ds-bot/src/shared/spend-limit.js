@@ -1,7 +1,8 @@
 // Muse: the owner's rule for when spending money needs their own yes. Spending below the limit goes ahead
 // without a card, in every permission mode; the limit and the window are kept in the Bot team's prefs
-// (`prefs.spend`), where the settings page and Muse's own tool both write them.
-export const SPEND_DEFAULTS = Object.freeze({ limitYuan: 1000, windowMinutes: 60 })
+// (`prefs.spend`), where the settings page and Muse's own tool both write them. The window is off by default
+// (the owner's rule is about one spend, not a sum of them); minutes turn it on.
+export const SPEND_DEFAULTS = Object.freeze({ limitYuan: 1000, windowMinutes: 0 })
 export const SPEND_LIMIT_MAX_YUAN = 10_000_000
 export const SPEND_WINDOW_MAX_MINUTES = 1440
 

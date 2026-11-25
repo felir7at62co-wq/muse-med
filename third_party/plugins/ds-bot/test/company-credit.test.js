@@ -142,9 +142,9 @@ test('credit follows the spending limit until it has its own', async (t) => {
   assert.equal(follows.questions.length, 0)
 })
 
-test('small transfers that add up to the limit within the window are asked, and a window of 0 lets each stand alone', async (t) => {
+test('with a window set, small transfers that add up to the limit are asked; by default each stands alone', async (t) => {
   let now = 1_000_000
-  const first = await start({ limit: 1000 })
+  const first = await start({ limit: 1000, spend: { windowMinutes: 60 } })
   t.after(first.stop)
   first.rt.spendNow = () => now
   for (let index = 0; index < 2; index += 1) assert.equal((await first.json({ action: 'grant', person: '周砚', amount: 400 })).state, 'done')
@@ -156,7 +156,7 @@ test('small transfers that add up to the limit within the window are asked, and 
   now += 61 * 60_000
   await first.json({ action: 'grant', person: '周砚', amount: 400 })
   assert.equal(first.questions.length, 1)
-  const alone = await start({ limit: 1000, spend: { windowMinutes: 0 } })
+  const alone = await start({ limit: 1000 })
   t.after(alone.stop)
   for (let index = 0; index < 5; index += 1) await alone.json({ action: 'grant', person: '周砚', amount: 400 })
   assert.equal(alone.questions.length, 0)

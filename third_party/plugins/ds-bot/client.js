@@ -47120,7 +47120,7 @@ var BOT_MODELS_CSS = `
 `;
 
 // src/shared/spend-limit.js
-var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 60 });
+var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
 var SPEND_LIMIT_MAX_YUAN = 1e7;
 var SPEND_WINDOW_MAX_MINUTES = 1440;
 var inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;

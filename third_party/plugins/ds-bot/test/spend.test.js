@@ -37,11 +37,11 @@ async function start({ answer = async () => 'allowed-once', prefs = {}, approval
 }
 
 test('the limit, the credit limit and the window have defaults, and unusable saved values fall back to them', () => {
-  assert.deepEqual(spendLimits(undefined), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 60 })
-  assert.deepEqual(spendLimits({ spend: { limitYuan: 300 } }), { limitYuan: 300, creditLimitYuan: 300, windowMinutes: 60 })
+  assert.deepEqual(spendLimits(undefined), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 0 })
+  assert.deepEqual(spendLimits({ spend: { limitYuan: 300 } }), { limitYuan: 300, creditLimitYuan: 300, windowMinutes: 0 })
   assert.deepEqual(spendLimits({ spend: { limitYuan: 300, creditLimitYuan: 50, windowMinutes: 0 } }), { limitYuan: 300, creditLimitYuan: 50, windowMinutes: 0 })
-  assert.deepEqual(spendLimits({ spend: { limitYuan: -1, creditLimitYuan: 'x', windowMinutes: 99_999 } }), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 60 })
-  assert.deepEqual(SPEND_DEFAULTS, { limitYuan: 1000, windowMinutes: 60 })
+  assert.deepEqual(spendLimits({ spend: { limitYuan: -1, creditLimitYuan: 'x', windowMinutes: 99_999 } }), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 0 })
+  assert.deepEqual(SPEND_DEFAULTS, { limitYuan: 1000, windowMinutes: 0 })
 })
 
 test('below the limit a spend goes ahead without a card, from the limit up the owner is asked', async (t) => {
@@ -88,9 +88,16 @@ test('a limit of 0 asks for every spend, a free one included', async (t) => {
   assert.equal(questions.length, 2)
 })
 
-test('what went ahead unasked counts toward the limit for the window, so many small calls cannot add up unseen', async (t) => {
+test('the window is off by default: each spend stands alone, however many go ahead', async (t) => {
+  const { confirm, questions, stop } = await start()
+  t.after(stop)
+  for (let index = 0; index < 5; index += 1) assert.equal((await confirm(90_000)).asked, false)
+  assert.equal(questions.length, 0)
+})
+
+test('with a window set, what went ahead unasked counts toward the limit, so many small calls cannot add up unseen', async (t) => {
   let now = 5_000_000
-  const { rt, confirm, questions, stop } = await start()
+  const { rt, confirm, questions, stop } = await start({ prefs: { spend: { windowMinutes: 60 } } })
   t.after(stop)
   rt.spendNow = () => now
   assert.equal((await confirm(40_000)).asked, false)
@@ -161,19 +168,20 @@ test('both lists of owner-only confirmations name the same tools, and the limit 
 test('the limit tool reads at once, lowers at once and raises only on the owner\'s card', async (t) => {
   const { rt, json, questions, answer, stop } = await (async () => {
     const run = { answer: 'allowed-once' }
-    const started = await start({ answer: async () => run.answer })
+    const started = await start({ answer: async () => run.answer, prefs: { spend: { windowMinutes: 60 } } })
     return { ...started, answer: run }
   })()
   t.after(stop)
   assert.deepEqual(await json({ action: 'get' }), { state: 'done', limit_yuan: 1000, credit_limit_yuan: 1000, window_minutes: 60 })
   assert.deepEqual(await json({ action: 'set', limit_yuan: 300 }), { state: 'done', limit_yuan: 300, credit_limit_yuan: 300, window_minutes: 60 })
   assert.equal(questions.length, 0)
-  assert.deepEqual(rt.state.prefs.spend, { limitYuan: 300 })
+  assert.deepEqual(rt.state.prefs.spend, { windowMinutes: 60, limitYuan: 300 })
   // Raising asks, with before and after on the card.
   assert.equal((await json({ action: 'set', limit_yuan: 5000 })).limit_yuan, 5000)
   assert.equal(questions.length, 1)
   assert.equal(questions[0].toolName, 'spend_limit')
-  assert.match(questions[0].reason, /付费工作 ¥300\.00 → ¥5,000\.00/)
+  assert.match(questions[0].reason, /付费工作 ¥300\.00 → ¥5,000\.00，给人发积分或收回 ¥300\.00 → ¥5,000\.00。/)
+  assert.doesNotMatch(questions[0].reason, /累计窗口/)
   assert.match(questions[0].reason, /低于新门槛的花费不再问你/)
   // A longer-lived raise of the credit limit and a shorter window loosen too; a no-op does not.
   await json({ action: 'set', credit_limit_yuan: 100_000 })
@@ -213,11 +221,11 @@ test('only a Main Bot\'s own chat, for what the owner typed, can read or change 
 test('the settings page saves the limit, and null returns to the defaults', async (t) => {
   const { rt, stop } = await start()
   t.after(stop)
-  assert.deepEqual(await rt.spend.setLimits({ limitYuan: 250 }), { limitYuan: 250, creditLimitYuan: 250, windowMinutes: 60 })
-  assert.deepEqual(await rt.spend.setLimits({ windowMinutes: 0 }), { limitYuan: 250, creditLimitYuan: 250, windowMinutes: 0 })
+  assert.deepEqual(await rt.spend.setLimits({ limitYuan: 250 }), { limitYuan: 250, creditLimitYuan: 250, windowMinutes: 0 })
+  assert.deepEqual(await rt.spend.setLimits({ windowMinutes: 30 }), { limitYuan: 250, creditLimitYuan: 250, windowMinutes: 30 })
   await assert.rejects(rt.spend.setLimits({ limitYuan: -5 }), { code: 'bot/invalid' })
   await assert.rejects(rt.spend.setLimits({ windowMinutes: 'x' }), { code: 'bot/invalid' })
-  assert.deepEqual(rt.state.prefs.spend, { limitYuan: 250, windowMinutes: 0 })
-  assert.deepEqual(await rt.spend.setLimits({ limitYuan: null, creditLimitYuan: null, windowMinutes: null }), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 60 })
+  assert.deepEqual(rt.state.prefs.spend, { limitYuan: 250, windowMinutes: 30 })
+  assert.deepEqual(await rt.spend.setLimits({ limitYuan: null, creditLimitYuan: null, windowMinutes: null }), { limitYuan: 1000, creditLimitYuan: 1000, windowMinutes: 0 })
   assert.equal(rt.state.prefs.spend, undefined)
 })

@@ -909,9 +909,15 @@ async def cost_estimate(ctx: ToolCtx, project_id: str, kind: str,
         payload["episode"] = int(episode)
     fen, note = charge.estimate(kind, payload)
     charged, reason = charge.should_charge(kind, payload)
+    # `estimate_fen` 是**这个账号要被扣**多少（不扣就是 0）；`cost_fen` 是**这件事本身**
+    # 值多少钱，不管扣不扣、扣谁。管理员（无限积分）、积分闸门关着时前者是 0、后者仍是
+    # 真价——Muse 的花钱门槛看的是后者；只看前者就会把一笔几千块的活当成「免费」。
+    # `priced` 为 False：这个 kind 没有计价规则，`cost_fen` 的 0 不是价格。
     return {"ok": True, "kind": kind, "estimate_fen": fen if charged else 0,
             "estimate_yuan": f"{(fen if charged else 0) / 100:.2f}",
-            "note": note if charged else reason}
+            "note": note if charged else reason,
+            "cost_fen": fen, "cost_note": note, "charged": charged,
+            "priced": not note.startswith(charge.UNPRICED)}
 
 
 @engine_tool(
