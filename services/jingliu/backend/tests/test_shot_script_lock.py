@@ -122,6 +122,57 @@ def test_batch_lock_lists_rejected_shots_and_writes_the_rest(proj):
     assert _locked(proj, bad2) == "脚本C"
 
 
+# ---------------------------------------------------------------- 身体状态行不进提示词
+
+_WITH_STATE = ("【林晨】-位置：【门口】；\n身体状态：【非孕期；青年；灰西装；短发】；\n"
+               "动作状态：【推门，整理衣领】；\n台词：“我身体状态：还行。”")
+_WITHOUT_STATE = ("【林晨】-位置：【门口】；\n"
+                  "动作状态：【推门，整理衣领】；\n台词：“我身体状态：还行。”")
+
+
+def test_body_state_lines_are_dropped_and_counted_on_write(proj):
+    a = add_shot(proj, PID, 1, script_ref="A")
+    b = add_shot(proj, PID, 2, script_ref="B")
+    c = add_shot(proj, PID, 3, script_ref="C")
+
+    out = call_tool("set_shot_prompt", shot_id=a, prompt=_WITH_STATE, lock=True)
+    assert out["ok"] is True and out["body_state_lines_removed"] == 1
+    # 两处存的是同一份：出片前的审校比对 override.prompt 与 gen_prompt
+    assert _locked(proj, a) == _WITHOUT_STATE == get_shot(proj, a).gen_prompt
+
+    out = call_tool("set_shot_prompts", lock=True, items=[
+        {"shot_id": b, "prompt": "【周明】- 身体状态：【中年；夹克】；\r\n" + _WITH_STATE},
+        {"shot_id": c, "prompt": "  身体状态：【青年】；"}])
+    by = {r["shot_id"]: r for r in out["results"]}
+    assert by[b]["ok"] is True and by[b]["body_state_lines_removed"] == 2
+    assert _locked(proj, b) == _WITHOUT_STATE
+    # 去掉之后什么都不剩 = 没有正文
+    assert by[c]["ok"] is False and _locked(proj, c) is None
+
+    out = call_tool("set_shot_prompt", shot_id=c, prompt=_WITHOUT_STATE, lock=True)
+    assert out["ok"] is True and "body_state_lines_removed" not in out
+
+
+def test_local_edit_drops_body_state_lines_left_by_an_older_write(proj):
+    sid = add_shot(proj, PID, 1, script_ref="A")
+    assert call_tool("set_shot_prompt", shot_id=sid, prompt="占位", lock=True)["ok"]
+    from app.db import Shot
+    with proj() as s:
+        sh = s.get(Shot, sid)
+        sh.gen_prompt = _WITH_STATE
+        sh.profile_override = json.dumps({"prompt": _WITH_STATE}, ensure_ascii=False)
+        s.commit()
+
+    out = call_tool("edit_shot_prompt", shot_id=sid, edits=[{"old": "推门", "new": "开门"}])
+    assert out["ok"] is True and out["body_state_lines_removed"] == 1
+    assert out["previous_prompt"] == _WITH_STATE
+    assert _locked(proj, sid) == _WITHOUT_STATE.replace("推门", "开门")
+
+    out = call_tool("edit_shot_prompt", shot_id=sid,
+                    edits=[{"old": _locked(proj, sid), "new": "身体状态：【青年】；"}])
+    assert out["ok"] is False and _locked(proj, sid) == _WITHOUT_STATE.replace("推门", "开门")
+
+
 # ---------------------------------------------------------------- 锁定即清过期
 
 def test_locked_write_clears_stale(proj):

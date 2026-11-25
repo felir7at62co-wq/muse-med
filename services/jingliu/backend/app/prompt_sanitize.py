@@ -105,6 +105,24 @@ def strip_editor_chrome(text: str | None) -> str:
     return out
 
 
+#: 「身体状态：【阶段；服装；发型】；」整行，可带 `【姓名】-` 前缀。
+#: 与 Muse 镜头脚本编译器去掉的是同一种行（`packages/drama/tool-shot-script/src/episode.ts`）。
+_BODY_STATE_LINE = re.compile(
+    r"^[ \t]*(?:【[^】\r\n]+】[ \t]*-?[ \t]*)?身体状态[ \t]*[:：][^\r\n]*(?:\r?\n|\Z)",
+    re.MULTILINE)
+
+
+def strip_body_state(text: str | None) -> tuple[str, int]:
+    """去掉镜头脚本里的「身体状态」行，返回 `(正文, 去掉的行数)`。
+
+    那一行是 Muse 编译时挑参考图版本用的。长相和衣服由参考图给，
+    写进视频提示词会和参考图打架，所以镜头脚本入库前去掉。
+    只认独立成行的字段；句子里提到「身体状态」四个字的不动。幂等。
+    """
+    out, removed = _BODY_STATE_LINE.subn("", text or "")
+    return out, removed
+
+
 def has_editor_chrome(text: str | None) -> bool:
     """只判断、不改动。给自检/巡检脚本用。"""
     if not text:

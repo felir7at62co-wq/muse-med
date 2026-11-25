@@ -46,6 +46,8 @@ const REPLACED = [
   // The lean persona replies in DS Bot's short chat style; the grouped status list is kept for the end of multi-step work.
   '直接面向用户时，先简短说明结论，再按事项分组，区分已完成、进行中和待决定。',
   '突出实际产物与下一步，避免重复堆砌。',
+  // 2026-11-25 owner standard: shot prompts name the assets and never describe them again (muse-jingliu-production adds that clause).
+  '按本预设的分镜写法编写视频提示词，读回绑定素材，用set_shot_prompt的lock=true写入定稿。',
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
@@ -56,6 +58,9 @@ const REPLACED = [
   compact('查看 render_preview 和实际画面核对字体、大小、位置、单行、标点及片尾，不能把旧命令或 SRT 文本当作继承样式的证据。'),
   compact('长句根据同源词级时间与字形宽度处理，无可靠切点不猜时间。'),
   compact('只需草稿时不额外编码整集；工具确有能力缺口时说明并核验替代产物。'),
+  // 2026-11-25 owner standard: wrong clothing and wrong prop style are noted, not failed or redone (muse-visual-review rewrites these two).
+  '对照正式资产逐镜检查脸型、发型、服装和年龄特征；服装相似或资产ID正确都不足以确认角色一致。',
+  '与正式参考的脸型、发型、衣装、材质或渲染存在影响身份或画风的可见差异时，相关项记失败；证据不足以判断时记待确认。',
 ]
 
 it('carries every sentence of the resident short-drama prompt into the lean persona or one of its skills', async () => {
@@ -137,7 +142,7 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     expect(system).not.toContain('剧本、大纲等文字稿件的文件交付默认使用 Word')
     const loaded = JSON.stringify(adapter.requests[1]!.messages)
     expect(loaded).toContain('去 AI 味的第一动作是删，不是换')
-    expect(loaded).toContain('只修清单里的问题')
+    expect(loaded).toContain('清单里的问题逐条改到')
     expect((await ctx.skills.list({ cwd: home })).map(skill => skill.name)).not.toContain('muse-script-refine')
   } finally { await ctx.fiber.dispose() }
 })

@@ -18,13 +18,13 @@ it('counts scenes, actions, dialogue and speakers of a conforming screenplay wit
   expect(facts.episodes[0]?.speakers).toEqual([{ name: '金蟾', lines: 1 }, { name: '林墨', lines: 1 }, { name: '刘老四', lines: 1 }])
 })
 
-it.each(['内', '外'])('keeps an explicit unconfirmed time as a warning for an %s scene', (setting) => {
+it.each(['内', '外'])('warns, without failing, when a leftover day-or-night marker asks for a guess for an %s scene', (setting) => {
   const text = `第1集\n1-1 室内（地点待核） 日夜待核 ${setting}\n人物：甲\n▲甲看着桌上的白纸。\n甲：先核对。`
   const facts = screenplayFacts(text, limits)
   expect(facts.error_count).toBe(0)
   expect(facts.warning_count).toBe(1)
   expect(facts.episodes[0]).toMatchObject({ scenes: 1, action_lines: 1, dialogue_lines: 1,
-    errors: [], warnings: [expect.stringContaining('日夜待核，尚未确认来源时段')] })
+    errors: [], warnings: [expect.stringContaining('写着日夜待核；按画面和前后场次写日或夜')] })
 })
 
 it.each([
