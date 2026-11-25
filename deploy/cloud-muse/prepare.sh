@@ -29,7 +29,7 @@ if [ -n "$DELTA_BASE" ]; then
   line=$(mac_script delta.zsh "$S" "$B" | tee /dev/stderr | sed -n 's/^DELTA //p'); [ -n "$line" ] || die "the Mac could not build the delta"
   say "sending the delta ($(echo "$line" | awk '{print $2}') bytes) through this machine"
   ssh -o BatchMode=yes -o ConnectTimeout=25 "$MAC" "cat '$(echo "$line" | awk '{print $1}')'" | srv "cat > '$OPS/incoming/delta.tar.gz'" || die "delta copy failed"
-  srv "tar -xzf '$OPS/incoming/delta.tar.gz' -O ./server/delta-apply.sh | bash -s -- '$OPS' '$BASE_OPS' && cd '$OPS/incoming' && sha256sum -c --quiet SHA256SUMS && cp server/* '$OPS/server/' && chmod 700 '$OPS/server'" || die "delta rebuild failed"
+  srv "tar -xzf '$OPS/incoming/delta.tar.gz' -O ./server/delta-apply.sh | nice -n 19 bash -s -- '$OPS' '$BASE_OPS' && cd '$OPS/incoming' && sha256sum -c --quiet SHA256SUMS && cp server/* '$OPS/server/' && chmod 700 '$OPS/server'" || die "delta rebuild failed"
   mac "rm -rf /tmp/muse-delta-$SHORT"; trap - EXIT
 elif [ "$RELAY" = 1 ]; then
   # --relay: the Mac-server tailnet path is slow (DERP); stream the same payload through this machine over SSH.
@@ -49,6 +49,8 @@ else
   mac_script stop-serving.zsh "$S"; trap - EXIT
 fi
 say "build and prepare on the server (follow: $OPS/logs/prepare-run.log)"
-run_unit "muse-cloud-prepare-$SHORT" "$OPS/logs/prepare-run.log" "$OPS/prepare.exit" /bin/bash "$OPS/server/prepare-server.sh" "$S" "${EXTRA[@]}" \
+# People use the server meanwhile. The disk has no scheduler that honours ionice, so its share is capped by bandwidth.
+LIMITS=(-p Nice=19 -p CPUWeight=20 -p CPUQuota=300% -p "'IOReadBandwidthMax=/opt 80M'" -p "'IOWriteBandwidthMax=/opt 60M'")
+run_unit "muse-cloud-prepare-$SHORT" "$OPS/logs/prepare-run.log" "$OPS/prepare.exit" "${LIMITS[@]}" /bin/bash "$OPS/server/prepare-server.sh" "$S" "${EXTRA[@]}" \
   && say "prepared. Review $OPS/carry.txt and $OPS/dump/compare.txt, then switch.sh $SHORT" \
   || die "prepare stopped; fix and rerun prepare.sh (finished stages are skipped)"
