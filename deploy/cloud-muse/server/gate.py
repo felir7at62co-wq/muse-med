@@ -310,9 +310,18 @@ def feishu_hash(rows, view, state):
 
 
 def feishu_bindings(rows, view, state):
-    """One row per Feishu chat binding: [connection, chat, kind, Bot, room, target session], sorted."""
+    """The Feishu bindings, sorted: one row per chat [connection, chat, kind, Bot, room, target session] and one per
+    connection for its own default Bot [connection, '(connection)', None, Bot, None, None]."""
     entries, _counts = feishu_entries(rows, view, state)
-    return sorted([key, *chat] for key, _bot, chats in entries for chat in chats)
+    found = [[key, '(connection)', None, bot, None, None] for key, bot, _chats in entries]
+    found += [[key, *chat] for key, _bot, chats in entries for chat in chats]
+    return sorted(found, key=lambda row: json.dumps(row, ensure_ascii=False))
+
+
+def feishu_added(earlier, after_bindings):
+    """The bindings that were not there before the switch, in the order of `after_bindings`."""
+    known = {tuple(row) for row in earlier}
+    return [row for row in after_bindings if tuple(row) not in known]
 
 
 def compare_feishu(before_hash, after_hash, earlier, after_bindings, accept_additions):
@@ -552,6 +561,9 @@ def check(before_path, expected, release, restart_wait, out, accept_feishu_addit
     if earlier is None and earlier_feishu and os.path.exists(earlier_feishu):
         earlier = read(earlier_feishu)
     record(*compare_feishu(before['feishu'], after['feishu'], earlier, after['feishuBindings'], accept_feishu_additions))
+    if accept_feishu_additions and earlier is not None:
+        # The accepted additions go into after.json, so the owner can see which chats they are.
+        after['feishuAdded'] = feishu_added(earlier, after['feishuBindings'])
     record('Feishu config file unchanged', before['feishuConfigSHA'] == after['feishuConfigSHA'])
     kept = {'central-members.conf'} | ({'station-events-retired.conf'} if 'station-events-retired.conf' in after['dropins'] else {'station-events-bot.conf'})
     record('drop-ins: central-members kept, station webhook kept or retired', kept <= set(after['dropins']), ','.join(after['dropins']))

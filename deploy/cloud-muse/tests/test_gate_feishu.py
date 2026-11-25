@@ -41,9 +41,10 @@ def test_the_hash_is_what_it_was_before_the_refactor(gate):
     assert gate.feishu_hash(ROWS, VIEW, state(BASE)) == expected
 
 
-def test_the_bindings_are_one_row_per_chat(gate):
-    assert gate.feishu_bindings(ROWS, VIEW, state(BASE)) == [
-        ['c1', 'dm', 'direct', 'main', None, 'main'], ['c1', 'oc_a', 'group', 'g1', None, 'g1']]
+def test_the_bindings_are_one_row_per_chat_and_one_per_connection_for_its_default_bot(gate):
+    assert gate.feishu_bindings(ROWS, VIEW, state(BASE)) == sorted([
+        ['c1', '(connection)', None, 'main', None, None],
+        ['c1', 'dm', 'direct', 'main', None, 'main'], ['c1', 'oc_a', 'group', 'g1', None, 'g1']], key=lambda row: json.dumps(row))
 
 
 def test_a_saved_state_gives_the_same_table_without_a_running_service(gate):
@@ -73,7 +74,7 @@ def test_with_the_acceptance_only_additions_pass(gate):
     after_state = state(grown, {'main': {'sessionId': 'main'}, 'g1': {'sessionId': 'g1'}, 'g2': {'sessionId': 'g2'}})
     after_bindings = gate.feishu_bindings(ROWS, VIEW, after_state)
     name, ok, detail = gate.compare_feishu('x', 'y', earlier, after_bindings, accept_additions=True)
-    assert ok is True and '2 earlier, 1 added, 0 missing' in detail and 'additions accepted' in name
+    assert ok is True and '3 earlier, 1 added, 0 missing' in detail and 'additions accepted' in name
 
 
 def test_with_the_acceptance_a_removed_or_redirected_binding_still_fails(gate):
@@ -84,6 +85,29 @@ def test_with_the_acceptance_a_removed_or_redirected_binding_still_fails(gate):
                                                         {'main': {'sessionId': 'main'}, 'g1': {'sessionId': 'g1'}, 'g2': {'sessionId': 'g2'}}))
     ok, detail = gate.compare_feishu('x', 'y', earlier, redirected, accept_additions=True)[1:]
     assert ok is False and '1 missing or changed' in detail
+
+
+def test_with_the_acceptance_a_changed_default_bot_of_the_connection_fails_even_if_every_chat_is_bound(gate):
+    bound = {'oc_a': {'kind': 'group', 'target': {'botId': 'g1'}}}
+    earlier = gate.feishu_bindings(ROWS, VIEW, state(bound))
+    other = state(bound)
+    other['im']['connections']['c1']['botId'] = 'g1'
+    after = gate.feishu_bindings(ROWS, VIEW, other)
+    ok, detail = gate.compare_feishu('x', 'y', earlier, after, accept_additions=True)[1:]
+    assert ok is False and '1 missing or changed' in detail
+    # A connection without any chat has only its default Bot to compare.
+    empty_before = gate.feishu_bindings(ROWS, VIEW, state({}))
+    changed = state({})
+    changed['im']['connections']['c1']['botId'] = 'g1'
+    assert gate.compare_feishu('x', 'y', empty_before, gate.feishu_bindings(ROWS, VIEW, changed), accept_additions=True)[1] is False
+
+
+def test_the_added_bindings_are_the_ones_the_owner_can_read_off_after_json(gate):
+    earlier = gate.feishu_bindings(ROWS, VIEW, state(BASE))
+    grown = {**BASE, 'oc_b': {'kind': 'group', 'target': {'botId': 'g2'}}, 'oc_c': {'kind': 'group', 'target': {'botId': 'g2'}}}
+    after = gate.feishu_bindings(ROWS, VIEW, state(grown, {'main': {'sessionId': 'main'}, 'g1': {'sessionId': 'g1'}, 'g2': {'sessionId': 'g2'}}))
+    assert gate.feishu_added(earlier, after) == [['c1', 'oc_b', 'group', 'g2', None, 'g2'], ['c1', 'oc_c', 'group', 'g2', None, 'g2']]
+    assert gate.feishu_added(earlier, earlier) == []
 
 
 def test_with_the_acceptance_but_no_table_of_the_earlier_bindings_it_fails_instead_of_passing(gate):
