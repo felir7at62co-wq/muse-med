@@ -492,6 +492,9 @@ class Settings(BaseSettings):
     image_retries: int = 3
     # 渠道被判定不可用后的冷却秒数（欠费/持续限流/5xx）；冷却期内自动跳过该渠道
     image_channel_cooldown: int = 120
+    # 候选名（同一网关、同一把 key 上的不同模型名）被上游「没受理」后的冷却秒数：冷却期内排到
+    # 后面，先试别的名字；不剔除，全部在冷却里时顺序不变。到期自动再试原来的第一个名字
+    image_name_cooldown: int = 600        # FW_IMAGE_NAME_COOLDOWN
 
     # ---- TTS 并发（解说剧一集就是几十段，串行要跑一小时）----
     # 每段 60-70s，串行是纯粹的浪费——RunningHub 侧各段互不相干，并发不影响音质。

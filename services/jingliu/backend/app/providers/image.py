@@ -23,6 +23,7 @@ kege 顶替它的位置，配置口径与主平台 drama 一致（见其 40e1c3b
 同一个 `gpt-image-2` 在 zx1 与 kege 上叫 `gpt-image-2-c`，在 modelverse 上仍是旧名。
 故 `_oai_images` 接受**候选名链**，逐个试、首个成功即返回；只在「这个名字上游
 没有」（model_not_found / channel not found）时才换名，审核/限流不换。
+没受理过的名字冷却 `image_name_cooldown` 秒，期间排到后面先试别的（见 `_order_names`）。
 上游再次改名时，补一个候选名即可，不必整段排查。
 
 ## modelverse 排最后（2026-09-03 接入，与文本侧同步）
@@ -233,6 +234,35 @@ def _as_moderation(status: int, body: str) -> ContentRejected | None:
 # ---- 渠道健康度：key -> 冷却截止时刻（time.monotonic）----
 # 进程内内存态即可：重启自动清空，多 worker 各自独立探测，无需共享存储。
 _COOLDOWN: dict[str, float] = {}
+
+
+#: 候选名：上游「没受理」过的名字 -> 冷却截止时刻（time.monotonic）。键里带上网关地址和那把 key
+#: 的散列：同一个网关上不同 key 能用的名字可能不一样。只在进程内存里，重启即清空。
+_NAME_COOLDOWN: dict[tuple[str, int, str], float] = {}
+
+
+def _name_key(base: str, key: str, name: str) -> tuple[str, int, str]:
+    return (base, hash(key), name)
+
+
+def _order_names(base: str, key: str, names: list[str]) -> list[str]:
+    """把还在冷却里的候选名排到后面（保持原来的先后），不剔除。
+
+    上游明确说「没有这个名字 / 这个名字下无可用渠道」的请求没有受理，但要白等一个来回；
+    网关改名后（2026-11-25 起 `gpt-image-2-c` 一直 503）每张图都先撞一次。全部在冷却里
+    时顺序不变，到期后自动再试原来的第一个名字。
+    """
+    now = time.monotonic()
+    cold = {n for n in names if _NAME_COOLDOWN.get(_name_key(base, key, n), 0.0) > now}
+    return [n for n in names if n not in cold] + [n for n in names if n in cold]
+
+
+def _mark_name_refused(base: str, key: str, name: str, seconds: int) -> None:
+    _NAME_COOLDOWN[_name_key(base, key, name)] = time.monotonic() + seconds
+
+
+def _mark_name_ok(base: str, key: str, name: str) -> None:
+    _NAME_COOLDOWN.pop(_name_key(base, key, name), None)
 
 
 def _account(name: str) -> str:
@@ -761,16 +791,21 @@ async def _oai_images(base: str, key: str, model: str | list[str], prompt: str,
         时上游可能已经收了这次的钱，换名再发就是第二笔（2026-11-21 审查），所以这些情况一律原样抛出。
         """
         last: Exception | None = None
-        for i, name in enumerate(names):
+        ordered = _order_names(base, key, names)
+        for i, name in enumerate(ordered):
             try:
-                return await _once(want, name)
+                got = await _once(want, name)
             except (ChannelDown, RuntimeError) as e:
-                if i + 1 < len(names) and _try_next_name(e):
+                if _try_next_name(e):
+                    _mark_name_refused(base, key, name, get_settings().image_name_cooldown)
+                if i + 1 < len(ordered) and _try_next_name(e):
                     logger.warning("图像渠道模型名 %s 上游不可用（没受理），改用候选名 %s：%s",
-                                   name, names[i + 1], str(e)[:120])
+                                   name, ordered[i + 1], str(e)[:120])
                     last = e
                     continue
                 raise
+            _mark_name_ok(base, key, name)
+            return got
         raise last if last is not None else RuntimeError("候选模型名链为空")
 
     try:
@@ -1020,16 +1055,21 @@ async def _gemini_any(base: str, key: str, models: list[str], prompt: str,
     而「首帧精控」旧预设默认用的就是它。
     """
     last: Exception | None = None
-    for i, name in enumerate(models):
+    ordered = _order_names(base, key, models)
+    for i, name in enumerate(ordered):
         try:
-            return await _gemini_gen(base, key, name, prompt, n, size,
-                                     timeout=timeout, refs=refs)
+            got = await _gemini_gen(base, key, name, prompt, n, size,
+                                    timeout=timeout, refs=refs)
         except (ChannelDown, RuntimeError) as e:
-            if i + 1 < len(models) and _try_next_name(e):
-                logger.warning("图像渠道模型名 %s 上游不可用（没受理），改用候选名 %s", name, models[i + 1])
+            if _try_next_name(e):
+                _mark_name_refused(base, key, name, get_settings().image_name_cooldown)
+            if i + 1 < len(ordered) and _try_next_name(e):
+                logger.warning("图像渠道模型名 %s 上游不可用（没受理），改用候选名 %s", name, ordered[i + 1])
                 last = e
                 continue
             raise
+        _mark_name_ok(base, key, name)
+        return got
     raise last if last is not None else RuntimeError("候选模型名链为空")
 
 
