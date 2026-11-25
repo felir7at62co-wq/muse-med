@@ -16,7 +16,7 @@
  */
 
 /** Defaults in millionths of a yuan. The limit and the card threshold are the owner's numbers and can be replaced. */
-export const SPEND_DEFAULTS={dailyLimitMicros:3000*1e6,cardThresholdMicros:1000*1e6,keepDays:3,maxTracked:500000,notifiedSteps:{}};
+export const SPEND_DEFAULTS={dailyLimitMicros:4000*1e6,cardThresholdMicros:1000*1e6,keepDays:3,maxTracked:500000,notifiedSteps:{}};
 
 /**
  * @param {number} amount Yuan.

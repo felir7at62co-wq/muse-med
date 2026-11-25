@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createSpendWatch,yuan} from './spend.mjs';
+import {createSpendWatch,SPEND_DEFAULTS,yuan} from './spend.mjs';
 import {renderNotice} from './notice.mjs';
 import {createNotifier} from './notify.mjs';
 import {T0,spend} from './fixtures.mjs';
@@ -9,13 +9,13 @@ const feed=(watch,rows)=>{for(const row of rows)watch.observe(row);};
 const hundreds=n=>Array.from({length:n},()=>spend(yuan(100)));
 
 test('a day below the limit raises nothing, and exactly the limit is not over it',()=>{
- const w=createSpendWatch();
+ const w=createSpendWatch({config:{dailyLimitMicros:yuan(3000)}});
  feed(w,hundreds(30));
  assert.deepEqual(w.check(T0),[]);
 });
 
 test('passing the limit gives one notice, and another at each further multiple',()=>{
- const w=createSpendWatch();
+ const w=createSpendWatch({config:{dailyLimitMicros:yuan(3000)}});
  feed(w,hundreds(31));
  const first=w.check(T0);
  assert.equal(first.length,1);
@@ -188,4 +188,16 @@ test('forgetting the oldest calls keeps the money already counted',()=>{
  feed(w,[spend(yuan(10),{entry_id:'m1'}),spend(yuan(20),{entry_id:'m2'}),spend(yuan(30),{entry_id:'m3'})]);
  assert.equal(w.snapshot()[0].totalMicros,yuan(60));
  assert.throws(()=>createSpendWatch({config:{maxTracked:0}}),/maxTracked/);
+});
+
+test('the owner\'s numbers are the defaults: a 4,000 yuan limit and a 1,000 yuan card line',()=>{
+ assert.equal(SPEND_DEFAULTS.dailyLimitMicros,yuan(4000));
+ assert.equal(SPEND_DEFAULTS.cardThresholdMicros,yuan(1000));
+ const w=createSpendWatch();
+ feed(w,hundreds(40));
+ assert.deepEqual(w.check(T0),[]);
+ w.observe(spend(yuan(100)));
+ const [notice]=w.check(T0);
+ assert.equal(notice.limitMicros,yuan(4000));
+ assert.ok(renderNotice(notice).includes('合计已超过 ¥4,000'));
 });
