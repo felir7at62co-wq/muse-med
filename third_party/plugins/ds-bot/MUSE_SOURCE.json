@@ -27,6 +27,7 @@
     "src/client/spider-motion.js",
     "src/client/team-dock-motion.js",
     "src/client/terminal-cards.js",
+    "src/client/thought-fan.js",
     "src/host/central-members.js",
     "src/host/company-credit.js",
     "src/host/company.js",
@@ -54,6 +55,7 @@
     "test/station-events.test.js",
     "test/team-dock-motion.test.js",
     "test/terminal-tabs.test.js",
+    "test/thought-fan.test.js",
     "test/update-check-default.test.js",
     "test/work-files.test.js"
   ],
@@ -273,6 +275,7 @@
     "The Muse spider moves its legs (`src/client/spider-motion.js`): `dev/spider.mjs` also takes the traced drawing apart into the torso and six legs (three behind the torso, three in front), each leg an ellipse fitted to the artwork with the point it turns about, and completes a part where another covers it, so at rest the parts are the same picture as the whole drawing. `characterMarkup(shape, color, true)` draws the parts for a mark with `rig` (the details avatar and a Main Bot's tile; `data-rig` on the mark), the far legs and the eyes inside the torso's group; every other mark keeps the whole drawing unchanged. The motion is CSS transforms by `data-state` (rest, thinking, working, a question for the user, waiting, done, petting) whose loops start and end at rest; Bot animation Quiet keeps the spider still at rest, reduced interface motion leaves only the blink, and motion off stops it. The details page's whole-figure keyframes in `details-avatar.js` are replaced by these",
     "Company for administrators (`company-page.js`, `sidebar.js`, `settings.js`, `host/company.js`, `tools.js`, `im/index.js` `imOriginOf`): for a Muse account the gateway confirms as an administrator, Settings → Company and a sidebar button show company systems, people, estimated spend and generation records, read-only; the Main Bot reads the same with `company_status`, offered only in its own chat and answered only for a message the owner typed in Muse (not a chat app, another person using this Muse, another Bot or a schedule), and refused while a chat app's group or another person also reaches that Bot (`imSharesChat`)",
     "Jingliu credit (`company-credit.js`, `approvals.js` and `constants.js` `OWNER_ONLY_TOOLS`, `company-page.js`, `quota.js` `readCredit`): the company page's Credit tab lists the balances of the people the account manages, and the Main Bot's `company_credit` lists, gives and takes back credit. Each transfer waits for the owner's own answer on DSH's approval card in the Bot's chat; approvals of `OWNER_ONLY_TOOLS` skip the team's own answers, so chat apps and the phone never see them. What was confirmed is read again before sending, every call has one number the studio applies at most once, and a lost answer is looked up, not sent again",
-    "Approvals in the chat (`approval-card.js`, `cells.js`, `index.js`): an approval a Bot's own chat waits for is drawn at the call that asks, in the look of an `ask_user` card; the composer's approval seat only hands DSH's pending approval to the transcript and shows the message box again, and draws DSH's own card while no call in the transcript carries it. The decision path is DSH's, unchanged; letter keys and Enter never answer"
+    "Approvals in the chat (`approval-card.js`, `cells.js`, `index.js`): an approval a Bot's own chat waits for is drawn at the call that asks, in the look of an `ask_user` card; the composer's approval seat only hands DSH's pending approval to the transcript and shows the message box again, and draws DSH's own card while no call in the transcript carries it. The decision path is DSH's, unchanged; letter keys and Enter never answer",
+    "The details avatar's background work fans out over its head (`background-thought-bubbles.js`, `src/client/thought-fan.js`): one pill per task, up to five tasks, and from six on four and a pill that counts and lists the rest; Bots and groups alike. `thought-fan.js` places the pills inside the drawer, the nearer ones a little over those behind but never over a label, keeps a task on its side of the avatar, and moves the pills and the room over the avatar on one spring (SPRING_SHAPE). The pill under the pointer or the focus comes to the front, and a pill opens in place as before, with its whole label. While work runs its pill floats; paused and scheduled tasks stay still, and reduced interface motion shows the fan at rest"
   ]
 }
