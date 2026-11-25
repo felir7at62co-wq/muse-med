@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "e8784cbcdfb7e3e094753be90668de4b3e700020ca071b257642456f95ff9328"
+          "sha256": "d8572906415d9ee282fc6a14f4ce424a94f634ad1f3607bde32151023fdf3382"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -218,7 +218,7 @@
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "417a88175a69b5cd2678ca4f5eda12eea97ec8c95d9588f88b9c3a61fa0fd46f"
+          "sha256": "440dc131ab52bc9acbf0cf1be67616c36e5d147b5c3ca1b4d83644029676b5dd"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -334,7 +334,7 @@
         },
         "src/kit.ts": {
           "upstreamSha256": null,
-          "sha256": "fb53c4eae8bc200234c95276ff55e3ac7daee17a2863b4dbceb28664f0fd6816"
+          "sha256": "19e5f6d2c44c815b416cb0280041b82b02b23162d00aeeb77ff275cea2dc0d08"
         },
         "src/shell.ts": {
           "upstreamSha256": "3b01706893d03347a04cf12bad4c8925fdb270e98134197801ee815c7a69f43a",
@@ -442,11 +442,11 @@
         },
         "src/bind.ts": {
           "upstreamSha256": null,
-          "sha256": "2c757b03d46809d4a343640c32cdac51c105a13f0170ad9fa7836b7a45eda62a"
+          "sha256": "52ad7bd6606b3d574d059169c4bdaa579124e0611a699ee59cb298204029a9c2"
         },
         "tests/bind.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "1ec8ec25d74764a8149d032b40f31d9e12e799e5db3409f1c015ddbadfddd864"
+          "sha256": "a3b5f0c7678196c44b58fc3b4e91f0737154146a4eedd8f590bd13b6c122e955"
         }
       }
     }

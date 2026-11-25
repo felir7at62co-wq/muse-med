@@ -139,7 +139,7 @@ export const BIND_SCRIPT = String.raw`
   (function () {
   var BIND_STEP = new RegExp(${JSON.stringify(STEP)}, 'g'), BIND_SOURCE = new RegExp(${JSON.stringify(SOURCE)}), BIND_VAR = new RegExp(${JSON.stringify(VAR_NAME.source)});
   var BIND_ATTR = new RegExp('^data-viz-(' + ${JSON.stringify(BINDING_ATTRIBUTES.join('|'))} + ')$');
-  var latest = [], bindSeen = false, bindQueued = false;
+  var latest = [], bindSeen = false, bindQueued = false, bindRoot = document.documentElement;
   function steps(tail) {
     var keys = [], at = 0, m;
     BIND_STEP.lastIndex = 0;
@@ -265,7 +265,7 @@ export const BIND_SCRIPT = String.raw`
     if (el.hasAttribute('data-viz-each')) { drawList(el, scope); return; }
     for (var c = el.firstElementChild; c; c = c.nextElementSibling) draw(c, scope);
   }
-  function redraw() { bindQueued = false; if (document.body) draw(document.body, null); }
+  function redraw() { bindQueued = false; draw(bindRoot, null); }
   function queue() { if (bindSeen && !bindQueued) { bindQueued = true; Promise.resolve().then(redraw); } }
   // The sources are followed from the helper's own script, before any markup of the card exists.
   USES.forEach(function (use, i) {

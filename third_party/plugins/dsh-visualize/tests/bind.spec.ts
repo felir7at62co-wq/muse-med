@@ -6,6 +6,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { bindingsOf, parseBindingPath } from '../src/bind.ts'
+import { KIT_CSS } from '../src/kit.ts'
 import { DATA_MESSAGE_TYPE, READING_MESSAGE_TYPE, type CardData } from '../src/data-protocol.ts'
 import { buildFrameDoc } from '../src/shell.ts'
 import { runFrame, type RunningFrame } from './run-frame.ts'
@@ -112,6 +113,10 @@ describe('in the frame', () => {
 })
 
 describe('what an attribute puts in', () => {
+  it('hides an element for good where it is hidden, whatever the card gives it to display', () => {
+    expect(KIT_CSS).toContain('[hidden] { display: none !important; }')
+  })
+
   it('sets text, and a time stamp where asked', async () => {
     const frame = await show('<i id="a" data-viz-text="board.counts.queued"></i><i id="b" data-viz-text="board.at" data-viz-as="time"></i><i id="c" data-viz-text="board.name"></i><i id="d" data-viz-text="board.counts.nope"></i><i id="e" data-viz-text="board.counts"></i>')
     expect(text(frame, '#a')).toBe('11')

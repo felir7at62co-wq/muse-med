@@ -22,6 +22,7 @@
 /** Styles of the kit, appended to the frame stylesheet. */
 export const KIT_CSS = `
 :root { --viz-ease: cubic-bezier(0.3, 1.25, 0.5, 1); --viz-done: light-dark(rgb(0 168 96), rgb(38 196 122)); }
+[hidden] { display: none !important; }
 viz-num { display: inline-block; font-variant-numeric: tabular-nums; }
 viz-bar { display: block; height: 6px; }
 .viz-sweep { position: relative; overflow: clip; }
