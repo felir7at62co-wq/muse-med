@@ -16,6 +16,19 @@ const REFUSALS={
 const fail=(status,code)=>Object.assign(new Error(code),{status,code});
 const displayName=account=>[...new Set((account.feishuIdentities??[]).map(identity=>identity.name).filter(Boolean))].join(' / ')||account.username;
 
+/** Read the owner account id from deployment settings without ever stopping the gateway: a missing, empty or malformed value leaves administrator grants and removals off.
+ * @param {string|undefined} raw Setting value.
+ * @param {(message:string)=>void} [warn] Receives one line when a non-empty value is unusable; the value itself is not repeated.
+ * @returns {string|undefined} The owner account id, or undefined when grants and removals stay off.
+ */
+export function resolveOwnerId(raw,warn=message=>console.error(message)){
+ const value=raw?.trim();
+ if(!value)return undefined;
+ if(validId(value))return value;
+ warn('[muse-administrators] MUSE_OWNER_ACCOUNT_ID is not a valid account id; administrator grants and removals stay off.');
+ return undefined;
+}
+
 function replyJson(res,status,value){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(value));}
 
 async function readJson(req){
