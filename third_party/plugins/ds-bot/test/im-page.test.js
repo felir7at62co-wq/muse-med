@@ -154,6 +154,29 @@ test('the page has one default Bot and one choice for new chats, and no settings
   assert.deepEqual(page.sent, [['im_test', { chatBots: true }]])
 })
 
+// The Unused Bots buttons: their text and whether each is pressed.
+const IDLE_LABELS = ['Off', '7 days', '30 days', '90 days']
+const idleButtons = page => [...page.container.querySelectorAll('button[aria-pressed]')].filter(node => /^(Off|\d+ days)$/.test(node.textContent))
+const idlePressed = page => idleButtons(page).map(node => [node.textContent, node.getAttribute('aria-pressed')])
+
+test('Unused Bots waits 30 days unless the connection says otherwise, and sets the days', async t => {
+  const page = openConnection(t, connection(chats))
+  assert.deepEqual(idlePressed(page), IDLE_LABELS.map(label => [label, String(label === '30 days')]))
+  await act(async () => idleButtons(page).find(node => node.textContent === '7 days').click())
+  await act(async () => idleButtons(page).find(node => node.textContent === 'Off').click())
+  assert.deepEqual(page.sent, [['im_test', { idleBotDays: 7 }], ['im_test', { idleBotDays: 0 }]])
+})
+
+test('Unused Bots shows Off when the connection never deletes', async t => {
+  const page = openConnection(t, { ...connection(chats), idleBotDays: 0 })
+  assert.deepEqual(idlePressed(page), IDLE_LABELS.map(label => [label, String(label === 'Off')]))
+})
+
+test('a number of days set by the Muse tool gets its own button between the others', async t => {
+  const page = openConnection(t, { ...connection(chats), idleBotDays: 14 })
+  assert.deepEqual(idlePressed(page), [['Off', 'false'], ['7 days', 'false'], ['14 days', 'true'], ['30 days', 'false'], ['90 days', 'false']])
+})
+
 test('dsh-im accounts that no connection takes are listed with a Bot picker that links them', async t => {
   const dom = new JSDOM('<!doctype html><body><main></main></body>')
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })

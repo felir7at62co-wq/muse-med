@@ -178,6 +178,8 @@ export const DE = {
   "New chats": "Neue Chats",
   "A Bot each": "Je ein eigener Bot",
   "To the default Bot": "An den Standard-Bot",
+  "Unused Bots": "Ungenutzte Bots",
+  "90 days": "90 Tage",
   'Not bound': 'Nicht gebunden',
   Direct: 'Direkt',
   Chats: 'Chats',

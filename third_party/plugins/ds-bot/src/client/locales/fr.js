@@ -175,6 +175,8 @@ export const FR = {
   "New chats": "Nouveaux chats",
   "A Bot each": "Un Bot chacun",
   "To the default Bot": "Au Bot par défaut",
+  "Unused Bots": "Bots inutilisés",
+  "90 days": "90 jours",
   "Not bound": "Non lié",
   "Direct": "Direct",
   "Chats": "Discussions",

@@ -175,6 +175,8 @@ export const JA = {
   "New chats": "新しいチャット",
   "A Bot each": "それぞれに Bot",
   "To the default Bot": "デフォルトの Bot へ",
+  "Unused Bots": "使われていない Bot",
+  "90 days": "90 日間",
   "Not bound": "未バインド",
   "Direct": "ダイレクト",
   "Chats": "チャット",

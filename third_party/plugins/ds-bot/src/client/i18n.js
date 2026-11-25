@@ -186,6 +186,8 @@ const ZH = {
   'New chats': '新聊天',
   'A Bot each': '各建一个 Bot',
   'To the default Bot': '交给默认 Bot',
+  'Unused Bots': '没用的 Bot',
+  '90 days': '90 天',
   'Not bound': '未绑定',
   Direct: '私聊',
   Chats: '聊天',

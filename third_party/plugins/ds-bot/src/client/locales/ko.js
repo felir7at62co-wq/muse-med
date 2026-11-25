@@ -178,6 +178,8 @@ export const KO = {
   "New chats": "새 채팅",
   "A Bot each": "각각의 Bot",
   "To the default Bot": "기본 Bot으로",
+  "Unused Bots": "사용하지 않는 Bot",
+  "90 days": "90일",
   'Not bound': '연결 안 됨',
   Direct: '개인 메시지',
   Chats: '대화',

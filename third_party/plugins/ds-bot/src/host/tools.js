@@ -589,6 +589,48 @@ export function install(rt) {
   }))
 
   rt.teamTools.push(defineTool({
+    name: 'im_idle_bots',
+    description: 'A Bot made for a chat app chat is deleted when it never held a conversation and its chat has stayed quiet for a number of days (30 unless changed); the chat itself stays and gets a new Bot when someone writes again. Bots that were used are never deleted this way. Without days it shows the setting, what would be deleted now, and the used Bots whose chats went quiet. With days it sets them first: 0 turns the cleanup off. Main Bots only.',
+    parameters: {
+      days: { type: 'number', description: 'Whole days from 0 to 365 for every chat app connection (0 = never delete). Leave out to only look' },
+      platform: { type: 'string', description: 'Only the connections of this platform, such as feishu. Leave out for all' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      const sender = callerBot(exec)
+      if (sender === undefined || !rt.isMain(sender.id)) refuse('Only a Main Bot can read or change the unused chat Bot cleanup.')
+      const platform = args.platform === undefined ? undefined : String(args.platform).trim().toLowerCase()
+      if (args.days !== undefined) {
+        try {
+          await rt.imSetIdleDays(args.days, platform)
+        } catch (error) {
+          refuse(error?.message ?? String(error))
+        }
+      }
+      const connections = rt.imView().connections.filter(conn => platform === undefined || conn.platform === platform)
+      if (connections.length === 0) refuse('There is no chat app connection yet.')
+      const report = await rt.imIdleBotReport()
+      if (report.problem !== undefined) refuse(`Cannot tell which Bots are unused: ${report.problem}.`)
+      const days = conn => (conn.idleBotDays === 0 ? 'never deleted' : `deleted after ${conn.idleBotDays} days`)
+      const lines = [`Unused chat Bots: ${connections.map(conn => `${conn.account?.name ?? conn.platform} ${days(conn)}`).join('; ')}.`]
+      const list = (title, rows, why = false) => {
+        if (rows.length === 0) return
+        lines.push(`${title}:`, ...rows.slice(0, 30).map(row => `- ${row.bot} (${row.platform} chat "${row.chat}", quiet ${row.idleDays} days${why ? `, ${row.reason}` : ''})`))
+        if (rows.length > 30) lines.push(`… and ${rows.length - 30} more`)
+      }
+      list('Would be deleted at the next check', report.delete)
+      list('Used Bots whose chats went quiet (never deleted automatically)', report.history)
+      list('Quiet but not deleted yet', report.waiting, true)
+      if (report.delete.length + report.history.length + report.waiting.length === 0) lines.push('No Bot is past the limit right now.')
+      const gone = await rt.imIdleBotLog(5)
+      if (gone.length > 0) lines.push('Deleted most recently:', ...gone.map(row => `- ${row.bot} (${row.platform} chat "${row.chat}", ${String(row.at).slice(0, 10)})`))
+      if (!report.scheduleKnown) lines.push('Scheduled tasks cannot be listed here, so nothing is deleted until they can.')
+      return lines.join('\n')
+    },
+  }))
+
+  rt.teamTools.push(defineTool({
     name: 'create_bot',
     description: 'Main Bot only. Create a new Bot on the user\'s team. It appears in the sidebar and greets the user.',
     parameters: {

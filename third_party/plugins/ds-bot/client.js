@@ -299,6 +299,8 @@ var JA = {
   "New chats": "新しいチャット",
   "A Bot each": "それぞれに Bot",
   "To the default Bot": "デフォルトの Bot へ",
+  "Unused Bots": "使われていない Bot",
+  "90 days": "90 日間",
   "Not bound": "未バインド",
   "Direct": "ダイレクト",
   "Chats": "チャット",
@@ -2914,6 +2916,8 @@ var KO = {
   "New chats": "새 채팅",
   "A Bot each": "각각의 Bot",
   "To the default Bot": "기본 Bot으로",
+  "Unused Bots": "사용하지 않는 Bot",
+  "90 days": "90일",
   "Not bound": "연결 안 됨",
   Direct: "개인 메시지",
   Chats: "대화",
@@ -5572,6 +5576,8 @@ var ES = {
   "New chats": "Chats nuevos",
   "A Bot each": "Un Bot para cada uno",
   "To the default Bot": "Al Bot predeterminado",
+  "Unused Bots": "Bots sin uso",
+  "90 days": "90 días",
   "Not bound": "Sin vincular",
   Direct: "Directo",
   Chats: "Chats",
@@ -8228,6 +8234,8 @@ var FR = {
   "New chats": "Nouveaux chats",
   "A Bot each": "Un Bot chacun",
   "To the default Bot": "Au Bot par défaut",
+  "Unused Bots": "Bots inutilisés",
+  "90 days": "90 jours",
   "Not bound": "Non lié",
   "Direct": "Direct",
   "Chats": "Discussions",
@@ -10843,6 +10851,8 @@ var DE = {
   "New chats": "Neue Chats",
   "A Bot each": "Je ein eigener Bot",
   "To the default Bot": "An den Standard-Bot",
+  "Unused Bots": "Ungenutzte Bots",
+  "90 days": "90 Tage",
   "Not bound": "Nicht gebunden",
   Direct: "Direkt",
   Chats: "Chats",
@@ -13500,6 +13510,8 @@ var ZH = {
   "New chats": "新聊天",
   "A Bot each": "各建一个 Bot",
   "To the default Bot": "交给默认 Bot",
+  "Unused Bots": "没用的 Bot",
+  "90 days": "90 天",
   "Not bound": "未绑定",
   Direct: "私聊",
   Chats: "聊天",
@@ -45525,6 +45537,8 @@ var ACCESS_SCENES = [
 var WHO = [["paired", "Approved people"], ["everyone", "Everyone"]];
 var COMMANDS = [["all", "Everyone who can talk"], ["owner", "Only me"]];
 var NEW_CHATS = [["own", "A Bot each"], ["default", "To the default Bot"]];
+var IDLE_DAYS = [["0", "Off"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"]];
+var idleOptions = (days) => IDLE_DAYS.some(([id]) => id === String(days)) ? IDLE_DAYS : [...IDLE_DAYS, [String(days), t("30 days").replace("30", String(days))]].sort((a, b) => Number(a[0]) - Number(b[0]));
 function Choice2({ label, options, value, disabled, onPick }) {
   return (0, import_react60.createElement)(
     Row3,
@@ -45604,7 +45618,8 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
         )
       ),
       (0, import_react60.createElement)(Row3, { label: t("Default Bot") }, (0, import_react60.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Default Bot"), disabled: busy, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      (0, import_react60.createElement)(Choice2, { label: "New chats", options: NEW_CHATS, value: conn.chatBots === false ? "default" : "own", disabled: busy, onPick: (choice) => run2(actions.imUpdate(conn.id, { chatBots: choice === "own" })) })
+      (0, import_react60.createElement)(Choice2, { label: "New chats", options: NEW_CHATS, value: conn.chatBots === false ? "default" : "own", disabled: busy, onPick: (choice) => run2(actions.imUpdate(conn.id, { chatBots: choice === "own" })) }),
+      (0, import_react60.createElement)(Choice2, { label: "Unused Bots", options: idleOptions(conn.idleBotDays ?? 30), value: String(conn.idleBotDays ?? 30), disabled: busy, onPick: (choice) => run2(actions.imUpdate(conn.id, { idleBotDays: Number(choice) })) })
     ),
     (0, import_react60.createElement)(Access, { conn, busy, run: run2, actions }),
     conn.requests.length > 0 ? (0, import_react60.createElement)(
