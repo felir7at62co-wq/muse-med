@@ -37,3 +37,16 @@ export const refused=(t,over={})=>obs({outcome:'rejected',http_status:402,starte
 
 /** A successful call. */
 export const fine=(t,over={})=>obs({started_at:t,finished_at:t+100,...over});
+
+let spendSeq=0;
+/**
+ * A finished call as the spend watch sees it.
+ * @param {number|null} micros Cost in millionths of a yuan.
+ * @param {Record<string,unknown>} [over] Fields to replace.
+ * @returns {Record<string,unknown>} Row with the fields `observe` reads.
+ */
+export const spend=(micros,over={})=>({
+ kind:'call',entry_id:`e${++spendSeq}`,ref_entry_id:null,outcome:'ok',
+ cost_state:'priced',cost_micros:micros,payer_id:'u1',channel:'muse',started_at:T0,
+ ...over,
+});
