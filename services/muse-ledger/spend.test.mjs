@@ -149,3 +149,43 @@ test('the notifier delivers a spend notice once, together with another monitor',
  await notifier.tick();
  assert.equal(got.length,1);
 });
+
+test('a later row of the same call replaces its amount instead of adding to it',()=>{
+ const w=createSpendWatch();
+ w.observe(spend(yuan(800),{entry_id:'g1'}));
+ w.observe(spend(yuan(820),{kind:'result',entry_id:'g1-result',ref_entry_id:'g1',payer_id:'u2',channel:'schedule'}));
+ const [day]=w.snapshot();
+ assert.equal(day.totalMicros,yuan(820));
+ assert.equal(day.calls,1);
+ assert.equal(day.payers,1);
+ assert.deepEqual(day.channels.map(ch=>ch.channel),['schedule']);
+ w.observe(spend(yuan(1200),{kind:'result',entry_id:'g1-result2',ref_entry_id:'g1'}));
+ const [after]=w.snapshot();
+ assert.equal(after.totalMicros,0);
+ assert.equal(after.calls,0);
+ assert.equal(after.payers,0);
+});
+
+test('the same row sent twice is counted once',()=>{
+ const w=createSpendWatch();
+ feed(w,[spend(yuan(100),{entry_id:'dup'}),spend(yuan(100),{entry_id:'dup'})]);
+ const [day]=w.snapshot();
+ assert.equal(day.totalMicros,yuan(100));
+ assert.equal(day.calls,1);
+});
+
+test('a restart does not announce a day again when it is told what was announced',()=>{
+ const w=createSpendWatch({config:{dailyLimitMicros:yuan(100),notifiedSteps:{'2026-11-25':1}}});
+ feed(w,[spend(yuan(150))]);
+ assert.deepEqual(w.check(T0),[]);
+ feed(w,[spend(yuan(70))]);
+ assert.equal(w.check(T0)[0].step,2);
+ assert.equal(w.snapshot()[0].notifiedStep,2);
+});
+
+test('forgetting the oldest calls keeps the money already counted',()=>{
+ const w=createSpendWatch({config:{maxTracked:2}});
+ feed(w,[spend(yuan(10),{entry_id:'m1'}),spend(yuan(20),{entry_id:'m2'}),spend(yuan(30),{entry_id:'m3'})]);
+ assert.equal(w.snapshot()[0].totalMicros,yuan(60));
+ assert.throws(()=>createSpendWatch({config:{maxTracked:0}}),/maxTracked/);
+});

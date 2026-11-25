@@ -10,11 +10,13 @@
  *
  * Cost that is not known (no price, unknown usage, unknown outcome) is never added as 0. It is
  * counted separately, so the total in a notice is a floor and the text says so.
- * A call carries money on one row only: its `call` row once the outcome is known, or its `result` row.
+ * A call may carry money on more than one row (a `call` row, then a `result` row, or a corrected
+ * amount). The latest row of a call replaces the amount an earlier row of the same call added, so a
+ * call is never counted twice.
  */
 
 /** Defaults in millionths of a yuan. The limit and the card threshold are the owner's numbers and can be replaced. */
-export const SPEND_DEFAULTS={dailyLimitMicros:3000*1e6,cardThresholdMicros:1000*1e6,keepDays:3};
+export const SPEND_DEFAULTS={dailyLimitMicros:3000*1e6,cardThresholdMicros:1000*1e6,keepDays:3,maxTracked:500000,notifiedSteps:{}};
 
 /**
  * @param {number} amount Yuan.
@@ -24,6 +26,12 @@ export const yuan=amount=>Math.round(amount*1e6);
 
 const UNKNOWN_COSTS=['unpriced','units_unknown','outcome_unknown'];
 const dayOf=t=>new Date(t+8*3600e3).toISOString().slice(0,10);
+const take=(map,key,micros)=>{
+ const entry=map.get(key);
+ if(!entry)return;
+ entry.micros-=micros;entry.calls--;
+ if(entry.calls<=0)map.delete(key);
+};
 const add=(map,key,micros)=>{
  const entry=map.get(key)??{micros:0,calls:0};
  entry.micros+=micros;entry.calls++;
@@ -32,19 +40,20 @@ const add=(map,key,micros)=>{
 
 /**
  * Create the watch.
- * @param {{config?:Partial<typeof SPEND_DEFAULTS>}} [options] `dailyLimitMicros` is the day total above which a notice is due, `cardThresholdMicros` the single-call cost from which an approval card is shown (calls at or above it are not counted here), `keepDays` how many Beijing days stay in memory.
+ * @param {{config?:Partial<typeof SPEND_DEFAULTS>}} [options] `dailyLimitMicros` is the day total above which a notice is due, `cardThresholdMicros` the single-call cost from which an approval card is shown (calls at or above it are not counted here), `keepDays` how many Beijing days stay in memory, `maxTracked` how many counted calls are remembered so that a later row of the same call replaces the earlier amount (the oldest are forgotten first), `notifiedSteps` the `step` of each day already announced before a restart, as `{'2026-11-25': 1}`, so a restart does not announce it again.
  * @returns {{observe:(row:Record<string,unknown>)=>void,check:(now:number)=>Array<Record<string,unknown>>,snapshot:()=>Array<Record<string,unknown>>}} `observe` takes every stored call or result row; `check` returns notices that became due; `snapshot` lists the days kept, for the AI to read.
  */
 export function createSpendWatch({config={}}={}){
  const c={...SPEND_DEFAULTS,...config};
+ if(!Number.isInteger(c.maxTracked)||c.maxTracked<1)throw new Error('spend watch: maxTracked must be a whole number of at least 1');
  for(const key of ['dailyLimitMicros','cardThresholdMicros'])if(!Number.isFinite(c[key])||c[key]<=0)throw new Error(`spend watch: ${key} must be a positive number`);
  if(!Number.isInteger(c.keepDays)||c.keepDays<1)throw new Error('spend watch: keepDays must be a whole number of at least 1');
- const days=new Map(),pending=new Map();
+ const days=new Map(),pending=new Map(),counted=new Map();
 
  function dayState(day){
   let s=days.get(day);
   if(!s){
-   s={day,total:0,calls:0,max:0,unknown:0,payers:new Map(),channels:new Map(),step:0};
+   s={day,total:0,calls:0,max:0,unknown:0,payers:new Map(),channels:new Map(),step:c.notifiedSteps[day]??0};
    days.set(day,s);
   }
   return s;
@@ -58,11 +67,22 @@ export function createSpendWatch({config={}}={}){
   if(s)s.unknown--;
  }
 
+ function uncount(group){
+  const prev=counted.get(group);
+  if(!prev)return;
+  counted.delete(group);
+  const s=days.get(prev.day);
+  if(!s)return;
+  s.total-=prev.micros;s.calls--;
+  take(s.payers,prev.payer,prev.micros);take(s.channels,prev.channel,prev.micros);
+ }
+
  function prune(){
   if(days.size<=c.keepDays)return;
   const dropped=[...days.keys()].sort().slice(0,days.size-c.keepDays);
   for(const day of dropped)days.delete(day);
   for(const [group,day] of pending)if(dropped.includes(day))pending.delete(group);
+  for(const [group,entry] of counted)if(dropped.includes(entry.day))counted.delete(group);
  }
 
  function observe(row){
@@ -81,12 +101,15 @@ export function createSpendWatch({config={}}={}){
   }
   settle(group);
   if(row.cost_state==='priced'&&row.cost_micros>0&&row.cost_micros<c.cardThresholdMicros){
-   const s=dayState(day);
+   uncount(group);
+   const s=dayState(day),payer=row.payer_id??'-',channel=row.channel??'none';
    s.total+=row.cost_micros;s.calls++;
    s.max=Math.max(s.max,row.cost_micros);
-   add(s.payers,row.payer_id??'-',row.cost_micros);
-   add(s.channels,row.channel??'none',row.cost_micros);
-  }
+   add(s.payers,payer,row.cost_micros);
+   add(s.channels,channel,row.cost_micros);
+   counted.set(group,{day,micros:row.cost_micros,payer,channel});
+   if(counted.size>c.maxTracked)counted.delete(counted.keys().next().value);
+  }else uncount(group);
   prune();
  }
 
@@ -94,7 +117,7 @@ export function createSpendWatch({config={}}={}){
   day:s.day,totalMicros:s.total,calls:s.calls,payers:s.payers.size,maxMicros:s.max,
   topPayerMicros:Math.max(0,...[...s.payers.values()].map(v=>v.micros)),
   channels:[...s.channels].map(([channel,v])=>({channel,...v})).sort((a,b)=>b.micros-a.micros),
-  unknown:s.unknown,limitMicros:c.dailyLimitMicros,cardMicros:c.cardThresholdMicros,
+  unknown:s.unknown,limitMicros:c.dailyLimitMicros,cardMicros:c.cardThresholdMicros,notifiedStep:s.step,
  });
 
  return {
