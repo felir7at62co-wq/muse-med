@@ -11,11 +11,12 @@ const MAX_ERRORS=200;
 const WITH_IMPACT=new Set(['open','changed','worse']);
 
 /**
- * @param {{monitor:{check:(now:number)=>Array<Record<string,any>>},impactOf?:(line:Record<string,any>)=>Record<string,any>|null,sinks:Array<(text:string,notice:Record<string,any>)=>Promise<void>|void>,clock?:()=>number,topupUrls?:Record<string,string>,fallbacks?:Record<string,string[]>}} options `impactOf` reads counts from the ledger for a line; `topupUrls` is keyed by supplier and `fallbacks` by line key.
+ * @param {{monitor?:{check:(now:number)=>Array<Record<string,any>>},monitors?:Array<{check:(now:number)=>Array<Record<string,any>>}>,impactOf?:(line:Record<string,any>)=>Record<string,any>|null,sinks:Array<(text:string,notice:Record<string,any>)=>Promise<void>|void>,clock?:()=>number,topupUrls?:Record<string,string>,fallbacks?:Record<string,string[]>}} options `impactOf` reads counts from the ledger for a line; `topupUrls` is keyed by supplier and `fallbacks` by line key.
  * @returns {{tick:()=>Promise<void>,pending:()=>number,failed:()=>Array<Record<string,any>>,errors:()=>unknown[]}} `tick` checks the monitor and delivers what is due; `failed` lists notices dropped after 20 failed rounds; `errors` keeps the last 200.
  */
-export function createNotifier({monitor,impactOf=()=>null,sinks,clock=Date.now,topupUrls={},fallbacks={}}){
+export function createNotifier({monitor=null,monitors=[],impactOf=()=>null,sinks,clock=Date.now,topupUrls={},fallbacks={}}){
  let pending=[];
+ const watchers=[...(monitor?[monitor]:[]),...monitors];
  const failed=[],errors=[];
  const note=error=>{errors.push(error);if(errors.length>MAX_ERRORS)errors.splice(0,errors.length-MAX_ERRORS);};
 
@@ -36,7 +37,7 @@ export function createNotifier({monitor,impactOf=()=>null,sinks,clock=Date.now,t
    if(busy)return;
    busy=true;
    try{
-    for(const notice of monitor.check(clock()))pending.push(build(notice));
+    for(const watcher of watchers)for(const notice of watcher.check(clock()))pending.push(build(notice));
     const keep=[];
     for(const item of pending){
      const results=await Promise.allSettled(sinks.map(async sink=>sink(item.text,item.notice)));
