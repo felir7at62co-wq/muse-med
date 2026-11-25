@@ -238,7 +238,7 @@ var JA = {
   "Wants to talk through {bot}": "{bot} 経由での会話をリクエスト中",
   "{count} waiting for approval": "{count} 件が承認待ち",
   "{count} added": "{count} 件追加済み",
-  "Talks to {bot}": "会話先: {bot}",
+  "Default Bot {bot}": "デフォルトの Bot: {bot}",
   "Open {site}": "{site} を開く",
   "Accounts": "アカウント",
   "Group": "グループ",
@@ -286,7 +286,7 @@ var JA = {
   "Make an app-level token with connections:write.": "connections:write 権限を持つ App-Level Token を作成します。",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "app_mentions:read、chat:write、im:history、files:read スコープを追加し、app_mention と message.im イベントを購読します。",
   "Install the app to the workspace and paste both tokens.": "アプリをワークスペースにインストールし、両方のトークンを貼り付けます。",
-  "Talks to": "会話先",
+  "Default Bot": "デフォルトの Bot",
   "Bound to": "バインド先",
   "Access": "アクセス",
   "Private chats: who can talk": "個人チャット：話せる人",
@@ -296,9 +296,10 @@ var JA = {
   "Approved people": "承認済みの人",
   "Everyone who can talk": "話せる人全員",
   "Only me": "自分だけ",
-  "A Bot for each chat": "チャットごとに Bot",
+  "New chats": "新しいチャット",
+  "A Bot each": "それぞれに Bot",
+  "To the default Bot": "デフォルトの Bot へ",
   "Not bound": "未バインド",
-  "Follows “Talks to”": "会話先に従う",
   "Direct": "ダイレクト",
   "Chats": "チャット",
   "Deny": "拒否",
@@ -1939,7 +1940,6 @@ var JA = {
   "Jubian balance is not connected yet": "Jubian の残高はまだ連携されていません",
   "Muse model usage": "Muse のモデル使用量",
   "View model usage": "モデル使用量を表示",
-  "Bot execution settings": "Bot の実行設定",
   "Feishu settings": "Feishu の設定",
   "No live jobs": "実行中のバックグラウンドジョブはありません",
   "Another conversation": "別の会話",
@@ -2787,7 +2787,7 @@ var KO = {
   "Wants to talk through {bot}": "{bot}을(를) 통해 대화 요청",
   "{count} waiting for approval": "{count}개 승인 대기 중",
   "{count} added": "{count}개 추가됨",
-  "Talks to {bot}": "대화 상대: {bot}",
+  "Default Bot {bot}": "기본 Bot: {bot}",
   "Open {site}": "{site} 열기",
   Accounts: "계정",
   Group: "그룹",
@@ -2835,7 +2835,7 @@ var KO = {
   "Make an app-level token with connections:write.": "connections:write 권한이 있는 App-Level Token을 생성합니다.",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "app_mentions:read, chat:write, im:history, files:read 권한을 추가하고 app_mention 및 message.im 이벤트를 구독합니다.",
   "Install the app to the workspace and paste both tokens.": "워크스페이스에 앱을 설치하고 두 토큰을 모두 붙여넣습니다.",
-  "Talks to": "대화 상대",
+  "Default Bot": "기본 Bot",
   "Bound to": "연결 대상",
   "Access": "접근",
   "Private chats: who can talk": "개인 채팅: 대화 가능한 사람",
@@ -2845,9 +2845,10 @@ var KO = {
   "Approved people": "승인된 사람",
   "Everyone who can talk": "대화 가능한 모든 사람",
   "Only me": "나만",
-  "A Bot for each chat": "채팅마다 Bot",
+  "New chats": "새 채팅",
+  "A Bot each": "각각의 Bot",
+  "To the default Bot": "기본 Bot으로",
   "Not bound": "연결 안 됨",
-  "Follows “Talks to”": "대화 상대를 따름",
   Direct: "개인 메시지",
   Chats: "대화",
   Deny: "거부",
@@ -4530,7 +4531,6 @@ var KO = {
   "Jubian balance is not connected yet": "Jubian 잔액은 아직 연결되지 않았습니다",
   "Muse model usage": "Muse 모델 사용량",
   "View model usage": "모델 사용량 보기",
-  "Bot execution settings": "Bot 실행 설정",
   "Feishu settings": "Feishu 설정",
   "No live jobs": "실행 중인 백그라운드 작업이 없습니다",
   "Another conversation": "다른 대화",
@@ -5379,7 +5379,7 @@ var ES = {
   "Wants to talk through {bot}": "Quiere hablar a través de {bot}",
   "{count} waiting for approval": "{count} esperando aprobación",
   "{count} added": "{count} añadidos",
-  "Talks to {bot}": "Habla con {bot}",
+  "Default Bot {bot}": "Bot predeterminado: {bot}",
   "Open {site}": "Abrir {site}",
   Accounts: "Cuentas",
   Group: "Grupo",
@@ -5427,7 +5427,7 @@ var ES = {
   "Make an app-level token with connections:write.": "Crea un token de nivel de aplicación con connections:write.",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Añade los permisos app_mentions:read, chat:write, im:history y files:read, y suscríbete a app_mention y message.im.",
   "Install the app to the workspace and paste both tokens.": "Instala la aplicación en el espacio de trabajo y pega ambos tokens.",
-  "Talks to": "Habla con",
+  "Default Bot": "Bot predeterminado",
   "Bound to": "Vinculado a",
   "Access": "Acceso",
   "Private chats: who can talk": "Chats privados: quién puede hablar",
@@ -5437,9 +5437,10 @@ var ES = {
   "Approved people": "Personas aprobadas",
   "Everyone who can talk": "Quien pueda hablar",
   "Only me": "Solo yo",
-  "A Bot for each chat": "Un Bot por chat",
+  "New chats": "Chats nuevos",
+  "A Bot each": "Un Bot para cada uno",
+  "To the default Bot": "Al Bot predeterminado",
   "Not bound": "Sin vincular",
-  "Follows “Talks to”": "Según «Habla con»",
   Direct: "Directo",
   Chats: "Chats",
   Deny: "Denegar",
@@ -7122,7 +7123,6 @@ var ES = {
   "Jubian balance is not connected yet": "El saldo de Jubian aún no está conectado",
   "Muse model usage": "Uso de modelos de Muse",
   "View model usage": "Ver el uso de modelos",
-  "Bot execution settings": "Ajustes de ejecución del Bot",
   "Feishu settings": "Ajustes de Feishu",
   "No live jobs": "No hay trabajos en curso",
   "Another conversation": "Otra conversación",
@@ -7969,7 +7969,7 @@ var FR = {
   "Wants to talk through {bot}": "Souhaite discuter via {bot}",
   "{count} waiting for approval": "{count} en attente d’approbation",
   "{count} added": "{count} ajouté(s)",
-  "Talks to {bot}": "Discute avec {bot}",
+  "Default Bot {bot}": "Bot par défaut : {bot}",
   "Open {site}": "Ouvrir {site}",
   "Accounts": "Comptes",
   "Group": "Groupe",
@@ -8017,7 +8017,7 @@ var FR = {
   "Make an app-level token with connections:write.": "Créez un jeton au niveau de l’application avec connections:write.",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Ajoutez les portées app_mentions:read, chat:write, im:history et files:read, puis abonnez-vous à app_mention et message.im.",
   "Install the app to the workspace and paste both tokens.": "Installez l’application dans l’espace de travail et collez les deux jetons.",
-  "Talks to": "Discute avec",
+  "Default Bot": "Bot par défaut",
   "Bound to": "Lié à",
   "Access": "Accès",
   "Private chats: who can talk": "Chats privés : qui peut parler",
@@ -8027,9 +8027,10 @@ var FR = {
   "Approved people": "Personnes approuvées",
   "Everyone who can talk": "Quiconque peut parler",
   "Only me": "Moi seulement",
-  "A Bot for each chat": "Un Bot par chat",
+  "New chats": "Nouveaux chats",
+  "A Bot each": "Un Bot chacun",
+  "To the default Bot": "Au Bot par défaut",
   "Not bound": "Non lié",
-  "Follows “Talks to”": "Suit « Discute avec »",
   "Direct": "Direct",
   "Chats": "Discussions",
   "Deny": "Refuser",
@@ -9670,7 +9671,6 @@ var FR = {
   "Jubian balance is not connected yet": "Le solde Jubian n’est pas encore connecté",
   "Muse model usage": "Utilisation des modèles Muse",
   "View model usage": "Voir l’utilisation des modèles",
-  "Bot execution settings": "Paramètres d’exécution du Bot",
   "Feishu settings": "Paramètres Feishu",
   "No live jobs": "Aucune tâche en cours",
   "Another conversation": "Autre conversation",
@@ -10518,7 +10518,7 @@ var DE = {
   "Wants to talk through {bot}": "Möchte über {bot} schreiben",
   "{count} waiting for approval": "{count} warten auf Freigabe",
   "{count} added": "{count} hinzugefügt",
-  "Talks to {bot}": "Spricht mit {bot}",
+  "Default Bot {bot}": "Standard-Bot: {bot}",
   "Open {site}": "{site} öffnen",
   Accounts: "Konten",
   Group: "Gruppe",
@@ -10566,7 +10566,7 @@ var DE = {
   "Make an app-level token with connections:write.": "Erstelle ein App-Level-Token mit der Berechtigung connections:write.",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Füge die Berechtigungen app_mentions:read, chat:write, im:history und files:read hinzu und abonniere app_mention sowie message.im.",
   "Install the app to the workspace and paste both tokens.": "Installiere die App im Workspace und füge beide Tokens ein.",
-  "Talks to": "Spricht mit",
+  "Default Bot": "Standard-Bot",
   "Bound to": "Gebunden an",
   "Access": "Zugriff",
   "Private chats: who can talk": "Privatchats: Wer darf schreiben",
@@ -10576,9 +10576,10 @@ var DE = {
   "Approved people": "Freigegebene Personen",
   "Everyone who can talk": "Alle, die schreiben dürfen",
   "Only me": "Nur ich",
-  "A Bot for each chat": "Ein Bot pro Chat",
+  "New chats": "Neue Chats",
+  "A Bot each": "Je ein eigener Bot",
+  "To the default Bot": "An den Standard-Bot",
   "Not bound": "Nicht gebunden",
-  "Follows “Talks to”": "Folgt „Spricht mit“",
   Direct: "Direkt",
   Chats: "Chats",
   Deny: "Ablehnen",
@@ -12261,7 +12262,6 @@ var DE = {
   "Jubian balance is not connected yet": "Das Jubian-Guthaben ist noch nicht angebunden",
   "Muse model usage": "Modellnutzung in Muse",
   "View model usage": "Modellnutzung ansehen",
-  "Bot execution settings": "Ausführungseinstellungen des Bots",
   "Feishu settings": "Feishu-Einstellungen",
   "No live jobs": "Keine laufenden Jobs",
   "Another conversation": "Anderer Chat",
@@ -13100,7 +13100,6 @@ var ZH = {
   IM: "IM",
   "via {platform}": "来自 {platform}",
   "Your IM bots": "我的 IM 机器人",
-  "Bot execution settings": "Bot 执行设置",
   "Feishu settings": "飞书设置",
   "Add an IM bot": "添加 IM 机器人",
   "Choose a platform": "选择平台",
@@ -13108,7 +13107,7 @@ var ZH = {
   "Wants to talk through {bot}": "想通过 {bot} 对话",
   "{count} waiting for approval": "{count} 个等你允许",
   "{count} added": "已添加 {count} 个",
-  "Talks to {bot}": "对话对象 {bot}",
+  "Default Bot {bot}": "默认 Bot {bot}",
   "Open {site}": "打开 {site}",
   Accounts: "账号",
   Group: "群",
@@ -13156,7 +13155,7 @@ var ZH = {
   "Make an app-level token with connections:write.": "生成带 connections:write 的 App-Level Token。",
   "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "添加 app_mentions:read、chat:write、im:history、files:read 权限，订阅 app_mention 和 message.im 事件。",
   "Install the app to the workspace and paste both tokens.": "把应用安装到工作区，粘贴两个 token。",
-  "Talks to": "对话对象",
+  "Default Bot": "默认 Bot",
   "Bound to": "绑定到",
   "Access": "访问",
   "Private chats: who can talk": "私聊：谁能说话",
@@ -13166,9 +13165,10 @@ var ZH = {
   "Approved people": "已批准的人",
   "Everyone who can talk": "能说话的人",
   "Only me": "只有我",
-  "A Bot for each chat": "每个聊天一个 Bot",
+  "New chats": "新聊天",
+  "A Bot each": "各建一个 Bot",
+  "To the default Bot": "交给默认 Bot",
   "Not bound": "未绑定",
-  "Follows “Talks to”": "跟随对话对象",
   Direct: "私聊",
   Chats: "聊天",
   Deny: "拒绝",
@@ -22154,6 +22154,7 @@ body[data-ds-dark-theme] .bt-theme-chip i{background:var(--da)}
 .bt-seg button[aria-pressed=true]{background:var(--bt-card);color:var(--bt-ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .bt-seg button:disabled{opacity:.4;cursor:default}
 .bt-seg button:active:not(:disabled){scale:.96}
+.bt-im-control .bt-seg button{white-space:nowrap;padding:0 10px}
 .bt-seg>.bt-thumb{top:2px;bottom:2px;border-radius:8px;background:var(--bt-card);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .bt-seg[data-glide] button[aria-pressed=true]{background:transparent;box-shadow:none}
 @keyframes bt-rise{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
@@ -44335,19 +44336,25 @@ function stateText2(conn, status) {
 }
 var Dot = ({ state }) => (0, import_react59.createElement)("span", { className: "bt-im-dot", "data-state": state, "aria-hidden": true });
 var Tick2 = ({ on }) => (0, import_react59.createElement)("span", { className: "bt-model-tick", "aria-hidden": true }, on ? (0, import_react59.createElement)(CheckIcon) : null);
-function TargetMenu({ value, roster, rooms = false, fallback, label, onPick, disabled = false }) {
+function TargetMenu({ value, roster, rooms = false, fallback, follows = false, unbound = false, label, onPick, onFollow, disabled = false }) {
   const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
   const bot = value?.botId !== void 0 ? roster.bots.find((entry) => entry.id === value.botId) : void 0;
   const room2 = value?.roomId !== void 0 ? roster.rooms.find((entry) => entry.id === value.roomId) : void 0;
-  const follows = fallback !== void 0 && value === null;
-  const empty = fallback !== void 0 ? follows : !bot && !room2;
+  const following = fallback !== void 0 && value === null && follows;
+  const empty = !bot && !room2 && !following;
   const pick2 = (next) => {
     close();
     onPick(next);
   };
-  const named = bot ?? (follows ? fallback : void 0);
+  const named = bot ?? (following ? fallback : void 0);
   const shown = named ? (0, import_react59.createElement)(BotAvatar, { bot: named, size: 20, badge: false, live: false }) : room2 ? (0, import_react59.createElement)("span", { className: "bt-im-room" }, (0, import_react59.createElement)(ChatsIcon)) : null;
-  const followMark = (0, import_react59.createElement)("span", { className: "bt-model-provider" }, t("Follows “Talks to”"));
+  const followMark = (0, import_react59.createElement)("span", { className: "bt-model-provider" }, t("Default Bot"));
+  const none = (0, import_react59.createElement)(
+    "button",
+    { type: "button", role: "menuitemradio", "aria-checked": empty, onClick: () => pick2(null) },
+    (0, import_react59.createElement)("span", { className: "bt-menu-label" }, t("Not bound")),
+    (0, import_react59.createElement)(Tick2, { on: empty })
+  );
   return (0, import_react59.createElement)(
     import_react59.Fragment,
     null,
@@ -44356,20 +44363,23 @@ function TargetMenu({ value, roster, rooms = false, fallback, label, onPick, dis
       { ref: button, type: "button", className: "bt-model-trigger bt-im-target", "aria-haspopup": "menu", "aria-expanded": isOpen, "aria-label": label, disabled, onClick: () => isOpen ? close() : open() },
       shown,
       (0, import_react59.createElement)("span", { className: "bt-model-name" }, named?.name ?? room2?.name ?? t("Not bound")),
-      follows ? followMark : null,
+      following ? followMark : null,
       (0, import_react59.createElement)(Caret)
     ),
     shownPlace ? (0, import_react_dom10.createPortal)((0, import_react59.createElement)(
       "div",
       { ref: menu, className: `bt-menu bt-model-menu bt-im-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": label, style: shownPlace, "data-leaving": leaving || void 0 },
-      rooms || fallback !== void 0 ? (0, import_react59.createElement)(
+      fallback !== void 0 ? (0, import_react59.createElement)(
         "button",
-        { type: "button", role: "menuitemradio", "aria-checked": empty, onClick: () => pick2(null) },
-        fallback !== void 0 ? (0, import_react59.createElement)(BotAvatar, { bot: fallback, size: 20, badge: false, live: false }) : null,
-        (0, import_react59.createElement)("span", { className: "bt-menu-label" }, fallback?.name ?? t("Not bound")),
-        fallback !== void 0 ? followMark : null,
-        (0, import_react59.createElement)(Tick2, { on: empty })
-      ) : null,
+        { type: "button", role: "menuitemradio", "aria-checked": following, onClick: () => {
+          close();
+          onFollow();
+        } },
+        (0, import_react59.createElement)(BotAvatar, { bot: fallback, size: 20, badge: false, live: false }),
+        (0, import_react59.createElement)("span", { className: "bt-menu-label" }, fallback.name),
+        followMark,
+        (0, import_react59.createElement)(Tick2, { on: following })
+      ) : rooms ? none : null,
       rooms ? (0, import_react59.createElement)("div", { className: "bt-model-group", role: "presentation" }, t("Bots")) : null,
       roster.bots.map((entry) => (0, import_react59.createElement)(
         "button",
@@ -44385,7 +44395,8 @@ function TargetMenu({ value, roster, rooms = false, fallback, label, onPick, dis
         (0, import_react59.createElement)("span", { className: "bt-im-room" }, (0, import_react59.createElement)(ChatsIcon)),
         (0, import_react59.createElement)("span", { className: "bt-menu-label" }, entry.name),
         (0, import_react59.createElement)(Tick2, { on: entry.id === room2?.id })
-      )) : null
+      )) : null,
+      fallback !== void 0 && unbound ? none : null
     ), document.body) : null
   );
 }
@@ -44530,7 +44541,7 @@ function AddView({ platform, roster, actions, onBack }) {
     (0, import_react59.createElement)(
       "div",
       { className: "bt-set-card bt-im-form" },
-      (0, import_react59.createElement)(Row3, { label: t("Talks to") }, (0, import_react59.createElement)(TargetMenu, { value: botId ? { botId } : null, roster, label: t("Talks to"), onPick: (next) => next?.botId && setBotId(next.botId) })),
+      (0, import_react59.createElement)(Row3, { label: t("Default Bot") }, (0, import_react59.createElement)(TargetMenu, { value: botId ? { botId } : null, roster, label: t("Default Bot"), onPick: (next) => next?.botId && setBotId(next.botId) })),
       shown.login === "qr" ? null : shown.fields.map(fieldRow),
       shown.login === "qr" ? (0, import_react59.createElement)("div", { className: "bt-im-qr-row" }, (0, import_react59.createElement)(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === "qr" ? null : (0, import_react59.createElement)(
@@ -44574,6 +44585,7 @@ var ACCESS_SCENES = [
 ];
 var WHO = [["paired", "Approved people"], ["everyone", "Everyone"]];
 var COMMANDS = [["all", "Everyone who can talk"], ["owner", "Only me"]];
+var NEW_CHATS = [["own", "A Bot each"], ["default", "To the default Bot"]];
 function Choice({ label, options, value, disabled, onPick }) {
   return (0, import_react59.createElement)(
     Row3,
@@ -44613,38 +44625,6 @@ function useRun() {
   };
   return { busy, error, run: run2 };
 }
-function FeishuExecution({ roster, actions, botIds, run: run2 }) {
-  const [selected, setSelected] = (0, import_react59.useState)(null);
-  const bots = botIds.map((id) => roster.bots.find((bot2) => bot2.id === id)).filter(Boolean);
-  const bot = bots.find((item) => item.id === selected) ?? bots[0];
-  if (!bot) return null;
-  return (0, import_react59.createElement)(
-    "section",
-    { className: "bt-set-section" },
-    (0, import_react59.createElement)("h3", null, t("Bot execution settings")),
-    (0, import_react59.createElement)(
-      "div",
-      { className: "bt-set-card" },
-      (0, import_react59.createElement)(
-        Row3,
-        { label: t("Bot") },
-        (0, import_react59.createElement)(
-          "select",
-          { className: "bt-input", "aria-label": t("Bot"), value: bot.id, onChange: (event) => setSelected(event.target.value) },
-          bots.map((item) => (0, import_react59.createElement)("option", { key: item.id, value: item.id }, item.name))
-        )
-      ),
-      (0, import_react59.createElement)(Row3, { label: t("Model") }, (0, import_react59.createElement)(ModelMenu, { key: bot.id, bot, roster, actions, run: run2 })),
-      (0, import_react59.createElement)(Row3, { label: t("Working folder") }, (0, import_react59.createElement)(FolderMenu, {
-        key: bot.id,
-        value: bot.workDir,
-        actions,
-        run: run2,
-        onPick: (workDir) => run2(actions.updateBot(bot.id, { workDir }))
-      }))
-    )
-  );
-}
 function DetailView({ conn, status, roster, actions, onBack, renderFeishuSettings }) {
   const shown = platformOf(conn.platform);
   const { busy, error, run: run2 } = useRun();
@@ -44659,7 +44639,6 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
     void run2(task());
   };
   const chats = Object.entries(conn.chats ?? {});
-  const botIds = [...new Set([conn.botId, ...chats.map(([, chat]) => chat.target?.botId)].filter(Boolean))];
   const feishu = conn.platform === "feishu" && conn.dshImBotId && renderFeishuSettings;
   return (0, import_react59.createElement)(
     Subview2,
@@ -44685,11 +44664,10 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
           (0, import_react59.createElement)(Switch, { on: conn.enabled, label: t("Enabled"), disabled: busy, onChange: (on) => run2(actions.imUpdate(conn.id, { enabled: on })) })
         )
       ),
-      (0, import_react59.createElement)(Row3, { label: t("Talks to") }, (0, import_react59.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Talks to"), disabled: busy, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      (0, import_react59.createElement)(Row3, { label: t("A Bot for each chat") }, (0, import_react59.createElement)(Switch, { on: conn.chatBots !== false, label: t("A Bot for each chat"), disabled: busy, onChange: (on) => run2(actions.imUpdate(conn.id, { chatBots: on })) }))
+      (0, import_react59.createElement)(Row3, { label: t("Default Bot") }, (0, import_react59.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Default Bot"), disabled: busy, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
+      (0, import_react59.createElement)(Choice, { label: "New chats", options: NEW_CHATS, value: conn.chatBots === false ? "default" : "own", disabled: busy, onPick: (choice) => run2(actions.imUpdate(conn.id, { chatBots: choice === "own" })) })
     ),
     (0, import_react59.createElement)(Access, { conn, busy, run: run2, actions }),
-    feishu ? (0, import_react59.createElement)(FeishuExecution, { roster, actions, botIds, run: run2 }) : null,
     conn.requests.length > 0 ? (0, import_react59.createElement)(
       "section",
       { className: "bt-set-section" },
@@ -44744,8 +44722,11 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
               rooms: true,
               label: t("Bound to"),
               disabled: busy,
-              // A private chat without a target of its own answers through the IM bot's Bot.
-              fallback: chat.kind === "direct" ? roster.bots.find((bot) => bot.id === conn.botId) : void 0,
+              // A private chat without a target of its own answers through the IM bot's Bot, and so does a group set to follow it.
+              fallback: roster.bots.find((bot) => bot.id === conn.botId),
+              follows: chat.kind === "direct" || chat.follow === true,
+              unbound: chat.kind === "group",
+              onFollow: () => run2(actions.imChat(conn.id, { chatKey: key, follow: true })),
               onPick: (target) => run2(actions.imChat(conn.id, { chatKey: key, target }))
             }),
             (0, import_react59.createElement)("button", { type: "button", className: "bt-mini bt-im-danger", "data-confirm": confirm === `c:${key}` || void 0, disabled: busy, onClick: () => ask(`c:${key}`, () => actions.imChat(conn.id, { chatKey: key, remove: true })) }, confirm === `c:${key}` ? t("Remove?") : t("Remove"))
@@ -44783,7 +44764,7 @@ function BotRow2({ conn, status, roster, onOpen }) {
       "span",
       { className: "bt-set-copy" },
       (0, import_react59.createElement)("span", { className: "bt-im-title" }, t(conn.account?.name ?? shown.name)),
-      (0, import_react59.createElement)("span", { className: "bt-im-status" }, (0, import_react59.createElement)(Dot, { state }), [t(shown.name), stateText2(conn, status), bot ? t("Talks to {bot}", { bot: bot.name }) : null].filter(Boolean).join(" · "))
+      (0, import_react59.createElement)("span", { className: "bt-im-status" }, (0, import_react59.createElement)(Dot, { state }), [t(shown.name), stateText2(conn, status), bot ? t("Default Bot {bot}", { bot: bot.name }) : null].filter(Boolean).join(" · "))
     ),
     waiting > 0 ? (0, import_react59.createElement)("span", { className: "bt-im-count", "aria-label": t("{count} waiting for approval", { count: waiting }) }, waiting) : null,
     (0, import_react59.createElement)("span", { className: "bt-chevron" }, (0, import_react59.createElement)(ChevronRightIcon))
@@ -44823,7 +44804,7 @@ function AvailableRow({ entry, roster, busy, onPick }) {
     (0, import_react59.createElement)(
       "span",
       { className: "bt-set-control" },
-      (0, import_react59.createElement)(TargetMenu, { value: null, roster, label: t("Talks to"), disabled: busy, onPick: (next) => next?.botId && onPick(next.botId) })
+      (0, import_react59.createElement)(TargetMenu, { value: null, roster, label: t("Default Bot"), disabled: busy, onPick: (next) => next?.botId && onPick(next.botId) })
     )
   );
 }

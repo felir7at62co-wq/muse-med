@@ -218,12 +218,13 @@ test('unpaired DM asks once, allow pairs it, next message prompts the Bot', asyn
   assert.deepEqual(s.prompts[0].content, [{ type: 'text', text: 'do a thing' }])
 })
 
-test('with chat Bots off, an unbound group mention replies unbound and records the chat; binding routes mentions', async (t) => {
+test('a group set to not bound replies unbound to a mention; binding routes mentions', async (t) => {
   const s = await start()
   t.after(s.stop)
   const conn = await add(s)
   s.rt.state.im.connections[conn.id].paired.push({ id: 'u1', name: 'User u1', at: 1 })
   s.rt.state.im.connections[conn.id].chatBots = false
+  s.rt.state.im.connections[conn.id].chats = { g1: { kind: 'group', title: 'Group One', manual: true, at: 1 } }
   await s.rt.save()
   await gm(s, 'u1', 'hi all', { mentioned: false })
   assert.equal(s.fake.sent.length, 0)
@@ -2157,8 +2158,7 @@ test('a group attachment uploads under the group current Session, not the id it 
   s.rt.state.im.connections[conn.id].paired.push({ id: 'u1', name: 'User u1', at: 1 })
   s.rt.state.im.connections[conn.id].chatBots = false
   await s.rt.save()
-  // The chat is recorded by the first mention; binding then points it at the group.
-  await gm(s, 'u1', '@fakebot hello group')
+  s.rt.state.im.connections[conn.id].chats = { g1: { kind: 'group', title: 'Group One', manual: true, at: 1 } }
   await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', target: { roomId: 'r1' } })
   await gm(s, 'u1', 'see the plan', { files: [{ name: 'plan.txt', data: Buffer.from('plan') }] })
   assert.deepEqual(uploads, [{ sessionId: 'r1-part2', name: 'plan.txt' }], 'the receipt goes to the Session that takes the message')
@@ -2424,6 +2424,66 @@ test('binding a chat set to no target clears that choice', async (t) => {
   assert.deepEqual([chats.g1.target, chats.g1.manual], [{ roomId: 'r1' }, undefined])
   await dm(s, 'u1', 'to the writer')
   assert.equal(s.prompts.at(-1).sessionId, 'b')
+})
+
+test('new groups follow the connection Bot when new chats go to it, and later changes leave them there', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const conn = await add(s)
+  await pairAll(s, conn, 'u1')
+  await s.rt.imEndpoint('im-update', { id: conn.id, chatBots: false })
+  const before = Object.keys(s.rt.state.bots).length
+  await gm(s, 'u1', 'first')
+  assert.equal(s.prompts.at(-1).sessionId, 'a')
+  const chat = () => s.rt.state.im.connections[conn.id].chats.g1
+  assert.deepEqual([chat().target, chat().manual, chat().follow], [undefined, true, true])
+  // Another default Bot answers from then on.
+  await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  await gm(s, 'u1', 'second')
+  assert.equal(s.prompts.at(-1).sessionId, 'b')
+  // A Bot for each new chat does not take over a group that follows.
+  await s.rt.imEndpoint('im-update', { id: conn.id, chatBots: true })
+  await gm(s, 'u1', 'third')
+  assert.equal(s.prompts.at(-1).sessionId, 'b')
+  assert.equal(Object.keys(s.rt.state.bots).length, before, 'no Bot was made')
+})
+
+test('a group follows the connection Bot by choice, and binding or not bound ends it', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const conn = await add(s)
+  await pairAll(s, conn, 'u1')
+  await gm(s, 'u1', 'hi')
+  assert.ok(botNamed(s, 'Group One'))
+  const chat = () => s.rt.state.im.connections[conn.id].chats.g1
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', follow: true })
+  await gm(s, 'u1', 'to the connection Bot')
+  assert.equal(s.prompts.at(-1).sessionId, 'a')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', target: { botId: 'b' } })
+  assert.deepEqual([chat().target, chat().manual, chat().follow], [{ botId: 'b' }, undefined, undefined])
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', follow: true })
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', target: null })
+  assert.deepEqual([chat().target, chat().manual, chat().follow], [undefined, true, undefined])
+  await gm(s, 'u1', 'anyone')
+  assert.match(s.fake.sent.at(-1).text, /not bound/)
+})
+
+test('groups recorded before without a target stay unbound, and following private chats stay when each new chat gets a Bot', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const conn = await add(s)
+  await pairAll(s, conn, 'u1')
+  const one = s.rt.state.im.connections[conn.id]
+  one.chatBots = false
+  one.chats = { g1: { kind: 'group', title: 'Group One', at: 1 }, 'dm-u1': { kind: 'direct', title: 'u1', at: 1 } }
+  await s.rt.save()
+  await gm(s, 'u1', 'anyone')
+  assert.match(s.fake.sent.at(-1).text, /not bound/)
+  await s.rt.imEndpoint('im-update', { id: conn.id, chatBots: true })
+  const before = Object.keys(s.rt.state.bots).length
+  await dm(s, 'u1', 'still the same Bot')
+  assert.equal(s.prompts.at(-1).sessionId, 'a')
+  assert.equal(Object.keys(s.rt.state.bots).length, before, 'no Bot was made')
 })
 
 test('with chat Bots off, private chats stay with the connection Bot', async (t) => {

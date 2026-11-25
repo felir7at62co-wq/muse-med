@@ -11,8 +11,7 @@ import { MaskedInput } from './secret-card.js'
 import { Switch } from './bot-settings.js'
 import { Segmented } from './motion.js'
 import { BotAvatar } from './mark.js'
-import { FolderMenu } from './folder-menu.js'
-import { Caret, ModelMenu, useAnchoredMenu } from './model-menu.js'
+import { Caret, useAnchoredMenu } from './model-menu.js'
 import { CheckIcon, ChatsIcon, ChevronLeftIcon, ChevronRightIcon } from './icons.js'
 import { hostText, t } from './i18n.js'
 
@@ -92,36 +91,37 @@ const Dot = ({ state }) => h('span', { className: 'bt-im-dot', 'data-state': sta
 const Tick = ({ on }) => h('span', { className: 'bt-model-tick', 'aria-hidden': true }, on ? h(CheckIcon) : null)
 
 // Who an IM bot or an IM chat talks to: a Bot, or with `rooms` also a group chat.
-// `fallback` is the Bot a chat without a target of its own answers through; the value and
-// the empty choice then show that Bot, marked as following Talks to.
-function TargetMenu({ value, roster, rooms = false, fallback, label, onPick, disabled = false }) {
+// `fallback` is the connection's Bot, offered first and marked as the default; `follows`
+// says the chat answers through it. With `unbound` a chat may also have no target.
+function TargetMenu({ value, roster, rooms = false, fallback, follows = false, unbound = false, label, onPick, onFollow, disabled = false }) {
   const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu()
   const bot = value?.botId !== undefined ? roster.bots.find(entry => entry.id === value.botId) : undefined
   const room = value?.roomId !== undefined ? roster.rooms.find(entry => entry.id === value.roomId) : undefined
-  const follows = fallback !== undefined && value === null
-  const empty = fallback !== undefined ? follows : !bot && !room
+  const following = fallback !== undefined && value === null && follows
+  const empty = !bot && !room && !following
   const pick = (next) => { close(); onPick(next) }
-  const named = bot ?? (follows ? fallback : undefined)
+  const named = bot ?? (following ? fallback : undefined)
   const shown = named ? h(BotAvatar, { bot: named, size: 20, badge: false, live: false }) : room ? h('span', { className: 'bt-im-room' }, h(ChatsIcon)) : null
-  const followMark = h('span', { className: 'bt-model-provider' }, t('Follows “Talks to”'))
+  const followMark = h('span', { className: 'bt-model-provider' }, t('Default Bot'))
+  const none = h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': empty, onClick: () => pick(null) },
+    h('span', { className: 'bt-menu-label' }, t('Not bound')), h(Tick, { on: empty }))
   return h(Fragment, null,
     h('button', { ref: button, type: 'button', className: 'bt-model-trigger bt-im-target', 'aria-haspopup': 'menu', 'aria-expanded': isOpen, 'aria-label': label, disabled, onClick: () => (isOpen ? close() : open()) },
       shown,
       h('span', { className: 'bt-model-name' }, named?.name ?? room?.name ?? t('Not bound')),
-      follows ? followMark : null,
+      following ? followMark : null,
       h(Caret)),
     shownPlace ? createPortal(h('div', { ref: menu, className: `bt-menu bt-model-menu bt-im-menu${shownPlace.bottom !== undefined ? ' bt-menu-up' : ''}`, role: 'menu', 'aria-label': label, style: shownPlace, 'data-leaving': leaving || undefined },
-      rooms || fallback !== undefined ? h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': empty, onClick: () => pick(null) },
-        fallback !== undefined ? h(BotAvatar, { bot: fallback, size: 20, badge: false, live: false }) : null,
-        h('span', { className: 'bt-menu-label' }, fallback?.name ?? t('Not bound')),
-        fallback !== undefined ? followMark : null,
-        h(Tick, { on: empty })) : null,
+      fallback !== undefined ? h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': following, onClick: () => { close(); onFollow() } },
+        h(BotAvatar, { bot: fallback, size: 20, badge: false, live: false }),
+        h('span', { className: 'bt-menu-label' }, fallback.name), followMark, h(Tick, { on: following })) : rooms ? none : null,
       rooms ? h('div', { className: 'bt-model-group', role: 'presentation' }, t('Bots')) : null,
       roster.bots.map(entry => h('button', { key: entry.id, type: 'button', role: 'menuitemradio', 'aria-checked': entry.id === bot?.id, onClick: () => pick({ botId: entry.id }) },
         h(BotAvatar, { bot: entry, size: 20, badge: false, live: false }), h('span', { className: 'bt-menu-label' }, entry.name), h(Tick, { on: entry.id === bot?.id }))),
       rooms && roster.rooms.length > 0 ? h('div', { className: 'bt-model-group', role: 'presentation' }, t('Group chats')) : null,
       rooms ? roster.rooms.map(entry => h('button', { key: entry.id, type: 'button', role: 'menuitemradio', 'aria-checked': entry.id === room?.id, onClick: () => pick({ roomId: entry.id }) },
-        h('span', { className: 'bt-im-room' }, h(ChatsIcon)), h('span', { className: 'bt-menu-label' }, entry.name), h(Tick, { on: entry.id === room?.id }))) : null), document.body) : null)
+        h('span', { className: 'bt-im-room' }, h(ChatsIcon)), h('span', { className: 'bt-menu-label' }, entry.name), h(Tick, { on: entry.id === room?.id }))) : null,
+      fallback !== undefined && unbound ? none : null), document.body) : null)
 }
 
 function Row({ label, children, className }) {
@@ -233,7 +233,7 @@ function AddView({ platform, roster, actions, onBack }) {
   return h(Subview, { title: t(shown.name), onBack },
     h('div', { className: 'bt-im-hero' }, h(ImMark, { id: platform, size: 44 }), h(Guide, { platform, domain: fields.domain })),
     h('div', { className: 'bt-set-card bt-im-form' },
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Talks to'), onPick: next => next?.botId && setBotId(next.botId) })),
+      h(Row, { label: t('Default Bot') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Default Bot'), onPick: next => next?.botId && setBotId(next.botId) })),
       shown.login === 'qr' ? null : shown.fields.map(fieldRow),
       shown.login === 'qr' ? h('div', { className: 'bt-im-qr-row' }, h(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === 'qr' ? null : h('div', { className: 'bt-im-foot' },
@@ -269,6 +269,8 @@ const ACCESS_SCENES = [
 ]
 const WHO = [['paired', 'Approved people'], ['everyone', 'Everyone']]
 const COMMANDS = [['all', 'Everyone who can talk'], ['owner', 'Only me']]
+// Who answers a chat seen for the first time.
+const NEW_CHATS = [['own', 'A Bot each'], ['default', 'To the default Bot']]
 
 function Choice({ label, options, value, disabled, onPick }) {
   return h(Row, { label: t(label) },
@@ -297,24 +299,6 @@ function useRun() {
   return { busy, error, run }
 }
 
-function FeishuExecution({ roster, actions, botIds, run }) {
-  const [selected, setSelected] = useState(null)
-  const bots = botIds.map(id => roster.bots.find(bot => bot.id === id)).filter(Boolean)
-  const bot = bots.find(item => item.id === selected) ?? bots[0]
-  if (!bot) return null
-  return h('section', { className: 'bt-set-section' },
-    h('h3', null, t('Bot execution settings')),
-    h('div', { className: 'bt-set-card' },
-      h(Row, { label: t('Bot') },
-        h('select', { className: 'bt-input', 'aria-label': t('Bot'), value: bot.id, onChange: event => setSelected(event.target.value) },
-          bots.map(item => h('option', { key: item.id, value: item.id }, item.name)))),
-      h(Row, { label: t('Model') }, h(ModelMenu, { key: bot.id, bot, roster, actions, run })),
-      h(Row, { label: t('Working folder') }, h(FolderMenu, {
-        key: bot.id, value: bot.workDir, actions, run,
-        onPick: workDir => run(actions.updateBot(bot.id, { workDir })),
-      }))))
-}
-
 function DetailView({ conn, status, roster, actions, onBack, renderFeishuSettings }) {
   const shown = platformOf(conn.platform)
   const { busy, error, run } = useRun()
@@ -326,7 +310,6 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
     void run(task())
   }
   const chats = Object.entries(conn.chats ?? {})
-  const botIds = [...new Set([conn.botId, ...chats.map(([, chat]) => chat.target?.botId)].filter(Boolean))]
   // The IM plugin's own settings for this connection; it shows them for Feishu.
   const feishu = conn.platform === 'feishu' && conn.dshImBotId && renderFeishuSettings
   return h(Subview, { title: t(conn.account?.name ?? shown.name), onBack },
@@ -340,10 +323,9 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
         h('span', { className: 'bt-set-control' },
           state === 'error' ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy, onClick: () => run(actions.imRetry(conn.id)) }, t('Try again')) : null,
           h(Switch, { on: conn.enabled, label: t('Enabled'), disabled: busy, onChange: on => run(actions.imUpdate(conn.id, { enabled: on })) }))),
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      h(Row, { label: t('A Bot for each chat') }, h(Switch, { on: conn.chatBots !== false, label: t('A Bot for each chat'), disabled: busy, onChange: on => run(actions.imUpdate(conn.id, { chatBots: on })) }))),
+      h(Row, { label: t('Default Bot') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Default Bot'), disabled: busy, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
+      h(Choice, { label: 'New chats', options: NEW_CHATS, value: conn.chatBots === false ? 'default' : 'own', disabled: busy, onPick: choice => run(actions.imUpdate(conn.id, { chatBots: choice === 'own' })) })),
     h(Access, { conn, busy, run, actions }),
-    feishu ? h(FeishuExecution, { roster, actions, botIds, run }) : null,
     conn.requests.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),
       h('div', { className: 'bt-set-card bt-im-attn' }, h(Requests, { conn, run, busy, actions }))) : null,
@@ -372,8 +354,9 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
           h('span', { className: 'bt-set-control' },
             h(TargetMenu, {
               value: chat.target ?? null, roster, rooms: true, label: t('Bound to'), disabled: busy,
-              // A private chat without a target of its own answers through the IM bot's Bot.
-              fallback: chat.kind === 'direct' ? roster.bots.find(bot => bot.id === conn.botId) : undefined,
+              // A private chat without a target of its own answers through the IM bot's Bot, and so does a group set to follow it.
+              fallback: roster.bots.find(bot => bot.id === conn.botId), follows: chat.kind === 'direct' || chat.follow === true, unbound: chat.kind === 'group',
+              onFollow: () => run(actions.imChat(conn.id, { chatKey: key, follow: true })),
               onPick: target => run(actions.imChat(conn.id, { chatKey: key, target })),
             }),
             h('button', { type: 'button', className: 'bt-mini bt-im-danger', 'data-confirm': confirm === `c:${key}` || undefined, disabled: busy, onClick: () => ask(`c:${key}`, () => actions.imChat(conn.id, { chatKey: key, remove: true })) }, confirm === `c:${key}` ? t('Remove?') : t('Remove'))))))) : null,
@@ -394,7 +377,7 @@ function BotRow({ conn, status, roster, onOpen }) {
     h(ImMark, { id: conn.platform, size: 36 }),
     h('span', { className: 'bt-set-copy' },
       h('span', { className: 'bt-im-title' }, t(conn.account?.name ?? shown.name)),
-      h('span', { className: 'bt-im-status' }, h(Dot, { state }), [t(shown.name), stateText(conn, status), bot ? t('Talks to {bot}', { bot: bot.name }) : null].filter(Boolean).join(' · '))),
+      h('span', { className: 'bt-im-status' }, h(Dot, { state }), [t(shown.name), stateText(conn, status), bot ? t('Default Bot {bot}', { bot: bot.name }) : null].filter(Boolean).join(' · '))),
     waiting > 0 ? h('span', { className: 'bt-im-count', 'aria-label': t('{count} waiting for approval', { count: waiting }) }, waiting) : null,
     h('span', { className: 'bt-chevron' }, h(ChevronRightIcon)))
 }
@@ -419,7 +402,7 @@ function AvailableRow({ entry, roster, busy, onPick }) {
       h('span', { className: 'bt-im-title' }, entry.name),
       h('span', { className: 'bt-im-status' }, h(Dot, { state }), t(shown.name))),
     h('span', { className: 'bt-set-control' },
-      h(TargetMenu, { value: null, roster, label: t('Talks to'), disabled: busy, onPick: next => next?.botId && onPick(next.botId) })))
+      h(TargetMenu, { value: null, roster, label: t('Default Bot'), disabled: busy, onPick: next => next?.botId && onPick(next.botId) })))
 }
 
 export function ImPage({ roster, actions, renderFeishuSettings, openImPlugin }) {

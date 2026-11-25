@@ -41,7 +41,7 @@ function openConnection(t, conn) {
   })
   const sent = []
   // The page runs in its own realm: a clone gives its bodies this realm's prototypes.
-  const actions = { imChat: (id, body) => { sent.push([id, structuredClone(body)]); return Promise.resolve(true) } }
+  const actions = { imChat: (id, body) => { sent.push([id, structuredClone(body)]); return Promise.resolve(true) }, imUpdate: (id, body) => { sent.push([id, structuredClone(body)]); return Promise.resolve(true) } }
   const roster = { bots, rooms, im: { connections: [conn], platforms: ['feishu'] }, imStatus: { [conn.id]: { state: 'ready' } } }
   const container = dom.window.document.querySelector('main')
   const root = createRoot(container)
@@ -64,7 +64,7 @@ function openConnection(t, conn) {
       item, name: textIn(item, '.bt-menu-label'), mark: textIn(item, '.bt-model-provider'), checked: item.getAttribute('aria-checked') === 'true',
     }))
   }
-  return { rows, shown, openMenu, sent }
+  return { rows, shown, openMenu, sent, container }
 }
 
 const chats = {
@@ -80,19 +80,19 @@ test('every chat row, group or private, has the same Bot picker', async t => {
   for (const row of Object.values(rows)) assert.equal(row.querySelector('.bt-im-target')?.getAttribute('aria-label'), 'Bound to')
   assert.deepEqual(page.shown(rows['Ops group'].querySelector('.bt-im-target')), { name: 'Writer', mark: null })
   assert.deepEqual(page.shown(rows.Guest.querySelector('.bt-im-target')), { name: 'Writer', mark: null })
-  // A group's empty choice stays Not bound.
+  // A group can also have no target; a private chat always has one.
   assert.deepEqual(page.openMenu(rows['Ops group']).map(({ name, mark }) => [name, mark]), [
-    ['Not bound', null], ['Muse', null], ['Writer', null], ['Story room', null],
+    ['Muse', 'Default Bot'], ['Muse', null], ['Writer', null], ['Story room', null], ['Not bound', null],
   ])
 })
 
-test('a private chat without a target of its own shows the connection\'s Bot as following Talks to', async t => {
+test('a private chat without a target of its own shows the connection\'s Bot as the default', async t => {
   const page = openConnection(t, connection(chats))
   const owner = page.rows().Owner
-  assert.deepEqual(page.shown(owner.querySelector('.bt-im-target')), { name: 'Muse', mark: 'Follows “Talks to”' })
+  assert.deepEqual(page.shown(owner.querySelector('.bt-im-target')), { name: 'Muse', mark: 'Default Bot' })
   const menu = page.openMenu(owner)
   assert.deepEqual(menu.map(({ name, mark, checked }) => [name, mark, checked]), [
-    ['Muse', 'Follows “Talks to”', true], ['Muse', null, false], ['Writer', null, false], ['Story room', null, false],
+    ['Muse', 'Default Bot', true], ['Muse', null, false], ['Writer', null, false], ['Story room', null, false],
   ])
 })
 
@@ -110,17 +110,48 @@ test('a private chat whose connection has no Bot is not bound', async t => {
   assert.deepEqual(page.openMenu(owner)[0].name, 'Not bound')
 })
 
-test('picking a Bot binds a private chat, and picking the follow choice clears its binding', async t => {
+test('picking a Bot binds a private chat, and picking the default Bot clears its binding', async t => {
   const page = openConnection(t, connection(chats))
   const writer = page.openMenu(page.rows().Owner).find(entry => entry.name === 'Writer' && !entry.checked)
   await act(async () => writer.item.click())
   const follow = page.openMenu(page.rows().Guest)[0]
-  assert.deepEqual([follow.name, follow.mark, follow.checked], ['Muse', 'Follows “Talks to”', false])
+  assert.deepEqual([follow.name, follow.mark, follow.checked], ['Muse', 'Default Bot', false])
   await act(async () => follow.item.click())
   assert.deepEqual(page.sent, [
     ['im_test', { chatKey: 'chat-owner', target: { botId: 'bot-writer' } }],
-    ['im_test', { chatKey: 'chat-guest', target: null }],
+    ['im_test', { chatKey: 'chat-guest', follow: true }],
   ])
+})
+
+test('a group follows the default Bot only when it is set to, and can be set to no target', async t => {
+  const page = openConnection(t, connection({
+    'chat-new': { kind: 'group', title: 'New group', manual: true, follow: true },
+    'chat-off': { kind: 'group', title: 'Quiet group', manual: true },
+  }))
+  const rows = page.rows()
+  assert.deepEqual(page.shown(rows['New group'].querySelector('.bt-im-target')), { name: 'Muse', mark: 'Default Bot' })
+  assert.deepEqual(page.shown(rows['Quiet group'].querySelector('.bt-im-target')), { name: 'Not bound', mark: null })
+  const quiet = page.openMenu(rows['Quiet group'])
+  assert.deepEqual(quiet.filter(entry => entry.checked).map(entry => entry.name), ['Not bound'])
+  const follow = quiet[0]
+  await act(async () => follow.item.click())
+  const none = page.openMenu(page.rows()['New group']).at(-1)
+  assert.equal(none.name, 'Not bound')
+  await act(async () => none.item.click())
+  assert.deepEqual(page.sent, [
+    ['im_test', { chatKey: 'chat-off', follow: true }],
+    ['im_test', { chatKey: 'chat-new', target: null }],
+  ])
+})
+
+test('the page has one default Bot and one choice for new chats, and no settings of other Bots', async t => {
+  const page = openConnection(t, connection(chats))
+  assert.deepEqual([...page.container.querySelectorAll('.bt-set-card select')], [])
+  assert.deepEqual([...page.container.querySelectorAll('.bt-im-target')].map(node => node.getAttribute('aria-label')), ['Default Bot', 'Bound to', 'Bound to', 'Bound to'])
+  const choices = [...page.container.querySelectorAll('button[aria-pressed]')].filter(node => ['A Bot each', 'To the default Bot'].includes(node.textContent))
+  assert.deepEqual(choices.map(node => [node.textContent, node.getAttribute('aria-pressed')]), [['A Bot each', 'false'], ['To the default Bot', 'true']])
+  await act(async () => choices[0].click())
+  assert.deepEqual(page.sent, [['im_test', { chatBots: true }]])
 })
 
 test('dsh-im accounts that no connection takes are listed with a Bot picker that links them', async t => {
@@ -155,7 +186,7 @@ test('dsh-im accounts that no connection takes are listed with a Bot picker that
   const rows = [...container.querySelectorAll('.bt-im-bot')]
   assert.deepEqual(rows.map(row => [row.querySelector('.bt-im-title').textContent, row.querySelector('.bt-im-status').textContent, row.getAttribute('data-state')]),
     [['Studio WeChat', 'WeChat', 'ready'], ['HR app', 'WeCom app', 'connecting']])
-  assert.equal(rows[0].querySelector('.bt-im-target').getAttribute('aria-label'), 'Talks to')
+  assert.equal(rows[0].querySelector('.bt-im-target').getAttribute('aria-label'), 'Default Bot')
   act(() => rows[0].querySelector('.bt-im-target').click())
   const writer = [...dom.window.document.querySelectorAll('.bt-im-menu:not([data-leaving]) [role=menuitemradio]')].find(item => item.textContent.includes('Writer'))
   await act(async () => writer.click())

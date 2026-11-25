@@ -521,14 +521,10 @@ export function install(rt) {
     }
     return adapter
   }
-  const targetsOf = (conn) => {
-    const out = []
-    for (const [chatKey, chat] of Object.entries(conn.chats ?? {})) {
-      const target = chat.target ?? (chat.kind === 'direct' ? { botId: conn.botId } : undefined)
-      out.push({ chatKey, chat, target })
-    }
-    return out
-  }
+  // What a chat is bound to. Without a binding a private chat, and a group set to follow it,
+  // answers through the connection's Bot; any other group has no target.
+  const targetOf = (conn, chat) => chat.target ?? (chat.kind === 'direct' || chat.follow === true ? { botId: conn.botId } : undefined)
+  const targetsOf = conn => Object.entries(conn.chats ?? {}).map(([chatKey, chat]) => ({ chatKey, chat, target: targetOf(conn, chat) }))
 
   // ------------------------------------------------------------ reply origin
   // A reply leaves the app only for the chat that asked for the turn that produced it.
@@ -565,12 +561,11 @@ export function install(rt) {
     feishuTurns.delete(sessionId)
   }
 
-  // The target a chat currently points at, as a comparable string. A direct chat falls
-  // back to the connection's Bot; an unbound group chat has no target.
+  // The target a chat currently points at, as a comparable string.
   const bindingOf = (conn, chatKey) => {
     const chat = conn?.chats?.[chatKey]
     if (chat === undefined) return undefined
-    const target = chat.target ?? (chat.kind === 'direct' ? { botId: conn.botId } : undefined)
+    const target = targetOf(conn, chat)
     if (target?.botId !== undefined) return `bot:${target.botId}`
     if (target?.roomId !== undefined) return `room:${target.roomId}`
     return undefined
@@ -664,7 +659,7 @@ export function install(rt) {
   const chatOfBot = botId => rt.botOf(botId) === undefined ? undefined : rt.chatOf(botId)
   // A card answered here continues that turn: its replies belong to this chat too.
   const claimChat = (conn, chat, senderId) => {
-    const target = conn.chats?.[chat.key]?.target ?? (chat.kind === 'direct' ? { botId: conn.botId } : undefined)
+    const target = targetOf(conn, conn.chats?.[chat.key] ?? chat)
     const sessionId = target?.roomId !== undefined ? (rt.roomOf(target.roomId)?.sessionId ?? target.roomId) : chatOfBot(target?.botId)
     claimOrigin(sessionId, conn.id, chat.key, senderId, undefined, chat.reply)
   }
@@ -839,7 +834,7 @@ export function install(rt) {
     return undefined
   }
   const resolveTarget = (conn, chat) => {
-    const target = chat.target ?? (chat.kind === 'direct' ? { botId: conn.botId } : undefined)
+    const target = targetOf(conn, chat)
     if (target?.botId !== undefined && rt.botOf(target.botId) !== undefined) return target
     if (target?.roomId !== undefined && rt.roomOf(target.roomId) !== undefined) return target
     return undefined
@@ -850,10 +845,12 @@ export function install(rt) {
   // filed under the platform's sidebar section, so every group and every private chat,
   // the connection owner's included, keeps its own context and memory. A private chat
   // without a binding (the owner's, before chat Bots covered it) gets one on its next
-  // message. A chat whose own Bot was deleted gets a new one; `chatBots: false` leaves
-  // chats to bindings made by hand, and private chats to the connection's Bot. A chat
-  // set to no target in Settings → IM (`manual`) keeps that choice: a private chat stays
-  // with the connection's Bot and a group stays unbound until someone binds it.
+  // message. A chat whose own Bot was deleted gets a new one. With `chatBots: false` a chat
+  // seen for the first time follows the connection's Bot instead, and keeps following it
+  // when the setting changes. `manual` records that a chat has no target on purpose, so it gets no Bot
+  // of its own: a private chat, or a group with `follow`, answers through the connection's
+  // Bot, and any other group stays unbound until someone binds it.
+  const newChat = (conn, fields) => ({ ...fields, at: Date.now(), ...(conn.chatBots === false ? { manual: true, ...(fields.kind === 'group' ? { follow: true } : {}) } : {}) })
   const wantsOwnBot = (conn, chat) => conn.chatBots !== false
     && (chat.target === undefined ? chat.manual !== true : chat.auto === true && resolveTarget(conn, chat) === undefined)
   const LOCAL_PLATFORM_NAMES = {
@@ -939,7 +936,7 @@ export function install(rt) {
         conn.chats ??= {}
         const chat = conn.chats[item.key]
         if (chat === undefined) {
-          const added = conn.chats[item.key] = { kind: item.kind, title: item.title, at: Date.now() }
+          const added = conn.chats[item.key] = newChat(conn, { kind: item.kind, title: item.title })
           await rt.save()
           await ensureChatBot(conn, item.key, added)
         } else if (item.title && chat.title !== item.title) {
@@ -1056,7 +1053,7 @@ export function install(rt) {
     if (msg.chat.kind === 'group' && !msg.mentioned
       && !(msg.allowKnownGroup && conn.chats[msg.chat.key] !== undefined)) return
     if (conn.chats[msg.chat.key] === undefined) {
-      conn.chats[msg.chat.key] = { kind: msg.chat.kind, title: msg.chat.title, at: Date.now() }
+      conn.chats[msg.chat.key] = newChat(conn, { kind: msg.chat.kind, title: msg.chat.title })
       await rt.save()
     }
     let body = String(msg.text ?? '').trim()
@@ -1772,7 +1769,13 @@ export function install(rt) {
         conn.botId = bot.id
       }
       if (body.enabled !== undefined) conn.enabled = body.enabled === true
-      if (body.chatBots !== undefined) conn.chatBots = body.chatBots === true
+      if (body.chatBots !== undefined) {
+        // Private chats that answered through the connection's Bot keep doing so.
+        if (body.chatBots === true && conn.chatBots === false) {
+          for (const chat of Object.values(conn.chats ?? {})) if (chat.kind === 'direct' && chat.target === undefined) chat.manual = true
+        }
+        conn.chatBots = body.chatBots === true
+      }
       if (body.access !== undefined) {
         const next = { direct: sceneOf(conn, 'direct'), group: sceneOf(conn, 'group') }
         for (const scene of ['direct', 'group']) {
@@ -1830,7 +1833,7 @@ export function install(rt) {
       if (body.allow === true) {
         conn.paired = [...(conn.paired ?? []), { id: request.id, name: request.name, at: Date.now() }]
         conn.chats ??= {}
-        conn.chats[request.chatKey] ??= { kind: request.chatKind, title: request.chatKind === 'group' ? (request.chatTitle ?? request.name) : request.name, ...(request.chatKind === 'direct' ? { personId: request.id } : {}), ...(request.route !== undefined ? { route: request.route } : {}), at: Date.now() }
+        conn.chats[request.chatKey] ??= newChat(conn, { kind: request.chatKind, title: request.chatKind === 'group' ? (request.chatTitle ?? request.name) : request.name, ...(request.chatKind === 'direct' ? { personId: request.id } : {}), ...(request.route !== undefined ? { route: request.route } : {}) })
         await rt.save()
         const chat = conn.chats[request.chatKey]
         await ensureChatBot(conn, request.chatKey, chat, request.name)
@@ -1869,18 +1872,22 @@ export function install(rt) {
       if (chat === undefined) throw new Error('No such chat')
       if (body.remove === true) {
         delete conn.chats[String(body.chatKey ?? '')]
-      } else if (body.target === null) {
+      } else if (body.target === null || body.follow === true) {
         // No target, chosen by hand: chat Bots leave the chat alone (see `wantsOwnBot`), and
-        // `botName` belongs to an automatic Bot the chat no longer has.
+        // `botName` belongs to an automatic Bot the chat no longer has. `follow` sets a group
+        // to the connection's Bot, as a private chat without a target always is.
         delete chat.target
         delete chat.botName
         chat.manual = true
+        if (body.follow === true && chat.kind === 'group') chat.follow = true
+        else delete chat.follow
       } else if (body.target !== undefined) {
         const target = body.target
         if (target.botId !== undefined && rt.botOf(target.botId) === undefined) throw new Error('Choose a Bot or a group')
         if (target.roomId !== undefined && rt.roomOf(target.roomId) === undefined) throw new Error('Choose a Bot or a group')
         chat.target = target.botId !== undefined ? { botId: String(target.botId) } : { roomId: String(target.roomId) }
         delete chat.manual
+        delete chat.follow
       }
       await rt.save()
       return true
