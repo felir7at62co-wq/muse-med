@@ -1,5 +1,5 @@
 # One person's own Muse Web host, instance name = that person's 16-hex Muse account id.
-# person.sh writes muse-person@<id>.service.d/release.conf (ExecStart, release and runtime binds) and
+# person.sh writes muse-person@<id>.service.d/release.conf (ExecStart, release binds, the one port it may bind) and
 # /etc/muse-person/<id>.env (paths only). The host listens on 127.0.0.1; only muse-person-web forwards to it.
 [Unit]
 Description=Muse for one person (%i), private on loopback
@@ -25,7 +25,9 @@ TasksMax=512
 # Under memory pressure the kernel ends a person's Muse before the account gateway or Jingliu.
 OOMScoreAdjust=500
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=yes
 ProtectProc=invisible
@@ -34,12 +36,18 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 LockPersonality=yes
+# The host may listen only on its own loopback port (release.conf adds SocketBindAllow=tcp:<port>), so it can never
+# take over another person's port, or the gateway's while that restarts.
+SocketBindDeny=any
 # Only this person's directory and the read-only trees named in release.conf are visible under these roots.
 TemporaryFileSystem=/opt:ro /srv:ro /var/lib:ro /var/cache:ro /mnt:ro /media:ro
 BindPaths=/var/lib/muse-person/%i
 BindReadOnlyPaths=/opt/muse/cloud/runtime /opt/muse/cloud/config/cloud.patch.yml /opt/muse/person/person.patch.yml /opt/muse/person/people/%i.patch.yml
-InaccessiblePaths=-/etc/muse -/etc/muse-central-web -/etc/muse-console -/etc/muse-person -/etc/muse-person-web -/etc/nginx -/etc/systemd/system -/var/log -/run/muse-central-web-auth -/run/muse-person-web-auth
+InaccessiblePaths=-/etc/muse -/etc/muse-central-web -/etc/muse-console -/etc/muse-person -/etc/muse-person-web -/etc/nginx -/etc/systemd/system -/var/log -/run/muse-central-web-auth -/run/muse-person-web-auth -/run/dbus -/run/systemd/transient -/run/docker -/run/docker.sock -/run/containerd
 
 [Install]
 WantedBy=multi-user.target

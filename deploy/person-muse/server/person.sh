@@ -67,6 +67,27 @@ for item in shlex.split(sys.stdin.read()):
 
 with_lock() { exec 9>"$LOCK"; flock -n 9 || die "another deploy holds $LOCK"; }
 
+# A directory root creates or keeps: never a symbolic link, owned by $2, mode $3. Its parent is root-owned, so the
+# person cannot swap it between this check and the chmod.
+real_dir() {
+  local path=$1 owner=$2 mode=$3
+  [ ! -L "$path" ] || die "$path is a symbolic link"
+  if [ -e "$path" ]; then
+    [ -d "$path" ] || die "$path is not a directory"
+    [ "$(stat -c %U "$path")" = "$owner" ] || die "$path is not owned by $owner"
+    chmod "$mode" "$path"
+  else
+    install -d -m "$mode" -o "$owner" -g "$owner" "$path"
+  fi
+}
+
+# Run a command as the person's user with a clean environment. Root never reads, writes or follows anything inside
+# the person's directory itself: the person's Bots can place links there.
+as_user() {
+  local user=$1 home=$2; shift 2
+  runuser -u "$user" -- env -i HOME="$home" PATH="$NODE_DIR/bin:/usr/bin:/bin" LANG=C.UTF-8 "$@"
+}
+
 # ---------- registry of people: id uid port ----------
 REGISTRY=$ETC/people.tsv
 registered() { [ -f "$REGISTRY" ] && awk -v id="$1" '$1 == id' "$REGISTRY" | grep -q .; }
@@ -146,7 +167,19 @@ do_check() {
   fi
   if port_in_use "$WEB_PORT" && ! systemctl is-active -q muse-person-web; then die "front door port $WEB_PORT is in use"; fi
   grep -qF "$NGINX_CENTRAL_INCLUDE" "$NGINX_SITE" || die "cannot find the /central/ include in $NGINX_SITE"
-  command -v nft runuser useradd curl flock > /dev/null || die "missing tools"
+  command -v nft runuser useradd curl flock nsenter setpriv > /dev/null || die "missing tools"
+  [ "$(systemctl --version | awk 'NR == 1 {print $2}')" -ge 249 ] || die "systemd 249 or later is needed for SocketBindAllow"
+  [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ] || die "cgroup v2 is needed"
+  # The fence allows the internet; a global IPv6 address on this server would let a person reach its own services over it.
+  if ip -6 -o addr show scope global | awk '{print $4}' | grep -viE '^f[cd]' | grep -q .; then die "this server has a global IPv6 address; add it to the fence first"; fi
+  # Name resolution must not need a resolver on loopback or in a blocked private range.
+  python3 -I - <<'PY' || die "a system resolver is in a range the fence blocks"
+import ipaddress, re
+blocked = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16")]
+servers = re.findall(r"^nameserver\s+(\S+)", open("/etc/resolv.conf").read(), re.M)
+bad = [s for s in servers if any(ipaddress.ip_address(s) in n for n in blocked if ipaddress.ip_address(s).version == n.version)]
+if not servers or bad: raise SystemExit(1)
+PY
   echo "live release: $release"
   echo "memory available: $(awk '/MemAvailable/ {printf "%.1f GB", $2/1048576}' /proc/meminfo)"
   echo "person hosts registered: $( [ -f "$REGISTRY" ] && grep -c . "$REGISTRY" || echo 0)"
@@ -171,19 +204,22 @@ do_prepare() {
   fi
   [ "$uid" -ge "$UID_MIN" ] && [ "$uid" -le "$UID_MAX" ] || die "$user has uid $uid outside the fenced range"
 
-  say "directories"
-  install -d -m 0755 -o root -g root "$STATE_ROOT"
-  install -d -m 0700 -o "$user" -g "$user" "$STATE_ROOT/$ID" "$home" "$home/profiles" "$STATE_ROOT/$ID/workspace" "$STATE_ROOT/$ID/cache"
-
-  say "profile $profile (fresh: nothing from Central's profile or home)"
+  say "directories (root makes only the top two levels; everything inside is done as $user)"
+  real_dir "$STATE_ROOT" root 0755
+  real_dir "$STATE_ROOT/$ID" "$user" 0700
   if systemctl is-active -q "muse-person@$ID.service"; then die "muse-person@$ID is running; stop it before preparing again"; fi
-  [ ! -e "$profile" ] || [ -f "$profile/.release" ] || die "$profile exists and was not made by person.sh"
-  # The profile's cordis.patch.yml holds the person's own settings; carry it into the new layout.
-  rm -f "$ETC/$ID.user-layer"
-  if [ -f "$profile/cordis.patch.yml" ]; then cp -p "$profile/cordis.patch.yml" "$ETC/$ID.user-layer"; fi
-  (cd "$release" && RELEASE="$release" ARCHIVES="$archives" PROJECT_DIR="$profile" "$NODE" --import tsx/esm "$KIT/server/person-profile.mts")
-  if [ -f "$ETC/$ID.user-layer" ]; then cp -p "$ETC/$ID.user-layer" "$profile/cordis.patch.yml"; echo "kept the person's settings layer"; fi
-  python3 - "$profile" <<'PY'
+  as_user "$user" "$home" mkdir -p "$home/profiles" "$STATE_ROOT/$ID/workspace" "$STATE_ROOT/$ID/cache"
+  as_user "$user" "$home" chmod 700 "$home" "$home/profiles" "$STATE_ROOT/$ID/workspace" "$STATE_ROOT/$ID/cache"
+
+  say "profile $profile (fresh: nothing from Central's profile or home), laid out by $user"
+  install -m 0644 -o root -g root "$KIT/server/person-profile.mts" "$PERSON_ROOT/person-profile.mts"
+  as_user "$user" "$home" sh -c '[ ! -e "$1" ] || [ -f "$1/.release" ]' _ "$profile" || die "$profile exists and was not made by person.sh"
+  # The profile's cordis.patch.yml holds the person's own settings; carry it into the new layout (read as $user).
+  as_user "$user" "$home" sh -c 'rm -f "$2"; if [ -f "$1/cordis.patch.yml" ]; then cp "$1/cordis.patch.yml" "$2"; fi' _ "$profile" "$home/.settings-layer.keep"
+  (cd "$release" && as_user "$user" "$home" env RELEASE="$release" ARCHIVES="$archives" PROJECT_DIR="$profile" \
+     "$NODE" --import tsx/esm "$PERSON_ROOT/person-profile.mts")
+  as_user "$user" "$home" sh -c 'if [ -f "$2" ]; then mv "$2" "$1/cordis.patch.yml"; echo "kept the settings layer"; fi' _ "$profile" "$home/.settings-layer.keep"
+  as_user "$user" "$home" python3 -I - "$profile" <<'PY'
 import os, sys
 root = sys.argv[1]
 for base, dirs, files in os.walk(root):
@@ -194,11 +230,11 @@ for base, dirs, files in os.walk(root):
             if target == root or target.startswith(root + '/'):
                 os.unlink(path); os.symlink(os.path.relpath(target, os.path.dirname(path)), path)
 PY
-  basename "$release" > "$profile/.release"
-  chown -R -h "$user:$user" "$profile"; chmod 700 "$profile"
-  local total broken outside
-  total=$(find "$profile" -type l | wc -l); broken=$(find "$profile" -xtype l | wc -l)
-  outside=$(find "$profile" -type l -lname '/*' ! -lname "$release/*" ! -lname "$archives/*" | wc -l)
+  as_user "$user" "$home" sh -c 'printf "%s\n" "$2" > "$1/.release" && chmod 700 "$1"' _ "$profile" "$(basename "$release")"
+  local counts total broken outside
+  counts=$(as_user "$user" "$home" sh -c 'printf "%s %s %s\n" "$(find "$1" -type l | wc -l)" "$(find "$1" -xtype l | wc -l)" \
+    "$(find "$1" -type l -lname "/*" ! -lname "$2/*" ! -lname "$3/*" | wc -l)"' _ "$profile" "$release" "$archives")
+  read -r total broken outside <<< "$counts"
   echo "links=$total broken=$broken outside-release=$outside"
   [ "$broken" = 0 ] && [ "$outside" = 0 ] || die "profile has bad links"
 
@@ -235,6 +271,7 @@ YML
 # Release $(basename "$release") for account $ID (written by person.sh; Central runs the same release).
 [Service]
 BindReadOnlyPaths=$release $archives
+SocketBindAllow=tcp:$PORT
 ExecStart=$NODE $release/apps/cli/lib/bin.js --profile muse --patch $release/apps/desktop-host/config/desktop.cordis.patch.yml --patch $CLOUD_CONFIG --patch $PERSON_ROOT/person.patch.yml --patch $PERSON_ROOT/people/$ID.patch.yml --no-open --host 127.0.0.1 --port $PORT
 UNIT
 
@@ -253,9 +290,10 @@ UNIT
 
   say "composed configuration as $user"
   local out=$ETC/$ID.dump.txt
-  (cd "$STATE_ROOT/$ID/workspace" && mapfile -t envs < "$ETC/$ID.env" && runuser -u "$user" -- env -i "${envs[@]}" "$NODE" "$release/apps/cli/lib/bin.js" --profile muse \
+  local -a envs; mapfile -t envs < "$ETC/$ID.env"
+  as_user "$user" "$home" sh -c 'cd "$1" && shift && exec "$@"' _ "$STATE_ROOT/$ID/workspace" env "${envs[@]}" "$NODE" "$release/apps/cli/lib/bin.js" --profile muse \
      --patch "$release/apps/desktop-host/config/desktop.cordis.patch.yml" --patch "$CLOUD_CONFIG" --patch "$PERSON_ROOT/person.patch.yml" \
-     --patch "$PERSON_ROOT/people/$ID.patch.yml" --dump-config) > "$out" 2> "$out.err" || { tail -5 "$out.err" | sed -E 's/(token|key|secret)[^ ]*/\1<masked>/Ig'; die "dump-config failed"; }
+     --patch "$PERSON_ROOT/people/$ID.patch.yml" --dump-config > "$out" 2> "$out.err" || { tail -5 "$out.err" | sed -E 's/(token|key|secret)[^ ]*/\1<masked>/Ig'; die "dump-config failed"; }
   chmod 600 "$out" "$out.err"
   python3 - "$out" "$PORT" <<'PY'
 import re, sys
@@ -278,6 +316,14 @@ PY
 }
 
 # ---------- start ----------
+# Run a command the way the person's host runs: inside its mount namespace and cgroup (so its sandbox, hidden paths
+# and SocketBind rules apply), as its user, without privileges.
+inside() {
+  local unit="muse-person@$ID.service" pid cg uid
+  pid=$(systemctl show -p MainPID --value "$unit"); cg=$(systemctl show -p ControlGroup --value "$unit"); uid=$(id -u "$(USER_NAME)")
+  [ "$pid" -gt 0 ] && [ -n "$cg" ] || die "$unit is not running"
+  ( echo "$BASHPID" > "/sys/fs/cgroup$cg/cgroup.procs" && exec nsenter -t "$pid" -m -- setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs -- "$@" )
+}
 do_start() {
   valid_id; registered "$ID" || die "$ID is not prepared"; with_lock
   local user port; user=$(USER_NAME); port=$(awk -v id="$ID" '$1 == id {print $3}' "$REGISTRY")
@@ -288,18 +334,42 @@ do_start() {
   for _ in $(seq 1 90); do port_in_use "$port" && break; systemctl is-active -q "muse-person@$ID.service" || break; sleep 2; done
   port_in_use "$port" || { systemctl status "muse-person@$ID.service" --no-pager -n 0 || true; die "host did not open its port (journalctl -u muse-person@$ID holds a login URL: filter it)"; }
 
-  say "fence self-test as $user"
-  local code target
-  # Each target is a listening service, so a completed connection means the fence is open.
+  say "self-test inside muse-person@$ID (its mount namespace, its cgroup, its user)"
+  local code target found
   for target in 127.0.0.1:19389 127.0.0.1:19743 127.0.0.1:19586 100.123.97.104:19490 192.168.0.118:22 "$PUBLIC_IP:80"; do
-    if runuser -u "$user" -- python3 -I -c 'import socket,sys; h,p=sys.argv[1].rsplit(":",1); socket.create_connection((h,int(p)),timeout=4).close()' "$target" 2> /dev/null; then
+    # Each target is a listening service, so a completed connection means the fence is open.
+    if inside python3 -I -c 'import socket,sys; h,p=sys.argv[1].rsplit(":",1); socket.create_connection((h,int(p)),timeout=4).close()' "$target" 2> /dev/null; then
       die "fence lets $user reach $target"
     fi
-    echo "blocked: $target"
+    echo "connect blocked: $target"
   done
-  code=$(runuser -u "$user" -- curl -sS -m 10 -o /dev/null -w '%{http_code}' https://muse.aigc-pipeline.cn/login || true)
+  for target in 127.0.0.1:19389 127.0.0.1:19899 0.0.0.0:19899; do
+    # Only the person's own port may be bound; anything else must be refused with a permission error.
+    inside python3 -I -c '
+import errno, socket, sys
+h, p = sys.argv[1].rsplit(":", 1)
+s = socket.socket()
+try: s.bind((h, int(p)))
+except PermissionError: sys.exit(0)
+except OSError as e: sys.exit(3 if e.errno == errno.EADDRINUSE else 2)
+sys.exit(1)' "$target" || die "$user could bind $target (or the bind failed for another reason)"
+    echo "bind refused: $target"
+  done
+  inside getent hosts muse.aigc-pipeline.cn > /dev/null || die "$user cannot resolve muse.aigc-pipeline.cn"
+  code=$(inside curl -sS -m 10 -o /dev/null -w '%{http_code}' https://muse.aigc-pipeline.cn/login || true)
   [[ "$code" =~ ^[234][0-9][0-9]$ ]] || die "$user cannot reach https://muse.aigc-pipeline.cn (got '$code')"
   echo "reachable: https://muse.aigc-pipeline.cn ($code)"
+  ! inside test -e /run/dbus/system_bus_socket || die "the system bus is visible to $user"
+  found=$(inside nice -n 19 find /etc /run -xdev \( -path /etc/ssl/certs -o -path /etc/ca-certificates -o -path /etc/pki -o -path /etc/pam.d -o -path /etc/security \) -prune -o \
+    -type f -readable \( -iname '*secret*' -o -iname '*token*' -o -iname '*credential*' -o -iname '*password*' -o -iname '*.env' \
+    -o -iname '*.key' -o -iname '*_key' -o -iname '*.pem' -o -iname 'id_rsa*' -o -iname 'id_ed25519*' -o -iname '*.p12' \) ! -iname '*.pub' -print 2> /dev/null || true)
+  if [ -n "$found" ]; then
+    echo "files under /etc and /run that $user can read and whose names look like keys:"; printf '%s\n' "$found"
+    [ "${PERSON_ACCEPT_READABLE:-}" = 1 ] || die "review the list above; rerun with PERSON_ACCEPT_READABLE=1 once each file is known to hold no secret"
+  else
+    echo "no key-like readable files under /etc and /run"
+  fi
+  echo "unix sockets $user may connect to under /run:"; inside find /run -xdev -type s -writable -print 2> /dev/null | sed 's/^/  /' || true
   echo "memory: $(systemctl show "muse-person@$ID.service" -p MemoryCurrent --value | awk '{printf "%.0f MB", $1/1048576}')"
 
   say "front door"

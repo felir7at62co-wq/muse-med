@@ -8,7 +8,7 @@
 
 | 项目 | 用途 |
 |---|---|
-| `muse-person@<账号 ID>.service` | 此人的主机，以 `muse-p-<账号 ID>`（uid 61000–61999）运行在 `127.0.0.1:<端口>`，内存上限 2.5 GB、两个核，内存紧张时最先结束。在 `/opt`、`/srv` 和 `/var/lib` 下只能看到本人目录、发布目录、运行时和两个覆盖配置；其他用户的进程、服务配置和日志不可见。 |
+| `muse-person@<账号 ID>.service` | 此人的主机，以 `muse-p-<账号 ID>`（uid 61000–61999）运行在 `127.0.0.1:<端口>`，内存上限 2.5 GB、两个核，内存紧张时最先结束，只能占用自己的端口。在 `/opt`、`/srv` 和 `/var/lib` 下只能看到本人目录、发布目录、运行时和两个覆盖配置；其他用户的进程、服务配置、系统总线和日志不可见。 |
 | `muse-person-fence.service` | 加载 `/etc/muse-person/fence.nft`：个人主机的进程只能访问互联网和 `muse.aigc-pipeline.cn:443`，不能访问回环服务、私有网络或 tailnet 地址。个人主机依赖此单元。 |
 | `person.patch.yml` | 在中央的 `cloud.patch.yml` 之后应用：关闭飞书通道和中央的飞书聊天映射。生成的 `/opt/muse/person/people/<账号 ID>.patch.yml` 设置回环端口。 |
 | `muse-person-web.service` | `/me/` 入口：以个人模式运行在 `127.0.0.1:19596` 的 [`central-web.mjs`](../../services/muse-accounts/central-web.mjs)。 |
@@ -19,13 +19,13 @@
 
 ## 为一个人开通主机
 
-以 root 在服务器上从已审校提交的解包归档运行 `server/person.sh`。它与云端 Muse 发布共用部署锁。
+以 root 在服务器上从已审校提交的解包归档运行 `server/person.sh`。它与云端 Muse 发布共用部署锁。root 只创建 `/var/lib/muse-person/<账号 ID>`，其中的一切都以本人用户完成，因为本人的 Bot 能在那里放置符号链接。
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
 | 检查 | `person.sh check <账号 ID> <端口>` | 只读的前置检查；端口在 19801–19899。 |
 | 准备 | `person.sh prepare <账号 ID> <端口>` | 用户、目录、配置目录、配置、单元，并以该用户检查组合配置。不启动任何服务。 |
-| 启动 | `person.sh start <账号 ID>` | 围栏、主机、以本人用户进行的围栏自检、Cookie 和回环上的入口。 |
+| 启动 | `person.sh start <账号 ID>` | 围栏、主机，然后在主机的沙箱里以本人用户自检：连不上回环和私有服务、占不了自己以外的端口、能解析域名并访问公开网站、`/etc` 和 `/run` 下没有能读的疑似密钥文件。之后是 Cookie 和回环上的入口。 |
 | 发布 | `person.sh publish` | 把 `/me/` 加入 nginx，检查配置并重新加载，检查 `/me/` 和 `/central/`，并设置单元开机启动。 |
 
 随后本人打开 `/me/`，用飞书登录，并在主机里确认一次本人的 Muse 登录。中央、账号网关和镜流都不重启。
