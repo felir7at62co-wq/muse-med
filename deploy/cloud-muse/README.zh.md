@@ -39,6 +39,10 @@
 
 [收尾脚本](finish.sh)按队列条目中的首个提交 ID 判断该项是否随 `S` 发布。它保留其他服务的条目，并将标为已应用的条目移出留档。若改动通过另一提交合入或被后续条目替代，核对当前队列后按需使用 `--ship "<标题片段>"` 或 `--keep "<标题片段>"`。应用计划时会检查队列哈希、备份原队列并在 `staging/shipped/` 生成发布记录。
 
+## 发布之间保持服务在线
+
+以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口。任何 HTTP 状态都算有应答，所以 Muse 忙着做 Bot 的事不算卡死；连续五次没有应答，或单元不在运行，才算卡死。这时它重启服务，但只在部署锁空闲时重启、每小时最多一次，连续两次重启都没用之后只记录不再重启。重启前它把在途的会话抄进记录。它不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up` 和 `deploy-running`，由巡查读取并上报。有意停服务之前先停定时器。`install.sh --remove` 移除定时器。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。

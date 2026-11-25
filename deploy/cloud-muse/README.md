@@ -39,6 +39,10 @@ Once ready to stop, the switch records `before.json`, stops the service, and mak
 
 [Finish](finish.sh) uses the queue entry's first commit ID to decide whether a queued item shipped in `S`. It keeps entries assigned to other services and moves already applied entries as records. For entries that landed under a different commit or were superseded, review the current queue and use `--ship "<header substring>"` or `--keep "<header substring>"` as needed. Applying the plan checks the queue's hash, saves its previous version, and creates the shipped receipt in `staging/shipped/`.
 
+## Keep the service up between releases
+
+[`health/install.sh`](health/install.sh), run once as root, makes `muse-cloud.service` start at boot and installs a one-minute timer that runs [`health/health.py`](health/health.py). The check probes the web entrance on the tailnet address. Any HTTP status counts as an answer, so a Muse busy with Bot work is never stuck; five runs in a row without an answer, or an inactive unit, count as stuck. It then restarts the service, but only when the deploy lock is free, at most once an hour, and after two restarts that did not help in a row it only records. It copies the sessions in flight into the record before a restart. It reads no secret and sends nothing: `alerts.jsonl` in `/var/log/muse-cloud-health/` holds one JSON line for each of `probe-failing`, `stuck`, `restarted`, `restart-failed`, `restart-skipped`, `recovered`, `gave-up` and `deploy-running`, for the patrol to read and report. Stop the timer before stopping the service on purpose. `install.sh --remove` removes the timer.
+
 ## Roll back and clean up
 
 Run [`./rollback.sh S --check-only`](rollback.sh) to review the rollback plan. Run `./rollback.sh S` after a failed post-switch check. It restores the previous profile, release drop-ins and cloud config, carries back current owner settings, and confirms that the previous client is served. It lifts only the transcription pause set by this release. Use `--restore-state` only to recover from state damage. Restoring the backup replaces Bot and session changes made since the switch.
