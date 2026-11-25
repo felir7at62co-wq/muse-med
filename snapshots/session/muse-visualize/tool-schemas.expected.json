@@ -883,6 +883,34 @@
             "type": "string",
             "description": "page mode: one short line under the launcher title saying what the page lets the user do. Restate it on update."
           },
+          "uses": {
+            "type": "object",
+            "description": "Live sources the card reads with `dshViz.data`, from the list in the `visualize` skill. The card gets no source that is not declared here. On update, restate them; without `uses` the card keeps none.",
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "description": "Source name."
+                    },
+                    "params": {
+                      "type": "object",
+                      "description": "Parameters of that source.",
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ]
+                }
+              }
+            }
+          },
           "path": {
             "type": "string",
             "description": "update only, required: path of the card to patch, exactly as its own call reported it."
