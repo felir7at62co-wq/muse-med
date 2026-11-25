@@ -137,4 +137,8 @@ systemctl start $UNIT
 "${GATE[@]}" ready --expected "$(r nextClientSHA)" --prior-pid "$PRIOR" --timeout 240
 echo "$S pid=$PRIOR->$(systemctl show $UNIT -p MainPID --value) $(date -Is)" > "$OPS/switched.ok"
 PHASE=done
+# Nobody who takes the lock can have changed the old profile after the last look. If someone did, it is kept there.
+if ! cmp -s "$OPS/live-profile.txt" <(LIVE=$BEFORE live_print); then
+  say "ATTENTION: the profile that was live changed while the service stopped; that change is now only in $BEFORE"
+fi
 say "switched. Transcription stays paused until check.sh passes. Old profile: $BEFORE"

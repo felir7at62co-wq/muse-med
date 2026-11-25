@@ -54,7 +54,7 @@ for line in "${PLUGINS[@]}"; do
 done
 printf '%s\n' "${PLUGINS[@]}" | sed '/^$/d' | LC_ALL=C sort > "$OPS/live-plugins.asked"
 if ! done_stage profile; then cp "$OPS/live-plugins.asked" "$OPS/live-plugins"
-else cmp -s "$OPS/live-plugins.asked" "$OPS/live-plugins" || die "the next profile was prepared with another --carry-live/--replace-live choice; remove the profile, carry, dump and rehearsal markers in $OPS/stages to prepare it again"; fi
+else cmp -s "$OPS/live-plugins.asked" "$OPS/live-plugins" || die "the next profile was prepared with another --carry-live/--replace-live choice; remove $OPS/stages/profile.ok to prepare it again"; fi
 [ -f "$OPS/incoming/source.tar.gz" ] || die "source archive missing in $OPS/incoming"
 (cd "$OPS/incoming" && sha256sum -c --quiet SHA256SUMS) || die "incoming checksums do not match"
 
@@ -115,6 +115,7 @@ fi
 if ! done_stage profile; then
   [ ! -e "$NEXT" ] || [ -f "$NEXT/.release-$SHORT" ] || die "$NEXT exists and is not this release's"
   say "prepare $NEXT"
+  rm -f "$OPS/stages/carry.ok" "$OPS/stages/dump.ok" "$OPS/stages/rehearsal.ok"   # they speak of the profile replaced here
   live_print > "$OPS/live-profile.txt" || die "cannot read the live profile"
   cd "$RELEASE"
   RELEASE="$RELEASE" ARCHIVES="$ARCHIVES" PROJECT_DIR="$NEXT" node --import tsx/esm "$OPS/server/prepare-profile.mts"
@@ -308,7 +309,7 @@ YML
   done < <(unit_env)
   systemd-run --unit "$REH_UNIT" --uid=muse-cloud --gid=muse-cloud --working-directory="$TH/workspace" \
     -p RuntimeMaxSec=900 -p PrivateTmp=yes -p ProtectSystem=strict -p ProtectHome=yes -p NoNewPrivileges=yes \
-    -p ReadWritePaths="$TH" -p InaccessiblePaths=/var/lib/muse-cloud -p MemoryMax=6G -p UMask=0077 "${setenv[@]}" \
+    -p ReadWritePaths="$TH" -p InaccessiblePaths=/var/lib/muse-cloud -p MemoryMax=6G -p UMask=0077 -p CPUWeight=20 -p CPUQuota=300% "${setenv[@]}" \
     "$NODE" "$RELEASE/apps/cli/lib/bin.js" --profile muse-cloud --patch "$RELEASE/apps/desktop-host/config/desktop.cordis.patch.yml" \
     --patch "$(dirname "$CONFIG")/cloud.patch.yml.next-$SHORT" --patch "$TH/rehearsal.patch.yml" --no-open --host 127.0.0.1 --port "$REHEARSAL_PORT"
   set +e

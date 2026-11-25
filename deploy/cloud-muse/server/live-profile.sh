@@ -4,7 +4,8 @@
 #
 # Another operation that changes the live profile keeps its activate*.sh under /opt/muse/cloud/operations/<name>/
 # (or one folder deeper, for a retry) and leaves activated.ok, rolled-back.ok or abandoned.ok beside that script
-# when it ends. Until one of them exists the operation counts as waiting.
+# when it ends. Until one of them is newer than the script the operation counts as waiting. Only regular files with
+# that name, at most four folders deep, are seen; what another script changes is still caught by the record below.
 
 # One line per entry of the live profile: type, content hash or link target, path. The service rewrites cordis.yml
 # at each start and the switch carries the owner layer (cordis.patch.yml), so neither counts. Times do not count:
@@ -22,12 +23,14 @@ live_staged() { find "$LIVE/node_modules" -mindepth 1 -maxdepth 1 -type d -name 
 
 # Folders of other operations that have not recorded how they ended.
 pending_operations() {
-  local scripts script dir
+  local scripts script dir result ended
   scripts=$(find "$OPERATIONS" -maxdepth 4 -type f -name 'activate*.sh' -not -path "$OPS/*") || return 1
   while IFS= read -r script; do
     [ -n "$script" ] || continue
     dir=$(dirname "$script")
-    [ -e "$dir/activated.ok" ] || [ -e "$dir/rolled-back.ok" ] || [ -e "$dir/abandoned.ok" ] || printf '%s\n' "$dir"
+    ended=0
+    for result in activated.ok rolled-back.ok abandoned.ok; do [ "$dir/$result" -nt "$script" ] && ended=1; done
+    [ "$ended" = 1 ] || printf '%s\n' "$dir"
   done <<<"$scripts"
 }
 
@@ -39,7 +42,7 @@ live_plugins() {
   local verb name
   while read -r verb name; do
     [ "$verb" = carry ] || continue
-    same_plugin "$name" || die "the next profile does not hold the live $name; prepare again"
+    same_plugin "$name" || die "the next profile does not hold the live $name; $PREPARE_AGAIN"
     echo "carried from live: $name ($(find "$NEXT/node_modules/$name" -type f | wc -l) files, identical)"
   done < "$OPS/live-plugins"
   for name in $OPERATED_PLUGINS; do
@@ -48,6 +51,8 @@ live_plugins() {
   done
 }
 
+PREPARE_AGAIN="remove $OPS/stages/profile.ok and run prepare again"
+
 # Stops the release when a switch would undo or race someone else's change to the live profile.
 live_unchanged() {
   local waiting staged now changed
@@ -55,12 +60,12 @@ live_unchanged() {
   [ -z "$waiting" ] || { printf '%s\n' "$waiting"; die "another operation has not finished; wait until its owner says so and it has activated.ok, rolled-back.ok or abandoned.ok"; }
   staged=$(live_staged) || die "cannot read the live profile"
   [ -z "$staged" ] || { printf '%s\n' "$staged"; die "a plugin change is staged in the live profile; wait until its owner says it is done"; }
-  [ -s "$OPS/live-profile.txt" ] && [ -f "$OPS/live-plugins" ] || die "prepare kept no record of the live profile; prepare again with this kit"
+  [ -s "$OPS/live-profile.txt" ] && [ -f "$OPS/live-plugins" ] || die "prepare kept no record of the live profile; $PREPARE_AGAIN"
   now=$(live_print) || die "cannot read the live profile"
   if ! cmp -s "$OPS/live-profile.txt" - <<<"$now"; then
     changed=$(diff "$OPS/live-profile.txt" - <<<"$now" | sed -n 's/^[<>] //p' | cut -f3 | LC_ALL=C sort -u) || true
-    printf '%s\n' "$changed" | head -10
-    die "the live profile changed since prepare ($(printf '%s\n' "$changed" | wc -l) entries); find out who changed it, then prepare again"
+    head -10 <<<"$changed"
+    die "the live profile changed since prepare ($(wc -l <<<"$changed") entries); find out who changed it, then $PREPARE_AGAIN"
   fi
   live_plugins
 }
