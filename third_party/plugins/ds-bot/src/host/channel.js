@@ -286,6 +286,10 @@ export function install(rt) {
       if (body.animatedAvatars === false) state.prefs.animatedAvatars = false
       else if (body.animatedAvatars === true || body.animatedAvatars === null) delete state.prefs.animatedAvatars
     }
+    // Muse: when spending money needs the owner's own yes (spend.js). `null` returns every part to its default.
+    if (body.spendLimit !== undefined) {
+      await rt.spend.setLimits(body.spendLimit === null ? { limitYuan: null, creditLimitYuan: null, windowMinutes: null } : body.spendLimit)
+    }
     if (body.memoryLimits !== undefined) {
       const sizes = Object.entries(body.memoryLimits ?? {}).filter(([scope, size]) => MEMORY_LIMIT_SCOPES.has(scope) && Number.isInteger(size) && size >= MEMORY_LIMIT_MIN && size <= MEMORY_LIMIT_MAX)
       if (sizes.length === 0) delete state.prefs.memoryLimits

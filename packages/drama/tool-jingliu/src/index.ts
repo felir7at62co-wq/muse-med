@@ -15,6 +15,7 @@ import { reviewedShots } from './shots.ts'
 import { imageTool, projectsTool } from './production.ts'
 import { narrationTool } from './narration.ts'
 import { mediaTool } from './media.ts'
+import { confirmPaid } from './pay.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-jingliu'
@@ -22,6 +23,14 @@ export const name = 'tool-jingliu'
 export const inject = ['tools', 'jingliuConnection']
 
 type Fields = Record<string, JsonValue>
+
+/** The tools that submit paid work. */
+const PAID_TOOLS = ['jingliu_run', 'jingliu_image', 'jingliu_narration'] as const
+
+/** The Host's spending rule (Muse's `museSpend` service), when the Host has one. */
+interface SpendGate {
+  confirm(request: { exec: ToolRunContext; kind: 'spend'; tool: string; reason: string; fen: number | undefined; nothing: string }): Promise<{ go: true } | { go: false; reason: string }>
+}
 
 const output = {
   schema: { type: 'object', additionalProperties: true },
@@ -35,6 +44,13 @@ export interface Dependencies {
   selected?(session: SessionId, owner: string): Promise<SelectedProject | null>
   select?(session: SessionId, project: string, signal: AbortSignal): Promise<SelectedProject>
   approve(exec: ToolRunContext, reason: string): Promise<boolean>
+  /**
+   * Confirm paid work against the owner's spending rule: below the owner's limit it resolves undefined without
+   * asking, otherwise the owner confirms on a card. Resolves the reason when the work may not go ahead. A Host
+   * without a spending rule leaves it out, and paid work asks through `approve`.
+   * @param fen - the quoted cost of the whole submission in fen, or undefined when it is not known.
+   */
+  approveSpend?(exec: ToolRunContext, reason: string, fen: number | undefined): Promise<string | undefined>
 }
 
 /**
@@ -105,7 +121,9 @@ export function workflowTools(deps: Dependencies): ToolDefinition[] {
           throw new HarnessError('未取得此工作流的有效报价。', 'JINGLIU_INVALID_QUOTE')
         }
         const price = quote.estimate_fen > 0 ? '预计 ¥' + (quote.estimate_fen / 100).toFixed(2) : '费用以实际结算为准'
-        await ask(workflow.description + '\n' + price + (quote.note ? ' · ' + quote.note : '') + (review ? '\n' + review.prompts.join('\n\n') : ''))
+        // A quote of zero is not a price: the studio settles by actual use.
+        await confirmPaid(deps, exec, subject + '\n' + price + (quote.note ? ' · ' + quote.note : '') + '\n' + workflow.description + (review ? '\n' + review.prompts.join('\n\n') : ''),
+          quote.estimate_fen > 0 ? quote.estimate_fen : undefined, '本次镜流操作未获确认。')
       } else if (workflow.risk !== 'read' || workflow.needs_confirm) {
         await ask(workflow.description)
       }
@@ -162,6 +180,22 @@ export function apply(ctx: Context): void {
         agent: exec.agent, callId: exec.callId, toolName: exec.name, reason, signal: exec.signal,
       }) === 'allowed-once'
     },
+    approveSpend: async (exec, reason, fen) => {
+      const gate = ctx.get('museSpend') as SpendGate | undefined
+      if (gate === undefined) {
+        const approval = ctx.get('approval')
+        const allowed = !!approval && !!exec.agent && await approval.request({
+          agent: exec.agent, callId: exec.callId, toolName: exec.name, reason, signal: exec.signal,
+        }) === 'allowed-once'
+        return allowed ? undefined : '本次镜流操作未获确认。'
+      }
+      const answer = await gate.confirm({ exec, kind: 'spend', tool: exec.name, reason, fen, nothing: '没有提交' })
+      return answer.go ? undefined : answer.reason
+    },
+  })
+  // This plugin owns these tools, so it names them as the ones whose paid submissions are asked under every policy.
+  ctx.inject(['approval'], (scope) => {
+    for (const toolName of PAID_TOOLS) scope.effect(() => scope.approval.allowMoneyAsks(toolName), 'tool-jingliu: paid submissions ask under every policy')
   })
   for (const definition of tools) ctx.effect(() => ctx.tools.register(definition))
   ctx.effect(() => ctx.tools.register(defineTool({

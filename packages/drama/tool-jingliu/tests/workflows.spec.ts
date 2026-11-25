@@ -19,10 +19,10 @@ const produce = { ...accountRead, name: 'run_asset_generate', description: '生�
 
 const definitions = { count: 2, tools: [accountRead, produce] }
 const quote = { tool: produce.name, estimate_fen: 248, note: '1 镜' }
-function fixture() {
+function fixture(approveSpend?: NonNullable<Parameters<typeof workflowTools>[0]['approveSpend']>) {
   const request = vi.fn<JingliuSession['request']>()
   const approve = vi.fn(async (_exec: ToolRunContext, _message: string) => true)
-  const tools = workflowTools({ connect: async () => ({ identity: 'user-project', request }), approve })
+  const tools = workflowTools({ connect: async () => ({ identity: 'user-project', request }), approve, ...(approveSpend === undefined ? {} : { approveSpend }) })
   const call = (name: string, args: Record<string, unknown>) => {
     const tool = tools.find(entry => entry.name === name)!
     const id = ToolCallId('call-1')
@@ -196,5 +196,42 @@ describe('narration jobs', () => {
     await expect(f.call('jingliu_narration', args)).resolves.toEqual(original)
     expect(f.approve).toHaveBeenCalledTimes(1)
     expect(f.request).toHaveBeenCalledTimes(3)
+  })
+  describe('paid work against the owner\'s spending rule', () => {
+    it('lets the Host decide a quoted workflow: the cost in fen goes to it and the ordinary approval is not used', async () => {
+      const spend = vi.fn(async (_exec: ToolRunContext, _reason: string, _fen: number | undefined) => undefined as string | undefined)
+      const f = fixture(spend)
+      f.request.mockResolvedValueOnce(definitions).mockResolvedValueOnce(quote).mockResolvedValueOnce({ ok: true, job_id: 'j' })
+      await expect(f.call('jingliu_run', { workflow: produce.name, project_id: 'p' })).resolves.toMatchObject({ workflow: produce.name })
+      expect(spend).toHaveBeenCalledTimes(1)
+      expect(spend.mock.calls[0]?.[2]).toBe(248)
+      expect(spend.mock.calls[0]?.[1]).toMatch(/^镜流 · run_asset_generate · 项目 p\n预计 ¥2\.48 · 1 镜\n/)
+      expect(f.approve).not.toHaveBeenCalled()
+    })
+    it('submits nothing when the Host says why the work may not go ahead', async () => {
+      const f = fixture(async () => '这一笔 ¥2,000.00 达到了确认门槛，没有提交。')
+      f.request.mockResolvedValueOnce(definitions).mockResolvedValueOnce(quote)
+      await expect(f.call('jingliu_run', { workflow: produce.name, project_id: 'p' }))
+        .rejects.toMatchObject({ code: 'JINGLIU_APPROVAL_REQUIRED', message: '这一笔 ¥2,000.00 达到了确认门槛，没有提交。' })
+      expect(f.request.mock.calls.map(call => call[0])).toEqual(['/desktop-agent/tools', '/desktop-agent/quote'])
+    })
+    it('treats a quote of zero as no price', async () => {
+      const spend = vi.fn(async (_exec: ToolRunContext, _reason: string, _fen: number | undefined) => undefined as string | undefined)
+      const f = fixture(spend)
+      f.request.mockResolvedValueOnce(definitions).mockResolvedValueOnce({ ...quote, estimate_fen: 0 }).mockResolvedValueOnce({ ok: true })
+      await f.call('jingliu_run', { workflow: produce.name, project_id: 'p' })
+      expect(spend.mock.calls[0]?.[2]).toBeUndefined()
+    })
+    it('asks about the whole batch of images, not one', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'jingliu-images-spend-'))
+      vi.stubEnv('DSH_HOME', dir)
+      onTestFinished(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }) })
+      const spend = vi.fn(async (_exec: ToolRunContext, _reason: string, _fen: number | undefined) => undefined as string | undefined)
+      const f = fixture(spend)
+      f.request.mockResolvedValueOnce({ models: [{ id: 'gpt-image-2' }] }).mockResolvedValueOnce({ ok: true, kind: 'image', estimate_fen: 25 }).mockResolvedValueOnce({ id: 'job-image' })
+      await f.call('jingliu_image', { action: 'generate', project_id: 'film', prompt: '暮色中的小站', count: 4 })
+      expect(spend.mock.calls[0]?.[2]).toBe(100)
+      expect(f.approve).not.toHaveBeenCalled()
+    })
   })
 })

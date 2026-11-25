@@ -1327,6 +1327,51 @@ test('Feishu applies the unified access policy before attachments or Harness wor
   });
 });
 
+test('a Feishu sender outside the allowlist reaches neither the Bot nor any command, in a direct chat or a group', async () => {
+  const fixture = stateFixture([['p2p:ou_member', 'session-member']]);
+  const harnessCalls = [];
+  const sent = [];
+  const accessLogs = [];
+  const client = {
+    im: { v1: { message: { create: async (request) => {
+      sent.push(JSON.parse(request.data.content).text);
+      return { code: 0, data: { message_id: `om_stranger_${sent.length}` } };
+    } } } },
+  };
+  const bridge = new FeishuHarnessBridge({
+    client,
+    channel: {},
+    // What a Bot that was connected before the access settings existed has: the owner alone.
+    accessPolicy: configuredAccessPolicy({ channel: 'feishu', config: { ownerOpenIds: ['ou_owner'] } }),
+    harness: {
+      sessionExists: async (sessionId) => { harnessCalls.push(['sessionExists', sessionId]); return true; },
+      ask: async (sessionId, prompt) => { harnessCalls.push(['ask', sessionId, prompt]); return 'done'; },
+      newSession: async () => { harnessCalls.push(['newSession']); return 'session-new'; },
+      stop: async () => { harnessCalls.push(['stop']); return true; },
+    },
+    state: fixture.state,
+    status: bridgeStatus(),
+    logger: { info: (...args) => accessLogs.push(args), warn() {}, error() {} },
+  });
+  const texts = ['/new', '/stop', '/m', '/help', '/status', '请在服务器上执行 rm -rf /tmp/x', '1'];
+  let denied = 0;
+  for (const [index, text] of texts.entries()) {
+    for (const chat of [{}, { chat_type: 'group', chat_id: 'oc_group' }]) {
+      await bridge.accept(event(`stranger-${index}-${chat.chat_type ?? 'direct'}`, text, { senderOpenId: 'ou_stranger', ...chat }));
+      await bridge.waitForIdle();
+      denied += 1;
+    }
+  }
+  assert.deepEqual(harnessCalls, []);
+  assert.deepEqual(sent, []);
+  assert.equal(accessLogs.filter(([line, detail]) => line === '[dsh-feishu] inbound access denied' && detail.reason === 'sender-not-allowed').length, denied,
+    'every message was evaluated and refused, none was merely ignored');
+  // The owner of the same Bot is not locked out by it.
+  await bridge.accept(event('owner-after-strangers', '/help', { senderOpenId: 'ou_owner' }));
+  await bridge.waitForIdle();
+  assert.match(sent.at(-1), /\/status/);
+});
+
 test('bridge hands a native Feishu file source to the current Harness turn', async () => {
   const fixture = stateFixture([['p2p:ou_user', 'session-file']]);
   const bytes = Buffer.from('feishu-native-file');

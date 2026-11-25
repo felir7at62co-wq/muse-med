@@ -1848,6 +1848,9 @@ export const JA = {
   // Balance and costs, IM settings and background work
   'Balance and costs': '残高と費用',
   'Available balance': '利用可能な残高',
+  Spending: '支出',
+  'Ask me before spending more than (CNY)': '一定額を超える支出は事前に確認する（元）',
+  'Answered elsewhere or withdrawn': '別の場所で回答済み、または取り下げ',
   'This host does not provide Jingliu balance and costs': 'このホストは Jingliu の残高と費用を提供していません',
   'Sign in to Muse to read your Jingliu account': 'Jingliu アカウントを表示するには Muse にサインインしてください',
   'Could not read the Jingliu account': 'Jingliu アカウントを読み取れませんでした',

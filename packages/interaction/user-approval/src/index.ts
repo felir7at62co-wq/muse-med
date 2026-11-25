@@ -172,6 +172,8 @@ export class ApprovalService extends Service {
   })
 
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
+  /** Tool names whose money requests are asked under every policy, with how many registrations name each. */
+  private readonly moneyTools = new Map<string, number>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
@@ -240,6 +242,48 @@ export class ApprovalService extends Service {
    *   append commit point.
    */
   async request(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    if (req.money !== undefined) {
+      throw new Error('approval.request() cannot carry `money`: a request that spends money goes through requestMoney().')
+    }
+    return await this.ask(req)
+  }
+
+  /**
+   * Declare that requests of one tool may spend money and are then asked under every policy, `never` included.
+   * Only a tool named here can use {@link requestMoney}; a model argument, a Bot setting or a policy switch
+   * cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.
+   * @param toolName - the tool whose money requests may ask.
+   * @returns the disposer; the name stays allowed until every registration of it is disposed.
+   */
+  allowMoneyAsks(toolName: string): () => void {
+    this.moneyTools.set(toolName, (this.moneyTools.get(toolName) ?? 0) + 1)
+    let live = true
+    return () => {
+      if (!live) return
+      live = false
+      const left = (this.moneyTools.get(toolName) ?? 1) - 1
+      if (left > 0) this.moneyTools.set(toolName, left)
+      else this.moneyTools.delete(toolName)
+    }
+  }
+
+  /**
+   * Ask the account owner to confirm spending money. Unlike {@link request}, the `never` policy does not reject
+   * it: the question goes to the answerers and the request carries `money: true` so an answerer that serves
+   * other people can decline it. Everything else is as for {@link request}: it needs an open turn, a missing
+   * answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.
+   * @param req - the pending decision; its tool must have been named to {@link allowMoneyAsks}.
+   * @returns the closed outcome.
+   * @throws when the tool was never named to {@link allowMoneyAsks}, no turn is open, or an audit append fails.
+   */
+  async requestMoney(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    if (req.money !== undefined || !this.moneyTools.has(req.toolName)) {
+      throw new Error(`approval.requestMoney(): tool "${req.toolName}" was not named to allowMoneyAsks().`)
+    }
+    return await this.ask({ ...req, money: true })
+  }
+
+  private async ask(req: ApprovalRequest): Promise<ApprovalOutcome> {
     const session = req.agent.session
     if (!this.approvalStateOf(session).turnOpen) {
       throw new Error(
@@ -298,7 +342,9 @@ export class ApprovalService extends Service {
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
     // documented promise that 'never' rejects deterministically regardless
     // of registration order — only the service's own request path can.
-    if (this.effectivePolicy(session) === 'never') return 'rejected'
+    // The one exception is a request made through requestMoney(), which only
+    // this service can mark (see ApprovalRequestEvent.money).
+    if (this.effectivePolicy(session) === 'never' && req.money !== true) return 'rejected'
     // Enter the promise chain BEFORE dispatching: a listener that throws
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape

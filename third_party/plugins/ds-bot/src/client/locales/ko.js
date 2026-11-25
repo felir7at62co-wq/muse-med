@@ -1883,6 +1883,9 @@ export const KO = {
   // Balance and costs, IM settings and background work
   'Balance and costs': '잔액 및 비용',
   'Available balance': '사용 가능 잔액',
+  Spending: '지출',
+  'Ask me before spending more than (CNY)': '이 금액을 넘는 지출은 먼저 확인받기(위안)',
+  'Answered elsewhere or withdrawn': '다른 곳에서 답변했거나 철회됨',
   'This host does not provide Jingliu balance and costs': '이 호스트는 Jingliu 잔액과 비용을 제공하지 않습니다',
   'Sign in to Muse to read your Jingliu account': 'Jingliu 계정을 보려면 Muse에 로그인하세요',
   'Could not read the Jingliu account': 'Jingliu 계정을 읽을 수 없습니다',

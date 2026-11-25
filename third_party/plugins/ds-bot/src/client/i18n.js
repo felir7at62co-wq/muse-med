@@ -50,6 +50,8 @@ const ZH = {
   Usage: '用量',
   'Balance and costs': '余额与费用',
   'Available balance': '可用余额',
+  Spending: '花费',
+  'Ask me before spending more than (CNY)': '超过这个金额的花费要先问我（元）',
   'This host does not provide Jingliu balance and costs': '当前实例未提供镜流余额与费用',
   'Sign in to Muse to read your Jingliu account': '登录 Muse 后可查看镜流账户',
   'Could not read the Jingliu account': '暂时读不到镜流账户',
@@ -1160,6 +1162,7 @@ const ZH = {
   'Dismiss question': '关闭问题',
   Dismiss: '关闭',
   Dismissed: '已关闭',
+  'Answered elsewhere or withdrawn': '已在别处答复或已撤回',
   'Answered by message': '已用消息回答',
   'Your answer': '你的回答',
 

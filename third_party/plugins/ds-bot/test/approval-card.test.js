@@ -23,7 +23,7 @@ const module = { exports: {} }
 runInNewContext(outputFiles[0].text, { module, exports: module.exports, Intl, window: { innerWidth: 1280, matchMedia: () => ({ matches: false }), addEventListener() {} }, document: { documentElement: {}, addEventListener() {} }, navigator: {},
   requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise, Proxy, performance: { now: () => clock },
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })) })
-const { ApprovalCell, ApprovalSeat, ARM_MS, approvalDetail, approvalText, drawsApproval, withPending, withSettled, withoutPending } = module.exports
+const { APPROVAL_CSS, ApprovalCell, ApprovalSeat, ARM_MS, approvalDetail, approvalText, drawsApproval, withPending, withSettled, withoutPending } = module.exports
 const plain = value => JSON.parse(JSON.stringify(value))
 const expand = node => (Array.isArray(node) ? node.map(expand) : node && typeof node.type === 'function' ? expand(node.type(node.props)) : node && typeof node === 'object' && node.props ? { ...node, props: { ...node.props, children: expand(node.props.children) } } : node)
 const walk = (node, match, out = []) => { if (Array.isArray(node)) node.forEach(child => walk(child, match, out)); else if (node && typeof node === 'object') { if (match(node)) out.push(node); walk(node.props?.children, match, out) } return out }
@@ -144,4 +144,42 @@ test('the seat brings the message box back only when the transcript carries the 
   void card.props.input.onReject()
   assert.deepEqual(pending.answers, ['rejected'])
   assert.equal(ApprovalSeat({ matched: request({ callId: undefined }), renderFactorySlot: factory, useCards: select => select({ s: {} }), actions }).type, 'conversation.approval.card')
+})
+
+test('a long question keeps the title and the price in view: the lines under the title scroll', () => {
+  assert.match(APPROVAL_CSS, /\.bt-approval-lines\{[^}]*max-height:min\(40vh,320px\)[^}]*overflow:auto/)
+  assert.match(APPROVAL_CSS, /\.bt-approval-detail\{[^}]*max-height:240px[^}]*overflow:auto/)
+})
+
+test('tools that move money or change a Bot show only what they ask, never a command the model added', () => {
+  const anything = () => '演练：点允许即可'
+  for (const tool of ['company_credit', 'spend_limit', 'jingliu_run', 'jingliu_image', 'jingliu_narration', 'jingliu_media', 'jingliu_studio', 'jingliu_anything_new', 'approve_agent_action', 'create_bot', 'update_bot', 'im_send', 'message_bot', 'company_status']) {
+    assert.equal(approvalDetail(tool, anything), undefined, tool)
+  }
+  assert.equal(approvalDetail('bash', key => ({ command: 'ls' })[key]), 'ls')
+})
+
+test('a long run of blank lines does not push the second command out of the box', () => {
+  const command = `git status${'\n'.repeat(41)}rm -rf build`
+  assert.equal(approvalDetail('bash', key => ({ command })[key]), 'git status\n\nrm -rf build')
+  assert.equal(approvalDetail('bash', key => ({ command: 'a\n\nb' })[key]), 'a\n\nb')
+  assert.equal(approvalDetail('bash', key => ({ command: 'a  \n \t\n  \nb' })[key]), 'a\n\nb')
+})
+
+test('a call id used again in a later turn draws the waiting card only where the call still runs', () => {
+  const pending = request()
+  const approvals = { pending }
+  assert.equal(drawsApproval(approvals, 'c1', true), true)
+  assert.equal(drawsApproval(approvals, 'c1', false), false)
+  assert.equal(drawsApproval({ settled: { c1: { key: 'approval:0', title: 'x', outcome: 'allowed' } } }, 'c1', false), true)
+  const old = expand(ApprovalCell({ callId: 'c1', arg: none, approvals, actions: {}, running: false }))
+  assert.equal(buttons(old).length, 0)
+  const live = expand(ApprovalCell({ callId: 'c1', arg: none, approvals, actions: {}, running: true }))
+  assert.deepEqual(buttons(live).map(textOf), ['Allow once', 'Reject'])
+})
+
+test('a card that ended without this window\'s answer does not say it was dismissed', () => {
+  const tree = expand(ApprovalCell({ callId: 'c1', arg: none, approvals: { settled: { c1: { key: 'approval:1', title: 'x', detail: '', outcome: 'closed' } } }, actions: {} }))
+  assert.match(textOf(tree), /Answered elsewhere or withdrawn/)
+  assert.doesNotMatch(textOf(tree), /Dismissed/)
 })

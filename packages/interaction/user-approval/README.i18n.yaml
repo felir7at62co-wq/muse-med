@@ -26,6 +26,9 @@
 /deepseek-ai-dsh-user-approval/use-this-package/requesting-a-decision:
   en: dc465de82799bab0
   zh: 51144cc77bb15689
+/deepseek-ai-dsh-user-approval/use-this-package/spending-money:
+  en: e80d524134b94b8a
+  zh: 0d7c0a28ff5e8048
 /deepseek-ai-dsh-user-approval/use-this-package/what-the-model-and-user-see:
   en: 56e57ef3cac09a2a
   zh: 8f1faadcbba500e3
@@ -33,8 +36,8 @@
   en: d07be7ba08baf010
   zh: 665e68e9188e5d60
 /deepseek-ai-dsh-user-approval/understand-the-implementation/source-map:
-  en: 51f3a9bce971c8fb
-  zh: 537957c159857d16
+  en: 72bcd283b766fe7c
+  zh: 334f0ce325faffd8
 /deepseek-ai-dsh-user-approval/understand-the-implementation/dispatch:
   en: 38c3646e45d3dddd
   zh: 3363dde8c786d6b2

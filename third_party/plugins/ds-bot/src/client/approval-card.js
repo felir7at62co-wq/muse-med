@@ -91,14 +91,19 @@ function PendingCard({ pending, detail, actions }) {
 function SettledCard({ entry }) {
   const options = [{ label: t('Allow once') }, { label: t('Reject') }]
   const question = { id: entry.key, question: entry.title, detail: entry.detail, options }
+  // A card that ended without this window's answer may have been allowed or rejected somewhere else, so it
+  // does not claim to have been dismissed.
   return h(SettledQuestion, entry.outcome === 'closed'
-    ? { question, closed: 'dismissed' }
+    ? { question, closed: 'elsewhere' }
     : { question, answer: { selected: [options[entry.outcome === 'allowed' ? 0 : 1].label] } })
 }
 
-/** The approval at its call in the transcript: waiting, or how it ended. */
-export function ApprovalCell({ callId, arg, approvals, actions }) {
-  const pending = approvals?.pending?.callId === callId ? approvals.pending : undefined
+/**
+ * The approval at its call in the transcript: waiting, or how it ended. A waiting approval is drawn only at a call
+ * that still runs: a provider may use a call id again in a later turn, and the earlier call is over.
+ */
+export function ApprovalCell({ callId, arg, approvals, actions, running = true }) {
+  const pending = running && approvals?.pending?.callId === callId ? approvals.pending : undefined
   const settled = approvals?.settled?.[callId]
   // A provider may use a call id again: a new request is asked, not shown as the one already answered.
   if (settled !== undefined && (pending === undefined || settled.key === pending.key)) return h('div', { className: 'bt-q-inline bt-approval-done' }, h(SettledCard, { entry: settled }))
@@ -106,8 +111,8 @@ export function ApprovalCell({ callId, arg, approvals, actions }) {
   return h('div', { className: 'bt-q-inline' }, h(PendingCard, { key: pending.key, pending, detail: approvalDetail(pending.toolName, arg), actions }))
 }
 
-/** Whether the transcript draws an approval at this call. */
-export const drawsApproval = (approvals, callId) => Boolean(callId) && (approvals?.pending?.callId === callId || approvals?.settled?.[callId] !== undefined)
+/** Whether the transcript draws an approval at this call; `running` is false for a call that already has its result. */
+export const drawsApproval = (approvals, callId, running = true) => Boolean(callId) && ((running && approvals?.pending?.callId === callId) || approvals?.settled?.[callId] !== undefined)
 
 // DSH's seat for a pending approval, where its card would replace the message box. It tells the transcript
 // about the approval and then shows nothing (its mark brings the message box back, see APPROVAL_CSS), or
@@ -129,7 +134,7 @@ export const APPROVAL_CSS = `
 .bt-q.bt-approval{overflow:hidden;padding-top:0;border:1px solid var(--dsw-alias-state-warn-secondary);box-shadow:none}
 .bt-approval-strip{display:flex;align-items:center;gap:8px;margin:0 -16px;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}
 .bt-approval-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
-.bt-approval-lines{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
+.bt-approval-lines{margin-top:2px;max-height:min(40vh,320px);overflow:auto;white-space:pre-line;overflow-wrap:anywhere}
 .bt-approval-done .bt-key{display:none}
 .bt-approval .bt-q-opt{padding-left:12px;animation:bt-approval-arm ${ARM_MS}ms ease-in}
 @keyframes bt-approval-arm{from{opacity:.4}}

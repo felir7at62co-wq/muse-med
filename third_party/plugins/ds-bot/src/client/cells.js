@@ -1266,7 +1266,7 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)))
   // Muse: an approval shows at the call that asks, whatever the tool; a hidden turn's stays above the message box.
   const approvals = useApprovalCards?.(state => state[sessionId])
-  const asking = hidden ? [] : calls.filter(call => drawsApproval(approvals, call.callId))
+  const asking = hidden ? [] : calls.filter(call => drawsApproval(approvals, call.callId, call.kind !== 'tool-result'))
   // The newest call still running names the work, so a program reads as the tool it is in.
   const running = root.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
   const waiting = running !== undefined && approvals?.pending?.callId !== undefined && calls.some(call => call.callId === approvals.pending.callId)
@@ -1280,5 +1280,5 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
   return h(Fragment, null,
     drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))),
-    asking.map(call => h(ApprovalCell, { key: `approval:${call.callId}`, callId: call.callId, arg: toolArgs(call).text, approvals, actions })))
+    asking.map(call => h(ApprovalCell, { key: `approval:${call.callId}`, callId: call.callId, arg: toolArgs(call).text, approvals, actions, running: call.kind !== 'tool-result' })))
 }

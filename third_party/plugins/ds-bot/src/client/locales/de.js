@@ -1883,6 +1883,9 @@ export const DE = {
   // Balance and costs, IM settings and background work
   'Balance and costs': 'Guthaben und Kosten',
   'Available balance': 'Verfügbares Guthaben',
+  Spending: 'Ausgaben',
+  'Ask me before spending more than (CNY)': 'Vor Ausgaben über diesem Betrag fragen (CNY)',
+  'Answered elsewhere or withdrawn': 'Anderswo beantwortet oder zurückgezogen',
   'This host does not provide Jingliu balance and costs': 'Dieser Host stellt Guthaben und Kosten von Jingliu nicht bereit',
   'Sign in to Muse to read your Jingliu account': 'Melde dich bei Muse an, um dein Jingliu-Konto zu sehen',
   'Could not read the Jingliu account': 'Das Jingliu-Konto konnte nicht gelesen werden',
