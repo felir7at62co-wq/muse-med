@@ -259,3 +259,19 @@ test('rowsSince returns calls and results for refilling the monitor',async t=>{
  const rows=ledger.rowsSince(T0-1000);
  assert.deepEqual(rows.map(r=>r.kind),['call','result']);
 });
+
+test('a saved tip shows that the last rows were deleted behind the ledger',async t=>{
+ const {ledger,raw}=await fixture(t);
+ assert.equal(ledger.tip(),null);
+ for(let i=0;i<3;i++)ledger.append(base({source_key:`r${i}`}));
+ const tip=ledger.tip();
+ assert.equal(tip.seq,3);
+ assert.deepEqual(ledger.verify({tip}),{ok:true,checked:3,brokenAt:null});
+ raw.exec('DROP TRIGGER entries_no_delete');
+ raw.exec('DELETE FROM entries WHERE seq=3');
+ assert.equal(ledger.verify().ok,true);
+ const after=ledger.verify({tip});
+ assert.equal(after.ok,false);
+ assert.equal(after.reason,'tip_missing_or_changed');
+ assert.equal(after.brokenAt,3);
+});

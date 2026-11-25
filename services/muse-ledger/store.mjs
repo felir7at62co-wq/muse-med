@@ -64,7 +64,7 @@ function rowHash(prev,row){
  * Open (or create) a ledger.
  * @param {string} path SQLite file; `:memory:` for tests.
  * @param {{clock?:()=>number,newId?:()=>string,observer?:((row:Record<string,unknown>)=>void)|null}} [options] `clock` returns epoch milliseconds and assigns `written_at`; `observer` sees every newly stored row (for the monitor) and cannot make a write fail.
- * @returns {{append:Function,appendBatch:Function,get:Function,current:Function,verify:Function,impact:Function,rowsSince:Function,close:Function,observerErrors:()=>number,lastObserverError:()=>unknown}} Ledger handle; there is no way to change or remove a row through it.
+ * @returns {{append:Function,appendBatch:Function,get:Function,current:Function,verify:Function,tip:Function,impact:Function,rowsSince:Function,close:Function,observerErrors:()=>number,lastObserverError:()=>unknown}} Ledger handle; there is no way to change or remove a row through it.
  */
 export function openLedger(path,{clock=Date.now,newId=randomUUID,observer=null}={}){
  const db=new DatabaseSync(path);
@@ -77,6 +77,8 @@ export function openLedger(path,{clock=Date.now,newId=randomUUID,observer=null}=
   callBySource:db.prepare("SELECT entry_id FROM entries WHERE writer=? AND source_key=? AND kind='call'"),
   bySupplierRef:db.prepare("SELECT entry_id FROM entries WHERE supplier=? AND COALESCE(supplier_account,'')=? AND supplier_ref=? AND COALESCE(ref_entry_id,entry_id)<>? LIMIT 1"),
   last:db.prepare('SELECT row_hash FROM entries ORDER BY seq DESC LIMIT 1'),
+  tip:db.prepare('SELECT seq,row_hash FROM entries ORDER BY seq DESC LIMIT 1'),
+  bySeq:db.prepare('SELECT row_hash FROM entries WHERE seq=?'),
   insert:db.prepare(`INSERT INTO entries(${INSERT_COLUMNS.map(q).join(',')}) VALUES(${INSERT_COLUMNS.map(()=>'?').join(',')})`),
   conflict:db.prepare('INSERT INTO conflicts(written_at,reason,writer,source_key,existing_entry_id,incoming_hash,incoming) VALUES(?,?,?,?,?,?,?)'),
   get:db.prepare('SELECT * FROM entries WHERE entry_id=?'),
@@ -172,19 +174,33 @@ export function openLedger(path,{clock=Date.now,newId=randomUUID,observer=null}=
    return decode(out);
   },
   /**
-   * Recompute the hash chain.
-   * @returns {{ok:boolean,checked:number,brokenAt:number|null}} `brokenAt` is the first `seq` whose hash does not match.
+   * Recompute the hash chain. The chain alone cannot show that the last rows were deleted: keep the value of `tip()` somewhere outside the ledger and pass it back here.
+   * @param {{tip?:{seq:number,row_hash:string}|null}} [options] A `tip()` value saved earlier.
+   * @returns {{ok:boolean,checked:number,brokenAt:number|null,reason?:string}} `brokenAt` is the first `seq` whose hash does not match, or the saved tip's `seq` when that row is missing or different (`reason` = `tip_missing_or_changed`).
    */
-  verify(){
+  verify({tip=null}={}){
    let prev=GENESIS,after=0,checked=0;
    for(;;){
     const rows=sql.page.all(after);
-    if(!rows.length)return {ok:true,checked,brokenAt:null};
+    if(!rows.length)break;
     for(const row of rows){
      if(row.prev_hash!==prev||rowHash(prev,row)!==row.row_hash)return {ok:false,checked,brokenAt:row.seq};
      prev=row.row_hash;after=row.seq;checked++;
     }
    }
+   if(tip){
+    const row=sql.bySeq.get(tip.seq);
+    if(!row||row.row_hash!==tip.row_hash)return {ok:false,checked,brokenAt:tip.seq,reason:'tip_missing_or_changed'};
+   }
+   return {ok:true,checked,brokenAt:null};
+  },
+  /**
+   * The last row's position and hash, to be stored outside the ledger on a schedule.
+   * @returns {{seq:number,row_hash:string}|null} Null while the ledger is empty.
+   */
+  tip(){
+   const row=sql.tip.get();
+   return row?{seq:row.seq,row_hash:row.row_hash}:null;
   },
   /**
    * Who a supplier line touched since a time, for an alert.

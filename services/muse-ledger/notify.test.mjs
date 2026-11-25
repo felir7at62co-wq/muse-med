@@ -105,3 +105,11 @@ test('refusals written to the ledger reach the owner with counts and a last succ
  assert.ok(got[0].includes('11月25日 13:35'));
  assert.ok(!got[0].includes('近期没有成功记录'));
 });
+
+test('the error list keeps only the last 200',async()=>{
+ const monitor=stub();
+ const notifier=createNotifier({monitor,sinks:[()=>{throw new Error('offline');}],clock:()=>T0});
+ for(let i=0;i<250;i++)monitor.queue.push(open());
+ await notifier.tick();
+ assert.equal(notifier.errors().length,200);
+});

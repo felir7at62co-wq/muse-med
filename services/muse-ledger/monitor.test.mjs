@@ -191,3 +191,41 @@ test('thresholds can be changed per group',()=>{
  feed(m,[refused(T0),refused(T0+SEC)]);
  assert.equal(m.check(T0+2*SEC).length,1);
 });
+
+test('a success stored first but finished later than the refusals gives a sound incident and no repeated worse notice',()=>{
+ const m=createMonitor();
+ m.observe(fine(T0+10*MIN));
+ feed(m,[0,1,2].map(i=>obs({outcome:'rejected',http_status:401,started_at:T0+i*SEC,finished_at:T0+i*SEC+50})));
+ const opened=m.check(T0+11*MIN);
+ assert.equal(opened.length,1);
+ assert.equal(opened[0].type,'open');
+ assert.ok(opened[0].refusals>=1);
+ assert.ok(Number.isFinite(opened[0].startedAt));
+ for(let i=1;i<=5;i++)assert.deepEqual(m.check(T0+(11+i)*MIN),[]);
+});
+
+test('a worse notice needs a count that really grew',()=>{
+ const m=createMonitor();
+ feed(m,[refused(T0),refused(T0+10*SEC),refused(T0+20*SEC)]);
+ assert.equal(m.check(T0+30*SEC)[0].type,'open');
+ for(let i=1;i<=5;i++)assert.deepEqual(m.check(T0+30*SEC+i*MIN),[]);
+});
+
+test('a line that runs in a burst each hour is not reported as silent',()=>{
+ const m=createMonitor();
+ const notices=[];
+ for(let h=0;h<3;h++){
+  const start=T0+h*60*MIN;
+  feed(m,Array.from({length:20},(_,i)=>fine(start+i*2*SEC)));
+  for(let k=1;k<=59;k++)notices.push(...m.check(start+k*MIN));
+ }
+ assert.deepEqual(notices,[]);
+});
+
+test('a line with calls in many different minutes counts as usual even if each minute is light',()=>{
+ const m=createMonitor({config:{silence:{minActiveMinutes:5}}});
+ feed(m,Array.from({length:6},(_,i)=>fine(T0+i*3*MIN)));
+ const notices=m.check(T0+15*MIN+6*MIN);
+ assert.equal(notices.length,1);
+ assert.equal(notices[0].type,'no_data');
+});

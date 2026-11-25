@@ -15,7 +15,7 @@ export const DEFAULTS={
  run:{attempts:3},
  rate:{windowMs:5*60e3,min:30},
  recover:{quietMs:5*60e3},
- silence:{gapMs:5*60e3,baselineMs:60*60e3,minBaseline:12},
+ silence:{gapMs:5*60e3,baselineMs:60*60e3,minActiveMinutes:12},
  worse:{factor:10},
 };
 
@@ -98,11 +98,11 @@ export function createMonitor({config={},ignore=[]}={}){
   for(const m of l.touches.keys())if(m<minuteOf(now)-24*60)l.touches.delete(m);
  }
 
- function baseline(l){
+ function activeMinutes(l){
   if(l.lastTouch===null)return 0;
   const end=minuteOf(l.lastTouch),start=end-Math.floor(c.silence.baselineMs/MINUTE);
   let n=0;
-  for(const [m,count] of l.touches)if(m>=start&&m<=end)n+=count;
+  for(const [m,count] of l.touches)if(count>0&&m>=start&&m<=end)n++;
   return n;
  }
 
@@ -120,8 +120,10 @@ export function createMonitor({config={},ignore=[]}={}){
    const rates=l.rates.filter(t=>t>=now-c.rate.windowMs);
    return {startedAt:Math.min(...rates),refusals:rates.length};
   }
-  const run=l.refusals.filter(r=>l.lastOk===null||r.t>l.lastOk);
-  return {startedAt:Math.min(...run.map(r=>r.t)),refusals:run.length};
+  const sinceSuccess=l.refusals.filter(r=>l.lastOk===null||r.t>l.lastOk);
+  const tail=l.last.filter(x=>x.k==='money'||x.k==='auth');
+  const run=sinceSuccess.length?sinceSuccess:tail;
+  return run.length?{startedAt:Math.min(...run.map(r=>r.t)),refusals:run.length}:{startedAt:now,refusals:1};
  }
 
  function quiet(l,now){
@@ -134,15 +136,15 @@ export function createMonitor({config={},ignore=[]}={}){
   const reason=detectReason(l,now),inc=l.incident;
   if(reason&&!inc){
    const {startedAt,refusals}=runOf(l,reason,now);
-   l.incident={reason,startedAt,refusals,notified:refusals};
+   l.incident={reason,startedAt,refusals,notified:Math.max(refusals,1)};
    out.push({type:'open',reason,line:describe(l),startedAt,openedAt:now,refusals,lastSuccessAt:l.lastOk});
   }else if(reason&&inc&&reason!==inc.reason&&PRIORITY[reason]>PRIORITY[inc.reason]){
    const from=inc.reason;
    inc.reason=reason;
    inc.refusals=Math.max(inc.refusals,runOf(l,reason,now).refusals);
-   inc.notified=inc.refusals;
+   inc.notified=Math.max(inc.refusals,1);
    out.push({type:'changed',reason,from,line:describe(l),startedAt:inc.startedAt,at:now,refusals:inc.refusals,lastSuccessAt:l.lastOk});
-  }else if(reason&&inc&&inc.refusals>=inc.notified*c.worse.factor){
+  }else if(reason&&inc&&inc.refusals>inc.notified&&inc.refusals>=inc.notified*c.worse.factor){
    inc.notified=inc.refusals;
    out.push({type:'worse',reason:inc.reason,line:describe(l),startedAt:inc.startedAt,at:now,refusals:inc.refusals,lastSuccessAt:l.lastOk});
   }else if(!reason&&inc&&quiet(l,now)){
@@ -151,7 +153,7 @@ export function createMonitor({config={},ignore=[]}={}){
   }
  }
 
- const silentNow=(l,now)=>l.lastTouch!==null&&now-l.lastTouch>=c.silence.gapMs&&baseline(l)>=c.silence.minBaseline;
+ const silentNow=(l,now)=>l.lastTouch!==null&&now-l.lastTouch>=c.silence.gapMs&&activeMinutes(l)>=c.silence.minActiveMinutes;
 
  function detectSilence(now,out){
   if(group){
@@ -170,7 +172,7 @@ export function createMonitor({config={},ignore=[]}={}){
   }
   const fresh=[...lines.values()].filter(l=>!l.silent&&silentNow(l,now));
   if(!fresh.length)return;
-  const usual=[...lines.values()].filter(l=>baseline(l)>=c.silence.minBaseline);
+  const usual=[...lines.values()].filter(l=>activeMinutes(l)>=c.silence.minActiveMinutes);
   if(!group&&usual.length>=2&&usual.every(l=>l.silent||silentNow(l,now))){
    const since=Math.max(...usual.map(l=>l.lastTouch));
    for(const l of usual)l.silent={since:l.lastTouch,grouped:true};
