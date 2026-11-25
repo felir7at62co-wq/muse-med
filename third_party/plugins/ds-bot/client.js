@@ -1885,6 +1885,17 @@ var JA = {
   "Jingliu": "Jingliu",
   Scripts: "脚本",
   "Asset library": "アセットライブラリ",
+  "Credit": "クレジット",
+  "This account does not manage Jingliu credit": "このアカウントは Jingliu のクレジットを管理していません",
+  "Could not read Jingliu credit": "Jingliu のクレジットを読み込めませんでした",
+  "This host does not provide Jingliu credit": "このホストは Jingliu のクレジットに対応していません",
+  "My role": "自分の役割",
+  "My balance": "自分の残高",
+  "No credit account": "クレジット口座なし",
+  "In no group": "グループなし",
+  "Give credit": "割り当て",
+  "Give {name} (number {id}) credit: ": "{name}（番号 {id}）にクレジットを割り当て：",
+  "Balance": "残高",
   "Administrator": "管理者",
   "Online": "オンライン",
   "Ask Muse": "Muse に聞く",
@@ -4516,6 +4527,17 @@ var KO = {
   "Jingliu": "Jingliu",
   Scripts: "대본",
   "Asset library": "에셋 라이브러리",
+  "Credit": "크레딧",
+  "This account does not manage Jingliu credit": "이 계정은 Jingliu 크레딧을 관리하지 않습니다",
+  "Could not read Jingliu credit": "Jingliu 크레딧을 읽을 수 없습니다",
+  "This host does not provide Jingliu credit": "이 호스트는 Jingliu 크레딧을 제공하지 않습니다",
+  "My role": "내 역할",
+  "My balance": "내 잔액",
+  "No credit account": "크레딧 계정 없음",
+  "In no group": "그룹 없음",
+  "Give credit": "배정",
+  "Give {name} (number {id}) credit: ": "{name}(번호 {id})에게 크레딧 배정: ",
+  "Balance": "잔액",
   "Administrator": "관리자",
   "Online": "온라인",
   "Ask Muse": "Muse에게 묻기",
@@ -7148,6 +7170,17 @@ var ES = {
   "Jingliu": "Jingliu",
   Scripts: "Guiones",
   "Asset library": "Biblioteca de recursos",
+  "Credit": "Crédito",
+  "This account does not manage Jingliu credit": "Esta cuenta no gestiona el crédito de Jingliu",
+  "Could not read Jingliu credit": "No se pudo leer el crédito de Jingliu",
+  "This host does not provide Jingliu credit": "Este host no ofrece crédito de Jingliu",
+  "My role": "Mi función",
+  "My balance": "Mi saldo",
+  "No credit account": "Sin cuenta de crédito",
+  "In no group": "Sin grupo",
+  "Give credit": "Asignar",
+  "Give {name} (number {id}) credit: ": "Asigna crédito a {name} (número {id}): ",
+  "Balance": "Saldo",
   "Administrator": "Administrador",
   "Online": "En línea",
   "Ask Muse": "Preguntar a Muse",
@@ -9736,6 +9769,17 @@ var FR = {
   "Jingliu": "Jingliu",
   Scripts: "Scénarios",
   "Asset library": "Bibliothèque de ressources",
+  "Credit": "Crédit",
+  "This account does not manage Jingliu credit": "Ce compte ne gère pas le crédit Jingliu",
+  "Could not read Jingliu credit": "Impossible de lire le crédit Jingliu",
+  "This host does not provide Jingliu credit": "Cet hôte ne fournit pas le crédit Jingliu",
+  "My role": "Mon rôle",
+  "My balance": "Mon solde",
+  "No credit account": "Pas de compte de crédit",
+  "In no group": "Sans groupe",
+  "Give credit": "Attribuer",
+  "Give {name} (number {id}) credit: ": "Attribuer du crédit à {name} (numéro {id}) : ",
+  "Balance": "Solde",
   "Administrator": "Administrateur",
   "Online": "En ligne",
   "Ask Muse": "Demander à Muse",
@@ -12367,6 +12411,17 @@ var DE = {
   "Jingliu": "Jingliu",
   Scripts: "Drehbücher",
   "Asset library": "Asset-Bibliothek",
+  "Credit": "Guthaben",
+  "This account does not manage Jingliu credit": "Dieses Konto verwaltet kein Jingliu-Guthaben",
+  "Could not read Jingliu credit": "Jingliu-Guthaben konnte nicht gelesen werden",
+  "This host does not provide Jingliu credit": "Dieser Host stellt kein Jingliu-Guthaben bereit",
+  "My role": "Meine Rolle",
+  "My balance": "Mein Guthaben",
+  "No credit account": "Kein Guthabenkonto",
+  "In no group": "In keiner Gruppe",
+  "Give credit": "Zuteilen",
+  "Give {name} (number {id}) credit: ": "Gib {name} (Nummer {id}) Guthaben: ",
+  "Balance": "Guthaben",
   "Administrator": "Administrator",
   "Online": "Online",
   "Ask Muse": "Muse fragen",
@@ -14026,6 +14081,17 @@ var ZH = {
   "Muse sessions": "Muse 会话",
   Jingliu: "镜流",
   "Asset library": "资产库",
+  "Credit": "额度",
+  "This account does not manage Jingliu credit": "当前账号在镜流不是管理员或组长",
+  "Could not read Jingliu credit": "读不到镜流积分",
+  "This host does not provide Jingliu credit": "这里没有连接镜流",
+  "My role": "我的角色",
+  "My balance": "我的余额",
+  "No credit account": "没有积分账户",
+  "In no group": "未进组",
+  "Give credit": "分配",
+  "Give {name} (number {id}) credit: ": "给 {name}（编号 {id}）分配积分：",
+  "Balance": "余额",
   "Administrator": "管理员",
   "Online": "在线",
   "Ask Muse": "让 Muse 查一下",
@@ -39173,7 +39239,8 @@ function installQuota(ctx, { ui: ui2, actions }) {
     let timer;
     const put2 = (quota) => ui2.set((state) => sameQuota(state.quota, quota) ? state : { ...state, quota });
     const billingSource = () => (signal) => scope.remote.jingliuConnection.billingDetails(signal);
-    ui2.set((state) => ({ ...state, readBillingDetails: billingSource() }));
+    const creditSource = () => (signal) => scope.remote.jingliuConnection.credit(signal);
+    ui2.set((state) => ({ ...state, readBillingDetails: billingSource(), readCredit: creditSource() }));
     const read = () => {
       if (!live) return;
       clearTimeout(timer);
@@ -39193,7 +39260,8 @@ function installQuota(ctx, { ui: ui2, actions }) {
       ui2.set((state) => ({
         ...state,
         quota: state.quota === void 0 || state.quota.state === "absent" ? state.quota : { state: "loading" },
-        readBillingDetails: billingSource()
+        readBillingDetails: billingSource(),
+        readCredit: creditSource()
       }));
       read();
     };
@@ -39219,7 +39287,7 @@ function installQuota(ctx, { ui: ui2, actions }) {
       off();
       document.removeEventListener("visibilitychange", onShow);
       if (actions.refreshQuota === read) delete actions.refreshQuota;
-      ui2.set((state) => ({ ...state, quota: void 0, readBillingDetails: void 0 }));
+      ui2.set((state) => ({ ...state, quota: void 0, readBillingDetails: void 0, readCredit: void 0 }));
     }, "ds-bot: jingliu quota");
   });
 }
@@ -46629,7 +46697,7 @@ function BalancePage({ useUi, actions, Section: Section2, Row: Row4 }) {
 // src/client/company-page.js
 var import_react67 = require("react");
 var COMPANY_REFRESH_MS = 3e4;
-var TABS = [["systems", "Systems"], ["people", "People"], ["spend", "Spend"], ["records", "Generation records"]];
+var TABS = [["systems", "Systems"], ["people", "People"], ["credit", "Credit"], ["spend", "Spend"], ["records", "Generation records"]];
 var SPEND_RANGES = [["month", "This month"], ["last", "Last month"], ["7d", "7 days"], ["30d", "30 days"]];
 var GROUPS = [["department", "Department"], ["person", "Person"], ["model", "Model"]];
 var RECORD_RANGES = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]];
@@ -46643,6 +46711,7 @@ var ERRORS = {
   "muse-admin/console-unavailable": "The company console is not answering",
   "muse-admin/timeout": "The company console is not answering"
 };
+var creditError = (code) => t(code === "JINGLIU_CREDIT_NOT_MANAGER" ? "This account does not manage Jingliu credit" : "Could not read Jingliu credit");
 var errorText = (code) => t(ERRORS[code] ?? "Could not read company data");
 var number = (value) => value === null || value === void 0 ? "—" : new Intl.NumberFormat(dateLocale()).format(value);
 var yuan = (value) => value === null || value === void 0 ? "—" : `¥${new Intl.NumberFormat(dateLocale(), { minimumFractionDigits: 2, maximumFractionDigits: value > 0 && value < 1 ? 4 : 2 }).format(value)}`;
@@ -46686,12 +46755,12 @@ function Light({ level }) {
   const label = level === "ok" ? t("Running") : level === "bad" ? t("Not working") : t("State unknown");
   return (0, import_react67.createElement)("span", { className: "bt-co-light", "data-level": level, role: "img", "aria-label": label });
 }
-function Failure({ read }) {
+function Failure({ read, text = errorText }) {
   if (!read.error && read.error !== "") return null;
   return (0, import_react67.createElement)(
     "div",
     { className: "bt-co-failure", role: "alert" },
-    (0, import_react67.createElement)("span", null, errorText(read.error)),
+    (0, import_react67.createElement)("span", null, text(read.error)),
     (0, import_react67.createElement)("button", { type: "button", className: "bt-mini", disabled: read.pending, onClick: read.again }, t("Retry"))
   );
 }
@@ -46780,6 +46849,49 @@ function People({ admin, Section: Section2, Row: Row4 }) {
     )
   );
 }
+var credits = (fen) => new Intl.NumberFormat(dateLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(fen / 100);
+var CREDIT_ROWS = 200;
+function creditRows(people, query) {
+  const words = query.trim().toLocaleLowerCase();
+  return people.filter((person) => words === "" || `${person.name} ${person.role} ${person.group}`.toLocaleLowerCase().includes(words));
+}
+function Credit({ useUi, ask, Section: Section2, Row: Row4 }) {
+  const source = useUi((state) => state.readCredit);
+  const read = useCompanyRead(source ? () => source(AbortSignal.timeout(COMPANY_REFRESH_MS)) : null, "credit", 0);
+  const [query, setQuery] = (0, import_react67.useState)("");
+  const value = read.value;
+  if (!source) return (0, import_react67.createElement)("div", { className: "bt-settings-form" }, (0, import_react67.createElement)(Section2, {}, (0, import_react67.createElement)(Row4, { label: t("This host does not provide Jingliu credit"), role: "status" })));
+  if (!value) return (0, import_react67.createElement)("div", null, (0, import_react67.createElement)(Failure, { read, text: creditError }));
+  const found = creditRows(value.people, query);
+  return (0, import_react67.createElement)(
+    "div",
+    { className: "bt-settings-form" },
+    (0, import_react67.createElement)(Failure, { read, text: creditError }),
+    (0, import_react67.createElement)(
+      Section2,
+      {},
+      (0, import_react67.createElement)(Row4, { label: t("My role") }, (0, import_react67.createElement)("span", { className: "bt-set-value" }, value.role)),
+      (0, import_react67.createElement)(Row4, { label: t("My balance") }, (0, import_react67.createElement)("span", { className: "bt-set-value bt-co-money" }, value.unlimited ? t("Unlimited") : credits(value.availableFen))),
+      value.enforced === false ? (0, import_react67.createElement)(Row4, { label: t("Jingliu charging is off") }) : null
+    ),
+    (0, import_react67.createElement)(
+      "div",
+      { className: "bt-co-bar" },
+      (0, import_react67.createElement)("input", { className: "bt-input", type: "search", value: query, placeholder: t("Name or department"), "aria-label": t("Name or department"), onChange: (event) => setQuery(event.target.value) }),
+      (0, import_react67.createElement)("button", { type: "button", className: "bt-mini", disabled: read.pending, onClick: read.again }, t("Refresh"))
+    ),
+    (0, import_react67.createElement)(Section2, { title: t("Balance") }, found.slice(0, CREDIT_ROWS).map((person) => (0, import_react67.createElement)(
+      Row4,
+      {
+        key: person.userId,
+        label: (0, import_react67.createElement)("span", { className: "bt-co-name" }, person.name, person.account ? null : (0, import_react67.createElement)("span", { className: "bt-tag" }, t("No credit account")), person.active ? null : (0, import_react67.createElement)("span", { className: "bt-tag" }, t("Disabled"))),
+        hint: [person.role, person.group].filter(Boolean).join(" · ") || t("In no group")
+      },
+      (0, import_react67.createElement)("span", { className: "bt-set-value bt-co-money" }, person.account ? credits(person.balanceFen) : "—"),
+      ask && person.account && person.active && !person.self ? (0, import_react67.createElement)("button", { type: "button", className: "bt-mini", onClick: () => ask(t("Give {name} (number {id}) credit: ", { name: person.name, id: person.userId })) }, t("Give credit")) : null
+    )))
+  );
+}
 function Spend({ admin, Section: Section2, Row: Row4 }) {
   const [range, setRange] = (0, import_react67.useState)("month");
   const [group, setGroup] = (0, import_react67.useState)("department");
@@ -46840,7 +46952,7 @@ function Records({ admin, Section: Section2, Row: Row4 }) {
     ) : null
   );
 }
-var VIEWS = { systems: Systems, people: People, spend: Spend, records: Records };
+var VIEWS = { systems: Systems, people: People, credit: Credit, spend: Spend, records: Records };
 function CompanyPage({ roster, useUi, actions, Section: Section2, Row: Row4 }) {
   const admin = useUi((state) => state.museAdmin);
   const [tab, setTab] = (0, import_react67.useState)("systems");

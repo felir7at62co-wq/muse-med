@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 
 // The company page bundled once and drawn with a stand-in React that keeps no state between renders.
 const { outputFiles } = await build({
-  stdin: { contents: "export { CompanyPage, systemsView } from './src/client/company-page.js'; export { CompanyButton } from './src/client/sidebar.js'", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  stdin: { contents: "export { CompanyPage, creditRows, systemsView } from './src/client/company-page.js'; export { CompanyButton } from './src/client/sidebar.js'", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent', external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
 const react = {
@@ -19,7 +19,7 @@ const module = { exports: {} }
 runInNewContext(outputFiles[0].text, { module, exports: module.exports, Intl, window: { innerWidth: 1280, matchMedia: () => ({ matches: false }), addEventListener() {} }, document: {}, navigator: {},
   requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise, Proxy,
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })) })
-const { CompanyPage, CompanyButton, systemsView } = module.exports
+const { CompanyPage, CompanyButton, creditRows, systemsView } = module.exports
 const plain = value => JSON.parse(JSON.stringify(value))
 const textOf = node => (typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(textOf).join('|') : node?.props ? textOf(node.props.children) : '')
 
@@ -50,9 +50,16 @@ test('the page and its button appear only for a confirmed administrator', () => 
   const Row = props => ({ type: 'row', props: { children: [props.label] } })
   const drawn = museAdmin => textOf(CompanyPage({ roster: {}, useUi: select => select({ museAdmin }), actions: {}, Section: 'section', Row: 'row' }))
   assert.equal(CompanyPage({ roster: {}, useUi: select => select({}), actions: {}, Section: 'section', Row }).props.className, 'bt-settings-form')
-  assert.match(drawn({ systems: async () => ({ ok: true, value }) }), /Systems\|People\|Spend\|Generation records/)
+  assert.match(drawn({ systems: async () => ({ ok: true, value }) }), /Systems\|People\|Credit\|Spend\|Generation records/)
   assert.equal(CompanyButton({ actions: {}, useUi: select => select({}) }), null)
   const opened = []
   CompanyButton({ actions: { openSettings: page => opened.push(page) }, useUi: select => select({ museAdmin: {} }) }).props.onClick()
   assert.deepEqual(opened, ['company'])
+})
+
+test('credit rows match a name, role or group and keep the studio order', () => {
+  const people = [{ name: '林岸', role: '管理员', group: '' }, { name: '周砚', role: '大组长', group: '林岸' }, { name: '吴桐', role: '生成师', group: '周砚' }]
+  assert.deepEqual(plain(creditRows(people, ' 周砚 ')).map(person => person.name), ['周砚', '吴桐'])
+  assert.deepEqual(plain(creditRows(people, '生成师')).map(person => person.name), ['吴桐'])
+  assert.equal(creditRows(people, '').length, 3)
 })

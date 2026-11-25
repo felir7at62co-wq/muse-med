@@ -4,6 +4,7 @@
 // (IM chats, the phone app): the request is raced — whichever side answers first wins,
 // and the other card withdraws.
 import { randomUUID } from 'node:crypto'
+import { OWNER_ONLY_TOOLS } from './constants.js'
 
 const OUTCOMES = { allow: 'allowed-once', reject: 'rejected' }
 
@@ -24,6 +25,7 @@ export function install(rt) {
 
   // Ahead of DSH's own answerer, which would hold a hidden Session's request unseen.
   ctx.on('approval/request', (request, next) => {
+    if (OWNER_ONLY_TOOLS.has(request.toolName)) return next()
     const sessionId = request.agent?.session?.id ?? request.agent?.id
     const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
     const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))

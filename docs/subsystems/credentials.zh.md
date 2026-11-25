@@ -579,6 +579,19 @@ async inheritProject(worker: SessionId, project: SelectedProject & { owner: stri
 @Remote async billingDetails(signal: AbortSignal): Promise<StudioBillingDetails>
 
 /**
+ * Read the people whose credit the current account manages.
+ * @param signal - Caller cancellation.
+ * @returns The account's role in the studio and each person's balance.
+ */
+@Remote async credit(signal: AbortSignal): Promise<StudioCredit>
+
+/**
+ * Open credit operations as the verified user signed in now. Host code only; confirm with the owner before a transfer.
+ * @returns Reads and numbered transfers bound to that user.
+ */
+async creditDesk(): Promise<JingliuCreditDesk>
+
+/**
  * Read the native settings of one production.
  * @param projectId - Selected cloud project.
  * @param signal - Panel cancellation.

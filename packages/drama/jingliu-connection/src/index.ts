@@ -10,7 +10,7 @@ import type { SelectedProject } from './types.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { principalOf, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { balance, billingLedger, billingUserId, catalog, createdProject, episodeList, episodeShots, library, options, preferences, projectAssets, projectConfig, projectPath, projects, shotMedia, workflowResult } from './browser.ts'
-import type { StudioBalance, StudioBillingDetails, StudioCatalog, StudioConfig, StudioEpisode, StudioImage, StudioLibrary, StudioLibraryQuery, StudioNewProject, StudioOptions, StudioPreferences, StudioProject, StudioProjectAssets, StudioSetting, StudioShot, StudioShotMedia, StudioVideoRequest } from './types.ts'
+import type { StudioBalance, StudioBillingDetails, StudioCredit, StudioCatalog, StudioConfig, StudioEpisode, StudioImage, StudioLibrary, StudioLibraryQuery, StudioNewProject, StudioOptions, StudioPreferences, StudioProject, StudioProjectAssets, StudioSetting, StudioShot, StudioShotMedia, StudioVideoRequest } from './types.ts'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-muse-account'
 import { WorkbenchSessions } from '@deepseek-ai/dsh-workbench-connection'
@@ -21,9 +21,11 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { boundedBytes, isRecord, JINGLIU, JingliuHttpError, studioOrigin } from './http.ts'
 import type { JingliuRequest } from './http.ts'
 import { JingliuMedia, mediaPath, projectMediaFolder } from './media.ts'
+import { JingliuCreditDesk } from './credit.ts'
 import type { LocalMedia, UploadedMedia } from './media.ts'
 
 export { JingliuHttpError, boundedBytes, mediaPath, projectMediaFolder }
+export { creditRefusal, JingliuCreditDesk } from './credit.ts'
 export type { LocalMedia, UploadedMedia }
 
 // Without local files, a video and a thumbnail are held in Host memory; the bounds keep one request finite.
@@ -590,6 +592,27 @@ export class JingliuConnection extends TypertRemoteService {
       if (error instanceof JingliuHttpError && error.status === 404) return { balance: current, ledger: null }
       throw error
     }
+  }
+
+  /**
+   * Read the people whose credit the current account manages.
+   * @param signal - Caller cancellation.
+   * @returns The account's role in the studio and each person's balance.
+   */
+  @Remote
+  async credit(signal: AbortSignal): Promise<StudioCredit> {
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new HarnessError('只有当前 Muse 账号的所有者可以查看成员积分。', 'JINGLIU_CREDIT_OWNER_REQUIRED')
+    }
+    return await (await this.creditDesk()).read(signal)
+  }
+
+  /**
+   * Open credit operations as the verified user signed in now. Host code only; confirm with the owner before a transfer.
+   * @returns Reads and numbered transfers bound to that user.
+   */
+  async creditDesk(): Promise<JingliuCreditDesk> {
+    return new JingliuCreditDesk(await this.connection(), () => this.connection())
   }
 
   /**

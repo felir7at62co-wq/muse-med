@@ -2248,6 +2248,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The balance and up to 50 recent entries, or a null ledger when the account has none available.',
       },
       {
+        signature: '@Remote async credit(signal: AbortSignal): Promise<StudioCredit>',
+        description: 'Read the people whose credit the current account manages.',
+        parameters: [{ name: 'signal', description: 'Caller cancellation.' }],
+        returns: 'The account\'s role in the studio and each person\'s balance.',
+      },
+      {
+        signature: 'async creditDesk(): Promise<JingliuCreditDesk>',
+        description: 'Open credit operations as the verified user signed in now. Host code only; confirm with the owner before a transfer.',
+        parameters: [],
+        returns: 'Reads and numbered transfers bound to that user.',
+      },
+      {
         signature: '@Remote async preferences(projectId: string, signal: AbortSignal): Promise<StudioPreferences>',
         description: 'Read the native settings of one production.',
         parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'signal', description: 'Panel cancellation.' }],
@@ -8900,6 +8912,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface InvokeRemoteRequest {\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly uplink?: AsyncIterable<unknown>;\n    readonly uplinkWindow?: RemoteUplinkWindow | undefined;\n    readonly peer: PeerScope;\n    readonly signal?: AbortSignal;\n}',
   },
   {
+    name: 'JingliuCreditDesk',
+    declaration: 'export class JingliuCreditDesk {\n    constructor(private readonly session: JingliuSession, private readonly current: () => Promise<JingliuSession>);\n    async read(signal: AbortSignal): Promise<StudioCredit>;\n    async find(requestId: string, signal: AbortSignal): Promise<StudioCreditTransfer | null>;\n    async send(request: StudioCreditRequest): Promise<StudioCreditTransfer>;\n    async unchanged(): Promise<boolean>;\n}',
+  },
+  {
     name: 'JingliuRequest',
     declaration: 'export type JingliuRequest = WorkbenchRequest;',
   },
@@ -11970,6 +11986,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StudioConfig',
     declaration: 'export interface StudioConfig {\n    projectId: string;\n    title: string;\n    aspect: string;\n    artStyle: string;\n    mode: string;\n    resolution: string;\n    imageModel: string;\n    videoModel: string;\n}',
+  },
+  {
+    name: 'StudioCredit',
+    declaration: 'export interface StudioCredit {\n    role: string;\n    unlimited: boolean;\n    availableFen: number;\n    enforced: boolean | null;\n    people: StudioCreditPerson[];\n}',
+  },
+  {
+    name: 'StudioCreditPerson',
+    declaration: 'export interface StudioCreditPerson {\n    userId: number;\n    name: string;\n    role: string;\n    group: string;\n    balanceFen: number;\n    account: boolean;\n    active: boolean;\n    self: boolean;\n}',
+  },
+  {
+    name: 'StudioCreditRequest',
+    declaration: 'export interface StudioCreditRequest {\n    requestId: string;\n    kind: \'grant\' | \'revoke\';\n    userId: number;\n    amountFen: number;\n}',
+  },
+  {
+    name: 'StudioCreditTransfer',
+    declaration: 'export interface StudioCreditTransfer extends StudioCreditRequest {\n    availableFen: number;\n}',
   },
   {
     name: 'StudioEpisode',

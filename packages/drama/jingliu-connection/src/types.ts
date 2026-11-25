@@ -97,6 +97,48 @@ export interface StudioBillingDetails {
   ledger: StudioBillingEntry[] | null
 }
 
+/** One person whose credit the signed-in administrator or group lead manages. */
+export interface StudioCreditPerson {
+  userId: number
+  name: string
+  /** Organization role; empty for a person in no group. */
+  role: string
+  /** Name of the direct superior; empty at the top and for a person in no group. */
+  group: string
+  balanceFen: number
+  /** Whether a credit account exists; a person in no group may have none, and cannot receive credit then. */
+  account: boolean
+  active: boolean
+  self: boolean
+}
+
+/** Credit the signed-in administrator or group lead manages. */
+export interface StudioCredit {
+  /** The caller's own organization role. */
+  role: string
+  /** Whether grants leave the caller's own balance untouched. */
+  unlimited: boolean
+  availableFen: number
+  /** Whether the studio stops generation at a zero balance; null when the studio does not say. */
+  enforced: boolean | null
+  people: StudioCreditPerson[]
+}
+
+/** One numbered transfer the owner confirmed. */
+export interface StudioCreditRequest {
+  /** 16 to 64 letters, digits, `_` or `-`; the studio applies one number at most once. */
+  requestId: string
+  kind: 'grant' | 'revoke'
+  userId: number
+  amountFen: number
+}
+
+/** A transfer the studio applied. */
+export interface StudioCreditTransfer extends StudioCreditRequest {
+  /** The person's balance right after this transfer. */
+  availableFen: number
+}
+
 /** Project-specific model overrides and video resolution from the native studio. */
 export interface StudioOptions {
   projectId: string

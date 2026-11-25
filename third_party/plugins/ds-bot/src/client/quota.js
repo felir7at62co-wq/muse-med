@@ -51,7 +51,9 @@ export function installQuota(ctx, { ui, actions }) {
     // Each source belongs to one connection and login. The settings page drops results
     // from a previous source before starting the next read.
     const billingSource = () => signal => scope.remote.jingliuConnection.billingDetails(signal)
-    ui.set(state => ({ ...state, readBillingDetails: billingSource() }))
+    // The people whose credit the account manages, for the company page.
+    const creditSource = () => signal => scope.remote.jingliuConnection.credit(signal)
+    ui.set(state => ({ ...state, readBillingDetails: billingSource(), readCredit: creditSource() }))
     const read = () => {
       if (!live) return
       clearTimeout(timer)
@@ -75,6 +77,7 @@ export function installQuota(ctx, { ui, actions }) {
         ...state,
         quota: state.quota === undefined || state.quota.state === 'absent' ? state.quota : { state: 'loading' },
         readBillingDetails: billingSource(),
+        readCredit: creditSource(),
       }))
       read()
     }
@@ -99,7 +102,7 @@ export function installQuota(ctx, { ui, actions }) {
       off()
       document.removeEventListener('visibilitychange', onShow)
       if (actions.refreshQuota === read) delete actions.refreshQuota
-      ui.set(state => ({ ...state, quota: undefined, readBillingDetails: undefined }))
+      ui.set(state => ({ ...state, quota: undefined, readBillingDetails: undefined, readCredit: undefined }))
     }, 'ds-bot: jingliu quota')
   })
 }
