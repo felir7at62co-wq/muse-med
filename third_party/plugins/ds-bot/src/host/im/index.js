@@ -855,6 +855,12 @@ export function install(rt) {
   const newChat = (conn, fields) => ({ ...fields, at: Date.now(), ...(conn.chatBots === false ? { manual: true, ...(fields.kind === 'group' ? { follow: true } : {}) } : {}) })
   const wantsOwnBot = (conn, chat) => conn.chatBots !== false
     && (chat.target === undefined ? chat.manual !== true : chat.auto === true && resolveTarget(conn, chat) === undefined)
+  // Muse: whether a chat app other than its owner's private chat writes into this Bot's own chat, now or
+  // with the next new chat. People there can ask about anything said in that chat.
+  const ownersChat = (conn, chat) => chat.kind === 'direct' && chat.personId !== undefined && chat.personId === conn.paired?.[0]?.id
+  rt.imSharesChat = botId => Object.values(connections()).some(conn => conn.enabled !== false
+    && ((conn.botId === botId && conn.chatBots === false)
+      || targetsOf(conn).some(({ chat, target }) => target?.botId === botId && !wantsOwnBot(conn, chat) && !ownersChat(conn, chat))))
   const LOCAL_PLATFORM_NAMES = {
     zh: { feishu: '飞书', weixin: '微信', dingtalk: '钉钉', wecom: '企业微信', 'wecom-app': '企业微信应用', email: '邮件' },
     'zh-TW': { feishu: '飛書', weixin: '微信', dingtalk: '釘釘', wecom: '企業微信', 'wecom-app': '企業微信應用', email: '郵件' },

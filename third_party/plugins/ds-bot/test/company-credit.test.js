@@ -119,8 +119,12 @@ test('chat apps, other people, other Bots, schedules and other chats are refused
       assert.match(await run({ action, person: '周砚', amount: 1 }, { messages: [...TYPED, { role: 'user', source }] }), /ask in Muse/)
     }
   }
+  const originOf = rt.imOriginOf
   rt.imOriginOf = () => ({ chatKey: 'feishu' })
   assert.match(await run({ action: 'grant', person: '周砚', amount: 1 }), /ask in Muse/)
+  rt.imOriginOf = originOf
+  rt.imSharesChat = () => true
+  for (const action of ['list', 'grant', 'revoke']) assert.match(await run({ action, person: '周砚', amount: 1 }), /Settings → IM/)
   assert.deepEqual([side.log, questions], [[], []])
 })
 
@@ -145,10 +149,13 @@ test('a confirmation that no longer holds moves nothing', async (t) => {
     gone: side => { side.people.splice(1, 1) },
     role: side => { const read = side.desk.read; side.desk.read = async () => ({ ...await read(), unlimited: false }) },
     login: side => { side.desk.unchanged = async () => false },
+    chat: (_side, rt) => { rt.imSharesChat = () => true },
   }
   for (const [name, change] of Object.entries(cases)) {
     const side = studio()
-    const { json, stop } = await start({ side, answer: async () => { change(side); return 'allowed-once' } })
+    let live
+    const { rt, json, stop } = await start({ side, answer: async () => { change(side, live); return 'allowed-once' } })
+    live = rt
     t.after(stop)
     assert.equal((await json({ action: 'grant', person: '周砚', amount: 1 })).state, 'refused', name)
     assert.equal(side.sends(), 0, name)

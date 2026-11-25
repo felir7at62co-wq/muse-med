@@ -40,6 +40,21 @@ export function askedInMuse(messages) {
 // A name in the call that fits nobody, or more than one.
 class NameError extends Error {}
 
+// Why this call gets no company data, or undefined: a Main Bot's own chat that no other person's chat app
+// shares, and a message the owner typed there in Muse.
+export function companyRefusal(rt, exec, what) {
+  const sessionId = exec.agent?.id
+  const botId = rt.selfOf(sessionId)
+  if (!rt.isMain(botId) || rt.groupOwners.has(sessionId)) return `Only a Main Bot can work with ${what}, from its own chat.`
+  if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) {
+    return `A Main Bot works with ${what} only for a message the owner typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.`
+  }
+  if (rt.imSharesChat?.(botId) === true) {
+    return `Chats in a chat app also answer through this Bot, so the people there could ask it about ${what}. Tell the user to give those chats a Bot of their own under Settings → IM, or to use Settings → Company.`
+  }
+  return undefined
+}
+
 const beijing = ms => (Number.isFinite(ms) ? new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }) : null)
 const same = (value, wanted) => String(value ?? '').toLocaleLowerCase() === wanted
 const holds = (value, wanted) => String(value ?? '').toLocaleLowerCase().includes(wanted)
@@ -131,11 +146,8 @@ export function install(rt) {
     output,
     async execute(args, exec) {
       await rt.load()
-      const sessionId = exec.agent?.id
-      if (!rt.isMain(rt.selfOf(sessionId)) || rt.groupOwners.has(sessionId)) return 'Only a Main Bot can read company data, from its own chat.'
-      if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) {
-        return 'Company data is read only for a message the user typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.'
-      }
+      const refusal = companyRefusal(rt, exec, 'company data')
+      if (refusal !== undefined) return refusal
       const service = company()
       if (service === undefined) return FAILURES.unavailable
       try {

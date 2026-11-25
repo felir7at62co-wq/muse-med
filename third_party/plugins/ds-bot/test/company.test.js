@@ -116,3 +116,28 @@ test('a refused or unreachable console is explained, and a Muse without the serv
   assert.equal(absent.rt.companyOffered(), false)
   assert.match(await absent.run({ view: 'people' }), /cannot be reached/)
 })
+
+test('a Main Bot that other people reach in a chat app gives no company data', async (t) => {
+  const { rt, run, json, asked, stop } = await start()
+  t.after(stop)
+  const connect = (chats, fields = {}) => { rt.state.im = { connections: { c: { id: 'c', platform: 'feishu', botId: 'a', enabled: true, paired: [{ id: 'owner' }], chats, ...fields } } } }
+  const refused = [
+    [{ g: { kind: 'group', manual: true, follow: true } }], [{ g: { kind: 'group', target: { botId: 'a' } } }], [{ p: { kind: 'direct', manual: true, personId: 'someone' } }],
+    [{ p: { kind: 'direct', target: { botId: 'a' } } }], [{}, { chatBots: false }],
+  ]
+  for (const [chats, fields] of refused) {
+    connect(chats, fields)
+    assert.equal(rt.imSharesChat('a'), true)
+    assert.match(await run({ view: 'spend' }), /Settings → IM/)
+  }
+  assert.deepEqual(asked, [])
+  const open = [
+    [{}], [{ g: { kind: 'group' } }], [{ g: { kind: 'group', manual: true } }], [{ p: { kind: 'direct' } }], [{ p: { kind: 'direct', manual: true, personId: 'owner' } }],
+    [{ g: { kind: 'group', target: { botId: 'b' } } }], [{ g: { kind: 'group', target: { botId: 'a' } } }, { enabled: false }],
+  ]
+  for (const [chats, fields] of open) {
+    connect(chats, fields)
+    assert.equal(rt.imSharesChat('a'), false)
+    assert.equal((await json({ view: 'spend' })).view, 'spend')
+  }
+})

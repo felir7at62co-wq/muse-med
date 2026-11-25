@@ -5,7 +5,7 @@
 // once, so an answer that got lost never pays twice.
 import { createHash } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { askedInMuse } from './company.js'
+import { companyRefusal } from './company.js'
 import { output } from './tools.js'
 
 export const CREDIT_TOOL = 'company_credit'
@@ -79,8 +79,7 @@ export function install(rt) {
   const doubts = new Map()
   const reading = signal => AbortSignal.any([AbortSignal.timeout(READ_TIMEOUT_MS), ...(signal === undefined ? [] : [signal])])
   const pause = ms => new Promise(resolve => setTimeout(resolve, rt.creditRecheckMs ?? ms))
-  // The owner typed this turn's message in this Main Bot's own chat in Muse.
-  const ownerAsked = exec => rt.imOriginOf?.(exec.agent?.id) === undefined && askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])
+  const refusalOf = exec => companyRefusal(rt, exec, 'credit')
 
   // Whether a number was applied, asked a few times: the request may still be on its way.
   async function settle(desk, number) {
@@ -126,7 +125,7 @@ export function install(rt) {
       return JSON.stringify({ state: 'not-confirmed', reason: outcome === 'unavailable' ? '没有能确认的窗口，没有动积分。' : '没有得到确认，没有动积分。' })
     }
     // What was confirmed must still hold when the transfer goes out.
-    if (exec.signal?.aborted || !ownerAsked(exec) || !await desk.unchanged()) throw new Refused('确认之后会话或登录变了，没有动积分。')
+    if (exec.signal?.aborted || refusalOf(exec) !== undefined || !await desk.unchanged()) throw new Refused('确认之后会话或登录变了，没有动积分。')
     const fresh = await desk.read(reading(exec.signal))
     const now = fresh.people.find(entry => entry.userId === person.userId)
     if (now === undefined || now.name !== person.name || now.balanceFen !== person.balanceFen || now.account !== person.account || fresh.unlimited !== credit.unlimited) {
@@ -175,9 +174,8 @@ export function install(rt) {
     output,
     async execute(args, exec) {
       await rt.load()
-      const sessionId = exec.agent?.id
-      if (!rt.isMain(rt.selfOf(sessionId)) || rt.groupOwners.has(sessionId)) return 'Only a Main Bot can manage credit, from its own chat.'
-      if (!ownerAsked(exec)) return 'Credit is managed only for a message the owner typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.'
+      const refusal = refusalOf(exec)
+      if (refusal !== undefined) return refusal
       const service = ctx.get?.('jingliuConnection')
       if (typeof service?.creditDesk !== 'function') return 'This Muse is not connected to Jingliu.'
       try {
