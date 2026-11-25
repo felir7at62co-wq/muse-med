@@ -1,13 +1,13 @@
 // The Usage page's numbers: the host's hourly rows, summed by hour, day, week, or month.
+import { DAY_MS, HOUR_MS, dayKey, hourMs, mondayOf } from '../shared/usage-time.js'
+
+export { DAY_MS, HOUR_MS, dayKey, hourMs, mondayOf }
 
 // A view row: [hour, owner, model, kind, input, cacheRead, cacheWrite, output, calls].
 export const HOUR = 0
 export const OWNER = 1
 export const MODEL = 2
 export const KIND = 3
-
-export const HOUR_MS = 3_600_000
-export const DAY_MS = 86_400_000
 
 // `stride`: every how many buckets the time axis prints a label, counted back from now.
 export const RANGES = [
@@ -18,13 +18,7 @@ export const RANGES = [
   { id: '12m', unit: 'month', count: 12, stride: 1 },
 ]
 
-// Hour keys are wall-clock times in the browser's zone. Reading them as UTC keeps every
-// calendar step exact, whatever the zone's daylight saving does.
-export const hourMs = key => Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)), Number(key.slice(11, 13)) || 0)
-export const dayKey = ms => new Date(ms).toISOString().slice(0, 10)
 const hourKey = ms => new Date(ms).toISOString().slice(0, 13).replace('T', ' ')
-// Weeks start on Monday.
-export const mondayOf = ms => ms - ((new Date(ms).getUTCDay() + 6) % 7) * DAY_MS
 
 // A span of whole days the user picks, `from` to `to` inclusive, as day keys. The unit
 // keeps the bars between about 7 and 60.

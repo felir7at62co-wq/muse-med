@@ -26,6 +26,7 @@ import { BtwCardView } from './btw.js'
 import { partIndexOf, withBtwRows } from './btw-model.js'
 import { ViaTag } from './user-message.js'
 import { layoutOf, thinkingShown } from './themes.js'
+import { CardBox, CardCall, useBubbleCalls } from './bubble-cards.js'
 
 export { clockLabel }
 
@@ -38,7 +39,9 @@ export { clockLabel }
 // `fold`: past what a bubble folds (fold.js); `whole`: the last text is only the start
 // of its message (see useFold). `time` marks the bubbles' message below them; a caller
 // whose own head already shows one (the flat speaker line, the group name row) leaves it unset.
-export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, msgKey, useUi, lead, mentions, fold = FOLD_AT, whole, time, textInteractionSource }) {
+// `cards`: the calls whose cards go with these words (bubble-cards.js). The words and the
+// cards are one bubble.
+export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, msgKey, useUi, lead, mentions, fold = FOLD_AT, whole, time, textInteractionSource, cards = [] }) {
   const onClick = (event) => {
     const target = mentionTarget(event)
     if (target === null) return
@@ -46,23 +49,29 @@ export function Bubbles({ texts, roster, selfId, actions, streaming, sessionId, 
     event.stopPropagation()
     actions.openSession(target)
   }
-  const cleaned = texts.map(stripToolCallTags).filter(text => text.trim() !== '')
+  const spoken = texts.map(stripToolCallTags).filter(text => text.trim() !== '')
+  const carded = cards.length > 0
+  const cleaned = carded ? [spoken.join('\n\n')] : spoken
   const reactions = useUi ? useUi(state => (msgKey ? state.reactions?.[msgKey] ?? null : null)) : null
   // Muse: the message's reaction, reply and more buttons stay in view under it, beside its
   // time; earlier bubbles of the same message keep theirs on hover.
   const lastIndex = cleaned.length - 1
   const settled = lastIndex >= 0 && !streaming
+  // A card joins the words into one bubble, under the number of the last of them.
+  const numbered = index => (carded ? Math.max(0, spoken.length - 1) : index)
+  const pickedOf = index => (carded ? [...new Set(Object.values(reactions ?? {}).flat())] : reactions?.[index] ?? [])
   const clock = Number.isFinite(time) ? h('span', { key: 'time', className: 'bt-utime', title: clockLabel(time) }, messageClock(time)) : null
   const tools = settled ? h(MessageTools, {
     key: 'tools', text: cleaned[lastIndex], name: roster.byId[selfId]?.name ?? t('Bot'), sessionId, actions, below: true,
-    react: msgKey ? emoji => actions.toggleReaction(msgKey, lastIndex, emoji) : undefined,
+    react: msgKey ? emoji => actions.toggleReaction(msgKey, numbered(lastIndex), emoji) : undefined,
   }) : null
   return h('div', { className: 'bt-astack', 'data-lead': lead ? '' : undefined, onClickCapture: onClick },
     cleaned.map((text, index) => {
       const last = index === cleaned.length - 1
       return h(Bubble, {
-        key: index, text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, textInteractionSource,
-        picked: msgKey ? reactions?.[index] ?? [] : [],
+        key: index, text, index: numbered(index), roster, selfId, actions, sessionId, msgKey, mentions, fold, textInteractionSource,
+        ...(carded ? { cards } : {}),
+        picked: msgKey ? pickedOf(index) : [],
         live: streaming && last,
         lead: lead && last ? lead : null,
         whole: last ? whole : undefined,
@@ -104,7 +113,7 @@ const foldArea = (body, code, codeHead, actions) => (code === undefined ? body
     h('pre', { className: 'bt-fold-pre' }, h('code', null, codeHead)),
     h(FoldCodeCopy, { code, actions })))
 
-function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, picked, live, lead, whole, textInteractionSource, tools = true }) {
+function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, mentions, fold, picked, live, lead, whole, textInteractionSource, tools = true, cards }) {
   const { shown, folded, control, code, codeHead } = useFold(text, { limit: fold, whole, live })
   const key = msgKey ? `${msgKey}:${index}` : undefined
   const body = shown === '' ? null : h(MarkdownText, { text: linkMentions(shown, roster.bots, selfId), streaming: live, labels: mdLabels(), variant: 'compact', fileMentions: mentions })
@@ -119,12 +128,13 @@ function Bubble({ text, index, roster, selfId, actions, sessionId, msgKey, menti
   }
   const bubble = useRef(null)
   const area = foldArea(body, code, codeHead, actions)
-  return h('div', { ref: row, className: 'bt-msg', onClick: tapTools },
+  return h('div', { ref: row, className: 'bt-msg', 'data-cards': cards ? '' : undefined, onClick: tapTools },
     h('div', { className: 'bt-msg-line' },
       lead,
-      h('div', { ref: bubble, className: 'bt-bubble', 'data-folded': folded || undefined, 'data-text-interaction-source': textInteractionSource ? '' : undefined },
+      h('div', { ref: bubble, className: cards ? 'bt-bubble bt-card-bubble' : 'bt-bubble', 'data-folded': folded || undefined, 'data-text-interaction-source': textInteractionSource ? '' : undefined },
         control ? h('div', { className: 'bt-fold-body' }, area) : area,
-        control),
+        control,
+        cards?.map(callId => h(CardBox, { key: callId, sessionId, callId, actions }))),
       h(ReplyGuide, { box: bubble, active: !live && !folded }),
       live || !tools ? null : h(MessageTools, { text: folded ? text : shown, name: roster.byId[selfId]?.name ?? t('Bot'), sessionId, react: key ? emoji => actions.toggleReaction(msgKey, index, emoji) : undefined, actions, open: toolsOpen })),
     picked.length ? h('div', { className: 'bt-reacts' }, picked.map(emoji => h('button', {
@@ -271,7 +281,7 @@ function useFileMentions({ node, openFile, fileMentions, useTurnData }) {
   }, [fileMentions, openFile, seq, tail, turn])
 }
 
-export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentions, useTurnData, useRoster, useUi, useTurnSteps, useTurnContext, actions }) {
+export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentions, useTurnData, useRoster, useUi, useTurnSteps, useTurnContext, useBubbleCards, actions }) {
   const roster = useRoster(value => value)
   const data = node.data
   const steps = useTurnSteps(String(data.turn))
@@ -293,6 +303,7 @@ export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentio
   const ms = useThinkingMs({ sessionId, turn: data.turn, settledSteps: members.filter(step => step.status !== 'running').length, skip: hidden || reasoning === '' })
   // A streaming reply stands in for the activity row.
   useLiveNote(actions, sessionId, `text:${node.key ?? data.seq}`, !hidden && running && texts.length > 0 ? { text: true } : null)
+  const cards = useBubbleCalls({ useBubbleCards, actions, sessionId, turn: data.turn, step: data.step, hosting: !hidden && texts.length > 0 })
   if (hidden) return h(CellEmpty)
   // A relay spliced mid-turn is a 'context' node, hidden from the chat flow on
   // DSH 0.2; the step that answers it shows the event line where it was read,
@@ -326,7 +337,7 @@ export function AssistantCell({ node, groupPart, sessionId, openFile, fileMentio
       // time makes one Elapsed show settled + running.
       ...(thinking !== undefined ? { at: typeof thinking.time === 'number' ? thinking.time - (ms ?? 0) : undefined } : { ms }),
     }) : null,
-    texts.length ? h(Bubbles, { texts, roster, selfId, actions, streaming: running, sessionId, msgKey: `${sessionId}:${data.turn}:${node.key ?? data.seq ?? ''}`, useUi, mentions, fold: FOLD_HUGE, time: speaker === undefined ? data.time : undefined, textInteractionSource }) : null)
+    texts.length ? h(Bubbles, { texts, roster, selfId, actions, streaming: running, sessionId, msgKey: `${sessionId}:${data.turn}:${node.key ?? data.seq ?? ''}`, useUi, mentions, fold: FOLD_HUGE, time: speaker === undefined ? data.time : undefined, textInteractionSource, cards }) : null)
 }
 
 // `code` in an activity line is the command or path the agent works on.
@@ -1249,7 +1260,7 @@ function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot,
   }
 }
 
-export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
+export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBubbleCards, renderSlot, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
   const roster = useRoster(value => value)
   const heldCards = useHeldCards?.(state => state[sessionId])
   const root = node.data.root
@@ -1262,7 +1273,10 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   const calls = hidden
     ? callTree(root).filter(call => (toolName(call) === 'ask_user' || toolName(call) === 'show_view') && call.callId && closed?.[call.callId] !== undefined)
     : callTree(root)
-  const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)))
+  // Another plugin draws a card for the tool (bubble-cards.js), once the call has its result.
+  const carded = call => !hidden && call.kind === 'tool-result' && call.isError !== true && call.callId !== undefined
+    && renderSlot !== undefined && useBubbleCards !== undefined && actions.drawsCard?.(toolName(call)) === true
+  const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)) || carded(call))
   // The newest call still running names the work, so a program reads as the tool it is in.
   const running = root.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
   const note = running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null
@@ -1270,6 +1284,9 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note)
   useShownCards(actions, sessionId, drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId).map(call => call.callId))
   if (drawn.length === 0) return h(CellEmpty)
+  const place = { turn, step: node.location?.step?.step ?? root.step ?? 0, order: root.seq ?? 0 }
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
-  return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
+  return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, carded(call)
+    ? h(CardCall, { call, tool: toolName(call), place, sessionId, actions, useBubbleCards, renderSlot, empty: h(CellEmpty) })
+    : renderCall(call, env))))
 }
