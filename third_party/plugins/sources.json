@@ -399,6 +399,22 @@
         "tests/frame-helpers.spec.ts": {
           "upstreamSha256": "aed27a3db0cbc18a4fa1a8bf1deb8e1d2b0152d7ac18ae7a77e41a6c644c0c7a",
           "sha256": "63790e58964f97b94b49a7858b17c5eaa69f99a54c5db3f0d8e45d16ace09fc5"
+        },
+        "lib/bridge.d.ts": {
+          "upstreamSha256": null,
+          "sha256": "17e071fc6cec4ee544d6bfe7ad7f685bb17545605c93ae5dfa63c8922075ed69"
+        },
+        "lib/bridge.js": {
+          "upstreamSha256": null,
+          "sha256": "f13d7af3e3e240abc0aa88590a72ac64b54cd05571c6c9f6b991988d33806fa3"
+        },
+        "lib/shared-bridge.d.ts": {
+          "upstreamSha256": null,
+          "sha256": "e7de8d9c22edf72657e001ab9b95200bd876ff5606d33f816735b2213f37a2f6"
+        },
+        "lib/shared-data-protocol.js": {
+          "upstreamSha256": null,
+          "sha256": "0936dff5995b3126392361b68333ce4a834aa8f6b47395db9316a92f35741117"
         }
       }
     }

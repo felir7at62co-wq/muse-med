@@ -62,8 +62,8 @@ it('retains pinned community source and licenses without tracking installed runt
       const tracked = execFileSync('git', ['ls-files', '--', 'third_party/plugins/dsh-visualize/lib'], {
         cwd: repository, encoding: 'utf8',
       }).trim().split(/\r?\n/)
-      expect(tracked).toEqual(['client.js', 'index.d.ts', 'index.js'].map(file => `third_party/plugins/dsh-visualize/lib/${file}`))
-      const entries = ['client.js', 'index.d.ts', 'index.js']
+      const entries = ['bridge.d.ts', 'bridge.js', 'client.js', 'index.d.ts', 'index.js', 'shared-bridge.d.ts', 'shared-data-protocol.js']
+      expect(tracked).toEqual(entries.map(file => `third_party/plugins/dsh-visualize/lib/${file}`))
       expect((await readdir(join(sourceDir, 'lib'))).sort()).toEqual(entries)
       for (const entry of entries) {
         const expected = pin.localModifications?.files[`lib/${entry}`]?.sha256
