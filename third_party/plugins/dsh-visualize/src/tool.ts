@@ -320,6 +320,10 @@ export function visualizeTool(
       })
       const caller: DataCaller = { sessionId, messages: () => exec.agent?.session.deriveMessages() ?? [] }
       const readings = await Promise.all(uses.map(use => use.read(caller)))
+      // Its figures would all be missing, and a layout without them reads as figures of nothing.
+      if (uses.length > 0 && readings.every(({ reading }) => isRefused(reading))) {
+        throw new Error(`no card was made: this conversation may not have its live sources\n${sourceLines(uses, readings)}`)
+      }
       // Read as optional: specs drive execute without a signal.
       const signal: AbortSignal | undefined = exec.signal
       signal?.throwIfAborted()
@@ -368,7 +372,7 @@ export function visualizeTool(
         ...warnings ? { warnings } : {},
         ...embedded.length > 0 ? { images: embedded } : {},
         ...report === undefined ? {} : { imageReport: report },
-        ...data.length === 0 ? {} : { data, dataReport: dataReport(uses, readings) },
+        ...data.length === 0 ? {} : { data, dataReport: `Live sources now:\n${sourceLines(uses, readings)}` },
       }
     },
     presentCall: () => ({
@@ -442,14 +446,14 @@ function assertDeclared(fragment: string, uses: readonly DeclaredUse[]): void {
  * card was made. A refused source is named with who may have it, and nothing else.
  * @param uses - the declared sources.
  * @param readings - their readings, in the same order.
- * @returns the report.
+ * @returns one line per source.
  */
-function dataReport(uses: readonly DeclaredUse[], readings: readonly BridgeReading[]): string {
-  return ['Live sources now:', ...uses.map(({ source }, index) => {
+function sourceLines(uses: readonly DeclaredUse[], readings: readonly BridgeReading[]): string {
+  return uses.map(({ source }, index) => {
     const { reading, summary } = readings[index]!
     if (isRefused(reading)) return `- ${source.name}: refused. ${summary}`
     return 'failure' in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`
-  })].join('\n')
+  }).join('\n')
 }
 
 /** File-name suffix of a page card, from which an update recovers the mode. */

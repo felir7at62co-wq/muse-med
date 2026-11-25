@@ -86,8 +86,17 @@ describe('uses', () => {
     const patch = { action: 'update', path: 'viz/lab-0badf00d.html', title: 'T', old_str: '<p id="x">', new_str: '<p id="x" class="y">', uses: { data: [{ source: 'board' }] } }
     expect((await call(patch))['data']).toMatchObject([{ reading: { data: { active: 3 } } }])
     open = false
-    expect((await call(patch))['data']).toMatchObject([{ reading: { refused: true } }])
-    expect(await bridge.card('conversation', 'call-1')).toEqual([])
+    await expect(call(patch)).rejects.toThrow('refused')
+  })
+
+  it('makes no card, and writes nothing, where every source is refused', async () => {
+    const read = vi.fn<DataSource['read']>(async () => ({ data: { balance: 87 }, summary: '余额 87' }))
+    const bridge = offered({ ...board, rule: 'It is only for the owner.', admits: () => false, read })
+    const { call, written } = setup(bridge)
+    await expect(call({ fragment: CARD, uses: { data: [{ source: 'board' }] } })).rejects.toThrow('no card was made: this conversation may not have its live sources\n- board: refused. It is only for the owner.')
+    expect(written).toEqual([])
+    expect(read).not.toHaveBeenCalled()
+    expect(await bridge.card('conversation', 'call-1')).toBeUndefined()
   })
 
   it('leaves a card without live sources as it was', async () => {

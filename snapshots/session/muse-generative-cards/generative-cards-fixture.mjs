@@ -75,10 +75,10 @@ export async function apply(ctx) {
   }
   // The deployment lists the sources as the shipped composition row does; the moment of a reading is pinned.
   const bridge = new VisualizeBridge(Config({ sources: ['transcription_board', 'spending', 'script_library', 'jingliu_project', 'jingliu_shots'] }), () => READ_AT)
-  // Nobody types in Muse here. The first cards are recorded as the owner gets them, the one after them as the sources' own gate has it.
+  // Nobody types in Muse here. The first cards are recorded as the owner gets them, those after them as the sources' own gate has it, but for one source.
   const owners = messages => !messages.some(message => message.source?.callId === 'call_spend')
   for (const entry of cardSources(runtime)) {
-    const source = { ...entry, admits: caller => owners(caller.messages()) || entry.admits(caller) }
+    const source = { ...entry, admits: caller => owners(caller.messages()) || entry.name === 'script_library' || entry.admits(caller) }
     ctx.effect(() => bridge.register(source), `generated cards recording: ${entry.name}`)
   }
   ctx.provide('visualizeBridge', bridge)

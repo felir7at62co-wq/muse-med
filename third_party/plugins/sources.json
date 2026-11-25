@@ -218,7 +218,7 @@
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "8ac26967f888f2636877a563868cc2b7af1da805fc08a3b7aedc23711cdb4731"
+          "sha256": "b8a2570de6f8912ccf8b4695429610928827632f31051cfaf0fb7d2eb72858bd"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -262,7 +262,7 @@
         },
         "src/tool.ts": {
           "upstreamSha256": "403dfd8dab2fd4b724b0938e0dd77bcfc00190afde15b94114ff4720484319f4",
-          "sha256": "c198b4c85a3e94f4f2591f93caeabf596875e425f94f28eafd4cd5279b426286"
+          "sha256": "8e7412540b2026948c49d643b9dded1e998d7a06b1d013cb5d2bcd9ad777c2b6"
         },
         "tests/frame-height.spec.tsx": {
           "upstreamSha256": null,
@@ -370,7 +370,7 @@
         },
         "tests/live-uses.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "8fec46a32db872af91544aac8c3177c69b39530cc44fb9634eb97f436069e2d8"
+          "sha256": "11f1eeb7cafedfbe6477e2e53a5cc6d8de35c857429b23764b2da61a1f729865"
         },
         "tsconfig.client.json": {
           "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",

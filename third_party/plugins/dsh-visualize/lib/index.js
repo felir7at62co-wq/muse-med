@@ -3330,6 +3330,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				messages: () => exec.agent?.session.deriveMessages() ?? []
 			};
 			const readings = await Promise.all(uses.map((use) => use.read(caller)));
+			if (uses.length > 0 && readings.every(({ reading }) => isRefused(reading))) throw new Error(`no card was made: this conversation may not have its live sources\n${sourceLines(uses, readings)}`);
 			const signal = exec.signal;
 			signal?.throwIfAborted();
 			let fragmentSaved = false;
@@ -3377,7 +3378,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				...report === void 0 ? {} : { imageReport: report },
 				...data.length === 0 ? {} : {
 					data,
-					dataReport: dataReport(uses, readings)
+					dataReport: `Live sources now:\n${sourceLines(uses, readings)}`
 				}
 			};
 		},
@@ -3448,14 +3449,14 @@ function assertDeclared(fragment, uses) {
 * card was made. A refused source is named with who may have it, and nothing else.
 * @param uses - the declared sources.
 * @param readings - their readings, in the same order.
-* @returns the report.
+* @returns one line per source.
 */
-function dataReport(uses, readings) {
-	return ["Live sources now:", ...uses.map(({ source }, index) => {
+function sourceLines(uses, readings) {
+	return uses.map(({ source }, index) => {
 		const { reading, summary } = readings[index];
 		if (isRefused(reading)) return `- ${source.name}: refused. ${summary}`;
 		return "failure" in reading ? `- ${source.name}: could not be read (${summary})` : `- ${source.name}: ${summary}`;
-	})].join("\n");
+	}).join("\n");
 }
 /** File-name suffix of a page card, from which an update recovers the mode. */
 const PAGE_SUFFIX = ".page.html";
