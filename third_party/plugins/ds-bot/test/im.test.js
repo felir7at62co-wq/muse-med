@@ -3329,19 +3329,85 @@ test('a scheduled task, an unreadable schedule list, a running turn or a connect
   assert.equal(s.rt.state.bots[bot.id], undefined)
 })
 
-test('a message that arrives while the Bot is being written down keeps it', async (t) => {
-  const { s, one, age } = await idleStart(t, { groups: [GROUPS[0]] })
-  const bot = age('oc_a', 40)
-  const warn = s.rt.warn
-  s.rt.warn = (...args) => {
-    // The line saying the Bot is going is the last thing before the final look.
-    if (/deleting the unused chat Bot/.test(format(...args))) one().chats.oc_a.seenAt = Date.now()
-    return warn.apply(s.rt, args)
+test('a Bot used during the pass is kept: the Session list is read again before each deletion', async (t) => {
+  const groups = [GROUPS[0], GROUPS[1]]
+  const { s, one, rows, age, botOfChat } = await idleStart(t, { groups })
+  const first = age('oc_a', 45)
+  const second = age('oc_b', 45)
+  // Deleting the first takes a while; meanwhile the second Bot is used from the Web, by a Bot or by a group:
+  // its Session has run a turn, and no message came through its chat.
+  const deleteBot = s.rt.deleteBot
+  s.rt.deleteBot = async (id) => {
+    await deleteBot(id)
+    rows.used.add(second.id)
   }
+  const done = await s.rt.imCleanIdleBots()
+  assert.deepEqual(done.deleted.map(line => line.bot), ['Writers'])
+  assert.equal(s.rt.state.bots[first.id], undefined)
+  assert.ok(s.rt.state.bots[second.id], 'the Bot that was used meanwhile stays')
+  assert.equal(botOfChat('oc_b').id, second.id)
+  assert.equal(one().chats.oc_b.auto, true)
+})
+
+test('a Bot that gets a message or an earlier part while the pass runs is kept too', async (t) => {
+  const groups = [GROUPS[0], GROUPS[1], GROUPS[2]]
+  const { s, one, age } = await idleStart(t, { groups })
+  age('oc_a', 45)
+  const heard = age('oc_b', 45)
+  const parted = age('oc_c', 45)
+  const deleteBot = s.rt.deleteBot
+  s.rt.deleteBot = async (id) => {
+    await deleteBot(id)
+    one().chats.oc_b.seenAt = Date.now()
+    parted.segments = [{ sessionId: 'old', endedAt: Date.now() }]
+  }
+  const done = await s.rt.imCleanIdleBots()
+  assert.deepEqual(done.deleted.map(line => line.bot), ['Writers'])
+  assert.ok(s.rt.state.bots[heard.id])
+  assert.ok(s.rt.state.bots[parted.id])
+})
+
+test('the chat lets go of its Bot before the Bot is deleted, so a message that comes then gets a new Bot', async (t) => {
+  const { s, conn, one, age } = await idleStart(t, { groups: [GROUPS[0]] })
+  await pairAll(s, conn, 'u1')
+  const old = age('oc_a', 45)
+  const deleteBot = s.rt.deleteBot
+  let seen
+  s.rt.deleteBot = async (id) => {
+    seen = { ...one().chats.oc_a }
+    // A message arrives while the old Bot is being archived.
+    await gm(s, 'u1', 'anyone there?', { chat: { key: 'oc_a', kind: 'group', title: 'Writers' } })
+    return deleteBot(id)
+  }
+  const done = await s.rt.imCleanIdleBots()
+  assert.equal(seen.target, undefined)
+  assert.equal(seen.auto, undefined)
+  assert.equal(done.deleted.length, 1)
+  assert.equal(s.rt.state.bots[old.id], undefined)
+  // The message went to a Bot made for it, not into the one on its way out, and that Bot is the chat's now.
+  const fresh = one().chats.oc_a.target.botId
+  assert.notEqual(fresh, old.id)
+  assert.equal(s.prompts.at(-1).sessionId, fresh)
+  assert.ok(s.rt.state.bots[fresh])
+  assert.equal(one().chats.oc_a.auto, true)
+})
+
+test('a deletion that fails gives the chat its Bot back and is not listed as deleted', async (t) => {
+  const { s, one, age } = await idleStart(t, { groups: [GROUPS[0]] })
+  const bot = age('oc_a', 45)
+  const deleteBot = s.rt.deleteBot
+  s.rt.deleteBot = async () => { throw new Error('the archive is full') }
   const done = await s.rt.imCleanIdleBots()
   assert.deepEqual(done.deleted, [])
   assert.ok(s.rt.state.bots[bot.id])
-  assert.equal(one().chats.oc_a.target.botId, bot.id)
+  assert.deepEqual(one().chats.oc_a.target, { botId: bot.id })
+  assert.equal(one().chats.oc_a.botName, 'Writers')
+  assert.equal(one().chats.oc_a.auto, true)
+  assert.deepEqual(await s.rt.imIdleBotLog(5), [], 'what failed is not listed as deleted')
+  // Next time it works.
+  s.rt.deleteBot = deleteBot
+  assert.equal((await s.rt.imCleanIdleBots()).deleted.length, 1)
+  assert.deepEqual((await s.rt.imIdleBotLog(5)).map(row => row.bot), ['Writers'])
 })
 
 test('the Session list failing leaves everything alone', async (t) => {
@@ -3394,7 +3460,7 @@ test('the days are a per connection setting: Settings and a Main Bot change them
   assert.equal(view().idleBotDays, 0)
   assert.deepEqual((await s.rt.imCleanIdleBots()).deleted, [])
   assert.ok(s.rt.state.bots[bot.id])
-  for (const bad of [-1, 366, 2.5, 'soon']) await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, idleBotDays: bad }), /0 \(never\) to 365/)
+  for (const bad of [-1, 3, 366, 2.5, 'soon']) await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, idleBotDays: bad }), /0 \(never\), or 7 to 365/)
   assert.equal(view().idleBotDays, 0, 'a refused value changes nothing')
   // The Muse tool: only a Main Bot, for all connections or one platform.
   await assert.rejects(idleTool(s, {}, 'b'), /Only a Main Bot/)
@@ -3403,8 +3469,8 @@ test('the days are a per connection setting: Settings and a Main Bot change them
   assert.match(set, /deleted after 20 days/)
   assert.match(set, /Would be deleted at the next check:\n- Writers \(telegram chat "Writers", quiet 20 days\)/)
   assert.equal(view().idleBotDays, 20)
-  await assert.rejects(idleTool(s, { days: 500 }), /0 \(never\) to 365/)
-  await assert.rejects(idleTool(s, { days: 5, platform: 'feishu' }), /no feishu connection/)
+  await assert.rejects(idleTool(s, { days: 500 }), /0 \(never\), or 7 to 365/)
+  await assert.rejects(idleTool(s, { days: 10, platform: 'feishu' }), /no feishu connection/)
   assert.equal(view().idleBotDays, 20)
   assert.match(await idleTool(s, { days: 0, platform: 'Telegram' }), /never deleted/)
   assert.equal(view().idleBotDays, 0)

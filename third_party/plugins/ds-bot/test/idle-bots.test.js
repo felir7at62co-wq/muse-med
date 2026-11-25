@@ -32,11 +32,13 @@ test('the days default to 30, are kept per connection and 0 means never', () => 
   assert.equal(idleDaysOf({ idleBotDays: 7 }), 7)
   assert.equal(idleDaysOf({ idleBotDays: 0 }), 0)
   // A stored value that makes no sense falls back to the default instead of deleting early.
-  for (const bad of [-1, 1.5, 366, '7', null, NaN]) assert.equal(idleDaysOf({ idleBotDays: bad }), 30)
+  for (const bad of [-1, 1, 6, 1.5, 366, '7', null, NaN]) assert.equal(idleDaysOf({ idleBotDays: bad }), 30)
   assert.equal(cleanIdleDays(14), 14)
   assert.equal(cleanIdleDays('90'), 90)
   assert.equal(cleanIdleDays(0), 0)
-  for (const bad of [-1, 1.5, 366, '', 'x', null, NaN, '7.5']) assert.throws(() => cleanIdleDays(bad), /0 \(never\) to 365/)
+  assert.equal(cleanIdleDays(7), 7)
+  // Less than a week is refused: the cleanup deletes.
+  for (const bad of [-1, 1, 6, 1.5, 366, '', 'x', null, NaN, '7.5']) assert.throws(() => cleanIdleDays(bad), /0 \(never\), or 7 to 365/)
 })
 
 test('a chat Bot that never held a conversation and whose chat was quiet for the whole limit is deleted', () => {

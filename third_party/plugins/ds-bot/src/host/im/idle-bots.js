@@ -11,6 +11,8 @@
 export const DAY_MS = 86_400_000
 // A connection that never set its own value uses this many days.
 export const IDLE_BOT_DAYS = 30
+// A shorter wait than a week is refused: the cleanup deletes, and a slip should not make it hasty.
+export const IDLE_BOT_DAYS_MIN = 7
 export const IDLE_BOT_DAYS_MAX = 365
 // One pass deletes at most this many Bots, so a wrong judgement stays small.
 export const IDLE_BOT_PASS_LIMIT = 10
@@ -22,7 +24,7 @@ export const IDLE_BOT_PASS_LIMIT = 10
  */
 export function idleDaysOf(conn) {
   const days = conn?.idleBotDays
-  return Number.isInteger(days) && days >= 0 && days <= IDLE_BOT_DAYS_MAX ? days : IDLE_BOT_DAYS
+  return Number.isInteger(days) && (days === 0 || (days >= IDLE_BOT_DAYS_MIN && days <= IDLE_BOT_DAYS_MAX)) ? days : IDLE_BOT_DAYS
 }
 
 /**
@@ -32,7 +34,7 @@ export function idleDaysOf(conn) {
  */
 export function cleanIdleDays(value) {
   const days = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
-  if (!Number.isInteger(days) || days < 0 || days > IDLE_BOT_DAYS_MAX) throw new Error(`Choose 0 (never) to ${IDLE_BOT_DAYS_MAX} days`)
+  if (!Number.isInteger(days) || (days !== 0 && (days < IDLE_BOT_DAYS_MIN || days > IDLE_BOT_DAYS_MAX))) throw new Error(`Choose 0 (never), or ${IDLE_BOT_DAYS_MIN} to ${IDLE_BOT_DAYS_MAX} days`)
   return days
 }
 

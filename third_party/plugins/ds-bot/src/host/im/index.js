@@ -3,7 +3,8 @@
 // The platform adapters (im/platforms/) own the wire; this module owns pairing,
 // routing, cards and the send queues. Only the dsh holding the team lock connects.
 import { randomBytes, randomUUID } from 'node:crypto'
-import { appendFile, chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFileSync } from 'node:fs'
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../files.js'
 import { viewCardText } from '../parts.js'
@@ -881,6 +882,8 @@ export function install(rt) {
     const raw = String((chat.kind === 'group' ? chat.title : chat.title || senderName) ?? '').replace(/[@`\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
     return raw === '' ? `${label} ${chatKey.slice(-4)}` : nameProblem(raw) === undefined ? raw : `${label} ${raw}`
   }
+  // idle-bots.js recognises a Bot nobody edited by this exact text (`MADE_INSTRUCTIONS`): change one, change both,
+  // or unused chat Bots quietly stop being cleaned up.
   const chatBotInstructions = (conn, chat) => `You answer one ${platformLabel(conn)} ${chat.kind === 'group' ? 'group chat' : 'private chat'}; its messages come from the people in it, so reply in their language. When the work needs the rest of the team, pass it on with message_bot and tell the chat what you passed on.`
   // Feishu chat and open ids, which chat Bots were named after before names were read.
   const ID_NAME = /^o[cnu]_[0-9a-z]+$/i
@@ -1007,6 +1010,14 @@ export function install(rt) {
     }
     return out
   }
+  // Written before the Bot goes and without waiting, so no await separates the log from the deletion.
+  const writeIdleLog = (line) => {
+    try {
+      appendFileSync(idleLogFile, `${JSON.stringify(line)}\n`)
+    } catch (error) {
+      rt.warn('ds-bot: the unused chat Bot log could not be written: %s', error?.message ?? error)
+    }
+  }
   let cleaning
   // One pass: at most IDLE_BOT_PASS_LIMIT Bots, each judged again from fresh state right before it goes.
   const cleanIdleChatBots = (now = Date.now()) => {
@@ -1027,25 +1038,36 @@ export function install(rt) {
           if (deleted.length >= IDLE_BOT_PASS_LIMIT || stopped) break
           const first = judgeChat(conn, chatKey, now, facts)
           if (first?.verdict !== 'delete') continue
-          // The facts above are a moment old: judge once more, from the state as it is now.
-          const entry = judgeChat(fresh(conn.id) ?? conn, chatKey, Date.now(), facts)
+          // A pass can run for minutes, and a Bot used meanwhile (from the Web, by message_bot, through a group
+          // chat) must stay: the Session list and the schedules are read again for this Bot, and nothing awaits
+          // between that last look and the moment the Bot is taken out of its chat.
+          const again = await idleFacts()
+          if (again.problem !== undefined) {
+            rt.warn('ds-bot: unused chat Bots not cleaned up any further: %s', again.problem)
+            return { deleted, problem: again.problem }
+          }
+          const entry = judgeChat(fresh(conn.id) ?? conn, chatKey, Date.now(), again)
           if (entry?.verdict !== 'delete' || entry.bot.id !== first.bot.id) continue
           const line = { at: new Date().toISOString(), connection: conn.id, platform: conn.platform, chat: entry.chat.title ?? chatKey, chatKey, botId: entry.bot.id, bot: entry.bot.name, idleDays: entry.idleDays, reason: entry.reason }
           rt.warn('ds-bot: deleting the unused chat Bot "%s" of the %s chat "%s": %s', line.bot, line.platform, line.chat, line.reason)
-          await appendFile(idleLogFile, `${JSON.stringify(line)}\n`).catch(error => rt.warn('ds-bot: the unused chat Bot log could not be written: %s', error?.message ?? error))
-          // Nothing awaits between this last look and deleteBot taking the Bot: a message that came meanwhile keeps it.
-          const last = judgeChat(fresh(conn.id) ?? conn, chatKey, Date.now(), facts)
-          if (last?.verdict !== 'delete' || last.bot.id !== entry.bot.id) {
-            rt.warn('ds-bot: the unused chat Bot "%s" was used meanwhile and stays', line.bot)
-            continue
-          }
+          writeIdleLog(line)
+          // The chat lets go of its Bot first: a message that comes while the Bot is on its way out makes a new one
+          // instead of landing in a Session that is being archived.
+          const { target, botName, auto } = entry.chat
+          delete entry.chat.target
+          delete entry.chat.botName
+          delete entry.chat.auto
           try {
             await rt.deleteBot(entry.bot.id)
           } catch (error) {
             rt.warn('ds-bot: the unused chat Bot "%s" was not deleted: %s', line.bot, error?.message ?? error)
+            writeIdleLog({ at: new Date().toISOString(), botId: line.botId, bot: line.bot, failed: String(error?.message ?? error).slice(0, 300) })
+            // The Bot stays, so its chat gets it back, unless a new Bot was made for the chat meanwhile.
+            const kept = fresh(conn.id)?.chats?.[chatKey]
+            if (kept !== undefined && kept.target === undefined && rt.botOf(entry.bot.id) !== undefined) Object.assign(kept, { target, botName, auto })
             continue
           }
-          // A message that arrived meanwhile may already have made a new Bot for the chat.
+          // A state adopted from another host may still carry the binding.
           const chat = fresh(conn.id)?.chats?.[chatKey]
           if (chat?.target?.botId === entry.bot.id) {
             delete chat.target
@@ -1070,10 +1092,15 @@ export function install(rt) {
       return []
     }
     const rows = []
+    // A `failed` line follows the line of the deletion it undoes, so it comes first when reading backwards.
+    const failed = new Set()
     for (const line of raw.split('\n').reverse()) {
       if (rows.length >= limit) break
       try {
-        if (line.trim() !== '') rows.push(JSON.parse(line))
+        if (line.trim() === '') continue
+        const row = JSON.parse(line)
+        if (row.failed !== undefined) failed.add(row.botId)
+        else if (!failed.has(row.botId)) rows.push(row)
       } catch (error) {
         // A line cut short by a crash is skipped; the others stand.
       }
