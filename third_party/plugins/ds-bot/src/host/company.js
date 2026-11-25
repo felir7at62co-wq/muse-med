@@ -1,0 +1,148 @@
+// Muse: company systems, people, spend and generation records for the Main Bot of an administrator. The account
+// gateway decides who is an administrator; this module decides which turns may ask. Every read answers the person
+// at this Muse: a turn that a chat app, another Bot or a schedule started gets nothing, so nobody can have the
+// administrator's Bot read company data out to them.
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { REPLY_KIND, SOURCE_KIND } from './constants.js'
+import { viaOf } from '../shared/im-platforms.js'
+import { output } from './tools.js'
+
+export const COMPANY_TOOL = 'company_status'
+const VIEWS = ['systems', 'people', 'spend', 'records']
+const PEOPLE_MAX = 60
+const RANKED_MAX = 30
+const RECORDS_MAX = 50
+const RECORDS_DEFAULT = 20
+const CONNECTION_TIMEOUT_MS = 15_000
+const ASKING = new Set(['user', REPLY_KIND, SOURCE_KIND, 'schedule'])
+
+const FAILURES = {
+  'sign-in-required': 'The Muse sign-in on this computer is missing or expired. Ask the user to sign in under Settings → Account.',
+  'administrator-required': 'The signed-in Muse account is not a company administrator, so it cannot read company data.',
+  'console-unavailable': 'The company console is not answering right now. Try again later.',
+  'invalid-response': 'The company console gave an answer this Muse does not understand. Muse may need an update.',
+  timeout: 'The company console took too long to answer. Try again later.',
+  unavailable: 'The company console cannot be reached from this Muse right now.',
+}
+
+// Whether the turn answers a message the owner typed in Muse: not one from a chat app, and not one from
+// another person using this Muse (`principal`). An answer to a question card continues the turn that
+// asked, so the message before it decides.
+export function askedInMuse(messages) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const { role, source } = messages[index] ?? {}
+    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
+    return source.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
+  }
+  return false
+}
+
+// A name in the call that fits nobody, or more than one.
+class NameError extends Error {}
+
+const beijing = ms => (Number.isFinite(ms) ? new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }) : null)
+const same = (value, wanted) => String(value ?? '').toLocaleLowerCase() === wanted
+const holds = (value, wanted) => String(value ?? '').toLocaleLowerCase().includes(wanted)
+const failureOf = error => FAILURES[String(error?.code ?? '').replace(/^muse-admin\//u, '')] ?? FAILURES.unavailable
+
+// One account or department by its exact name, else the only one whose name holds the words.
+function pick(list, words, nameOf, kind) {
+  const wanted = words.trim().toLocaleLowerCase()
+  const exact = list.filter(item => same(nameOf(item), wanted))
+  const found = exact.length > 0 ? exact : list.filter(item => holds(nameOf(item), wanted))
+  if (found.length === 1) return found[0]
+  if (found.length === 0) throw new NameError(`No ${kind} is named "${words}".`)
+  throw new NameError(`"${words}" fits ${found.length} ${kind === 'person' ? 'people' : 'departments'}: ${found.slice(0, 10).map(nameOf).join(', ')}. Use one exact name.`)
+}
+
+async function jingliu(ctx) {
+  const service = ctx.get?.('jingliuConnection')
+  if (typeof service?.balance !== 'function') return undefined
+  try {
+    const value = await service.balance(AbortSignal.timeout(CONNECTION_TIMEOUT_MS))
+    return { name: '镜流', reachable: true, credit: value.unlimited ? 'unlimited' : value.available }
+  } catch {
+    return { name: '镜流', reachable: false, note: 'This Muse cannot read Jingliu as the signed-in account: not authorized there, or not answering.' }
+  }
+}
+
+async function read(ctx, company, args) {
+  switch (args.view) {
+    case 'systems': {
+      const [value, connection] = await Promise.all([company.adminSystems(), jingliu(ctx)])
+      return { view: 'systems', services: value.services, routesLast24h: value.routes, ...(connection === undefined ? {} : { thisMuse: [connection] }), recordsCopiedAt: beijing(value.exportedAt) }
+    }
+    case 'people': {
+      const value = await company.adminPeople()
+      const words = args.query?.trim().toLocaleLowerCase() ?? ''
+      const found = value.members.filter(member => (words === '' || holds(member.name, words) || holds(member.department, words))
+        && (args.online !== true || member.devices.length > 0))
+      return { view: 'people', total: value.total, online: value.online, matched: found.length,
+        people: found.slice(0, PEOPLE_MAX).map(({ id: _id, ...member }) => member),
+        ...(found.length > PEOPLE_MAX ? { note: `Only the first ${PEOPLE_MAX} are listed; narrow it with query.` } : {}) }
+    }
+    case 'spend': {
+      const value = await company.adminSpend({ range: args.range === 'today' ? '7d' : args.range ?? 'month', group: args.group ?? 'department' })
+      return { view: 'spend', range: value.range, group: value.group, estimated: true, totals: value.totals,
+        days: value.days.map(day => ({ date: beijing(day.dayStart)?.slice(0, 10), requests: day.requests, yuan: day.yuan })),
+        ranking: value.ranking.slice(0, RANKED_MAX).map(({ key: _key, ...row }) => row), ranked: value.ranked, recordsCopiedAt: beijing(value.exportedAt) }
+    }
+    default: {
+      const directory = args.person !== undefined || args.department !== undefined ? await company.adminPeople() : undefined
+      const person = args.person === undefined ? undefined : pick(directory.members, args.person, member => member.name, 'person')
+      const department = args.department === undefined ? undefined : pick(directory.departments, args.department, item => item.name, 'department')
+      const value = await company.adminRecords({
+        range: args.range === '7d' || args.range === '30d' ? args.range : 'today',
+        limit: Math.min(Math.max(Number.isInteger(args.limit) ? args.limit : RECORDS_DEFAULT, 1), RECORDS_MAX),
+        ...(person === undefined ? {} : { account: person.id }), ...(department === undefined ? {} : { department: department.id }),
+        ...(args.model === undefined ? {} : { model: args.model }), ...(args.status === undefined ? {} : { status: args.status }),
+        ...(args.before === undefined ? {} : { before: args.before }),
+      })
+      return { view: 'records', range: value.range, estimated: true, next: value.next, recordsCopiedAt: beijing(value.exportedAt),
+        records: value.rows.map(({ id: _id, startedAt, durationMs, ...row }) => ({ at: beijing(startedAt), seconds: durationMs === null ? null : Math.round(durationMs / 100) / 10, ...row })) }
+    }
+  }
+}
+
+export function install(rt) {
+  const { ctx } = rt
+  const company = () => {
+    const service = ctx.get?.('museAccount')
+    return typeof service?.adminSystems === 'function' ? service : undefined
+  }
+  rt.companyOffered = () => company() !== undefined
+  // Not in rt.teamTools: tools.js adds it to a Main Bot's own chat only.
+  rt.companyTools = [defineTool({
+    name: COMPANY_TOOL,
+    description: 'Main Bot only. Read the company as its signed-in Muse administrator. "systems": every company service (account gateway, Jingliu, Script Workshop, data station, cloud Muse and others) with its state, start time and release, each model route over the last 24 hours, and whether this Muse reaches Jingliu. "people": accounts with department, role, connected computers and Bot state. "spend": estimated spend by department, person or model. "records": model requests with who, model, result, tokens, time and estimated cost, without prompts. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
+    parameters: {
+      view: { type: 'string', required: true, enum: VIEWS, description: 'What to read' },
+      query: { type: 'string', description: 'people: words in a name or department' },
+      online: { type: 'boolean', description: 'people: only those with a connected computer' },
+      range: { type: 'string', enum: ['today', '7d', '30d', 'month', 'last'], description: 'records: today (default), 7d or 30d. spend: month (default), last (month), 7d or 30d' },
+      group: { type: 'string', enum: ['department', 'person', 'model'], description: 'spend: what to rank; department by default' },
+      person: { type: 'string', description: 'records: one person by name' },
+      department: { type: 'string', description: 'records: one department by name' },
+      model: { type: 'string', description: 'records: one exact model id' },
+      status: { type: 'string', enum: ['failed', 'completed', 'active', 'interrupted'], description: 'records: one result' },
+      limit: { type: 'integer', description: `records: 1 to ${RECORDS_MAX}, ${RECORDS_DEFAULT} by default` },
+      before: { type: 'string', description: 'records: "next" of the previous page' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      const sessionId = exec.agent?.id
+      if (!rt.isMain(rt.selfOf(sessionId)) || rt.groupOwners.has(sessionId)) return 'Only a Main Bot can read company data, from its own chat.'
+      if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) {
+        return 'Company data is read only for a message the user typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.'
+      }
+      const service = company()
+      if (service === undefined) return FAILURES.unavailable
+      try {
+        return JSON.stringify(await read(ctx, service, args))
+      } catch (error) {
+        return error instanceof NameError ? error.message : failureOf(error)
+      }
+    },
+  })]
+}

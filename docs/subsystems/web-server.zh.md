@@ -278,6 +278,32 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('dataCollector') async dataCollector(): Promise<MuseDataCollector>
 
 /**
+ * Company services and model routes, as the signed-in administrator.
+ * @returns Service states and the last 24 hours of each model route.
+ */
+@Remote('adminSystems') async adminSystems(): Promise<MuseAdminSystems>
+
+/**
+ * Company accounts, as the signed-in administrator.
+ * @returns Accounts with their department, role and connected computers.
+ */
+@Remote('adminPeople') async adminPeople(): Promise<MuseAdminPeople>
+
+/**
+ * Estimated spend, as the signed-in administrator.
+ * @param request - Range and ranked dimension.
+ * @returns Totals, one entry per day and the largest rows.
+ */
+@Remote('adminSpend') async adminSpend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend>
+
+/**
+ * One page of model requests without prompts or results, as the signed-in administrator.
+ * @param request - Range, optional filters and cursor.
+ * @returns Request metadata, newest first, and the next page's cursor.
+ */
+@Remote('adminRecords') async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords>
+
+/**
  * Submit one explicitly authored remark to the signed-in Muse account's inbox.
  * @param request - Target, category, note and optional related-excerpt choice.
  * @returns A confirmed durable inbox receipt, without a cookie or transcript.

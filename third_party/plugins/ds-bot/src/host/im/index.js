@@ -650,6 +650,8 @@ export function install(rt) {
     return { conn, chatKey: entry.chatKey, chat: entry.reply === undefined ? chat : { ...chat, reply: entry.reply } }
   }
   const originOf = sessionId => resolveOrigin(origins.get(sessionId))
+  // Muse: the chat this Session's current turn answers, if a chat app asked for it.
+  rt.imOriginOf = originOf
   const rememberRequest = (requestId, conn, chatKey, senderId, reply, feishu) => {
     // The binding is captured when the message arrives, not when it is admitted: a chat
     // rebound while the message waits in the queue still answers the target that asked.

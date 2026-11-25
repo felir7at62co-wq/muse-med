@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { inkFill } from './inks.js'
 import { imLinksOf, isMainOf, mainBotsOf } from './sources.js'
 import { currentPart, previewOf, relativeShort } from './text.js'
-import { ChatsIcon, PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon, ImageIcon } from './icons.js'
+import { ChatsIcon, PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, GridIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon, ImageIcon } from './icons.js'
 import { lookOf, MAIN_LOOK, youLook } from './characters.js'
 import { MuseGlyph } from './muse-brand.js'
 import { botState, BotMark, BotAvatar, RoomAvatar, imLabel } from './mark.js'
@@ -851,11 +851,12 @@ export function TeamSidebar(props) {
   const user = useUi(value => value.museUser ?? '')
   const me = { actions, user, look: youLook(roster.prefs, user) }
   const foot = wideContent
-    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }), h(QuotaButton, { actions, useUi }), h(AssetsButton, { actions, useUi }))
+    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }), h(QuotaButton, { actions, useUi }), h(CompanyButton, { actions, useUi }), h(AssetsButton, { actions, useUi }))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
         h(UserCapsule, me),
         h(QuotaButton, { actions, useUi }),
+        h(CompanyButton, { actions, useUi }),
         h(AssetsButton, { actions, useUi }))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },
     top,
@@ -1325,6 +1326,14 @@ export function UserCapsule({ actions, user, look, wide = false }) {
   return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title: user || undefined, onClick: () => actions.openSettings('account') },
     h('span', { className: 'bt-you', 'aria-hidden': true }, h(BotMark, { look, size: wide ? 24 : 26 })),
     wide ? h('span', { className: 'bt-me-name' }, label) : null)
+}
+
+// Muse: the company page, for an administrator the account gateway confirmed.
+export function CompanyButton({ actions, useUi }) {
+  if (!useUi(state => Boolean(state.museAdmin))) return null
+  const label = t('Company')
+  return h('button', { type: 'button', className: 'bt-account', 'aria-label': label, title: label, onClick: () => actions.openSettings('company') },
+    h('span', { className: 'bt-you', 'aria-hidden': true }, h(GridIcon)))
 }
 
 // Muse: the asset library page, where a plugin registered it.

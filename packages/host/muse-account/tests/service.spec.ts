@@ -8,8 +8,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGatewayError } from '../src/gateway.ts'
 import { MuseAccountController, MuseAccountInputError } from '../src/account.ts'
 import { MuseFeedbackError } from '../src/feedback.ts'
+import { MuseAdminError } from '../src/admin-console.ts'
 import { MuseDataError } from '../src/data-station.ts'
-import { MuseAccountService } from '../src/service.ts'
+import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
 import type { MuseAccountStatus } from '../src/types.ts'
@@ -198,6 +199,44 @@ it('returns live administrator navigation through status but omits it after unve
   expect(await service.cancelBrowserLogin('old-attempt' as import('../src/types.ts').MuseBrowserLoginId)).toEqual({ state: 'signed-in', username: 'owner', verified: false })
 })
 
+it('serves administrator reads and keeps refused ones to fixed codes', async () => {
+  const controller = { details: async () => { throw new Error('Unused fixture details') },
+    status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
+    login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
+  const serve = async (admin?: MuseAccountServiceOptions['admin']) => {
+    const context = new Context()
+    contexts.push(context)
+    await context.plugin(MuseAccountService, { controller, ...(admin === undefined ? {} : { admin }) })
+    return context.get('museAccount') as MuseAccountService
+  }
+  const systems = { at: 1, exportedAt: null, services: [], routes: [] }
+  const spend = vi.fn(async () => { throw new MuseAdminError('administrator-required') })
+  const records = vi.fn(async () => { throw new Error('secret-value') })
+  const service = await serve({ systems: async () => systems, people: async () => { throw new MuseAdminError('sign-in-required') }, spend, records })
+  expect(await service.adminSystems()).toBe(systems)
+  await expect(service.adminPeople()).rejects.toMatchObject({ code: 'muse-admin/sign-in-required', details: {} })
+  await expect(service.adminSpend({ range: 'month', group: 'person' })).rejects.toMatchObject({ code: 'muse-admin/administrator-required' })
+  await expect(service.adminRecords({ range: 'today', limit: 1 })).rejects.toMatchObject({ code: 'muse-admin/unavailable', message: 'MUSE admin console: unavailable' })
+  expect(spend).toHaveBeenCalledWith({ range: 'month', group: 'person' })
+  await expect((await serve()).adminSystems()).rejects.toMatchObject({ code: 'muse-admin/unavailable' })
+})
+
+it('refuses company reads by anyone but the owner of this Muse', async () => {
+  const controller = { details: async () => { throw new Error('Unused fixture details') },
+    status: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }),
+    login: async () => { throw new Error('unused') }, logout: async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' }) }
+  const systems = vi.fn(async () => ({ at: 1, exportedAt: null, services: [], routes: [] }))
+  const unused = async () => { throw new Error('unused') }
+  const context = new Context()
+  contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, admin: { systems, people: unused, spend: unused, records: unused } })
+  const called = (kind: string) => context.extend({ invocation: { peer: { principal: { kind } } } }).museAccount
+  await expect(called('guest').adminSystems()).rejects.toMatchObject({ code: 'muse-admin/administrator-required' })
+  expect(systems).not.toHaveBeenCalled()
+  await called('owner').adminSystems()
+  expect(systems).toHaveBeenCalledOnce()
+})
+
 it('publishes account setup and explicit inbox submission over the authenticated Remote namespace', async () => {
   const context = new Context()
   contexts.push(context)
@@ -209,7 +248,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['issueWorkbenchCode', 'dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['issueWorkbenchCode', 'dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -249,7 +288,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['issueWorkbenchCode', 'dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['issueWorkbenchCode', 'dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)

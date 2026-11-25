@@ -18,6 +18,10 @@ The Muse console is a separately deployed, read-only web service for administrat
 - **Spend** (`/console/spend`): estimated spend, requests, people and unpriced requests for this month, last month, 7 or 30 days; one bar per day; ranking by department, person or model.
 - **Services** (`/console/services`): systemd state, start time, restart count and release of each configured service, and per-route request volume, failure rate and average duration over the last 24 hours.
 
+## Muse interface
+
+An administrator's Muse reads the same data as JSON under `/console/api/`: `systems`, `people`, `spend` and `records`. Each request carries the account token in `x-muse-account-token`; cookies are ignored, and a request with an `Origin` header is refused, so a page in a browser cannot read it. Answers carry names, departments, connected computers and request metadata, and never prompts, task text, device links, keys or tokens. `records` returns at most 200 rows with a cursor; `spend` returns at most 200 ranked rows.
+
 ## Access
 
 The console forwards the viewer's own `__Host-muse` session cookie to the account gateway on loopback. `/api/muse/profile` identifies the viewer; an answer to `/api/workbench?scope=organization` with `administrator: true` grants the console. Without a session the console answers 401 with a sign-in link; other accounts receive 403. Gateway failures return 502 and never fall back to a weaker check. Results are cached per session for 30 seconds. Department heads are not supported yet because the gateway does not persist department membership outside its process.

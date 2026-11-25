@@ -48,6 +48,7 @@ import { AVATAR_LIBRARY_CSS } from './avatar-library.js'
 import { GROUP_SETTINGS_CSS } from './group-settings.js'
 import { FOLDER_CSS } from './folder-menu.js'
 import { USAGE_CSS } from './usage-page.js'
+import { COMPANY_CSS } from './company-page.js'
 import { SCHEDULE_CSS } from './schedules.js'
 import { STORAGE, migrateStorage } from './storage.js'
 import { noteLeft, setUnread, sharedMap, toggleReaction } from './shared-map.js'
@@ -893,7 +894,21 @@ export function apply(ctx) {
   ctx.inject(['remote', 'remote.museAccount'], (scope) => {
     let live = true
     museAccount = scope.remote.museAccount
+    // Muse: the company page is listed for an administrator the gateway confirms. A confirmation that
+    // fails keeps what the last one said; every read is authorized again by the gateway itself.
+    const remote = scope.remote.museAccount
+    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: request => remote.adminSpend(request), records: request => remote.adminRecords(request) }
+    const confirm = () => {
+      if (typeof remote.adminSystems !== 'function') return
+      void remote.status({ verify: true }).then((result) => {
+        if (!live || !result.ok) return
+        const admin = result.value.state === 'signed-in' && result.value.admin === true ? company : null
+        if (admin === null && result.value.state === 'signed-in' && result.value.verified !== true) return
+        ui.set(state => ((state.museAdmin ?? null) === admin ? state : { ...state, museAdmin: admin }))
+      }, quietly('muse administrator'))
+    }
     const read = () => {
+      confirm()
       void scope.remote.museAccount.status({}).then(
         (result) => {
           if (!live) return
@@ -906,7 +921,7 @@ export function apply(ctx) {
     }
     read()
     const off = scope.remote.$on('muse-account/session-changed', read)
-    scope.effect(() => () => { live = false; museAccount = null; off() }, 'ds-bot: muse account name')
+    scope.effect(() => () => { live = false; museAccount = null; off(); ui.set(state => (state.museAdmin ? { ...state, museAdmin: null } : state)) }, 'ds-bot: muse account name')
   })
   // Muse: the Jingliu credit balance for the quota button beside the capsule, while
   // ui-jingliu has the Jingliu Remote mounted; `actions.refreshQuota` reads it again.
@@ -1349,6 +1364,7 @@ export function apply(ctx) {
     [LEARNING_CSS, 'learning'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + BOT_MODELS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],
     [USAGE_CSS, 'usage'],
+    [COMPANY_CSS, 'company'],
     [SCHEDULE_CSS, 'schedules'],
     [FEEDBACK_CSS, 'feedback'],
     [ABOUT_CSS, 'about'],

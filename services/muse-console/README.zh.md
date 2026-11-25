@@ -18,6 +18,10 @@ Muse 管理台是一个单独部署的只读网页服务，挂在 Muse 主站的
 - **花费**（`/console/spend`）：本月、上月、7 天或 30 天的估算花费、调用数、人数和未定价调用数；每天一根柱子；按部门、按人或按模型排行。
 - **服务**（`/console/services`）：每个配置的服务在 systemd 里的状态、启动时间、重启次数和发布版本，以及最近 24 小时每条模型线路的调用量、失败率和平均耗时。
 
+## Muse 接口
+
+管理员的 Muse 通过 `/console/api/` 以 JSON 读取同样的数据：`systems`、`people`、`spend` 和 `records`。每个请求用 `x-muse-account-token` 携带账号令牌；Cookie 不起作用，带 `Origin` 的请求会被拒绝，因此浏览器里的网页读不到。返回姓名、部门、在线电脑和请求元数据，不含提示词、任务内容、设备链接、密钥或令牌。`records` 每次最多 200 行并带游标；`spend` 最多返回 200 行排名。
+
 ## Access
 
 管理台把访问者自己的 `__Host-muse` 登录 Cookie 转给本机的账号网关。`/api/muse/profile` 确认是谁；`/api/workbench?scope=organization` 返回 `administrator: true` 才能进管理台。没登录返回 401 并给出登录链接；其他账号返回 403。网关出错返回 502，不会退回更宽松的检查。每个登录的结果缓存 30 秒。暂不支持部门负责人，因为网关没有把部门成员关系保存到进程之外。

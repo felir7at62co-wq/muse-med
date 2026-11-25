@@ -2953,6 +2953,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Its state, label and message.',
       },
       {
+        signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
+        description: 'Company services and model routes, as the signed-in administrator.',
+        parameters: [],
+        returns: 'Service states and the last 24 hours of each model route.',
+      },
+      {
+        signature: '@Remote(\'adminPeople\') async adminPeople(): Promise<MuseAdminPeople>',
+        description: 'Company accounts, as the signed-in administrator.',
+        parameters: [],
+        returns: 'Accounts with their department, role and connected computers.',
+      },
+      {
+        signature: '@Remote(\'adminSpend\') async adminSpend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend>',
+        description: 'Estimated spend, as the signed-in administrator.',
+        parameters: [{ name: 'request', description: 'Range and ranked dimension.' }],
+        returns: 'Totals, one entry per day and the largest rows.',
+      },
+      {
+        signature: '@Remote(\'adminRecords\') async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords>',
+        description: 'One page of model requests without prompts or results, as the signed-in administrator.',
+        parameters: [{ name: 'request', description: 'Range, optional filters and cursor.' }],
+        returns: 'Request metadata, newest first, and the next page\'s cursor.',
+      },
+      {
         signature: '@Remote(\'feedback\') async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt>',
         description: 'Submit one explicitly authored remark to the signed-in Muse account\'s inbox.',
         parameters: [{ name: 'request', description: 'Target, category, note and optional related-excerpt choice.' }],
@@ -9598,6 +9622,50 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseAccountUsageId',
     declaration: 'export type MuseAccountUsageId = Branded<\'MuseAccountUsageId\'>;',
+  },
+  {
+    name: 'MuseAdminDevice',
+    declaration: 'export interface MuseAdminDevice {\n    readonly name: string;\n    readonly role: string;\n    readonly platform: string | null;\n    readonly botStatus: string;\n    readonly mainBot: string | null;\n    readonly activeTasks: number;\n}',
+  },
+  {
+    name: 'MuseAdminPeople',
+    declaration: 'export interface MuseAdminPeople {\n    readonly at: number;\n    readonly organization: string;\n    readonly departments: readonly {\n        readonly id: string;\n        readonly name: string;\n    }[];\n    readonly total: number;\n    readonly online: number;\n    readonly members: readonly MuseAdminPerson[];\n}',
+  },
+  {
+    name: 'MuseAdminPerson',
+    declaration: 'export interface MuseAdminPerson {\n    readonly id: string;\n    readonly name: string;\n    readonly department: string | null;\n    readonly admin: boolean;\n    readonly disabled: boolean;\n    readonly requestsToday: number | null;\n    readonly devices: readonly MuseAdminDevice[];\n}',
+  },
+  {
+    name: 'MuseAdminRecord',
+    declaration: 'export interface MuseAdminRecord {\n    readonly id: string;\n    readonly startedAt: number;\n    readonly name: string;\n    readonly department: string;\n    readonly provider: string;\n    readonly model: string;\n    readonly state: string | null;\n    readonly httpStatus: number | null;\n    readonly inputTokens: number | null;\n    readonly cacheReadTokens: number | null;\n    readonly outputTokens: number | null;\n    readonly durationMs: number | null;\n    readonly yuan: number | null;\n}',
+  },
+  {
+    name: 'MuseAdminRecords',
+    declaration: 'export interface MuseAdminRecords {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly range: \'today\' | \'7d\' | \'30d\';\n    readonly rows: readonly MuseAdminRecord[];\n    readonly next: string | null;\n}',
+  },
+  {
+    name: 'MuseAdminRecordsRequest',
+    declaration: 'export interface MuseAdminRecordsRequest {\n    readonly range: \'today\' | \'7d\' | \'30d\';\n    readonly limit: number;\n    readonly account?: string;\n    readonly department?: string;\n    readonly provider?: string;\n    readonly model?: string;\n    readonly status?: \'failed\' | \'completed\' | \'active\' | \'interrupted\';\n    readonly before?: string;\n}',
+  },
+  {
+    name: 'MuseAdminRoute',
+    declaration: 'export interface MuseAdminRoute {\n    readonly provider: string;\n    readonly requests: number;\n    readonly people: number;\n    readonly failed: number;\n    readonly averageMs: number | null;\n}',
+  },
+  {
+    name: 'MuseAdminService',
+    declaration: 'export interface MuseAdminService {\n    readonly id: string;\n    readonly name: string;\n    readonly state: string;\n    readonly since: string | null;\n    readonly restarts: number | null;\n    readonly version: string | null;\n}',
+  },
+  {
+    name: 'MuseAdminSpend',
+    declaration: 'export interface MuseAdminSpend extends MuseAdminSpendRequest {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly totals: {\n        readonly requests: number;\n        readonly people: number;\n        readonly failed: number;\n        readonly yuan: number;\n        readonly unpricedRequests: number;\n    };\n    readonly days: readonly {\n        readonly dayStart: number;\n        readonly requests: number;\n        readonly yuan: number;\n    }[];\n    readonly ranking: readonly {\n        readonly key: string;\n        readonly label: string;\n        readonly sub: string;\n        readonly requests: number;\n        readonly yuan: number;\n    }[];\n    readonly ranked: number;\n}',
+  },
+  {
+    name: 'MuseAdminSpendRequest',
+    declaration: 'export interface MuseAdminSpendRequest {\n    readonly range: \'month\' | \'last\' | \'7d\' | \'30d\';\n    readonly group: \'department\' | \'person\' | \'model\';\n}',
+  },
+  {
+    name: 'MuseAdminSystems',
+    declaration: 'export interface MuseAdminSystems {\n    readonly at: number;\n    readonly exportedAt: number | null;\n    readonly services: readonly MuseAdminService[];\n    readonly routes: readonly MuseAdminRoute[];\n}',
   },
   {
     name: 'MuseAsrJob',

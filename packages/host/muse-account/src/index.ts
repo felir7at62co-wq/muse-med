@@ -24,6 +24,7 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
+import { MuseAdminConsoleClient } from './admin-console.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -155,6 +156,12 @@ export interface Config {
   readonly dataMaxReplyBytes: number
   /** Works one `data_station_search` call returns per page. */
   readonly dataSearchPageSize: number
+  /** Offer administrators read-only company systems, people, spend and generation records through the current private Muse login. */
+  readonly adminConsole: boolean
+  /** Company-console JSON route prefix joined to the `baseUrl` origin. */
+  readonly adminConsolePath: string
+  /** Deadline for one company-console read and its complete reply. */
+  readonly adminRequestTimeoutMs: number
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
@@ -222,6 +229,9 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   dataRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(20_000),
   dataMaxReplyBytes: Schema.number().step(1).min(1024).max(33_554_432).default(8_388_608),
   dataSearchPageSize: Schema.number().step(1).min(1).max(50).default(10),
+  adminConsole: Schema.boolean().default(true),
+  adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
+  adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
   remoteAccess: Schema.boolean().default(false),
@@ -343,7 +353,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
     data = station
   }
+  let admin: MuseAdminConsoleClient | undefined
+  if (config.adminConsole) {
+    const company = new MuseAdminConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.adminConsolePath,
+      requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
+    admin = company
+  }
   const service = ctx.plugin(MuseAccountService, { controller, workbench, browserLogin, asr, models, feedback, voiceSlots,
-    ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }) })
+    ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }) })
   await service.await()
 }

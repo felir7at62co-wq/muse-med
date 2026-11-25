@@ -326,6 +326,12 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-data/timeout': {}
     'muse-data/unavailable': {}
     'muse-data/not-requeueable': {}
+    'muse-admin/sign-in-required': {}
+    'muse-admin/administrator-required': {}
+    'muse-admin/console-unavailable': {}
+    'muse-admin/invalid-response': {}
+    'muse-admin/timeout': {}
+    'muse-admin/unavailable': {}
     'muse-feedback/sign-in-required': {}
     'muse-feedback/account-changed': {}
     'muse-feedback/unconfirmed': {}
@@ -505,4 +511,136 @@ export interface MuseDataCollector {
   readonly state: string
   readonly label: string
   readonly message: string
+}
+
+/** One watched company service; `since` is systemd's start time text. */
+export interface MuseAdminService {
+  readonly id: string
+  readonly name: string
+  /** `running` when healthy; otherwise the service manager's state, or `unknown` when it could not be asked. */
+  readonly state: string
+  readonly since: string | null
+  readonly restarts: number | null
+  readonly version: string | null
+}
+
+/** One model route over the last 24 hours. */
+export interface MuseAdminRoute {
+  readonly provider: string
+  readonly requests: number
+  readonly people: number
+  readonly failed: number
+  readonly averageMs: number | null
+}
+
+/** Company services and model routes as an administrator sees them. */
+export interface MuseAdminSystems {
+  readonly at: number
+  /** When request metadata was last copied, in epoch milliseconds. */
+  readonly exportedAt: number | null
+  readonly services: readonly MuseAdminService[]
+  readonly routes: readonly MuseAdminRoute[]
+}
+
+/** One computer a member has connected now. */
+export interface MuseAdminDevice {
+  readonly name: string
+  /** `local` for a member's computer, `cloud` for the designated cloud Muse. */
+  readonly role: string
+  readonly platform: string | null
+  /** `unreported` when the computer has not reported its Bot's state recently. */
+  readonly botStatus: string
+  readonly mainBot: string | null
+  readonly activeTasks: number
+}
+
+/** One company account with its department, role and connected computers. */
+export interface MuseAdminPerson {
+  readonly id: string
+  readonly name: string
+  readonly department: string | null
+  readonly admin: boolean
+  readonly disabled: boolean
+  readonly requestsToday: number | null
+  readonly devices: readonly MuseAdminDevice[]
+}
+
+/** Company accounts as an administrator sees them. */
+export interface MuseAdminPeople {
+  readonly at: number
+  /** State of the Feishu organization copy, such as `ready` or `unavailable`. */
+  readonly organization: string
+  readonly departments: readonly { readonly id: string; readonly name: string }[]
+  readonly total: number
+  readonly online: number
+  readonly members: readonly MuseAdminPerson[]
+}
+
+/** Estimated spend to read. */
+export interface MuseAdminSpendRequest {
+  readonly range: 'month' | 'last' | '7d' | '30d'
+  readonly group: 'department' | 'person' | 'model'
+}
+
+/** Estimated spend in CNY; requests without a known price are counted, not priced. */
+export interface MuseAdminSpend extends MuseAdminSpendRequest {
+  readonly at: number
+  readonly exportedAt: number | null
+  readonly totals: {
+    readonly requests: number
+    readonly people: number
+    readonly failed: number
+    readonly yuan: number
+    readonly unpricedRequests: number
+  }
+  readonly days: readonly { readonly dayStart: number; readonly requests: number; readonly yuan: number }[]
+  readonly ranking: readonly {
+    readonly key: string
+    readonly label: string
+    readonly sub: string
+    readonly requests: number
+    readonly yuan: number
+  }[]
+  /** Rows before the ranking was cut to its largest ones. */
+  readonly ranked: number
+}
+
+/** One page of generation records to read. */
+export interface MuseAdminRecordsRequest {
+  readonly range: 'today' | '7d' | '30d'
+  readonly limit: number
+  readonly account?: string
+  readonly department?: string
+  readonly provider?: string
+  readonly model?: string
+  readonly status?: 'failed' | 'completed' | 'active' | 'interrupted'
+  /** Cursor of the previous page. */
+  readonly before?: string
+}
+
+/** One model request without its prompt or result. */
+export interface MuseAdminRecord {
+  readonly id: string
+  readonly startedAt: number
+  readonly name: string
+  readonly department: string
+  readonly provider: string
+  readonly model: string
+  readonly state: string | null
+  readonly httpStatus: number | null
+  readonly inputTokens: number | null
+  readonly cacheReadTokens: number | null
+  readonly outputTokens: number | null
+  readonly durationMs: number | null
+  /** Estimated cost in CNY, or null without a known price. */
+  readonly yuan: number | null
+}
+
+/** One page of generation records, newest first. */
+export interface MuseAdminRecords {
+  readonly at: number
+  readonly exportedAt: number | null
+  readonly range: 'today' | '7d' | '30d'
+  readonly rows: readonly MuseAdminRecord[]
+  readonly next: string | null
 }

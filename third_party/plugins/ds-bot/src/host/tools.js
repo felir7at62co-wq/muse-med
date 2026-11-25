@@ -1162,11 +1162,13 @@ export function install(rt) {
     const self = owns ? rt.botOf(rt.selfOf(id)) : undefined
     const localBot = rt.isLocalAgentSession?.(id) === true
     const routingBot = rt.taskRouting !== undefined && rt.isMain(self?.id) && !rt.groupOwners.has(id)
+    // Muse: company data is offered to a Main Bot's own chat, where the account service has it.
+    const companyBot = rt.companyOffered?.() === true && rt.isMain(self?.id) && !rt.groupOwners.has(id)
     const available = def => (!relayOnly || def.name === 'group_relay') && (routingBot || def.name !== 'list_bot_model_cards')
     // A Session that left the team, a scope of the wrong kind, a fresh Agent
     // for one Session, or a Bot that changed between a local route and a model
     // all start over; a wanted scope is registered again below.
-    if (held !== undefined && (!wanted || held.agent !== agent || held.relay !== relayOnly || (held.tools === true && (held.local !== localBot || held.routing !== routingBot)))) {
+    if (held !== undefined && (!wanted || held.agent !== agent || held.relay !== relayOnly || (held.tools === true && (held.local !== localBot || held.routing !== routingBot || held.company !== companyBot)))) {
       unscope(id)
       held = undefined
     }
@@ -1176,7 +1178,7 @@ export function install(rt) {
     // starts, and the tools added after it (memory, secrets, connectors) would never
     // join that scope. Register what it is missing, so the next request is whole.
     if (held?.tools === true) {
-      for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
+      for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : []), ...(companyBot ? (rt.companyTools ?? []) : [])]) {
         if (!available(def)) continue
         if (held.added?.has(def.name) === true) continue
         try {
@@ -1213,7 +1215,7 @@ export function install(rt) {
     const disposers = []
     const failed = []
     const registered = []
-    for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
+    for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : []), ...(companyBot ? (rt.companyTools ?? []) : [])]) {
       if (!available(def)) continue
       try {
         const dispose = agent.ctx.tools.register(def)
@@ -1241,6 +1243,7 @@ export function install(rt) {
     held.tools = true
     held.local = localBot
     held.routing = routingBot
+    held.company = companyBot
     held.disposers.push(...disposers)
     held.added = new Set(registered)
     scoped.set(id, held)

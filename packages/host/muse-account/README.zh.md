@@ -86,6 +86,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。
 
+启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminSpend`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、估算花费和模型请求元数据。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
+
 `action: download` 按 URL、分享文本或 `aweme_id` 排队一个作品，或按 `mix_id`、`douyin.com/collection/<编号>` 链接排队一个合集的全部剧集。`v.douyin.com` 分享短链在 `douyinLinkTimeoutMs` 内读取一次重定向解析，不读取正文，也不携带任何账号凭据。`action: query` 只读取已有记录、不提交；`action: quota` 报告可用状态以及数据站网页与 Muse 共用的每日额度。`wait_seconds` 取 0 至 `douyinMaxWaitSeconds`，按 `douyinPollIntervalMs` 轮询记录，直到每个作品为 `done` 或 `failed`；取消会结束等待。一次查询最多请求 `douyinListLimit` 条记录。结果列出每个作品的状态，完成时附公开存储地址；私有模式的记录会读取签名地址与 `expiresAt`。这些地址不是本地文件。数据站不会重复下载已排队或已保存的作品，再次提交失败的作品会重新排队。固定代码报告登录、成员名单、每日额度、数据站可用性、账号变化、提交未确认、超时与取消，不包含数据站响应文本。每次请求都会复核调用开始时捕获的登录修订。
 
 ### 共享声线登记
@@ -160,6 +162,9 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `dataRequestTimeoutMs` | 20,000 | 一次数据站读取或立即转写及其完整响应的时限，范围 1,000–120,000 毫秒。 |
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
+| `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
+| `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
+| `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒。 |
 | `feedbackExcerptChars` | 1,000 | 每条可选相关请求或回答摘录的可见字数，可设为 100 至 1,200。 |
 | `activityReportIntervalMs` | 30,000 | 同一登录两次使用情况上报的最短间隔，范围 1,000–3,600,000 毫秒。 |
 | `activityRequestTimeoutMs` | 5,000 | 尽力上报使用情况的请求时限，范围 100–30,000 毫秒。 |

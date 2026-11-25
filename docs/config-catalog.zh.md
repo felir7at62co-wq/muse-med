@@ -3071,7 +3071,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:54`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:55`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3179,6 +3179,12 @@ export interface Config {
   readonly dataMaxReplyBytes: number
   /** Works one `data_station_search` call returns per page. */
   readonly dataSearchPageSize: number
+  /** Offer administrators read-only company systems, people, spend and generation records through the current private Muse login. */
+  readonly adminConsole: boolean
+  /** Company-console JSON route prefix joined to the `baseUrl` origin. */
+  readonly adminConsolePath: string
+  /** Deadline for one company-console read and its complete reply. */
+  readonly adminRequestTimeoutMs: number
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */

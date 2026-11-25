@@ -11,51 +11,14 @@ import {realpathSync} from 'node:fs';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
-import {openRecords,summary,list,byAccount,byModel,byProvider,dailySeries,choices,exportedAt} from './records.mjs';
+import {openRecords,summary,list,byProvider,dailySeries,choices,exportedAt} from './records.mjs';
 import {serviceStates} from './status.mjs';
-import {dayStart} from './export.mjs';
 import {layout,messagePage,recordsBody,spendBody,servicesBody} from './html.mjs';
+import {DAY,RANGES,SPEND_RANGES,rangeOf,spendRangeOf,filtersOf,directory,ranking} from './views.mjs';
+import {answerApi} from './api.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const DAY=86_400_000;
-const RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
-const SPEND_RANGES=[{id:'month',label:'本月'},{id:'last',label:'上月'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
-
-function rangeOf(id,now){
- const today=dayStart(now);
- return {from:id==='7d'?today-6*DAY:id==='30d'?today-29*DAY:today,to:now+1};
-}
-
-function monthStart(ms,offset=0){
- const local=new Date(ms+8*3_600_000);
- return Date.UTC(local.getUTCFullYear(),local.getUTCMonth()+offset,1)-8*3_600_000;
-}
-
-function spendRangeOf(id,now){
- if(id==='last')return {from:monthStart(now,-1),to:monthStart(now)};
- if(id==='7d'||id==='30d')return rangeOf(id,now);
- return {from:monthStart(now),to:now+1};
-}
-
-const text=(value,max=200)=>typeof value==='string'&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value)?value:'';
-
-function filtersOf(params){
- const before=/^(\d{1,15})\.(.{1,200})$/.exec(params.get('before')??'');
- return {range:RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'today',department:text(params.get('department')),account:text(params.get('account')),
-  provider:text(params.get('provider')),model:text(params.get('model')),status:['failed','completed','active','interrupted'].includes(params.get('status'))?params.get('status'):'',
-  before:before?{startedAt:Number(before[1]),id:before[2]}:null};
-}
-
-function directory(organization){
- const members=organization?.members??[];
- const names=new Map(members.map(member=>[member.id,member.name||member.username]));
- const departments=new Map(members.map(member=>[member.id,member.departmentPaths?.[0]?.map(node=>node.name).join(' / ')||'—']));
- return {members,nameOf:id=>names.get(id)??'账号 '+String(id).slice(0,8),departmentOf:id=>departments.get(id)??'—',
-  departmentOptions:(organization?.organization?.departments??[]).map(item=>[item.id,item.name]),
-  membersOf:department=>members.filter(member=>(member.departmentPaths??[]).some(path=>path.some(node=>node.id===department))).map(member=>member.id)};
-}
-
 const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
 
 /**
@@ -72,6 +35,7 @@ export function createConsole({config,prices,gateway,records,states=serviceState
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
+   if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,config,prices,gateway,records,states,now:now(),headers:HEADERS});return;}
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
    if(viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'管理台目前只对管理员开放。'}));return;}
@@ -101,19 +65,7 @@ export function createConsole({config,prices,gateway,records,states=serviceState
     const params=url.searchParams,id=SPEND_RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'month';
     const group=['department','person','model'].includes(params.get('group'))?params.get('group'):'department';
     const range=spendRangeOf(id,now()),db=records();
-    let ranking;
-    if(group==='model')ranking=byModel(db,prices,range).map(item=>({key:item.provider+'/'+item.model,label:item.model,sub:item.provider+(item.unpricedRequests?' · 未定价':''),requests:item.requests,yuan:item.yuan}));
-    else{
-     const perAccount=byAccount(db,prices,range);
-     if(group==='person')ranking=[...perAccount].map(([key,item])=>({key,label:org.nameOf(key),sub:org.departmentOf(key),requests:item.requests,yuan:item.yuan}));
-     else{
-      const grouped=new Map();
-      for(const [key,item] of perAccount){const label=org.departmentOf(key),entry=grouped.get(label)??{key:label,label,people:0,requests:0,yuan:0};entry.people++;entry.requests+=item.requests;entry.yuan+=item.yuan;grouped.set(label,entry);}
-      ranking=[...grouped.values()].map(item=>({...item,sub:item.people+' 人'}));
-     }
-    }
-    ranking.sort((a,b)=>b.yuan-a.yuan||b.requests-a.requests);
-    send(res,200,layout({base,active:'spend',viewer:viewer.account,title:'花费',body:spendBody({base,range:id,ranges:SPEND_RANGES,group,totals:summary(db,prices,range),series:dailySeries(db,prices,range),ranking,priceVersion:prices.version})}));
+    send(res,200,layout({base,active:'spend',viewer:viewer.account,title:'花费',body:spendBody({base,range:id,ranges:SPEND_RANGES,group,totals:summary(db,prices,range),series:dailySeries(db,prices,range),ranking:ranking(db,prices,range,group,org),priceVersion:prices.version})}));
     return;
    }
    if(path==='/services'){

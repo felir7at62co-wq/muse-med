@@ -97,6 +97,8 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
 
 The chooser groups Muse account models by their maker. Personal model configurations keep their provider names in the chooser.
 
+**Company (Muse)**. For a Muse account the gateway confirms as an administrator, Settings → Company (管理) and a sidebar button show company systems, people, estimated spend and generation records, all read-only. The Main Bot reads the same data with `company_status`, only from its own chat and only when the user typed the message in Muse: a turn started by a chat app, another Bot or a schedule gets none.
+
 **Task models**. In a profile with `taskRouting.enabled: true` and `mode: auto`, the Main Bot consults `list_bot_model_cards` before dispatching a new independent task from its own chat. It selects an available tested `task_card` and an optional `task_effort` supported by the current catalog. It calls `message_bot` with `when: queue`, a `request_id`, and a short `routing_reason`. A queued dispatch with a request ID and no selection uses the routine card if available. A Worker’s manual model setting and thinking level take precedence over automatic selection. An exact `task_model` requested by the user overrides the Worker setting and the automatic card. An unavailable selection or unsupported thinking level prevents dispatch.
 
 Cards include current catalog capabilities and dated pricing, connectivity tests, and task comparisons where verified. Dispatch resolves the available catalog again before creating a Session. The gateway chooses the supplier for the selected model.

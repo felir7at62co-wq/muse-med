@@ -191,6 +191,20 @@ test('a Bot Session gets every team tool in its own scope', async (t) => {
   assert.deepEqual(scopedNames(host, 'a').sort(), [...TEAM_TOOLS].filter(name => name !== 'read_browser').sort())
 })
 
+// Muse: company data is offered where the account service has it, to a Main Bot's own chat only.
+test('only a Main Bot\'s own chat gets the company tool', async (t) => {
+  const host = start()
+  t.after(host.stop)
+  await host.call('state', {})
+  await host.agentCreated('a')
+  assert.ok(!scopedNames(host, 'a').includes('company_status'))
+  rt.companyOffered = () => true
+  await host.agentCreated('a')
+  await host.agentCreated('b')
+  assert.ok(scopedNames(host, 'a').includes('company_status'))
+  assert.ok(!scopedNames(host, 'b').includes('company_status'))
+})
+
 test('a Bot with no connector off never reads the served schemas for the mask', async (t) => {
   const host = start()
   t.after(host.stop)

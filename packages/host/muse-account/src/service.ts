@@ -1,7 +1,7 @@
 /** Authenticated Remote methods for MUSE account setup in Desktop Settings. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { MuseAccountController, MuseAccountInputError } from './account.ts'
 import type { MuseWorkbenchLogin } from './workbench-login.ts'
 import { MuseGatewayError } from './gateway.ts'
@@ -14,6 +14,8 @@ import type { MuseFeedbackRequest, MuseFeedbackReceipt, MuseWorkbenchAudience, M
 import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
+import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
@@ -39,6 +41,8 @@ export interface MuseAccountServiceOptions {
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
   /** Data-station reads and 立即转写 for the 数据 drawer tab; absent where the product does not offer it. */
   readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
+  /** Administrator reads of company systems, people, spend and generation records; absent where the product does not offer them. */
+  readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'spend' | 'records'>
 }
 
 /** MUSE account Remote namespace. The Connection carrier authenticates every call. */
@@ -53,6 +57,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly remote: Pick<MuseDesktopRemote, 'refresh' | 'pause'> | undefined
   private readonly voiceSlots: Pick<MuseVoiceSlotsClient, 'request'> | undefined
   private readonly data: MuseAccountServiceOptions['data']
+  private readonly admin: MuseAccountServiceOptions['admin']
 
   /**
    * @param ctx - Host context owning the service.
@@ -70,6 +75,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.remote = options.remote
     this.voiceSlots = options.voiceSlots
     this.data = options.data
+    this.admin = options.admin
   }
 
   /**
@@ -212,6 +218,57 @@ export class MuseAccountService extends TypertRemoteService {
       if (error instanceof RemoteError) throw error
       const code = museDataFailure(error).code
       throw new RemoteError(`muse-data/${code}`, `MUSE data station: ${code}`, {})
+    }
+  }
+
+  /**
+   * Company services and model routes, as the signed-in administrator.
+   * @returns Service states and the last 24 hours of each model route.
+   */
+  @Remote('adminSystems')
+  async adminSystems(): Promise<MuseAdminSystems> {
+    return await this.withAdmin(admin => admin.systems())
+  }
+
+  /**
+   * Company accounts, as the signed-in administrator.
+   * @returns Accounts with their department, role and connected computers.
+   */
+  @Remote('adminPeople')
+  async adminPeople(): Promise<MuseAdminPeople> {
+    return await this.withAdmin(admin => admin.people())
+  }
+
+  /**
+   * Estimated spend, as the signed-in administrator.
+   * @param request - Range and ranked dimension.
+   * @returns Totals, one entry per day and the largest rows.
+   */
+  @Remote('adminSpend')
+  async adminSpend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend> {
+    return await this.withAdmin(admin => admin.spend(request))
+  }
+
+  /**
+   * One page of model requests without prompts or results, as the signed-in administrator.
+   * @param request - Range, optional filters and cursor.
+   * @returns Request metadata, newest first, and the next page's cursor.
+   */
+  @Remote('adminRecords')
+  async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords> {
+    return await this.withAdmin(admin => admin.records(request))
+  }
+
+  private async withAdmin<Result>(read: (admin: NonNullable<MuseAccountServiceOptions['admin']>) => Promise<Result>): Promise<Result> {
+    try {
+      // The saved login is the owner's: another person using this Muse does not read the company with it.
+      if (principalOf(this.ctx.invocation) !== undefined) throw new MuseAdminError('administrator-required')
+      if (!this.admin) throw new RemoteError('muse-admin/unavailable', 'MUSE admin console: unavailable', {})
+      return await read(this.admin)
+    } catch (error) {
+      if (error instanceof RemoteError) throw error
+      const code = museAdminFailure(error).code
+      throw new RemoteError(`muse-admin/${code}`, `MUSE admin console: ${code}`, {})
     }
   }
 
