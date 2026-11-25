@@ -11,7 +11,8 @@ Subcommands:
   wait --minutes N [--allow-desk-turns]       repeat the gate every 20 s until quiet (0) or timeout (3)
   snapshot OUT                                write before.json (sessions, Bots, Feishu hash, served client, ...)
   ready --expected SHA --prior-pid PID        wait until the restarted service serves SHA with Feishu ready
-  check --before F --expected SHA --release R [--restart-wait S] [--out F]   the post-release checks
+  check --before F --expected SHA --release R [--restart-wait S] [--out F] [--accept-feishu-additions [--earlier-feishu F]]   the post-release checks
+  bindings-from-state STATE.json              print the Feishu bindings of a saved state file (to build --earlier-feishu)
   live-check [--expected SHA]                 the post-release checks that need no before.json (read-only)
   journal --pid PID                           startup journal classification for one service PID
   runner-pause STATE / runner-restore STATE   pause transcription (recording whether we did) / undo only our pause
@@ -272,14 +273,17 @@ def gate(allow_desk_turns=False, show_shapes=False):
 
 # ---------- snapshot and served checks ----------
 
-def feishu_hash(rows, view, state):
-    """Hash of every enabled Feishu connection's chats and their owners (from quiet-check.py), with counts."""
-    ids = {r['sessionId'] for r in rows}
+def feishu_entries(rows, view, state):
+    """Every enabled Feishu connection's chats and their owners, and the group and direct counts.
+
+    `rows` None skips the live checks (ready transport, target session exists): used on a saved state file."""
+    ids = None if rows is None else {r['sessionId'] for r in rows}
     entries, counts = [], {'group': 0, 'direct': 0}
     for key, conn in state.get('im', {}).get('connections', {}).items():
         if conn.get('platform') != 'feishu' or not conn.get('enabled'):
             continue
-        require(view.get('imStatus', {}).get(key, {}).get('state') == 'ready', 'Feishu transport is not ready')
+        if view is not None:
+            require(view.get('imStatus', {}).get(key, {}).get('state') == 'ready', 'Feishu transport is not ready')
         chats = []
         for cid, chat in sorted(conn.get('chats', {}).items()):
             kind = chat.get('kind')
@@ -288,14 +292,44 @@ def feishu_hash(rows, view, state):
             room = target.get('roomId')
             owner = state['bots'].get(bot, {}) if bot else state['rooms'].get(room, {}) if room else {}
             sid = owner.get('sessionId') or bot or room
-            require(sid is None or sid in ids, 'an existing Feishu target session is missing')
+            if ids is not None:
+                require(sid is None or sid in ids, 'an existing Feishu target session is missing')
             chats.append([cid, kind, bot, room, sid])
             if kind in counts:
                 counts[kind] += 1
         entries.append([key, conn.get('botId'), sorted(chats)])
     require(entries, 'no enabled Feishu connection')
+    return entries, counts
+
+
+def feishu_hash(rows, view, state):
+    """Hash of every enabled Feishu connection's chats and their owners (from quiet-check.py), with counts."""
+    entries, counts = feishu_entries(rows, view, state)
     return f"{counts['group']} {counts['direct']} " + hashlib.sha256(
         json.dumps(sorted(entries), ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def feishu_bindings(rows, view, state):
+    """One row per Feishu chat binding: [connection, chat, kind, Bot, room, target session], sorted."""
+    entries, _counts = feishu_entries(rows, view, state)
+    return sorted([key, *chat] for key, _bot, chats in entries for chat in chats)
+
+
+def compare_feishu(before_hash, after_hash, earlier, after_bindings, accept_additions):
+    """The Feishu check: the same bindings, or with the owner's explicit acceptance every earlier binding unchanged.
+
+    Returns (name, ok, detail). Without `accept_additions` the hashes must be equal, as always. With it, `earlier` (the
+    bindings saved before the switch) must all still be there with the same target; chats that were added are accepted and
+    counted; one that was removed or points elsewhere fails."""
+    if not accept_additions:
+        return 'Feishu ready with the same bindings', before_hash == after_hash, after_hash[:20]
+    name = 'Feishu ready; every earlier binding unchanged (additions accepted)'
+    if earlier is None:
+        return name, False, 'no table of the bindings before the switch to compare with'
+    before_set = {tuple(row) for row in earlier}
+    after_set = {tuple(row) for row in after_bindings}
+    missing = before_set - after_set
+    return name, not missing, f"{len(before_set)} earlier, {len(after_set - before_set)} added, {len(missing)} missing or changed"
 
 
 def count(value):
@@ -315,7 +349,7 @@ def snapshot():
         'sessions': sorted(r['sessionId'] for r in rows),
         'bots': count(view.get('bots')), 'botIds': sorted(b.get('id') for b in view.get('bots', []) if isinstance(b, dict)),
         'mainBotIds': sorted(view.get('mainBotIds') or []), 'centralMembers': count(view.get('centralMembers')),
-        'feishu': feishu_hash(rows, view, state),
+        'feishu': feishu_hash(rows, view, state), 'feishuBindings': feishu_bindings(rows, view, state),
         'feishuConfigSHA': sha_file(feishu_config) if feishu_config.exists() else None,
         'installedClientSHA': sha_file(PROFILE / 'node_modules/ds-bot/client.js'),
         'ownerLayerSHA': sha_file(owner_layer) if owner_layer.exists() else None,
@@ -496,7 +530,7 @@ def static_checks(release, results):
                     '' if hongguo.exists() else 'missing: rebuild the Hongguo download bundle with patches/0002-electron-main-only.patch for Node catalog support'))
 
 
-def check(before_path, expected, release, restart_wait, out):
+def check(before_path, expected, release, restart_wait, out, accept_feishu_additions=False, earlier_feishu=None):
     results = []
     before = read(before_path)
 
@@ -514,7 +548,10 @@ def check(before_path, expected, release, restart_wait, out):
     record('main Bots present', set(before['mainBotIds']) <= set(after['mainBotIds']), f"{len(before['mainBotIds'])} -> {len(after['mainBotIds'])}")
     record('Bots present', set(before['botIds']) <= set(after['botIds']), f"{before['bots']} -> {after['bots']}")
     record('sessions superset', set(before['sessions']) <= set(after['sessions']), f"{len(before['sessions'])} -> {len(after['sessions'])}")
-    record('Feishu ready with the same bindings', before['feishu'] == after['feishu'], after['feishu'][:20])
+    earlier = before.get('feishuBindings')
+    if earlier is None and earlier_feishu and os.path.exists(earlier_feishu):
+        earlier = read(earlier_feishu)
+    record(*compare_feishu(before['feishu'], after['feishu'], earlier, after['feishuBindings'], accept_feishu_additions))
     record('Feishu config file unchanged', before['feishuConfigSHA'] == after['feishuConfigSHA'])
     kept = {'central-members.conf'} | ({'station-events-retired.conf'} if 'station-events-retired.conf' in after['dropins'] else {'station-events-bot.conf'})
     record('drop-ins: central-members kept, station webhook kept or retired', kept <= set(after['dropins']), ','.join(after['dropins']))
@@ -573,6 +610,8 @@ def main():
     p = sub.add_parser('ready'); p.add_argument('--expected', required=True); p.add_argument('--prior-pid', type=int, required=True); p.add_argument('--timeout', type=int, default=240)
     p = sub.add_parser('check'); p.add_argument('--before', required=True); p.add_argument('--expected', required=True); p.add_argument('--release', required=True)
     p.add_argument('--restart-wait', type=int, default=300); p.add_argument('--out')
+    p.add_argument('--accept-feishu-additions', action='store_true'); p.add_argument('--earlier-feishu')
+    p = sub.add_parser('bindings-from-state'); p.add_argument('state')
     p = sub.add_parser('live-check'); p.add_argument('--expected')
     p = sub.add_parser('journal'); p.add_argument('--pid', type=int)
     p = sub.add_parser('runner-pause'); p.add_argument('state')
@@ -621,7 +660,10 @@ def main():
             ready(args.expected, args.prior_pid, args.timeout)
             return 0
         if args.command == 'check':
-            return 0 if check(args.before, args.expected, args.release, args.restart_wait, args.out) else 1
+            return 0 if check(args.before, args.expected, args.release, args.restart_wait, args.out, args.accept_feishu_additions, args.earlier_feishu) else 1
+        if args.command == 'bindings-from-state':
+            print(json.dumps(feishu_bindings(None, None, read(args.state)), ensure_ascii=False))
+            return 0
         if args.command == 'live-check':
             return 0 if live_check(args.expected) else 1
         if args.command == 'journal':
