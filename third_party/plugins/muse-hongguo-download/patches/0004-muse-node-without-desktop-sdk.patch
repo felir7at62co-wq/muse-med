@@ -1,17 +1,8 @@
 --- a/src/native/app-source.js
 +++ b/src/native/app-source.js
-@@ -10,7 +10,6 @@
- const { gzipSync } = require('node:zlib');
- const { setTimeout: delay } = require('node:timers/promises');
- const playbackDevice = require('./playback-device');
+@@ -13 +12,0 @@
 -const sdkPlayback = require('./sdk-playback');
- const { signPlayer } = require('./playback-signature');
- const { signPlaybackV5 } = require('./playback-v5');
- const { abortError, throwIfAborted, boundedSignal, networkFailure } = require('./request-signal');
-@@ -711,24 +710,9 @@
-     }
- }
-
+@@ -819,18 +818,2 @@
 -async function resolveSdkAppPlayUrl(vid, options, onFailure) {
 -    const sdkResult = await sdkPlayback.resolveSdkPlayback(vid, {
 -        signal: options.signal, contentType: options.contentType, onError: onFailure,
@@ -30,9 +21,85 @@
 -        onFailure?.({ code: error.code || 'SDK_INVALID_RESPONSE', message: error.message });
 -        return null;
 -    }
-+// The Muse plugin uses a managed Node runtime and has no upstream desktop SDK helper.
 +async function resolveSdkAppPlayUrl() {
 +    return null;
- }
-
- function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata = inline, minimumPixels = 0) {
+--- a/src/native/hongguo.js
++++ b/src/native/hongguo.js
+@@ -910 +910 @@
+-        return result;
++        if (result?.url) return result;
+@@ -934,0 +935 @@
++        if (error.code === 'DEVICE_REJECTED') throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
+--- a/src/native/openhongguo-source.js
++++ b/src/native/openhongguo-source.js
+@@ -10,0 +11,2 @@
++let activeSignal;
++let pending = Promise.resolve();
+@@ -25 +27 @@
+-  loadSdk = () => import('openhongguo'),
++  loadSdk = () => import('./openhongguo/index.js'),
+@@ -34,2 +36,2 @@
+-        .then(({ createClient, fileProfileStore }) => createClient({
+-          profile: fileProfileStore(getProfilePath()),
++        .then(({ createClient, memoryProfileStore }) => createClient({
++          profile: memoryProfileStore(),
+@@ -54,0 +57 @@
++      signal: activeSignal,
+@@ -90,13 +93,9 @@
+-function withAbort(promise, signal) {
+-  if (!signal) return promise;
+-  throwIfAborted(signal);
+-  return new Promise((resolve, reject) => {
+-    const abort = () => {
+-      cleanup();
+-      reject(abortError(signal));
+-    };
+-    const cleanup = () => signal.removeEventListener('abort', abort);
+-    signal.addEventListener('abort', abort, { once: true });
+-    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+-    if (signal.aborted) abort();
+-  });
++async function withAbort(promise, signal) {
++  try {
++    const result = await promise;
++    throwIfAborted(signal);
++    return result;
++  } catch (error) {
++    throwIfAborted(signal);
++    throw error;
++  }
+@@ -181 +180 @@
+-  async function resolve(vid, options = {}) {
++  async function resolveOne(vid, options = {}) {
+@@ -196,8 +195 @@
+-      if (error?.code === 'DEVICE_REJECTED' && typeof client.resetDevice === 'function') {
+-        await withAbort(client.resetDevice(), options.signal).catch(() => {});
+-        try {
+-          result = await withAbort(client.resolvePlayback(String(vid)), options.signal);
+-        } catch (retryError) {
+-          throw noteFailure(retryError);
+-        }
+-      } else throw error;
++      throw error;
+@@ -218,0 +211,21 @@
++  function resolve(vid, options = {}) {
++    let started = false;
++    let rejectWaiting;
++    const cancelled = new Promise((resolve, reject) => { rejectWaiting = reject; });
++    const cancelWaiting = () => {
++      if (!started) rejectWaiting(abortError(options.signal));
++    };
++    options.signal?.addEventListener('abort', cancelWaiting, { once: true });
++    const task = pending.then(async () => {
++      started = true;
++      options.signal?.removeEventListener('abort', cancelWaiting);
++      throwIfAborted(options.signal);
++      activeSignal = options.signal;
++      try { return await resolveOne(vid, options); }
++      finally { activeSignal = undefined; }
++    });
++    pending = task.catch(() => {});
++    if (options.signal?.aborted) cancelWaiting();
++    return Promise.race([task, cancelled]);
++  }
++
