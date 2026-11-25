@@ -39,7 +39,7 @@ function studio({ unlimited = true, availableFen = 0 } = {}) {
   return { people, applied, log, apply, desk, sends: () => log.filter(entry => entry === 'send').length, balance: id => people.find(entry => entry.userId === id).balanceFen }
 }
 
-async function start({ side = studio(), answer = async () => 'allowed-once', service = true, approval = true } = {}) {
+async function start({ side = studio(), answer = async () => 'allowed-once', service = true, approval = true, policy, override } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-credit-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify({
     version: 1, mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs: {}, revision: 0, rooms: {},
@@ -55,7 +55,7 @@ async function start({ side = studio(), answer = async () => 'allowed-once', ser
   ctx.on = (name, listener, options) => { if (name === 'approval/request') listeners.push(listener); return on.call(ctx, name, listener, options) }
   const get = ctx.get
   ctx.get = name => (name === 'jingliuConnection' && service ? { creditDesk: async () => side.desk }
-    : name === 'approval' ? (approval ? { request: async (request) => { questions.push(request); return await answer(request) } } : undefined) : get?.call(ctx, name))
+    : name === 'approval' ? (approval ? { config: { policy }, overrideOf: () => override, request: async (request) => { questions.push(request); return await answer(request) } } : undefined) : get?.call(ctx, name))
   const rt = createRuntime(ctx, { home })
   rt.creditRecheckMs = 0
   await rt.load()
@@ -100,6 +100,20 @@ test('nothing moves without the owner\'s own yes', async (t) => {
   t.after(broken.stop)
   assert.equal((await broken.json({ action: 'grant', person: '周砚', amount: 1 })).state, 'refused')
   assert.equal(side.sends() + broken.side.sends(), 0)
+})
+
+test('where the policy never asks, the refusal names the setting and nobody is asked', async (t) => {
+  for (const settings of [{ policy: 'never' }, { policy: 'ask', override: 'never' }]) {
+    const { side, json, questions, stop } = await start(settings)
+    t.after(stop)
+    const answer = await json({ action: 'grant', person: '周砚', amount: 1 })
+    assert.equal(answer.state, 'refused')
+    assert.match(answer.reason, /完全权限.*没有动积分.*工作区内修改/)
+    assert.deepEqual([questions.length, side.sends()], [0, 0])
+  }
+  const asked = await start({ policy: 'never', override: 'ask' })
+  t.after(asked.stop)
+  assert.equal((await asked.json({ action: 'grant', person: '周砚', amount: 1 })).state, 'done')
 })
 
 test('every call asks again: a yes is never remembered', async (t) => {

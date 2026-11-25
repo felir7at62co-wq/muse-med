@@ -118,6 +118,10 @@ export function install(rt) {
 
     const approval = ctx.get?.('approval')
     if (approval === undefined) throw new Refused('这里不能弹出确认，没有分配。')
+    // Under this policy every request is answered "rejected" without a card.
+    if ((approval.overrideOf?.(exec.agent.session) ?? approval.config?.policy) === 'never') {
+      throw new Refused('这个 Bot 的权限是"完全权限"，Muse 在这个权限下不弹确认框，所以没有问，也没有动积分。要动积分，可以在 Bot 详情的"权限"里暂时改成"工作区内修改"，再说一次。')
+    }
     const outcome = await approval.request({
       agent: exec.agent, callId: exec.callId, toolName: CREDIT_TOOL, reason: question(credit, person, kind, fen, doubt), signal: exec.signal,
     })

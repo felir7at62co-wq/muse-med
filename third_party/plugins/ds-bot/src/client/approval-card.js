@@ -1,7 +1,8 @@
-import { createElement as h, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CellEmpty } from './cell-empty.js'
 import { SettledQuestion, noteJustAnswered } from './questions.js'
 import { language, t } from './i18n.js'
+import { approvalDetail } from '../shared/approval-detail.js'
 
 // -------------------------------------------------------------------------
 // Muse: an approval a Bot's own chat waits for sits in the transcript, at the call that asks, and looks
@@ -45,18 +46,17 @@ export function endedText(pending) {
   return { title, detail: lines }
 }
 
-// The command, path or address the call acts on, shown whole: nobody approves what they cannot read.
-const DETAIL_KEYS = ['command', 'cmd', 'file_path', 'path', 'url', 'query']
-export function approvalDetail(toolName, arg) {
-  for (const key of toolName === 'terminal_send' ? ['text'] : DETAIL_KEYS) {
-    const value = arg(key)
-    if (typeof value === 'string' && value.trim() !== '') return value
-  }
-  return undefined
+// Requests of one turn are asked one after the other at the same place: a press meant for the first must not
+// answer the next one unread.
+export const ARM_MS = 1000
+function useArmed(...identity) {
+  const since = useMemo(() => performance.now(), identity)
+  return () => performance.now() - since >= ARM_MS
 }
 
+// A press that ends off the button leaves no focus behind, where the next Space would answer.
 function Choice({ label, busy, onClick }) {
-  return h('button', { type: 'button', className: 'bt-q-opt', disabled: busy, onClick },
+  return h('button', { type: 'button', className: 'bt-q-opt', disabled: busy, onMouseDown: event => event.preventDefault(), onClick },
     h('span', { className: 'bt-q-body' }, h('span', { className: 'bt-q-label' }, label)))
 }
 
@@ -64,9 +64,10 @@ function Choice({ label, busy, onClick }) {
 function PendingCard({ pending, detail, actions }) {
   const [busy, setBusy] = useState(false)
   const box = useRef(null)
+  const armed = useArmed(pending.key)
   const { title, lines } = approvalText(pending)
   const answer = (outcome) => {
-    if (busy || !pending.answerable) return
+    if (busy || !pending.answerable || !armed()) return
     setBusy(true)
     noteJustAnswered('question', pending.key, box.current?.offsetHeight)
     actions.noteApprovalAnswer?.(pending, { key: pending.key, title, detail: [lines, detail].filter(Boolean).join('\n'), outcome: outcome === 'allowed-once' ? 'allowed' : 'rejected' })
@@ -113,11 +114,12 @@ export const drawsApproval = (approvals, callId) => Boolean(callId) && (approval
 // draws DSH's own card while no call in the transcript carries it.
 export function ApprovalSeat({ matched, renderFactorySlot, useCards, actions }) {
   const drawn = useCards?.(state => state[matched.sessionId]?.[matched.callId] > 0) === true
+  const armed = useArmed(matched.key, drawn)
   useLayoutEffect(() => actions.notePendingApproval?.(matched), [matched])
   if (drawn) return h('span', { className: 'bt-approval-seat', hidden: true })
   return renderFactorySlot('conversation.approval.card', {
     requestKey: matched.key, title: Object.values(approvalText(matched)).filter(Boolean).join(' '), ...(matched.callId === undefined ? {} : { callId: matched.callId }),
-    canAnswer: () => matched.answerable, onAllow: () => matched.answer('allowed-once'), onReject: () => matched.answer('rejected'),
+    canAnswer: () => matched.answerable && armed(), onAllow: () => matched.answer('allowed-once'), onReject: () => matched.answer('rejected'),
   })
 }
 
@@ -129,7 +131,8 @@ export const APPROVAL_CSS = `
 .bt-approval-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
 .bt-approval-lines{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
 .bt-approval-done .bt-key{display:none}
-.bt-approval .bt-q-opt{padding-left:12px}
+.bt-approval .bt-q-opt{padding-left:12px;animation:bt-approval-arm ${ARM_MS}ms ease-in}
+@keyframes bt-approval-arm{from{opacity:.4}}
 .bt-approval .bt-q-opt+.bt-q-opt::before{left:12px}
 .bt-approval-detail{margin:8px 0 0;padding:8px 12px;max-height:240px;overflow:auto;border-radius:12px;background:var(--bt-hover);color:var(--bt-ink);font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 `

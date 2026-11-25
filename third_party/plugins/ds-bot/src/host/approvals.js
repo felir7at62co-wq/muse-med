@@ -38,7 +38,7 @@ export function install(rt) {
       ...(owner ? { roomId: owner.roomId } : {}),
       tool: String(request.toolName ?? ''),
       reason: String(request.reason ?? '').slice(0, 500),
-      detail: rt.callDetail?.(sessionId, request.callId) ?? {},
+      detail: rt.callDetail?.(sessionId, request.callId, request.toolName) ?? {},
       at: Date.now(),
     }
     pending.set(id, entry)

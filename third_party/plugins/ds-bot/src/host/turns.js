@@ -10,6 +10,7 @@ import { absoluteLinks } from './links.js'
 import { splitRef, textOf } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { viaOf } from '../shared/im-platforms.js'
+import { approvalDetail } from '../shared/approval-detail.js'
 import { reminderText } from './schedules.js'
 import { usageChunk } from './usage.js'
 
@@ -663,12 +664,11 @@ export function install(rt) {
 
   // What a running tool call is about, for an approval card: its own description and
   // the command, path or address it acts on.
-  const callDetail = (sessionId, callId) => {
+  const callDetail = (sessionId, callId, toolName) => {
     let args
     try { args = JSON.parse(live.get(sessionId)?.calls?.get(callId)?.args ?? '{}') } catch { args = {} }
-    const first = keys => keys.map(key => args?.[key]).find(value => typeof value === 'string' && value.trim() !== '')
-    const text = first(['description', 'justification'])
-    const code = first(['command', 'cmd', 'file_path', 'path', 'url', 'query'])
+    const text = ['description', 'justification'].map(key => args?.[key]).find(value => typeof value === 'string' && value.trim() !== '')
+    const code = approvalDetail(toolName, key => args?.[key])
     return { ...(text ? { text: text.trim().slice(0, 300) } : {}), ...(code ? { code: code.trim().slice(0, 400) } : {}) }
   }
 

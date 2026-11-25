@@ -31207,6 +31207,29 @@ function AnsweredCell({ node }) {
   })));
 }
 
+// src/shared/approval-detail.js
+var KEYS = new Map(Object.entries({
+  company_credit: null,
+  bash: "command",
+  pwsh: "command",
+  exec_command: "cmd",
+  terminal_send: "text",
+  read: "file_path",
+  read_image: "file_path",
+  write: "file_path",
+  edit: "file_path",
+  str_replace_editor: "path",
+  glob: "path",
+  grep: "path",
+  web_fetch: "url",
+  web_search: "query"
+}));
+function approvalDetail(toolName2, arg) {
+  const key = KEYS.has(toolName2) ? KEYS.get(toolName2) : "command";
+  const value = key === null ? void 0 : arg(key);
+  return typeof value === "string" && value.trim() !== "" ? value : void 0;
+}
+
 // src/client/approval-card.js
 var import_react32 = require("react");
 var SETTLED_MAX = 50;
@@ -31238,27 +31261,25 @@ function endedText(pending) {
   const { title, lines } = approvalText(pending);
   return { title, detail: lines };
 }
-var DETAIL_KEYS = ["command", "cmd", "file_path", "path", "url", "query"];
-function approvalDetail(toolName2, arg) {
-  for (const key of toolName2 === "terminal_send" ? ["text"] : DETAIL_KEYS) {
-    const value = arg(key);
-    if (typeof value === "string" && value.trim() !== "") return value;
-  }
-  return void 0;
+var ARM_MS = 1e3;
+function useArmed(...identity) {
+  const since = (0, import_react32.useMemo)(() => performance.now(), identity);
+  return () => performance.now() - since >= ARM_MS;
 }
 function Choice({ label, busy, onClick }) {
   return (0, import_react32.createElement)(
     "button",
-    { type: "button", className: "bt-q-opt", disabled: busy, onClick },
+    { type: "button", className: "bt-q-opt", disabled: busy, onMouseDown: (event) => event.preventDefault(), onClick },
     (0, import_react32.createElement)("span", { className: "bt-q-body" }, (0, import_react32.createElement)("span", { className: "bt-q-label" }, label))
   );
 }
 function PendingCard({ pending, detail, actions }) {
   const [busy, setBusy] = (0, import_react32.useState)(false);
   const box = (0, import_react32.useRef)(null);
+  const armed = useArmed(pending.key);
   const { title, lines } = approvalText(pending);
   const answer = (outcome) => {
-    if (busy || !pending.answerable) return;
+    if (busy || !pending.answerable || !armed()) return;
     setBusy(true);
     noteJustAnswered("question", pending.key, box.current?.offsetHeight);
     actions.noteApprovalAnswer?.(pending, { key: pending.key, title, detail: [lines, detail].filter(Boolean).join("\n"), outcome: outcome === "allowed-once" ? "allowed" : "rejected" });
@@ -31302,13 +31323,14 @@ function ApprovalCell({ callId, arg, approvals, actions }) {
 var drawsApproval = (approvals, callId) => Boolean(callId) && (approvals?.pending?.callId === callId || approvals?.settled?.[callId] !== void 0);
 function ApprovalSeat({ matched, renderFactorySlot, useCards, actions }) {
   const drawn2 = useCards?.((state) => state[matched.sessionId]?.[matched.callId] > 0) === true;
+  const armed = useArmed(matched.key, drawn2);
   (0, import_react32.useLayoutEffect)(() => actions.notePendingApproval?.(matched), [matched]);
   if (drawn2) return (0, import_react32.createElement)("span", { className: "bt-approval-seat", hidden: true });
   return renderFactorySlot("conversation.approval.card", {
     requestKey: matched.key,
     title: Object.values(approvalText(matched)).filter(Boolean).join(" "),
     ...matched.callId === void 0 ? {} : { callId: matched.callId },
-    canAnswer: () => matched.answerable,
+    canAnswer: () => matched.answerable && armed(),
     onAllow: () => matched.answer("allowed-once"),
     onReject: () => matched.answer("rejected")
   });
@@ -31321,7 +31343,8 @@ var APPROVAL_CSS = `
 .bt-approval-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
 .bt-approval-lines{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
 .bt-approval-done .bt-key{display:none}
-.bt-approval .bt-q-opt{padding-left:12px}
+.bt-approval .bt-q-opt{padding-left:12px;animation:bt-approval-arm ${ARM_MS}ms ease-in}
+@keyframes bt-approval-arm{from{opacity:.4}}
 .bt-approval .bt-q-opt+.bt-q-opt::before{left:12px}
 .bt-approval-detail{margin:8px 0 0;padding:8px 12px;max-height:240px;overflow:auto;border-radius:12px;background:var(--bt-hover);color:var(--bt-ink);font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 `;
