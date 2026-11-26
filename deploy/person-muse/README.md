@@ -15,7 +15,7 @@ Give one person a Muse Web host of their own on the cloud server, reached at `ht
 | `muse-person-backend-cookie.{service,timer}` | Refreshes each host's private browser cookie every minute. |
 | `nginx.person-web.conf` | The `/me/` locations, included next to the `/central/` include. |
 
-The profile is laid out fresh from the release; nothing is copied from Central's profile or home. The host's environment file holds paths only. No supplier key, Feishu secret or Central credential reaches a person host: model, speech, Jingliu and Workshop calls go through the account gateway with the person's own sign-in.
+The profile is laid out fresh from the release; nothing is copied from Central's profile or home. The host's environment file holds paths only. No supplier key, Feishu secret or Central credential reaches a person host: model and speech calls go through the account gateway with the person's own sign-in.
 
 ## Open a host for one person
 
@@ -28,7 +28,7 @@ Run `server/person.sh` as root on the server from an unpacked archive of the rev
 | Start | `person.sh start <handle>` | Fence, host, then a self-test inside the host's sandbox as its user: no connection to loopback or private services, no bind outside its port, name resolution and the public site work, no readable key-like file under `/etc` or `/run`. Then the cookie and the front door on loopback. |
 | Publish | `person.sh publish` | Adds `/me/` to nginx, tests the configuration and reloads it, checks `/me/` and `/central/`, and enables the units at boot. |
 
-The person then opens `/me/` and signs in with Feishu: the first sign-in whose gateway profile has exactly the claimed Feishu name, in the company directory and the claimed department, locks the host to that account. Before that every other account is refused, and so is anyone with the same name afterwards. Inside the host the person approves their own Muse sign-in once. Neither Central, the account gateway nor Jingliu restarts. `person.sh status` shows each host's lock, and `person.sh unlock <handle>` forgets it so the next matching sign-in claims the host again. When a same-name sign-in is refused, the front door's journal says whether the account is outside the company directory or the claimed department; `person.sh claim <handle> <Feishu name> [department]` corrects the claim of a host that is not locked yet.
+The person then opens `/me/` and signs in with Feishu: the first sign-in whose gateway profile has exactly the claimed Feishu name, in the company directory and the claimed department, locks the host to that account. Before that every other account is refused, and so is anyone with the same name afterwards. Inside the host the person approves their own Muse sign-in once. Neither Central nor the account gateway restarts. `person.sh status` shows each host's lock, and `person.sh unlock <handle>` forgets it so the next matching sign-in claims the host again. When a same-name sign-in is refused, the front door's journal says whether the account is outside the company directory or the claimed department; `person.sh claim <handle> <Feishu name> [department]` corrects the claim of a host that is not locked yet.
 
 ## Withdraw
 

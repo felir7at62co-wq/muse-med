@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Muse ledger records one row per supplier call so that spend can be traced to a person, a project and a supplier reference. It is a separate service with its own SQLite file and is not connected to any live writer yet: no gateway, Jingliu or Script workshop code sends it rows, and nothing in this directory reads a credential. The design is in the cost ledger design document kept with the billing notes.
+The Muse ledger records one row per supplier call so that spend can be traced to a person, a project and a supplier reference. It is a separate service with its own SQLite file and is not connected to any live writer yet: no gateway or desktop code sends it rows, and nothing in this directory reads a credential. The design is in the cost ledger design document kept with the billing notes.
 
 ## Rows
 

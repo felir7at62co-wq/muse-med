@@ -3,7 +3,7 @@ import { noteClientError } from './diagnostics.js'
 
 // Muse: the panel tabs opened from a drawer list, by tab-key prefix: the UI state key holding
 // each panel's open `{ id, title }` entries, and the row tab that lists them.
-const LIST_TABS = { jingliu: { key: 'jingliuTabs', list: 'jingliu' }, script: { key: 'scriptTabs', list: 'scripts' }, data: { key: 'dataTabs', list: 'data' } }
+const LIST_TABS = { data: { key: 'dataTabs', list: 'data' } }
 
 // Add (or retitle) one entry's tab in the panel that follows `id` and show it.
 function openListTab(state, prefix, id, entry, panelYield) {
@@ -79,12 +79,8 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
       })
     },
     showDetails: (id, tab = null) => { ui.set(state => ({ ...state, details: id, view: 'details', renaming: false, tab, panelYield: yieldTo(state, 'details') })) },
-    // Muse: a Jingliu project, a finalized script or a data platform opens as a tab of the panel
-    // that follows `id`, and the panel goes to it; closing the tab in view goes back to its list.
-    openJingliuProject: (id, project) => { ui.set(state => openListTab(state, 'jingliu', id, project, yieldTo(state, 'details'))) },
-    closeJingliuProject: (id, projectId) => { ui.set(state => closeListTab(state, 'jingliu', id, projectId)) },
-    openScript: (id, script) => { ui.set(state => openListTab(state, 'script', id, script, yieldTo(state, 'details'))) },
-    closeScript: (id, scriptId) => { ui.set(state => closeListTab(state, 'script', id, scriptId)) },
+    // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
+    // it; closing the tab in view goes back to its list.
     openDataPlatform: (id, platform) => { ui.set(state => openListTab(state, 'data', id, platform, yieldTo(state, 'details'))) },
     closeDataPlatform: (id, platformId) => { ui.set(state => closeListTab(state, 'data', id, platformId)) },
     // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.

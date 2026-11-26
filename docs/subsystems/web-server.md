@@ -190,35 +190,10 @@ MUSE account Remote namespace. The Connection carrier authenticates every call.
 
 ```ts cordis-catalog
 /**
- * Authenticate a Host request to a workbench mounted on the signed-in Muse gateway.
- * @param audience - Workbench whose mounted paths the address must name.
- * @param owner - Local login identifier.
- * @param url - Mounted workbench address, verified by the account owner.
- * @param options - Transport options supplied by the workbench client.
- * @returns A response stream scoped to that user.
+ * Identify the saved Muse login for Host-side consumers that key state per login.
+ * @returns A private local identifier that changes when the saved Muse session is replaced.
  */
-async requestMountedWorkbench(audience: MuseWorkbenchAudience, owner: string, url: URL, options: RequestInit): Promise<Response>
-
-/**
- * Identify the login currently available to a Host-side workbench.
- * @returns The current private Muse login identifier for Host-side workbench operations.
- */
-async workbenchIdentity(): Promise<string>
-
-/**
- * Start one authentication exchange for a configured workbench.
- * @param audience - Business application receiving the user's login.
- * @param challenge - S256 challenge returned by that application.
- * @returns The one-time code, lifetime and session identifier for this exchange.
- */
-async workbenchGrant( audience: MuseWorkbenchAudience, challenge: string, ): Promise<{ code: string; expiresIn: number; accountId: string }>
-
-/**
- * Authorize sign-in in a configured workbench embedded in Muse.
- * @param request - Workbench audience and S256 challenge from its iframe.
- * @returns The short-lived code for the workbench backend.
- */
-@Remote('issueWorkbenchCode') async issueWorkbenchCode(request: MuseWorkbenchGrantRequest): Promise<MuseWorkbenchGrant>
+async loginIdentity(): Promise<string>
 
 /**
  * Coordinate a voice registration through the current private Muse account.

@@ -122,18 +122,29 @@ it('writes version 2 rows with the same source clock digest version 1 consumers 
   const f = await threeShots()
   await writeSubtitleClock(f.source, text, '02', f.shots)
   const v1 = (await readSubtitleClockReceipt(f.source))?.receipt
-  await writeSubtitleClock(f.source, text, '02', f.shots, undefined, { ...producer,
-    jingliu: new Map([[2, { shot_id: 's2', video_path: '/fw/media/p2.mp4', etag: 'x', clip_in_us: 0, speed: 1 }]]) })
+  await writeSubtitleClock(f.source, text, '02', f.shots, undefined, producer)
   const v2 = (await readSubtitleClockReceipt(f.source))?.receipt
   expect(v2).toMatchObject({ version: 2, producer: 'episode_subtitles', episode: '02', review_pending: 3,
     srt_sha256: v1?.srt_sha256, source_clock_sha256: v1?.source_clock_sha256 })
-  expect(v2?.version === 2 && v2.shots.map(row => [row.shot, row.duration_us, row.audio_sha256, row.jingliu?.shot_id]))
-    .toEqual([[1, 1_000_000, sha('voice 1'), undefined], [2, 2_000_000, sha('voice 2'), 's2'], [3, 3_000_000, sha('voice 3'), undefined]])
+  expect(v2?.version === 2 && v2.shots.map(row => [row.shot, row.duration_us, row.audio_sha256]))
+    .toEqual([[1, 1_000_000, sha('voice 1')], [2, 2_000_000, sha('voice 2')], [3, 3_000_000, sha('voice 3')]])
   await expect(verifySubtitleClock(f.source, '02', () => f.shots)).resolves.toBeTypeOf('string')
   const display = text.replace('现在回去', '现在 回去')
   await writeFile(f.target, display)
   await writeDerivedSubtitleClock(f.source, f.target, display)
   expect((await readSubtitleClockReceipt(f.target))?.receipt).toEqual({ ...v2, srt_sha256: sha(display) })
+})
+
+it('reads a version 2 receipt whose shot rows carry unknown keys and leaves those keys out of the rows', async () => {
+  const f = await threeShots()
+  await writeSubtitleClock(f.source, text, '02', f.shots, undefined, producer)
+  const written = JSON.parse(await readFile(subtitleClockPath(f.source), 'utf8')) as { shots: Record<string, unknown>[] }
+  written.shots[1] = { ...written.shots[1], jingliu: { shot_id: 's2', video_path: '/fw/media/p2.mp4', etag: 'x', clip_in_us: 0, speed: 1 } }
+  await writeFile(subtitleClockPath(f.source), `${JSON.stringify(written)}\n`)
+  const receipt = (await readSubtitleClockReceipt(f.source))?.receipt as SubtitleClockReceiptV2
+  expect(receipt.shots[1]).toEqual({ shot: 2, duration_us: 2_000_000, video_sha256: sha('picture 2'), audio_sha256: sha('voice 2') })
+  expect(changedShots(receipt, await subtitleClockRows(f.shots))).toEqual([])
+  await expect(verifySubtitleClock(f.source, '02', () => f.shots)).resolves.toBeTypeOf('string')
 })
 
 it('names exactly the shots whose duration, picture or sound changed', async () => {

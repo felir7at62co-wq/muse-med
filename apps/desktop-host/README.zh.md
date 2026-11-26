@@ -33,9 +33,7 @@ Desktop 在创作与历史恢复作用域内置[七猫公开元数据工具](../
 
 桌面工具发现策略常驻日常文件、命令、图片、视频查看、搜索、交互和任务工具，以及红果短剧下载工具。专业剧本、资产、制作、采集与交付工具按需通过工具搜索加载；注册及执行权限保持不变。默认产品不包含 Bot 专属定义与偏好服务。
 
-启动桌面版前，将 `MUSE_JINGLIU_ORIGIN` 设为镜流 HTTPS 站点或可信的回环地址。桌面 Host 会设置 `MUSE_DESKTOP_HOST=1`，从而开启镜流连接的 `localMedia`：镜流媒体从对象存储下载到本机文件夹。加载同一补丁的 Web Host 只在内存中处理媒体，不向磁盘写入。`MUSE_JINGLIU_MEDIA_HOSTS` 以逗号分隔覆盖允许下载的存储主机，默认 `muse.tos-cn-beijing.volces.com`。新多媒体项目使用镜流。剧变是可选的第二渠道：它的工具已挂载，只有点名「剧变」的搜索才会找到，并且需要先在**设置 → 连接器 → 剧变**里保存令牌。同一页面还提供剧变的项目视频恢复，对某个项目目录开启前保持关闭。剧变的会话视频模型选择器和整集渲染服务在此桌面配置中仍为归档状态。原有本地文件和历史会话记录仍保存在原处。配置镜流地址后，右侧栏的[镜流原版工作台](../../packages/client/ui-jingliu/README.zh.md)和会话里的[镜流工作流工具](../../packages/drama/tool-jingliu/README.zh.md)使用同一个站点。工作台使用 Muse 登录。会话工具使用桌面当前登录的 Muse 账号访问已注册的镜流服务。服务器管理员需要启用[工作台登录](../../docs/upgrade-guide/v0.2.2-rc.2/workbench-muse-login/guide.zh.md)，并关联已有工作台用户。独立测试环境可设置 `MUSE_JINGLIU_LOCAL_PREVIEW=1`，并按照[镜流账号连接](../../packages/drama/jingliu-connection/README.zh.md)向 Host 提供测试会话。
-
-将 `MUSE_SCRIPT_WORKSHOP_ORIGIN` 设为编剧服务源站，可从右侧栏打开「剧本工坊」。剧本工坊与镜流分别配置。
+剧变是可选的制作渠道：它的工具已挂载，只有点名「剧变」的搜索才会找到，并且需要先在**设置 → 连接器 → 剧变**里保存令牌。同一页面还提供剧变的项目视频恢复，对某个项目目录开启前保持关闭。剧变的会话视频模型选择器和整集渲染服务在此桌面配置中仍为归档状态。原有本地文件和历史会话记录仍保存在原处。
 
 Desktop 启用已有的[打开方式控件](../../packages/client/ui-open-in-app/README.zh.md)，保留标准紧凑样式，用关联应用打开文件或在系统文件管理器中显示其位置。
 
@@ -142,13 +140,13 @@ Session 协调插件已归档：产品不再挂载它，不再打开主会话，
 
 角色、场景和道具的生图提示词默认遵循项目或用户交流语言，中文项目默认中文；用户明确指定的语言和要求保留的原文优先。模型语言要求经核实后由 Agent 说明并遵循。这是创作指导，不设生图门禁。
 
-[短剧预设](presets/short-drama/agent.cordis.yml)的制作前缀说明模型时长、镜头节奏、原文对白、素材用途和视频包上下文独立性。Harness 插件动态补入当前工具指导，后缀在请求时插入工作目录。工具 schema、运行时上下文和技能目录继续提供；身份文本不决定实际模型。本地工具 `drama_shot` 用于核对镜头脚本和估算时长；Agent 修改镜头或提交任务前，从镜流查询该项目支持的工作流及所需参数。制作前缀要求按项目画幅设计视频包镜头，规定白底角色图、场景图与道具图规格，按需使用站位图，并禁止面部光效或变色描写。资产图默认16:9横版，用户明确指定其他比例时按指定执行；资产图比例与视频画幅分别处理。人物素材未指定版式时使用默认设定板；用户明确要求单画面全身图时，只展示一个完整且面容可见的人物，实际提交提示词不混入设定板版式要求。视频包描述不写国旗、国徽等敏感标识及内容；否定句、负面提示、反例与备注也不写入禁用词，Agent 检查实际提交文本，不把禁用清单复制进去。原台词首次逐字提交；仅确认生成失败与对应词语有关时，才对该处作最小修改，其余台词保持原文。技术性失败不授权修改台词。创作与制作剧本按实际正文分析受众兴趣与情绪预期，再区分媒介、题材、情绪观感和美术方向。受众假设不作为市场事实，也不授权修改台词。仿真人玄幻可采用电影级灵兽，非人类资产按自身形态展示，不套用人类版式；普通转写与格式转换不增加受众分析阶段。
+[短剧预设](presets/short-drama/agent.cordis.yml)的制作前缀说明模型时长、镜头节奏、原文对白、素材用途和视频包上下文独立性。Harness 插件动态补入当前工具指导，后缀在请求时插入工作目录。工具 schema、运行时上下文和技能目录继续提供；身份文本不决定实际模型。本地工具 `drama_shot` 用于核对镜头脚本和估算时长。制作前缀要求按项目画幅设计视频包镜头，规定白底角色图、场景图与道具图规格，按需使用站位图，并禁止面部光效或变色描写。资产图默认16:9横版，用户明确指定其他比例时按指定执行；资产图比例与视频画幅分别处理。人物素材未指定版式时使用默认设定板；用户明确要求单画面全身图时，只展示一个完整且面容可见的人物，实际提交提示词不混入设定板版式要求。视频包描述不写国旗、国徽等敏感标识及内容；否定句、负面提示、反例与备注也不写入禁用词，Agent 检查实际提交文本，不把禁用清单复制进去。原台词首次逐字提交；仅确认生成失败与对应词语有关时，才对该处作最小修改，其余台词保持原文。技术性失败不授权修改台词。创作与制作剧本按实际正文分析受众兴趣与情绪预期，再区分媒介、题材、情绪观感和美术方向。受众假设不作为市场事实，也不授权修改台词。仿真人玄幻可采用电影级灵兽，非人类资产按自身形态展示，不套用人类版式；普通转写与格式转换不增加受众分析阶段。
 
-按对白、表演、空间和动作连续性规划每集的镜头和节奏。先核对选定镜流项目的模型能力、已有镜头和已保存的提示词。变更现有镜头的时长或节奏须在用户指定范围内。
+按对白、表演、空间和动作连续性规划每集的镜头和节奏。先核对项目的模型能力、已有镜头和已保存的提示词。变更现有镜头的时长或节奏须在用户指定范围内。
 
 编导与短剧 Agent 生成人物素材前，可检索并实际查看只读的[人物参考库](../../packages/drama/skills/skills/character-reference-library/SKILL.md)。Muse 默认通过 [TOS 提供方](../../packages/drama/character-library-tos/README.zh.md)的 `publicRead` 模式发现当前云端人物，无需 Muse 账号或 TOS 凭据。打开的人物库页面自动同步新增人物。Agent 按项目角色比较实际候选图并保留已有身份。检索和看图不批准复用，也不修改云端库；库暂不可用时明确说明，已独立获准的生成可按项目自有资料继续。
 
-16:9 横屏 3D 与 9:16 竖屏仿真人的镜头技能提供逐镜指导。3D 资产技能补充材质、造型与美术风格，人物设定和视觉复核技能提供实图参考。Agent 从镜流读取目标镜头和项目设置，并在同一项目中核对保存结果。
+16:9 横屏 3D 与 9:16 竖屏仿真人的镜头技能提供逐镜指导。3D 资产技能补充材质、造型与美术风格，人物设定和视觉复核技能提供实图参考。Agent 读取目标镜头和项目设置，并核对保存结果。
 
 [Todo 工具](../../packages/todo/tool-todo/README.zh.md)记录计划与单项任务变化。工具说明和成功结果提醒 Agent 核实阶段产物、更新当前工作，并区分生成与剪辑、质量检查和交付。界面展示记录中的任务状态，不根据其他工具调用自动推断完成或验收通过。
 
@@ -233,7 +231,7 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 
 `jianying_draft` 通过受管子进程调用内置生成器，输入为有大小限制的单集 JSON 请求和已有剪映草稿根目录。Windows 请求指定 `audio_mode: "embedded"` 时选择随包 aa剪映适配器，保留视频原声，BGM 独立；仅 `9:16` 添加片尾，`16:9` 在正文结束。未声明模式或显式使用 `"independent"` 时沿用 pyJianYingDraft，Mac 的 embedded 请求明确报错。Windows 适配器探测已安装 CLI，不用 FFmpeg 渲染替代原生草稿创建。可选 `windowsPowerShellPath`、`windowsCliPath`、`windowsHostPath`、`ffmpegPath` 和 `ffprobePath` 配置已有部署可执行文件。`windowsLandscapeSubtitleSize` 和 `windowsLandscapeSubtitleY` 可覆盖 Windows 16:9 默认字号 7 与剪映界面 Y -879。完成、失败和取消均等待进程退出。启动失败未返回 JSON 时保留受限长度的进程诊断。字幕、配乐和轨道质量疑点通过 `warnings` 与逐稿 `review_path` 返回；技术失败仍拒绝。保存回读不代表原生编辑器打开、播放或声音已验收。
 
-批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取当前已审核选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。`source: "jingliu"` 时，镜流字幕为 `unverified`（可能是用户手加的老数据）的集被拒且不给 `next`，结果的 `ask` 给出让用户选的两条路：传 `keep_legacy_subtitles: true` 保留旧字幕，或让 `episode_subtitles` 带 `replace_legacy: true` 替换。
+批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取当前已审核选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。
 
 原生草稿配置 `maxBgmGain` 默认 8（接受 0–8），Muse office 组合选择 1，通过托管子进程设置 `DSH_BGM_MAX_GAIN` 对项目/时间线的实际 BGM 增益封顶。原生草稿的 `ffmpegPath`、`ffprobePath` 将解析后的媒体工具路径传入托管 Python 环境。原声增益独立。独立 Python 生成器在缺少该设置时保留旧上限 8。增益上限 1 只能保留音乐床已有的源曲衰减，不能认证任意导入音频。 创作预设的 BGM 合成与成片渲染直接绑定 Host 已解析的 `DSH_FFMPEG_PATH`、`DSH_FFPROBE_PATH`，自带媒体工具无需加入系统 PATH。
 

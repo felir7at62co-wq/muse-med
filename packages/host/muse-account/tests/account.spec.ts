@@ -203,3 +203,21 @@ it('returns the replacement login when an older successful verification finishes
   release()
   expect(await checking).toEqual({ state: 'signed-in', username: 'new', verified: false })
 })
+
+it('derives a private login identity that changes when the saved session is replaced', async () => {
+  const home = await accountHome()
+  const file = join(home, 'session.json')
+  const gateway: MuseAccountGateway = { details: async () => { throw new Error('Unused fixture details') },
+    signIn: async () => { throw new Error('unused') }, register: async () => { throw new Error('unused') },
+    identity: async () => { throw new Error('local identity must not verify') }, signOut: async () => {},
+  }
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway })
+  await expect(account.loginIdentity()).rejects.toMatchObject({ code: 'invalid-credentials' })
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=first', username: 'writer' })
+  const first = await account.loginIdentity()
+  expect(first).toMatch(/^[0-9a-f]{64}$/u)
+  expect(first).not.toContain('first')
+  expect(await account.loginIdentity()).toBe(first)
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=first', username: 'writer' })
+  expect(await account.loginIdentity()).not.toBe(first)
+})

@@ -90,9 +90,6 @@ it.each([
   ['需要提取字幕', 'video_ocr'],
   ['把台词转写出来', 'audio_transcribe'],
   ['写镜头脚本', 'drama_shot'],
-  ['镜流工作台', 'jingliu_workflows'],
-  ['镜流执行', 'jingliu_run'],
-  ['镜流解说剧', 'jingliu_narration'],
   ['搜索技能目录', 'skill_catalog'],
   ['查找技能目录', 'skill_catalog'],
   ['找一下背景音乐', 'drama_bgm'],
@@ -102,9 +99,6 @@ it.each([
 })
 
 it.each([
-  ['把原有分镜改一下', 'jingliu_workflows'],
-  ['修改已有分镜', 'jingliu_workflows'],
-  ['改一下现有分镜', 'jingliu_workflows'],
   ['修改剧变分镜卡', 'jubian_storyboard'],
   ['根据剧本写镜头脚本', 'drama_shot'],
 ])('prioritizes the editing surface requested by %s', (query, expected) => {
@@ -114,30 +108,13 @@ it.each([
 
 it('keeps native delivery, project and memory tools deferred while giving each a capability', () => {
   for (const name of ['drama_draft_dir', 'drama_project', 'jianying_draft', 'screenplay_export_docx',
-    'load_workspace_dependencies', 'manuscript_revision', 'source_recover', 'skill_catalog', 'jingliu_run']) {
+    'load_workspace_dependencies', 'manuscript_revision', 'source_recover', 'skill_catalog']) {
     expect(config.alwaysLoad).not.toContain(name)
     expect(capabilityMemberships(name, config.capabilities ?? []).length).toBeGreaterThan(0)
     expect(config.keywords?.[name]?.length).toBeGreaterThan(0)
   }
   expect(config.alwaysLoad).toContain('ask_user_question')
   expect(config.alwaysLoad).toContain('present')
-})
-
-it('loads the Script Workshop draft editor on demand from the short-drama preset and recalls it in Chinese', async () => {
-  const source = await readFile(new URL('../presets/short-drama/agent.cordis.yml', import.meta.url), 'utf8')
-  expect(packagesFromRows(yaml.load(source, { schema: entryListSchema }))).toContain('@deepseek-ai/dsh-tool-workshop')
-  const connection = loadOverlayPatches('desktop-workshop-composition', patchPath)
-    .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'workshop-connection')
-  expect(connection?.name).toBe('@deepseek-ai/dsh-workbench-connection')
-  const schemas = new Map(catalog.flatMap(entry => entry.schemas).map(schema => [schema.name, schema]))
-  const index = new ToolSearchIndex([...schemas.values()].map(schema => ({ ...schema, keywords: config.keywords?.[schema.name] ?? [] })),
-    { k1: config.k1 ?? 1.2, b: config.b ?? 0.75 })
-  expect(schemas.has('workshop_script_editor')).toBe(true)
-  for (const query of ['打开剧本草稿', '精修剧本', '按集改稿']) {
-    expect(index.search(query, config.maxResults ?? 8).map(result => result.name), query).toContain('workshop_script_editor')
-  }
-  expect(config.alwaysLoad).not.toContain('workshop_script_editor')
-  expect(capabilityMemberships('workshop_script_editor', config.capabilities ?? [])).toEqual(['script-workshop'])
 })
 
 it('recalls the account data-station Douyin downloader without making it resident or keeping local task controls', () => {

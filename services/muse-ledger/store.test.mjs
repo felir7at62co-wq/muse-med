@@ -40,7 +40,7 @@ test('the same key with different content is a conflict and the first row stays'
 test('the same supplier reference from another writer is a conflict',async t=>{
  const {ledger}=await fixture(t);
  assert.equal(ledger.append(base({supplier_ref:'resp-1'})).status,'stored');
- const other=ledger.append(base({writer:'jingliu',source_key:'job-9#1',supplier_ref:'resp-1'}));
+ const other=ledger.append(base({writer:'desktop',source_key:'job-9#1',supplier_ref:'resp-1'}));
  assert.equal(other.status,'conflict');
  assert.equal(other.reason,'supplier_ref_collision');
 });

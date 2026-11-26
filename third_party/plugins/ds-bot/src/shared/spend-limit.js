@@ -10,16 +10,14 @@ const inRange = (value, max) => Number.isFinite(value) && value >= 0 && value <=
 
 /**
  * What the saved prefs say, with every missing or unusable value replaced by its default.
- * `limitYuan` is the cost from which a spend is asked; `creditLimitYuan` is the same for giving credit to a
- * person and follows `limitYuan` until it is set; `windowMinutes` is how long what went ahead unasked still
- * counts toward the limit (0: each spend stands alone).
+ * `limitYuan` is the cost from which a spend is asked; `windowMinutes` is how long what went ahead unasked
+ * still counts toward the limit (0: each spend stands alone).
  */
 export function spendLimits(prefs) {
   const raw = prefs?.spend ?? {}
   const limitYuan = inRange(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan
-  const creditLimitYuan = inRange(raw.creditLimitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.creditLimitYuan : limitYuan
   const windowMinutes = inRange(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes
-  return { limitYuan, creditLimitYuan, windowMinutes }
+  return { limitYuan, windowMinutes }
 }
 
 /** Yuan shown the way the cards show it. */

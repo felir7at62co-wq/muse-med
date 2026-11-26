@@ -10,7 +10,7 @@ import time
 import unittest
 
 import agent_runner
-from agent_runner import (RESUME, Control, Production, batch_prompt, check_episode, follow_up_prompt, run, run_preparation, tool_results,
+from agent_runner import (RESUME, Control, Production, batch_prompt, check_episode, follow_up_prompt, run, run_preparation,
                           turn_outcome, unix_timestamp)
 from common import WorkError, digest, download_retry_generation, save
 
@@ -97,15 +97,6 @@ class PromptAndLogTest(unittest.TestCase):
         self.assertEqual(turn_outcome(['{"type": "session"}']), (None, None))
 
 
-class ToolResultTest(unittest.TestCase):
-    def test_only_results_of_the_named_tool_are_read(self):
-        call = lambda cid, name: json.dumps({"type": "tool/call", "data": {"callId": cid, "name": name}})
-        result = lambda cid, text: json.dumps({"type": "tool/result", "data": {"message": {"toolCallId": cid, "content": [{"type": "text", "text": text}]}}})
-        lines = [call("a", "skill"), result("a", '{"id": 9}'), call("b", "script_finalize"),
-                 result("b", '{"id": 1, "version": 2, "episodes": 30}'), call("c", "script_finalize"), result("c", "工具失败")]
-        self.assertEqual(tool_results(lines, "script_finalize"), [{"id": 1, "version": 2, "episodes": 30}])
-
-
 class ControlTest(unittest.TestCase):
     def test_the_control_file_is_read_and_an_unreadable_one_keeps_the_last_request(self):
         with TemporaryDirectory() as folder:
@@ -157,7 +148,7 @@ class FakeMuse:
 
     def __init__(self, act):
         self.act, self.prompts, self.created, self.cwds = act, [], [], {}
-        self.restarted, self.outages, self.turns, self.current, self.results = 0.0, 0, {}, None, {}
+        self.restarted, self.outages, self.turns, self.current = 0.0, 0, {}, None
         self.lock = threading.Lock()
 
     def create(self, cwd, preset):
@@ -177,9 +168,6 @@ class FakeMuse:
 
     def last_turn(self, session):
         return self.turns.get(session, (None, None))
-
-    def tool_results(self, session, name):
-        return self.results.get(session, []) if name == "script_finalize" else []
 
     def started_at(self):
         return self.restarted
@@ -361,44 +349,6 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(len(muse.prompts), 3)
         batch = json.loads(Path(self.cfg["stateRoot"], KEY, "state.json").read_text(encoding="utf-8"))["batches"]["1-2"]
         self.assertEqual((batch["followUps"], batch["asrWaits"]), (0, 1))
-        self.assertIsNotNone(self.station.published)
-
-    def test_each_finished_batch_is_stored_as_a_new_library_version(self):
-        versions = []
-
-        def agent(workspace, text, turn):
-            match = re.match(r"把《盛夏芬德拉》第1–(\d+)集的剧本定稿入库", text)
-            if match:
-                self.assertIn("title：盛夏芬德拉【转写稿】", text)
-                self.assertIn("origin：hongguo:" + KEY, text)
-                last = int(match.group(1))
-                self.assertIn(f"episodes/第{last}集.md", text)
-                versions.append(last)
-                muse.results[muse.current] = [{"id": 1, "version": len(versions), "episodes": last}]
-                return
-            first, last = map(int, re.search(r"第 (\d+)–(\d+) 集", text).groups())
-            for number in range(first, last + 1):
-                write_episode(workspace, number)
-        muse = FakeMuse(agent)
-        cfg = {**self.cfg, "library": {"enabled": True}}
-        self.assertTrue(Production(cfg, self.station, muse).once())
-        self.assertEqual(versions, [2, 3])
-        state = json.loads(Path(self.cfg["stateRoot"], KEY, "state.json").read_text(encoding="utf-8"))
-        self.assertEqual({k: state["library"][k] for k in ("id", "version", "episodes")}, {"id": 1, "version": 2, "episodes": 3})
-        self.assertIsNotNone(self.station.published)
-
-    def test_a_library_upload_that_reports_nothing_is_recorded_and_production_goes_on(self):
-        def agent(workspace, text, turn):
-            if text.startswith("把《盛夏芬德拉》第1–"):
-                return
-            first, last = map(int, re.search(r"第 (\d+)–(\d+) 集", text).groups())
-            for number in range(first, last + 1):
-                write_episode(workspace, number)
-        muse = FakeMuse(agent)
-        self.assertTrue(Production({**self.cfg, "library": {"enabled": True}}, self.station, muse).once())
-        state = json.loads(Path(self.cfg["stateRoot"], KEY, "state.json").read_text(encoding="utf-8"))
-        self.assertEqual(state["libraryFailed"]["episodes"], 3)
-        self.assertNotIn("library", state)
         self.assertIsNotNone(self.station.published)
 
     def test_a_turn_refused_for_used_up_credits_stops_the_series_for_attention(self):

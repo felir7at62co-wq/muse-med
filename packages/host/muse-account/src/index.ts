@@ -9,7 +9,6 @@ import { isAbsolute, join } from 'node:path'
 import { MuseAccountController } from './account.ts'
 import { MuseBrowserLogin } from './browser-login.ts'
 import { MuseAsrClient } from './asr.ts'
-import { MuseWorkbenchLogin } from './workbench-login.ts'
 import { MuseVoiceSlotsClient } from './voice-slots.ts'
 import { MuseModels } from './models.ts'
 import { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
@@ -348,7 +347,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     requestTimeoutMs: config.requestTimeoutMs })
   const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
   ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
-  const workbench = new MuseWorkbenchLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
   let data: MuseDataStationClient | undefined
   if (config.dataStation) {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
@@ -370,7 +368,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { roles.dispose() }, 'muse-account: stop administrator changes')
     administrators = roles
   }
-  const service = ctx.plugin(MuseAccountService, { controller, workbench, browserLogin, asr, models, feedback, voiceSlots,
+  const service = ctx.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
+    browserLogin, asr, models, feedback, voiceSlots,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }) })
   await service.await()

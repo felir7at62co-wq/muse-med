@@ -34,9 +34,9 @@ const gate = (rt, rule, accepts) => ({
   admits: async ({ sessionId, messages }) => (messages === undefined || askedBy(messages(), accepts)) && await ownersAlone(rt, sessionId),
 })
 
-// Money and productions: only what the owner typed in Muse.
+// Spending: only what the owner typed in Muse.
 export const ownerGate = rt => gate(rt, 'It is only for a message the owner typed in Muse, in a chat no chat app shares.', typedInMuse)
 
-// Team progress and the script list, with no money and no account in them: also what the owner's schedules ask,
+// Team progress, with no money and no account in it: also what the owner's schedules ask,
 // which report to nobody but the owner.
 export const teamGate = rt => gate(rt, 'It is only for the owner\'s messages and schedules in Muse, in a chat no chat app shares.', source => typedInMuse(source) || source?.kind === 'schedule')

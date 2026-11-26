@@ -80,7 +80,6 @@ import { needsIdleSample, pollDelay } from './polling.js'
 import { installMotionRest } from './motion-rest.js'
 import { agentSessionToReuse, singleFlight } from './agent-new.js'
 import { TextSelectionAction, ANNOTATION_CSS } from './text-annotation.js'
-import { QUOTA_CSS, installQuota } from './quota.js'
 
 export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'slots', 'theme', 'layout']
 
@@ -941,9 +940,6 @@ export function apply(ctx) {
     const off = scope.remote.$on('muse-account/session-changed', read)
     scope.effect(() => () => { live = false; museAccount = null; off(); ui.set(state => (state.museAdmin ? { ...state, museAdmin: null } : state)) }, 'ds-bot: muse account name')
   })
-  // Muse: the Jingliu credit balance for the quota button beside the capsule, while
-  // ui-jingliu has the Jingliu Remote mounted; `actions.refreshQuota` reads it again.
-  installQuota(ctx, { ui, actions })
   // Muse: the approval a Session waits for, and how it ended in this window.
   actions.notePendingApproval = (pending) => {
     approvalCards.set(state => withPending(state, pending))
@@ -1395,7 +1391,7 @@ export function apply(ctx) {
   // The shell group's sheets. Strip and panel styles also serve the side-chat tabs, which need no bridge.
   const SHELL_SHEETS = [
     [SHELL_CSS, 'shell'],
-    [SIDEBAR_CSS + QUOTA_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
+    [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
     [SECRET_CSS + CONNECTOR_CSS + CONNECTORS_PAGE_CSS, 'secrets'],
     [LEARNING_CSS, 'learning'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + BOT_MODELS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],
@@ -1460,7 +1456,7 @@ export function apply(ctx) {
     // Desktop's "··· More"), which comes back in Agent mode.
     () => shadow('settings.launcher', { priority: BOT_PRIORITY, inject: face }, AccountLauncher),
     () => shadow('shell.overlay', { id: 'bot-computer', order: 40, inject: face }, ComputerIndicator),
-    // Muse: the details drawer hosts views other plugins add (the Jingliu projects and
+    // Muse: the details drawer hosts views other plugins add (the data station and
     // the asset library) in these slots.
     () => shadow('shell.overlay', { id: 'bot', order: 50, inject: face, children: DRAWER_SLOTS }, Overlays),
     () => shadow('shell.overlay', { id: 'bot-signin', order: 55, inject: face }, DeepSeekSignIn),

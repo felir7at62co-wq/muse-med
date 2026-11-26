@@ -1,9 +1,0 @@
-__pycache__/
-*.pyc
-.pytest_cache/
-.venv/
-/backend/data/
-*.db
-*.sqlite*
-.env
-.env.*

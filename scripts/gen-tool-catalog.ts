@@ -14,11 +14,6 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import CommandRuntime from '@deepseek-ai/dsh-commands'
-import JingliuConnection from '@deepseek-ai/dsh-jingliu-connection'
-import * as ToolJingliu from '@deepseek-ai/dsh-tool-jingliu'
-import WorkshopConnection from '@deepseek-ai/dsh-workbench-connection'
-import * as ToolWorkshop from '@deepseek-ai/dsh-tool-workshop'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type OfficeKit from '@deepseek-ai/dsh-office-kit'
@@ -398,10 +393,9 @@ const TOOL_PACKAGES: ToolPackage[] = [
     dir: 'tool-episode-subtitles',
     source: 'packages/drama/tool-episode-subtitles/src/index.ts',
     requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.museAccount', 'ctx.subprocess', 'FFmpeg and FFprobe on PATH (or configured)',
-      'Python with pypinyin 0.55.0 (source or pythonPath)', 'ctx.jingliuConnection with local media for Jingliu projects (optional)'],
+      'Python with pypinyin 0.55.0 (source or pythonPath)'],
     writes: ['tool/call', 'tool/result', 'transcript/packs, transcript/jobs and transcript/shots', 'editing/<episode>-shots.json',
-      'editing/<episode>.srt and its version 2 .clock.json', 'subtitles/<episode>.state.json, .review.json and .decisions.json',
-      'Jingliu projects: media, transcripts and subtitles/ep<episode>.* under jingliu/<project>, and Jingliu auto_subtitles segments jobs'],
+      'editing/<episode>.srt and its version 2 .clock.json', 'subtitles/<episode>.state.json, .review.json and .decisions.json'],
     async mount(ctx) {
       ctx.provide('museAccount', {} as MuseAccountService)
       await ctx.plugin(LocalSubprocessRuntime)
@@ -409,7 +403,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       '`build` packs the shots that miss the transcript cache into a few cloud uploads, splits the words back per shot, corrects them '
-      + 'toward the locked script with the rules shared with Jingliu, and lays out the clock from measured durations; repeat the same call '
+      + 'toward the locked script with the bundled correction rules, and lays out the clock from measured durations; repeat the same call '
       + 'until it is not `waiting`. `review` pages pending items and applies `heard`, `script` or `drop` decisions without new recognition.',
   },
   {
@@ -422,49 +416,6 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolDramaTosUpload, { accessKeyIdRef: 'VOLCENGINE_ACCESS_KEY_ID', secretAccessKeyRef: 'VOLCENGINE_SECRET_ACCESS_KEY' })
     },
     note: 'Optional package: only the cloud transcription deployment composes it, with its credential references.',
-  },
-  {
-    pkg: '@deepseek-ai/dsh-tool-jingliu',
-    dir: 'tool-jingliu',
-    source: {
-      jingliu_workflows: 'packages/drama/tool-jingliu/src/index.ts',
-      jingliu_run: 'packages/drama/tool-jingliu/src/index.ts',
-      jingliu_narration: 'packages/drama/tool-jingliu/src/narration.ts',
-      jingliu_projects: 'packages/drama/tool-jingliu/src/production.ts',
-      jingliu_image: 'packages/drama/tool-jingliu/src/production.ts',
-      jingliu_studio: 'packages/drama/tool-jingliu/src/studio.ts',
-      jingliu_media: 'packages/drama/tool-jingliu/src/media.ts',
-      muse_billing: 'packages/drama/tool-jingliu/src/index.ts',
-    },
-    requires: ['ctx.tools', 'ctx.jingliuConnection', 'ctx.approval for changes and paid workflows'],
-    writes: ['tool/call', 'tool/result', 'project updates and jobs on the configured Jingliu service', 'conversation project selections, image and narration job receipts, local Jianying drafts, downloaded studio media under the workspace, and uploads to the Jingliu media store'],
-    async mount(ctx) {
-      const home = mkdtempSync(join(tmpdir(), 'dsh-tool-catalog-jingliu-'))
-      ctx.effect(() => () => { rmSync(home, { recursive: true, force: true }) })
-      await ctx.plugin(CommandRuntime)
-      await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yaml'), dshHome: home, watch: false })
-      await ctx.plugin(JingliuConnection)
-      await ctx.plugin(ToolJingliu)
-    },
-  },
-  {
-    pkg: '@deepseek-ai/dsh-tool-workshop',
-    dir: 'tool-workshop',
-    source: {
-      script_finalize: 'packages/drama/tool-workshop/src/finalize.ts',
-      script_library: 'packages/drama/tool-workshop/src/library.ts',
-      workshop_script_editor: 'packages/drama/tool-workshop/src/editor.ts',
-    },
-    requires: ['ctx.tools', 'ctx.workshopConnection', 'ctx.fs and ctx.sandboxPolicy for script files'],
-    writes: [
-      'tool/call', 'tool/result', 'finalized-script versions and production links in the Workshop library', 'script files under 剧本库/ in the workspace',
-      'single-episode candidates for review in the Muse script panel',
-    ],
-    async mount(ctx) {
-      await ctx.plugin(SandboxPolicy)
-      await ctx.plugin(WorkshopConnection, {})
-      await ctx.plugin(ToolWorkshop)
-    },
   },
   {
     pkg: '@deepseek-ai/dsh-tool-hit-queue',

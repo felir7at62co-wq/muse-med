@@ -9,11 +9,11 @@ const KEYS = new Map(Object.entries({
 
 // Tools with no argument that belongs on the card: what they ask is all the card says. A prefix names a family.
 const SHOWS_NOTHING = new Set([
-  'company_credit', 'spend_limit', 'approve_agent_action', 'create_bot', 'update_bot', 'im_send', 'message_bot', 'stop_bot',
+  'spend_limit', 'approve_agent_action', 'create_bot', 'update_bot', 'im_send', 'message_bot', 'stop_bot',
   'create_group', 'update_group', 'delete_group', 'request_connector', 'request_secret',
   'save_capability', 'delete_capability', 'attach_capability', 'detach_capability',
 ])
-const SHOWS_NOTHING_PREFIXES = ['jingliu_', 'company_', 'spend_']
+const SHOWS_NOTHING_PREFIXES = ['company_', 'spend_']
 
 // A command with a long run of blank lines would scroll its second half out of the box.
 const closeUp = text => text.replace(/(?:[ \t]*\r?\n){3,}/gu, '\n\n')

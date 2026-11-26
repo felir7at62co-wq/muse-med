@@ -46,13 +46,14 @@ const REPLACED = [
   // The lean persona replies in DS Bot's short chat style; the grouped status list is kept for the end of multi-step work.
   '直接面向用户时，先简短说明结论，再按事项分组，区分已完成、进行中和待决定。',
   '突出实际产物与下一步，避免重复堆砌。',
-  // 2026-11-25 owner standard: shot prompts name the assets and never describe them again (muse-jingliu-production adds that clause).
-  '按本预设的分镜写法编写视频提示词，读回绑定素材，用set_shot_prompt的lock=true写入定稿。',
+  // The lean persona states the preview and paid-submission rules in its own words.
+  '用户只要预览时展示内容后停止。',
+  '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
   // drama_render takes the SRT episode_subtitles writes, so the older subtitles → prepare → render wording is not kept.
-  compact('短剧需要直出成片时，本地合成采用已确认的镜流媒体和实际时间线，按当前工具 schema 优先使用 drama_render 的 subtitles → prepare → render，而不是沿用历史会话的手写 ASS、FFmpeg 命令或旧脚本；已有同源校订 SRT 可直接复用，不为格式重复转写或覆盖原稿；同一时间线和 prepare 返回的实际字幕候选供成片及可编辑草稿复用，存在源画面字幕覆盖计划时使用对应 resolved SRT 与报告。'),
+  compact('短剧需要直出成片时，本地合成采用已确认的媒体和实际时间线，按当前工具 schema 优先使用 drama_render 的 subtitles → prepare → render，而不是沿用历史会话的手写 ASS、FFmpeg 命令或旧脚本；已有同源校订 SRT 可直接复用，不为格式重复转写或覆盖原稿；同一时间线和 prepare 返回的实际字幕候选供成片及可编辑草稿复用，存在源画面字幕覆盖计划时使用对应 resolved SRT 与报告。'),
   compact('Muse 短剧产品对竖版新输出统一正文字幕视觉，旧项目和时间线字幕样式不覆盖该配置；横版及方形沿用现有布局规则。'),
   compact('剪映草稿保留可编辑性，用户可在剪映调整。'),
   compact('查看 render_preview 和实际画面核对字体、大小、位置、单行、标点及片尾，不能把旧命令或 SRT 文本当作继承样式的证据。'),
@@ -84,14 +85,10 @@ it('mounts the craft skills instead of the resident guidance rows and keeps them
   expect(names).toContain('muse-script-refine')
   const skills = lean.find(row => row.id === 'tool-skill')?.config
   expect(skills).toMatchObject({ taskSkills: ['*'], taskSkillLimit: 8 })
-  // Each production tool family names a craft skill of this preset; Jingliu's image and video workflows add theirs.
+  // Each production tool family names a craft skill of this preset.
   expect(skills?.toolSkills?.map(rule => rule.skill).every(name => names.includes(name))).toBe(true)
   expect(skills?.toolSkills).toEqual(expect.arrayContaining([
-    { tools: ['jingliu_image'], skill: 'muse-asset-design' },
-    { tools: ['jingliu_run'], arguments: { workflow: ['run_asset_fill', 'run_asset_generate', 'generate_scene_views'] }, skill: 'muse-asset-design' },
-    { tools: ['jingliu_*'], skill: 'muse-jingliu-production' },
-    { tools: ['jingliu_run'], arguments: { workflow: ['run_shot_videos'] }, skill: 'muse-video-production' },
-    { tools: ['jingliu_run'], arguments: { workflow: ['run_shot_videos'] }, skill: 'muse-blocking-reference' },
+    { tools: ['drama_shot', 'muse_production'], skill: 'muse-video-production' },
   ]))
   expect(Math.max(...Craft.readCraftSkills().map(skill => skill.content.length))).toBeLessThan(skills?.taskSkillMaxChars ?? 0)
   expect(full.find(row => row.id === 'tool-skill')?.config?.toolSkills).toBeUndefined()

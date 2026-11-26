@@ -19,27 +19,25 @@ import { PermissionPicker, presetDanger, presetName } from './permission-picker.
 import { TaskBoard } from './task-board.js'
 import { ComputerView } from './computer.js'
 import { t } from './i18n.js'
-import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, platformOfTab, projectOfTab, scriptOfTab, terminalOfTab } from './side-model.js'
+import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, platformOfTab, terminalOfTab } from './side-model.js'
 import { TerminalCards } from './terminal-cards.js'
 import { BackgroundAvatar, botBackgroundSources, groupBackgroundSources } from './background-panel.js'
 import { FilesTree } from './files-tree.js'
 
 // Muse: a row of tabs sits under the Bot's name and each tab's content shows under it: the
-// details, the Bot's browser, the computer, or a slot another plugin fills — the finalized
-// scripts, the Jingliu project list, the asset library and the data station. Side chat,
-// Terminal and Files are round tools in the top bar; Side chat and Terminal open elsewhere. A
-// script, Jingliu project or data platform opened from its list has a tab of its own in the
+// details, the Bot's browser, the computer, or a slot another plugin fills — the asset library
+// and the data station. Side chat, Terminal and Files are round tools in the top bar; Side chat
+// and Terminal open elsewhere. A data platform opened from its list has a tab of its own in the
 // panel's strip (browser-pane.js) and takes the drawer's whole height. Each slot gets the Bot's
 // current conversation as `sessionId`, and `quote` / `compose` to put a reference or a prepared
-// request into its message box; the list slots also get the open entry (`script`, `project`,
-// `platform`; null on the list) and a call that opens one as a tab (`openScript`,
-// `openProject`, `openPlatform`).
-const TAB_SLOTS = { scripts: 'bot.drawer.scripts', jingliu: 'bot.drawer.jingliu', assets: 'bot.drawer.assets', data: 'bot.drawer.data' }
+// request into its message box; the data slot also gets the open `platform` (null on the list)
+// and `openPlatform`, which opens one as a tab.
+const TAB_SLOTS = { assets: 'bot.drawer.assets', data: 'bot.drawer.data' }
 const TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon }
 // One open terminal, in its own strip tab; the Terminal row tab lists them (terminal-cards.js).
 const TERMINAL_SLOT = 'bot.drawer.terminal'
 export const DRAWER_SLOTS = Object.fromEntries([...Object.values(TAB_SLOTS), TERMINAL_SLOT].map(name => [name, { kind: 'single', scope: 'root' }]))
-const NO_PROJECTS = []
+const NO_TERMINALS = []
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
 const shortUrl = url => String(url ?? '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '')
@@ -192,8 +190,7 @@ function MemberRow({ member, entry, room, roster, actions }) {
 }
 
 // A group's overview: what members read, who is in it, who answers, and what it
-// remembers. Changes are made in its settings. Muse leaves out the group's to-do list:
-// production work is tracked in Jingliu.
+// remembers. Changes are made in its settings. Muse leaves out the group's to-do list.
 function GroupOverview({ room, roster, actions, usage, useWork, openSettings }) {
   const members = room.members.map(id => roster.byId[id]).filter(Boolean)
   const { entries } = useMemberWork(room, useWork)
@@ -288,12 +285,12 @@ function BotSessions({ bot, part, roster, run, useSessions, actions, running, re
 }
 const rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt)
 
-export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, projects = NO_PROJECTS, scripts = NO_PROJECTS, terminals = NO_PROJECTS, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
+export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
   const owner = roster.byId[sessionId]
   const part = owner ? currentPart(owner) : sessionId
   const isMainBot = isMainOf(roster, owner?.id)
   // Muse: the row under the Bot's name picks the tab. The drawer can also open straight on
-  // one, as the sidebar's asset button does, or on an open Jingliu project's own tab.
+  // one, as the sidebar's asset button does, or on an open data platform's own tab.
   const [tab, setTab] = useState(drawerTabOf(startTab))
   useEffect(() => { actions.noteDrawerTab?.(tab) }, [tab])
   const glide = useGlide(tab)
@@ -336,8 +333,8 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, pr
         bot ? h(BotSettingsForm, { bot, roster, actions, run, lean: true }) : h(GroupSettingsForm, { room, roster, actions, run, onDeleted: close })),
     ]
   }
-  // An open script, Jingliu project, data platform or terminal takes the whole drawer; every row tab keeps the Bot's top.
-  const onDetails = projectOfTab(tab) === null && scriptOfTab(tab) === null && platformOfTab(tab) === null && terminalOfTab(tab) === null
+  // An open data platform or terminal takes the whole drawer; every row tab keeps the Bot's top.
+  const onDetails = platformOfTab(tab) === null && terminalOfTab(tab) === null
   // A top-bar tool acts as its row tab did; `pick` is declared below and runs at click time.
   function pickTool(key) { return () => pick(key)() }
   const tools = bot ? drawerTools({ bot: true, canTerminal: actions.canOpenTerminal?.() === true, computer: roster.computer?.enabled === true }) : []
@@ -368,16 +365,14 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, pr
     if (room) await run(actions.updateRoom(room.id, { name: next }))
   }
   const subtitle = bot ? undefined : roomSubtitle(room, roster)
-  const projectId = projectOfTab(tab)
   const platformId = platformOfTab(tab)
-  const scriptId = scriptOfTab(tab)
   const fills = name => typeof renderSlot === 'function' && actions.hasDrawerSlot?.(name) === true
-  const slot = projectId !== null ? TAB_SLOTS.jingliu : scriptId !== null ? TAB_SLOTS.scripts : platformId !== null ? TAB_SLOTS.data : TAB_SLOTS[tab]
+  const slot = platformId !== null ? TAB_SLOTS.data : TAB_SLOTS[tab]
   const hosted = slot !== undefined && fills(slot)
   const hostsTerminal = fills(TERMINAL_SLOT) && actions.canHostTerminal?.() === true
   const tabs = !onDetails ? [] : drawerTabs({
     bot: bot !== undefined, room: room !== undefined, canBrowse: true,
-    canScripts: fills(TAB_SLOTS.scripts), canJingliu: fills(TAB_SLOTS.jingliu), canAssets: fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true, canData: fills(TAB_SLOTS.data),
+    canAssets: fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true, canData: fills(TAB_SLOTS.data),
   })
   // Side chat opens in its own place; so does Terminal where no plugin shows terminals in the panel,
   // and the asset library opens its page where no plugin fills the tab.
@@ -407,7 +402,7 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, pr
             : h(BotLabel, { key: `role:${bot.id}`, bot, actions, run }))
         : subtitle ? h('span', { className: 'bt-drawer-role' }, subtitle) : null)
   return [h(Fragment, { key: 'top' }, top),
-    // An open project, script or platform tab takes the whole height.
+    // An open platform tab takes the whole height.
     h('div', { key: 'id', className: 'bt-drawer-id', 'data-move': side, hidden: onDetails ? undefined : true },
       tab === 'details'
         ? h(BackgroundAvatar, {
@@ -434,14 +429,6 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, pr
       // Muse: a group opens the same libraries; what they hand over goes to the group's message box.
       (bot || room) && hosted ? h('div', { className: 'bt-drawer-hosted' }, renderSlot(slot, {
         sessionId: part, quote: text => actions.quote(part, text), compose: text => actions.quote(part, text, { plain: true }),
-        ...(slot === TAB_SLOTS.jingliu ? {
-          project: projectId === null ? null : { id: projectId, title: projects.find(entry => entry.id === projectId)?.title ?? '' },
-          openProject: project => actions.openJingliuProject(sessionId, project),
-        } : {}),
-        ...(slot === TAB_SLOTS.scripts ? {
-          script: scriptId === null ? null : { id: scriptId, title: scripts.find(entry => entry.id === scriptId)?.title ?? '' },
-          openScript: script => actions.openScript(sessionId, script),
-        } : {}),
         ...(slot === TAB_SLOTS.data ? { platform: platformId, openPlatform: platform => actions.openDataPlatform(sessionId, platform) } : {}),
       })) : null,
       bot && tab === 'details' ? [

@@ -148,7 +148,7 @@
       config:
         section: >-
           You are in plan mode. Investigate read-only; do not edit files, run mutating commands,
-          submit paid or state-changing Jingliu workflows, or implement the plan. These rules
+          submit paid or state-changing production jobs, or implement the plan. These rules
           override later tool guidance. Tool availability does not grant permission. Ask only
           for user-owned choices after resolving discoverable facts. State scope, acceptance
           criteria, changes, data flow, failure cases and checks in a complete plan. Present it

@@ -36,8 +36,8 @@ REPAIRS = (
     ("format errors", "格式检查有错误：按 delivery 返回的 format_errors 修正正文，再另存 Word 并登记。"),
     ("expected one current Word", "交付登记里没有通过检查的 Word：对当前正文另存 Word 新版并登记交付。"),
     ("did not complete", "上一轮没有正常结束：从中断处继续，完成剩余步骤。"),
-    ("额度已用完", "上一轮因镜流积分用完停在中途，现已划拨：沿用已完成的结果，从中断处继续完成本集。"),
-    ("镜流积分暂时查不到", "上一轮因额度服务暂时不可用停在中途：沿用已完成的结果，从中断处继续完成本集。"),
+    ("额度已用完", "上一轮因额度用完停在中途，现已划拨：沿用已完成的结果，从中断处继续完成本集。"),
+    ("额度暂时查不到", "上一轮因额度服务暂时不可用停在中途：沿用已完成的结果，从中断处继续完成本集。"),
     ("episode record qa/", "本集 QA 记录缺失或格式不对：把来源、秒位和待核点存成 JSON 对象 qa/<四位集号>.json，再登记交付。"),
     ("episode record characters.json", '本集人物表缺失或格式不对：存成 characters.json，内容为 {"characters": [{"name": ...}]} 或这些条目的数组；'
                                        "transcript_coverage 的 characters_path 指向它重跑，再登记交付。"),
@@ -45,14 +45,14 @@ REPAIRS = (
 
 
 QUOTA_FAILURES = {"exhausted": ("QUOTA_EXHAUSTED", "额度已用完，请找组长划拨后再继续"),
-                  "unavailable": ("QUOTA_UNAVAILABLE", "镜流积分暂时查不到，稍后再续跑")}
-#: How often and how far apart a round retries when the gateway could not read Jingliu's balance (it asks for 30 s).
+                  "unavailable": ("QUOTA_UNAVAILABLE", "额度暂时查不到，稍后再续跑")}
+#: How often and how far apart a round retries when the gateway could not read the account balance (it asks for 30 s).
 QUOTA_RETRIES, QUOTA_RETRY_SECONDS = 10, 30
 QUOTA_RESUME = "上一步的模型调用被额度服务暂时拒绝，现在重试。沿用已完成的结果，从中断处继续完成本集。"
 
 
 def quota_refusal(payloads):
-    """`exhausted` or `unavailable` when the Muse account gateway refused a call over Jingliu credits, else None.
+    """`exhausted` or `unavailable` when the Muse account gateway refused a call over the account's credit, else None.
 
     The gateway marks its own refusals with the codes `quota_exhausted` / `quota_unavailable` in the response body,
     which the SDK keeps in the error that ends the turn (model calls) or in a failed tool result (speech jobs). A

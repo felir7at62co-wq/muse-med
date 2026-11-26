@@ -1,5 +1,5 @@
 ---
-description: "Build per-episode subtitles from measured speech, corrected toward the locked script by the rules shared with Jingliu, without the model writing any text or time."
+description: "Build per-episode subtitles from measured speech, corrected toward the locked script by the bundled subtitle rules, without the model writing any text or time."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`episode_subtitles` turns the approved shots of one or more episodes into an SRT, a version 2 clock receipt and a review list. Text comes from what cloud transcription heard, corrected toward the script with Jingliu's `subtitle_cues` rules; times are always measured word times. The model never writes lines, alignments, receipts or offsets. Calling again with the same arguments resumes the work and redoes only the shots whose audio, script or decisions changed.
+`episode_subtitles` turns the approved shots of one or more episodes into an SRT, a version 2 clock receipt and a review list. Text comes from what cloud transcription heard, corrected toward the script with the bundled `subtitle_cues` rules; times are always measured word times. The model never writes lines, alignments, receipts or offsets. Calling again with the same arguments resumes the work and redoes only the shots whose audio, script or decisions changed.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Desktop mounts the plugin inside its Office composition with the bundled runtime directory and the media executables it gives `jianying_draft`. It needs the tool registry, the system prompt, the Muse account service and a subprocess provider; Jingliu projects also need the optional `jingliuConnection` with local media.
+Desktop mounts the plugin inside its Office composition with the bundled runtime directory and the media executables it gives `jianying_draft`. It needs the tool registry, the system prompt, the Muse account service and a subprocess provider.
 
 ```yaml
 - id: tool-episode-subtitles
@@ -42,8 +42,6 @@ Desktop mounts the plugin inside its Office composition with the bundled runtime
 | `packSeconds` | `600` | Longest packed upload, silence included; equal to the transcription chunk so a pack is never split |
 | `gapSeconds` | `0.8` | Digital silence after each shot in a pack |
 | `maxChars` / `spaceWidth` | `14` / `0.5` | Effective characters per cue; a space counts as `spaceWidth` |
-| `jingliuMaxChars` | `20` | Cue width of a Jingliu project's preview, equal to the width Jingliu stores |
-| `jingliuJobWaitMs` | `60000` | Longest wait for one Jingliu subtitle job inside a call |
 | `maxEpisodes` / `reviewPageSize` | `100` / `20` | Episodes per call and review items per page |
 | `rulesTimeoutMs` | `300000` | Deadline of the rules process |
 
@@ -51,7 +49,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Methods and files
 
-`build` resolves the locked package plan `episode_packages/NN/package.json` and the approved selections `reviews/epNN-pMM.json`, writes the shot manifest `editing/NN-shots.json` that `prepare` and drafts read, and measures durations with the renderer's picture clock. A package without approval, a plan changed after approval, or media changed after approval blocks the episode and names the packages.
+`source` is always `local`, and `project` is the project root, resolved against the Session workspace when relative. `build` resolves the locked package plan `episode_packages/NN/package.json` and the approved selections `reviews/epNN-pMM.json`, writes the shot manifest `editing/NN-shots.json` that `prepare` and drafts read, and measures durations with the renderer's picture clock. A package without approval, a plan changed after approval, or media changed after approval blocks the episode and names the packages.
 
 Shots without a cached transcript (`transcript/shots/<audio_sha256>.json`) are packed into content-named WAV files under `transcript/packs/` and transcribed through the `audio_transcribe` runner with purpose `subtitles`. A pending pack is only queried or resumed under its receipt; a pack that failed or became uncertain blocks its shots and is never packed again. Words go back to the shot whose range contains their midpoint, and words in a gap or across a boundary become `boundary` review items.
 
@@ -59,13 +57,7 @@ Correction and layout run once per call through the vendored `subtitle_rules/run
 
 `review` pages the items in `subtitles/NN.review.json`. With `decisions` it writes `subtitles/NN.decisions.json` and rebuilds the affected episodes without new recognition. Decisions are keyed by item ID, so they survive edits to other shots and stop applying when their own shot changes.
 
-Draft builders read an episode's current approved selection, measured clock and subtitle input digests with `localEpisodeSelection` from `@deepseek-ai/dsh-tool-episode-subtitles/selection`, which applies the same checks and rewrites the same manifest. The same subpath exports `legacyChoice`, the keep-or-remake question both tools put to the user.
-
-### Jingliu projects
-
-With `source: "jingliu"`, `project` is the Jingliu project ID and every file lives under `<workspace>/jingliu/<project>`. `build` first reads `POST /projects/{pid}/edit-plan` for the enabled shots, their trim windows, speed, spoken lines, names and stored subtitle status; a server without that route answers 404 and every episode is `jingliu_outdated`, so no subtitle job ever reaches a server that would run its own recognition. Each shot's video is downloaded once into the project folder and is also its sound; an episode with an ungenerated shot is `video_missing`, and an unreadable file is `media_unavailable`. Recognition is packed exactly as for a local project.
-
-Corrected words are stored on Jingliu by one `auto_subtitles` segments job per episode, sent through the once-only submission receipts in `subtitles/jobs/` and carrying each shot's audio digest, words, decisions and flags. Jingliu corrects and lays them out with the same rules at its own cue width, replaces only those shots' automatic subtitles, keeps hand-added ones and lists Muse cues that overlap them as `manual_overlap` review items, and returns the review items. Their IDs equal the local rules' IDs for the same audio digest and words, so decisions round-trip. A shot is sent again only when its words, lines, decisions or video changed or Jingliu no longer reports it `fresh`. A shot with legacy rows (written before Jingliu recorded a subtitle's source, so possibly added by hand) is not sent: the episode is `unverified`, the result's `ask` holds the user's choice and no `next` call is suggested. Keeping them goes to `jianying_draft` with `keep_legacy_subtitles: true`; remaking them is a build with `replace_legacy: true`, which Jingliu answers by archiving and replacing those rows. A segments submission whose answer was lost, or whose job failed without a result, is sent again under a new attempt key after the edit plan answered in the same call, at most three times; cloud transcription is never resubmitted. A job that refuses a shot because its video changed leaves the episode `waiting`, and the next build downloads the new video. The preview SRT and receipt (`subtitles/epNN.srt`) place the same rules' cues through the trim window and speed; clipped or fast cues are not review items there, because Jingliu places the stored cues itself.
+Draft builders read an episode's current approved selection, measured clock and subtitle input digests with `localEpisodeSelection` from `@deepseek-ai/dsh-tool-episode-subtitles/selection`, which applies the same checks and rewrites the same manifest.
 
 -----
 
@@ -79,7 +71,6 @@ Corrected words are stored on Jingliu by one `auto_subtitles` segments job per e
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin configuration, interpreter resolution and the `episode_subtitles` schema |
 | [`src/tool.ts`](src/tool.ts) | Argument checks, the per-root build lock, review paging, decisions and compact results |
-| [`src/source.ts`](src/source.ts) | The Jingliu provider: edit plan, media, segments job and review items, and the provider used without a connection |
 | [`src/shots.ts`](src/shots.ts) | Local package plan, approved selections, shot manifest, durations, lines and names |
 | [`src/hash-cache.ts`](src/hash-cache.ts) | Stat-keyed digests and digest-keyed probe memo in `<root>/.muse-hash-cache.json` |
 | [`src/asr-pack.ts`](src/asr-pack.ts) | Pure pack planning, punctuation attachment and midpoint splitting |
@@ -110,7 +101,7 @@ Corrected words are stored on Jingliu by one `auto_subtitles` segments job per e
 
 #### What the model sees
 
-A mounted row contributes `episode_subtitles`; the generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-episode-subtitles) owns the complete parameter and description text. It takes `method`, `source`, `project`, `episodes`, `wait_seconds`, `decisions`, `offset` and `replace_legacy`. A build result groups episodes by status (`ready`, `waiting`, `needs_review`, `unverified`, `blocked`), lists at most ten shots per entry, reports recognition progress and names the next call; while `unverified` episodes wait for the user, the overall `status` is `needs_choice`, `ask` carries the question and both calls, and no next call is named. The prompt section also says to ask the user whenever either tool returns `ask`. A review page carries at most `reviewPageSize` items with the heard and script text and episode-clock times. The row also adds the `tool:episode_subtitles` system-prompt section: the three calls `episode_subtitles` build, `episode_subtitles` review and `jianying_draft`, and a rebuild after a shot changes. It keeps that order in a preset that carries few task skills across compaction.
+A mounted row contributes `episode_subtitles`; the generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-episode-subtitles) owns the complete parameter and description text. It takes `method`, `source`, `project`, `episodes`, `wait_seconds`, `decisions` and `offset`. A build result groups episodes by status (`ready`, `waiting`, `needs_review`, `blocked`), lists at most ten shots per entry, reports recognition progress and names the next call. A review page carries at most `reviewPageSize` items with the heard and script text and episode-clock times. The row also adds the `tool:episode_subtitles` system-prompt section: the three calls `episode_subtitles` build, `episode_subtitles` review and `jianying_draft`, and a rebuild after a shot changes. It keeps that order in a preset that carries few task skills across compaction.
 
 #### Token effect
 
@@ -127,10 +118,7 @@ Append-only. A stable mount keeps the request prefix reusable; changing the desc
 - **Packed recognition can carry context across shots** — the silence between shots does not reset the recognizer; how often this changes text has not been measured on real episodes.
 - **No re-transcription option** — a shot whose pack failed or became uncertain stays blocked; re-transcribing one shot alone is not offered.
 - **Segments without word times keep one cue per segment** — such cues are listed as `long_cue` instead of being split by estimate.
-- **A Jingliu submission is retried at most three times** — after the third lost answer or failed job for one payload, the episode stays `subtitle_job_unknown` or `subtitle_job_failed` until the words, decisions or video change.
-- **The Jingliu preview ignores hand-added rows** — the preview SRT shows Muse's cues even where Jingliu left one out because the user chose its hand-added subtitle.
-- **Rolling back and older servers** — an older Muse reads these version 2 receipts and ignores their input digests. Against a Jingliu server whose edit plan does not count legacy rows, every `unverified` shot is treated as having them, so it is sent only after the user chose to remake it. The rules need `pypinyin==0.55.0` in the bundled runtime, as before.
-- **Jingliu names come from the edit plan** — the preview uses the names of all requested episodes, while Jingliu corrects with the names of the shots in each job; the review list is always Jingliu's.
+- **Rolling back** — an older Muse reads these version 2 receipts and ignores their input digests. The rules need `pypinyin==0.55.0` in the bundled runtime.
 
 <a id="dev-note"></a>
 ### Dev Note
@@ -138,6 +126,6 @@ Append-only. A stable mount keeps the request prefix reusable; changing the desc
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The rule modules are byte copies of `services/jingliu/backend/app/subtitle_align.py` and `subtitle_cues.py`; `pnpm run verify-subtitle-rules-copy` rejects any difference, and `rules.ts` computes the same digest as `run.py`.
+The rule modules `subtitle_align.py`, `subtitle_cues.py` and `run.py` ship in `@deepseek-ai/dsh-drama-skills` under `skills/tweet-drama-draft-build/scripts/subtitle_rules`; `rules.ts` computes the same digest as `run.py`, and the span vectors in `packages/drama/skills/tests/fixtures/subtitle_rules_vectors.json` pin the window mapping in `clock.ts`.
 
 </details>

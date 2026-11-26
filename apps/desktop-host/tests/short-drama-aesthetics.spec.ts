@@ -77,8 +77,8 @@ it('keeps shot requirements resident and loads creative direction with skills', 
     expect(system).toContain('每个视频包独立写清必要的人物、风格、空间、动作和声音衔接')
     expect(system).toContain('不往原台词中插素材编号')
     expect(system).toContain('改动原稿须取得用户同意')
-    expect(system).toContain('查询 get_prompt_rules 和 preview_prompt')
-    expect(system).toContain('用 get_shot 回读镜头最终保存的提示词')
+    expect(system).toContain('按项目的引用顺序及实际素材写法核对')
+    expect(system).toContain('回读镜头最终保存的提示词')
     expect(system).toContain('中文项目默认中文；用户指定语言时遵循指定')
     expect(system).toContain('用户要求原文作为提示词时保留原文')
     expect(system).toContain('语言选择是创作指导，不拦截生图')
@@ -162,8 +162,7 @@ it('keeps shot requirements resident and loads creative direction with skills', 
         expect(bodies[names.indexOf(name)]).not.toContain('drama_shot')
       }
       expect(bodies[names.indexOf(name)]).not.toContain('15秒信息密度')
-      expect(bodies[names.indexOf(name)]).toContain('jingliu_workflows')
-      expect(bodies[names.indexOf(name)]).toContain('jingliu_run')
+      expect(bodies[names.indexOf(name)]).not.toContain('jingliu_')
     }
     expect({ persona: persona.prefix, direction: Direction.SHORT_DRAMA_GUIDANCE, loadedSkills: bodies }).toMatchSnapshot('short-drama creative guidance')
   } finally { await ctx.fiber.dispose() }

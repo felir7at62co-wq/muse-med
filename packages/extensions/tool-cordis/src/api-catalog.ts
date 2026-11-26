@@ -450,6 +450,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no turn is open or either audit event fails before the session append commit point.'],
       },
       {
+        signature: 'allowMoneyAsks(toolName: string): () => void',
+        description: 'Declare that requests of one tool may spend money and are then asked under every policy, `never` included. Only a tool named here can use requestMoney; a model argument, a Bot setting or a policy switch cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.',
+        parameters: [{ name: 'toolName', description: 'the tool whose money requests may ask.' }],
+        returns: 'the disposer; the name stays allowed until every registration of it is disposed.',
+      },
+      {
+        signature: 'async requestMoney(req: ApprovalRequest): Promise<ApprovalOutcome>',
+        description: 'Ask the account owner to confirm spending money. Unlike request, the `never` policy does not reject it: the question goes to the answerers and the request carries `money: true` so an answerer that serves other people can decline it. Everything else is as for request: it needs an open turn, a missing answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.',
+        parameters: [{ name: 'req', description: 'the pending decision; its tool must have been named to {@link allowMoneyAsks}.' }],
+        returns: 'the closed outcome.',
+        throws: ['when the tool was never named to {@link allowMoneyAsks}, no turn is open, or an audit append fails.'],
+      },
+      {
         signature: 'overrideOf(session: Session): ApprovalPolicy | undefined',
         description: 'Read the session override without applying the configured default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
@@ -2107,197 +2120,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'jingliuConnection',
-    summary: 'Resolves user grants at execution time, keeping tokens outside model input and output.',
-    description: 'Resolves user grants at execution time, keeping tokens outside model input and output.',
-    methods: [
-      {
-        signature: 'readonly localMedia: boolean',
-        description: 'Whether this Host keeps studio media as local files; see `Config.localMedia`.',
-        parameters: [],
-      },
-      {
-        signature: 'async connection(): Promise<JingliuSession>',
-        description: 'Resolve the active account on the selected deployment.',
-        parameters: [],
-        returns: 'A transport bound to this Muse login and Jingliu user.',
-      },
-      {
-        signature: 'async selected(sessionId: string, identity: string): Promise<SelectedProject | null>',
-        description: 'Find the project associated with this conversation and owner.',
-        parameters: [{ name: 'sessionId', description: 'Actual Muse conversation.' }, { name: 'identity', description: 'Verified studio user.' }],
-        returns: 'Its matching cloud selection.',
-      },
-      {
-        signature: 'async assignmentProject(sessionId: SessionId): Promise<(SelectedProject & { owner: string }) | null>',
-        description: 'Capture the signed-in production for an execution assignment.',
-        parameters: [{ name: 'sessionId', description: 'Routing conversation.' }],
-        returns: 'Its confirmed project and current studio owner for a worker assignment.',
-      },
-      {
-        signature: 'async inheritProject(worker: SessionId, project: SelectedProject & { owner: string }): Promise<void>',
-        description: 'Bind the worker to the production captured by its Router.',
-        parameters: [{ name: 'worker', description: 'Worker receiving a recorded assignment.' }, { name: 'project', description: 'Project selected when the user delegated the work.' }],
-      },
-      {
-        signature: '@Remote async selectProject(sessionId: SessionId, projectId: string, signal: AbortSignal): Promise<SelectedProject>',
-        description: 'Confirm a production for a local conversation and notify its Agent.',
-        parameters: [{ name: 'sessionId', description: 'Conversation shown to the user.' }, { name: 'projectId', description: 'Project explicitly confirmed.' }, { name: 'signal', description: 'User action lifetime.' }],
-        returns: 'The native project title and ID.',
-      },
-      {
-        signature: '@Remote({ mode: \'stream\' }) async *watchProject(sessionId: SessionId, signal: AbortSignal): AsyncIterable<SelectedProject | null>',
-        description: 'Follow the production shown beside one conversation.',
-        parameters: [{ name: 'sessionId', description: 'Right sidebar\'s Session.' }, { name: 'signal', description: 'Subscription lifetime.' }],
-        returns: 'This Session\'s initial and updated project selection.',
-      },
-      {
-        signature: '@Remote async listProjects(signal: AbortSignal): Promise<StudioProject[]>',
-        description: 'List productions the current studio account can access.',
-        parameters: [{ name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'Projects visible to the signed-in studio user.',
-      },
-      {
-        signature: '@Remote async sharedAssets(query: StudioLibraryQuery, signal: AbortSignal): Promise<StudioLibrary>',
-        description: 'Read the shared media catalog as the current studio user.',
-        parameters: [{ name: 'query', description: 'Filter and page offset for the shared library.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'A native catalog page.',
-      },
-      {
-        signature: '@Remote async thumbnail(path: string, signal: AbortSignal): Promise<StudioImage>',
-        description: 'Load a thumbnail without exposing the studio credential. With `localMedia` the image is downloaded once into this account\'s cache folder in the Host home, `jingliu/media/<account>`, and returned as that file; otherwise it is returned inline, up to 8 MiB.',
-        parameters: [{ name: 'path', description: 'Native thumbnail path in the current library.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'A preview image for this account.',
-      },
-      {
-        signature: '@Remote async catalog(signal: AbortSignal): Promise<StudioCatalog>',
-        description: 'Read the choices the studio offers for a new production.',
-        parameters: [{ name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'Modes with their art styles, frame ratios, resolutions and models.',
-      },
-      {
-        signature: '@Remote async createProject(input: StudioNewProject, signal: AbortSignal): Promise<SelectedProject>',
-        description: 'Create a production as the signed-in studio user.',
-        parameters: [{ name: 'input', description: 'Its name and settings, each one the catalog offers or \'\' for the studio default.' }, { name: 'signal', description: 'Form lifetime.' }],
-        returns: 'The created production\'s id and title.',
-      },
-      {
-        signature: '@Remote async renameProject(projectId: string, title: string, signal: AbortSignal): Promise<SelectedProject>',
-        description: 'Rename a production; later generations use the new name in their prompts.',
-        parameters: [{ name: 'projectId', description: 'The production.' }, { name: 'title', description: 'Its new name.' }, { name: 'signal', description: 'Form lifetime.' }],
-        returns: 'The stored id and title.',
-      },
-      {
-        signature: '@Remote async deleteShot(projectId: string, shotId: string, signal: AbortSignal): Promise<void>',
-        description: 'Delete one shot of a production; the studio keeps no copy to restore.',
-        parameters: [{ name: 'projectId', description: 'The production the workbench shows.' }, { name: 'shotId', description: 'The shot to delete.' }, { name: 'signal', description: 'Card lifetime.' }],
-        returns: 'Nothing once the studio confirms.',
-      },
-      {
-        signature: '@Remote async projectConfig(projectId: string, signal: AbortSignal): Promise<StudioConfig>',
-        description: 'Read a project\'s configuration for the workbench.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'Title, frame ratio, styles and models of the production.',
-      },
-      {
-        signature: '@Remote async episodeList(projectId: string, signal: AbortSignal): Promise<StudioEpisode[]>',
-        description: 'List a production\'s episodes.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'Episodes in studio order.',
-      },
-      {
-        signature: '@Remote async episodeShots(projectId: string, episode: number, signal: AbortSignal): Promise<StudioShot[]>',
-        description: 'Read every shot of one episode with its full prompt.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'episode', description: 'Episode number.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'The episode\'s shots in order.',
-      },
-      {
-        signature: 'async productionProgress(projectId: string, signal: AbortSignal): Promise<StudioProgress>',
-        description: 'Read where a production stands: episodes, shots, asset images and the tasks generating shot videos now.',
-        parameters: [{ name: 'projectId', description: 'Cloud project the signed-in user can read.' }, { name: 'signal', description: 'Caller cancellation.' }],
-        returns: 'The production\'s progress without prompt text or media.',
-      },
-      {
-        signature: '@Remote async shotMedia(projectId: string, shotId: string, signal: AbortSignal): Promise<StudioShotMedia>',
-        description: 'Read one shot\'s video, first frame and version chain.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'shotId', description: 'Shot of that project.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'The shot\'s media.',
-      },
-      {
-        signature: '@Remote async projectAssets(projectId: string, signal: AbortSignal): Promise<StudioProjectAssets>',
-        description: 'Read a production\'s assets and audio clips.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'The workbench asset page\'s data.',
-      },
-      {
-        signature: '@Remote async localVideo(request: StudioVideoRequest, signal: AbortSignal): Promise<string | null>',
-        description: 'Download a studio video once into the production\'s media folder of a conversation\'s workspace, for playback from that file. Kept tool and draft files stay; other viewed files beyond `mediaCacheBytes` are removed, oldest first.',
-        parameters: [{ name: 'request', description: 'Conversation, production and stored video address.' }, { name: 'signal', description: 'Playback cancellation.' }],
-        returns: 'The absolute local file, or null when this Host keeps no local media or the conversation has no workspace.',
-      },
-      {
-        signature: '@Remote async videoLink(path: string, signal: AbortSignal): Promise<string | null>',
-        description: 'Find an address the browser plays a studio video from directly, so the bytes do not pass through this Host.',
-        parameters: [{ name: 'path', description: 'Stored video address.' }, { name: 'signal', description: 'Playback cancellation.' }],
-        returns: 'The short-lived object-storage link, or null when the studio still serves the file itself.',
-      },
-      {
-        signature: '@Remote({ mode: \'stream\' }) async *video(path: string, signal: AbortSignal): AsyncIterable<string>',
-        description: 'Stream a studio video for playback without exposing the studio credential, for a Host without local media.',
-        parameters: [{ name: 'path', description: 'Media path of a video in the current studio.' }, { name: 'signal', description: 'Playback cancellation.' }],
-        returns: 'The content type first, then base64 chunks of the file, up to 64 MiB.',
-      },
-      {
-        signature: '@Remote async balance(signal: AbortSignal): Promise<StudioBalance>',
-        description: 'Read the current account allowance and usage.',
-        parameters: [{ name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'The current Jingliu account allowance.',
-      },
-      {
-        signature: '@Remote async billingDetails(signal: AbortSignal): Promise<StudioBillingDetails>',
-        description: 'Read the current account\'s credit and recent balance movements.',
-        parameters: [{ name: 'signal', description: 'Caller cancellation.' }],
-        returns: 'The balance and up to 50 recent entries, or a null ledger when the account has none available.',
-      },
-      {
-        signature: '@Remote async credit(signal: AbortSignal): Promise<StudioCredit>',
-        description: 'Read the people whose credit the current account manages.',
-        parameters: [{ name: 'signal', description: 'Caller cancellation.' }],
-        returns: 'The account\'s role in the studio and each person\'s balance.',
-      },
-      {
-        signature: 'async creditDesk(): Promise<JingliuCreditDesk>',
-        description: 'Open credit operations as the verified user signed in now. Host code only; confirm with the owner before a transfer.',
-        parameters: [],
-        returns: 'Reads and numbered transfers bound to that user.',
-      },
-      {
-        signature: '@Remote async preferences(projectId: string, signal: AbortSignal): Promise<StudioPreferences>',
-        description: 'Read the native settings of one production.',
-        parameters: [{ name: 'projectId', description: 'Selected cloud project.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'Preferences saved by both clients.',
-      },
-      {
-        signature: '@Remote async projectOptions(projectId: string, signal: AbortSignal): Promise<StudioOptions>',
-        description: 'List available production settings and their stored values.',
-        parameters: [{ name: 'projectId', description: 'Selected project.' }, { name: 'signal', description: 'Panel lifetime.' }],
-        returns: 'Native model and resolution settings.',
-      },
-      {
-        signature: '@Remote async saveOption(projectId: string, key: StudioSetting, value: string, signal: AbortSignal): Promise<StudioOptions>',
-        description: 'Change one setting and verify the stored value.',
-        parameters: [{ name: 'projectId', description: 'Selected project.' }, { name: 'key', description: 'Single field to update.' }, { name: 'value', description: 'Model or resolution; empty uses the project default.' }, { name: 'signal', description: 'Panel lifetime.' }],
-        returns: 'Settings read back from the same project.',
-      },
-      {
-        signature: '@Remote async savePreferences(value: StudioPreferences, signal: AbortSignal): Promise<StudioPreferences>',
-        description: 'Update how references appear in this production.',
-        parameters: [{ name: 'value', description: 'Preference explicitly changed by the user.' }, { name: 'signal', description: 'Panel cancellation.' }],
-        returns: 'A verified read from the same project and account.',
-      },
-    ],
-  },
-  {
     key: 'jobController',
     summary: 'Host service backing the generated `ctx.remote.job` namespace.',
     description: 'Host service backing the generated `ctx.remote.job` namespace.',
@@ -2905,28 +2727,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'MUSE account Remote namespace. The Connection carrier authenticates every call.',
     methods: [
       {
-        signature: 'async requestMountedWorkbench(audience: MuseWorkbenchAudience, owner: string, url: URL, options: RequestInit): Promise<Response>',
-        description: 'Authenticate a Host request to a workbench mounted on the signed-in Muse gateway.',
-        parameters: [{ name: 'audience', description: 'Workbench whose mounted paths the address must name.' }, { name: 'owner', description: 'Local login identifier.' }, { name: 'url', description: 'Mounted workbench address, verified by the account owner.' }, { name: 'options', description: 'Transport options supplied by the workbench client.' }],
-        returns: 'A response stream scoped to that user.',
-      },
-      {
-        signature: 'async workbenchIdentity(): Promise<string>',
-        description: 'Identify the login currently available to a Host-side workbench.',
+        signature: 'async loginIdentity(): Promise<string>',
+        description: 'Identify the saved Muse login for Host-side consumers that key state per login.',
         parameters: [],
-        returns: 'The current private Muse login identifier for Host-side workbench operations.',
-      },
-      {
-        signature: 'async workbenchGrant( audience: MuseWorkbenchAudience, challenge: string, ): Promise<{ code: string; expiresIn: number; accountId: string }>',
-        description: 'Start one authentication exchange for a configured workbench.',
-        parameters: [{ name: 'audience', description: 'Business application receiving the user\'s login.' }, { name: 'challenge', description: 'S256 challenge returned by that application.' }],
-        returns: 'The one-time code, lifetime and session identifier for this exchange.',
-      },
-      {
-        signature: '@Remote(\'issueWorkbenchCode\') async issueWorkbenchCode(request: MuseWorkbenchGrantRequest): Promise<MuseWorkbenchGrant>',
-        description: 'Authorize sign-in in a configured workbench embedded in Muse.',
-        parameters: [{ name: 'request', description: 'Workbench audience and S256 challenge from its iframe.' }],
-        returns: 'The short-lived code for the workbench backend.',
+        returns: 'A private local identifier that changes when the saved Muse session is replaced.',
       },
       {
         signature: 'async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Promise<unknown>',
@@ -3886,6 +3690,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select one Session-local model after explicitly resuming the Session; optionally save the default in the background.',
         parameters: [{ name: 'request', description: 'Session identity, requested model, and default-persistence choice.' }],
         returns: 'the validated selection recorded for the Session, without waiting for default persistence.',
+      },
+      {
+        signature: 'selectSavedModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>',
+        description: 'Re-apply a model already saved for a Session or Bot, accepting a route or model hidden from new selections. Host-only: it has no Remote method, so web and desktop clients cannot select a hidden model with it.',
+        parameters: [{ name: 'request', description: 'Session identity and the saved model; the default is not changed unless `saveDefault` is true.' }],
+        returns: 'the validated selection recorded for the Session.',
       },
       {
         signature: 'selectModelIfCurrent(request: SessionSelectModelRequest, expected: ModelSelection): Promise<SessionSelectModelValue | undefined>',
@@ -5911,133 +5721,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'workshopConnection',
-    summary: 'Opens Script Workshop sessions as the signed-in Muse user and serves the Client\'s draft editor and finalized-script library; native tokens never reach model input or output.',
-    description: 'Opens Script Workshop sessions as the signed-in Muse user and serves the Client\'s draft editor and finalized-script library; native tokens never reach model input or output.',
-    methods: [
-      {
-        signature: 'async connection(): Promise<WorkbenchSession>',
-        description: 'Resolve the active Muse account on the configured Workshop.',
-        parameters: [],
-        returns: 'A session bound to this Muse login and Workshop user.',
-      },
-      {
-        signature: '@Remote(\'scripts\') async scripts(request: ScriptListRequest): Promise<ScriptList>',
-        description: 'One page of the finalized-script library, which every signed-in member can read.',
-        parameters: [{ name: 'request', description: 'Stage filter, title search, own scripts only, and page.' }],
-        returns: 'The page, counts per stage for the same search, and whether this member may pick.',
-      },
-      {
-        signature: '@Remote(\'script\') async script(request: ScriptReadRequest): Promise<ScriptDetail>',
-        description: 'One script with its versions and the text of one version.',
-        parameters: [{ name: 'request', description: 'Script and optional version; the latest when omitted.' }],
-        returns: 'The script, its versions and that version\'s episodes.',
-      },
-      {
-        signature: '@Remote(\'pickScript\') async pickScript(request: ScriptPickRequest): Promise<ScriptSummary>',
-        description: 'Pick one version for production; the Workshop refuses members without the pick permission.',
-        parameters: [{ name: 'request', description: 'Script and version.' }],
-        returns: 'The script\'s card after the pick.',
-      },
-      {
-        signature: '@Remote(\'scriptProduction\') async scriptProduction(request: ScriptProductionRequest): Promise<ScriptSummary>',
-        description: 'Record the Jingliu project a picked script became.',
-        parameters: [{ name: 'request', description: 'Script and the project\'s ID and title.' }],
-        returns: 'The script\'s card, now in production.',
-      },
-      {
-        signature: '@Remote async scriptDrafts(request: ScriptDraftListRequest): Promise<ScriptDraftList>',
-        description: 'List accessible draft cards for the signed-in editor.',
-        parameters: [{ name: 'request', description: 'Search and page.' }],
-        returns: 'Drafts and the next offset.',
-      },
-      {
-        signature: '@Remote async createScriptDraft(request: ScriptDraftCreateRequest): Promise<ScriptDraft>',
-        description: 'Create a blank draft or import an existing file into this editor\'s draft library.',
-        parameters: [{ name: 'request', description: 'Title, episodes or file, and an optional retry identifier.' }],
-        returns: 'The new draft and its initial episodes.',
-      },
-      {
-        signature: '@Remote async scriptDraft(request: ScriptDraftRequest): Promise<ScriptDraft>',
-        description: 'Read a draft\'s editable episodes and context.',
-        parameters: [{ name: 'request', description: 'Draft to open.' }],
-        returns: 'Episode directory, context, and publication revision.',
-      },
-      {
-        signature: '@Remote async scriptDraftEpisode(request: ScriptDraftEpisodeRequest): Promise<ScriptDraftEpisode>',
-        description: 'Read the saved text of one episode and the editor\'s pending candidate.',
-        parameters: [{ name: 'request', description: 'Draft and episode to open.' }],
-        returns: 'The saved text, revision and candidate if present.',
-      },
-      {
-        signature: 'async stageScriptDraftCandidate(request: ScriptDraftStageRequest, signal?: AbortSignal): Promise<ScriptDraftCandidate>',
-        description: 'Stage one chat-generated candidate for human review.',
-        parameters: [{ name: 'request', description: 'Exact base revision, proposed episode text and summary.' }, { name: 'signal', description: 'Cancellation of the tool call.' }],
-        returns: 'The pending candidate.',
-      },
-      {
-        signature: '@Remote async applyScriptDraftCandidate(request: ScriptDraftCandidateRequest): Promise<ScriptDraftEpisode>',
-        description: 'Apply the exact candidate reviewed in the editor.',
-        parameters: [{ name: 'request', description: 'Episode and candidate ID.' }],
-        returns: 'The newly saved episode.',
-      },
-      {
-        signature: '@Remote async discardScriptDraftCandidate(request: ScriptDraftCandidateRequest): Promise<ScriptDraftEpisode>',
-        description: 'Discard the exact pending candidate without editing the saved episode.',
-        parameters: [{ name: 'request', description: 'Episode and candidate ID.' }],
-        returns: 'The saved episode.',
-      },
-      {
-        signature: '@Remote async saveScriptDraftEpisode(request: ScriptDraftSaveRequest): Promise<ScriptDraftEpisode>',
-        description: 'Save a manual edit to one episode.',
-        parameters: [{ name: 'request', description: 'Episode, displayed revision, and updated text.' }],
-        returns: 'The saved episode.',
-      },
-      {
-        signature: '@Remote async scriptDraftStoryboard(request: ScriptDraftEpisodeRequest): Promise<ScriptDraftStoryboard>',
-        description: 'Read the structured screenplay stored separately from an episode\'s source text.',
-        parameters: [{ name: 'request', description: 'Draft and episode to open.' }],
-        returns: 'The structured screenplay, its revision, and whether it needs review after a source edit.',
-      },
-      {
-        signature: '@Remote async saveScriptDraftStoryboard(request: ScriptDraftStoryboardSaveRequest): Promise<ScriptDraftStoryboard>',
-        description: 'Save the structured screenplay displayed by the editor.',
-        parameters: [{ name: 'request', description: 'Episode, displayed revision, and updated screenplay.' }],
-        returns: 'The saved structured screenplay.',
-      },
-      {
-        signature: '@Remote async scriptDraftHistory(request: ScriptDraftHistoryRequest): Promise<ScriptDraftHistory>',
-        description: 'List the saved versions of one episode and layer.',
-        parameters: [{ name: 'request', description: 'Episode and layer to inspect.' }],
-        returns: 'Version metadata.',
-      },
-      {
-        signature: '@Remote async scriptDraftHistoryEntry(request: ScriptDraftHistoryEntryRequest): Promise<ScriptDraftHistoryEntry>',
-        description: 'Read the exact historical version selected by the editor.',
-        parameters: [{ name: 'request', description: 'Episode, layer, and history entry.' }],
-        returns: 'The selected historical content.',
-      },
-      {
-        signature: '@Remote async restoreScriptDraftHistory(request: ScriptDraftHistoryRestoreRequest): Promise<ScriptDraftHistoryRestore>',
-        description: 'Restore a historical version as a new revision.',
-        parameters: [{ name: 'request', description: 'Historical entry and the current revision reviewed by the editor.' }],
-        returns: 'The restored episode layer.',
-      },
-      {
-        signature: '@Remote async exportScriptDraft(request: ScriptDraftExportRequest): Promise<ScriptDraftExport>',
-        description: 'Download an authorized export of the saved draft or selected episode.',
-        parameters: [{ name: 'request', description: 'Content scope and format.' }],
-        returns: 'Download metadata and file bytes encoded for the Client.',
-      },
-      {
-        signature: '@Remote async finalizeScriptDraft(request: ScriptDraftFinalizeRequest): Promise<ScriptSummary>',
-        description: 'Publish a reviewed draft revision to the finalized library.',
-        parameters: [{ name: 'request', description: 'Draft, revision, and publication metadata reviewed by the user.' }],
-        returns: 'The finalized library card.',
-      },
-    ],
-  },
-  {
     key: 'workspaceChanges',
     summary: 'Serves the summaries and file comparisons the recorder keeps for live Sessions.',
     description: 'Serves the summaries and file comparisons the recorder keeps for live Sessions.',
@@ -7359,7 +7042,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalRequestEvent',
-    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly money?: true;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'ApprovedClipDeliveryInput',
@@ -7471,7 +7154,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Assignment',
-    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly studioProject?: {\n        owner: string;\n        id: string;\n        title: string;\n    } | undefined;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
+    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
   },
   {
     name: 'AssignmentStatus',
@@ -8942,18 +8625,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface InvokeRemoteRequest {\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly uplink?: AsyncIterable<unknown>;\n    readonly uplinkWindow?: RemoteUplinkWindow | undefined;\n    readonly peer: PeerScope;\n    readonly signal?: AbortSignal;\n}',
   },
   {
-    name: 'JingliuCreditDesk',
-    declaration: 'export class JingliuCreditDesk {\n    constructor(private readonly session: JingliuSession, private readonly current: () => Promise<JingliuSession>);\n    async read(signal: AbortSignal): Promise<StudioCredit>;\n    async find(requestId: string, signal: AbortSignal): Promise<StudioCreditTransfer | null>;\n    async send(request: StudioCreditRequest): Promise<StudioCreditTransfer>;\n    async unchanged(): Promise<boolean>;\n}',
-  },
-  {
-    name: 'JingliuRequest',
-    declaration: 'export type JingliuRequest = WorkbenchRequest;',
-  },
-  {
-    name: 'JingliuSession',
-    declaration: 'export interface JingliuSession {\n    readonly identity: string;\n    media?(path: string, signal: AbortSignal, consume: (response: Response) => Promise<void>): Promise<void>;\n    download?(paths: readonly string[], folder: string, signal: AbortSignal): Promise<Map<string, LocalMedia>>;\n    place?(file: LocalMedia, target: string): Promise<void>;\n    upload?(file: string, projectId: string | undefined, signal: AbortSignal): Promise<UploadedMedia>;\n    request(path: string, options?: JingliuRequest): Promise<unknown>;\n}',
-  },
-  {
     name: 'JobAppendOptions',
     declaration: 'export interface JobAppendOptions {\n    channel?: JobChannel;\n    gapBefore?: true;\n}',
   },
@@ -9204,10 +8875,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LocalizedText',
     declaration: 'export type LocalizedText = string | {\n    readonly en: string;\n    readonly [locale: string]: string;\n};',
-  },
-  {
-    name: 'LocalMedia',
-    declaration: 'export interface LocalMedia {\n    readonly path: string;\n    readonly file: string;\n    readonly size: number;\n    readonly contentType: string;\n}',
   },
   {
     name: 'LogExporterOptions',
@@ -9884,18 +9551,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseVoiceSlotRequest',
     declaration: 'export interface MuseVoiceSlotRequest {\n    readonly action: \'acquire\' | \'start\' | \'complete\' | \'abandon\' | \'read\';\n    readonly script_id: number;\n    readonly character_id: string;\n    readonly voice_period_id: string;\n    readonly operation_key: string;\n    readonly lease_id?: MuseVoiceLeaseId;\n    readonly asset_id?: number;\n}',
-  },
-  {
-    name: 'MuseWorkbenchAudience',
-    declaration: 'export type MuseWorkbenchAudience = \'script-workshop\' | \'jingliu\';',
-  },
-  {
-    name: 'MuseWorkbenchGrant',
-    declaration: 'export interface MuseWorkbenchGrant {\n    readonly code: string;\n}',
-  },
-  {
-    name: 'MuseWorkbenchGrantRequest',
-    declaration: 'export interface MuseWorkbenchGrantRequest {\n    readonly audience: MuseWorkbenchAudience;\n    readonly challenge: string;\n}',
   },
   {
     name: 'NativeFileApplication',
@@ -10822,166 +10477,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ScopeKey = object;',
   },
   {
-    name: 'ScriptDetail',
-    declaration: 'export interface ScriptDetail {\n    readonly script: ScriptSummary;\n    readonly canPick: boolean;\n    readonly versions: readonly ScriptVersion[];\n    readonly content: {\n        readonly version: number;\n        readonly episodes: readonly ScriptEpisode[];\n    };\n}',
-  },
-  {
-    name: 'ScriptDraft',
-    declaration: 'export interface ScriptDraft extends ScriptDraftSummary {\n    readonly episodes: readonly {\n        readonly episode: number;\n        readonly title: string;\n    }[];\n    readonly context: {\n        readonly outline: string | null;\n        readonly storyBible: string | null;\n    };\n    readonly revision: string;\n    readonly canFinalize: boolean;\n}',
-  },
-  {
-    name: 'ScriptDraftCandidate',
-    declaration: 'export interface ScriptDraftCandidate {\n    readonly id: string;\n    readonly baseRevision: string;\n    readonly content: string;\n    readonly summary: string;\n    readonly createdAt: string;\n}',
-  },
-  {
-    name: 'ScriptDraftCandidateRequest',
-    declaration: 'export interface ScriptDraftCandidateRequest extends ScriptDraftEpisodeRequest {\n    readonly candidateId: string;\n}',
-  },
-  {
-    name: 'ScriptDraftCreateRequest',
-    declaration: 'export interface ScriptDraftCreateRequest {\n    readonly title: string;\n    readonly episodeCount?: number;\n    readonly episodes?: readonly ScriptDraftImportEpisode[];\n    readonly requestId?: string;\n    readonly file?: {\n        readonly filename: string;\n        readonly base64: string;\n    };\n}',
-  },
-  {
-    name: 'ScriptDraftEpisode',
-    declaration: 'export interface ScriptDraftEpisode extends ScriptDraftEpisodeRequest {\n    readonly title: string;\n    readonly revision: string;\n    readonly version: number;\n    readonly content: string;\n    readonly candidate: ScriptDraftCandidate | null;\n}',
-  },
-  {
-    name: 'ScriptDraftEpisodeRequest',
-    declaration: 'export interface ScriptDraftEpisodeRequest extends ScriptDraftRequest {\n    readonly episode: number;\n}',
-  },
-  {
-    name: 'ScriptDraftExport',
-    declaration: 'export interface ScriptDraftExport {\n    readonly filename: string;\n    readonly mime: string;\n    readonly base64: string;\n}',
-  },
-  {
-    name: 'ScriptDraftExportRequest',
-    declaration: 'export interface ScriptDraftExportRequest extends ScriptDraftRequest {\n    readonly kind: \'chapters\' | \'storyboards\' | \'mixed\' | \'outline\';\n    readonly format: \'docx\' | \'txt\' | \'md\';\n    readonly episode?: number;\n}',
-  },
-  {
-    name: 'ScriptDraftFinalizeRequest',
-    declaration: 'export interface ScriptDraftFinalizeRequest extends ScriptDraftRequest {\n    readonly baseRevision: string;\n    readonly rights: ScriptRights;\n    readonly kind: ScriptKind;\n    readonly style: ScriptStyle;\n    readonly originWorkId?: string;\n    readonly originTitle?: string;\n}',
-  },
-  {
-    name: 'ScriptDraftHistory',
-    declaration: 'export interface ScriptDraftHistory {\n    readonly items: readonly ScriptDraftHistoryItem[];\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryEntry',
-    declaration: 'export interface ScriptDraftHistoryEntry extends ScriptDraftHistoryItem {\n    readonly content: string;\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryEntryRequest',
-    declaration: 'export interface ScriptDraftHistoryEntryRequest extends ScriptDraftHistoryRequest {\n    readonly historyId: number;\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryItem',
-    declaration: 'export interface ScriptDraftHistoryItem {\n    readonly id: number;\n    readonly version: number;\n    readonly createdAt: string | null;\n    readonly createdBy: string | null;\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryRequest',
-    declaration: 'export interface ScriptDraftHistoryRequest extends ScriptDraftEpisodeRequest {\n    readonly layer: ScriptDraftLayer;\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryRestore',
-    declaration: 'export interface ScriptDraftHistoryRestore {\n    readonly episode: ScriptDraftEpisode | null;\n    readonly storyboard: ScriptDraftStoryboard | null;\n}',
-  },
-  {
-    name: 'ScriptDraftHistoryRestoreRequest',
-    declaration: 'export interface ScriptDraftHistoryRestoreRequest extends ScriptDraftHistoryEntryRequest {\n    readonly baseRevision: string;\n}',
-  },
-  {
-    name: 'ScriptDraftImportEpisode',
-    declaration: 'export interface ScriptDraftImportEpisode {\n    readonly title?: string;\n    readonly content?: string;\n    readonly shotsJson?: string;\n}',
-  },
-  {
-    name: 'ScriptDraftLayer',
-    declaration: 'export type ScriptDraftLayer = \'chapter\' | \'storyboard\';',
-  },
-  {
-    name: 'ScriptDraftList',
-    declaration: 'export interface ScriptDraftList {\n    readonly items: readonly ScriptDraftSummary[];\n    readonly nextOffset: number | null;\n}',
-  },
-  {
-    name: 'ScriptDraftListRequest',
-    declaration: 'export interface ScriptDraftListRequest {\n    readonly query?: string;\n    readonly offset: number;\n    readonly limit: number;\n}',
-  },
-  {
-    name: 'ScriptDraftRequest',
-    declaration: 'export interface ScriptDraftRequest {\n    readonly draftId: number;\n}',
-  },
-  {
-    name: 'ScriptDraftSaveRequest',
-    declaration: 'export interface ScriptDraftSaveRequest extends ScriptDraftEpisodeRequest {\n    readonly baseRevision: string;\n    readonly content: string;\n}',
-  },
-  {
-    name: 'ScriptDraftStageRequest',
-    declaration: 'export interface ScriptDraftStageRequest extends ScriptDraftSaveRequest {\n    readonly summary: string;\n}',
-  },
-  {
-    name: 'ScriptDraftStoryboard',
-    declaration: 'export interface ScriptDraftStoryboard extends ScriptDraftEpisodeRequest {\n    readonly title: string;\n    readonly shotsJson: string;\n    readonly revision: string;\n    readonly version: number;\n    readonly exists: boolean;\n    readonly stale: boolean;\n}',
-  },
-  {
-    name: 'ScriptDraftStoryboardSaveRequest',
-    declaration: 'export interface ScriptDraftStoryboardSaveRequest extends ScriptDraftEpisodeRequest {\n    readonly baseRevision: string;\n    readonly shotsJson: string;\n}',
-  },
-  {
-    name: 'ScriptDraftSummary',
-    declaration: 'export interface ScriptDraftSummary {\n    readonly id: number;\n    readonly title: string;\n    readonly status: string;\n    readonly episodeCount: number;\n    readonly updatedAt: string | null;\n}',
-  },
-  {
-    name: 'ScriptEpisode',
-    declaration: 'export interface ScriptEpisode {\n    readonly order: number;\n    readonly title: string;\n    readonly content: string;\n}',
-  },
-  {
-    name: 'ScriptKind',
-    declaration: 'export type ScriptKind = \'drama\' | \'narration\';',
-  },
-  {
-    name: 'ScriptList',
-    declaration: 'export interface ScriptList {\n    readonly items: readonly ScriptSummary[];\n    readonly total: number;\n    readonly page: number;\n    readonly limit: number;\n    readonly counts: {\n        readonly waiting: number;\n        readonly picked: number;\n        readonly inProduction: number;\n        readonly all: number;\n    };\n    readonly canPick: boolean;\n}',
-  },
-  {
-    name: 'ScriptListRequest',
-    declaration: 'export interface ScriptListRequest {\n    readonly status?: ScriptStatus;\n    readonly q?: string;\n    readonly mine?: boolean;\n    readonly page: number;\n    readonly limit: number;\n}',
-  },
-  {
-    name: 'ScriptPerson',
-    declaration: 'export interface ScriptPerson {\n    readonly id: number;\n    readonly name: string | null;\n}',
-  },
-  {
-    name: 'ScriptPickRequest',
-    declaration: 'export interface ScriptPickRequest {\n    readonly id: number;\n    readonly version: number;\n}',
-  },
-  {
-    name: 'ScriptProductionRequest',
-    declaration: 'export interface ScriptProductionRequest {\n    readonly id: number;\n    readonly projectId: string;\n    readonly projectTitle: string;\n}',
-  },
-  {
-    name: 'ScriptReadRequest',
-    declaration: 'export interface ScriptReadRequest {\n    readonly id: number;\n    readonly version?: number;\n}',
-  },
-  {
-    name: 'ScriptRights',
-    declaration: 'export type ScriptRights = \'original\' | \'licensed\';',
-  },
-  {
-    name: 'ScriptStatus',
-    declaration: 'export type ScriptStatus = \'waiting\' | \'picked\' | \'in_production\';',
-  },
-  {
-    name: 'ScriptStyle',
-    declaration: 'export type ScriptStyle = \'realistic\' | \'3d\';',
-  },
-  {
-    name: 'ScriptSummary',
-    declaration: 'export interface ScriptSummary {\n    readonly id: number;\n    readonly title: string;\n    readonly owner: ScriptPerson;\n    readonly rights: ScriptRights;\n    readonly originWorkId: string | null;\n    readonly originTitle: string | null;\n    readonly kind: ScriptKind;\n    readonly style: ScriptStyle;\n    readonly episodes: number;\n    readonly words: number;\n    readonly status: ScriptStatus;\n    readonly latestVersion: number;\n    readonly picked: {\n        readonly by: ScriptPerson;\n        readonly version: number;\n        readonly at: string | null;\n    } | null;\n    readonly project: {\n        readonly id: string;\n        readonly title: string;\n    } | null;\n    readonly createdAt: string | null;\n    readonly updatedAt: string | null;\n}',
-  },
-  {
-    name: 'ScriptVersion',
-    declaration: 'export interface ScriptVersion {\n    readonly number: number;\n    readonly words: number;\n    readonly createdAt: string | null;\n    readonly by: ScriptPerson;\n}',
-  },
-  {
     name: 'SearchFileMatches',
     declaration: 'export interface SearchFileMatches {\n    path: string;\n    matches: SearchLineMatch[];\n}',
   },
@@ -11000,10 +10495,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
-  },
-  {
-    name: 'SelectedProject',
-    declaration: 'export interface SelectedProject {\n    id: string;\n    title: string;\n}',
   },
   {
     name: 'SerializedElement',
@@ -11519,7 +11010,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSelectModelRequest',
-    declaration: 'export interface SessionSelectModelRequest extends ModelSelection {\n    readonly sessionId: SessionId;\n    readonly saveDefault?: boolean;\n    readonly retainSaved?: boolean;\n}',
+    declaration: 'export interface SessionSelectModelRequest extends ModelSelection {\n    readonly sessionId: SessionId;\n    readonly saveDefault?: boolean;\n}',
   },
   {
     name: 'SessionSelectModelValue',
@@ -12010,122 +11501,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    replayState?: ReplayEnvelope;\n};',
   },
   {
-    name: 'StudioAsset',
-    declaration: 'export interface StudioAsset {\n    id: string;\n    name: string;\n    kind: string;\n    thumbnail: string;\n    description: string;\n    referenceOnly: boolean;\n    uses: number;\n}',
-  },
-  {
-    name: 'StudioAudioClip',
-    declaration: 'export interface StudioAudioClip {\n    id: string;\n    kind: string;\n    text: string;\n    path: string;\n    durationSec: number | null;\n}',
-  },
-  {
-    name: 'StudioBalance',
-    declaration: 'export interface StudioBalance {\n    unlimited: boolean;\n    available: string;\n    usedFen: number;\n    heldFen: number;\n    enforced: boolean | null;\n}',
-  },
-  {
-    name: 'StudioBillingDetails',
-    declaration: 'export interface StudioBillingDetails {\n    balance: StudioBalance;\n    ledger: StudioBillingEntry[] | null;\n}',
-  },
-  {
-    name: 'StudioBillingEntry',
-    declaration: 'export interface StudioBillingEntry {\n    time: string;\n    kind: \'adjust\' | \'allot\' | \'grant\' | \'hold\' | \'other\' | \'reclaim\' | \'refund\' | \'revoke\' | \'settle\' | \'spend\';\n    amountFen: number;\n}',
-  },
-  {
-    name: 'StudioCatalog',
-    declaration: 'export interface StudioCatalog {\n    modes: {\n        key: string;\n        label: string;\n        styles: {\n            key: string;\n            label: string;\n            enabled: boolean;\n        }[];\n    }[];\n    aspects: string[];\n    resolutions: string[];\n    imageModels: {\n        id: string;\n        name: string;\n    }[];\n    videoModels: {\n        id: string;\n        name: string;\n    }[];\n    generationModes: {\n        id: string;\n        name: string;\n    }[];\n}',
-  },
-  {
-    name: 'StudioConfig',
-    declaration: 'export interface StudioConfig {\n    projectId: string;\n    title: string;\n    aspect: string;\n    artStyle: string;\n    mode: string;\n    resolution: string;\n    imageModel: string;\n    videoModel: string;\n}',
-  },
-  {
-    name: 'StudioCredit',
-    declaration: 'export interface StudioCredit {\n    role: string;\n    unlimited: boolean;\n    availableFen: number;\n    enforced: boolean | null;\n    people: StudioCreditPerson[];\n}',
-  },
-  {
-    name: 'StudioCreditPerson',
-    declaration: 'export interface StudioCreditPerson {\n    userId: number;\n    name: string;\n    role: string;\n    group: string;\n    balanceFen: number;\n    account: boolean;\n    active: boolean;\n    self: boolean;\n}',
-  },
-  {
-    name: 'StudioCreditRequest',
-    declaration: 'export interface StudioCreditRequest {\n    requestId: string;\n    kind: \'grant\' | \'revoke\';\n    userId: number;\n    amountFen: number;\n}',
-  },
-  {
-    name: 'StudioCreditTransfer',
-    declaration: 'export interface StudioCreditTransfer extends StudioCreditRequest {\n    availableFen: number;\n}',
-  },
-  {
-    name: 'StudioEpisode',
-    declaration: 'export interface StudioEpisode {\n    number: number;\n    title: string;\n    hasShots: boolean;\n}',
-  },
-  {
-    name: 'StudioImage',
-    declaration: 'export type StudioImage = {\n    kind: \'inline\';\n    url: string;\n} | {\n    kind: \'file\';\n    path: string;\n};',
-  },
-  {
-    name: 'StudioLibrary',
-    declaration: 'export interface StudioLibrary {\n    total: number;\n    items: StudioAsset[];\n}',
-  },
-  {
-    name: 'StudioLibraryQuery',
-    declaration: 'export interface StudioLibraryQuery {\n    kind: \'all\' | \'character\' | \'location\' | \'prop\';\n    query: string;\n    offset: number;\n}',
-  },
-  {
-    name: 'StudioNewProject',
-    declaration: 'export interface StudioNewProject {\n    title: string;\n    mode: string;\n    artStyle: string;\n    aspect: string;\n    resolution: string;\n    videoModel: string;\n    imageModel: string;\n    generationMode: string;\n}',
-  },
-  {
-    name: 'StudioOptions',
-    declaration: 'export interface StudioOptions {\n    projectId: string;\n    resolution: string;\n    resolutions: string[];\n    models: {\n        id: string;\n        name: string;\n    }[];\n    projectModel: string;\n    character: string;\n    location: string;\n    prop: string;\n}',
-  },
-  {
-    name: 'StudioPreferences',
-    declaration: 'export interface StudioPreferences {\n    projectId: string;\n    hidePromptChips: boolean;\n}',
-  },
-  {
-    name: 'StudioProgress',
-    declaration: 'export interface StudioProgress {\n    projectId: string;\n    title: string;\n    aspect: string;\n    episodes: StudioEpisode[];\n    shots: StudioShotProgress[];\n    assets: {\n        total: number;\n        ready: number;\n    };\n    activeTasks: number;\n}',
-  },
-  {
-    name: 'StudioProject',
-    declaration: 'export interface StudioProject {\n    id: string;\n    title: string;\n    episodes: number;\n    shots: number;\n    completed: number;\n    role: string;\n    thumbnail: string;\n    mode: string;\n    aspect: string;\n    createdAt: string;\n    profile: {\n        videoModel: string;\n        generationMode: string;\n        resolution: string;\n    };\n}',
-  },
-  {
-    name: 'StudioProjectAsset',
-    declaration: 'export interface StudioProjectAsset {\n    id: string;\n    kind: string;\n    name: string;\n    imagePath: string;\n    prompt: string;\n    scope: string;\n}',
-  },
-  {
-    name: 'StudioProjectAssets',
-    declaration: 'export interface StudioProjectAssets {\n    assets: StudioProjectAsset[];\n    audio: StudioAudioClip[];\n}',
-  },
-  {
-    name: 'StudioSetting',
-    declaration: 'export type StudioSetting = \'resolution\' | \'character\' | \'location\' | \'prop\';',
-  },
-  {
-    name: 'StudioShot',
-    declaration: 'export interface StudioShot {\n    id: string;\n    order: number;\n    episode: number;\n    index: number;\n    prompt: string;\n    characters: string[];\n    location: string;\n    props: string[];\n    durationSec: number | null;\n    hasVideo: boolean;\n    failReason: string;\n    stale: boolean;\n}',
-  },
-  {
-    name: 'StudioShotMedia',
-    declaration: 'export interface StudioShotMedia {\n    shotId: string;\n    videoPath: string;\n    firstFramePath: string;\n    adoptedVersion: number | null;\n    versions: StudioShotVersion[];\n}',
-  },
-  {
-    name: 'StudioShotProgress',
-    declaration: 'export interface StudioShotProgress {\n    id: string;\n    order: number;\n    episode: number;\n    index: number;\n    durationSec: number | null;\n    locked: boolean;\n    hasVideo: boolean;\n    failReason: string;\n    stale: boolean;\n    task: StudioShotTask | null;\n}',
-  },
-  {
-    name: 'StudioShotTask',
-    declaration: 'export interface StudioShotTask {\n    state: \'queued\' | \'running\';\n    progress: number | null;\n}',
-  },
-  {
-    name: 'StudioShotVersion',
-    declaration: 'export interface StudioShotVersion {\n    number: number;\n    model: string;\n    videoPath: string;\n    createdAt: string;\n}',
-  },
-  {
-    name: 'StudioVideoRequest',
-    declaration: 'export interface StudioVideoRequest {\n    sessionId: SessionId;\n    projectId: string;\n    path: string;\n}',
-  },
-  {
     name: 'SubagentActivation',
     declaration: 'export interface SubagentActivation {\n    readonly childId: SessionId;\n    readonly name: string;\n    readonly messageId?: MessageId;\n    readonly result: Promise<SubagentResult>;\n    dispose(): Promise<void>;\n}',
   },
@@ -12476,6 +11851,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TestPublishRequest',
     declaration: 'export interface TestPublishRequest {\n    readonly sessionId: string;\n}',
+  },
+  {
+    name: 'Text',
+    declaration: 'export type Text = Props[\'t\'];',
   },
   {
     name: 'TextProps',
@@ -12898,10 +12277,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UpdateTeamTaskRequest {\n    readonly taskId: TeamTaskId;\n    readonly expectedRevision: number;\n    readonly action: TeamTaskAction;\n    readonly subject?: string;\n    readonly description?: string;\n    readonly blockedBy?: readonly TeamTaskId[];\n    readonly writeScopes?: readonly string[];\n    readonly owner?: SessionId;\n}',
   },
   {
-    name: 'UploadedMedia',
-    declaration: 'export interface UploadedMedia {\n    readonly path: string;\n    readonly size: number;\n}',
-  },
-  {
     name: 'UserMessage',
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
   },
@@ -13108,14 +12483,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WeeklyScheduleRecord',
     declaration: 'export interface WeeklyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'weekly\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly weekdays: number[];\n    readonly scheduledAt: string;\n}',
-  },
-  {
-    name: 'WorkbenchRequest',
-    declaration: 'export interface WorkbenchRequest {\n    method?: \'GET\' | \'POST\' | \'PUT\' | \'PATCH\' | \'DELETE\';\n    body?: unknown;\n    signal?: AbortSignal;\n}',
-  },
-  {
-    name: 'WorkbenchSession',
-    declaration: 'export interface WorkbenchSession {\n    readonly identity: string;\n    readonly origin: string;\n    request(path: string, options?: WorkbenchRequest): Promise<unknown>;\n    fetch(url: URL, init: RequestInit): Promise<Response>;\n    check(): Promise<void>;\n}',
   },
   {
     name: 'WorkerReport',

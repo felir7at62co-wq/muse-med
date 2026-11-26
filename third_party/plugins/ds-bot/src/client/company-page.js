@@ -8,7 +8,7 @@ import { dateLocale, t } from './i18n.js'
 // The gateway answers these reads on its only thread, so a hidden window reads nothing.
 export const COMPANY_REFRESH_MS = 60_000
 const PEOPLE_REFRESH_MS = 5 * 60_000
-const TABS = [['systems', 'Systems'], ['people', 'People'], ['credit', 'Credit'], ['spend', 'Spend'], ['records', 'Generation records']]
+const TABS = [['systems', 'Systems'], ['people', 'People'], ['spend', 'Spend'], ['records', 'Generation records']]
 const SPEND_RANGES = [['month', 'This month'], ['last', 'Last month'], ['7d', '7 days'], ['30d', '30 days']]
 const GROUPS = [['department', 'Department'], ['person', 'Person'], ['model', 'Model']]
 const RECORD_RANGES = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']]
@@ -34,7 +34,6 @@ const ROLE_ERRORS = {
   'muse-admin/company-sign-in-required': 'This person has not signed in to Muse with the company Feishu',
 }
 const roleError = code => t(ROLE_ERRORS[code] ?? 'The change did not happen. Try again')
-const creditError = code => t(code === 'JINGLIU_CREDIT_NOT_MANAGER' ? 'This account does not manage Jingliu credit' : 'Could not read Jingliu credit')
 const errorText = code => t(ERRORS[code] ?? 'Could not read company data')
 const number = value => (value === null || value === undefined ? '—' : new Intl.NumberFormat(dateLocale()).format(value))
 const yuan = value => (value === null || value === undefined ? '—' : `¥${new Intl.NumberFormat(dateLocale(), { minimumFractionDigits: 2, maximumFractionDigits: value > 0 && value < 1 ? 4 : 2 }).format(value)}`)
@@ -86,13 +85,11 @@ function Failure({ read, text = errorText }) {
     h('button', { type: 'button', className: 'bt-mini', disabled: read.pending, onClick: read.again }, t('Retry')))
 }
 
-/** What the map shows: the gateway, the services it fronts with Jingliu as this Muse reaches it, and the model routes. */
-export function systemsView(value, quota) {
+/** What the map shows: the gateway, the services it fronts and the model routes. */
+export function systemsView(value) {
   if (!value) return null
   const services = value.services.map(service => ({
     id: service.id, name: service.name, level: serviceLevel(service), state: service.state, since: service.since, version: service.version, restarts: service.restarts,
-    // The service may run while this account cannot use it.
-    ...(service.id === 'jingliu' && quota?.state === 'unknown' ? { level: 'bad', unreached: true } : {}),
   }))
   const routes = value.routes.map(route => ({ id: `route:${route.provider}`, name: route.provider, level: failing(route) ? 'bad' : 'ok', route }))
   return { gateway: services.find(item => item.id === GATEWAY) ?? null, services: services.filter(item => item.id !== GATEWAY), routes }
@@ -106,16 +103,15 @@ function Node({ item, open, pick }) {
 function Detail({ item, ask, Section, Row }) {
   const rows = item.route
     ? [[t('Requests, 24 hours'), number(item.route.requests)], [t('Failed'), number(item.route.failed)], [t('Average time'), item.route.averageMs === null ? '—' : t('{seconds} s', { seconds: (item.route.averageMs / 1000).toFixed(1) })], [t('People'), number(item.route.people)]]
-    : [[t('Status'), item.unreached ? t('This account cannot use it') : item.level === 'ok' ? t('Running') : item.level === 'unknown' ? t('State unknown') : stateName(item.state)], [t('Started'), started(item.since)], [t('Version'), item.version ?? '—'], [t('Restarts'), number(item.restarts)]]
+    : [[t('Status'), item.level === 'ok' ? t('Running') : item.level === 'unknown' ? t('State unknown') : stateName(item.state)], [t('Started'), started(item.since)], [t('Version'), item.version ?? '—'], [t('Restarts'), number(item.restarts)]]
   return h(Section, { title: item.name, action: ask ? h('button', { type: 'button', className: 'bt-mini', onClick: () => ask(t('Check {name}: what is its state, what is affected, and what changed?', { name: item.name })) }, t('Ask Muse')) : null },
     rows.map(([label, text]) => h(Row, { key: label, label }, h('span', { className: 'bt-set-value' }, text))))
 }
 
-function Systems({ admin, useUi, ask, Section, Row }) {
+function Systems({ admin, ask, Section, Row }) {
   const read = useCompanyRead(admin.systems, 'systems')
-  const quota = useUi(state => state.quota)
   const [open, setOpen] = useState(null)
-  const view = systemsView(read.value, quota)
+  const view = systemsView(read.value)
   if (!view) return h('div', null, h(Failure, { read }))
   const all = [...(view.gateway ? [view.gateway] : []), ...view.services, ...view.routes]
   const shown = all.find(item => item.id === open)
@@ -205,44 +201,6 @@ function People({ admin, Section, Row }) {
         : null))))
 }
 
-const credits = fen => new Intl.NumberFormat(dateLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(fen / 100)
-const CREDIT_ROWS = 200
-
-/** The people in scope that match, in the order the studio's groups give them. */
-export function creditRows(people, query) {
-  const words = query.trim().toLocaleLowerCase()
-  return people.filter(person => words === '' || `${person.name} ${person.role} ${person.group}`.toLocaleLowerCase().includes(words))
-}
-
-// Balances only: credit moves in the chat, where the owner confirms it.
-function Credit({ useUi, ask, Section, Row }) {
-  const source = useUi(state => state.readCredit)
-  const read = useCompanyRead(source ? () => source(AbortSignal.timeout(COMPANY_REFRESH_MS)) : null, 'credit', 0)
-  const [query, setQuery] = useState('')
-  const value = read.value
-  if (!source) return h('div', { className: 'bt-settings-form' }, h(Section, {}, h(Row, { label: t('This host does not provide Jingliu credit'), role: 'status' })))
-  if (!value) return h('div', null, h(Failure, { read, text: creditError }))
-  const found = creditRows(value.people, query)
-  return h('div', { className: 'bt-settings-form' },
-    h(Failure, { read, text: creditError }),
-    h(Section, {},
-      h(Row, { label: t('My role') }, h('span', { className: 'bt-set-value' }, value.role)),
-      h(Row, { label: t('My balance') }, h('span', { className: 'bt-set-value bt-co-money' }, value.unlimited ? t('Unlimited') : credits(value.availableFen))),
-      value.enforced === false ? h(Row, { label: t('Jingliu charging is off') }) : null),
-    h('div', { className: 'bt-co-bar' },
-      h('input', { className: 'bt-input', type: 'search', value: query, placeholder: t('Name or department'), 'aria-label': t('Name or department'), onChange: event => setQuery(event.target.value) }),
-      h('button', { type: 'button', className: 'bt-mini', disabled: read.pending, onClick: read.again }, t('Refresh'))),
-    h(Section, { title: t('Balance') }, found.slice(0, CREDIT_ROWS).map(person => h(Row, {
-      key: person.userId,
-      label: h('span', { className: 'bt-co-name' }, person.name, person.account ? null : h('span', { className: 'bt-tag' }, t('No credit account')), person.active ? null : h('span', { className: 'bt-tag' }, t('Disabled'))),
-      hint: [person.role, person.group].filter(Boolean).join(' · ') || t('In no group'),
-    },
-    h('span', { className: 'bt-set-value bt-co-money' }, person.account ? credits(person.balanceFen) : '—'),
-    ask && person.account && person.active && !person.self
-      ? h('button', { type: 'button', className: 'bt-mini', onClick: () => ask(t('Give {name} (number {id}) credit: ', { name: person.name, id: person.userId })) }, t('Give credit'))
-      : null))))
-}
-
 function Spend({ admin, Section, Row }) {
   const [range, setRange] = useState('month')
   const [group, setGroup] = useState('department')
@@ -286,7 +244,7 @@ function Records({ admin, Section, Row }) {
       h('button', { type: 'button', className: 'bt-mini', disabled: !value.next, onClick: () => setPages(list => [...list, value.next]) }, t('Next page'))) : null)
 }
 
-const VIEWS = { systems: Systems, people: People, credit: Credit, spend: Spend, records: Records }
+const VIEWS = { systems: Systems, people: People, spend: Spend, records: Records }
 
 /** Settings → Company: the administrator's read-only view of the company. */
 export function CompanyPage({ roster, useUi, actions, Section, Row }) {

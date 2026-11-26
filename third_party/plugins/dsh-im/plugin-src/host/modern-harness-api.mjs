@@ -9,7 +9,7 @@ const modernApis = new WeakMap();
 // Muse: confirmations the owner gives only in Muse itself (ds-bot `OWNER_ONLY_TOOLS`), and every request that
 // spends money (`money: true`, set by `approval.requestMoney`). No chat is offered them, neither one bound to
 // the Session nor one synced with it.
-export const OWNER_ONLY_TOOLS = new Set(['company_credit', 'spend_limit']);
+export const OWNER_ONLY_TOOLS = new Set(['spend_limit']);
 
 function failureOf(error) {
   const failure = error?.failure ?? (error?.isDSHRemoteError === true ? error : undefined);

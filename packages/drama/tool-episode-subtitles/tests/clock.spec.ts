@@ -1,4 +1,4 @@
-/** Shot-local cues map through the played window; the shared Jingliu span vectors pin the mapping. */
+/** Shot-local cues map through the played window; the shared subtitle-rule span vectors pin the mapping. */
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { placeShotCues, sourceSpan } from '../src/clock.ts'
@@ -13,7 +13,7 @@ interface SpanVector {
 const fixture = new URL('../../skills/tests/fixtures/subtitle_rules_vectors.json', import.meta.url)
 const vectors = JSON.parse(readFileSync(fixture, 'utf8')) as { spans: SpanVector[] }
 
-it.each(vectors.spans)('maps $name like Jingliu', ({ shot, start, end, expect: expected }) => {
+it.each(vectors.spans)('maps $name as the shared span vectors expect', ({ shot, start, end, expect: expected }) => {
   const span = sourceSpan({ clipInUs: (shot.clip_in_sec ?? 0) * 1e6, durationUs: (shot.clip_dur_sec ?? shot.duration_sec ?? 5) * 1e6,
     speed: shot.speed ?? 1 }, start, end)
   if (expected === null) expect(span).toBeUndefined()

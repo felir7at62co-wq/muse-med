@@ -1,7 +1,7 @@
 #!/bin/bash
 # Open, start, publish or withdraw one person's own Muse on the cloud server. Run as root from an unpacked copy of
 # the repository (git archive of the reviewed commit). Never prints environment values, tokens, cookies or journal
-# lines; never touches muse-cloud.service, the account gateway or Jingliu.
+# lines; never touches muse-cloud.service or the account gateway.
 #
 #   person.sh check    <handle> <port>                        read-only preconditions
 #   person.sh prepare  <handle> <port> <Feishu name> [dept]   system user, directory, profile, config, units (nothing started)
@@ -327,8 +327,6 @@ text, port = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
 feishu = re.search(r"id: feishu-channel\n((?:\s{2,}.*\n){0,3})", text)
 bad = [name for name, ok in {
     "muse-desktop-office row": "id: muse-desktop-office" in text,
-    "jingliu-connection row": "id: jingliu-connection" in text,
-    "workshop-connection row": "id: workshop-connection" in text,
     "cloud-skills dir": "cloud-skills" in text,
     "loopback port": f"port: {port}" in text,
     "no Central Feishu mapping": "im_975ad889" not in text,

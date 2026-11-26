@@ -2,8 +2,8 @@
  * Place shot-local cues on the episode clock.
  *
  * A cue measured in source-file seconds maps to `clipStart + (t − clipIn) / speed`, intersected with the played
- * window. Local whole-file shots play from 0 at speed 1 for their measured picture duration; Jingliu shots carry
- * their trim window and speed. The clock is computed again on every build, so a trim never leaves old offsets.
+ * window. A whole-file shot plays from 0 at speed 1 for its measured picture duration. The clock is computed again on
+ * every build, so a trim never leaves old offsets.
  */
 import type { ShotCue, ShotWindow } from './types.ts'
 

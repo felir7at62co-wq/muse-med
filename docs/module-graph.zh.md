@@ -187,12 +187,12 @@ flowchart TD
     pkg_client_ui_file_drag["client-ui-file-drag"]
     pkg_client_ui_goal["client-ui-goal"]
     pkg_client_ui_input_trigger["client-ui-input-trigger"]
-    pkg_client_ui_jingliu["client-ui-jingliu"]
     pkg_client_ui_jobs["client-ui-jobs"]
     pkg_client_ui_layout["client-ui-layout"]
     pkg_client_ui_message_feedback["client-ui-message-feedback"]
     pkg_client_ui_model_selection["client-ui-model-selection"]
     pkg_client_ui_muse_account["client-ui-muse-account"]
+    pkg_client_ui_muse_data["client-ui-muse-data"]
     pkg_client_ui_muse_market["client-ui-muse-market"]
     pkg_client_ui_open_in_app["client-ui-open-in-app"]
     pkg_client_ui_permission_presets["client-ui-permission-presets"]
@@ -278,7 +278,6 @@ flowchart TD
     pkg_character_library_tos["character-library-tos"]
     pkg_drama_settings["drama-settings"]
     pkg_drama_skills["drama-skills"]
-    pkg_jingliu_connection["jingliu-connection"]
     pkg_screenplay_project["screenplay-project"]
     pkg_session_video["session-video"]
     pkg_tool_audio_transcribe["tool-audio-transcribe"]
@@ -289,10 +288,7 @@ flowchart TD
     pkg_tool_episode_render["tool-episode-render"]
     pkg_tool_episode_subtitles["tool-episode-subtitles"]
     pkg_tool_hit_queue["tool-hit-queue"]
-    pkg_tool_jingliu["tool-jingliu"]
     pkg_tool_shot_script["tool-shot-script"]
-    pkg_tool_workshop["tool-workshop"]
-    pkg_workbench_connection["workbench-connection"]
   end
   subgraph group_experimental["packages/experimental"]
     pkg_action_cards["action-cards"]
@@ -588,8 +584,6 @@ flowchart TD
   pkg_hmr --> pkg_cmdline
   pkg_authorization --> pkg_credentials
   pkg_authorization --> pkg_llm
-  pkg_workbench_connection --> pkg_muse_account
-  pkg_workbench_connection --> pkg_typert_protocol
   pkg_experimental_computer_use_cua_driver_mcp --> pkg_computer_use
   pkg_experimental_forge_github --> pkg_experimental_forge
   pkg_experimental_forge_github --> pkg_subprocess
@@ -858,10 +852,6 @@ flowchart TD
   pkg_compaction --> pkg_commands
   pkg_compaction --> pkg_llm
   pkg_compaction --> pkg_session
-  pkg_jingliu_connection --> pkg_commands
-  pkg_jingliu_connection --> pkg_muse_account
-  pkg_jingliu_connection --> pkg_typert_protocol
-  pkg_tool_jingliu --> pkg_user_approval
   pkg_experimental_ptc_runtime_python --> pkg_ptc_runtime
   pkg_experimental_ptc_runtime_python --> pkg_sandbox
   pkg_experimental_ptc_runtime_python --> pkg_sandbox_policy
@@ -1062,11 +1052,6 @@ flowchart TD
   pkg_tool_hit_queue --> pkg_error
   pkg_tool_hit_queue --> pkg_tools
   pkg_tool_hit_queue --> pkg_util_values
-  pkg_tool_workshop --> pkg_error
-  pkg_tool_workshop --> pkg_fs
-  pkg_tool_workshop --> pkg_sandbox_policy
-  pkg_tool_workshop --> pkg_tools
-  pkg_tool_workshop --> pkg_util_values
   pkg_action_cards --> pkg_llm
   pkg_action_cards --> pkg_session
   pkg_action_cards --> pkg_tools
@@ -1835,12 +1820,12 @@ flowchart TD
 | [`client-ui-file-drag`](../packages/client/ui-file-drag) | `client` | — |
 | [`client-ui-goal`](../packages/client/ui-goal) | `client` | — |
 | [`client-ui-input-trigger`](../packages/client/ui-input-trigger) | `client` | — |
-| [`client-ui-jingliu`](../packages/client/ui-jingliu) | `client` | — |
 | [`client-ui-jobs`](../packages/client/ui-jobs) | `client` | — |
 | [`client-ui-layout`](../packages/client/ui-layout) | `client` | — |
 | [`client-ui-message-feedback`](../packages/client/ui-message-feedback) | `client` | — |
 | [`client-ui-model-selection`](../packages/client/ui-model-selection) | `client` | — |
 | [`client-ui-muse-account`](../packages/client/ui-muse-account) | `client` | — |
+| [`client-ui-muse-data`](../packages/client/ui-muse-data) | `client` | — |
 | [`client-ui-muse-market`](../packages/client/ui-muse-market) | `client` | — |
 | [`client-ui-open-in-app`](../packages/client/ui-open-in-app) | `client` | — |
 | [`client-ui-permission-presets`](../packages/client/ui-permission-presets) | `client` | — |
@@ -1966,7 +1951,6 @@ flowchart TD
 | [`attachment-local`](../packages/attachment/attachment-local) | `attachment` | [`attachment`](../packages/attachment/attachment), [`home-paths`](../packages/util/home-paths) |
 | [`hmr`](../packages/boot/hmr) | `boot` | [`app-boot`](../packages/boot/app-boot), [`cmdline`](../packages/boot/cmdline) |
 | [`authorization`](../packages/credentials/authorization) | `credentials` | [`credentials`](../packages/credentials/credentials), [`llm`](../packages/llm/llm) |
-| [`workbench-connection`](../packages/drama/workbench-connection) | `drama` | [`muse-account`](../packages/host/muse-account), [`typert-protocol`](../packages/typert/protocol) |
 | [`experimental-computer-use-cua-driver-mcp`](../packages/experimental/computer-use-cua-driver-mcp) | `experimental` | [`computer-use`](../packages/computer-use/computer-use) |
 | [`experimental-forge-github`](../packages/experimental/forge-github) | `experimental` | [`experimental-forge`](../packages/experimental/forge), [`subprocess`](../packages/subprocess/subprocess) |
 | [`experimental-webworker-runtime`](../packages/experimental/webworker-runtime) | `experimental` | [`client-connection`](../packages/client/connection), [`client-modules`](../packages/client/modules), [`host-webserver`](../packages/host/webserver) |
@@ -2046,8 +2030,6 @@ flowchart TD
 | [`fs-sandbox`](../packages/fs/fs-sandbox) | `fs` | [`fs`](../packages/fs/fs), [`fs-local`](../packages/fs/fs-local), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy) |
 | [`web-search-deepseek`](../packages/web/web-search-deepseek) | `web` | [`agent`](../packages/core/agent), [`credentials`](../packages/credentials/credentials), [`deepseek-account`](../packages/credentials/deepseek-account), [`launch-environment`](../packages/util/launch-environment), [`llm-deepseek`](../packages/llm/llm-deepseek), [`session`](../packages/core/session), [`web`](../packages/web/web) |
 | [`compaction`](../packages/compaction/compaction) | `compaction` | [`brand`](../packages/util/brand), [`commands`](../packages/interaction/commands), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
-| [`jingliu-connection`](../packages/drama/jingliu-connection) | `drama` | [`commands`](../packages/interaction/commands), [`muse-account`](../packages/host/muse-account), [`typert-protocol`](../packages/typert/protocol) |
-| [`tool-jingliu`](../packages/drama/tool-jingliu) | `drama` | [`user-approval`](../packages/interaction/user-approval) |
 | [`experimental-ptc-runtime-python`](../packages/experimental/ptc-runtime-python) | `experimental` | [`ptc-runtime`](../packages/ptc-runtime/ptc-runtime), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`timeout`](../packages/util/timeout), [`util-values`](../packages/util/values) |
 | [`command-feedback`](../packages/feedback/command-feedback) | `feedback` | [`anonymous-user-id`](../packages/identity/anonymous-user-id), [`commands`](../packages/interaction/commands), [`session`](../packages/core/session), [`typert-protocol`](../packages/typert/protocol) |
 | [`permission-presets`](../packages/interaction/permission-presets) | `interaction` | [`agent`](../packages/core/agent), [`commands`](../packages/interaction/commands), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`shell`](../packages/shell/shell), [`typert-protocol`](../packages/typert/protocol), [`user-approval`](../packages/interaction/user-approval) |
@@ -2087,7 +2069,6 @@ flowchart TD
 | [`tool-drama-tos-upload`](../packages/drama/tool-drama-tos-upload) | `drama` | [`credentials`](../packages/credentials/credentials), [`error`](../packages/util/error), [`tools`](../packages/core/tools) |
 | [`tool-episode-subtitles`](../packages/drama/tool-episode-subtitles) | `drama` | [`llm`](../packages/llm/llm), [`subprocess`](../packages/subprocess/subprocess), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`tool-hit-queue`](../packages/drama/tool-hit-queue) | `drama` | [`credentials`](../packages/credentials/credentials), [`error`](../packages/util/error), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
-| [`tool-workshop`](../packages/drama/tool-workshop) | `drama` | [`error`](../packages/util/error), [`fs`](../packages/fs/fs), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
 | [`action-cards`](../packages/experimental/action-cards) | `experimental` | [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol) |
 | [`creation-recommendations`](../packages/experimental/creation-recommendations) | `experimental` | [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`skill`](../packages/skill/skill), [`tools`](../packages/core/tools) |
 | [`cua`](../packages/experimental/cua) | `experimental` | [`attachment`](../packages/attachment/attachment), [`ptc-runtime-node`](../packages/ptc-runtime/ptc-runtime-node), [`scope`](../packages/core/scope), [`user-questions`](../packages/interaction/user-questions) |

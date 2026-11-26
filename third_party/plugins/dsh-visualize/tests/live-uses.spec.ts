@@ -16,7 +16,7 @@ const board: DataSource = { name: 'board', label: '转写', description: 'the bo
 const library: DataSource = {
   name: 'library', label: '剧本库', description: 'scripts. Parameter: `q`.', freshMs: 1000, rule: 'anyone', admits: () => true,
   read: async ({ params, sessionId }) => {
-    if (params['q'] === 'boom') throw Object.assign(new Error('剧本工坊没有登录'), { expose: true })
+    if (params['q'] === 'boom') throw Object.assign(new Error('数据站没有登录'), { expose: true })
     return { data: { q: params['q'] ?? null, session: sessionId ?? null }, summary: '共 130 部' }
   },
 }
@@ -59,8 +59,8 @@ describe('uses', () => {
   it('makes the card although a source cannot be read, and says which', async () => {
     const { tool, call } = setup()
     const value = await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'library', params: { q: 'boom' } }] } })
-    expect((value['data'] as { reading: unknown }[])[1]!.reading).toEqual({ at: 7, failure: '剧本工坊没有登录' })
-    expect(JSON.stringify(tool.output!.render!({} as never, value as never))).toContain('- library: could not be read (剧本工坊没有登录)')
+    expect((value['data'] as { reading: unknown }[])[1]!.reading).toEqual({ at: 7, failure: '数据站没有登录' })
+    expect(JSON.stringify(tool.output!.render!({} as never, value as never))).toContain('- library: could not be read (数据站没有登录)')
   })
 
   it('asks a source about the conversation and its turn, and keeps and tells only that it was refused', async () => {

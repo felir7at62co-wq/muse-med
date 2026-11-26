@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-tool-episode-subtitles",
-  "description": "Per-episode subtitles from packed cloud transcription, corrected toward the locked script by Jingliu's shared rules",
+  "description": "Per-episode subtitles from packed cloud transcription, corrected toward the locked script by the bundled subtitle rules",
   "version": "0.2.2-rc.2",
   "publishConfig": {
     "access": "public"
@@ -42,11 +42,9 @@
     "@deepseek-ai/dsh-atomic-write": "workspace:*",
     "@deepseek-ai/dsh-drama-skills": "workspace:*",
     "@deepseek-ai/dsh-error": "workspace:*",
-    "@deepseek-ai/dsh-jingliu-connection": "workspace:*",
     "@deepseek-ai/dsh-muse-account": "workspace:*",
     "@deepseek-ai/dsh-tool-audio-transcribe": "workspace:*",
     "@deepseek-ai/dsh-tool-episode-render": "workspace:*",
-    "@deepseek-ai/dsh-tool-jingliu": "workspace:*",
     "@deepseek-ai/dsh-tool-workspace-dependencies": "workspace:*",
     "@deepseek-ai/dsh-util-values": "workspace:*"
   },

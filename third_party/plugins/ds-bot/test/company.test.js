@@ -22,7 +22,7 @@ const answers = {
   adminRecords: async request => ({ at: 1, exportedAt: 0, range: request.range, next: null, rows: [{ id: 'r1', startedAt: 0, name: '林一', department: '制作部 / 一组', provider: 'p', model: 'm', state: 'failed', httpStatus: 402, inputTokens: 1, cacheReadTokens: 0, outputTokens: 1, durationMs: 1234, yuan: null }] }),
 }
 
-async function start(service = answers, jingliu) {
+async function start(service = answers) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-company-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify({
     version: 1, mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs: {}, revision: 0,
@@ -37,7 +37,7 @@ async function start(service = answers, jingliu) {
   })
   const museAccount = service && Object.fromEntries(Object.entries(service).map(([name, run]) => [name, async request => { asked.push([name, request]); return await run(request) }]))
   const get = ctx.get
-  ctx.get = name => (name === 'museAccount' ? museAccount : name === 'jingliuConnection' ? jingliu : get?.call(ctx, name))
+  ctx.get = name => (name === 'museAccount' ? museAccount : get?.call(ctx, name))
   const rt = createRuntime(ctx, { home })
   await rt.load()
   const tool = rt.companyTools.find(def => def.name === 'company_status')
@@ -107,18 +107,12 @@ test('a chat Bot, another Bot\'s request, a schedule and a chat app get no compa
   assert.deepEqual(asked, [])
 })
 
-test('systems say whether this Muse reaches Jingliu', async (t) => {
-  const reached = await start(answers, { balance: async () => ({ unlimited: false, available: '80.50' }) })
-  t.after(reached.stop)
-  const value = await reached.json({ view: 'systems' })
+test('systems list the company services and model routes', async (t) => {
+  const { json, stop } = await start()
+  t.after(stop)
+  const value = await json({ view: 'systems' })
   assert.equal(value.services[0].name, '账号网关')
-  assert.deepEqual(value.thisMuse, [{ name: '镜流', reachable: true, credit: '80.50' }])
-  const refused = await start(answers, { balance: async () => { throw new Error('unauthorized') } })
-  t.after(refused.stop)
-  assert.equal((await refused.json({ view: 'systems' })).thisMuse[0].reachable, false)
-  const without = await start()
-  t.after(without.stop)
-  assert.equal('thisMuse' in await without.json({ view: 'systems' }), false)
+  assert.equal('thisMuse' in value, false)
 })
 
 test('people are searched by name, department and connection, without account ids', async (t) => {

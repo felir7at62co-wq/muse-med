@@ -10,19 +10,17 @@ import { output } from './tools.js'
 import { SPEND_LIMIT_MAX_YUAN, SPEND_WINDOW_MAX_MINUTES, spendLimits, yuanText } from '../shared/spend-limit.js'
 
 export const SPEND_LIMIT_TOOL = 'spend_limit'
-const KINDS = new Set(['spend', 'credit'])
-
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
 
 export function install(rt) {
   const { ctx } = rt
   const now = () => rt.spendNow?.() ?? Date.now()
   /** What went ahead without a question, by kind: `{ at, fen }`. */
-  const unasked = { spend: [], credit: [] }
+  const unasked = { spend: [] }
   const approvalOf = () => ctx.get?.('approval')
 
   const limits = () => spendLimits(rt.state.prefs)
-  const limitFen = (kind, current) => Math.round((kind === 'credit' ? current.creditLimitYuan : current.limitYuan) * 100)
+  const limitFen = (kind, current) => Math.round(current.limitYuan * 100)
 
   function counted(kind, windowMs) {
     const from = now() - windowMs
@@ -51,7 +49,7 @@ export function install(rt) {
 
   /**
    * Decide one spend.
-   * @param args.kind `spend` (paid work) or `credit` (giving or taking back credit).
+   * @param args.kind `spend` (paid work).
    * @param args.fen the cost in fen, or undefined when it could not be worked out.
    * @param args.reason what the card shows when the spend is asked.
    * @param args.nothing the clause that says nothing was done, for a refusal.
@@ -70,11 +68,11 @@ export function install(rt) {
     return answer.go ? { go: true, asked: true } : answer
   }
 
-  /** Change the saved rule: `limitYuan`, `creditLimitYuan` and `windowMinutes`; `null` returns one to its default. */
+  /** Change the saved rule: `limitYuan` and `windowMinutes`; `null` returns one to its default. */
   async function setLimits(patch) {
     rt.state.prefs ??= {}
     const next = { ...rt.state.prefs.spend }
-    for (const [key, max] of [['limitYuan', SPEND_LIMIT_MAX_YUAN], ['creditLimitYuan', SPEND_LIMIT_MAX_YUAN], ['windowMinutes', SPEND_WINDOW_MAX_MINUTES]]) {
+    for (const [key, max] of [['limitYuan', SPEND_LIMIT_MAX_YUAN], ['windowMinutes', SPEND_WINDOW_MAX_MINUTES]]) {
       if (patch?.[key] === undefined) continue
       if (patch[key] === null) delete next[key]
       else if (Number.isFinite(patch[key]) && patch[key] >= 0 && patch[key] <= max) next[key] = patch[key]
@@ -87,7 +85,7 @@ export function install(rt) {
   }
 
   rt.spend = { limits, confirm, ask, setLimits }
-  // The tools of other plugins that buy paid work (tool-jingliu) reach the same rule through this service.
+  // The tools of other plugins that buy paid work reach the same rule through this service.
   if (typeof ctx.provide === 'function') {
     ctx.effect(() => ctx.provide('museSpend', Object.freeze({ confirm: request => confirm({ ...request, kind: 'spend' }) })), 'ds-bot: spending rule')
   }
@@ -101,11 +99,10 @@ export function install(rt) {
 
   rt.companyTools.push(defineTool({
     name: SPEND_LIMIT_TOOL,
-    description: 'Main Bot only. The owner\'s rule for when spending needs their own confirmation on a card in Muse: "get" reads it, "set" changes it. Spending below the limit goes ahead without a card, in every permission mode; from the limit up the owner is asked. `limit_yuan` is for paid work (the cost in yuan, 1 积分 = 1 元), `credit_limit_yuan` for giving credit to a person and taking it back (it follows `limit_yuan` until set), `window_minutes` is how long what went ahead unasked still counts toward the limit (0, the default: each spend stands alone). Lowering a limit takes effect at once; raising one needs the owner\'s confirmation on a card.',
+    description: 'Main Bot only. The owner\'s rule for when spending needs their own confirmation on a card in Muse: "get" reads it, "set" changes it. Spending below the limit goes ahead without a card, in every permission mode; from the limit up the owner is asked. `limit_yuan` is for paid work (the cost in yuan), `window_minutes` is how long what went ahead unasked still counts toward the limit (0, the default: each spend stands alone). Lowering a limit takes effect at once; raising one needs the owner\'s confirmation on a card.',
     parameters: {
       action: { type: 'string', required: true, enum: ['get', 'set'], description: 'What to do' },
       limit_yuan: { type: 'number', description: 'set: yuan, 0 to ask for every spend' },
-      credit_limit_yuan: { type: 'number', description: 'set: yuan, for credit given to or taken back from a person' },
       window_minutes: { type: 'number', description: `set: minutes, 0 to ${SPEND_WINDOW_MAX_MINUTES}` },
     },
     output,
@@ -113,11 +110,11 @@ export function install(rt) {
       await rt.load()
       const refusal = companyRefusal(rt, exec, 'the spending limit')
       if (refusal !== undefined) return refusal
-      const view = current => JSON.stringify({ state: 'done', limit_yuan: current.limitYuan, credit_limit_yuan: current.creditLimitYuan, window_minutes: current.windowMinutes })
+      const view = current => JSON.stringify({ state: 'done', limit_yuan: current.limitYuan, window_minutes: current.windowMinutes })
       if (args.action === 'get') return view(limits())
       const before = limits()
       const patch = {}
-      for (const [argument, key] of [['limit_yuan', 'limitYuan'], ['credit_limit_yuan', 'creditLimitYuan'], ['window_minutes', 'windowMinutes']]) {
+      for (const [argument, key] of [['limit_yuan', 'limitYuan'], ['window_minutes', 'windowMinutes']]) {
         if (args[argument] !== undefined) patch[key] = args[argument]
       }
       if (Object.keys(patch).length === 0) return JSON.stringify({ state: 'refused', reason: 'Say which limit to set.' })
@@ -125,11 +122,10 @@ export function install(rt) {
       if (bad !== undefined) return JSON.stringify({ state: 'refused', reason: `${bad[0]} is out of range.` })
       // The limits the change would leave in force, to see what it loosens.
       const after = spendLimits({ spend: { ...rt.state.prefs?.spend, ...patch } })
-      const looser = after.limitYuan > before.limitYuan || after.creditLimitYuan > before.creditLimitYuan || after.windowMinutes < before.windowMinutes
+      const looser = after.limitYuan > before.limitYuan || after.windowMinutes < before.windowMinutes
       if (looser) {
         const changes = [
           after.limitYuan !== before.limitYuan && `付费工作 ${yuanText(before.limitYuan)} → ${yuanText(after.limitYuan)}`,
-          after.creditLimitYuan !== before.creditLimitYuan && `给人发积分或收回 ${yuanText(before.creditLimitYuan)} → ${yuanText(after.creditLimitYuan)}`,
           after.windowMinutes < before.windowMinutes && `累计窗口 ${before.windowMinutes} → ${after.windowMinutes} 分钟`,
         ].filter(Boolean)
         const lines = [`把花钱确认门槛放宽：${changes.join('，')}。`, '放宽之后，低于新门槛的花费不再问你。']

@@ -202,7 +202,7 @@ export function spendBody({base,range,ranges,group,totals,series,ranking,priceVe
 <div class="xax" aria-hidden="true">${xs}</div></div>
 <div class="card"><div class="bh">${seg([['department','按部门'],['person','按人'],['model','按模型']].map(([id,label])=>({label,on:group===id,href:base+'/spend?range='+range+'&group='+id})),'分组')}</div>
 <div class="rows">${lines.length?lines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
-<p class="note">估算只含语言模型；视频、图片、配音接上镜流后再加。价目 ${escape(priceVersion)}</p>`;
+<p class="note">估算只含语言模型；视频、图片、配音以后再加。价目 ${escape(priceVersion)}</p>`;
 }
 
 const SERVICE_STATE={running:['ok','运行中'],failed:['bad','已停止（失败）'],inactive:['bad','已停止'],activating:['warn','启动中'],deactivating:['warn','停止中'],reloading:['warn','重新加载'],unknown:['off','读不到']};

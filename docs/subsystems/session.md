@@ -968,6 +968,14 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 @Remote('selectModel') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
 
 /**
+ * Re-apply a model already saved for a Session or Bot, accepting a route or model hidden from new selections.
+ * Host-only: it has no Remote method, so web and desktop clients cannot select a hidden model with it.
+ * @param request - Session identity and the saved model; the default is not changed unless `saveDefault` is true.
+ * @returns the validated selection recorded for the Session.
+ */
+selectSavedModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
+
+/**
  * Replace a Session model only when its complete current selection matches the observed value.
  * @param request - Session identity and proposed replacement.
  * @param expected - provider, model, and optional reasoning choice observed by the Host caller.

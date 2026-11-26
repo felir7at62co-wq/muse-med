@@ -13,7 +13,6 @@
   },
   "ignorePatterns": [
     "**/lib/**",
-    "services/workshop/**", // Imported Script Workshop keeps its own lint setup until it is cut down.
     "services/data-station/**", // The imported data station keeps its own TypeScript setup and is not linted here.
     "**/node_modules/**",
     "**/.sessions/**",

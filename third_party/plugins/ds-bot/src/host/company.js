@@ -13,7 +13,6 @@ const PEOPLE_MAX = 60
 const RANKED_MAX = 30
 const RECORDS_MAX = 50
 const RECORDS_DEFAULT = 20
-const CONNECTION_TIMEOUT_MS = 15_000
 const ASKING = new Set(['user', REPLY_KIND, SOURCE_KIND, 'schedule'])
 
 const FAILURES = {
@@ -112,22 +111,11 @@ function pick(list, words, nameOf, kind) {
   throw new NameError(`"${words}" fits ${found.length} ${kind === 'person' ? 'people' : 'departments'}: ${found.slice(0, 10).map(nameOf).join(', ')}. Use one exact name.`)
 }
 
-async function jingliu(ctx) {
-  const service = ctx.get?.('jingliuConnection')
-  if (typeof service?.balance !== 'function') return undefined
-  try {
-    const value = await service.balance(AbortSignal.timeout(CONNECTION_TIMEOUT_MS))
-    return { name: '镜流', reachable: true, credit: value.unlimited ? 'unlimited' : value.available }
-  } catch {
-    return { name: '镜流', reachable: false, note: 'This Muse cannot read Jingliu as the signed-in account: not authorized there, or not answering.' }
-  }
-}
-
-async function read(ctx, company, args) {
+async function read(company, args) {
   switch (args.view) {
     case 'systems': {
-      const [value, connection] = await Promise.all([company.adminSystems(), jingliu(ctx)])
-      return { view: 'systems', services: value.services, routesLast24h: value.routes, ...(connection === undefined ? {} : { thisMuse: [connection] }), recordsCopiedAt: beijing(value.exportedAt) }
+      const value = await company.adminSystems()
+      return { view: 'systems', services: value.services, routesLast24h: value.routes, recordsCopiedAt: beijing(value.exportedAt) }
     }
     case 'people': {
       const value = await company.adminPeople()
@@ -171,7 +159,7 @@ export function install(rt) {
   // Not in rt.teamTools: tools.js adds it to a Main Bot's own chat only.
   rt.companyTools = [defineTool({
     name: COMPANY_TOOL,
-    description: 'Main Bot only. Read the company as its signed-in Muse administrator. "systems": every company service (account gateway, Jingliu, Script Workshop, data station, cloud Muse and others) with its state, start time and release, each model route over the last 24 hours, and whether this Muse reaches Jingliu. "people": accounts with department, role, connected computers and Bot state. "spend": estimated spend by department, person or model. "records": model requests with who, model, result, tokens, time and estimated cost, without prompts. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
+    description: 'Main Bot only. Read the company as its signed-in Muse administrator. "systems": every company service (account gateway, data station, cloud Muse and others) with its state, start time and release, and each model route over the last 24 hours. "people": accounts with department, role, connected computers and Bot state. "spend": estimated spend by department, person or model. "records": model requests with who, model, result, tokens, time and estimated cost, without prompts. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
     parameters: {
       view: { type: 'string', required: true, enum: VIEWS, description: 'What to read' },
       query: { type: 'string', description: 'people: words in a name or department' },
@@ -193,7 +181,7 @@ export function install(rt) {
       const service = company()
       if (service === undefined) return FAILURES.unavailable
       try {
-        return JSON.stringify(await read(ctx, service, args))
+        return JSON.stringify(await read(service, args))
       } catch (error) {
         return error instanceof NameError ? error.message : failureOf(error)
       }

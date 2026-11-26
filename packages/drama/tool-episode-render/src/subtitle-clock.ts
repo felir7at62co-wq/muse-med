@@ -19,22 +19,12 @@ export class StaleSubtitleClockError extends Error {}
 /** A receipt file exists but is not valid JSON or has an unknown version or invalid fields. */
 export class InvalidSubtitleClockError extends Error {}
 
-/** Jingliu source identity of one shot, recorded only for a Jingliu project's preview subtitle. */
-export interface SubtitleClockJingliuSource {
-  readonly shot_id: string
-  readonly video_path: string
-  readonly etag: string
-  readonly clip_in_us: number
-  readonly speed: number
-}
-
 /** One shot of the measured edit clock, in clip order. */
 export interface SubtitleClockRow {
   readonly shot: number
   readonly duration_us: number
   readonly video_sha256: string
   readonly audio_sha256: string
-  readonly jingliu?: SubtitleClockJingliuSource
 }
 
 /** Digests of the non-media inputs the producer made the text from; each is lowercase SHA-256. */
@@ -55,8 +45,6 @@ export interface SubtitleClockProducer {
   readonly rules_sha256: string
   /** Review items still waiting for a decision when the SRT was published. */
   readonly review_pending: number
-  /** Jingliu source identities by shot number, when the shots came from Jingliu. */
-  readonly jingliu?: ReadonlyMap<number, SubtitleClockJingliuSource>
   /** Non-media inputs of the text; absent for producers that do not track them. */
   readonly inputs?: SubtitleClockInputs
 }
@@ -174,19 +162,12 @@ function clockRow(value: unknown): SubtitleClockRow | undefined {
     || !Number.isSafeInteger(value.duration_us) || (value.duration_us as number) <= 0
     || typeof value.video_sha256 !== 'string' || !SHA256.test(value.video_sha256)
     || typeof value.audio_sha256 !== 'string' || !SHA256.test(value.audio_sha256)) return undefined
-  const row = { shot: value.shot as number, duration_us: value.duration_us as number,
+  return { shot: value.shot as number, duration_us: value.duration_us as number,
     video_sha256: value.video_sha256, audio_sha256: value.audio_sha256 }
-  if (value.jingliu === undefined) return row
-  const source = value.jingliu
-  if (!record(source) || typeof source.shot_id !== 'string' || typeof source.video_path !== 'string'
-    || typeof source.etag !== 'string' || !Number.isSafeInteger(source.clip_in_us) || (source.clip_in_us as number) < 0
-    || typeof source.speed !== 'number' || !Number.isFinite(source.speed) || source.speed <= 0) return undefined
-  return { ...row, jingliu: { shot_id: source.shot_id, video_path: source.video_path, etag: source.etag,
-    clip_in_us: source.clip_in_us as number, speed: source.speed } }
 }
 
 /**
- * Validate one parsed receipt document.
+ * Validate one parsed receipt document; keys outside the known fields, in the receipt or in a shot row, are ignored.
  * @param value - Parsed JSON.
  * @returns The typed receipt, or undefined when any field is invalid or the version is unknown.
  */
@@ -259,10 +240,7 @@ export async function writeSubtitleClock(srt: string, text: string, episode: str
   const base = { srt_sha256: digest(text), source_clock_sha256: sourceClockSha256(episode, rows) }
   const content = producer === undefined ? { version: 1, ...base } : { version: 2, ...base,
     producer: producer.producer, rules_sha256: producer.rules_sha256, episode, review_pending: producer.review_pending,
-    shots: rows.map((row) => {
-      const source = producer.jingliu?.get(row.shot)
-      return source === undefined ? row : { ...row, jingliu: source }
-    }), ...(producer.inputs === undefined ? {} : { inputs: producer.inputs }) }
+    shots: rows, ...(producer.inputs === undefined ? {} : { inputs: producer.inputs }) }
   const receipt = subtitleClockPath(srt)
   await writeFileAtomic(receipt, `${JSON.stringify(content)}\n`, { mode: 0o600, dirMode: 0o700 })
   return receipt

@@ -45,15 +45,6 @@ export type EpisodeOutcome =
     /** Where a hand-made SRT that was at the canonical path now is, relative to the source root. */
     readonly kept?: string
   }
-  /** Jingliu kept legacy rows on these shots; the user chooses to keep them or replace them. */
-  | {
-    readonly episode: number
-    readonly status: 'unverified'
-    readonly shots: readonly number[]
-    readonly pending: number
-    readonly changed: readonly number[]
-    readonly kept?: string
-  }
   | { readonly episode: number; readonly status: 'waiting'; readonly changed: readonly number[] }
   | { readonly episode: number; readonly status: 'blocked'; readonly reason: BlockReason; readonly shots: readonly number[] }
 
@@ -133,7 +124,6 @@ interface ReadyShot {
   readonly durationUs: number
   readonly audioSha: string
   readonly key: string
-  readonly rules: RulesShot
   readonly before?: ShotState
 }
 
@@ -151,8 +141,6 @@ export interface BuildRequest {
   readonly waitMs: number
   /** Whether shots without a transcript may be transcribed in this call. */
   readonly allowAsr: boolean
-  /** Whether Jingliu may archive and replace legacy rows; only the user's choice sets it. */
-  readonly replaceLegacy: boolean
 }
 
 function sortedDecisions(decisions: ReadonlyMap<string, DecisionAction>): [string, DecisionAction][] {
@@ -254,7 +242,7 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
       const rules: RulesShot = { key, audio_sha256: item.audioSha, words: transcript.words, lines: item.shot.lines, names: episode.names,
         decisions: own, flags: transcript.flags }
       if (before?.key !== key && !requests.has(key)) requests.set(key, rules)
-      readyShots.push({ shot: item.shot, durationUs: item.durationUs, audioSha: item.audioSha, key, rules,
+      readyShots.push({ shot: item.shot, durationUs: item.durationUs, audioSha: item.audioSha, key,
         ...(before === undefined ? {} : { before }) })
     }
     ready.push({ episode, shots: readyShots, decisions, changed })
@@ -263,46 +251,21 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
   const ran = requests.size === 0 ? [] : await deps.rules.run([...requests.values()], signal)
   const results = new Map(ran.map(result => [result.key, result]))
   for (const { episode, shots, decisions, changed } of ready) {
-    const computed = shots.map((item) => {
+    const states = shots.map((item): ShotState => {
       const result = results.get(item.key)
       if (result !== undefined) {
-        const state: ShotState = { shot: item.shot.shot, audio_sha256: item.audioSha, key: item.key, cues: result.cues,
-          items: result.items }
-        return { item, state }
+        return { shot: item.shot.shot, audio_sha256: item.audioSha, key: item.key, cues: result.cues, items: result.items }
       }
       if (item.before === undefined) throw new Error(`EP${episode.code} 镜头 ${String(item.shot.shot)} 缺少字幕规则结果。`)
-      return { item, state: item.before }
+      return item.before
     })
-    let states = computed.map(row => row.state)
-    let legacy: readonly number[] = []
-    if (deps.source.store !== undefined) {
-      const stored = await deps.source.store(episode,
-        computed.map(({ item, state }) => ({ shot: item.shot, rules: item.rules, state })),
-        { replaceLegacy: request.replaceLegacy }, signal)
-      if (stored.kind === 'blocked') {
-        outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: stored.reason, shots: stored.shots })
-        continue
-      }
-      if (stored.kind === 'waiting') {
-        outcomes.set(episode.episode, { episode: episode.episode, status: 'waiting',
-          changed: [...new Set([...changed, ...stored.changed])].sort((a, b) => a - b) })
-        continue
-      }
-      states = states.map((state) => {
-        const row = stored.shots.get(state.shot)
-        return row === undefined ? state : { ...state, items: row.items, stored: row.stored }
-      })
-      legacy = stored.legacy
-    }
-    const { text, review } = layoutEpisode(episode, shots, states, decisions, deps.source.clockReview)
+    const { text, review } = layoutEpisode(episode, shots, states, decisions)
     const pending = review.filter(row => row.decision === null).length
     const moved = await publish(episode, text, rulesSha, subtitleInputs(episode, decisions), pending, deps.hash, signal)
     await writeJson(episode.files.state, { version: 1, episode: episode.code, rules_sha256: rulesSha, shots: states })
     await writeJson(episode.files.review, { version: 1, episode: episode.code, pending, items: review })
-    const common = { episode: episode.episode, pending, changed: [...changed].sort((a, b) => a - b),
-      ...(moved === undefined ? {} : { kept: relative(deps.source.root, moved) }) }
-    outcomes.set(episode.episode, legacy.length > 0 ? { ...common, status: 'unverified', shots: legacy }
-      : { ...common, status: pending > 0 ? 'needs_review' : 'ready' })
+    outcomes.set(episode.episode, { episode: episode.episode, status: pending > 0 ? 'needs_review' : 'ready', pending,
+      changed: [...changed].sort((a, b) => a - b), ...(moved === undefined ? {} : { kept: relative(deps.source.root, moved) }) })
   }
   return { episodes: request.episodes.map((episode) => {
     const outcome = outcomes.get(episode)
@@ -318,11 +281,10 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
  * @param shots - Shots in clip order with measured durations.
  * @param states - Correction results in the same order.
  * @param decisions - Episode decisions by item ID.
- * @param clockReview - Whether clipped and too-fast cues become review items.
  * @returns SRT text and review items on the episode clock.
  */
 function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], states: readonly ShotState[],
-  decisions: ReadonlyMap<string, DecisionAction>, clockReview: boolean): { text: string; review: EpisodeReviewItem[] } {
+  decisions: ReadonlyMap<string, DecisionAction>): { text: string; review: EpisodeReviewItem[] } {
   const placedCues: { startSeconds: number; endSeconds: number; text: string }[] = []
   const review: EpisodeReviewItem[] = []
   let clipStartUs = 0
@@ -346,11 +308,6 @@ function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], st
     }
     const { placed, cut } = placeShotCues(state.cues, shot.window, clipStart)
     const dropped = new Set<number>()
-    if (!clockReview) {
-      for (const cue of placed) placedCues.push(cue)
-      clipStartUs += durationUs
-      continue
-    }
     for (const row of cut) {
       const entry = clockItem('cut_by_trim', row)
       review.push(entry)
@@ -423,9 +380,8 @@ async function publish(episode: ResolvedEpisode, text: string, rulesSha: string,
     && receipt.source_clock_sha256 === sourceClockSha256(episode.code, await subtitleClockRows(episode.clock, signal, hashFile))) {
     return moved
   }
-  const jingliu = new Map(episode.shots.flatMap(shot => shot.jingliu === undefined ? [] : [[shot.shot, shot.jingliu] as const]))
   await writeSubtitleClock(episode.files.srt, text, episode.code, episode.clock, undefined,
-    { producer: PRODUCER, rules_sha256: rulesSha, review_pending: pending, inputs, ...(jingliu.size === 0 ? {} : { jingliu }) }, hashFile)
+    { producer: PRODUCER, rules_sha256: rulesSha, review_pending: pending, inputs }, hashFile)
   await writeFileAtomic(episode.files.srt, text, { mode: 0o600, dirMode: 0o700 })
   return moved
 }

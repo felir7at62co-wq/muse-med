@@ -74,7 +74,7 @@ export const AGENT_SESSION_TITLE_MAX = 80
 // Muse: tools only the owner may confirm, on DSH's own card in the Bot's chat in Muse. Approvals of these
 // never reach the team's own answers, which chat apps and the phone use (approvals.js). A request that
 // spends money carries `money: true` (`approval.requestMoney`) and is kept from them the same way.
-export const OWNER_ONLY_TOOLS = new Set(['company_credit', 'spend_limit'])
+export const OWNER_ONLY_TOOLS = new Set(['spend_limit'])
 export const TEAM_TOOLS = [
   'list_bots', 'message_bot', 'stop_bot', 'im_send', 'im_history', 'im_idle_bots', 'create_bot', 'update_bot', 'list_bot_models',
   'create_group', 'update_group', 'delete_group', 'group_todo', 'post_to_group', 'ask_user', 'show_view',

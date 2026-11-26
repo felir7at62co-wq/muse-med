@@ -15,8 +15,8 @@ const said = source => ({ role: 'user', source })
 const TYPED = said({ kind: 'user', rpcId: PAGE })
 const ANSWERED = { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }
 const FEISHU = said({ kind: 'user', rpcId: `im:feishu:${PAGE}` })
-const OWNERS = ['spending', 'jingliu_project', 'jingliu_shots']
-const TEAM = ['transcription_board', 'script_library']
+const OWNERS = ['spending']
+const TEAM = ['transcription_board']
 const ALL = [...OWNERS, ...TEAM].sort()
 
 // A team of a Main Bot (a), another Bot (b) and a group of both, and Sessions of no Bot.

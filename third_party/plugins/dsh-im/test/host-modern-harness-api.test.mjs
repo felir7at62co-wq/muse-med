@@ -1341,21 +1341,21 @@ function competitiveApprovalFixture({ native = new Promise(() => {}), deliver, t
 }
 
 test('an owner-only confirmation goes to Web alone, even with a chat synced with the Session', async () => {
-  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'company_credit' });
+  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'spend_limit' });
   assert.equal(await f.result, 'allowed-once');
   assert.equal(f.offered(), undefined);
   assert.equal(f.nativeSignal(), f.turn.signal);
 });
 
 test('a request that spends money goes to Web alone, whatever tool it names', async () => {
-  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'jingliu_run', money: true });
+  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'paid_render', money: true });
   assert.equal(await f.result, 'allowed-once');
   assert.equal(f.offered(), undefined);
   assert.equal(f.nativeSignal(), f.turn.signal);
 });
 
 test('only `money: true` itself keeps a request from the chats', async () => {
-  const f = competitiveApprovalFixture({ native: new Promise(() => {}), toolName: 'jingliu_run', money: false });
+  const f = competitiveApprovalFixture({ native: new Promise(() => {}), toolName: 'paid_render', money: false });
   const offered = await f.completion;
   assert.equal(offered.sessionId, 'session');
 });

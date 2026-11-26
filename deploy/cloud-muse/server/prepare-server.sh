@@ -258,14 +258,10 @@ L, N = ids(live), ids(nxt)
 print('rows (id: lines): live', len(re.findall(r'\bid:', live)), 'next', len(re.findall(r'\bid:', nxt)))
 print('ids only in next:', [i for i in N if i not in L] or 'none')
 print('ids only in live:', [i for i in L if i not in N] or 'none')
-need = {'muse-desktop-office': 'id: muse-desktop-office', 'jingliu-connection': 'id: jingliu-connection',
-        'workshop-connection': 'id: workshop-connection', 'feishu-channel row': 'id: feishu-channel',
-        'feishuDshIm mapping': 'im_975ad889', 'workshop_script_editor keywords': 'workshop_script_editor',
+need = {'muse-desktop-office': 'id: muse-desktop-office', 'feishu-channel row': 'id: feishu-channel',
+        'feishuDshIm mapping': 'im_975ad889',
         'tailnet port': '19490', 'cloud-skills dir': 'cloud-skills'}
 bad = [k for k, v in need.items() if v not in nxt]
-m = re.search(r'id: jingliu-connection[\s\S]{0,900}?localMedia: (\w+)', nxt)
-print('jingliu-connection localMedia:', m.group(1) if m else 'not shown')
-if m and m.group(1) != 'false': bad.append('localMedia must be false on cloud')
 m = re.search(r'id: feishu-channel\n((?:\s{2,}.*\n){0,3})', nxt)
 print('feishu-channel row:', (m.group(1) if m else 'not found').strip().replace('\n', ' | '))
 if m and 'disabled: true' in m.group(1): bad.append('feishu-channel disabled')

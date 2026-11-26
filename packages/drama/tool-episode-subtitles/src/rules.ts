@@ -1,9 +1,9 @@
 /**
  * The shared correction and layout rules, run as the vendored Python module through one managed process per call.
  *
- * The rule files are byte copies of Jingliu's modules (`verify-subtitle-rules-copy`). Their digest is computed here
- * the same way `run.py` computes it, so per-shot caches can be checked before any process starts, and a result whose
- * reported digest differs is refused.
+ * The rule files ship in `@deepseek-ai/dsh-drama-skills`. Their digest is computed here the same way `run.py`
+ * computes it, so per-shot caches can be checked before any process starts, and a result whose reported digest
+ * differs is refused.
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'

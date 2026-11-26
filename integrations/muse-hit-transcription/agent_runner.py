@@ -190,39 +190,11 @@ class MuseCloud:
         """How the session's last turn ended, read from its own log: see `turn_outcome`."""
         return turn_outcome(self.log_lines(session))
 
-    def tool_results(self, session, name):
-        """The JSON results of every successful call of tool `name` in the session, oldest first."""
-        return tool_results(self.log_lines(session), name)
-
 
 def unix_timestamp(value):
     """systemd's `--timestamp=unix` form (`@1795417523`) as epoch seconds; 0.0 for anything else."""
     match = re.fullmatch(r"@(\d+)", value.strip())
     return float(match.group(1)) if match else 0.0
-
-
-def tool_results(lines, name):
-    """Parsed JSON text of each `tool/result` answering a `tool/call` of `name` in a session log."""
-    calls, results = set(), []
-    for line in lines:
-        if '"tool/' not in line:
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        data = event.get("data") or {}
-        if event.get("type") == "tool/call" and data.get("name") == name:
-            calls.add(data.get("callId"))
-        elif event.get("type") == "tool/result" and (data.get("message") or {}).get("toolCallId") in calls:
-            for part in (data.get("message") or {}).get("content") or []:
-                try:
-                    value = json.loads(part.get("text", "")) if isinstance(part, dict) else None
-                except ValueError:
-                    continue
-                if isinstance(value, dict):
-                    results.append(value)
-    return results
 
 
 def turn_outcome(lines):
@@ -282,16 +254,6 @@ def follow_up_prompt(problems):
     rows = [f"- 第{number}集：{'；'.join(issues)}" for number, issues in sorted(problems.items())]
     return ("这一批还有几集没达到交付要求：\n" + "\n".join(rows) +
             "\n请补齐后再告诉我结果。我不在，不要等我回复，遇到问题自己判断处理。")
-
-
-def library_prompt(library_title, title, key, last):
-    """The request to store episodes 1–`last` as one version of the drama's library entry."""
-    files = "、".join(f"episodes/第{n}集.md" for n in range(1, last + 1))
-    return (f"把《{title}》第1–{last}集的剧本定稿入库到剧本工坊的定稿库。用户已经同意入库，参数也定好了，不用再问用户：\n"
-            "- 用工具 script_finalize（在剧本工坊能力下，没看到就用 tool_search 找）；按要求先加载它需要的技能。\n"
-            f"- title：{library_title}\n- files：按集排好的 {last} 个文件：{files}\n- rights：授权改编\n"
-            f"- origin：hongguo:{key}\n- origin_title：{title}\n- kind 和 style 用默认值\n"
-            "不要改剧本内容，也不要做别的事。完成后告诉我返回的剧本 id、版本号、是否新文本。我不在，不要等我回复。")
 
 
 def asr_wait_prompt(problems):
@@ -537,7 +499,6 @@ class Production:
     def summary(self, state):
         return {"seriesId": state["seriesId"], "title": state.get("title"), "retries": state.get("retries", 0),
                 "episodes": len(state.get("media") or []) or state.get("episodes"), "workspace": state.get("workspace"),
-                "library": state.get("library"),
                 "batches": [{"episodes": name, "done": batch.get("done", False), "followUps": batch.get("followUps", 0),
                              "resumes": batch.get("resumes", 0), "asrWaits": batch.get("asrWaits", 0),
                              "session": batch.get("session")} for name, batch in state.get("batches", {}).items()]}
@@ -850,7 +811,6 @@ class Production:
                 self.save_state(key, state)
                 self.log(event="batch-done", series=key, episodes=f"{first}-{last}", followUps=batch["followUps"],
                          resumes=batch.get("resumes", 0), asrWaits=batch.get("asrWaits", 0))
-                self.store_in_library(key, title, workspace, last, state, lease)
                 return
             waiting = {n: issues for n, issues in missing.items() if measures[n]["speechPending"]}
             if missing and waiting == missing and time.time() < self.window_end(batch):
@@ -873,36 +833,6 @@ class Production:
             batch["promptedAt"] = batch["windowAt"] = time.time()
             self.save_state(key, state)
             self.log(event="batch-follow-up", series=key, episodes=f"{first}-{last}", problems=len(problems))
-
-    def store_in_library(self, key, title, workspace, last, state, lease):
-        """Store episodes 1–`last` as a new version of the drama's Workshop library entry, in a short session of its
-        own. A failure is logged and recorded, not raised: the next batch stores every episode again."""
-        library = self.cfg.get("library") or {}
-        if not library.get("enabled"):
-            return
-        library_title = library.get("title", "{title}【转写稿】").format(title=title)
-        session = None
-        try:
-            self.ready(lease)
-            session = self.muse.create(str(workspace), self.cfg["preset"])
-            self.muse.prompt(session, library_prompt(library_title, title, key, last))
-            deadline, quiet = time.time() + library.get("timeoutSeconds", 1200), 0
-            while time.time() < deadline and quiet < 2:
-                lease.check()
-                self.wait(self.cfg["pollSeconds"])
-                quiet = 0 if any(item.get("running") for item in self.muse.sessions() if item.get("sessionId") == session) else quiet + 1
-            stored = [row for row in self.muse.tool_results(session, "script_finalize") if row.get("episodes") == last]
-        except WorkError as error:
-            stored = []
-            self.log(event="library-failed", series=key, code=error.code, message=str(error)[:200])
-        if stored:
-            state["library"] = {"title": library_title, "id": stored[-1].get("id"), "version": stored[-1].get("version"),
-                                "episodes": last, "session": session}
-            self.log(event="library-stored", series=key, **{k: state["library"][k] for k in ("id", "version", "episodes")})
-        else:
-            state["libraryFailed"] = {"episodes": last, "session": session, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-            self.log(event="library-not-stored", series=key, episodes=last, session=session)
-        self.save_state(key, state)
 
     def window_end(self, batch):
         """Each counted request (the batch request, a follow-up) opens `batchTimeoutMinutes`; resumes do not."""

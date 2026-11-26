@@ -7,7 +7,7 @@
  */
 import {createHash} from 'node:crypto';
 
-export const WRITERS=['gateway','jingliu','workshop','desktop','studio','ops'];
+export const WRITERS=['gateway','desktop','studio','ops'];
 export const KINDS=['call','result'];
 export const CATEGORIES=['chat','asr','image','video','upscale','erase','tts','search','storage','other'];
 export const OUTCOMES=['ok','not_sent','rejected','failed_billed','unknown','interrupted'];

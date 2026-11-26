@@ -527,10 +527,6 @@ def static_checks(release, results):
         record('station-events.js reads MUSE_STATION_EVENTS_BOT', station.exists() and 'MUSE_STATION_EVENTS_BOT' in station.read_text())
     record('DSH_PRIMARY_RUNTIME set and present', env.get('DSH_PRIMARY_RUNTIME') and os.path.isdir(env['DSH_PRIMARY_RUNTIME']))
     record('MUSE_DESKTOP_HOST not set (cloud keeps no studio media files)', 'MUSE_DESKTOP_HOST' not in env)
-    jl = pathlib.Path(release) / 'packages/drama/jingliu-connection/lib'
-    record('jingliu-connection has localVideo', any('localVideo' in p.read_text(errors='ignore') for p in jl.glob('*.js')))
-    dpatch = pathlib.Path(release) / 'apps/desktop-host/config/desktop.cordis.patch.yml'
-    record('workshop_script_editor in the release desktop patch', dpatch.exists() and 'workshop_script_editor' in dpatch.read_text())
     config = pathlib.Path('/opt/muse/cloud/config/cloud.patch.yml').read_text()
     record('cloud.patch.yml keeps muse-desktop-office, feishu-channel and feishuDshIm',
            'id: muse-desktop-office' in config and re.search(r'id: feishu-channel\n\s+disabled: false', config) and 'feishuDshIm:' in config)

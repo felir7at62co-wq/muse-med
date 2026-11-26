@@ -1,9 +1,0 @@
-version: 1
-scenario: muse-workshop-script-editor
-profile: headless
-composition: muse-workshop-script-editor
-recording: authored
-writerOutput: true
-header:
-  class: muse-workshop-script-editor
-  pin: true

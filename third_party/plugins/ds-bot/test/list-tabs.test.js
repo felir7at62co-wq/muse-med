@@ -1,4 +1,4 @@
-// Muse: a Jingliu project, a finalized script or a data platform opens as a tab of the Bot's
+// Muse: a data platform opens as a tab of the Bot's
 // panel (team-actions.js); closing the tab in view goes back to the list it came from.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -11,8 +11,6 @@ const store = (value) => {
 const actionsOn = ui => teamActions({ call: async () => ({}), after: promise => promise, partFor: id => id, roster: store({ byId: {}, roomsById: {} }), ui, live: {}, cards: {}, heldCards: {}, turnClock: {}, panelFolded: () => false })
 
 for (const [open, close, key, prefix, list] of [
-  ['openJingliuProject', 'closeJingliuProject', 'jingliuTabs', 'jingliu', 'jingliu'],
-  ['openScript', 'closeScript', 'scriptTabs', 'script', 'scripts'],
   ['openDataPlatform', 'closeDataPlatform', 'dataTabs', 'data', 'data'],
 ]) {
   test(`${open} adds one tab per entry, renames a reopened one and shows it`, () => {

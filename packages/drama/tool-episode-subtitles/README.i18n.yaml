@@ -3,29 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/drama/tool-episode-subtitles/README.md
 /:
-  en: b389e6b711a453d4
-  zh: 3b25894b8c5bb324
+  en: 5ce42bc00b799900
+  zh: 5137eebe5d899498
 /deepseek-ai-dsh-tool-episode-subtitles:
   en: aabe350808cb8c68
   zh: ce695d977cd188a7
 /deepseek-ai-dsh-tool-episode-subtitles/summary:
-  en: 9918e2eceb9632fd
-  zh: 530e9acf6f821148
+  en: 7deeb2baec892f10
+  zh: 22797c89fe5a2d11
 /deepseek-ai-dsh-tool-episode-subtitles/table-of-contents:
   en: d152484eb41ac6b4
   zh: f0f7f88fe2f53b05
 /deepseek-ai-dsh-tool-episode-subtitles/use-this-package:
-  en: d0dd1b33a049e39a
-  zh: a8b6980cfa5d7fd4
+  en: cf662c3420c58caf
+  zh: 05ad0b2c3257acbf
 /deepseek-ai-dsh-tool-episode-subtitles/use-this-package/methods-and-files:
-  en: 75500950f71e7969
-  zh: 840701ccd9059152
-/deepseek-ai-dsh-tool-episode-subtitles/use-this-package/jingliu-projects:
-  en: 9bbdcb5397ac6734
-  zh: 17c6989327935720
+  en: e5df6f5f87ca4159
+  zh: 23930b67b8158477
 /deepseek-ai-dsh-tool-episode-subtitles/understand-the-implementation:
-  en: 852ff791b2833b6e
-  zh: 9ad3558c90b1cf85
+  en: 28617e2bf75f3c65
+  zh: ddd4606483821538
 /deepseek-ai-dsh-tool-episode-subtitles/further-exploration:
   en: 7224bac4abd1c18e
   zh: 06f57b7a93ed031c
@@ -36,8 +33,8 @@
   en: 0eeb2b74a4e2926a
   zh: ce252b17bf672c1d
 /deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema/what-the-model-sees:
-  en: 64c5f46c2b1424e7
-  zh: 73c706dfc3763ce3
+  en: dfd40ba805a18538
+  zh: 5399b39825cf2064
 /deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema/token-effect:
   en: 6727ad8de10d5953
   zh: ff897a67609d90de
@@ -45,8 +42,8 @@
   en: dd43dc0469d4522b
   zh: cbd09eeac77fb61d
 /deepseek-ai-dsh-tool-episode-subtitles/known-limitations-and-deferred-work:
-  en: 4cd88e2d13ed1fe2
-  zh: 7161bd9ff22c9662
+  en: 8e7376cdc90836a7
+  zh: 6bf40cc314ae7cd7
 /deepseek-ai-dsh-tool-episode-subtitles/known-limitations-and-deferred-work/dev-note:
-  en: f8212e20924ecf07
-  zh: 0ff954abce928a75
+  en: 295bdc2ebeb651a3
+  zh: 5aeb7af53ae735d7

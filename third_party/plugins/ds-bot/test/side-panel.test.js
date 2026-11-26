@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
-import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, platformOfTab, projectOfTab, scriptOfTab, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
+import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, platformOfTab, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
 
 // The strip shows whenever the Bot has a browser tab or a side chat; side chats
 // need no browser bridge, so DSH Web gets them too.
@@ -17,12 +17,12 @@ test('the strip shows with only side chats and no browser', () => {
 
 // Muse: the tab row under a Bot's name, and the round tools beside its gear.
 test('the row holds the details and the browser, then what the plugins and the desktop offer', () => {
-  const all = { bot: true, canBrowse: true, canScripts: true, canJingliu: true, canAssets: true, canData: true }
-  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'scripts', 'jingliu', 'assets', 'data'])
+  const all = { bot: true, canBrowse: true, canAssets: true, canData: true }
+  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'assets', 'data'])
   assert.deepEqual(drawerTabs({ bot: true }), ['details'])
   assert.deepEqual(drawerTabs({ ...all, bot: false }), [])
   // A group opens the libraries; the browser stays a Bot's own.
-  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'scripts', 'jingliu', 'assets', 'data'])
+  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'assets', 'data'])
   assert.deepEqual(drawerTabs({ room: true }), ['details'])
 })
 
@@ -41,14 +41,12 @@ test('a data tab key names its open platform, and Data stays the row tab while o
   assert.equal(listTabOf('data:fanqie'), 'data')
 })
 
-test('a drawer tab is the details unless the state names a row tab or an open Jingliu project', () => {
+test('a drawer tab is the details unless the state names a row tab; a retired destination opens on Details', () => {
   assert.equal(drawerTabOf(undefined), 'details')
   assert.equal(drawerTabOf('settings'), 'details')
   assert.equal(drawerTabOf('nope'), 'details')
   assert.equal(drawerTabOf('assets'), 'assets')
-  assert.equal(drawerTabOf('jingliu:p1'), 'jingliu:p1')
-  assert.equal(projectOfTab('jingliu:p1'), 'p1')
-  assert.equal(projectOfTab('jingliu'), null)
+  for (const retired of ['jingliu', 'jingliu:p1', 'scripts', 'script:42']) assert.equal(drawerTabOf(retired), 'details')
 })
 
 test('a terminal tab key names its open terminal, and the Bot tab goes back to the list it came from', () => {
@@ -56,7 +54,6 @@ test('a terminal tab key names its open terminal, and the Bot tab goes back to t
   assert.equal(terminalOfTab('terminal:t1'), 't1')
   assert.equal(terminalOfTab('terminal'), null)
   assert.equal(listTabOf('terminal:t1'), 'terminal')
-  assert.equal(listTabOf('jingliu:p1'), 'jingliu')
   assert.equal(listTabOf('files'), 'files')
   assert.equal(listTabOf(undefined), 'details')
 })
@@ -222,13 +219,4 @@ test('a stored failure renders under the input and typing clears it', () => {
   input.props.onChange({ target: { value: 'next' } })
   assert.deepEqual(calls.draft, [['next']])
   assert.deepEqual(calls.fail, [[null]])
-})
-
-// Muse: a finalized script opens as its own panel tab, like a Jingliu project.
-test('a script tab key names its open script, and the Bot tab goes back to the script list', () => {
-  assert.equal(drawerTabOf('scripts'), 'scripts')
-  assert.equal(drawerTabOf('script:42'), 'script:42')
-  assert.equal(scriptOfTab('script:42'), '42')
-  assert.equal(scriptOfTab('scripts'), null)
-  assert.equal(listTabOf('script:42'), 'scripts')
 })

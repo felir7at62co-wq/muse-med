@@ -44,6 +44,12 @@ it.each([
   expect(issues(record(ordinary, attempt))).toEqual(['Reconciliation must retain its existing human input anchor without forwarding it'])
 })
 
+it('reads a stored assignment carrying an unrecognized production field and drops the field', () => {
+  const task = schema.parse(record({ ...ordinary, studioProject: { owner: 'studio-user', id: 'film-1', title: '雨夜' } }))
+  expect(latest(task)).not.toHaveProperty('studioProject')
+  expect(latest(task).status).toBe('running')
+})
+
 it('fails loudly when a task has no assignment revision', () => {
   const task = schema.parse(record(ordinary))
   expect(() => latest({ ...task, attempts: [] })).toThrow('Task has no assignment revisions')

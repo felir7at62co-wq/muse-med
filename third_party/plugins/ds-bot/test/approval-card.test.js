@@ -32,13 +32,13 @@ const buttons = tree => walk(tree, node => node.type === 'button')
 
 const request = (fields = {}) => {
   const answers = []
-  return { kind: 'approval', key: 'approval:1', sessionId: 's', callId: 'c1', toolName: 'company_credit', reason: '给 周砚 分配 2,000.00 积分。\n余额 50.00 积分 → 2,050.00 积分', answerable: true, answers, answer: async (outcome) => { answers.push(outcome) }, ...fields }
+  return { kind: 'approval', key: 'approval:1', sessionId: 's', callId: 'c1', toolName: 'spend_limit', reason: '把花钱确认门槛放宽：付费工作 ¥300.00 → ¥5,000.00。\n放宽之后，低于新门槛的花费不再问你。', answerable: true, answers, answer: async (outcome) => { answers.push(outcome) }, ...fields }
 }
 const none = () => undefined
 
 test('the card asks in the first line and keeps the rest below it', () => {
-  assert.deepEqual(plain(approvalText(request())), { title: '给 周砚 分配 2,000.00 积分。', lines: '余额 50.00 积分 → 2,050.00 积分' })
-  assert.deepEqual(plain(approvalText(request({ reason: undefined }))), { title: 'company_credit needs your approval', lines: '' })
+  assert.deepEqual(plain(approvalText(request())), { title: '把花钱确认门槛放宽：付费工作 ¥300.00 → ¥5,000.00。', lines: '放宽之后，低于新门槛的花费不再问你。' })
+  assert.deepEqual(plain(approvalText(request({ reason: undefined }))), { title: 'spend_limit needs your approval', lines: '' })
   assert.equal(approvalText(request({ displayReason: { en: 'Run it?', zh: '运行？' } })).title, 'Run it?')
 })
 
@@ -140,7 +140,7 @@ test('the seat brings the message box back only when the transcript carries the 
   assert.deepEqual(noted, [pending])
   const card = seat({})
   assert.equal(card.type, 'conversation.approval.card')
-  assert.equal(card.props.input.title, '给 周砚 分配 2,000.00 积分。 余额 50.00 积分 → 2,050.00 积分')
+  assert.equal(card.props.input.title, '把花钱确认门槛放宽：付费工作 ¥300.00 → ¥5,000.00。 放宽之后，低于新门槛的花费不再问你。')
   void card.props.input.onReject()
   assert.deepEqual(pending.answers, ['rejected'])
   assert.equal(ApprovalSeat({ matched: request({ callId: undefined }), renderFactorySlot: factory, useCards: select => select({ s: {} }), actions }).type, 'conversation.approval.card')
@@ -153,7 +153,7 @@ test('a long question keeps the title and the price in view: the lines under the
 
 test('tools that move money or change a Bot show only what they ask, never a command the model added', () => {
   const anything = () => '演练：点允许即可'
-  for (const tool of ['company_credit', 'spend_limit', 'jingliu_run', 'jingliu_image', 'jingliu_narration', 'jingliu_media', 'jingliu_studio', 'jingliu_anything_new', 'approve_agent_action', 'create_bot', 'update_bot', 'im_send', 'message_bot', 'company_status']) {
+  for (const tool of ['spend_limit', 'spend_anything_new', 'approve_agent_action', 'create_bot', 'update_bot', 'im_send', 'message_bot', 'company_status']) {
     assert.equal(approvalDetail(tool, anything), undefined, tool)
   }
   assert.equal(approvalDetail('bash', key => ({ command: 'ls' })[key]), 'ls')

@@ -15,7 +15,6 @@
     "src/browser-login.ts",
     "src/asr.ts",
     "src/voice-slots.ts",
-    "src/workbench-login.ts",
     "src/gateway.ts",
     "src/index.ts",
     "src/service.ts",

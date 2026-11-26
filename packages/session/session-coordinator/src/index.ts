@@ -6,7 +6,6 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type {} from '@deepseek-ai/dsh-muse-account'
-import type {} from '@deepseek-ai/dsh-jingliu-connection'
 import { greetRouter, routerProfile, type RouterProfile } from './opening.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
@@ -276,10 +275,10 @@ export class SessionCoordinator extends TypertRemoteService {
       if (greet) {
         if (account) {
           if ((await account.status({})).state === 'signed-in') {
-            ticket = 'login-' + await account.workbenchIdentity()
+            ticket = 'login-' + await account.loginIdentity()
             try { person = routerProfile(await account.details({ limit: 1 })) }
             catch (error) { this.ctx.logger.debug('Router profile unavailable: %s', error instanceof Error ? error.name : 'gateway') }
-            if (ticket !== 'login-' + await account.workbenchIdentity()) throw new Error('Muse account changed while opening its conversation')
+            if (ticket !== 'login-' + await account.loginIdentity()) throw new Error('Muse account changed while opening its conversation')
           }
         }
         this.entryKey = person ? 'account-' + person.id : ticket ?? 'guest'
@@ -304,7 +303,7 @@ export class SessionCoordinator extends TypertRemoteService {
       const result = await this.ctx.sessionController.resolveAgent(id)
       if ('error' in result) throw result.error
       if (ticket && account) {
-        if (ticket !== 'login-' + await account.workbenchIdentity()) throw new Error('Muse account changed while opening its conversation')
+        if (ticket !== 'login-' + await account.loginIdentity()) throw new Error('Muse account changed while opening its conversation')
         if (this.entry.get(ticket) !== id) await this.entry.put(ticket, id)
       }
       if (greet && greetRouter(result.agent, person)) await this.ctx.sessions.flush(result.agent.session)
@@ -609,14 +608,6 @@ export class SessionCoordinator extends TypertRemoteService {
       if ([...this.table.entries()].some(([, task]) => latest(task).sessionId === target && reservesWorker(latest(task)))) {
         throw new Error('Worker already has an unsettled task; create a fresh Session')
       }
-      const studio = this.ctx.get('jingliuConnection')
-      const project = await studio?.assignmentProject(main.id)
-      if (studio && targetHeader) {
-        const existingProject = await studio.assignmentProject(target)
-        if (existingProject && (existingProject.owner !== project?.owner || existingProject.id !== project?.id)) {
-          throw new ToolArgsError(['Choose a worker for the current production or create a new Session'])
-        }
-      }
       let videoKey = previous === undefined ? null : latest(previous).videoKey
       if (this.config.inheritJubianVideoSelection) {
         const video = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => event.type === 'jubian/video-selection')
@@ -632,7 +623,6 @@ export class SessionCoordinator extends TypertRemoteService {
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           sessionId: target, createSession, cwd, sourceCwd: main.session.header.cwd ?? null, videoKey,
-          ...(project && { studioProject: project }),
           status: 'dispatching', report: null, issue: null, notifiedStatus: null,
         }],
       }
@@ -710,7 +700,7 @@ export class SessionCoordinator extends TypertRemoteService {
         briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
         noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
         sessionId: attempt.sessionId, createSession: false, cwd: attempt.cwd, sourceCwd: main.session.header.cwd ?? null,
-        videoKey: attempt.videoKey, ...(attempt.studioProject && { studioProject: attempt.studioProject }), status: 'reconciling', report: null, issue: null, notifiedStatus: null, reconciliation,
+        videoKey: attempt.videoKey, status: 'reconciling', report: null, issue: null, notifiedStatus: null, reconciliation,
       }] }
       await this.humanInputs(task)
       await this.save(task)
@@ -1175,11 +1165,6 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       return { ...createUserMessage({ source: source.message.source, content: source.message.content }), id }
     })
-    if (attempt.studioProject) {
-      const studio = this.ctx.get('jingliuConnection')
-      if (!studio) throw new Error('The assigned production requires the Jingliu connection')
-      await studio.inheritProject(worker.id, attempt.studioProject)
-    }
     if (attempt.videoKey !== null) {
       const video = worker.ctx.get('jubianVideoSelection')
       if (video === undefined) throw new Error('Worker cannot preserve the selected video model. This recorded task requires the Jubian video-selection service.')
@@ -1197,7 +1182,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const message: UserMessage = {
       ...createUserMessage({
         source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment', sender: task.owner, taskId: task.id, revision: attempt.revision },
-        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\n${attempt.studioProject ? 'Confirmed Jingliu production: ' + JSON.stringify({ id: attempt.studioProject.id, title: attempt.studioProject.title }) + '\n' : ''}Routing note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\nVerified original human messages follow separately and verbatim. Prior context cannot broaden its authorization. Perform the work here. ${questions} Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n` }],
+        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\nVerified original human messages follow separately and verbatim. Prior context cannot broaden its authorization. Perform the work here. ${questions} Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n` }],
       }), id: attempt.briefId,
     }
     worker.inject(message)
@@ -1399,7 +1384,7 @@ export class SessionCoordinator extends TypertRemoteService {
       reason: `Revision ${previous.revision} ended ${previous.status} without a human to answer.`,
       sourceSeq: previous.sourceSeq, messageId, forwardedIds: [], briefId: fresh(), noticeId: fresh(),
       sessionId: SessionId(`session-${randomUUID()}`), createSession: true, cwd: previous.cwd, sourceCwd: previous.sourceCwd,
-      videoKey: previous.videoKey, ...(previous.studioProject && { studioProject: previous.studioProject }), status: 'dispatching', report: null, issue: null, notifiedStatus: null,
+      videoKey: previous.videoKey, status: 'dispatching', report: null, issue: null, notifiedStatus: null,
       redispatch: { after: previous.status },
     }] }
     const originals = await this.humanInputs(next)

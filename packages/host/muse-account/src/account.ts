@@ -1,5 +1,6 @@
 /** Account operations shared by the Desktop Remote service and status-only MCP child. */
 
+import { createHash } from 'node:crypto'
 import { clearMuseSessionIfUnchanged, readMuseSession, writeMuseSession } from './session.ts'
 import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
@@ -114,6 +115,16 @@ export class MuseAccountController {
       cookie, baseUrl: this.options.baseUrl,
     })
     return { outcome, status: signedIn(identity, true) }
+  }
+
+  /**
+   * Identify the saved login locally, without a network request.
+   * @returns A private hash of the gateway origin, cookie and session revision that changes whenever the saved session is replaced.
+   */
+  async loginIdentity(): Promise<string> {
+    const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
+    if (stored === null) throw new MuseGatewayError('invalid-credentials')
+    return createHash('sha256').update(JSON.stringify([this.options.baseUrl, stored.cookie, stored.revision])).digest('hex')
   }
 
   /**

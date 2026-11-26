@@ -787,24 +787,6 @@ export type HeaderPresentation = 'standard' | 'floating'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-conversation -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-jingliu -->
-<a id="deepseek-aidsh-client-ui-jingliu"></a>
-
-## `@deepseek-ai/dsh-client-ui-jingliu`
-
-- `source`: [`packages/client/ui-jingliu/src/config.ts:5`](../packages/client/ui-jingliu/src/config.ts)
-
-```ts config-catalog
-/** Public page configuration exposed to the desktop renderer. */
-export interface Config {
-  /** HTTPS studio origin or HTTP loopback origin for a local studio. */
-  studioOrigin?: string
-  /** HTTPS workshop origin or HTTP loopback origin for a local script workshop. */
-  workshopOrigin?: string
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-jingliu -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->
 <a id="deepseek-aidsh-client-ui-muse-account"></a>
 
@@ -2369,43 +2351,6 @@ export interface TlsConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-webserver -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-jingliu-connection -->
-<a id="deepseek-aidsh-jingliu-connection"></a>
-
-## `@deepseek-ai/dsh-jingliu-connection`
-
-- `inject`: `commands`
-- `source`: [`packages/drama/jingliu-connection/src/index.ts:55`](../packages/drama/jingliu-connection/src/index.ts)
-
-```ts config-catalog
-/** Limits and server address for this installation. */
-export interface Config {
-  /** HTTPS studio origin or HTTP loopback origin used for the ShotFlow API. */
-  studioOrigin?: string
-  /** Maximum time in milliseconds for one JSON request, including its response body. */
-  timeoutMs?: number
-  /** Read the isolated test session from the Host environment on a loopback deployment. */
-  localPreviewToken?: boolean
-  /**
-   * Keep studio media as files on this computer: thumbnails in a Host cache folder, videos and tool downloads in
-   * `<workspace>/jingliu/<project>`. Only the desktop Host enables it; otherwise media is read into memory, within
-   * fixed bounds, and never written to disk.
-   */
-  localMedia?: boolean
-  /** Exact `host[:port]` values of presigned object-storage links the Host may download from or upload to. */
-  mediaHosts?: string[]
-  /** Simultaneous media downloads. */
-  mediaDownloads?: number
-  /** Bytes of viewed media one folder keeps before its least recently used files are removed; tool and draft files never count. */
-  mediaCacheBytes?: number
-  /** Largest download accepted when the studio does not state a file's size. */
-  mediaMaxBytes?: number
-  /** Maximum duration of one media download or upload, in milliseconds. */
-  mediaTimeoutMs?: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-jingliu-connection -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 <a id="deepseek-aidsh-jobs-local"></a>
 
@@ -3183,6 +3128,8 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
+  readonly administrators: boolean
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
@@ -3920,7 +3867,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-coordinator`
 
 - `inject`: `agents` · `sessions` · `sessionQuery` · `sessionController` · `workspaceController` · `storageDomain` · `workspaceRegistry` · `jobs` · `typert` · `tools` · `sessionProjections`
-- `source`: [`packages/session/session-coordinator/src/index.ts:83`](../packages/session/session-coordinator/src/index.ts)
+- `source`: [`packages/session/session-coordinator/src/index.ts:82`](../packages/session/session-coordinator/src/index.ts)
 
 ```ts config-catalog
 /** Deployment choices for the optional coordination plugin. */
@@ -5376,7 +5323,7 @@ export interface DeliverySubtitleVisual {
 ## `@deepseek-ai/dsh-tool-episode-subtitles`
 
 - `inject`: `tools` · `museAccount` · `subprocess` · `systemPrompt`
-- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:26`](../packages/drama/tool-episode-subtitles/src/index.ts)
+- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:23`](../packages/drama/tool-episode-subtitles/src/index.ts)
 
 ```ts config-catalog
 /** Deployment settings; Desktop passes its bundled runtime and media executables. Omitted limits take the schema defaults. */
@@ -5389,8 +5336,6 @@ export interface Config extends Partial<EpisodeSubtitlesSettings> {
   readonly maxChars?: number
   /** Width of a space relative to one character when counting cue length. */
   readonly spaceWidth?: number
-  /** Effective characters per cue of a Jingliu project's preview, equal to the width Jingliu lays its cues out with. */
-  readonly jingliuMaxChars?: number
   /** Deadline of one rules process, in milliseconds. */
   readonly rulesTimeoutMs?: number
   /** Termination grace of the rules process, in milliseconds. */
@@ -5427,8 +5372,6 @@ export interface EpisodeSubtitlesSettings {
   readonly maxBatchInputs: number
   /** How long a call waits for another build of the same root, in milliseconds. */
   readonly lockWaitMs: number
-  /** Longest wait for one Jingliu subtitle job inside a call, in milliseconds. */
-  readonly jingliuJobWaitMs: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-episode-subtitles -->
@@ -6700,27 +6643,6 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-webhook-github -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workbench-connection -->
-<a id="deepseek-aidsh-workbench-connection"></a>
-
-## `@deepseek-ai/dsh-workbench-connection`
-
-- `source`: [`packages/drama/workbench-connection/src/index.ts:45`](../packages/drama/workbench-connection/src/index.ts)
-
-```ts config-catalog
-/** Server address and limits for this installation, after `WorkshopConnection.Config` applied its defaults. */
-export interface Config {
-  /**
-   * HTTPS or loopback Workshop origin, or `<Muse gateway>/jubengongfang` for the deployment served by the gateway.
-   * An absent origin leaves the connection unconfigured.
-   */
-  workshopOrigin?: string
-  /** Maximum time in milliseconds for one JSON request, including its response body. */
-  timeoutMs: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workbench-connection -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workflow-ptc -->
 <a id="deepseek-aidsh-workflow-ptc"></a>
 
@@ -6832,6 +6754,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-layout` | — | [`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-message-feedback` | — | [`packages/client/ui-message-feedback/src/index.ts`](../packages/client/ui-message-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-model-selection` | — | [`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-muse-data` | — | [`packages/client/ui-muse-data/src/index.ts`](../packages/client/ui-muse-data/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-muse-market` | — | [`packages/client/ui-muse-market/src/index.ts`](../packages/client/ui-muse-market/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-open-in-app` | — | [`packages/client/ui-open-in-app/src/index.ts`](../packages/client/ui-open-in-app/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-permission-presets` | — | [`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts) |
@@ -6913,10 +6836,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-tool-character-reference` | `tools` · `characterLibrary` · `settings` | [`packages/drama/tool-character-reference/src/index.ts`](../packages/drama/tool-character-reference/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
 | `@deepseek-ai/dsh-tool-executor-native` | `tools` | [`packages/core/tool-executor-native/src/index.ts`](../packages/core/tool-executor-native/src/index.ts) |
-| `@deepseek-ai/dsh-tool-jingliu` | `tools` · `jingliuConnection` | [`packages/drama/tool-jingliu/src/index.ts`](../packages/drama/tool-jingliu/src/index.ts) |
 | `@deepseek-ai/dsh-tool-schedule` | `tools` · `systemPrompt` | [`packages/schedule/tool-schedule/src/index.ts`](../packages/schedule/tool-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-tool-working-directory` | `tools` · `workingDirectory` | [`packages/session/tool-working-directory/src/index.ts`](../packages/session/tool-working-directory/src/index.ts) |
-| `@deepseek-ai/dsh-tool-workshop` | `tools` | [`packages/drama/tool-workshop/src/index.ts`](../packages/drama/tool-workshop/src/index.ts) |
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |

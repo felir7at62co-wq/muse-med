@@ -374,7 +374,7 @@ it('permits manuscript revision comparison through the real creation PTC policy'
   } finally { await f.ctx.fiber.dispose(); await rm(f.root, { recursive: true, force: true }) }
 })
 
-it.each(['jingliu_workflows', 'jingliu_run', 'jingliu_narration', 'dsh_im_return_file', 'muse_media_data', 'muse_media_download', 'muse_media_task', 'muse_media_import',
+it.each(['dsh_im_return_file', 'muse_media_data', 'muse_media_download', 'muse_media_task', 'muse_media_import',
   'drama_character_reference_project', 'drama_character_reference_view', 'drama_character_references'])(
   'permits the scoped %s binding through the real creation PTC policy', async (name) => {
     const f = await fixture()

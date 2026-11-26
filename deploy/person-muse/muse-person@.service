@@ -22,7 +22,7 @@ CPUQuota=200%
 MemoryHigh=1536M
 MemoryMax=2560M
 TasksMax=512
-# Under memory pressure the kernel ends a person's Muse before the account gateway or Jingliu.
+# Under memory pressure the kernel ends a person's Muse before the account gateway.
 OOMScoreAdjust=500
 NoNewPrivileges=yes
 CapabilityBoundingSet=

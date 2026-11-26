@@ -8,7 +8,7 @@ import { $, POP, SHAPE, arrange, clock, icon, make, noHover, play as animate, sa
 
 const composer = $<HTMLFormElement>('composer'), rail = $('rail'), wish = $<HTMLTextAreaElement>('wish'), send = $<HTMLButtonElement>('send'), talk = $('talk')
 
-/** Jingliu's own estimate for Seedance 2.0 at 720p (charge.py, pricing.py): whole seconds, at least 4, 46 yuan per million tokens. */
+/** A trial estimate for Seedance 2.0 at 720p: whole seconds, at least 4, 46 yuan per million tokens. */
 function quote(shots: readonly Shot[]): { fen: number; note: string } {
   const length = shots.reduce((sum, shot) => sum + Math.max(4, Math.round(shot.length / 1000)), 0)
   return { fen: Math.ceil(length * 1280 * 720 * 24 / 1024 * 4600 / 1e6), note: `Seedance 按 token 计：${String(shots.length)} 镜 / ${String(length)}s / 720p` }

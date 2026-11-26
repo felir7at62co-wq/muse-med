@@ -18,8 +18,6 @@ pre-commit:
       glob: '*.{ts,tsx,mts,cts,mjs}'
       exclude:
         - 'vendor/*/src/**'
-        # Script Workshop's imported frontend keeps the source that the cloud builds.
-        - 'services/workshop/frontend/**'
         # The imported data station keeps the source that the cloud builds.
         - 'services/data-station/**'
       run: node_modules/.bin/tsx scripts/run-oxlint.ts --config .oxlintrc.staged.json --fix --no-error-on-unmatched-pattern {staged_files}

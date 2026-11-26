@@ -1,20 +1,12 @@
 /** Verify the assembled short-drama prompt through the actual preset. */
 import assert from 'node:assert/strict'
 import { apply as mountPreset } from '../muse-editing-tool-catalog/editing-preset-fixture.mjs'
-import { importSnapshotModule } from '../muse-fixture-import.mjs'
-
-const Jingliu = await importSnapshotModule(
-  new URL('../../../packages/drama/tool-jingliu/src/index.ts', import.meta.url),
-  new URL('../../../packages/drama/tool-jingliu/lib/index.js', import.meta.url),
-)
 
 export const name = 'snapshot-short-drama-draft-ending'
 export const inject = ['agentPresets', 'tools', 'systemPrompt', 'llm', 'permissionPresets', 'credentials', 'sessionProjections']
 
 /** Mount the product preset and check the prompt sent to the replay model. */
 export async function apply(ctx) {
-  ctx.effect(() => ctx.provide('jingliuConnection', { async connection() { throw new Error('Catalog-only snapshot') } }))
-  await ctx.plugin(Jingliu).await()
   await mountPreset(ctx, { presetId: 'short-drama', hidePlatformShellTools: true })
   ctx.on('agent/created', ({ agent }) => {
     assert.equal(ctx.permissionPresets.current(agent.session), 'danger-full-access', 'new Muse session uses Full access')
@@ -27,12 +19,12 @@ export async function apply(ctx) {
     assert.ok(system.includes('你是 muse-med 短剧编导 Agent。\n\n'), 'short-drama identity')
     assert.ok(system.includes('符合当前模型实际时长范围'), 'model-specific component durations')
     assert.ok(system.includes('不因提示词长、镜头多、固定秒数机械拆包'), 'content determines package planning')
-    assert.ok(system.includes('查询 get_prompt_rules 和 preview_prompt'), 'use Jingliu project prompt rules')
+    assert.ok(system.includes('按项目的引用顺序及实际素材写法核对'), 'check the project reference order')
     assert.ok(system.includes('改动原稿须取得用户同意'), 'a refused generation cannot silently alter source')
     assert.ok(system.includes('用户只要预览时展示内容后停止'), 'preview remains read-only')
     assert.ok(system.includes('每镜按实际出镜的人物、场景、道具和声音核对参考'), 'shot-specific references')
     assert.ok(system.includes('切到对方反应时，延续说话人的声音和动作方向'), 'continuity across a reaction shot')
-    assert.ok(system.includes('用 get_shot 回读镜头最终保存的提示词'), 'verify real shot state')
+    assert.ok(system.includes('回读镜头最终保存的提示词'), 'verify real shot state')
     assert.ok(system.includes('只给已有成稿绑定素材时加载 muse-bind-existing-assets'), 'existing manuscript binding routes to its own skill')
     assert.ok(system.includes('站位图仅适用于场景固定、在场人物固定、人物位置保持不变的视频包'), 'positioning image criteria')
     assert.ok(system.includes('人物素材未指定版式时，默认使用16:9横版白底设定板'), 'default character sheet layout')
@@ -57,9 +49,7 @@ export async function apply(ctx) {
     assert.ok(shotReview, 'shot review tool retained')
     assert.ok(shotReview.description.includes('问题均作 warning'), 'shot review remains advisory')
     assert.ok(shotReview.description.includes('不硬拦截、不要求清零'), 'shot review does not block creative choices')
-    for (const name of ['jingliu_workflows', 'jingliu_run', 'jingliu_narration', 'muse_billing']) {
-      assert.ok(options.tools.some(tool => tool.name === name), name + ' available through Muse')
-    }
+    assert.ok(!options.tools.some(tool => tool.name.startsWith('jingliu_') || tool.name === 'muse_billing'), 'retired production tools are absent')
     assert.ok(!options.tools.some(tool => tool.name.startsWith('jubian_')), 'retired tool names are absent')
     for (const name of ['subagent', 'subagent_fork', 'send_message', 'interrupt_agent', 'list_agents']) {
       assert.ok(options.tools.some(tool => tool.name === name), name + ' available for delegated work')

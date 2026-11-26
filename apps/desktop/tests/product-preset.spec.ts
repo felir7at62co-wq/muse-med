@@ -31,7 +31,7 @@ it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', as
       { schema: entryListSchema }) as Array<{ id: string; name: string }>
     expect(productRows.map(row => row.id)).not.toContain('drama-gate')
     const desktopTools = loadOverlayPatches('muse-med', join(productRoot, '../config/desktop.cordis.patch.yml')).flatMap(row => row.insert ?? [])
-    expect(desktopTools).toContainEqual({ id: 'tool-jingliu', name: '@deepseek-ai/dsh-tool-jingliu' })
+    expect(desktopTools.map(row => row.name)).not.toContain('@deepseek-ai/dsh-tool-jingliu')
     // One registry row plus one adapter row per product composition directory: the
     // Desktop Host assembles its roster exactly this way, and nothing else may add a
     // preset — a shipped or personal preset is not discovered from any directory.
@@ -164,8 +164,7 @@ it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', as
     await expect(readFile(editingSkill, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readFile(`${editingSkill}.disabled`, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     expect(source).not.toMatch(/[CE]:\\|EDY|默认授权|自动授权/)
-    expect(prompt).toContain('jingliu_projects')
-    expect(prompt).toContain('jingliu_workflows')
+    expect(prompt).not.toContain('jingliu_')
   } finally {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })

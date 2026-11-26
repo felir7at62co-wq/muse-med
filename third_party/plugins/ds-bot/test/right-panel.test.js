@@ -118,7 +118,7 @@ const drawer = (sessionId, actions, liveRoster = roster, more = {}) => DetailsDr
   ...more,
 })
 // Muse: a row of tabs sits under the Bot's name, with each tab's content under it; an open
-// Jingliu project has a strip tab of its own and takes the drawer's whole height.
+// data platform has a strip tab of its own and takes the drawer's whole height.
 const tabButtons = (node, out = []) => {
   if (Array.isArray(node)) { for (const child of node) tabButtons(child, out); return out }
   if (node === null || typeof node !== 'object') return out
@@ -138,13 +138,13 @@ const find = (node, pick, out = []) => {
   return out
 }
 const identityOf = tree => find(tree, node => node.props?.className === 'bt-drawer-id')[0]
-const slots = { hasDrawerSlot: name => name === 'bot.drawer.scripts' || name === 'bot.drawer.jingliu' || name === 'bot.drawer.assets' }
+const slots = { hasDrawerSlot: name => name === 'bot.drawer.assets' }
 
-test('the row under the Bot\'s name lists the details, browser, scripts, Jingliu and the asset library; side chat, terminal and files are tools', () => {
+test('the row under the Bot\'s name lists the details, browser and the asset library; side chat, terminal and files are tools', () => {
   const picks = { newSideChat: [], newTerminal: [] }
   const actions = { ...slots, ...Object.fromEntries(Object.keys(picks).map(name => [name, (...args) => { picks[name].push([...args]) }])), canOpenTerminal: () => true }
   const tree = drawer('a', actions, { ...roster, browser: true }, { renderSlot: () => null })
-  assert.deepEqual(tabKeys(tree), ['details', 'browser', 'scripts', 'jingliu', 'assets'])
+  assert.deepEqual(tabKeys(tree), ['details', 'browser', 'assets'])
   assert.deepEqual(toolKeys(tree), ['side', 'terminal', 'files'])
   // Side chat and Terminal open in their own places; Files shows under the row.
   for (const button of toolButtons(tree).filter(button => ['side', 'terminal'].includes(button.props['data-tool-key']))) button.props.onClick()
@@ -176,26 +176,6 @@ test('the data tab lists platforms under the Bot\'s name; an open platform takes
   assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['a', { id: 'fanqie', title: '番茄小说' }]])
 })
 
-// Muse: the 剧本 tab lists finalized scripts; an open script, like a Jingliu project, takes the whole drawer.
-test('the scripts tab lists finalized scripts under the Bot\'s name; an open script takes the whole drawer', () => {
-  const opened = []
-  const drawn = []
-  const actions = { ...slots, openScript: (id, script) => opened.push([id, script]), quote: () => {} }
-  const renderSlot = (name, owner) => { drawn.push([name, owner]); return null }
-  const list = drawer('a', actions, roster, { startTab: 'scripts', renderSlot })
-  const script = drawer('a', actions, roster, { startTab: 'script:7', scripts: [{ id: '7', title: '好一个乖乖女' }], renderSlot })
-  assert.deepEqual(JSON.parse(JSON.stringify(drawn.map(([name, owner]) => [name, owner.sessionId, owner.script]))), [
-    ['bot.drawer.scripts', 'a', null],
-    ['bot.drawer.scripts', 'a', { id: '7', title: '好一个乖乖女' }],
-  ])
-  assert.equal(tabButtons(list).find(button => button.props['data-tab-key'] === 'scripts').props['aria-selected'], true)
-  assert.equal(identityOf(list).props.hidden, undefined)
-  assert.equal(identityOf(script).props.hidden, true)
-  assert.deepEqual(tabKeys(script), [])
-  drawn[0][1].openScript({ id: '8', title: '家里家外' })
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['a', { id: '8', title: '家里家外' }]])
-})
-
 // Muse: Computer is a tool in the capsule beside the gear, not a row tab; it shows its view under the Bot's name.
 test('the computer is a tool beside the gear where the desktop offers it', () => {
   const withComputer = { ...roster, computer: { enabled: true } }
@@ -215,13 +195,13 @@ test('a group\'s drawer lists the libraries the plugins fill; a plain conversati
   const drawn = []
   const renderSlot = (name, owner) => { drawn.push([name, owner.sessionId]); return null }
   const group = drawer('g', actions, roster, { renderSlot })
-  assert.deepEqual(tabKeys(group), ['details', ...['scripts', 'jingliu', 'assets', 'data'].filter(key => slots.hasDrawerSlot(`bot.drawer.${key}`))])
+  assert.deepEqual(tabKeys(group), ['details', ...['assets', 'data'].filter(key => slots.hasDrawerSlot(`bot.drawer.${key}`))])
   assert.equal(find(group, node => node.props?.['data-tool-key'] !== undefined).length, 0, 'no Bot tools on a group')
   assert.deepEqual(tabKeys(drawer('g', {})), [], 'without a library the group keeps its details alone')
   // A library tab in a group hands what it picks to the group's own message box.
   const quoted = []
-  drawer('g', { ...actions, quote: (...args) => quoted.push(args) }, roster, { startTab: 'jingliu', renderSlot: (name, owner) => { owner.compose('请出第 3 集'); return null } })
-  assert.deepEqual(JSON.parse(JSON.stringify(quoted)), [['g', '请出第 3 集', { plain: true }]])
+  drawer('g', { ...actions, quote: (...args) => quoted.push(args) }, roster, { startTab: 'assets', renderSlot: (_name, owner) => { owner.compose('参考图'); return null } })
+  assert.deepEqual(JSON.parse(JSON.stringify(quoted)), [['g', '参考图', { plain: true }]])
   assert.deepEqual(tabKeys(drawer('plain', actions, roster, { renderSlot })), [])
 })
 
@@ -230,26 +210,6 @@ test('the files tab shows the working folder\'s tree under the Bot\'s name', () 
   assert.equal(identityOf(files).props.hidden, undefined)
   assert.equal(find(files, node => typeof node.type === 'function' && node.type.name === 'FilesTree').length, 1)
   assert.equal(toolButtons(files).find(button => button.props['data-tool-key'] === 'files').props['aria-pressed'], true)
-})
-
-test('the Jingliu tab lists projects under the Bot\'s name; an open project takes the whole drawer', () => {
-  const opened = []
-  const drawn = []
-  const actions = { ...slots, openJingliuProject: (id, project) => opened.push([id, project]), quote: () => {} }
-  const renderSlot = (name, owner) => { drawn.push([name, owner]); return null }
-  const list = drawer('a', actions, roster, { startTab: 'jingliu', renderSlot })
-  const project = drawer('a', actions, roster, { startTab: 'jingliu:p1', projects: [{ id: 'p1', title: 'Bridge Lions' }], renderSlot })
-  // Values made in the bundle's realm compare by content.
-  assert.deepEqual(JSON.parse(JSON.stringify(drawn.map(([name, owner]) => [name, owner.sessionId, owner.project]))), [
-    ['bot.drawer.jingliu', 'a', null],
-    ['bot.drawer.jingliu', 'a', { id: 'p1', title: 'Bridge Lions' }],
-  ])
-  assert.equal(identityOf(list).props.hidden, undefined)
-  assert.equal(identityOf(project).props.hidden, true)
-  assert.deepEqual(tabKeys(project), [])
-  assert.equal(find(project, node => node.props?.['data-info-row'] === 'settings').length, 0, 'no settings gear on a project tab')
-  drawn[0][1].openProject({ id: 'p2', title: 'Harbor Night' })
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['a', { id: 'p2', title: 'Harbor Night' }]])
 })
 
 test('the drawer\'s export button downloads the conversation log where the log export runs', () => {
@@ -575,8 +535,8 @@ test('the idle avatar has no task bubbles, with or without the jobs plugin', () 
   }
 })
 
-test('the script tab keeps the avatar without mounting background work', () => {
-  const tree = drawer('a', slots, roster, { startTab: 'scripts', renderSlot: () => null })
+test('the asset tab keeps the avatar without mounting background work', () => {
+  const tree = drawer('a', slots, roster, { startTab: 'assets', renderSlot: () => null })
   const identity = identityOf(tree)
   assert.equal(keyed(identity, 'background:a'), undefined)
   assert.equal(named(identity, 'DetailsAvatar').length, 1)

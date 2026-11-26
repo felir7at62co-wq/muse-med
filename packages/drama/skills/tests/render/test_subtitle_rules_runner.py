@@ -1,4 +1,4 @@
-"""The subtitle rules runner applies the vendored Jingliu rules to the shared vectors and refuses partial rules."""
+"""The subtitle rules runner applies the bundled rules to the shared vectors and refuses partial rules."""
 import importlib.metadata
 import json
 import shutil

@@ -132,6 +132,26 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
+ * Declare that requests of one tool may spend money and are then asked under every policy, `never` included.
+ * Only a tool named here can use {@link requestMoney}; a model argument, a Bot setting or a policy switch
+ * cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.
+ * @param toolName - the tool whose money requests may ask.
+ * @returns the disposer; the name stays allowed until every registration of it is disposed.
+ */
+allowMoneyAsks(toolName: string): () => void
+
+/**
+ * Ask the account owner to confirm spending money. Unlike {@link request}, the `never` policy does not reject
+ * it: the question goes to the answerers and the request carries `money: true` so an answerer that serves
+ * other people can decline it. Everything else is as for {@link request}: it needs an open turn, a missing
+ * answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.
+ * @param req - the pending decision; its tool must have been named to {@link allowMoneyAsks}.
+ * @returns the closed outcome.
+ * @throws when the tool was never named to {@link allowMoneyAsks}, no turn is open, or an audit append fails.
+ */
+async requestMoney(req: ApprovalRequest): Promise<ApprovalOutcome>
+
+/**
  * Read the session override without applying the configured default.
  * @param session - session whose log supplies the override.
  * @returns the last logged policy, or `undefined` without one.

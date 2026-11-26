@@ -315,8 +315,6 @@ export interface MuseAccountLoginResult {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
-    'muse-workbench/sign-in-required': {}
-    'muse-workbench/unavailable': {}
     'muse-data/sign-in-required': {}
     'muse-data/team-access-required': {}
     'muse-data/station-unavailable': {}
@@ -372,20 +370,6 @@ declare module '@deepseek-ai/cordis' {
      */
     'muse-account/session-changed'(): void
   }
-}
-
-/** Workbench registered at the Muse gateway. */
-export type MuseWorkbenchAudience = 'script-workshop' | 'jingliu'
-
-/** Workbench and S256 challenge supplied by the trusted Muse renderer. */
-export interface MuseWorkbenchGrantRequest {
-  readonly audience: MuseWorkbenchAudience
-  readonly challenge: string
-}
-
-/** One-time code that only the requesting workbench can redeem. */
-export interface MuseWorkbenchGrant {
-  readonly code: string
 }
 
 /** A data-station platform. */

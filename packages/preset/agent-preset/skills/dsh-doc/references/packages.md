@@ -87,12 +87,12 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-file-drag` | no | Application-owned file drag transfers and localized failure feedback |
 | `@deepseek-ai/dsh-client-ui-goal` | no | Session goal surface: GoalBar docked above the composer, read from the goal session projection |
 | `@deepseek-ai/dsh-client-ui-input-trigger` | no | Input trigger pipeline: '/' and '@' detection, candidate menu, pick routing to registered sources |
-| `@deepseek-ai/dsh-client-ui-jingliu` | yes | Script workshop and Jingliu studio in the right sidebar |
 | `@deepseek-ai/dsh-client-ui-jobs` | no | Session-header background-job list with on-demand streaming record panels |
 | `@deepseek-ai/dsh-client-ui-layout` | no | Shell plugin: three-column AppFrame with drag handles, ctx.layout viewing-state service (navigation + panels) |
 | `@deepseek-ai/dsh-client-ui-message-feedback` | no | The Web feedback surface: per-message Like/Dislike in the assistant-message action strip and the feedback dialog behind both ratings and /feedback, backed by the messageFeedback and sessionFeedback Host Remotes |
 | `@deepseek-ai/dsh-client-ui-model-selection` | no | Model selection over the shared model catalog, Session projection, and session.selectModel |
 | `@deepseek-ai/dsh-client-ui-muse-account` | yes | Muse account sign-in and status in Desktop Settings |
+| `@deepseek-ai/dsh-client-ui-muse-data` | no | Muse data station tab in the Bot drawer and the workspace tab in the right sidebar |
 | `@deepseek-ai/dsh-client-ui-muse-market` | no | Independent local Skill management and optional account-bound cloud publication |
 | `@deepseek-ai/dsh-client-ui-open-in-app` | no | Session application submenus and native opening controls for directories and previewed files |
 | `@deepseek-ai/dsh-client-ui-permission-presets` | no | Permission surfaces: a new-session default in General settings and a current-session /permission popup over the permissions projection |
@@ -205,7 +205,6 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-character-library-tos` | yes | Volcengine TOS read-only provider for the Muse character library object store |
 | `@deepseek-ai/dsh-drama-settings` | yes | Short-drama settings and Web UI for delivery, media and the automatic per-drama paid-call budget |
-| `@deepseek-ai/dsh-jingliu-connection` | yes | Host-side user sessions and authenticated requests for the Jingliu production service |
 | `@deepseek-ai/dsh-screenplay-project` | yes | Source-backed screenplay projects with independent episode review and resumable character knowledge |
 | `@deepseek-ai/dsh-session-video` | yes | Session-bound video inventory, playback and visual cut detection |
 | `@deepseek-ai/dsh-tool-audio-transcribe` | yes | Muse account cloud speech transcription with versioned local project output |
@@ -214,12 +213,9 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-tool-drama-assets` | yes | Short-drama pre-spend asset reconciliation: the model-facing drama_assets tool that compares the Jubian project's used assets with the manifest and writes the evidence the paid-call gate reads |
 | `@deepseek-ai/dsh-tool-drama-tos-upload` | yes | Stores a short drama's source videos and transcription materials in dated Volcengine TOS folders |
 | `@deepseek-ai/dsh-tool-episode-render` | yes | Short-drama episode renderer: the model-facing drama_render tool that lays out render inputs, encodes the delivery master, and checks the result |
-| `@deepseek-ai/dsh-tool-episode-subtitles` | yes | Per-episode subtitles from packed cloud transcription, corrected toward the locked script by Jingliu's shared rules |
+| `@deepseek-ai/dsh-tool-episode-subtitles` | yes | Per-episode subtitles from packed cloud transcription, corrected toward the locked script by the bundled subtitle rules |
 | `@deepseek-ai/dsh-tool-hit-queue` | yes | Transcription worker access to the data station's hit-transcription job queue |
-| `@deepseek-ai/dsh-tool-jingliu` | no | Discover and run ShotFlow production workflows with the current Jingliu account |
 | `@deepseek-ai/dsh-tool-shot-script` | yes | Short-drama shot-script checks, advisory packaging suggestions and strict episode compilation |
-| `@deepseek-ai/dsh-tool-workshop` | no | Finalize scripts into Script Workshop's library, read them back for production, and stage cloud draft revisions from a Muse conversation |
-| `@deepseek-ai/dsh-workbench-connection` | yes | Host-side Script Workshop connection and the Muse-account workbench session core shared with Jingliu |
 
 ## experimental
 

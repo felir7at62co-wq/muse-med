@@ -114,7 +114,7 @@ export function apply(ctx: Context, config?: Config): void {
     } as const
     toolCtx.effect(() => toolCtx.tools.register(defineTool({
       name: 'drama_project',
-      description: local ? 'Read, preview or update the local project bible, episode plan, character identities, aspect ratio, visual style and delivery settings. Historical provider identifiers belong to the original project. For operations on a Jingliu project use jingliu_workflows and its project ID.'
+      description: local ? 'Read, preview or update the local project bible, episode plan, character identities, aspect ratio, visual style and delivery settings. Historical provider identifiers belong to the original project.'
         : 'Read a project bible, preview confirmed changes, save the reviewed revision or create a minimal Jubian binding. Verify the project ID, model and video settings through Jubian before production.',
       parameters: {
         action: { type: 'string', required: true, enum: local ? actions : [...actions, 'bind_only'] as const,

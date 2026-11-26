@@ -21,10 +21,10 @@ class PaidAuthorizationTests(unittest.TestCase):
     def test_character_reference_lookup_does_not_grant_production_use(self):
         text = (SKILLS / 'character-reference-library/SKILL.md').read_text(encoding='utf-8')
         for required in (
-            '不要把镜流项目编号填入本地人物库的项目字段',
+            '不要把制作平台的项目编号填入本地人物库的项目字段',
             '从同一结果取得 `catalog_asset_id` 与 `image_sha256`',
             '`pending_review` 只能作为只读比较，不能上传、发送给供应商、正式绑定、发布或跨项目复用',
-            '即使是用户本人上传的图，当前工作流也不提供图库到镜流的授权、传输或采用',
+            '即使是用户本人上传的图，当前工作流也不提供图库到制作平台的授权、传输或采用',
             '这些记录不改变原图审核状态，也不是生成输入',
         ):
             self.assertIn(required, text)

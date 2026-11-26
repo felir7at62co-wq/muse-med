@@ -17,8 +17,6 @@ import { MemoryCredentials } from '../../../packages/credentials/credentials/tes
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
-import * as ToolJingliu from '@deepseek-ai/dsh-tool-jingliu'
-import JingliuConnection from '@deepseek-ai/dsh-jingliu-connection'
 import Commands from '@deepseek-ai/dsh-commands'
 import { SHORT_DRAMA_GUIDANCE } from '../../desktop-host/src/short-drama-guidance.ts'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -32,7 +30,7 @@ const presetPath = fileURLToPath(new URL('../../desktop-host/presets/short-drama
 const hostPatch = fileURLToPath(new URL('../../desktop-host/config/desktop.cordis.patch.yml', import.meta.url))
 const bundledSkillDir = fileURLToPath(new URL('../../../packages/drama/skills/skills', import.meta.url))
 
-it('loads desktop Jingliu on the Host and short-drama skill tools from the bundled source root', async () => {
+it('loads the short-drama skill tools from the bundled source root', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-short-drama-loader-'))
   const ctx = new Context()
   vi.stubEnv('MUSE_HOME', root)
@@ -43,9 +41,8 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
     const presetRows = yaml.load(await readFile(presetPath, 'utf8'), { schema: entryListSchema }) as Array<{ id: string; name: string; config?: Record<string, unknown> }>
     const hostPatches = loadOverlayPatches('muse-med', hostPatch)
     const plugins = hostPatches.flatMap(patch => patch.insert ?? [])
-    const jingliu = plugins.find(row => row.id === 'tool-jingliu')
-    const connection = plugins.find(row => row.id === 'jingliu-connection')
-    // Jubian is an optional second channel on the Host, mounted without its conversation video selector.
+    expect(plugins.some(row => row.id === 'tool-jingliu' || row.id === 'jingliu-connection')).toBe(false)
+    // Jubian is an optional channel on the Host, mounted without its conversation video selector.
     const jubian = plugins.find(row => row.name === '@deepseek-ai/dsh-tool-jubian')
     expect(jubian).toMatchObject({ id: 'tool-jubian', config: { generationWatch: true, imagePlatformId: 'KU_AI', videoRecoverySettings: true } })
     expect(jubian).not.toHaveProperty('config.sessionVideoSelection')
@@ -54,13 +51,12 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
     const provider = hostPatches.find(row => row.id === 'skill-filesystem')
     const skill = presetRows.find(row => row.id === 'tool-skill')
     const persona = presetRows.find(row => row.id === 'persona')?.config
-    expect(jingliu?.name).toBe('@deepseek-ai/dsh-tool-jingliu')
     expect(provider?.config).toMatchObject({ includeDefaultRoots: false })
     expect(skill?.name).toBe('@deepseek-ai/dsh-tool-skill')
     expect(persona).toMatchObject({ complete: false })
     expect(persona?.prefix).toContain('你是 muse-med 短剧编导 Agent')
     expect(presetRows.find(row => row.id === 'editing-policy')?.name).toBe('@deepseek-ai/dsh-desktop-host/editing-policy')
-    expect(persona?.prefix).toContain('jingliu_workflows')
+    expect(persona?.prefix).not.toContain('jingliu_')
     expect(presetRows.some(row => row.id === 'planning')).toBe(false)
     expect(presetRows.find(row => row.id === 'delegation')).toMatchObject({
       name: 'cordis:group', group: true, config: [
@@ -79,7 +75,7 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
     })
     expect(presetRows.some(row => row.id === 'tool-jubian')).toBe(false)
     expect(presetRows.some(row => row.id === 'skill-filesystem')).toBe(false)
-    if (!jingliu || !connection || !provider || !skill) throw new Error('Missing short-drama or Desktop Host row')
+    if (!provider || !skill) throw new Error('Missing short-drama or Desktop Host row')
     const providerConfig: unknown = provider.config
     if (typeof providerConfig !== 'object' || providerConfig === null || Array.isArray(providerConfig)) {
       throw new Error('Missing skill provider config')
@@ -101,7 +97,6 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
         config: { ...providerConfig, bundledSkillDir, watch: false } },
       skill,
       { id: 'commands', name: 'test:commands' },
-      { ...connection, config: {} }, jingliu,
     ]))
     ctx.baseUrl = pathToFileURL(root).href + '/'
     await ctx.plugin(Loader)
@@ -113,8 +108,7 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
       ['@deepseek-ai/dsh-system-prompt', SystemPrompt], ['@deepseek-ai/dsh-tools', Tools],
       ['@deepseek-ai/dsh-agent', AgentRegistry], ['@deepseek-ai/dsh-skill', SkillRegistry],
       ['test:credentials', MemoryCredentials], ['@deepseek-ai/dsh-skill-filesystem', SkillFilesystem],
-      ['@deepseek-ai/dsh-tool-skill', ToolSkill], ['@deepseek-ai/dsh-tool-jingliu', ToolJingliu],
-      ['@deepseek-ai/dsh-jingliu-connection', JingliuConnection], ['test:commands', Commands],
+      ['@deepseek-ai/dsh-tool-skill', ToolSkill], ['test:commands', Commands],
     ])
     ctx.loader.internal = { version: 'v2', loadCache: new Map(),
       register() { throw new Error('Unexpected loader hooks') },
@@ -130,11 +124,6 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
 
     expect(ctx.get('jubianImage')).toBeUndefined()
     expect(ctx.tools.get('jubian_video')).toBeUndefined()
-    expect(ctx.tools.get('jingliu_run')).toBeDefined()
-    const unavailable = await executeModelToolFixture(ctx, { name: 'jingliu_workflows', arguments: {},
-      callId: ToolCallId('unconfigured-jingliu'), signal: new AbortController().signal })
-    expect(unavailable.isError).toBe(true)
-    expect(JSON.stringify(unavailable.content)).toContain('配置')
     const listed = await ctx.skills.list()
     expect(listed.map(row => row.name)).not.toContain('jubian-asset-library')
     expect(listed.map(row => row.name)).toContain('tweet-drama-asset-vision-check')
@@ -166,8 +155,6 @@ it('loads desktop Jingliu on the Host and short-drama skill tools from the bundl
     expect(fetch).not.toHaveBeenCalled()
 
     const entries = [...ctx.loader.entries()]
-    await entries.find(row => row.options.id === 'tool-jingliu')?.fiber?.dispose()
-    expect(ctx.tools.get('jingliu_run')).toBeUndefined()
     expect(ctx.tools.get('jubian_video')).toBeUndefined()
     await entries.find(row => row.options.id === 'skill-filesystem')?.fiber?.dispose()
     expect(await ctx.skills.list()).toEqual([])
