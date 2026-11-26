@@ -1,0 +1,210 @@
+/**
+ * Read adapters for the feedback box, the data station and the skills market.
+ *
+ * Every call goes to a loopback origin the integrator passes in and carries the viewer's OWN session cookie, so each
+ * service decides what this viewer may see; the console holds no credential. Cookies and response bodies are never
+ * logged or put into errors. Every failure becomes a `SourceError` (`status` 502 for transport and server faults);
+ * `code` and `upstream` say what happened so the page can word it.
+ */
+import {createHash} from 'node:crypto';
+
+const STATUSES=['new','reviewing','planned','resolved','closed'];
+const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
+const PERIODS=['day','week','month'];
+const VIEWS=['all','active','archived'];
+
+/** Typed failure of a source call. `status` is always 502 unless the caller's own arguments were wrong (400). */
+export class SourceError extends Error{
+ /**
+  * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid.
+  * @param {number} [upstream] HTTP status the service answered, when it answered.
+  */
+ constructor(code,upstream){super(code);this.name='SourceError';this.code=code;this.upstream=upstream??null;this.status=code==='invalid'?400:502;}
+}
+const reasonOf=status=>status===401||status===303?'signin':status===403?'forbidden':status===404?'not_found':status===409?'conflict':status===429?'rate_limited':status>=500?'unavailable':'rejected';
+const sha=value=>createHash('sha256').update(String(value)).digest('hex');
+
+/**
+ * Build one JSON caller over `fetch`.
+ * @param {{origin:string,fetch:typeof fetch,timeoutMs:number,headers?:Record<string,string>}} options Origin, carrier, timeout and fixed extra headers.
+ * @returns {(method:string,path:string,init?:{cookie?:string,body?:object,headers?:Record<string,string>})=>Promise<unknown>} Resolves the parsed body of a 200 answer, otherwise throws `SourceError`.
+ */
+function caller({origin,fetch:request,timeoutMs,headers:fixed={}}){
+ return async(method,path,{cookie,body,headers={}}={})=>{
+  const init={method,headers:{accept:'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'};
+  if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
+  let response;
+  try{response=await request(origin+path,init);}
+  catch(error){throw new SourceError(error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'unreachable');}
+  if(response.status!==200){await response.body?.cancel().catch(()=>{});throw new SourceError(reasonOf(response.status),response.status);}
+  try{return await response.json();}
+  catch{throw new SourceError('bad_response',200);}
+ };
+}
+const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value))throw new SourceError('signin');return name+'='+value;};
+const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+
+/**
+ * Feedback box reader and status writer (gateway routes `/api/muse.feedback`).
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
+ */
+export function createFeedbackSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
+ const call=caller({origin,fetch:request,timeoutMs}),idOK=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+ return {
+  /**
+   * One page of feedback, newest first. Administrators see everyone's, members only their own.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{status?:string,view?:string,offset?:number,limit?:number}} [query] Status new|reviewing|planned|resolved|closed, view all|active|archived, offset ≥0, limit 1–100 (default 30).
+   * @returns {Promise<{total:number,items:object[]}>} Gateway answer.
+   */
+  async list(cookie,{status,view='active',offset=0,limit=30}={}){
+   if(status&&!STATUSES.includes(status)||!VIEWS.includes(view)||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)throw new SourceError('invalid');
+   const query=new URLSearchParams({offset:String(offset),limit:String(limit),view});if(status)query.set('status',status);
+   const body=await call('GET','/api/muse.feedback?'+query,{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||!Array.isArray(body.items)||!Number.isSafeInteger(body.total))throw new SourceError('bad_response',200);
+   return {total:body.total,items:body.items};
+  },
+  /**
+   * One feedback record with its history and attachment metadata.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id 32-hex feedback id.
+   * @returns {Promise<object>} The record.
+   */
+  async get(cookie,id){
+   if(!idOK(id))throw new SourceError('invalid');
+   const body=await call('GET','/api/muse.feedback/'+id,{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||body.id!==id)throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Change status and reply (administrators only; the gateway refuses others with 403). `revision` must be the one last read, else the gateway answers 409 (`conflict`).
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id 32-hex feedback id.
+   * @param {{status:string,reply?:string,revision:number}} change New status, reply up to 2000 characters, revision last read.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on writes.
+   * @returns {Promise<object>} The updated record.
+   */
+  async update(cookie,id,{status,reply='',revision},{origin:publicOrigin}){
+   if(!idOK(id)||!STATUSES.includes(status)||typeof reply!=='string'||reply.length>2000||!Number.isSafeInteger(revision)||revision<1||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   const body=await call('PATCH','/api/muse.feedback/'+id,{cookie:cookieHeader(cookieName,cookie),body:{status,reply,revision},headers:{origin:publicOrigin}});
+   if(!record(body)||body.id!==id)throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Same-origin path of attachment `index` (0–2); the browser fetches it with its own cookie, the console does not proxy it.
+   * @param {string} id Feedback id.
+   * @param {number} index Attachment index.
+   * @returns {string} Path on the public site.
+   */
+  attachmentPath:(id,index)=>`/api/muse.feedback/${idOK(id)?id:'invalid'}/attachments/${[0,1,2].includes(index)?index:0}`,
+ };
+}
+
+/** Bounded Map insert: drops expired entries, then the oldest, past `max`. */
+function remember(map,key,value,now,max){
+ map.set(key,value);
+ if(map.size>max){for(const [entry,item] of map)if(item.expires<=now())map.delete(entry);while(map.size>max)map.delete(map.keys().next().value);}
+}
+
+/**
+ * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/hits/board`).
+ *
+ * Successful answers are cached `ttlMs` by query. A cached answer is served only to a viewer the station itself accepted
+ * within `ttlMs` (remembered by a hash of the cookie); anyone else, and anyone whose last request was refused, goes to the
+ * station. Refusals and errors are never cached.
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Loopback station origin, cookie name, test seams and optional fixed headers the station's proxy mode needs (e.g. its private key header, supplied by the integrator).
+ * @returns {{boards:(cookie:string,query:{platform:string,period?:string,date?:string,board?:string})=>Promise<{platform:string,board:string|null,boards:string[],view:object|null}>,hits:(cookie:string,query?:{filter?:string,q?:string,page?:number,limit?:number})=>Promise<object>}} Data source.
+ */
+export function createDataSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
+ const call=caller({origin,fetch:request,timeoutMs,headers}),answers=new Map(),viewers=new Map();
+ async function read(cookie,path){
+  const value=cookieHeader(cookieName,cookie),viewer=sha(cookie),hit=answers.get(path);
+  if(hit&&hit.expires>now()&&(viewers.get(viewer)?.expires??0)>now())return hit.value;
+  let body;
+  try{body=await call('GET',path,{cookie:value});}
+  catch(error){if(error.code==='signin'||error.code==='forbidden')viewers.delete(viewer);throw error;}
+  remember(viewers,viewer,{expires:now()+ttlMs},now,500);
+  remember(answers,path,{expires:now()+ttlMs,value:body},now,200);
+  return body;
+ }
+ return {
+  /**
+   * One board's day, week or month list. Without `board` the platform's default board is used.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{platform:string,period?:'day'|'week'|'month',date?:string,board?:string}} query Platform hongguo|lvpaopao|douyin|fanqie|qimao, period (default day), Beijing date YYYY-MM-DD (default latest collected).
+   * @returns {Promise<{platform:string,board:string|null,boards:string[],view:object|null}>} Board names plus the period view (`items[{position,daysOnBoard,averageRank,bestRank,lastDate,work}]`), or `view:null` when the platform has no board or no collection yet (station 404).
+   */
+  async boards(cookie,{platform,period='day',date,board}){
+   if(!PLATFORMS.includes(platform)||!PERIODS.includes(period)||date!==undefined&&!/^20\d{2}-\d{2}-\d{2}$/.test(date)||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
+   const directory=await read(cookie,'/api/boards?'+new URLSearchParams({platform}));
+   if(!record(directory)||!Array.isArray(directory.boards))throw new SourceError('bad_response',200);
+   const chosen=board??directory.defaultBoard??null;
+   if(!chosen)return {platform,board:null,boards:directory.boards,view:null};
+   const query=new URLSearchParams({platform,board:chosen,period});if(date)query.set('date',date);
+   let view;
+   try{view=await read(cookie,'/api/boards/period?'+query);}
+   catch(error){if(error.code==='not_found')return {platform,board:chosen,boards:directory.boards,view:null};throw error;}
+   if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);
+   return {platform,board:chosen,boards:directory.boards,view};
+  },
+  /**
+   * The reserve board: summary counts (剧本储备, 今日新增, 排队, 转写中, …) and items with their transcription job and script.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{filter?:string,q?:string,page?:number,limit?:number}} [query] filter all|script|active|queued|failed|rejected, limit 1–200 (default 200 here).
+   * @returns {Promise<object>} Station `HitBoard`.
+   */
+  async hits(cookie,{filter='all',q,page=1,limit=200}={}){
+   if(!['all','script','active','queued','failed','rejected'].includes(filter)||!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>200||q!==undefined&&(typeof q!=='string'||q.length>100))throw new SourceError('invalid');
+   const query=new URLSearchParams({filter,page:String(page),limit:String(limit)});if(q)query.set('q',q);
+   const body=await read(cookie,'/api/hits/board?'+query);
+   if(!record(body)||!record(body.summary)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+   return body;
+  },
+ };
+}
+
+/**
+ * Skills market reader. The published catalog is the static `/market/catalog.json` (no cookie, `catalogOrigin` defaults to `origin`);
+ * the review queue is the signed-in `/api/market/v1/me` and `/api/market/v1/catalog?mine=true` on the gateway.
+ * @param {{origin:string,catalogOrigin?:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number}} options Loopback gateway origin, origin serving the static catalog and test seams.
+ * @returns {{catalog:()=>Promise<{id:string,name:string,category:string,version:string,description:string}[]>,pending:(cookie:string)=>Promise<{items:{id:string,name:string,publisher:string,version:string,category:string,createdAt:string}[],forbidden:boolean}>}} Market source.
+ */
+export function createMarketSource({origin,catalogOrigin=origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000,ttlMs=600_000,now=Date.now}){
+ const gateway=caller({origin,fetch:request,timeoutMs}),statics=caller({origin:catalogOrigin,fetch:request,timeoutMs});
+ let published=null;
+ const text=(value,max=200)=>typeof value==='string'?value.slice(0,max):'';
+ return {
+  /**
+   * Published Skills from the public catalog, cached `ttlMs`; Bots are left out.
+   * @returns {Promise<{id:string,name:string,category:string,version:string,description:string}[]>} One entry per Skill (`name` is the display title).
+   */
+  async catalog(){
+   if(published&&published.expires>now())return published.value;
+   const body=await statics('GET','/market/catalog.json');
+   if(!record(body)||body.schemaVersion!==1||!Array.isArray(body.entries))throw new SourceError('bad_response',200);
+   const value=body.entries.filter(row=>record(row)&&row.kind==='skill'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.name)||text(row.slug),category:text(row.category),version:text(row.version,40),description:text(row.description,500)}));
+   published={expires:now()+ttlMs,value};
+   return value;
+  },
+  /**
+   * Releases waiting for review (status `pending`). Only administrators get them: the gateway's identity must say `admin`,
+   * otherwise `{items:[],forbidden:true}`. The service lists at most its newest 100 releases.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<{items:object[],forbidden:boolean}>} Waiting releases, newest first.
+   */
+  async pending(cookie){
+   const header=cookieHeader(cookieName,cookie);
+   try{
+    const me=await gateway('GET','/api/market/v1/me',{cookie:header});
+    if(!record(me)||me.admin!==true)return {items:[],forbidden:true};
+    const body=await gateway('GET','/api/market/v1/catalog?q=&mine=true&kind=skill',{cookie:header});
+    if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+    return {forbidden:false,items:body.items.filter(row=>record(row)&&row.status==='pending'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.manifest?.title)||text(row.manifest?.name),publisher:text(row.publisher),version:text(row.manifest?.version,40),category:text(row.manifest?.category),createdAt:text(row.createdAt,40)}))};
+   }catch(error){
+    if(error instanceof SourceError&&(error.code==='forbidden'||error.code==='signin'))return {items:[],forbidden:true};
+    throw error;
+   }
+  },
+ };
+}

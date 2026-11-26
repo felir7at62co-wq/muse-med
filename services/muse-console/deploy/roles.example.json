@@ -1,0 +1,4 @@
+{
+  "owner": "OWNER_ACCOUNT_ID",
+  "admins": ["ADMIN_ACCOUNT_ID_1", "ADMIN_ACCOUNT_ID_2", "ADMIN_ACCOUNT_ID_3"]
+}

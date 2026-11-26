@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createFeedbackSource,createDataSource,createMarketSource,SourceError} from './sources.mjs';
+import {feedbackBody,dataBody,skillsBody} from './pages/sources.mjs';
+
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
+const ID='a'.repeat(32);
+
+test('feedback list/get forward the viewer cookie and validate arguments',async()=>{
+ const {fetch,calls}=fake(({url})=>json(url.pathname.endsWith(ID)?{id:ID}:{total:1,items:[{id:ID}]}));
+ const source=createFeedbackSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.deepEqual(await source.list('tok',{status:'new',limit:10}),{total:1,items:[{id:ID}]});
+ assert.equal(calls[0].url.pathname+calls[0].url.search,'/api/muse.feedback?offset=0&limit=10&view=active&status=new');
+ assert.equal(calls[0].init.headers.cookie,'__Host-muse=tok');
+ assert.equal(calls[0].init.redirect,'manual');
+ assert.equal((await source.get('tok',ID)).id,ID);
+ await assert.rejects(source.list('tok',{limit:101}),{code:'invalid',status:400});
+ await assert.rejects(source.get('tok','../x'),{code:'invalid'});
+ await assert.rejects(source.list('bad;cookie'),{code:'signin'});
+});
+
+test('feedback update sends PATCH body, Origin and maps refusals and faults',async()=>{
+ let answer=json({id:ID,revision:3});
+ const {fetch,calls}=fake(()=>answer);
+ const source=createFeedbackSource({origin:'http://127.0.0.1:1',cookieName:'c',fetch});
+ await source.update('tok',ID,{status:'planned',reply:'ok',revision:2},{origin:'https://m.example'});
+ assert.equal(calls[0].init.method,'PATCH');
+ assert.deepEqual(JSON.parse(calls[0].init.body),{status:'planned',reply:'ok',revision:2});
+ assert.equal(calls[0].init.headers.origin,'https://m.example');
+ assert.equal(calls[0].init.headers['content-type'],'application/json');
+ for(const [status,code] of [[409,'conflict'],[403,'forbidden'],[401,'signin'],[429,'rate_limited'],[500,'unavailable']]){
+  answer=json({error:'x'},status);
+  await assert.rejects(source.update('tok',ID,{status:'new',revision:1},{origin:'o'}),error=>error instanceof SourceError&&error.code===code&&error.upstream===status&&error.status===(code==='invalid'?400:502));
+ }
+ await assert.rejects(source.update('tok',ID,{status:'bogus',revision:1},{origin:'o'}),{code:'invalid'});
+ assert.equal(source.attachmentPath(ID,1),`/api/muse.feedback/${ID}/attachments/1`);
+});
+
+test('transport failures become 502 errors without leaking text',async()=>{
+ const source=createFeedbackSource({origin:'http://x',cookieName:'c',fetch:async()=>{throw Object.assign(Error('secret tok'),{name:'TimeoutError'});}});
+ await assert.rejects(source.list('tok'),error=>error.code==='timeout'&&error.status===502&&!/tok/.test(error.message));
+ const bad=createFeedbackSource({origin:'http://x',cookieName:'c',fetch:async()=>new Response('<html>',{status:200})});
+ await assert.rejects(bad.list('tok'),{code:'bad_response'});
+});
+
+function station(extra={}){
+ return fake(({url,init})=>{
+  if(init.headers.cookie==='c=bad')return json({error:'x'},403);
+  if(url.pathname==='/api/boards')return json({boards:['热榜'],defaultBoard:'热榜'});
+  if(url.pathname==='/api/boards/period')return extra.missing?json({error:'x'},404):json({items:[],date:'2026-11-26'});
+  return json({summary:{},items:[]});
+ });
+}
+
+test('data source caches 10 minutes only for viewers the station accepted, never refusals',async()=>{
+ let clock=0;const {fetch,calls}=station();
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>clock});
+ const query={platform:'hongguo',period:'week',date:'2026-11-26'};
+ const first=await source.boards('good',query);
+ assert.equal(first.board,'热榜');assert.equal(calls.length,2);
+ assert.equal(calls[1].url.search,'?platform=hongguo&board=%E7%83%AD%E6%A6%9C&period=week&date=2026-11-26');
+ await source.boards('good',query);assert.equal(calls.length,2);
+ await source.boards('other',query);assert.equal(calls.length,3,'unknown viewer is verified by the station first, then served');
+ await source.boards('other',query);assert.equal(calls.length,3);
+ clock=600_001;await source.boards('good',query);assert.equal(calls.length,5,'expired');
+ await assert.rejects(source.boards('bad',query),{code:'forbidden'});
+ const before=calls.length;
+ await assert.rejects(source.boards('bad',query),{code:'forbidden'});
+ assert.equal(calls.length,before+1,'refusal not cached');
+ await assert.rejects(source.boards('good',{platform:'nope'}),{code:'invalid'});
+});
+
+test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
+ const flip={refuse:false};
+ const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>0});
+ await source.boards('t',{platform:'fanqie'});const n=calls.length;
+ flip.refuse=true;await assert.rejects(source.boards('t',{platform:'qimao'}),{code:'signin'});
+ flip.refuse=false;await source.boards('t',{platform:'fanqie'});assert.equal(calls.length,n+2,'access was dropped, so the cached answer needed re-verifying');
+ const missing=createDataSource({origin:'http://s',cookieName:'c',...station({missing:true})});
+ assert.equal((await missing.boards('t',{platform:'qimao'})).view,null);
+ const {fetch:f2}=fake(()=>json({boards:[],defaultBoard:null}));
+ assert.deepEqual(await createDataSource({origin:'http://s',cookieName:'c',fetch:f2}).boards('t',{platform:'qimao'}),{platform:'qimao',board:null,boards:[],view:null});
+});
+
+test('hits reads the reserve board with the viewer cookie',async()=>{
+ const {fetch,calls}=station();
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,headers:{'x-key':'k'}});
+ assert.deepEqual(await source.hits('t',{filter:'active'}),{summary:{},items:[]});
+ assert.equal(calls[0].url.search,'?filter=active&page=1&limit=200');
+ assert.equal(calls[0].init.headers.cookie,'c=t');assert.equal(calls[0].init.headers['x-key'],'k');
+ await assert.rejects(source.hits('t',{filter:'x'}),{code:'invalid'});
+});
+
+test('market catalog is public and cached; pending is admin-only',async()=>{
+ let clock=0,admin=true,status=200;
+ const {fetch,calls}=fake(({url})=>{
+  if(url.pathname==='/market/catalog.json')return json({schemaVersion:1,entries:[{kind:'skill',id:'muse/skills/a',slug:'a',name:'甲',category:'写作',version:'1.0'},{kind:'bot',id:'b'}]});
+  if(status!==200)return json({},status);
+  if(url.pathname==='/api/market/v1/me')return json({admin});
+  return json({items:[{id:'r1',status:'pending',publisher:'团队',manifest:{title:'乙',name:'b',version:'2',category:'图'},createdAt:'t'},{id:'r2',status:'published',manifest:{}}]});
+ });
+ const source=createMarketSource({origin:'http://g',catalogOrigin:'http://n',cookieName:'c',fetch,now:()=>clock});
+ const list=await source.catalog();
+ assert.deepEqual(list.map(item=>[item.id,item.name,item.category,item.version]),[['muse/skills/a','甲','写作','1.0']]);
+ assert.equal(calls[0].url.origin,'http://n');assert.equal(calls[0].init.headers.cookie,undefined);
+ await source.catalog();assert.equal(calls.length,1);
+ clock=600_001;await source.catalog();assert.equal(calls.length,2);
+ const pending=await source.pending('t');
+ assert.equal(pending.forbidden,false);assert.deepEqual(pending.items.map(item=>[item.id,item.name,item.publisher]),[['r1','乙','团队']]);
+ assert.match(calls.at(-1).url.search,/mine=true/);assert.equal(calls.at(-1).init.headers.cookie,'c=t');
+ admin=false;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
+ admin=true;status=403;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
+ status=500;await assert.rejects(source.pending('t'),{code:'unavailable',status:502});
+});
+
+const record={id:ID,title:'<b>标题</b>',body:'正文 <script>x</script>',category:'bug',status:'new',reply:'',revision:4,username:'小明',createdAt:'2026-11-20T00:00:00Z',attachments:[]};
+const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new:1},items:[record],selected:record,weeks:[{label:'11/17',bug:2,suggestion:1}],csrf:'tok"1'};
+
+test('feedback body escapes, shows status words and gates the form',()=>{
+ const admin=feedbackBody({...feedbackArgs,canManage:true});
+ assert.ok(!admin.includes('<b>标题'));assert.ok(!admin.includes('<script>'));
+ assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/a{32}">/);
+ assert.match(admin,/name="csrf" value="tok&quot;1"/);assert.match(admin,/name="revision" value="4"/);
+ const readonly=feedbackBody({...feedbackArgs,canManage:false});
+ assert.ok(!readonly.includes('<form'));assert.ok(!readonly.includes('csrf'));
+ assert.match(feedbackBody({...feedbackArgs,selected:null,items:[],canManage:true}),/没有意见/);
+});
+
+test('data body renders movement, sparkline and our column',()=>{
+ const rows=[{workId:'w1',title:'剧<1>',meta:'都市',heat:12345,rank:1,change:3,isNew:false,ranks:[5,4,null,3,2,1,1]},{workId:'w2',title:'新剧',meta:'',heat:null,rank:2,change:null,isNew:true,ranks:[null,null,null,null,null,null,2]},{workId:'w3',title:'旧',meta:'',heat:1,rank:3,change:-2,isNew:false,ranks:[]}];
+ const html=dataBody({base:'/console',platform:'hongguo',period:'day',date:'2026-11-26',rows,ours:new Map([['w1','script'],['新剧','running']]),updatedAt:0});
+ assert.ok(!html.includes('剧<1>'));assert.match(html,/剧&lt;1&gt;/);
+ for(const word of ['↑ 3','↓ 2','新上榜','有剧本','转写中','没有'])assert.ok(html.includes(word),word);
+ assert.match(html,/<polyline /);assert.match(html,/aria-label="近 7 天名次 5、4、无/);
+ assert.match(html,/<script|/);assert.ok(!html.includes('<script'));
+});
+
+test('skills body shows the review queue only to reviewers',()=>{
+ const args={base:'/console',catalog:[{id:'a',name:'甲<x>',category:'写作',version:'1'},{id:'b',name:'乙',category:'图',version:'2'}],pending:[{id:'r',name:'待<审>',version:'3'}],category:'写作'};
+ const reviewer=skillsBody({...args,canReview:true});
+ assert.match(reviewer,/href="\/market\/manage"/);assert.match(reviewer,/待&lt;审&gt;/);assert.match(reviewer,/甲&lt;x&gt;/);assert.ok(!reviewer.includes('>乙<'));
+ const member=skillsBody({...args,canReview:false});
+ assert.ok(!member.includes('/market/manage'));assert.ok(!member.includes('待&lt;审'));assert.match(member,/全部 2/);
+});

@@ -1,5 +1,5 @@
 ---
-description: "Deploy and verify the read-only Muse console for administrators: tasks, generation records and service health."
+description: "Deploy and verify the Muse web console: usage and quotas per person, server status, scripts, data rankings, skills and feedback, with per-role visibility and a read-only interface for agents."
 kind: "package-reference"
 ---
 
@@ -9,42 +9,59 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Muse console is a separately deployed, read-only web service for administrators at `/console` on the Muse site. It adds what the existing site pages lack, estimated spend per model request and per day, and the health of company services, and links the existing pages for tasks (`/workbench`), accounts (`/admin`), usage (`/admin/usage`) and feedback (`/feedback`) from the same navigation. It holds no gateway credential, no provider key and no conversation content.
+The Muse console is a separately deployed web service at `/console` on the Muse site. It is where usage is watched and managed; work itself stays in the Muse client. Everyone signed in to Muse can open it and sees what their role allows. It keeps its own copy of the gateway's request records, so pages never query the gateway's usage store. It holds no gateway credential, no provider key and no conversation content.
 
 ## Pages
 
-- `/console` redirects to the generation records.
-- **Generation records** (`/console/records`): totals for today, 7 days or 30 days in Asia/Shanghai calendar days; spend by person and department; one row per model request with route, outcome, token counts, duration and estimated cost; filters by department, person, route, model and status; CSV export of up to 10,000 rows. Exported cells that start like a spreadsheet formula are prefixed with `'`.
-- **Spend** (`/console/spend`): estimated spend, requests, people and unpriced requests for this month, last month, 7 or 30 days; one bar per day; ranking by department, person or model.
-- **Services** (`/console/services`): systemd state, start time, restart count and release of each configured service, and per-route request volume, failure rate and average duration over the last 24 hours.
+- **Usage** (`/console/usage`): spend for today, 7 days, this month or last month, split into language, image and video; spend per day; ranking by person and by model. Members land on their own page (`/console/usage/person`).
+- **Generation records** (`/console/records`): one row per model request, with filters and CSV export of up to 10,000 rows. Cells that start like a spreadsheet formula are prefixed with `'`.
+- **Usage management** (`/console/quota`): one monthly quota in yuan per person for language, image and video together, department defaults, which departments each lead sees, queued reminders and the change record.
+- **Script board** (`/console/scripts`): finalized scripts with episode progress, characters, characters per minute (under 450 is flagged), versions, episodes and download.
+- **Data board** (`/console/data`), **Skills market** (`/console/skills`), **Feedback** (`/console/feedback`): read from the data station, the market and the gateway with the viewer's own sign-in. Managers can change feedback status and reply.
+- **Server status** (`/console/server`): problems first, then services, gateway memory, error rates, upstream 402/429, disk and inodes, central Muse health events, transcription output, sign-in and certificate expiry, and the age of the two files the gateway reads. Display only; it sends no alerts.
+
+## Roles
+
+- The owner and the full administrators listed in the roles file see everything and manage quotas, leads and feedback. Only the owner changes that file.
+- A lead sees the members of the departments assigned to them on the quota page and, once the gateway's organization view carries `managerAccountId`, everyone below them in that tree.
+- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages.
+
+Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB. Every change is recorded with who made it.
 
 ## Muse interface
 
-An administrator's Muse reads the same data as JSON under `/console/api/`: `systems`, `people`, `spend` and `records`. Each request carries the account token in `x-muse-account-token`; cookies are ignored, and a request with an `Origin` header is refused, so a page in a browser cannot read it. Answers carry names, departments, connected computers and request metadata, and never prompts, task text, device links, keys or tokens. `records` returns at most 200 rows with a cursor; `spend` returns at most 200 ranked rows.
+A person's Muse or another agent reads the same data as JSON under `/console/api/`: `usage`, `person`, `records`, `generations`, `quota`, `people`, `systems`, `scripts` and `script`. Each request carries that person's account token in `x-muse-account-token` and gets exactly what the person would see in the browser. Cookies are ignored, requests with an `Origin` are refused, and each account gets 60 requests per minute. Nothing in this interface changes data. `script` returns at most 20 episodes per request.
 
-## Access
+`generations` follows the contract agreed with the generative cards (`state`, `kind`, `from`, `to`, `cursor`, `q`, `who`, `project`, `limit` 1–50). `who` defaults to the viewer and is checked against the viewer's role. Windows over 31 days are cut to 31 days and the answer's `window` says so. A filtered request scans at most 2,000 rows, so a short page with `next` means more may follow. A cursor reused with other filters returns 400 `cursor_mismatch`. Costs are `estimated` until reconciled; unpriced jobs have `fen: null`. Outputs are references only; links are signed by the gateway.
 
-The console forwards the viewer's own `__Host-muse` session cookie to the account gateway on loopback. `/api/muse/identity` says who the viewer is and whether they are an administrator, which grants the console; that answer is cached per session for 30 seconds. Without a session the console answers 401 with a sign-in link; other accounts receive 403. Names and departments come from `/api/workbench?scope=organization`, which also totals a day's usage on the gateway's only thread: one copy is read at most every 5 minutes, by one request at a time, and shown only to viewers whose identity answer says administrator. The service page and the `systems` interface do not need it. Gateway failures return 502 and never fall back to a weaker check. Department heads are not supported yet because the gateway does not persist department membership outside its process.
+## Gateway files
+
+The console writes two small files atomically for the gateway:
+
+- **Stop list** (`MUSE_CONSOLE_STOP_LIST_FILE`): people whose quota is used up this month, rewritten every minute. The gateway refuses their model, image and video requests with 402 `quota_exhausted` and lets everyone through when the file is more than 10 minutes old.
+- **Viewers file** (`MUSE_CONSOLE_VIEWERS_FILE`): `{version, generated_at, all, sees}`, rewritten after every role or organization change and at least every 10 minutes. The gateway uses it for generation lookups and media links and falls back to "own only" when it is more than 60 minutes old.
+
+Reminders at 80 %, 95 % and 100 % of a quota, and the owner's reminder for more than ¥4,000 a day without an approval card, are queued in the state database. They are not sent until a Feishu outlet is connected.
 
 ## Data
 
-`export.mjs` runs as the gateway service user from a one-minute timer. It reads the gateway's `requests.sqlite` read-only and writes `export.sqlite` with the same metadata columns, re-reading the last 30 minutes so finished requests replace active ones, and a per-day table by account, route and model for range totals. It keeps 120 days. The target uses a rollback journal and mode 0640 with group `muse-console` so the console opens it read-only. The first run copies all history: about 3.5 minutes and 760 MB for 2.85 million rows.
+`export.mjs` runs as the gateway user from a one-minute timer. It copies request metadata from the gateway's `requests.sqlite`, re-reading the last 30 minutes, keeps a per-day table and 120 days. With `--gen-source` it also copies the gateway's generation jobs by `updated_at`, re-reading 2 extra minutes and overwriting by job id. Spend of language models is estimated from the versioned price table; generation jobs carry the gateway's own cost. Unpriced requests are counted apart, never as zero.
 
-Estimated spend applies a versioned price table (`MUSE_CONSOLE_PRICES_FILE`) per route and model: uncached input, cache-hit input and output per million tokens, in CNY. Requests without a matching row are counted as unpriced rather than as zero. Estimates are not supplier bills.
+The organization copy (names, departments, manager links) is refreshed from the gateway at most every 5 minutes while an administrator uses the console and kept in `MUSE_CONSOLE_ORGANIZATION_FILE`. Scripts are mirrored every 10 minutes from `MUSE_CONSOLE_SCRIPTS_ROOT/<title>/` (`第NNN集.md` and `说明.json`, see `scripts.mjs`) into the state database, adding a version only when the content changed. `workshop-import.mjs` imports the old Script Workshop's finalized scripts once from NDJSON exports of its two script tables and refuses to write on any checksum mismatch.
+
+Server status reads the read-only patrol door's socket: the overview when the page opens (cached 30 seconds), and per-hour log counts collected in the background every 10 minutes, one unit at a time.
 
 ## Configuration
 
-`deploy/console.example.env` lists every variable. `MUSE_CONSOLE_GATEWAY_ORIGIN` must be a plain loopback HTTP origin. `MUSE_CONSOLE_SERVICES_FILE` lists `{id, name, unit, release?}` entries; `release` is a symlink whose target names the running version. Invalid configuration stops the process at startup.
+`deploy/console.example.env` lists every variable. Required: port, gateway origin (plain loopback HTTP), public site origin, export database, state database, organization file, price table, services file and roles file (`deploy/roles.example.json`). Optional, each turning its page or job on: stop list, viewers file, patrol socket, scripts root, data station origin (the public site origin, so nginx adds the station's key), market catalog origin, and `MUSE_CONSOLE_QUOTA_ENFORCED=true` once the gateway enforces the stop list. Invalid configuration stops the process at startup.
 
 ## Deployment
 
-1. Create the `muse-console` system user and group, `/var/lib/muse-console/export` owned by `muse-gateway:muse-console` with mode 2750, and copy this directory to a release under `/opt/muse/console/`, pointing `current` at it.
-2. Install the environment file as `/etc/muse/console.env` (read by systemd), the price and service files under `/etc/muse-console/` owned by `root:muse-console` with mode 0750 for the directory and 0640 for the files, and the units in `deploy/`. The console user cannot enter `/etc/muse`.
-3. Run `muse-console-export.service` once and wait for the first copy; then enable `muse-console-export.timer` and start `muse-console.service`.
-4. Add `deploy/nginx-console.conf` inside the site's TLS server block before the catch-all location, test the configuration and reload nginx.
-5. Verify `/console/healthz` returns `ok`, an anonymous request returns 401 and an administrator sees all three pages.
+1. Create `/var/lib/muse-console/state` (0700, `muse-console`), `/var/lib/muse-console/quota` and `/var/lib/muse-console/access` (2750, `muse-console:muse-gateway`, setgid so new files keep the gateway's group). Keep the existing export directory.
+2. Install the new environment file, the roles file under `/etc/muse-console/` (0640 `root:muse-console`) and the updated units. The console needs read access to the scripts root and to the patrol door's socket (socket group `muse-console`).
+3. Restart `muse-console.service`; the gateway is not touched. Verify `/console/healthz`, an anonymous 401, a member's own page, an administrator's usage, quota and server pages, and that both gateway files appear.
 
-Rollback removes the nginx locations and stops the console and the timer; the gateway is not touched. The console stops within 10 seconds of SIGTERM.
+Rollback restores the previous release and environment file; the state database stays and is ignored by the old release.
 
 ## Tests
 

@@ -3,17 +3,18 @@
  * Every dynamic value passes through `escape`; pages carry no script, and dark mode follows the system setting.
  */
 
+/** Escape text for HTML element content and quoted attribute values. */
 export const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const number=value=>value===null||value===undefined?'—':Number(value).toLocaleString('zh-CN');
-const yuan=value=>value===null||value===undefined?'—':'¥'+(value>0&&value<1?value.toFixed(4):value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}));
-const time=ms=>ms?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
-const clock=ms=>ms?new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
-const day=ms=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});
-const seconds=ms=>ms===null||ms===undefined?'—':(ms/1000).toFixed(1)+' 秒';
-const percent=(part,whole)=>whole?(100*part/whole).toFixed(part/whole<0.01&&part>0?2:1)+'%':'—';
+export const number=value=>value===null||value===undefined?'—':Number(value).toLocaleString('zh-CN');
+export const yuan=value=>value===null||value===undefined?'—':'¥'+(value>0&&value<1?value.toFixed(4):value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}));
+export const time=ms=>ms?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
+export const clock=ms=>ms?new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
+export const day=ms=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});
+export const seconds=ms=>ms===null||ms===undefined?'—':(ms/1000).toFixed(1)+' 秒';
+export const percent=(part,whole)=>whole?(100*part/whole).toFixed(part/whole<0.01&&part>0?2:1)+'%':'—';
 const PALETTE=['#4d6bfe','#e8770e','#16a36a','#8a63d2','#d6457a','#0e9aa7','#6b6b6b'];
-const tint=key=>{let hash=0;for(const char of String(key))hash=(hash*31+char.codePointAt(0))>>>0;return PALETTE[hash%PALETTE.length];};
-const initial=name=>[...String(name||'?').replace(/^账号 /,'')][0]??'?';
+export const tint=key=>{let hash=0;for(const char of String(key))hash=(hash*31+char.codePointAt(0))>>>0;return PALETTE[hash%PALETTE.length];};
+export const initial=name=>[...String(name||'?').replace(/^账号 /,'')][0]??'?';
 
 const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8)}
 @media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12)}}
@@ -22,7 +23,7 @@ body{margin:0;background:var(--main);color:var(--ink);font:13px/18px -apple-syst
 a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .app{min-height:100vh;display:flex;flex-wrap:wrap;align-items:stretch}
 .side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px}
-.brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600}
+.brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
 .logo{flex:none;width:22px;height:22px;border-radius:7px;background:var(--ink);color:var(--main);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
 .nav{display:flex;flex-direction:column;gap:2px}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
@@ -30,6 +31,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .nav a[aria-current=page] svg{color:var(--accent)}
 .nav hr{width:100%;border:0;border-top:.5px solid var(--line);margin:6px 0}
+.cnt{margin-left:auto;font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600}
 .foot{margin-top:auto;display:flex;align-items:center;gap:6px}
 .cap{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 4px;border-radius:999px;background:var(--hover);font-weight:500;min-width:0;max-width:100%}
 .cap b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -102,8 +104,8 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .msg h1{font-size:18px}
 @media (max-width:760px){.side{max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.nav{flex-direction:row;overflow-x:auto}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child{grid-column:1 / -1}}`;
 
-const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
-const ICONS={
+export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+export const ICONS={
  records:'<path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"></path>',
  tasks:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',
  spend:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
@@ -112,19 +114,27 @@ const ICONS={
  usage:'<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"></path><path d="M8 11.5l2.6-3.4"></path>',
  feedback:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"></path>',
  download:'<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"></path>',
+ quota:'<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"></path><path d="M8 11.5l2.6-3.4"></path>',
+ projects:'<path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path>',
+ scripts:'<path d="M4 2.5h6l2.5 2.5v8.5H4z"></path><path d="M6 7.5h4.5M6 10h4.5"></path>',
+ data:'<path d="M2.5 13.5 6 9l3 2.5 4.5-6"></path><path d="M10.5 5.5h3v3"></path>',
+ skills:'<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"></rect><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"></rect><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"></rect><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"></rect>',
+ server:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
 };
 
 /**
- * Wrap a page body in the console shell: navigation to the console's own pages and to existing site pages.
- * @param {{base:string,active:'records'|'spend'|'services',viewer:{id?:string,name:string},title:string,body:string}} page Page parts.
+ * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number}>>,title:string,body:string,css?:string}} page Page parts; `nav` is a list of groups separated by rules.
  * @returns {string} Complete HTML document.
  */
-export function layout({base,active,viewer,title,body}){
- const link=(id,href,label)=>`<a href="${escape(href)}"${active===id?' aria-current="page"':''}>${icon(ICONS[id])}${label}</a>`;
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 云端</title><style>${STYLE}</style></head>
-<body><div class="app"><nav class="side" aria-label="控制台"><div class="brand"><span class="logo" aria-hidden="true">M</span><span>Muse 云端</span></div>
-<div class="nav">${link('records',base+'/records','生成记录')}${link('tasks','/workbench','任务')}${link('spend',base+'/spend','花费')}${link('services',base+'/services','服务')}<hr>${link('accounts','/admin','账号')}${link('usage','/admin/usage','用量')}${link('feedback','/feedback','意见')}</div>
-<div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b><span class="tag">管理员</span></span></div></nav>
+export function layout({active,viewer,nav,title,body,css=''}){
+ const link=item=>`<a href="${escape(item.href)}"${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
+ const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
+ const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style></head>
+<body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><span class="logo" aria-hidden="true">M</span><span>Muse 管理台</span></div>
+<div class="nav">${groups}</div>
+<div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
 <main class="main">${body}</main></div></body></html>`;
 }
 
@@ -138,7 +148,7 @@ export function messagePage({title,text,href,label}){
 <body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}</div></body></html>`;
 }
 
-const seg=(items,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(item=>`<a href="${escape(item.href)}"${item.on?' aria-current="page"':''}>${item.label}</a>`).join('')}</div>`;
+export const seg=(items,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(item=>`<a href="${escape(item.href)}"${item.on?' aria-current="page"':''}>${item.label}</a>`).join('')}</div>`;
 const outcome=row=>row.failed?['bad','失败'+(row.http_status?' '+row.http_status:'')]:row.outcome==='active'?['run','进行中']:row.outcome==='interrupted'?['off','中断']:['ok','成功'];
 
 /**

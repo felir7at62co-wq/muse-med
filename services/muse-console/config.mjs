@@ -29,6 +29,47 @@ function loopbackOrigin(env,name){
  return url.origin;
 }
 
+function optionalPath(env,name){
+ const value=env[name]?.trim();
+ if(!value)return null;
+ if(!isAbsolute(value))fail(name+' must be an absolute path');
+ return value;
+}
+
+function optionalOrigin(env,name){
+ return env[name]?.trim()?loopbackOrigin(env,name):null;
+}
+
+function publicOrigin(env,name){
+ let url;
+ try{url=new URL(required(env,name));}catch{fail(name+' must be a URL');}
+ if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname)))fail(name+' must be an https origin');
+ if(url.pathname!=='/'||url.search||url.hash||url.username)fail(name+' must be a plain origin');
+ return url.origin;
+}
+
+const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+
+function flag(env,name){
+ const value=(env[name]??'false').trim();
+ if(value!=='true'&&value!=='false')fail(name+' must be true or false');
+ return value==='true';
+}
+
+/**
+ * Who owns the console and who are its full administrators. Only this file grants those roles; the gateway's own
+ * administrator flag does not.
+ * @param {string} path JSON file `{owner: accountId, admins: accountId[]}`.
+ * @returns {Readonly<{owner:string,admins:ReadonlyArray<string>}>} Validated roles.
+ */
+function roles(path){
+ let value;
+ try{value=JSON.parse(readFileSync(path,'utf8'));}catch{fail('MUSE_CONSOLE_ROLES_FILE must be readable JSON');}
+ if(!value||typeof value!=='object'||!ACCOUNT.test(value.owner??''))fail('roles file needs an owner account id');
+ if(!Array.isArray(value.admins)||value.admins.length>20||value.admins.some(id=>typeof id!=='string'||!ACCOUNT.test(id)))fail('roles file admins must be account ids');
+ return Object.freeze({owner:value.owner,admins:Object.freeze([...new Set(value.admins.filter(id=>id!==value.owner))])});
+}
+
 /** Each watched unit: `{id, name, unit, release?}`; `release` is an absolute symlink whose target names the running version. */
 function services(path){
  let list;
@@ -50,7 +91,7 @@ function services(path){
 /**
  * Read the console configuration from environment variables.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {Readonly<object>} Port, paths, gateway origin, cookie name, base path, login path and watched services.
+ * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
  */
 export function loadConfig(env=process.env){
  const basePath=(env.MUSE_CONSOLE_BASE_PATH??'/console').trim();
@@ -68,5 +109,16 @@ export function loadConfig(env=process.env){
   exportDb:absolutePath(env,'MUSE_CONSOLE_EXPORT_DB'),
   pricesFile:absolutePath(env,'MUSE_CONSOLE_PRICES_FILE'),
   services:services(absolutePath(env,'MUSE_CONSOLE_SERVICES_FILE')),
+  publicOrigin:publicOrigin(env,'MUSE_CONSOLE_PUBLIC_ORIGIN'),
+  stateDb:absolutePath(env,'MUSE_CONSOLE_STATE_DB'),
+  roles:roles(absolutePath(env,'MUSE_CONSOLE_ROLES_FILE')),
+  organizationFile:absolutePath(env,'MUSE_CONSOLE_ORGANIZATION_FILE'),
+  stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),
+  viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
+  patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
+  scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
+  dataOrigin:env.MUSE_CONSOLE_DATA_ORIGIN?.trim()?publicOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN'):null,
+  marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
+  quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
  });
 }

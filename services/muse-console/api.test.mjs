@@ -4,89 +4,104 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
-import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
-import {createConsole} from './server.mjs';
+import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {openState,formSecret} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {setLeadDepartment} from './access.mjs';
+import {exportGenerations,mediaByAccount} from './generations.mjs';
 
-const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
-const organization={administrator:true,organization:{status:'ready',departments:[{id:'d1',name:'制作部 / 一组'}]},
- coordination:{tasks:[{id:'t1',ownerAccountId:'u1',prompt:'SECRET PROMPT',state:'delivered'}]},
- members:[{id:'u1',name:'甲',username:'a',admin:true,disabled:false,departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]],usage:{metrics:{requests:3}},
-   devices:[{id:'dev1',name:'甲的电脑',platform:'macOS',role:'local',botStatus:'running',mainBot:{id:'m',name:'Muse'},activeTasks:1,remotePath:'/desktop/dev1'}]},
-  {id:'u2',name:'乙',username:'b',admin:false,disabled:true,departmentPaths:null,devices:[]}]};
+const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
+const org={administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
+ {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
+ {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]};
+const tokens={'tok-own':'u0','tok-lead':'u2','tok-c':'u3','tok-d':'u4'};
 
-async function serve({viewer,seen=[],failing=false}={}){
- const dir=mkdtempSync(join(tmpdir(),'muse-console-api-')),path=join(dir,'export.sqlite'),db=openExport(path),now=Date.now();
- const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
- add({id:'r1',account_id:'u1',provider:'deepseek-official',model:'m1',entry:'desktop',started_at:now-1000,finished_at:now-500,outcome:'completed',usage_state:'reported',http_status:200,input_tokens:1000,cache_read_tokens:0,output_tokens:100});
- add({id:'r2',account_id:'u2',provider:'other',model:'m2',entry:'desktop',started_at:now-900,outcome:'failed',usage_state:'reported',http_status:402});
- rebuildDaily(db,now-86_400_000);db.close();
- const records=openRecords(path);
- const gateway={viewer:async(cookie,needs)=>{seen.push(cookie);if(needs?.organization===false)return viewer??{state:'admin',account:{id:'u1',name:'甲'},organization:null,organizationAt:null};if(failing)throw Object.assign(Error('gateway_timeout'),{status:502});return viewer??{state:'admin',account:{id:'u1',name:'甲'},organization};}};
- const server=createServer(createConsole({config:{basePath:'/console',loginPath:'/account',cookieName:'__Host-muse',services:[]},prices,gateway,records:()=>records,
-  states:async()=>[{id:'gateway',name:'账号网关',state:'running',since:'Fri 2026-11-20 10:00:00 CST',restarts:0,version:'r36'}]}));
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port;
- return {get:(path,headers={'x-muse-account-token':'tok_1'},method='GET')=>fetch(origin+'/console/api'+path,{headers,method}),
-  close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();rmSync(dir,{recursive:true,force:true});}};
+function gatewayTable(path){
+ const db=new DatabaseSync(path);
+ db.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,
+  cost_fen INTEGER,cost_state TEXT,approval_id TEXT,outputs_json TEXT,error_kind TEXT,error_text TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+ return db;
 }
 
-test('only an administrator account token opens the interface',async()=>{
- const seen=[],app=await serve({seen});
- try{
-  assert.equal((await app.get('/systems',{})).status,401);
-  assert.equal((await app.get('/systems',{cookie:'__Host-muse=tok_1'})).status,401);
-  assert.equal((await app.get('/systems',{'x-muse-account-token':'bad value'})).status,401);
-  assert.equal((await app.get('/systems',{'x-muse-account-token':'tok_1',origin:'https://muse.example'})).status,403);
-  assert.deepEqual(seen,[]);
-  assert.equal((await app.get('/systems',undefined,'POST')).status,405);
-  assert.equal((await app.get('/constructor')).status,404);
-  assert.equal((await app.get('/systems')).status,200);
-  assert.deepEqual(seen,['__Host-muse=tok_1']);
- }finally{await app.close();}
- for(const [viewer,status,error] of [[{state:'anonymous'},401,'sign_in_required'],[{state:'member',account:{id:'u2'}},403,'administrator_required']]){
-  const refused=await serve({viewer});
-  try{const response=await refused.get('/people');assert.equal(response.status,status);assert.deepEqual(await response.json(),{error});}
-  finally{await refused.close();}
- }
- const down=await serve({failing:true});
- try{const response=await down.get('/people');assert.equal(response.status,502);assert.deepEqual(await response.json(),{error:'gateway_unavailable'});}
- finally{await down.close();}
-});
+async function serve(){
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
+ const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
+ const now=Date.now(),add=source.prepare('INSERT INTO generations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
+  JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,type:'image'}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
+ add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
+ exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();target.close();
+ const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
+ const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state)}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
+ return {api,records,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+}
 
-test('systems report service states and route health',async()=>{
+test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
  const app=await serve();
  try{
-  const value=await (await app.get('/systems')).json();
-  assert.equal(value.version,1);assert.deepEqual(value.services.map(item=>[item.id,item.state,item.version]),[['gateway','running','r36']]);
-  assert.deepEqual(value.routes.map(route=>[route.provider,route.requests,route.failed]).sort(),[['deepseek-official',1,0],['other',1,1]]);
- }finally{await app.close();}
-});
-
-test('people carry roles, departments and devices without prompts, remote paths or account names',async()=>{
- const app=await serve();
- try{
-  const text=await (await app.get('/people')).text(),value=JSON.parse(text);
-  assert.doesNotMatch(text,/SECRET PROMPT|remotePath|\/desktop\/|username/);
-  assert.equal(value.total,2);assert.equal(value.online,1);
-  assert.deepEqual(value.members[0],{id:'u1',name:'甲',department:'制作部 / 一组',admin:true,disabled:false,requestsToday:3,
-   devices:[{name:'甲的电脑',role:'local',platform:'macOS',botStatus:'running',mainBot:'Muse',activeTasks:1}]});
-  assert.deepEqual([value.members[1].department,value.members[1].disabled,value.members[1].requestsToday],[null,true,null]);
+  assert.equal((await app.api(null,'usage')).status,401);
+  assert.equal((await app.api('tok-c','usage',{origin:'https://evil.test'})).status,403);
+  assert.equal((await app.api('nobody','usage')).status,401);
+  assert.equal((await app.api('tok-c','nope')).status,404);
+  assert.equal((await app.api('tok-c','usage')).status,403);
+  assert.equal((await app.api('tok-c','quota')).status,403);
+  const own=await (await app.api('tok-c','person')).json();
+  assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
+  assert.equal((await app.api('tok-c','person?id=u4')).status,403);
+  assert.equal((await app.api('tok-lead','person?id=u3')).status,200);
+  const usage=await (await app.api('tok-own','usage?range=today')).json();
+  assert.deepEqual(usage.people.map(item=>item.account).sort(),['u3','u4']);
  }finally{await app.close();}
 });
 
-test('spend ranks one dimension and records page by cursor',async()=>{
+test('generations follow the agreed contract: own by default, scope-checked who, pages with next, window clamp',async()=>{
  const app=await serve();
  try{
-  const spend=await (await app.get('/spend?range=7d&group=person')).json();
-  assert.equal(spend.range,'7d');assert.equal(spend.days.length,7);assert.equal(spend.totals.yuan,0.0014);assert.equal(spend.totals.unpricedRequests,1);
-  assert.deepEqual(spend.ranking.map(row=>row.label),['甲','乙']);assert.equal(spend.ranked,2);assert.equal(spend.estimated,true);
-  const first=await (await app.get('/records?limit=1')).json();
-  assert.deepEqual([first.rows.length,first.rows[0].id,first.rows[0].state,first.rows[0].httpStatus,first.rows[0].yuan],[1,'r2','failed',402,null]);
-  const second=await (await app.get('/records?limit=1&before='+encodeURIComponent(first.next))).json();
-  assert.deepEqual([second.rows[0].id,second.rows[0].name,second.rows[0].department,second.rows[0].yuan,second.next],['r1','甲','制作部 / 一组',0.0014,null]);
-  assert.deepEqual((await (await app.get('/records?status=failed')).json()).rows.map(row=>row.id),['r2']);
-  assert.deepEqual((await (await app.get('/records?department=d1&limit=9999')).json()).rows.map(row=>row.id),['r1']);
+  const first=await (await app.api('tok-c','generations?limit=10')).json();
+  assert.equal(first.items.length,10);assert.ok(first.next);
+  const row=first.items[0];
+  assert.deepEqual(Object.keys(row),['id','kind','status','who','project','model','prompt_preview','startedAt','finishedAt','cost','outputs','moreOutputs','error']);
+  assert.equal(row.outputs.length,12);assert.equal(row.moreOutputs,2);assert.deepEqual(row.cost,{fen:100,state:'estimated',records:1});
+  assert.equal(row.prompt_head,undefined);
+  const second=await (await app.api('tok-c','generations?limit=10&cursor='+first.next)).json();
+  assert.notEqual(second.items[0].id,first.items[0].id);
+  assert.equal((await app.api('tok-c','generations?limit=10&kind=video&cursor='+first.next)).status,400);
+  assert.equal((await app.api('tok-c','generations?who=u4')).status,403);
+  assert.equal((await app.api('tok-lead','generations?who=u3&limit=1')).status,200);
+  assert.equal((await app.api('tok-own','generations?who=u4')).status,200);
+  for(const bad of ['limit=0','limit=51','state=done2','from=2026-01-01','q='+'长'.repeat(51)])assert.equal((await app.api('tok-c','generations?'+bad)).status,400,bad);
+  const found=await (await app.api('tok-c','generations?q=PROMPT%20%E5%85%B3%E4%BA%8E&kind=video')).json();
+  assert.ok(found.items.length>0&&found.items.every(item=>item.kind==='video'));
+  const wide=await (await app.api('tok-c','generations?from=2020-01-01T00:00:00Z&to=2026-12-31T00:00:00Z')).json();
+  assert.equal(Date.parse(wide.window.to)-Date.parse(wide.window.from),31*86_400_000);
+  const failed=await (await app.api('tok-c','generations?state=failed')).json();
+  assert.deepEqual(failed.items.map(item=>[item.id,item.error.kind]),[['g00','upstream']]);
  }finally{await app.close();}
+});
+
+test('generation export re-reads two minutes and overwrites by job id',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,cost_fen) VALUES(?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','video','jubian','m','running',1000,1000,null);
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:2000}).copied,1);
+  source.prepare("UPDATE generations SET status='done',cost_fen=300,updated_at=1000 WHERE id='a'").run();
+  add.run('b','u1','image','jubian','m','done',1500,1000,50);
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:3000}).copied,2);
+  assert.equal(target.prepare("SELECT status FROM generations WHERE id='a'").get().status,'done');
+  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1});
+  source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -1,5 +1,5 @@
 [Unit]
-Description=Copy gateway request metadata for the Muse console
+Description=Copy gateway request metadata and generation jobs for the Muse console
 
 [Service]
 Type=oneshot
@@ -10,6 +10,7 @@ TimeoutStartSec=15min
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+# Add `--gen-source <gateway generations database>` once the gateway records generation jobs.
 # The source is in WAL mode: even a read-only open updates its shared-memory file, owned by this same user.
 ReadWritePaths=/var/lib/muse-console/export /var/lib/muse/accounts/model-usage
 ProtectHome=yes

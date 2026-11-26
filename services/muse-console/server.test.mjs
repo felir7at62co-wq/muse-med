@@ -1,122 +1,158 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
-import {createConsole} from './server.mjs';
+import {createConsole,STATE_SCHEMAS} from './server.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
+import {openState,formSecret,changes} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {formToken} from './forms.mjs';
+import {setLeadDepartment} from './access.mjs';
+import {writeViewers,quotaTick} from './cycle.mjs';
+import {setQuota} from './quota.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
-const organization={administrator:true,organization:{departments:[{id:'d1',name:'制作部 / 一组'}]},coordination:{tasks:[{id:'t1',ownerAccountId:'u1',deviceId:'dev1',prompt:'SECRET PROMPT',state:'delivered',createdAt:'2026-11-21T00:00:00Z',updatedAt:'2026-11-21T00:01:00Z',ownerName:'甲',deviceName:'甲的电脑',mainBotName:'主Bot'}]},
- members:[{id:'u1',name:'甲',username:'a',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]],devices:[{id:'dev1',name:'甲的电脑',platform:'macOS',role:'local',botStatus:'running',mainBot:{name:'主Bot'},activeTasks:1,reportedAt:'2026-11-21T00:01:00Z'}]},
-  {id:'u2',name:'<乙>',username:'b',departmentPaths:null,devices:[]}]};
+const PUBLIC='https://muse.test';
+const answer={administrator:true,organization:{status:'ready',departments:[{id:'d1',name:'制作部 / 一组'},{id:'d2',name:'制作部 / 二组'}]},members:[
+ {id:'u0',name:'主人',username:'o',departmentPaths:[]},
+ {id:'u1',name:'管理员甲',username:'a',departmentPaths:[]},
+ {id:'u2',name:'组长乙',username:'b',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},
+ {id:'u3',name:'<丙>',username:'c',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},
+ {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
+const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve(viewer,{states=async()=>[{id:'gw',name:'网关',state:'running',since:'Fri',restarts:0,version:'r29'}]}={}){
+async function serve(){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
- const now=Date.now();
- add({id:'r1',account_id:'u1',provider:'deepseek-official',model:'m1',entry:'desktop',started_at:now-1000,finished_at:now-500,outcome:'completed',usage_state:'reported',http_status:200,input_tokens:1000,cache_read_tokens:900,output_tokens:10});
- add({id:'r2',account_id:'u2',provider:'=cmd',model:'m1',entry:'desktop',started_at:now-900,outcome:'failed',usage_state:'reported',http_status:402});
- rebuildDaily(db,now-86_400_000);
- db.close();
- const records=openRecords(path);
- const handler=createConsole({config:{basePath:'/console',loginPath:'/account',services:[]},prices,gateway:{viewer:async()=>viewer},records:()=>records,states});
- const server=createServer(handler);
+ const now=Date.now(),base={provider:'deepseek-official',model:'m1',entry:'desktop',usage_state:'reported',outcome:'completed',http_status:200};
+ add({...base,id:'r1',account_id:'u3',started_at:now-3000,finished_at:now-2000,input_tokens:10_000_000,output_tokens:1_000_000});
+ add({...base,id:'r2',account_id:'u4',started_at:now-2000,finished_at:now-1000,input_tokens:1000,output_tokens:10});
+ add({...base,id:'r3',account_id:'u2',provider:'=cmd',started_at:now-900,outcome:'failed',http_status:402});
+ rebuildDaily(db,now-86_400_000);db.close();
+ const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,
+  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
+ const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
+ const secret=formSecret(state);
+ const feedback={list:async()=>({total:1,items:[{id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c'}]}),get:async()=>null,update:async()=>({ok:true})};
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
- return {origin,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();rmSync(dir,{recursive:true,force:true});}};
+ const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
+ const post=(who,path,fields,{token=formToken(secret,who),from=PUBLIC}={})=>get(who,path,{method:'POST',headers:{origin:from,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,...token?{csrf:token}:{}}).toString()});
+ return {dir,config,state,org,records,get,post,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
-test('anonymous viewers are asked to sign in and members are refused',async()=>{
- for(const [viewer,status] of [[{state:'anonymous'},401],[{state:'member',account:{id:'u2',name:'乙'}},403]]){
-  const app=await serve(viewer);
-  try{const response=await fetch(app.origin+'/console');assert.equal(response.status,status);assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);}
-  finally{await app.close();}
- }
-});
-
-test('administrators land on records, see escaped names and links to the existing site pages',async()=>{
- const app=await serve({state:'admin',account:{id:'u1',name:'甲'},organization});
+test('members see only their own usage and records, and none of the management pages',async()=>{
+ const app=await serve();
  try{
-  const root=await fetch(app.origin+'/console',{redirect:'manual'});
-  assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/records');
-  const records=await (await fetch(app.origin+'/console/records?range=today&status=failed')).text();
-  assert.match(records,/&lt;乙&gt;/);assert.doesNotMatch(records,/<乙>/);assert.match(records,/失败 402/);assert.match(records,/制作部 \/ 一组/);
-  for(const href of ['/workbench','/admin','/admin/usage','/feedback','/console/services','/console/spend'])assert.match(records,new RegExp('href="'+href.replace(/\//g,'\\/')+'"'));
-  const services=await (await fetch(app.origin+'/console/services')).text();
-  assert.match(services,/网关/);assert.match(services,/运行中/);
-  assert.equal((await fetch(app.origin+'/console/nope')).status,404);
-  assert.equal((await fetch(app.origin+'/console',{method:'POST'})).status,405);
+  assert.equal((await app.get(null,'/console/usage')).status,401);
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
+  const own=await (await app.get('c','/console/usage/person')).text();
+  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/用量管理/);assert.match(own,/我的用量/);
+  assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
+  for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
+  const records=await (await app.get('c','/console/records?range=today')).text();
+  assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);
+  const csv=await (await app.get('c','/console/records.csv?range=today&account=u4')).text();
+  assert.equal(csv.trim().split('\n').length,1);
  }finally{await app.close();}
 });
 
-test('the spend page ranks departments, people and models and draws one bar per day',async()=>{
- const app=await serve({state:'admin',account:{id:'u1',name:'甲'},organization});
+test('a lead sees the members of assigned departments; administrators see everyone and manage quotas',async()=>{
+ const app=await serve();
  try{
-  const departments=await (await fetch(app.origin+'/console/spend?range=7d')).text();
-  assert.match(departments,/制作部 \/ 一组/);assert.match(departments,/aria-current="page">7 天/);
-  assert.equal((departments.match(/class="col"/g)??[]).length,7);
-  const people=await (await fetch(app.origin+'/console/spend?range=month&group=person')).text();
-  assert.match(people,/&lt;乙&gt;/);assert.match(people,/>甲</);
-  const models=await (await fetch(app.origin+'/console/spend?group=model')).text();
-  assert.match(models,/m1/);assert.match(models,/未定价/);
+  const lead=await (await app.get('lead','/console/usage?range=today')).text();
+  assert.match(lead,/&lt;丙&gt;/);assert.doesNotMatch(lead,/>丁</);assert.match(lead,/组长/);
+  assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
+  assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
+  const admin=await (await app.get('adm','/console/usage?range=today')).text();
+  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
+  const quota=await (await app.get('own','/console/quota')).text();
+  assert.match(quota,/每人额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/还没上线/);
  }finally{await app.close();}
 });
 
-test('CSV export neutralizes spreadsheet formulas and filters by department',async()=>{
- const app=await serve({state:'admin',account:{id:'u1',name:'甲'},organization});
+test('quota forms need the site origin and the session token; a used-up quota lands on the stop list',async()=>{
+ const app=await serve();
  try{
-  const csv=await (await fetch(app.origin+'/console/records.csv?range=today')).text();
-  assert.match(csv,/'=cmd/);
-  const department=await (await fetch(app.origin+'/console/records.csv?range=today&department=d1')).text();
-  assert.equal(department.trim().split('\n').length,2);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:null})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:formToken(Buffer.alloc(32),'own')})).status,403);
+  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'100'})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.234'})).status,400);
+  const done=await app.post('own','/console/quota/person',{account:'u3',yuan:'1'});
+  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota');
+  const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
+  assert.deepEqual(blocked.blocked.map(item=>item.account),['u3']);assert.equal(blocked.blocked[0].quota_fen,100);
+  assert.equal(changes(app.state,{kinds:['quota']})[0].actor,'u0');
+  const quota=await (await app.get('adm','/console/quota')).text();
+  assert.match(quota,/已停/);assert.match(quota,/额度 ¥1 已用完/);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:''})).status,303);
+  assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[]);
  }finally{await app.close();}
 });
 
-test('gateway reader maps identity and organization answers to viewer states',async()=>{
+test('lead assignments rewrite the viewers file the gateway reads',async()=>{
+ const app=await serve();
+ try{
+  writeViewers({config:app.config,org:app.org,state:app.state,now:1});
+  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3']}});
+  assert.equal((await app.post('adm','/console/leads',{lead:'u4',department:'d1',action:'add'})).status,303);
+  const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
+  assert.deepEqual(file.sees,{u2:['u3'],u4:['u2','u3']});
+ }finally{await app.close();}
+});
+
+test('feedback lists escape text and offer the change form only to managers',async()=>{
+ const app=await serve();
+ try{
+  const member=await (await app.get('c','/console/feedback')).text();
+  assert.match(member,/&lt;坏了&gt;/);assert.doesNotMatch(member,/method="post"/);
+  const admin=await (await app.get('adm','/console/feedback')).text();
+  assert.match(admin,/method="post"/);
+ }finally{await app.close();}
+});
+
+test('gateway reader identifies viewers and refreshes the organization copy in the background for gateway administrators',async()=>{
  assert.equal(cookieValue('a=1; __Host-muse=tok_1','__Host-muse'),'tok_1');
  assert.equal(cookieValue('__Host-muse=bad value','__Host-muse'),null);
- const calls=[];
- const answer=(status,body)=>new Response(body===undefined?null:JSON.stringify(body),{status});
- const make=(routes,options={})=>createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async url=>{calls.push(url);return routes[new URL(url).pathname]();},...options});
- const identity=admin=>()=>answer(200,{version:1,accountId:'u1',username:'a',admin});
- assert.deepEqual(await make({}).viewer(undefined),{state:'anonymous'});
- for(const status of [401,403])assert.equal((await make({'/api/muse/identity':()=>answer(status)}).viewer('__Host-muse=x')).state,'anonymous');
- const before=calls.length;
- assert.deepEqual(await make({'/api/muse/identity':identity(false)}).viewer('__Host-muse=x'),{state:'member',account:{id:'u1',name:'a'}});
- assert.equal(calls.slice(before).some(url=>url.includes('/api/workbench')),false);
- const workbench=()=>answer(200,{administrator:true,members:[{id:'u1',name:'甲'}]});
- const admin=await make({'/api/muse/identity':identity(true),'/api/workbench':workbench}).viewer('__Host-muse=y');
- assert.match(calls.at(-1),/\/api\/workbench\?scope=organization&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
- assert.deepEqual([admin.state,admin.account.name,admin.organization.members.length],['admin','甲',1]);
- const light=await make({'/api/muse/identity':identity(true)}).viewer('__Host-muse=y',{organization:false});
- assert.deepEqual([light.state,light.organization],['admin',null]);
- await assert.rejects(make({'/api/muse/identity':()=>answer(500)}).viewer('__Host-muse=z'),/gateway_identity_unavailable/);
- await assert.rejects(make({'/api/muse/identity':()=>answer(200,{})}).viewer('__Host-muse=z'),/gateway_identity_invalid/);
- await assert.rejects(make({'/api/muse/identity':identity(true),'/api/workbench':()=>answer(403)}).viewer('__Host-muse=z'),/gateway_workbench_unavailable/);
- const slow=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',timeoutMs:10,fetch:(url,{signal})=>new Promise((resolve,reject)=>{const hold=setTimeout(resolve,5000);signal.addEventListener('abort',()=>{clearTimeout(hold);reject(signal.reason);});})});
- await assert.rejects(slow.viewer('__Host-muse=w'),error=>error.message==='gateway_timeout'&&error.status===502);
+ let workbench=0,copies=0,time=0;
+ const reader=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',now:()=>time,onOrganization:()=>copies++,fetch:async(url,{headers})=>{
+  const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
+  if(path==='/api/workbench'){workbench++;return new Response(JSON.stringify({administrator:true,members:[]}),{status:200});}
+  if(who==='gone')return new Response(null,{status:401});
+  return new Response(JSON.stringify({accountId:who,username:who,admin:who==='a'}),{status:200});
+ }});
+ assert.deepEqual(await reader.viewer(undefined),{state:'anonymous'});
+ assert.equal((await reader.viewer('__Host-muse=gone')).state,'anonymous');
+ const member=await reader.viewer('__Host-muse=m');
+ assert.deepEqual([member.state,member.gatewayAdmin,member.session],['signed-in',false,'m']);
+ await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ assert.deepEqual([workbench,copies],[1,1]);
+ time=301_000;await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ assert.equal(workbench,2);
+ const broken=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async()=>new Response(null,{status:500})});
+ await assert.rejects(broken.viewer('__Host-muse=z'),/gateway_identity_unavailable/);
 });
 
-test('the organization view is read once for everybody and only ever shown to administrators',async()=>{
- let time=0,heavy=0,admins={a:true,b:true,c:false};
- const reader=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',cacheMs:30_000,organizationMs:300_000,now:()=>time,fetch:async(url,{headers})=>{
-  const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
-  if(path==='/api/workbench'){heavy++;await new Promise(resolve=>setTimeout(resolve,5));return new Response(JSON.stringify({administrator:true,members:[]}),{status:200});}
-  return new Response(JSON.stringify({accountId:who,username:who,admin:admins[who]}),{status:200});
- }});
- const states=await Promise.all(['a','b','a','c'].map(who=>reader.viewer('__Host-muse='+who)));
- assert.deepEqual(states.map(item=>[item.state,Boolean(item.organization)]),[['admin',true],['admin',true],['admin',true],['member',false]]);
- assert.equal(heavy,1);
- for(time=0;time<299_000;time+=30_000)await reader.viewer('__Host-muse=a');
- assert.equal(heavy,1);
- time=301_000;await reader.viewer('__Host-muse=a');assert.equal(heavy,2);
- // A demoted administrator is refused as soon as the short identity check expires, whatever copy is held.
- admins={...admins,a:false};time+=31_000;
- assert.deepEqual(await reader.viewer('__Host-muse=a'),{state:'member',account:{id:'a',name:'a'}});
+test('quota reminders are queued once per step per month to the person, their lead and the owner',async()=>{
+ const app=await serve();
+ try{
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  const rows=app.state.prepare("SELECT step,recipients,text FROM notices WHERE kind='quota' AND state='pending'").all();
+  assert.equal(rows.length,1);assert.equal(rows[0].step,100);
+  assert.deepEqual(JSON.parse(rows[0].recipients),['u3','u2','u0']);assert.match(rows[0].text,/网关已停用/);
+ }finally{await app.close();}
 });

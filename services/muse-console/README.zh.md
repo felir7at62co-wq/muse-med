@@ -1,5 +1,5 @@
 ---
-description: "部署并验证给管理员用的只读 Muse 管理台：任务、生成记录和服务状态。"
+description: "部署并验证 Muse 网页管理台：每人用量和额度、服务器状态、剧本、数据榜、技能和意见，按角色分权限，并给 agent 一个只读接口。"
 kind: "package-reference"
 ---
 
@@ -9,42 +9,59 @@ kind: "package-reference"
 
 ## Summary
 
-Muse 管理台是一个单独部署的只读网页服务，挂在 Muse 主站的 `/console` 下，只给管理员看。它只补现有页面没有的：每次模型调用和每天的估算花费，以及公司各服务的运行状态；任务（`/workbench`）、账号（`/admin`）、用量（`/admin/usage`）和意见（`/feedback`）用主站现有页面，从同一个导航进入。它不持有网关凭据、供应商密钥，也不保存任何对话内容。
+Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 下。这里只看和管用量，干活还是在 Muse 客户端里。登录 Muse 的人都能打开，各自看到自己角色允许看的部分。管理台有一份自己的网关请求记录副本，页面从不去查网关的用量库。它不持有网关凭据和供应商密钥，也不保存对话内容。
 
 ## Pages
 
-- `/console` 直接跳到生成记录。
-- **生成记录**（`/console/records`）：按北京时间整天算的今天、7 天、30 天合计；按人、按部门的花费；每次模型调用一行，含线路、结果、token 数、耗时和估算花费；可按部门、人、线路、模型、状态筛选；可导出最多 10,000 行 CSV。导出的单元格如果像表格公式开头，会在前面加 `'`。
-- **花费**（`/console/spend`）：本月、上月、7 天或 30 天的估算花费、调用数、人数和未定价调用数；每天一根柱子；按部门、按人或按模型排行。
-- **服务**（`/console/services`）：每个配置的服务在 systemd 里的状态、启动时间、重启次数和发布版本，以及最近 24 小时每条模型线路的调用量、失败率和平均耗时。
+- **用量**（`/console/usage`）：今天、7 天、本月或上月的花费，分语言、图片、视频；每天的花费；按人、按模型排行。普通员工直接进自己的页（`/console/usage/person`）。
+- **生成记录**（`/console/records`）：每次模型调用一行，可筛选，可导出最多 10,000 行 CSV。像表格公式开头的单元格前面加 `'`。
+- **用量管理**（`/console/quota`）：每人一个月一个额度（元），语言、图片、视频合在一起算；部门统一设；组长看哪些部门；待发的提醒；改动记录。
+- **剧本榜**（`/console/scripts`）：定稿剧本的集数进度、字数、每分钟字数（低于 450 会标出来）、版本、每一集和下载。
+- **数据榜**（`/console/data`）、**技能市场**（`/console/skills`）、**意见箱**（`/console/feedback`）：用看的人自己的登录去读数据站、市场和网关。管理员能改意见状态、回复。
+- **服务器状态**（`/console/server`）：先列出哪里不对，再分格显示服务、网关内存、出错率、上游 402/429、硬盘和 inode、中央 Muse 体检、转写产出、登录和证书到期，以及网关要读的两个文件多久没更新。只显示，不报警。
 
-## Muse 接口
+## Roles
 
-管理员的 Muse 通过 `/console/api/` 以 JSON 读取同样的数据：`systems`、`people`、`spend` 和 `records`。每个请求用 `x-muse-account-token` 携带账号令牌；Cookie 不起作用，带 `Origin` 的请求会被拒绝，因此浏览器里的网页读不到。返回姓名、部门、在线电脑和请求元数据，不含提示词、任务内容、设备链接、密钥或令牌。`records` 每次最多 200 行并带游标；`spend` 最多返回 200 行排名。
+- 主人和角色文件里的全权管理员看全部，管额度、组长和意见。只有主人改这个文件。
+- 组长看用量管理页给他配的部门里的人；网关的组织视图带上 `managerAccountId` 以后，也看飞书上级关系里他下面的所有人。
+- 其他人看自己的用量、生成记录和生成任务，以及共用的剧本、数据、技能和意见页。
 
-## Access
+每次表单提交都要带主站自己的 `Origin`、跟本人登录绑定的令牌，内容不超过 16 KB。每次改动都记下是谁改的。
 
-管理台把访问者自己的 `__Host-muse` 登录 Cookie 转给本机的账号网关。`/api/muse/identity` 说明是谁、是不是管理员，是管理员才能进管理台；这个结果每个登录缓存 30 秒。没登录返回 401 并给出登录链接；其他账号返回 403。姓名和部门来自 `/api/workbench?scope=organization`，它还要在网关唯一的线程上汇总一天的用量：最多每 5 分钟读一份，同一时间只有一个请求在读，并且只给身份检查为管理员的访问者看。服务页和 `systems` 接口不需要它。网关出错返回 502，不会退回更宽松的检查。暂不支持部门负责人，因为网关没有把部门成员关系保存到进程之外。
+## Muse interface
+
+一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口不改任何数据。`script` 每次最多给 20 集。
+
+`generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
+
+## Gateway files
+
+管理台给网关写两个小文件，都是先写临时文件再改名：
+
+- **停用名单**（`MUSE_CONSOLE_STOP_LIST_FILE`）：本月额度用完的人，每分钟重写。网关用 402 `quota_exhausted` 拒绝他们的语言模型、生图和生视频请求；文件超过 10 分钟没更新就全部放行。
+- **谁能看名单**（`MUSE_CONSOLE_VIEWERS_FILE`）：`{version, generated_at, all, sees}`，角色或组织一变就重写，平时至少每 10 分钟写一次。网关查生成任务和签媒体链接时用它；超过 60 分钟没更新就只认本人。
+
+额度到 80%、95%、100% 的提醒，以及一个人一天没弹审批卡的花费超过 ¥4,000 时给主人的提醒，都先排在状态库里。飞书出口接上之前不会发出去。
 
 ## Data
 
-`export.mjs` 由网关的服务账号运行，每分钟一次。它以只读方式打开网关的 `requests.sqlite`，把同样的元数据列写进 `export.sqlite`；每次重读最近 30 分钟，让已结束的请求覆盖进行中的旧记录；另外维护一张按天、按账号、线路和模型汇总的表，用来算区间合计。数据保留 120 天。目标库用回滚日志模式、权限 0640、属组 `muse-console`，管理台只读打开。第一次运行会复制全部历史：285 万行约 3.5 分钟、760 MB。
+`export.mjs` 以网关用户身份由每分钟一次的定时器运行。它从网关的 `requests.sqlite` 复印请求元数据，每次重读最近 30 分钟，保留按天汇总表和 120 天数据。加 `--gen-source` 时也按 `updated_at` 复印网关的生成任务，往前多读 2 分钟，按任务编号覆盖。语言模型的花费按带版本的价格表估算；生成任务用网关自己算的价。没定价的单独计数，不算成 0。
 
-估算花费按版本化的价目表（`MUSE_CONSOLE_PRICES_FILE`）逐线路、逐模型计算：未命中缓存的输入、命中缓存的输入、输出，单位为元/百万 token。没有对应价格的调用记为「未定价」，不按 0 算。估算不是供应商账单。
+组织副本（名字、部门、上级关系）在管理员使用管理台时最多每 5 分钟从网关刷新一次，存在 `MUSE_CONSOLE_ORGANIZATION_FILE`。剧本每 10 分钟从 `MUSE_CONSOLE_SCRIPTS_ROOT/<剧名>/`（`第NNN集.md` 和 `说明.json`，格式见 `scripts.mjs`）同步进状态库，内容变了才多一个版本。`workshop-import.mjs` 从旧剧本工坊两张剧本表导出的 NDJSON 一次导入定稿剧本，任何校验码对不上就不写。
+
+服务器状态读只读巡查窗的 socket：打开页面时读总览（缓存 30 秒）；每小时的日志计数由后台每 10 分钟收一次，一个服务一个服务地读。
 
 ## Configuration
 
-所有变量见 `deploy/console.example.env`。`MUSE_CONSOLE_GATEWAY_ORIGIN` 必须是纯本机 HTTP 地址。`MUSE_CONSOLE_SERVICES_FILE` 列出 `{id, name, unit, release?}`；`release` 是一个符号链接，它指向的目录名就是运行中的版本。配置不合法时进程启动即退出。
+`deploy/console.example.env` 列出所有变量。必填：端口、网关地址（本机明文 HTTP）、主站公开地址、复印库、状态库、组织副本文件、价格表、服务清单和角色文件（`deploy/roles.example.json`）。可选，各自打开一页或一项后台工作：停用名单、谁能看名单、巡查窗 socket、剧本库目录、数据站地址（填主站公开地址，由 nginx 加数据站的钥匙）、市场目录地址，以及网关开始按停用名单拦截后设 `MUSE_CONSOLE_QUOTA_ENFORCED=true`。配置不对，进程启动时就停下。
 
 ## Deployment
 
-1. 建系统账号和组 `muse-console`；建 `/var/lib/muse-console/export`，属主 `muse-gateway:muse-console`，权限 2750；把本目录复制到 `/opt/muse/console/` 下的一个发布目录，并让 `current` 指向它。
-2. 环境变量文件放在 `/etc/muse/console.env`（由 systemd 读取）；价目表和服务清单放在 `/etc/muse-console/`，属主 `root:muse-console`，目录 0750、文件 0640；再安装 `deploy/` 里的 systemd 单元。管理台账号进不了 `/etc/muse`。
-3. 先手动跑一次 `muse-console-export.service`，等第一次复制完成；再启用 `muse-console-export.timer`，启动 `muse-console.service`。
-4. 把 `deploy/nginx-console.conf` 放进主站 TLS server 块、兜底 location 之前，检查配置后重载 nginx。
-5. 验证 `/console/healthz` 返回 `ok`、未登录访问返回 401、管理员能看到三个页面。
+1. 建 `/var/lib/muse-console/state`（0700，`muse-console`），以及 `/var/lib/muse-console/quota`、`/var/lib/muse-console/access`（2750，`muse-console:muse-gateway`，setgid 让新文件保持网关的组）。原来的复印目录不动。
+2. 装新的环境文件、`/etc/muse-console/` 下的角色文件（0640 `root:muse-console`）和更新后的 unit。管理台要能读剧本库目录和巡查窗 socket（socket 的组设成 `muse-console`）。
+3. 重启 `muse-console.service`，网关不动。检查 `/console/healthz`、匿名访问回 401、员工能看自己的页、管理员能看用量、用量管理和服务器状态页，两个给网关的文件都出现了。
 
-回滚：删掉 nginx 里这两段 location，停掉管理台和定时任务；不碰网关。管理台收到 SIGTERM 后 10 秒内退出。
+回退：换回上一个发布和环境文件。状态库留着，旧版本不会用它。
 
 ## Tests
 

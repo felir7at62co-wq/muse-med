@@ -5,12 +5,14 @@
  * same metadata columns only. Rows are re-read for a trailing window because the gateway updates a row when its
  * request finishes. The target uses a rollback journal so a reader without write access can open it.
  *
- * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--window-minutes 30] [--retention-days 120]
+ * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--window-minutes 30] [--retention-days 120]
+ * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs); leave it out until that table exists.
  */
 import {DatabaseSync} from 'node:sqlite';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
+import {exportGenerations} from './generations.mjs';
 
 export const COLUMNS=['id','account_id','provider','model','entry','started_at','finished_at','outcome','usage_state','http_status',
  'input_tokens','output_tokens','total_tokens','cache_read_tokens','cache_write_tokens','reasoning_tokens'];
@@ -108,11 +110,12 @@ function parse(argv){
   const [flag,value]=[argv[i],argv[i+1]];
   if(flag==='--source')options.source=value;
   else if(flag==='--target')options.target=value;
+  else if(flag==='--gen-source')options.genSource=value;
   else if(flag==='--window-minutes')options.windowMinutes=Number(value);
   else if(flag==='--retention-days')options.retentionDays=Number(value);
   else throw Error('usage');
  }
- if(!isAbsolute(options.source??'')||!isAbsolute(options.target??''))throw Error('usage');
+ if(!isAbsolute(options.source??'')||!isAbsolute(options.target??'')||(options.genSource!==undefined&&!isAbsolute(options.genSource)))throw Error('usage');
  if(!Number.isInteger(options.windowMinutes)||options.windowMinutes<1||options.windowMinutes>1440)throw Error('usage');
  if(!Number.isInteger(options.retentionDays)||options.retentionDays<1||options.retentionDays>730)throw Error('usage');
  return options;
@@ -123,8 +126,11 @@ async function main(){
  const source=new DatabaseSync(options.source,{readOnly:true});
  const target=openExport(options.target);
  try{
-  const result=exportRequests(source,target,{windowMs:options.windowMinutes*60_000,retentionMs:options.retentionDays*86_400_000,now:Date.now()});
-  console.log(JSON.stringify({ok:true,...result}));
+  const now=Date.now(),retentionMs=options.retentionDays*86_400_000;
+  const result=exportRequests(source,target,{windowMs:options.windowMinutes*60_000,retentionMs,now});
+  let generations=null;
+  if(options.genSource){const gen=new DatabaseSync(options.genSource,{readOnly:true});try{generations=exportGenerations(gen,target,{retentionMs,now});}finally{gen.close();}}
+  console.log(JSON.stringify({ok:true,...result,generations}));
  }finally{source.close();target.close();}
 }
 

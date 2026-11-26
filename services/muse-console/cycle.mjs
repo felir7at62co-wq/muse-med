@@ -1,0 +1,107 @@
+/**
+ * Background work of the console process:
+ * - every minute, this month's quota states, the stop list the gateway reads and the reminder queue;
+ * - at least every 10 minutes and after every role or organization change, the viewers file the gateway reads.
+ * Both files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
+ */
+import {statSync} from 'node:fs';
+import {leadMembers,leadAssignments,viewersDocument,writeAtomic} from './access.mjs';
+import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart} from './quota.mjs';
+import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
+import {dayStart} from './export.mjs';
+import {byAccount} from './records.mjs';
+import {directory} from './views.mjs';
+
+/**
+ * Lead links from the stored organization copy and the assigned departments.
+ * @param {{org:{current():object|null},state:import('node:sqlite').DatabaseSync}} deps Organization store and state database.
+ * @returns {Map<string,Map<string,string>>} Lead to members.
+ */
+export const currentLeads=({org,state})=>leadMembers(org.current()??{members:[]},leadAssignments(state));
+
+/**
+ * Write the viewers file now.
+ * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, stores and time.
+ * @returns {boolean} False when no viewers file is configured.
+ */
+export function writeViewers({config,org,state,now}){
+ if(!config.viewersFile)return false;
+ writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now})));
+ return true;
+}
+
+/**
+ * This month's quota states for the people in the organization copy and everyone with a quota.
+ * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,now:number}} deps Stores, data and time.
+ * @returns {{states:Array<object>,spend:Map<string,object>}} States of people with a quota and month spend of everyone.
+ */
+export function monthQuotas({org,state,records,prices,now}){
+ const members=org.current()?.members??[];
+ const range={from:monthStart(now),to:now+1};
+ const spend=spendOf({records,prices,media:span=>mediaByAccount(records,span),range});
+ return {states:quotaStates({quotas:quotasOf(state,members),spend}),spend};
+}
+
+/**
+ * One quota tick: compute states, write the stop list, queue reminders.
+ * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,enforced:boolean,now:number}} deps Configuration, stores, data, whether the gateway enforces the stop list, and time.
+ * @returns {{stopped:number,queued:number}} People stopped and reminders queued.
+ */
+export function quotaTick({config,org,state,records,prices,enforced,now}){
+ const {states}=monthQuotas({org,state,records,prices,now});
+ const names=directory(org.current()??{});
+ const leads=currentLeads({org,state});
+ const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
+ const link=config.publicOrigin+config.basePath+'/quota';
+ state.exec('BEGIN');
+ let document,queued=0;
+ try{
+  document=stopListDocument(state,{states,now});
+  queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,link,enforced,now});
+  const today={from:dayStart(now),to:now+1},daily=new Map();
+  for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));
+  for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);
+  queued+=queueNoCardNotices(state,{daily,nameOf:names.nameOf,owner:config.roles.owner,link:config.publicOrigin+config.basePath+'/usage',now});
+  state.exec('COMMIT');
+ }catch(error){state.exec('ROLLBACK');throw error;}
+ if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(document));
+ return {stopped:document.blocked.length,queued};
+}
+
+/**
+ * Age of a file the gateway reads, for the server status page.
+ * @param {string|null} path File path.
+ * @param {number} now Current time.
+ * @returns {{ageMs:number}|null} Age (infinite when configured but missing), or null when not configured.
+ */
+export function fileAge(path,now){
+ if(!path)return null;
+ try{return {ageMs:Math.max(0,now-statSync(path).mtimeMs)};}catch{return {ageMs:Number.POSITIVE_INFINITY};}
+}
+
+/**
+ * Mirror the cloud workspace's script folders into the console's script store. A drama is re-read only when its
+ * folder or `说明.json` changed since the last sync; unchanged content adds no version.
+ * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function}} deps State database, folder library and the store's version writer.
+ * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
+ */
+export function syncFolders({state,library,addVersion}){
+ state.exec('CREATE TABLE IF NOT EXISTS folder_sync(folder TEXT PRIMARY KEY,mtime INTEGER NOT NULL)');
+ let read=0,versions=0;
+ for(const {folder,info,mtime} of library.list()){
+  const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(folder)?.mtime;
+  if(seen!==undefined&&Number(seen)>=mtime)continue;
+  const orders=library.orders(folder)??[],episodes=[];
+  for(let at=0;at<orders.length;at+=20)episodes.push(...(library.episodes(folder,orders[at],20)??[]));
+  read++;
+  if(episodes.length){
+   const meta={title:info?.title??folder,platform:info?.platform,workId:info?.workId,status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
+   const result=addVersion(state,{scriptKey:'folder:'+folder,meta,episodes:episodes.map(({order,title,content})=>({order,title,content})),submittedBy:info?.by,submittedAt:mtime,source:'folder',sourceRef:folder});
+   if(result.created)versions++;
+   state.prepare('UPDATE scripts SET status=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
+    .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,'folder:'+folder);
+  }
+  state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(folder,Math.floor(mtime));
+ }
+ return {read,versions};
+}

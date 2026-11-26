@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {parseInfo,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {scriptsBody,scriptBody} from './pages/scripts.mjs';
+
+const tmp=()=>mkdtempSync(join(tmpdir(),'muse-scripts-'));
+const good={title:'盛夏',platform:'hongguo',workId:'hongguo:1',episodesTotal:30,episodesDone:30,durationSeconds:3600,chars:36000,status:'final',by:'转写1',finalizedAt:'2026-11-20T10:00:00Z',extra:1};
+
+test('parseInfo validates the contract and ignores unknown keys',()=>{
+ const info=parseInfo(JSON.stringify(good));
+ assert.equal(info.title,'盛夏');assert.equal('extra' in info,false);
+ assert.equal(parseInfo(JSON.stringify({title:'a',platform:'x',status:'final'})).chars,null);
+ assert.equal(parseInfo('nope'),null);assert.equal(parseInfo('[]'),null);
+ assert.equal(parseInfo(JSON.stringify({...good,status:'done'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,chars:'5'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,title:''})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,finalizedAt:'yesterday'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,by:'x'.repeat(20000)})),null);
+ assert.equal(parseInfo(JSON.stringify({platform:'x',status:'final'})),null);
+});
+
+test('charsPerMinute and the density threshold',()=>{
+ assert.equal(charsPerMinute({chars:600,durationSeconds:60}),600);
+ assert.equal(charsPerMinute({chars:600,durationSeconds:0}),null);
+ assert.equal(charsPerMinute({chars:600}),null);
+ assert.equal(LOW_DENSITY,450);
+});
+
+function folders(){
+ const root=tmp();
+ mkdirSync(join(root,'盛夏'));writeFileSync(join(root,'盛夏','说明.json'),JSON.stringify(good));
+ writeFileSync(join(root,'盛夏','第001集.md'),'甲'.repeat(10));writeFileSync(join(root,'盛夏','第002集.md'),'乙'.repeat(5));writeFileSync(join(root,'盛夏','第004集.md'),'丙');
+ writeFileSync(join(root,'盛夏','第005集.md'),'x'.repeat(200*1024+1));
+ mkdirSync(join(root,'无说明'));writeFileSync(join(root,'无说明','第001集.md'),'x');
+ mkdirSync(join(root,'.hidden'));mkdirSync(join(root,'空'));
+ writeFileSync(join(root,'file.txt'),'x');
+ const outside=tmp();mkdirSync(join(outside,'外'));symlinkSync(join(outside,'外'),join(root,'链接'));
+ symlinkSync('/etc/hostname',join(root,'盛夏','第003集.md'));
+ return {root,outside};
+}
+
+test('folder library lists first level only, caches, and reads episodes safely',()=>{
+ const {root,outside}=folders();
+ try{
+  let clock=1000;
+  const lib=createFolderLibrary({root,now:()=>clock,ttlMs:600000});
+  const rows=lib.list();
+  assert.deepEqual(rows.map(row=>row.folder).sort(),['无说明','盛夏','空'].sort());
+  assert.equal(rows.find(row=>row.folder==='无说明').info,null);
+  assert.equal(rows.find(row=>row.folder==='盛夏').info.status,'final');
+  mkdirSync(join(root,'新剧'));
+  assert.equal(lib.list().length,3);
+  clock+=600001;assert.equal(lib.list().length,4);
+  assert.deepEqual(lib.orders('盛夏'),[1,2,4]);
+  const page=lib.episodes('盛夏',2,20);
+  assert.deepEqual(page.map(item=>item.order),[2,4]);
+  assert.equal(page[0].chars,5);
+  assert.equal(lib.episodes('..',1,5),null);assert.equal(lib.episodes('链接',1,5),null);assert.equal(lib.episodes('.hidden',1,5),null);
+  assert.equal(lib.episodes('盛夏',1,1).length,1);
+  assert.equal(createFolderLibrary({root,maxDramas:1}).list().length,1);
+ }finally{rmSync(root,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
+});
+
+const eps=[{order:2,title:'二',content:'bb'},{order:1,title:'一',content:'aaa'}];
+function store(){const dir=tmp(),db=new DatabaseSync(join(dir,'s.sqlite'));scriptsSchema(db);return {dir,db};}
+
+test('addVersion is idempotent, versions on change and keeps explicit numbers',()=>{
+ const {dir,db}=store();
+ try{
+  const meta={title:'甲',platform:'hongguo',workId:'hongguo:9',status:'final',durationSeconds:60};
+  const a=addVersion(db,{scriptKey:'k1',meta,episodes:eps,submittedBy:'u',submittedAt:10,source:'folder'});
+  assert.deepEqual(a,{id:1,version:1,created:true});
+  assert.deepEqual(addVersion(db,{scriptKey:'k1',meta,episodes:[...eps].reverse(),submittedAt:20}),{id:1,version:1,created:false});
+  const b=addVersion(db,{scriptKey:'k1',meta,episodes:[...eps,{order:3,title:'三',content:'c'}],submittedAt:30});
+  assert.equal(b.version,2);
+  const row=getScript(db,1);
+  assert.equal(row.script.episodes,3);assert.equal(row.script.chars,6);assert.equal(row.script.current_version,2);assert.equal(row.versions.length,2);assert.equal(row.script.cpm,6);
+  assert.equal(getEpisodes(db,1,1,0,20).episodes.length,2);
+  assert.equal(getEpisodes(db,1,null,2,1).episodes[0].order,2);
+  assert.equal(getEpisodes(db,1,9,0,1),null);assert.equal(getEpisodes(db,7,1,0,1),null);
+  assert.deepEqual(addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:eps,submittedAt:5,number:4}),{id:2,version:4,created:true});
+  assert.equal(addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:eps,submittedAt:5,number:4}).created,false);
+  assert.throws(()=>addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:[eps[0]],submittedAt:5,number:4}),/other content/);
+  assert.throws(()=>addVersion(db,{scriptKey:'k3',meta:{title:'x'},episodes:[],submittedAt:1}),/non-empty/);
+  assert.equal(db.prepare('SELECT count(*) n FROM scripts').get().n,2);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('listScripts filters, sorts, pages and stats',()=>{
+ const {dir,db}=store();
+ try{
+  const add=(key,title,status,chars,at,work)=>addVersion(db,{scriptKey:key,meta:{title,status,workId:work,durationSeconds:60},episodes:[{order:1,title:'t',content:'x'.repeat(chars)}],submittedAt:at});
+  add('a','甲 100%','final',600,1,'h:1');add('b','乙','transcribing',300,3,'h:2');add('c','丙','final',900,2,'h:3');
+  assert.deepEqual(listScripts(db,{sort:'finished'}).rows.map(r=>r.title),['乙','丙','甲 100%']);
+  assert.deepEqual(listScripts(db,{sort:'chars'}).rows.map(r=>r.title),['丙','甲 100%','乙']);
+  assert.deepEqual(listScripts(db,{sort:'heat',heat:new Map([['h:3',1],['甲 100%',2]])}).rows.map(r=>r.title),['丙','甲 100%','乙']);
+  assert.deepEqual(listScripts(db,{status:['final']}).rows.length,2);
+  assert.deepEqual(listScripts(db,{q:'%'}).rows.map(r=>r.title),['甲 100%']);
+  assert.deepEqual(listScripts(db,{q:'h:2'}).rows.map(r=>r.title),['乙']);
+  const first=listScripts(db,{limit:2,sort:'chars'});assert.equal(first.rows.length,2);
+  assert.deepEqual(listScripts(db,{limit:2,sort:'chars',cursor:first.next}).rows.map(r=>r.title),['乙']);
+  const stats=scriptStats(db);
+  assert.equal(stats.final,2);assert.equal(stats.episodes,3);assert.equal(stats.chars,1800);assert.equal(stats.medianCpm,600);assert.equal(stats.lowDensity,1);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('copyFolderLibrary copies once and leaves folders alone',()=>{
+ const {root,outside}=folders(),{dir,db}=store();
+ try{
+  const lib=createFolderLibrary({root});
+  const first=copyFolderLibrary(db,lib);
+  assert.deepEqual(first,{copied:2,skipped:0,empty:1});
+  assert.deepEqual(copyFolderLibrary(db,createFolderLibrary({root})),{copied:0,skipped:2,empty:1});
+  const row=db.prepare("SELECT * FROM scripts WHERE script_key='folder:盛夏'").get();
+  assert.equal(row.source,'folder');assert.equal(row.episodes,3);assert.equal(row.platform,'hongguo');assert.equal(row.current_version,1);
+  assert.equal(db.prepare("SELECT status FROM scripts WHERE script_key='folder:无说明'").get().status,'missing');
+ }finally{db.close();rmSync(root,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
+test('pythonJsonDumps matches known Python output byte for byte',()=>{
+ assert.equal(pythonJsonDumps({b:1,a:[true,null,'x']}),'{"a":[true,null,"x"],"b":1}');
+ assert.equal(pythonJsonDumps('a"b\\c\n\t\r\b\f\x01\x1f\x7f/中文😀'),'"a\\"b\\\\c\\n\\t\\r\\b\\f\\u0001\\u001f\x7f/中文😀"');
+ assert.equal(pythonJsonDumps({'😀':1,'\uffff':2,'z':3}),'{"z":3,"\uffff":2,"😀":1}');
+ assert.throws(()=>pythonJsonDumps(1.5));
+ assert.equal(episodesSha256([{order:2,title:'b',content:'y'},{order:1,title:'a',content:'x'}]),episodesSha256([{order:1,title:'a',content:'x'},{order:2,title:'b',content:'y'}]));
+});
+
+test('pythonJsonDumps agrees with python3 when available',t=>{
+ let version;
+ try{version=execFileSync('python3',['-I','--version'],{encoding:'utf8'});}catch{t.skip('no python3');return;}
+ const samples=[[{order:2,title:'二\u0000"',content:'行1\n行2\t\\ \u007f   😀 é'},{order:1,title:'',content:'a/b'}],{z:[1,{y:null,'😀':true,'￿':0,'a':-5}],'é':'\u0001'}];
+ for(const sample of samples){
+  const out=execFileSync('python3',['-I','-c','import json,sys;print(json.dumps(json.loads(sys.stdin.read()),ensure_ascii=False,sort_keys=True,separators=(",",":")),end="")'],{input:JSON.stringify(sample),encoding:'utf8'});
+  assert.equal(pythonJsonDumps(sample),out);
+ }
+});
+
+test('pages escape values and show warnings',()=>{
+ const {dir,db}=store();
+ try{
+  addVersion(db,{scriptKey:'a',meta:{title:'<b>薄</b>',platform:'douyin',status:'final',durationSeconds:600,episodesTotal:2},episodes:[{order:1,title:'<i>',content:'<script>x'}],submittedAt:1700000000000,submittedBy:'<u>'});
+  const {rows}=listScripts(db,{});
+  const html=scriptsBody({base:'/console',rows,stats:scriptStats(db),heat:new Map([['<b>薄</b>',3]])});
+  assert.ok(!html.includes('<b>薄</b>'));assert.ok(html.includes('&lt;b&gt;薄'));assert.ok(html.includes('偏薄'));assert.ok(html.includes('#3'));assert.ok(html.includes('/console/scripts/1/download'));
+  assert.ok(!/<script/i.test(html));
+  const one=getScript(db,1),page=getEpisodes(db,1,null,0,20);
+  const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes,total:page.total});
+  assert.ok(!detail.includes('<i>')&&!/<script/i.test(detail));assert.ok(detail.includes('&lt;u&gt;'));assert.ok(detail.includes('/console/scripts/1/1?version=1'));
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});

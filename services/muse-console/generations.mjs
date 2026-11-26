@@ -1,0 +1,216 @@
+/**
+ * Image, video, upscale and subtitle-erase generations recorded by the gateway, copied into the console's export
+ * database and answered per person.
+ *
+ * Source: the gateway's generation table (step 3a), one row per job, `updated_at` in milliseconds on every insert and
+ * change, indexed. The exporter re-reads 2 extra minutes and overwrites by job id because several rows can share a
+ * millisecond. Prompts are kept only as the gateway stores them: `prompt_preview` (first 120 characters, returned)
+ * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway.
+ */
+import {createHash} from 'node:crypto';
+
+const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_state',
+ 'approval_id','outputs_json','error_kind','error_text','started_at','finished_at','updated_at'];
+/** Kinds of generation jobs. */
+export const KINDS=['image','video','upscale','erase'];
+/** Job states. */
+export const STATES=['queued','running','done','failed','canceled','uncertain'];
+const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
+
+/**
+ * Create the generation tables in the export database.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @returns {void}
+ */
+export function generationsSchema(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,approval_id TEXT,outputs_json TEXT,error_kind TEXT,error_text TEXT,
+   started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
+  CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);
+}
+
+/**
+ * Copy new and changed generation rows from the gateway database.
+ * @param {import('node:sqlite').DatabaseSync} source Gateway database opened read-only.
+ * @param {import('node:sqlite').DatabaseSync} target Console export database.
+ * @param {{retentionMs:number,now:number}} options Retention and current time.
+ * @returns {{copied:number,syncedUntil:number,removed:number}} Rows written, newest change time seen and rows dropped by retention.
+ */
+export function exportGenerations(source,target,{retentionMs,now}){
+ generationsSchema(target);
+ const read=key=>target.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value;
+ const previous=Number(read('generations.synced_until')??0);
+ const select=source.prepare(`SELECT ${SOURCE_COLUMNS.join(',')} FROM generations WHERE (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT ${BATCH}`);
+ const upsert=target.prepare(`INSERT INTO generations(${SOURCE_COLUMNS.join(',')}) VALUES(${SOURCE_COLUMNS.map(()=>'?').join(',')})
+  ON CONFLICT(id) DO UPDATE SET ${SOURCE_COLUMNS.filter(column=>column!=='id').map(column=>column+'=excluded.'+column).join(',')}`);
+ let cursor={updated_at:Math.max(0,previous-OVERLAP)-1,id:''},copied=0,syncedUntil=previous;
+ for(;;){
+  const rows=select.all(cursor.updated_at,cursor.updated_at,cursor.id);
+  if(!rows.length)break;
+  target.exec('BEGIN');
+  try{for(const row of rows)upsert.run(...SOURCE_COLUMNS.map(column=>row[column]??null));target.exec('COMMIT');}
+  catch(error){target.exec('ROLLBACK');throw error;}
+  copied+=rows.length;
+  const last=rows.at(-1);cursor={updated_at:last.updated_at,id:last.id};syncedUntil=Math.max(syncedUntil,Number(last.updated_at));
+  if(rows.length<BATCH)break;
+ }
+ const removed=Number(target.prepare('DELETE FROM generations WHERE started_at<?').run(now-retentionMs).changes);
+ const meta=target.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+ meta.run('generations.synced_until',String(syncedUntil));meta.run('generations.exported_at',String(now));
+ return {copied,syncedUntil,removed};
+}
+
+/**
+ * Whether the export database has received generation rows at least once.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @returns {boolean} True after the first generation export.
+ */
+export function generationsConnected(db){
+ return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generations'").get()&&!!db.prepare("SELECT 1 FROM meta WHERE key='generations.exported_at'").get();
+}
+
+const mediaKind=kind=>kind==='image'?'image':'video';
+
+/**
+ * Spend per person in fen, split into image (image jobs) and video (video, upscale and erase jobs).
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number}} range Time range by job start.
+ * @returns {Map<string,{imageFen:number,videoFen:number,unpriced:number,images:number,videos:number}>} Per account; failed and canceled jobs count only when priced.
+ */
+export function mediaByAccount(db,range){
+ const result=new Map();
+ if(!generationsConnected(db))return result;
+ for(const row of db.prepare(`SELECT account_id,kind,count(*) jobs,sum(coalesce(cost_fen,0)) fen,sum(cost_fen IS NULL OR cost_state='unpriced') unpriced,
+   sum(coalesce(json_extract(units_json,'$.images'),0)) images FROM generations WHERE started_at>=? AND started_at<? GROUP BY account_id,kind`).all(range.from,range.to)){
+  const entry=result.get(row.account_id)??{imageFen:0,videoFen:0,unpriced:0,images:0,videos:0};
+  if(mediaKind(row.kind)==='image'){entry.imageFen+=Number(row.fen);entry.images+=Number(row.images)||Number(row.jobs);}
+  else{entry.videoFen+=Number(row.fen);entry.videos+=Number(row.jobs);}
+  entry.unpriced+=Number(row.unpriced);
+  result.set(row.account_id,entry);
+ }
+ return result;
+}
+
+/**
+ * Spend per model of generation jobs.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number,accountIds?:string[]|null}} range Range and visible accounts.
+ * @returns {Array<{kind:'image'|'video',provider:string,model:string,fen:number,count:number,unit:string,unpriced:number}>} Rows.
+ */
+export function mediaByModel(db,{from,to,accountIds=null}){
+ if(!generationsConnected(db)||(accountIds&&!accountIds.length))return [];
+ const who=accountIds?` AND account_id IN (${accountIds.map(()=>'?').join(',')})`:'';
+ return db.prepare(`SELECT kind,provider,model,count(*) jobs,sum(coalesce(cost_fen,0)) fen,sum(cost_fen IS NULL OR cost_state='unpriced') unpriced,sum(coalesce(json_extract(units_json,'$.images'),0)) images
+   FROM generations WHERE started_at>=? AND started_at<?${who} GROUP BY kind,provider,model`).all(from,to,...(accountIds??[]))
+  .map(row=>{const kind=mediaKind(row.kind);return {kind,provider:row.provider,model:row.kind==='upscale'?'画质提升 · '+row.model:row.kind==='erase'?'字幕擦除 · '+row.model:row.model,
+   fen:Number(row.fen),count:kind==='image'?(Number(row.images)||Number(row.jobs)):Number(row.jobs),unit:kind==='image'?'张':'条',unpriced:Number(row.unpriced)};});
+}
+
+/**
+ * Today's spend without an approval card per person, in fen, for the owner's daily reminder: all language spend plus
+ * generation jobs the gateway marked as without a card.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number}} range Today.
+ * @returns {Map<string,number>} Generation spend without a card per account.
+ */
+export function mediaWithoutCard(db,range){
+ if(!generationsConnected(db))return new Map();
+ return new Map(db.prepare('SELECT account_id,sum(coalesce(cost_fen,0)) fen FROM generations WHERE started_at>=? AND started_at<? AND approval_id IS NULL GROUP BY account_id').all(range.from,range.to)
+  .map(row=>[row.account_id,Number(row.fen)]));
+}
+
+const fail=(code,status=400)=>Object.assign(Error(code),{status});
+const isoTime=value=>{if(value===null||value==='')return null;const ms=Date.parse(value);if(!Number.isFinite(ms)||!/[zZ]|[+-]\d\d:?\d\d$/.test(value))throw fail('invalid_time');return ms;};
+const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+const decode=value=>{try{return JSON.parse(Buffer.from(value,'base64url').toString('utf8'));}catch{throw fail('invalid_cursor');}};
+const parseJson=(text,fallback)=>{if(typeof text!=='string')return fallback;try{return JSON.parse(text);}catch{return fallback;}};
+
+/**
+ * Parse and check the list parameters of `/console/api/generations` (contract: generative-cards 「接口定稿」).
+ * @param {URLSearchParams} params Query.
+ * @param {{viewer:string,canSee:(id:string)=>boolean,now:number}} context Viewer and their scope.
+ * @returns {{state:string|null,kind:string|null,from:number,to:number,q:string|null,who:string,project:string|null,limit:number,after:{s:number,i:string}|null,hash:string}} Validated query; `from`/`to` clamped to 31 days.
+ */
+export function generationQuery(params,{viewer,canSee,now}){
+ const state=params.get('state')||null,kind=params.get('kind')||null;
+ if(state&&!STATES.includes(state))throw fail('invalid_state');
+ if(kind&&!KINDS.includes(kind))throw fail('invalid_kind');
+ let to=isoTime(params.get('to'))??now+1,from=isoTime(params.get('from'))??to-7*DAY;
+ if(to<=from)throw fail('invalid_range');
+ if(to-from>MAX_DAYS*DAY)from=to-MAX_DAYS*DAY;
+ const q=params.get('q')||null;
+ if(q&&([...q].length>50||/[\x00-\x1f]/.test(q)))throw fail('invalid_q');
+ const who=params.get('who')||viewer;
+ if(!/^[A-Za-z0-9_-]{1,64}$/.test(who))throw fail('invalid_who');
+ if(!canSee(who))throw fail('not_allowed',403);
+ const project=params.get('project')||null;
+ if(project&&(project.length>200||/[\x00-\x1f]/.test(project)))throw fail('invalid_project');
+ const limitText=params.get('limit');
+ const limit=limitText===null?20:Number(limitText);
+ if(!Number.isInteger(limit)||limit<1||limit>50)throw fail('invalid_limit');
+ // The cursor is bound to the filters as sent, not to the defaulted window, so a later page keeps working as time moves.
+ const hash=createHash('sha256').update(JSON.stringify([state,kind,params.get('from')||null,params.get('to')||null,q?.toLocaleLowerCase()??null,who,project])).digest('base64url').slice(0,22);
+ let after=null;
+ const cursor=params.get('cursor');
+ if(cursor){const value=decode(cursor);if(value?.h!==hash)throw fail('cursor_mismatch');after={s:Number(value.s),i:String(value.i)};}
+ return {state,kind,from,to,q,who,project,limit,after,hash};
+}
+
+function row(item,nameOf){
+ const outputs=parseJson(item.outputs_json,[]);
+ const list=Array.isArray(outputs)?outputs:[];
+ return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,model:item.model,
+  prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
+  cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1},
+  outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
+  moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:String(item.error_text??'').slice(0,160)}:null};
+}
+
+/**
+ * One page of jobs, newest first. With filters at most 2000 rows are scanned per request; a short (even empty) page
+ * with `next` means more may follow.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {ReturnType<typeof generationQuery>} query Validated query.
+ * @param {{nameOf:(id:string)=>string}} names Account names.
+ * @returns {{items:object[],next:string|null,window:{from:string,to:string}}} Answer body.
+ */
+export function listGenerations(db,query,{nameOf}){
+ const window={from:new Date(query.from).toISOString(),to:new Date(query.to).toISOString()};
+ if(!generationsConnected(db))return {items:[],next:null,window};
+ const clauses=['account_id=?','started_at>=?','started_at<?'],params=[query.who,query.from,query.to];
+ if(query.state){clauses.push('status=?');params.push(query.state);}
+ if(query.kind){clauses.push('kind=?');params.push(query.kind);}
+ if(query.project){clauses.push('project=?');params.push(query.project);}
+ if(query.after){clauses.push('(started_at<? OR (started_at=? AND id<?))');params.push(query.after.s,query.after.s,query.after.i);}
+ const scanned=db.prepare(`SELECT * FROM generations WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC,id DESC LIMIT ${SCAN}`).all(...params);
+ const needle=query.q?.toLocaleLowerCase()??null,items=[];
+ let last=null;
+ for(const item of scanned){
+  last=item;
+  if(needle&&!String(item.prompt_head??'').toLocaleLowerCase().includes(needle))continue;
+  items.push(item);
+  if(items.length===query.limit)break;
+ }
+ const more=items.length===query.limit?scanned.indexOf(last)<scanned.length-1||scanned.length===SCAN:scanned.length===SCAN;
+ const next=more&&last?encode({h:query.hash,s:last.started_at,i:last.id}):null;
+ return {items:items.map(item=>row(item,nameOf)),next,window};
+}
+
+/**
+ * Generation spend per Asia/Shanghai day, split into image and video, in fen.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number,accountIds?:string[]|null}} range Range and visible accounts.
+ * @returns {Map<number,{image:number,video:number}>} Day start to spend.
+ */
+export function mediaDaily(db,{from,to,accountIds=null}){
+ const result=new Map();
+ if(!generationsConnected(db)||(accountIds&&!accountIds.length))return result;
+ const who=accountIds?` AND account_id IN (${accountIds.map(()=>'?').join(',')})`:'';
+ for(const row of db.prepare(`SELECT ((started_at+28800000)/86400000)*86400000-28800000 day,kind,sum(coalesce(cost_fen,0)) fen FROM generations WHERE started_at>=? AND started_at<?${who} GROUP BY 1,2`).all(from,to,...(accountIds??[]))){
+  const entry=result.get(Number(row.day))??{image:0,video:0};
+  entry[mediaKind(row.kind)]+=Number(row.fen);
+  result.set(Number(row.day),entry);
+ }
+ return result;
+}

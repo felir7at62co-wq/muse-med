@@ -1,0 +1,126 @@
+/**
+ * Who may see whom. One rule serves the console pages, its JSON answers and, through the viewers file, the gateway's
+ * own generation lookups and media links:
+ * - the owner and the full administrators named in the roles file see everyone;
+ * - a team lead sees themself and the members under them;
+ * - everyone else sees only themself.
+ *
+ * Leads come from two places. Administrators assign departments to a lead on the quota page (`lead_departments`).
+ * When the gateway's organization view carries `managerAccountId`, everyone below a manager in that tree is added.
+ */
+import {writeFileSync,renameSync,rmSync} from 'node:fs';
+import {dirname,basename,join} from 'node:path';
+import {randomBytes} from 'node:crypto';
+import {recordChange} from './state.mjs';
+
+const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+const DEPARTMENT=/^[A-Za-z0-9_:.-]{1,128}$/;
+
+/**
+ * Members each lead sees, from assigned departments and from the organization's manager links.
+ * @param {{members:Array<{id:string,departmentPaths?:Array<Array<{id:string}>>|null,managerAccountId?:string|null}>}} org Organization copy.
+ * @param {Array<{lead:string,department:string}>} assignments Departments assigned to leads.
+ * @returns {Map<string,Map<string,'department'|'manager'>>} Lead account to member accounts, each with where the link came from.
+ */
+export function leadMembers(org,assignments){
+ const members=org?.members??[],result=new Map();
+ const add=(lead,member,source)=>{if(lead===member)return;const set=result.get(lead)??new Map();if(!set.has(member))set.set(member,source);result.set(lead,set);};
+ for(const {lead,department} of assignments)
+  for(const member of members)if((member.departmentPaths??[]).some(path=>path.some(node=>node.id===department)))add(lead,member.id,'department');
+ const reports=new Map();
+ for(const member of members)if(member.managerAccountId&&member.managerAccountId!==member.id){const list=reports.get(member.managerAccountId)??[];list.push(member.id);reports.set(member.managerAccountId,list);}
+ for(const manager of reports.keys()){
+  const queue=[...reports.get(manager)],seen=new Set([manager]);
+  while(queue.length){const next=queue.shift();if(seen.has(next))continue;seen.add(next);add(manager,next,'manager');queue.push(...(reports.get(next)??[]));}
+ }
+ return result;
+}
+
+/**
+ * The viewer's scope.
+ * @param {string} accountId Viewer account.
+ * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>}} context Roles file and lead links.
+ * @returns {{role:'owner'|'admin'|'lead'|'member',id:string,all:boolean,sees:Set<string>|null}} `sees` is null when `all`.
+ */
+export function scopeOf(accountId,{roles,leads}){
+ if(accountId===roles.owner)return {role:'owner',id:accountId,all:true,sees:null};
+ if(roles.admins.includes(accountId))return {role:'admin',id:accountId,all:true,sees:null};
+ const members=leads.get(accountId);
+ if(members?.size)return {role:'lead',id:accountId,all:false,sees:new Set([accountId,...members.keys()])};
+ return {role:'member',id:accountId,all:false,sees:new Set([accountId])};
+}
+
+/**
+ * Whether a scope may see an account.
+ * @param {{all:boolean,sees:Set<string>|null}} scope Viewer scope.
+ * @param {string} accountId Account in question.
+ * @returns {boolean} True when visible.
+ */
+export const canSee=(scope,accountId)=>scope.all||scope.sees.has(accountId);
+
+/**
+ * Whether a scope may change quotas, leads and projects and handle feedback.
+ * @param {{role:string}} scope Viewer scope.
+ * @returns {boolean} True for the owner and full administrators.
+ */
+export const manages=scope=>scope.role==='owner'||scope.role==='admin';
+
+/**
+ * Accounts a query should be limited to.
+ * @param {{all:boolean,sees:Set<string>|null}} scope Viewer scope.
+ * @param {string|null} [wanted] One account asked for, if any.
+ * @returns {string[]|null} Account list, or null for everyone; an empty list when the wanted account is not visible.
+ */
+export function accountFilter(scope,wanted=null){
+ if(wanted)return canSee(scope,wanted)?[wanted]:[];
+ return scope.all?null:[...scope.sees];
+}
+
+/**
+ * The viewers file the gateway reads for generation lookups and media links. Seeing oneself is implied and not listed.
+ * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number}} input Roles, lead links and time.
+ * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>}} File content.
+ */
+export function viewersDocument({roles,leads,now}){
+ const sees={};
+ for(const [lead,members] of [...leads].sort(([a],[b])=>a<b?-1:1))if(lead!==roles.owner&&!roles.admins.includes(lead))sees[lead]=[...members.keys()].sort();
+ return {version:1,generated_at:now,all:[roles.owner,...roles.admins],sees};
+}
+
+/**
+ * Replace a file atomically: write a temporary file beside it, then rename, so a reader never sees half a file.
+ * @param {string} path Target path.
+ * @param {string} text New content.
+ * @param {number} [mode] File mode; the directory's setgid bit gives the file the reader's group.
+ * @returns {void}
+ */
+export function writeAtomic(path,text,mode=0o640){
+ const temporary=join(dirname(path),'.'+basename(path)+'.'+randomBytes(6).toString('hex'));
+ try{writeFileSync(temporary,text,{mode,flag:'wx'});renameSync(temporary,path);}
+ catch(error){rmSync(temporary,{force:true});throw error;}
+}
+
+/**
+ * Departments assigned to leads.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @returns {Array<{lead:string,department:string,setBy:string,setAt:number}>} Assignments.
+ */
+export function leadAssignments(db){
+ return db.prepare('SELECT lead,department,set_by setBy,set_at setAt FROM lead_departments ORDER BY lead,department').all().map(row=>({...row}));
+}
+
+/**
+ * Assign or remove one department of a lead and record who did it.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{lead:string,department:string,assign:boolean,actor:string,now:number}} change The change.
+ * @returns {boolean} False when nothing changed.
+ */
+export function setLeadDepartment(db,{lead,department,assign,actor,now}){
+ if(!ACCOUNT.test(lead)||!DEPARTMENT.test(department))throw Object.assign(Error('invalid_lead'),{status:400});
+ const exists=!!db.prepare('SELECT 1 FROM lead_departments WHERE lead=? AND department=?').get(lead,department);
+ if(exists===assign)return false;
+ if(assign)db.prepare('INSERT INTO lead_departments(lead,department,set_by,set_at) VALUES(?,?,?,?)').run(lead,department,actor,now);
+ else db.prepare('DELETE FROM lead_departments WHERE lead=? AND department=?').run(lead,department);
+ recordChange(db,{at:now,actor,kind:'lead',subject:lead,before:assign?null:{department},after:assign?{department}:null});
+ return true;
+}

@@ -27,15 +27,16 @@ export function cookieValue(header,name){
 /**
  * Create the gateway reader.
  *
- * Who the viewer is comes from `/api/muse/identity`, which the gateway answers from memory. The organization view also
- * totals a day's usage with several scans on the gateway's only thread, so one copy is read at most every
- * `organizationMs`, by one request at a time, and shown only to viewers the gateway has just called administrators.
- * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name and test seams.
- * @returns {{viewer(cookieHeader:string|undefined,needs?:{organization?:boolean}):Promise<object>}} Viewer resolver.
+ * Who the viewer is comes from `/api/muse/identity`, which the gateway answers from memory. The gateway's own
+ * administrator flag only decides whether the organization view can be read with this viewer's cookie; console roles
+ * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
+ * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
+ * @param {{origin:string,cookieName:string,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, organization sink and test seams.
+ * @returns {{viewer(cookieHeader:string|undefined):Promise<object>}} Viewer resolver.
  */
-export function createGatewayReader({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
+export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
- let organization=null,reading=null;
+ let organizationReadAt=Number.NEGATIVE_INFINITY,reading=null;
  async function get(path,value){
   let response;
   try{response=await request(origin+path,{headers:{cookie:cookieName+'='+value,accept:'application/json'},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
@@ -53,37 +54,35 @@ export function createGatewayReader({origin,cookieName,fetch:request=globalThis.
   else{
    const account={id:String(identity.body?.accountId??''),name:String(identity.body?.username??'')};
    if(!account.id)throw Object.assign(Error('gateway_identity_invalid'),{status:502});
-   result={state:identity.body.admin===true?'admin':'member',account};
+   result={state:'signed-in',account,gatewayAdmin:identity.body.admin===true};
   }
   cache.set(key,{expires:now()+cacheMs,result});
   if(cache.size>500)for(const [entry,item] of cache)if(item.expires<=now())cache.delete(entry);
   return result;
  }
- async function organizationOf(value){
-  if(organization&&organization.expires>now())return organization;
-  reading??=(async()=>{
+ function refreshOrganization(value){
+  if(reading||now()-organizationReadAt<organizationMs)return;
+  organizationReadAt=now();
+  reading=(async()=>{
    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(now());
    const team=await get('/api/workbench?scope=organization&from='+today+'&to='+today,value);
-   if(team.status!==200||team.body?.administrator!==true)throw Object.assign(Error('gateway_workbench_unavailable'),{status:502});
-   organization={at:now(),expires:now()+organizationMs,value:team.body};
-   return organization;
-  })().finally(()=>{reading=null;});
-  return reading;
+   if(team.status===200&&team.body?.administrator===true)onOrganization(team.body,now());
+  })().catch(error=>console.error(JSON.stringify({level:'warn',code:'organization_refresh_failed',reason:String(error?.message??'').slice(0,60)})))
+   .finally(()=>{reading=null;});
  }
  /**
-  * Resolve who is viewing and, for administrators, the organization view.
-  * @param {string|undefined} cookieHeader Raw Cookie header from the browser.
-  * @param {{organization?:boolean}} [needs] Pass `organization:false` where names and departments are not shown.
-  * @returns {Promise<{state:'anonymous'}|{state:'member',account:object}|{state:'admin',account:object,organization:object|null,organizationAt:number|null}>} Viewer state.
+  * Resolve who is viewing. For a viewer the gateway calls an administrator, also refresh the organization copy in the
+  * background when it is older than `organizationMs`; the answer never waits for that refresh.
+  * @param {string|undefined} cookieHeader Raw Cookie header from the browser, or `name=token` built from an account token.
+  * @returns {Promise<{state:'anonymous'}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state.
   */
- async function viewer(cookieHeader,{organization:wanted=true}={}){
+ async function viewer(cookieHeader){
   const value=cookieValue(cookieHeader,cookieName);
   if(!value)return {state:'anonymous'};
   const found=await identify(value);
-  if(found.state!=='admin')return found;
-  const copy=wanted?await organizationOf(value):null;
-  const name=copy?.value.members?.find(member=>member.id===found.account.id)?.name;
-  return {...found,account:{...found.account,name:name||found.account.name},organization:copy?.value??null,organizationAt:copy?.at??null};
+  if(found.state!=='signed-in')return found;
+  if(found.gatewayAdmin)refreshOrganization(value);
+  return {...found,session:value};
  }
  return {viewer};
 }

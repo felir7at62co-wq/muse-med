@@ -1,9 +1,11 @@
 /**
- * Muse console HTTP server: read-only generation-record, spend and service pages for administrators, served behind nginx under the configured base path.
- * Tasks, accounts, usage and feedback stay on the existing site pages that the navigation links to.
+ * Muse console HTTP server, behind nginx under the configured base path.
  *
- * Identity and administrator status come from the account gateway using the viewer's own session cookie
- * (`gateway.mjs`). Request metadata comes from the export database written by `export.mjs`.
+ * Everyone signed in to Muse may open it; what they see follows their role (see access.mjs): the owner and the full
+ * administrators named in the roles file see everything and manage quotas, leads and feedback; a lead sees their
+ * members; everyone else sees their own usage plus the shared pages (scripts, data, skills, feedback).
+ * Pages carry no script. Forms post back with a session-bound token from the site's own origin (forms.mjs).
+ * The same data answers JSON under `/console/api/` for a person's Muse or other agents (api.mjs).
  */
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
@@ -11,72 +13,199 @@ import {realpathSync} from 'node:fs';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
-import {openRecords,summary,list,byProvider,dailySeries,choices,exportedAt} from './records.mjs';
-import {serviceStates} from './status.mjs';
-import {layout,messagePage,recordsBody,spendBody,servicesBody} from './html.mjs';
-import {DAY,RANGES,SPEND_RANGES,rangeOf,spendRangeOf,filtersOf,directory,ranking} from './views.mjs';
+import {openRecords,exportedAt} from './records.mjs';
+import {layout,messagePage,recordsBody} from './html.mjs';
+import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
+import {openState,formSecret,recordChange} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {scopeOf,manages,setLeadDepartment} from './access.mjs';
+import {formToken,readForm} from './forms.mjs';
+import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
+import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
+import {usageData,personData,recordsData,quotaData,routeHealth} from './pagedata.mjs';
+import {usageBody,personBody,quotaBody,USAGE_CSS} from './pages/usage.mjs';
+import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
+import {serverBody,SERVER_CSS} from './pages/server.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource} from './sources.mjs';
+import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion} from './scripts.mjs';
+import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 
-const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
 const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
+const status=(code,http)=>Object.assign(Error(code),{status:http});
+/** Schemas of the state database. */
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema];
+
+/**
+ * Who is asking and what they may see.
+ * @param {object} viewer Signed-in viewer from the gateway reader.
+ * @param {object} deps Console dependencies.
+ * @returns {object} Request context shared by pages and JSON answers.
+ */
+export function contextOf(viewer,deps){
+ const copy=deps.org.current()??{members:[],organization:{departments:[]}};
+ const names=directory(copy),leads=currentLeads({org:deps.org,state:deps.state});
+ const scope=scopeOf(viewer.account.id,{roles:deps.config.roles,leads});
+ const listed=copy.members.find(member=>member.id===viewer.account.id);
+ return {...deps,viewer,names,leads,scope,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
+}
+
+function navOf(ctx){
+ const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:path.startsWith('/')&&!path.startsWith(base)?path:base+path,label});
+ return [
+  [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
+  [...ctx.library||ctx.state?[item('scripts','/scripts','剧本榜')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
+  admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[],
+ ];
+}
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,states?:typeof serviceStates,now?:()=>number}} deps Configuration and data sources.
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number}} deps Configuration, stores and data sources.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,states=serviceStates,now=Date.now}){
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now};
  const base=config.basePath;
- const send=(res,status,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(status,{...HEADERS,'content-type':type,...extra});res.end(body);};
+ let overview={at:0,value:null};
+ const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
+ const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
+ const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS}));
+ const personHref=id=>base+'/usage/person?id='+encodeURIComponent(id);
+
+ async function serverPage(ctx){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  if(door&&ctx.now-overview.at>30_000)overview={at:ctx.now,value:await safeOverview(door)};
+  return evaluate({overview:door?overview.value:{error:'door_unavailable'},counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
+   routes:routeHealth(ctx),files:{stopList:fileAge(config.stopListFile,ctx.now),viewers:fileAge(config.viewersFile,ctx.now)},now:ctx.now});
+ }
+
+ async function feedbackPage(ctx,params){
+  const cookie=ctx.viewer.session,items=[];
+  for(let offset=0;offset<500;offset+=100){const pageOf=await sources.feedback.list(cookie,{view:'all',offset,limit:100});items.push(...pageOf.items);if(items.length>=pageOf.total||!pageOf.items.length)break;}
+  const counts={all:items.length};for(const item of items)counts[item.status]=(counts[item.status]??0)+1;
+  const filter={status:['new','planned','resolved'].includes(params.get('status'))?params.get('status'):'',kind:['bug','suggestion'].includes(params.get('kind'))?params.get('kind'):''};
+  const group={new:['new','reviewing'],planned:['planned'],resolved:['resolved','closed']};
+  const shown=items.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
+  const id=params.get('id'),selected=id?await sources.feedback.get(cookie,id).catch(()=>null):shown[0]??null;
+  const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
+  const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
+  for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
+  return {filter,counts,items:shown.slice(0,60),selected,weeks};
+ }
+
+ function ours(){
+  const map=new Map();
+  for(const row of state.prepare('SELECT title,work_id,status FROM scripts').all()){const mark=row.status==='final'?'script':'running';if(row.work_id)map.set(row.work_id,mark);map.set(row.title,map.get(row.title)??mark);}
+  return map;
+ }
+
+ async function dataPage(ctx,params){
+  const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
+  const period=['day','week','month'].includes(params.get('period'))?params.get('period'):'day';
+  const date=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined;
+  const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date});
+  const rows=(answer.view?.items??[]).slice(0,100).map(item=>({workId:item.work?.platform&&item.work?.sourceId?item.work.platform+':'+item.work.sourceId:'',title:item.work?.title??'（无标题）',
+   meta:[...(item.work?.tags??[]).slice(0,2),period==='day'?null:'在榜 '+item.daysOnBoard+' 天'].filter(Boolean).join(' · '),
+   heat:item.work?.metrics?.find(metric=>metric?.key==='heat')?.value??null,rank:item.position??null,change:period==='day'?item.work?.rankChange??null:null,isNew:false,ranks:[]}));
+  const latest=answer.view?.days?.at(-1);
+  return {platform,period,date:answer.view?.date??date??'',rows,ours:ours(),updatedAt:latest?.observedAt?Date.parse(latest.observedAt):null};
+ }
+
+ async function handlePost(req,res,ctx,path){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const amount=()=>{const text=(form.get('yuan')??'').trim();if(!text)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw status('invalid_amount',400);return Math.round(Number(text)*100);};
+  if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
+  if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
+  if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
+  if(path==='/feedback/update'&&sources.feedback){
+   const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
+   await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
+   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
+   redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
+  }
+  throw status('not_found',404);
+ }
+
  return async function handle(req,res){
   try{
    const url=new URL(req.url??'/','http://console.invalid');
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
-   if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
-   if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,config,prices,gateway,records,states,now:now(),headers:HEADERS});return;}
-   const viewer=await gateway.viewer(req.headers.cookie,{organization:url.pathname!==base+'/services'});
+   if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
+   if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
+   const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
-   if(viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'管理台目前只对管理员开放。'}));return;}
-   const org=directory(viewer.organization);
-   const path=url.pathname.slice(base.length)||'/';
-   if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/records'});res.end();return;}
+   const ctx=contextOf(viewer,deps),path=url.pathname.slice(base.length)||'/',params=url.searchParams;
+   if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
+   const csrf=formToken(secret,viewer.session);
+   if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
+   if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
+   if(path==='/usage'){
+    if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
+    page(res,ctx,{active:'usage',title:'用量',body:usageBody({base,...usageData(ctx,params),personHref})});return;
+   }
+   if(path==='/usage/person'){
+    const data=personData(ctx,params);
+    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range=30d&account='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
+   }
    if(path==='/records'||path==='/records.csv'){
-    const filters=filtersOf(url.searchParams),range=rangeOf(filters.range,now());
-    const accountIds=filters.account?[filters.account]:filters.department?org.membersOf(filters.department):null;
-    const scope={...range,accountIds,provider:filters.provider,model:filters.model,status:filters.status};
-    const db=records();
     if(path==='/records.csv'){
-     const page=list(db,prices,{...scope,limit:10_000});
-     const lines=[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒','估算元'].join(',')].concat(page.rows.map(row=>[new Date(row.started_at).toISOString(),org.nameOf(row.account_id),org.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):'',row.cost===null?'':row.cost.toFixed(6)].map(csvCell).join(',')));
+     const data=recordsData(ctx,params,{limit:10_000});
+     const lines=[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒','估算元'].join(',')].concat(data.rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):'',row.cost===null?'':row.cost.toFixed(6)].map(csvCell).join(',')));
      send(res,200,'﻿'+lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
     }
-    const page=list(db,prices,{...scope,before:filters.before,limit:100});
-    const seen=choices(db,range);
-    const query=changes=>{const params=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-     for(const key of ['range','department','account','provider','model','status','before'])if(merged[key])params.set(key,merged[key]);return params.toString();};
-    send(res,200,layout({base,active:'records',viewer:viewer.account,title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:summary(db,prices,{...range,accountIds}),filters,
-     options:{departments:org.departmentOptions,accounts:org.members.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),providers:seen.providers,models:seen.models},
-     rows:page.rows,next:page.next,nameOf:org.nameOf,departmentOf:org.departmentOf,exportedAt:exportedAt(db),priceVersion:prices.version,query})}));
-    return;
+    const data=recordsData(ctx,params,{limit:100}),filters=data.filters;
+    const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
+     for(const key of ['range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+    page(res,ctx,{active:'records',title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
+     options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
+     exportedAt:data.exportedAt,priceVersion:data.priceVersion,query})});return;
    }
-   if(path==='/spend'){
-    const params=url.searchParams,id=SPEND_RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'month';
-    const group=['department','person','model'].includes(params.get('group'))?params.get('group'):'department';
-    const range=spendRangeOf(id,now()),db=records();
-    send(res,200,layout({base,active:'spend',viewer:viewer.account,title:'花费',body:spendBody({base,range:id,ranges:SPEND_RANGES,group,totals:summary(db,prices,range),series:dailySeries(db,prices,range),ranking:ranking(db,prices,range,group,org),priceVersion:prices.version})}));
-    return;
+   if(path==='/quota'){
+    const data=quotaData(ctx);
+    page(res,ctx,{active:'quota',title:'用量管理',body:quotaBody({base,csrf,...data,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref})});return;
    }
-   if(path==='/services'){
-    const current=now();
-    send(res,200,layout({base,active:'services',viewer:viewer.account,title:'服务',body:servicesBody({services:await states(config.services),routes:byProvider(records(),{from:current-DAY,to:current+1})})}));return;
+   if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
+   if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
+   if(path==='/data'&&sources.data){page(res,ctx,{active:'data',title:'数据榜',body:dataBody({base,...await dataPage(ctx,params)})});return;}
+   if(path==='/skills'&&sources.market){
+    const admin=manages(ctx.scope),category=params.get('category')??'';
+    const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
+    page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
+   }
+   if(path==='/scripts'){
+    const statusParam={final:'final',transcribing:'transcribing',review:'checking',checking:'checking'}[params.get('status')]??'';
+    const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
+    const listing=listScripts(state,{status:statusParam||undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
+    page(res,ctx,{active:'scripts',title:'剧本榜',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:params.get('status')??'',sort,q,next:listing.next})});return;
+   }
+   const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
+   if(scriptPath){
+    const found=getScript(state,Number(scriptPath[1]));
+    if(!found)throw status('not_found',404);
+    const version=/^\d{1,6}$/.test(params.get('version')??'')?Number(params.get('version')):null;
+    if(scriptPath[2]==='download'){
+     const all=[];for(let from=0;;){const part=getEpisodes(state,found.script.id,version,from,20);if(!part?.episodes.length)break;all.push(...part.episodes);from=part.episodes.at(-1).order+1;if(all.length>=part.total)break;}
+     const text=all.map(episode=>`# 第${episode.order}集${episode.title?' '+episode.title:''}\n\n${episode.content}`).join('\n\n');
+     send(res,200,text,'text/markdown; charset=utf-8',{'content-disposition':`attachment; filename="script-${found.script.id}.md"; filename*=UTF-8''${encodeURIComponent(found.script.title)}.md`});return;
+    }
+    const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
+    const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
+    const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
+    page(res,ctx,{active:'scripts',title:found.script.title,body:scriptBody({base,script:found.script,versions:found.versions,version:part.version,episodes:part.episodes,total:part.total,from,next:more})});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
   }catch(error){
-   const unavailable=error?.status===502;
-   send(res,unavailable?502:500,messagePage({title:unavailable?'暂时读不到账号信息':'出错了',text:unavailable?(error?.message==='gateway_timeout'?'账号网关响应太慢，请稍后刷新。':'账号网关没有响应，请稍后刷新。'):'请稍后刷新；问题持续请联系管理员。'}));
-   console.error(JSON.stringify({level:'error',code:error?.message?.slice(0,80)??'unknown'}));
+   const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
+   const text=code===403?'这一页只对管理员或相关的人开放。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
+   send(res,[400,403,404,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':'出错了',text}));
+   if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };
 }
@@ -84,12 +213,27 @@ export function createConsole({config,prices,gateway,records,states=serviceState
 async function main(){
  const config=loadConfig();
  const prices=loadPrices(config.pricesFile);
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName});
+ const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
+ const org=createOrganizationStore({path:config.organizationFile});
+ const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
- const server=createServer(createConsole({config,prices,gateway,records}));
- server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version})));
- const stop=()=>{server.close();server.closeAllConnections();db?.close();setTimeout(()=>process.exit(0),2000).unref();};
+ const sources={
+  ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
+  ...config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
+  market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
+ };
+ const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;
+ const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;
+ const collector=door?createCollector({door,db:state}):null;
+ const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door}));
+ const tick=()=>{try{quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ const sync=()=>{if(!library)return;try{syncFolders({state,library,addVersion});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000)];
+ viewers();tick();sync();collector?.start();
+ server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
+ const stop=()=>{for(const timer of timers)clearInterval(timer);collector?.stop();server.close();server.closeAllConnections();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 
