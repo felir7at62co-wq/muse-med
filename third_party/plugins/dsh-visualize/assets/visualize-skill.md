@@ -223,6 +223,10 @@ be read; a step that is not there gives no figure.
 - `data-viz-at="source"` writes when the source was read (`14:05:32`);
   `data-viz-failure="source"` writes why it could not be, and hides itself
   when it could.
+- `data-viz-ref="path"` on a `<viz-img>` or `<viz-video>` shows the output a
+  source names by reference (a source's fields say which are references):
+  `<viz-img data-viz-ref=".outputs[0].ref"></viz-img>` inside a row. The frame
+  gets a short-lived link to the file itself; you never see or write one.
 - An element whose figure is not there is empty and has `data-viz-nodata`, and
   `<viz-num>` shows a dash. A figure missing is never drawn as 0; style
   `[data-viz-nodata]` for the empty state.
@@ -259,6 +263,15 @@ state where the reader asks for less motion.
   that is filled anew go on from what they showed. A row sweeps when its
   `done(item)` becomes true. `tag` defaults to `div`.
 - `dshViz.sweep(el)` plays the finishing sweep over an element once.
+- `<viz-img>` shows an output image (or a video's frame) a live source names,
+  set with `data-viz-ref`; `size="full"` takes the file instead of a small
+  image. It keeps the output's aspect ratio once known (16:9 before), fills
+  its width, and where the output cannot be shown it says why. Size it with
+  CSS (`width`, `max-width`, `aspect-ratio`; `--viz-media-fit: contain` to
+  show all of it).
+- `<viz-video>` shows a video output's frame with a play button and plays it
+  only when the reader presses it, with sound and controls; one video of the
+  card plays at a time. Same `data-viz-ref` and sizing as `<viz-img>`.
 
 ## Images
 

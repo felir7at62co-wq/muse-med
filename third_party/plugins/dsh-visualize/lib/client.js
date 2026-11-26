@@ -25,6 +25,12 @@ window.__ModuleLoader__.load({
 		const DATA_MESSAGE_TYPE = "dsh-visualize:data";
 		/** Wire type of the card→frame reading of one subscription. */
 		const READING_MESSAGE_TYPE = "dsh-visualize:reading";
+		/** Exact route on the host's authenticated `/api` channel that turns output references into links. */
+		const MEDIA_ROUTE_PATH = "/api/dsh-visualize/media";
+		/** Wire type of the frame→card request for links to outputs. */
+		const MEDIA_MESSAGE_TYPE = "dsh-visualize:media";
+		/** Wire type of the card→frame answer with those links. */
+		const MEDIA_REPLY_TYPE = "dsh-visualize:media-reply";
 		/** Failure text of a source this conversation may not have. */
 		const REFUSED_TEXT = "这段对话里看不到";
 		/**
@@ -54,6 +60,87 @@ window.__ModuleLoader__.load({
 		*/
 		function followable(data) {
 			return data.filter((entry) => !isRefused(entry.reading));
+		}
+		/** Failure text of an output whose link could not be had. */
+		const MEDIA_UNAVAILABLE = "暂时打不开";
+		/** An origin a card may load outputs from: https, a host name, an optional port, nothing else. */
+		const MEDIA_HOST = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::[0-9]{1,5})?$/u;
+		/**
+		* Narrow recorded media origins.
+		* @param value - the raw value.
+		* @returns the well-formed origins, at most 4, or undefined where none are.
+		*/
+		function mediaHostsFrom(value) {
+			if (!Array.isArray(value)) return void 0;
+			const hosts = value.filter((entry) => typeof entry === "string" && MEDIA_HOST.test(entry)).slice(0, 4);
+			return hosts.length === 0 ? void 0 : hosts;
+		}
+		/**
+		* Whether a link is one a card of these origins may show.
+		* @param url - the link.
+		* @param hosts - the card's media origins.
+		* @returns true for an https link whose origin is one of them.
+		*/
+		function isMediaLink(url, hosts) {
+			try {
+				const parsed = new URL(url);
+				return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && hosts.includes(parsed.origin);
+			} catch {
+				return false;
+			}
+		}
+		/**
+		* Narrow one media answer for the references asked, in their order.
+		* @param value - the raw items.
+		* @param refs - the references asked.
+		* @param hosts - origins a link may come from.
+		* @returns one item per reference; anything malformed is a failure.
+		*/
+		function mediaItemsFrom(value, refs, hosts) {
+			const items = Array.isArray(value) ? value : [];
+			return refs.map((ref, index) => {
+				const item = items[index];
+				if (typeof item !== "object" || item === null || item["ref"] !== ref) return {
+					ref,
+					failure: MEDIA_UNAVAILABLE
+				};
+				if (typeof item["failure"] === "string") return {
+					ref,
+					failure: item["failure"].slice(0, 200) || "暂时打不开"
+				};
+				const { url, expiresAt, kind } = item;
+				if (typeof url !== "string" || !isMediaLink(url, hosts) || typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || kind !== "image" && kind !== "video") return {
+					ref,
+					failure: MEDIA_UNAVAILABLE
+				};
+				const measure = (name) => {
+					const found = item[name];
+					return typeof found === "number" && Number.isFinite(found) && found > 0 ? found : void 0;
+				};
+				const w = measure("w");
+				const h = measure("h");
+				const sec = measure("sec");
+				return {
+					ref,
+					url,
+					expiresAt,
+					kind,
+					...w === void 0 ? {} : { w },
+					...h === void 0 ? {} : { h },
+					...sec === void 0 ? {} : { sec }
+				};
+			});
+		}
+		/**
+		* Narrow output references off the wire.
+		* @param value - the raw value.
+		* @returns 1–{@link MAX_MEDIA_REFS} distinct short references, or undefined.
+		*/
+		function mediaRefsFrom(value) {
+			if (!Array.isArray(value) || value.length === 0 || value.length > 120) return void 0;
+			if (!value.every((ref) => typeof ref === "string" && ref !== "" && ref.length <= 200)) return void 0;
+			const refs = value;
+			return new Set(refs).size === refs.length ? refs : void 0;
 		}
 		const NAME = /^[a-z][a-z0-9_]{0,39}$/u;
 		/**
@@ -139,15 +226,17 @@ window.__ModuleLoader__.load({
 			if (!Array.isArray(value)) return [];
 			return value.flatMap((entry) => {
 				if (typeof entry !== "object" || entry === null) return [];
-				const { source, label, params, reading } = entry;
+				const { source, label, params, reading, mediaHosts } = entry;
 				const fixed = dataParamsFrom(params);
 				const recorded = dataReadingFrom(reading);
 				if (!isDataName(source) || typeof label !== "string" || fixed === void 0 || recorded === void 0) return [];
+				const hosts = isRefused(recorded) ? void 0 : mediaHostsFrom(mediaHosts);
 				return [{
 					source,
 					label,
 					params: fixed,
-					reading: recorded
+					reading: recorded,
+					...hosts === void 0 ? {} : { mediaHosts: hosts }
 				}];
 			});
 		}
@@ -175,6 +264,35 @@ window.__ModuleLoader__.load({
 				source: message["source"],
 				params
 			};
+		}
+		/**
+		* Read one frame message as a media request.
+		* @param data - the message payload.
+		* @param token - this frame's data token.
+		* @returns the request, or undefined when the message is not one.
+		*/
+		function readMediaMessage(data, token) {
+			if (typeof data !== "object" || data === null) return void 0;
+			const message = data;
+			if (message["type"] !== "dsh-visualize:media" || message["token"] !== token) return void 0;
+			const id = message["id"];
+			const refs = mediaRefsFrom(message["refs"]);
+			const size = message["size"];
+			if (!Number.isSafeInteger(id) || !isDataName(message["source"]) || refs === void 0 || size !== "thumb" && size !== "full") return void 0;
+			return {
+				id,
+				source: message["source"],
+				refs,
+				size
+			};
+		}
+		/**
+		* The media origins of a card's declared sources that were not refused.
+		* @param data - the declared sources.
+		* @returns each origin once.
+		*/
+		function mediaHostsOf(data) {
+			return [...new Set(followable(data ?? []).flatMap((entry) => entry.mediaHosts ?? []))];
 		}
 		//#endregion
 		//#region src/style.ts
@@ -883,6 +1001,15 @@ body { min-height: 100vh; }
 		*   names it, so a row keeps its element, moves when the order changes, and
 		*   leaves when its item does. A row whose `done(item)` becomes true sweeps.
 		* - `dshViz.sweep(el)` plays the finishing sweep over an element once.
+		* - `<viz-img ref="…">` shows an output of a live source by its reference:
+		*   a small image (`size="full"` for the file), kept at the output's aspect
+		*   ratio once known; where there is no link it says why.
+		* - `<viz-video ref="…">` shows a video output's frame with a play button and
+		*   plays the file only when pressed, with sound, one video of the card at a
+		*   time. A link that lapses while it plays is asked for again once.
+		* - `source="…"` on either names the declared source the reference came
+		*   from; bind.ts sets it with `ref` (`data-viz-ref`). Outside a card that
+		*   follows a source with outputs, both stay empty.
 		*
 		* @module @nagi-ovo/dsh-visualize/kit
 		*/
@@ -892,12 +1019,19 @@ body { min-height: 100vh; }
 [hidden] { display: none !important; }
 viz-num { display: inline-block; font-variant-numeric: tabular-nums; }
 viz-bar { display: block; height: 6px; }
+viz-img, viz-video { display: block; position: relative; overflow: hidden; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 6%, transparent); aspect-ratio: var(--viz-media-ratio, 16 / 9); }
 .viz-sweep { position: relative; overflow: clip; }
 .viz-sweep::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--viz-done) 34%, transparent) 50%, transparent 80%); animation: viz-sweep 0.9s ease-out both; }
 @keyframes viz-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .viz-row-in { animation: viz-row-in 0.35s ease-out both; }
 @keyframes viz-row-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 `;
+		/** Styles inside a `<viz-num>`. */
+		const NUM_CSS = ":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}";
+		/** Styles inside a `<viz-bar>`. */
+		const BAR_CSS = ":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}";
+		/** Styles inside a `<viz-img>` and a `<viz-video>`. */
+		const MEDIA_CSS = ":host{display:block}.m{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}img,video{display:block;width:100%;height:100%;object-fit:var(--viz-media-fit,cover)}video{object-fit:contain;background:#000}.x{padding:6px 10px;font-size:12px;line-height:1.4;text-align:center;color:color-mix(in srgb,var(--foreground) 60%,transparent)}.p{position:absolute;width:44px;height:44px;border:0;border-radius:999px;cursor:pointer;display:grid;place-items:center;background:rgb(0 0 0/.55);color:#fff;transition:transform .2s var(--viz-ease)}.p:hover{transform:scale(1.06)}.p:focus-visible{outline:2px solid var(--primary);outline-offset:2px}.still .p{transition:none}";
 		/**
 		* The kit's part of the frame helper. It stands inside the helper's closure,
 		* after `fmt` and `own`. The elements draw in shadow trees, so the streaming
@@ -974,8 +1108,98 @@ viz-bar { display: block; height: 6px; }
     Part.prototype.attributeChangedCallback = function () { if (this.isConnected) redraw(this); };
     customElements.define(tag, Part);
   }
-  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}")}, '<span class="n"></span>', drawNum);
-  element('viz-bar', ['value', 'max'], ${JSON.stringify(":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}")}, '<div class="t"><div class="f"></div></div>', drawBar);
+  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(NUM_CSS)}, '<span class="n"></span>', drawNum);
+  element('viz-bar', ['value', 'max'], ${JSON.stringify(BAR_CSS)}, '<div class="t"><div class="f"></div></div>', drawBar);
+  // An output's shape, once its link says it, so the card does not jump when the image arrives.
+  function shape(el, item) {
+    if (item.w && item.h) el.style.setProperty('--viz-media-ratio', item.w + ' / ' + item.h);
+  }
+  function said(box, text) {
+    var x = box.querySelector('.x');
+    x.textContent = text || '';
+    x.hidden = !text;
+  }
+  function drawImg(el, box) {
+    var ref = el.getAttribute('ref') || '', size = el.getAttribute('size') === 'full' ? 'full' : 'thumb', key = ref + '\n' + size;
+    if (el.vizKey === key) return;
+    el.vizKey = key;
+    var img = box.querySelector('img');
+    img.hidden = true;
+    img.removeAttribute('src');
+    img.alt = el.getAttribute('alt') || '';
+    said(box, '');
+    if (ref === '') return;
+    var retried = false;
+    var show = function (item) {
+      if (el.vizKey !== key) return;
+      if (!item.url) { said(box, item.failure); return; }
+      shape(el, item);
+      img.onerror = function () {
+        if (el.vizKey !== key) return;
+        if (retried) { img.hidden = true; said(box, ${JSON.stringify("图片打不开")}); return; }
+        retried = true;
+        media(el.getAttribute('source'), ref, size, show, true);
+      };
+      img.src = item.url;
+      img.hidden = false;
+    };
+    media(el.getAttribute('source'), ref, size, show, false);
+  }
+  var playing = null;
+  function drawVideo(el, box) {
+    var ref = el.getAttribute('ref') || '';
+    if (el.vizKey === ref) return;
+    el.vizKey = ref;
+    var poster = box.querySelector('img'), video = box.querySelector('video'), play = box.querySelector('.p');
+    video.pause();
+    video.removeAttribute('src');
+    video.hidden = true;
+    poster.hidden = true;
+    poster.removeAttribute('src');
+    play.hidden = ref === '';
+    said(box, '');
+    if (ref === '') return;
+    var source = el.getAttribute('source'), retried = false;
+    media(source, ref, 'thumb', function (item) {
+      if (el.vizKey !== ref || !item.url) return;
+      shape(el, item);
+      poster.onerror = function () { poster.hidden = true; };
+      poster.src = item.url;
+      poster.hidden = false;
+    }, false);
+    var start = function (at) {
+      play.hidden = true;
+      said(box, '');
+      media(source, ref, 'full', function (item) {
+        if (el.vizKey !== ref) return;
+        if (!item.url) { play.hidden = false; said(box, item.failure); return; }
+        shape(el, item);
+        video.src = item.url;
+        video.hidden = false;
+        poster.hidden = true;
+        if (at > 0) video.currentTime = at;
+        var started = video.play();
+        if (started && started.catch) started.catch(function () { play.hidden = false; });
+      }, true);
+    };
+    play.onclick = function () { retried = false; start(0); };
+    video.onplay = function () {
+      if (playing && playing !== video) playing.pause();
+      playing = video;
+    };
+    video.onerror = function () {
+      if (el.vizKey !== ref || !video.getAttribute('src')) return;
+      if (!retried) { retried = true; start(video.currentTime || 0); return; }
+      video.hidden = true;
+      video.removeAttribute('src');
+      poster.hidden = !poster.getAttribute('src');
+      play.hidden = false;
+      said(box, ${JSON.stringify("视频打不开，点一下重试")});
+    };
+  }
+  element('viz-img', ['ref', 'size', 'source', 'alt'], ${JSON.stringify(MEDIA_CSS)}, '<div class="m"><img hidden><span class="x" hidden></span></div>', drawImg);
+  element('viz-video', ['ref', 'source'], ${JSON.stringify(MEDIA_CSS)},
+    '<div class="m"><img hidden><video hidden controls playsinline preload="none"></video><button class="p" type="button" aria-label="${"播放"}" hidden>${"<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M6 4.2v11.6L16 10z\" fill=\"currentColor\"/></svg>"}</button><span class="x" hidden></span></div>', drawVideo);
   function sweep(el) {
     if (!el || still()) return;
     el.classList.remove('viz-sweep');
@@ -1055,6 +1279,9 @@ viz-bar { display: block; height: 6px; }
 		*   `data-viz-row-done=".finished"` plays the finishing sweep once.
 		* - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
 		*   writes why it could not be, and hides itself otherwise.
+		* - `data-viz-ref` sets `ref` on a `<viz-img>` or `<viz-video>` to an output
+		*   reference, and `source` to the source it came from (for a path inside a
+		*   row, the source of the row's list); the part gets the link itself.
 		*
 		* A card with live data has no link out: once the document is parsed every
 		* link that leaves the card loses its address, an animation of an address is
@@ -1076,6 +1303,7 @@ viz-bar { display: block; height: 6px; }
 			"done",
 			"show",
 			"state",
+			"ref",
 			"each",
 			"key",
 			"row-done"
@@ -1194,6 +1422,11 @@ viz-bar { display: block; height: 6px; }
       el.hidden = !truthy(value);
     } else if (kind === 'state') {
       if (value === undefined) el.removeAttribute('data-state'); else el.setAttribute('data-state', String(value).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40));
+    } else if (kind === 'ref') {
+      var named = parsePath(raw), from = named && named.source ? named.source : scope && scope.source;
+      if (from) el.setAttribute('source', from);
+      if (typeof value === 'string' && value !== '' && value.length <= 200) el.setAttribute('ref', value); else el.removeAttribute('ref');
+      mark(el, value === undefined);
     }
   }
   function drawList(list, scope) {
@@ -1208,6 +1441,7 @@ viz-bar { display: block; height: 6px; }
     var found = figure(list.getAttribute('data-viz-each'), scope), items = Array.isArray(found) ? found.slice(0, 200) : [];
     mark(list, !Array.isArray(found));
     var key = list.getAttribute('data-viz-key'), done = list.getAttribute('data-viz-row-done'), template = list.vizTemplate;
+    var from = path.source ? path.source : scope && scope.source;
     rows(list, items, {
       tag: template.localName,
       key: key ? function (item, index) { var k = figure(key, { item: item, index: index }); return k === undefined || k === null ? index : k; } : null,
@@ -1218,7 +1452,7 @@ viz-bar { display: block; height: 6px; }
           [].slice.call(template.cloneNode(true).childNodes).forEach(function (node) { el.appendChild(node); });
           el.vizBuilt = true;
         }
-        draw(el, { item: item, index: index });
+        draw(el, { item: item, index: index, source: from });
       },
     });
   }
@@ -1313,6 +1547,7 @@ viz-bar { display: block; height: 6px; }
 				params,
 				reading
 			})))};
+  var MEDIA_SOURCES = ${scriptJson([...new Set(followable(data.declared ?? []).filter((entry) => (entry.mediaHosts ?? []).length > 0).map((entry) => entry.source))])};
   var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|emoji|math)$/;
   var paint = null;
   function host(root) { return root || document.body || document.documentElement; }
@@ -1721,6 +1956,52 @@ viz-bar { display: block; height: 6px; }
       if (follow && m.reading) tell(follow, m.reading, true);
     });
   }
+  // Links to outputs. A part asks for a reference; the requests of one moment go out together, at most
+  // 120 references a message, and a link is given again until a minute before it expires.
+  var mediaKept = Object.create(null), mediaWaiting = Object.create(null), mediaQueued = Object.create(null), mediaSent = Object.create(null);
+  var mediaNext = 0, mediaTimer = 0;
+  function media(source, ref, size, done, fresh) {
+    if (DATA_TOKEN === null || MEDIA_SOURCES.length === 0 || typeof ref !== 'string' || ref === '' || ref.length > 200) return false;
+    source = MEDIA_SOURCES.indexOf(source) !== -1 ? source : MEDIA_SOURCES[0];
+    size = size === 'full' ? 'full' : 'thumb';
+    var key = source + '\\n' + size + '\\n' + ref, kept = mediaKept[key];
+    if (!fresh && kept && (kept.failure || kept.expiresAt - 60000 > Date.now())) { done(kept); return true; }
+    (mediaWaiting[key] || (mediaWaiting[key] = [])).push(done);
+    if (mediaSent[key]) return true;
+    var batch = source + '\\n' + size, queue = mediaQueued[batch] || (mediaQueued[batch] = []);
+    if (queue.indexOf(ref) === -1) queue.push(ref);
+    if (!mediaTimer) mediaTimer = setTimeout(sendMedia, 30);
+    return true;
+  }
+  function sendMedia() {
+    mediaTimer = 0;
+    Object.keys(mediaQueued).forEach(function (batch) {
+      var refs = mediaQueued[batch], cut = batch.indexOf('\\n'), source = batch.slice(0, cut), size = batch.slice(cut + 1);
+      delete mediaQueued[batch];
+      for (var i = 0; i < refs.length; i += 120) {
+        var part = refs.slice(i, i + 120), id = ++mediaNext;
+        part.forEach(function (ref) { mediaSent[batch + '\\n' + ref] = id; });
+        parent.postMessage({ type: ${JSON.stringify(MEDIA_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, source: source, refs: part, size: size }, '*');
+      }
+    });
+  }
+  if (DATA_TOKEN !== null) {
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(MEDIA_REPLY_TYPE)} || m.token !== DATA_TOKEN || !Array.isArray(m.items)) return;
+      var prefix = String(m.source) + '\\n' + (m.size === 'full' ? 'full' : 'thumb') + '\\n';
+      (Array.isArray(m.refs) ? m.refs : []).forEach(function (ref, i) {
+        var key = prefix + ref, item = m.items[i];
+        if (mediaSent[key] !== m.id) return;
+        delete mediaSent[key];
+        if (!item || item.ref !== ref) item = { ref: ref, failure: ${JSON.stringify(MEDIA_UNAVAILABLE)} };
+        mediaKept[key] = item;
+        var waiting = mediaWaiting[key] || [];
+        delete mediaWaiting[key];
+        waiting.forEach(function (done) { try { done(item); } catch (error) { setTimeout(function () { throw error; }); } });
+      });
+    });
+  }
   ${KIT_SCRIPT}
   ${BIND_SCRIPT}
   window.dshViz = {
@@ -1758,7 +2039,11 @@ viz-bar { display: block; height: 6px; }
 		* page through the plugin's own code alone (bind.ts).
 		*
 		* - The policy allows `blob:` and `data:` images, fonts and media, inline
-		*   style, and nothing else: no script, request, frame, form or host.
+		*   style, and nothing else: no script, request, frame, form or host. A
+		*   card whose sources name outputs also loads images and media from the
+		*   origins those sources were recorded with: the links to them are signed
+		*   for one file each and put in by the plugin's own script, and the card
+		*   can reach no other host to carry anything there.
 		* - A resource hint connects to its host without asking the policy, so a
 		*   `<link>`, `<meta>` or `<base>` never reaches the document, nor does any
 		*   element that loads a document or a script of its own. The server's filter
@@ -1779,16 +2064,18 @@ viz-bar { display: block; height: 6px; }
 		/**
 		* The Content-Security-Policy of a card with live data.
 		* @param nonce - the nonce of this document's own scripts.
+		* @param mediaHosts - origins of its sources' outputs, already checked (data-protocol's `mediaHostsFrom`).
 		* @returns the policy text.
 		*/
-		function liveCsp(nonce) {
+		function liveCsp(nonce, mediaHosts = []) {
+			const media = [LOCAL, ...mediaHosts].join(" ");
 			return [
 				"default-src 'none'",
 				`script-src 'nonce-${nonce}'`,
 				`style-src 'unsafe-inline' ${LOCAL}`,
-				`img-src ${LOCAL}`,
+				`img-src ${media}`,
 				`font-src ${LOCAL}`,
-				`media-src ${LOCAL}`,
+				`media-src ${media}`,
 				"worker-src 'none'",
 				"connect-src 'none'",
 				"frame-src 'none'",
@@ -1886,6 +2173,7 @@ viz-bar { display: block; height: 6px; }
 			}).map(([name, value]) => [name, sanitizeCssValue(value)]).filter(([, value]) => value.length > 0).map(([name, value]) => `--dsh-viz-${name}: ${value};`).join(" ");
 			const live = options.data !== void 0 && options.data.length > 0;
 			const nonce = live ? options.nonce ?? newNonce() : void 0;
+			const mediaHosts = live ? mediaHostsOf(options.data) : [];
 			const script = (body) => `<script${nonce === void 0 ? "" : ` nonce="${nonce}"`}>${body}<\/script>`;
 			return `<!doctype html>
 <html lang="en"${options.still === true ? " data-viz-still" : ""}>
@@ -1893,7 +2181,7 @@ viz-bar { display: block; height: 6px; }
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-${live ? "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">\n" : ""}<meta http-equiv="Content-Security-Policy" content="${nonce === void 0 ? FRAME_CSP : liveCsp(nonce)}">
+${live ? "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">\n" : ""}<meta http-equiv="Content-Security-Policy" content="${nonce === void 0 ? FRAME_CSP : liveCsp(nonce, mediaHosts)}">
 <title>${escapeHtml$1(options.title)}</title>
 ${live || style.fontHref === void 0 ? "" : `<link rel="stylesheet" href="${escapeHtml$1(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === "page" ? PAGE_CSS : ""}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }
@@ -2838,6 +3126,177 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			});
 		}
 		//#endregion
+		//#region src/client/data-feed.ts
+		/**
+		* What the live cards on the page read: one request per source and
+		* parameters, however many cards show it. A reading that just changed is
+		* asked again soon, an unchanged one later, and one nobody sees (the page is
+		* hidden, or every card of it has scrolled away) rarely.
+		*/
+		/** Wait after a reading that changed, one that did not, and one nobody sees. */
+		const FAST_MS = 5e3;
+		const STILL_MS = 3e4;
+		const HIDDEN_MS = 6e4;
+		/**
+		* Build a feed.
+		* @param host - how it reads and waits.
+		* @returns the feed.
+		*/
+		function createDataFeed(host) {
+			const entries = /* @__PURE__ */ new Map();
+			let live = true;
+			const schedule = (entry) => {
+				host.cancel(entry.timer);
+				if (!live || entry.holders.size === 0 || entry.busy) return;
+				const wait = host.hidden() || ![...entry.holders].some((holder) => holder.visible) ? HIDDEN_MS : entry.changed ? FAST_MS : STILL_MS;
+				entry.timer = host.later(() => {
+					tick(entry);
+				}, Math.max(0, entry.at + wait - host.now()));
+			};
+			const tick = async (entry) => {
+				if (entry.busy) return;
+				entry.busy = true;
+				const reading = await host.read(entry.watch);
+				entry.busy = false;
+				entry.at = host.now();
+				const json = JSON.stringify("data" in reading ? reading.data : { failure: reading.failure });
+				entry.changed = json !== entry.json && "data" in reading;
+				if (json !== entry.json) {
+					entry.json = json;
+					entry.reading = reading;
+					for (const holder of [...entry.holders]) holder.show(reading);
+				}
+				schedule(entry);
+			};
+			const offVisibility = host.onVisibility(() => {
+				for (const entry of entries.values()) schedule(entry);
+			});
+			return {
+				watch(watch, show) {
+					const key = `${watch.sessionId}\n${watch.callId}\n${dataKey(watch.source, watch.params)}`;
+					let entry = entries.get(key);
+					if (entry === void 0) {
+						entry = {
+							watch,
+							holders: /* @__PURE__ */ new Set(),
+							reading: void 0,
+							json: void 0,
+							changed: true,
+							at: Number.NEGATIVE_INFINITY,
+							busy: false,
+							timer: void 0
+						};
+						entries.set(key, entry);
+					}
+					const held = entry;
+					const holder = {
+						visible: false,
+						show
+					};
+					held.holders.add(holder);
+					if (held.reading !== void 0) show(held.reading);
+					schedule(held);
+					return {
+						seen(visible) {
+							if (holder.visible === visible) return;
+							holder.visible = visible;
+							if (visible) schedule(held);
+						},
+						release() {
+							held.holders.delete(holder);
+							if (held.holders.size > 0) return schedule(held);
+							host.cancel(held.timer);
+							if (entries.get(key) === held) entries.delete(key);
+						}
+					};
+				},
+				dispose() {
+					live = false;
+					offVisibility();
+					for (const entry of entries.values()) host.cancel(entry.timer);
+					entries.clear();
+				}
+			};
+		}
+		/** How long one read may take on this side. */
+		const READ_TIMEOUT_MS = 3e4;
+		/** Text shown where the Host could not be asked at all. */
+		const UNREACHABLE = "暂时读不到";
+		/** The Host's status where it has no such card, or the card never got the source. */
+		const REFUSED_STATUS = 403;
+		/**
+		* Read one source through the plugin's route.
+		* @param watch - what to read.
+		* @param fetchImpl - the fetch to use.
+		* @returns the reading; an unreachable Host is a failed reading.
+		*/
+		async function readThroughRoute(watch, fetchImpl = (...args) => fetch(...args)) {
+			try {
+				const response = await fetchImpl(new URL(DATA_ROUTE_PATH.slice(1), document.baseURI).href, {
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						...watch,
+						timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+					}),
+					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
+				});
+				if (response.ok) {
+					const reading = dataReadingFrom((await response.json()).reading);
+					if (reading !== void 0) return reading;
+				} else if (response.status === REFUSED_STATUS) return refusedReading(Date.now());
+			} catch {}
+			return {
+				at: Date.now(),
+				failure: UNREACHABLE
+			};
+		}
+		/**
+		* Ask the plugin's route for links to outputs.
+		* @param request - the call that made the card, the source, the references and the size.
+		* @param hosts - origins the card may load outputs from; a link from anywhere else is a failure.
+		* @param fetchImpl - the fetch to use.
+		* @returns one item per reference, in order; an unreachable Host fails each.
+		*/
+		async function readMediaThroughRoute(request, hosts, fetchImpl = (...args) => fetch(...args)) {
+			try {
+				const response = await fetchImpl(new URL(MEDIA_ROUTE_PATH.slice(1), document.baseURI).href, {
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(request),
+					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
+				});
+				if (response.ok) return mediaItemsFrom((await response.json()).items, request.refs, hosts);
+				if (response.status === REFUSED_STATUS) return request.refs.map((ref) => ({
+					ref,
+					failure: REFUSED_TEXT
+				}));
+			} catch {}
+			return request.refs.map((ref) => ({
+				ref,
+				failure: MEDIA_UNAVAILABLE
+			}));
+		}
+		/**
+		* The feed of one plugin activation on this page.
+		* @returns the feed.
+		*/
+		function pageDataFeed() {
+			return createDataFeed({
+				read: (watch) => readThroughRoute(watch),
+				hidden: () => document.hidden,
+				onVisibility: (listener) => {
+					document.addEventListener("visibilitychange", listener);
+					return () => document.removeEventListener("visibilitychange", listener);
+				},
+				now: () => Date.now(),
+				later: (run, ms) => setTimeout(run, ms),
+				cancel: (timer) => clearTimeout(timer)
+			});
+		}
+		//#endregion
 		//#region src/client/data-bridge.ts
 		/**
 		* The card's side of `dshViz.data`. A frame runs model-written script, so the
@@ -2849,6 +3308,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* Only the newest card of a conversation follows its sources. An older one,
 		* and every card of a conversation no one has open, shows the readings
 		* recorded with it.
+		*
+		* A frame may also ask for links to outputs a declared source named; the
+		* card asks the Host for them whether or not it follows, a few requests at a
+		* time, and only for a source the call declared with media origins.
 		*/
 		/**
 		* Build a register of mounted cards by group.
@@ -2946,6 +3409,9 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading
 			}));
 		}
+		/** Media requests of one frame under way at once, and waiting behind them. */
+		const MEDIA_AT_ONCE = 2;
+		const MEDIA_WAITING = 16;
 		/**
 		* Answer this frame's `dshViz.data` requests while the card follows its
 		* sources. A card that stops following keeps showing what it last got, and
@@ -2989,9 +3455,56 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					}
 				};
 				sync.current = run;
+				let mediaRunning = 0;
+				const mediaWaiting = [];
+				let stopped = false;
+				const answerMedia = (request, items) => {
+					frameRef.current?.contentWindow?.postMessage({
+						type: MEDIA_REPLY_TYPE,
+						token,
+						id: request.id,
+						source: request.source,
+						size: request.size,
+						refs: request.refs,
+						items
+					}, "*");
+				};
+				const nextMedia = () => {
+					while (!stopped && mediaRunning < MEDIA_AT_ONCE) {
+						const request = mediaWaiting.shift();
+						if (request === void 0) return;
+						const hosts = followable(declared.current ?? []).find((entry) => entry.source === request.source)?.mediaHosts ?? [];
+						mediaRunning += 1;
+						readMediaThroughRoute({
+							sessionId,
+							callId,
+							source: request.source,
+							refs: request.refs,
+							size: request.size
+						}, hosts).then((items) => {
+							mediaRunning -= 1;
+							if (!stopped) answerMedia(request, items);
+							nextMedia();
+						});
+					}
+				};
 				const onMessage = (event) => {
 					const frame = frameRef.current;
 					if (frame === null || event.source !== frame.contentWindow) return;
+					const asked = readMediaMessage(event.data, token);
+					if (asked !== void 0) {
+						if (!followable(declared.current ?? []).some((entry) => entry.source === asked.source && (entry.mediaHosts ?? []).length > 0)) return;
+						if (mediaWaiting.length >= MEDIA_WAITING) {
+							answerMedia(asked, asked.refs.map((ref) => ({
+								ref,
+								failure: MEDIA_UNAVAILABLE
+							})));
+							return;
+						}
+						mediaWaiting.push(asked);
+						nextMedia();
+						return;
+					}
 					const request = readDataMessage(event.data, token);
 					if (request === void 0) return;
 					if (request.op === "close") {
@@ -3017,6 +3530,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				}, { rootMargin: "200px 0px" });
 				if (frame !== null) observer?.observe(frame);
 				return () => {
+					stopped = true;
 					removeEventListener("message", onMessage);
 					observer?.disconnect();
 					sync.current = () => void 0;
@@ -5223,150 +5737,6 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						files
 					})
 				}, VisualizeSectionEntry);
-			});
-		}
-		//#endregion
-		//#region src/client/data-feed.ts
-		/**
-		* What the live cards on the page read: one request per source and
-		* parameters, however many cards show it. A reading that just changed is
-		* asked again soon, an unchanged one later, and one nobody sees (the page is
-		* hidden, or every card of it has scrolled away) rarely.
-		*/
-		/** Wait after a reading that changed, one that did not, and one nobody sees. */
-		const FAST_MS = 5e3;
-		const STILL_MS = 3e4;
-		const HIDDEN_MS = 6e4;
-		/**
-		* Build a feed.
-		* @param host - how it reads and waits.
-		* @returns the feed.
-		*/
-		function createDataFeed(host) {
-			const entries = /* @__PURE__ */ new Map();
-			let live = true;
-			const schedule = (entry) => {
-				host.cancel(entry.timer);
-				if (!live || entry.holders.size === 0 || entry.busy) return;
-				const wait = host.hidden() || ![...entry.holders].some((holder) => holder.visible) ? HIDDEN_MS : entry.changed ? FAST_MS : STILL_MS;
-				entry.timer = host.later(() => {
-					tick(entry);
-				}, Math.max(0, entry.at + wait - host.now()));
-			};
-			const tick = async (entry) => {
-				if (entry.busy) return;
-				entry.busy = true;
-				const reading = await host.read(entry.watch);
-				entry.busy = false;
-				entry.at = host.now();
-				const json = JSON.stringify("data" in reading ? reading.data : { failure: reading.failure });
-				entry.changed = json !== entry.json && "data" in reading;
-				if (json !== entry.json) {
-					entry.json = json;
-					entry.reading = reading;
-					for (const holder of [...entry.holders]) holder.show(reading);
-				}
-				schedule(entry);
-			};
-			const offVisibility = host.onVisibility(() => {
-				for (const entry of entries.values()) schedule(entry);
-			});
-			return {
-				watch(watch, show) {
-					const key = `${watch.sessionId}\n${watch.callId}\n${dataKey(watch.source, watch.params)}`;
-					let entry = entries.get(key);
-					if (entry === void 0) {
-						entry = {
-							watch,
-							holders: /* @__PURE__ */ new Set(),
-							reading: void 0,
-							json: void 0,
-							changed: true,
-							at: Number.NEGATIVE_INFINITY,
-							busy: false,
-							timer: void 0
-						};
-						entries.set(key, entry);
-					}
-					const held = entry;
-					const holder = {
-						visible: false,
-						show
-					};
-					held.holders.add(holder);
-					if (held.reading !== void 0) show(held.reading);
-					schedule(held);
-					return {
-						seen(visible) {
-							if (holder.visible === visible) return;
-							holder.visible = visible;
-							if (visible) schedule(held);
-						},
-						release() {
-							held.holders.delete(holder);
-							if (held.holders.size > 0) return schedule(held);
-							host.cancel(held.timer);
-							if (entries.get(key) === held) entries.delete(key);
-						}
-					};
-				},
-				dispose() {
-					live = false;
-					offVisibility();
-					for (const entry of entries.values()) host.cancel(entry.timer);
-					entries.clear();
-				}
-			};
-		}
-		/** How long one read may take on this side. */
-		const READ_TIMEOUT_MS = 3e4;
-		/** Text shown where the Host could not be asked at all. */
-		const UNREACHABLE = "暂时读不到";
-		/** The Host's status where it has no such card, or the card never got the source. */
-		const REFUSED_STATUS = 403;
-		/**
-		* Read one source through the plugin's route.
-		* @param watch - what to read.
-		* @param fetchImpl - the fetch to use.
-		* @returns the reading; an unreachable Host is a failed reading.
-		*/
-		async function readThroughRoute(watch, fetchImpl = (...args) => fetch(...args)) {
-			try {
-				const response = await fetchImpl(new URL(DATA_ROUTE_PATH.slice(1), document.baseURI).href, {
-					method: "POST",
-					credentials: "same-origin",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({
-						...watch,
-						timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-					}),
-					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
-				});
-				if (response.ok) {
-					const reading = dataReadingFrom((await response.json()).reading);
-					if (reading !== void 0) return reading;
-				} else if (response.status === REFUSED_STATUS) return refusedReading(Date.now());
-			} catch {}
-			return {
-				at: Date.now(),
-				failure: UNREACHABLE
-			};
-		}
-		/**
-		* The feed of one plugin activation on this page.
-		* @returns the feed.
-		*/
-		function pageDataFeed() {
-			return createDataFeed({
-				read: (watch) => readThroughRoute(watch),
-				hidden: () => document.hidden,
-				onVisibility: (listener) => {
-					document.addEventListener("visibilitychange", listener);
-					return () => document.removeEventListener("visibilitychange", listener);
-				},
-				now: () => Date.now(),
-				later: (run, ms) => setTimeout(run, ms),
-				cancel: (timer) => clearTimeout(timer)
 			});
 		}
 		//#endregion

@@ -54,8 +54,11 @@
  *   recorded with the card) and then with each newer one, while the card is
  *   live; where a source could not be read the last data stays and `failure`
  *   says why.
- * - The kit (kit.ts): `<viz-num>`, `<viz-bar>`, `dshViz.rows` and
- *   `dshViz.sweep`, the moving parts cards share.
+ * - The kit (kit.ts): `<viz-num>`, `<viz-bar>`, `<viz-img>`, `<viz-video>`,
+ *   `dshViz.rows` and `dshViz.sweep`, the moving parts cards share. The two
+ *   media parts get their links through this script, which asks the card
+ *   around the frame for references a declared source named, in batches;
+ *   a link is kept until shortly before it expires.
  * - `.viz-tabs` work without script: a click selects its `.viz-tab`, and a
  *   tab's `aria-controls` panel shows while the others hide; a `.viz-tabs`
  *   with an id, marked or inside a `data-viz-keep` container, keeps the pick.
@@ -64,7 +67,7 @@
  */
 
 import type { ChartPreset, StyleId } from './style.ts'
-import { DATA_MESSAGE_TYPE, READING_MESSAGE_TYPE, type CardData } from './data-protocol.ts'
+import { DATA_MESSAGE_TYPE, MAX_MEDIA_REFS, MEDIA_MESSAGE_TYPE, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, followable, type CardData } from './data-protocol.ts'
 import { BIND_SCRIPT } from './bind.ts'
 import { KIT_SCRIPT } from './kit.ts'
 
@@ -128,6 +131,7 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
   var saved = ${scriptJson(state.values ?? {})};
   var DATA_TOKEN = ${JSON.stringify(data.token ?? null)};
   var USES = ${scriptJson((data.declared ?? []).map(({ source, params, reading }) => ({ source, params, reading })))};
+  var MEDIA_SOURCES = ${scriptJson([...new Set(followable(data.declared ?? []).filter(entry => (entry.mediaHosts ?? []).length > 0).map(entry => entry.source))])};
   var GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|emoji|math)$/;
   var paint = null;
   function host(root) { return root || document.body || document.documentElement; }
@@ -534,6 +538,52 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       if (event.source !== parent || !m || m.type !== ${JSON.stringify(READING_MESSAGE_TYPE)} || m.token !== DATA_TOKEN) return;
       var follow = follows[m.id];
       if (follow && m.reading) tell(follow, m.reading, true);
+    });
+  }
+  // Links to outputs. A part asks for a reference; the requests of one moment go out together, at most
+  // ${MAX_MEDIA_REFS} references a message, and a link is given again until a minute before it expires.
+  var mediaKept = Object.create(null), mediaWaiting = Object.create(null), mediaQueued = Object.create(null), mediaSent = Object.create(null);
+  var mediaNext = 0, mediaTimer = 0;
+  function media(source, ref, size, done, fresh) {
+    if (DATA_TOKEN === null || MEDIA_SOURCES.length === 0 || typeof ref !== 'string' || ref === '' || ref.length > 200) return false;
+    source = MEDIA_SOURCES.indexOf(source) !== -1 ? source : MEDIA_SOURCES[0];
+    size = size === 'full' ? 'full' : 'thumb';
+    var key = source + '\\n' + size + '\\n' + ref, kept = mediaKept[key];
+    if (!fresh && kept && (kept.failure || kept.expiresAt - 60000 > Date.now())) { done(kept); return true; }
+    (mediaWaiting[key] || (mediaWaiting[key] = [])).push(done);
+    if (mediaSent[key]) return true;
+    var batch = source + '\\n' + size, queue = mediaQueued[batch] || (mediaQueued[batch] = []);
+    if (queue.indexOf(ref) === -1) queue.push(ref);
+    if (!mediaTimer) mediaTimer = setTimeout(sendMedia, 30);
+    return true;
+  }
+  function sendMedia() {
+    mediaTimer = 0;
+    Object.keys(mediaQueued).forEach(function (batch) {
+      var refs = mediaQueued[batch], cut = batch.indexOf('\\n'), source = batch.slice(0, cut), size = batch.slice(cut + 1);
+      delete mediaQueued[batch];
+      for (var i = 0; i < refs.length; i += ${MAX_MEDIA_REFS}) {
+        var part = refs.slice(i, i + ${MAX_MEDIA_REFS}), id = ++mediaNext;
+        part.forEach(function (ref) { mediaSent[batch + '\\n' + ref] = id; });
+        parent.postMessage({ type: ${JSON.stringify(MEDIA_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, source: source, refs: part, size: size }, '*');
+      }
+    });
+  }
+  if (DATA_TOKEN !== null) {
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(MEDIA_REPLY_TYPE)} || m.token !== DATA_TOKEN || !Array.isArray(m.items)) return;
+      var prefix = String(m.source) + '\\n' + (m.size === 'full' ? 'full' : 'thumb') + '\\n';
+      (Array.isArray(m.refs) ? m.refs : []).forEach(function (ref, i) {
+        var key = prefix + ref, item = m.items[i];
+        if (mediaSent[key] !== m.id) return;
+        delete mediaSent[key];
+        if (!item || item.ref !== ref) item = { ref: ref, failure: ${JSON.stringify(MEDIA_UNAVAILABLE)} };
+        mediaKept[key] = item;
+        var waiting = mediaWaiting[key] || [];
+        delete mediaWaiting[key];
+        waiting.forEach(function (done) { try { done(item); } catch (error) { setTimeout(function () { throw error; }); } });
+      });
     });
   }
   ${KIT_SCRIPT}

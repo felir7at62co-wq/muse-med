@@ -8,11 +8,18 @@
  * Only the newest card of a conversation follows its sources. An older one,
  * and every card of a conversation no one has open, shows the readings
  * recorded with it.
+ *
+ * A frame may also ask for links to outputs a declared source named; the
+ * card asks the Host for them whether or not it follows, a few requests at a
+ * time, and only for a source the call declared with media origins.
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, readDataMessage, type CardData, type DataParams, type DataReading } from '../data-protocol.ts'
-import type { DataFeed, DataHold } from './data-feed.ts'
+import {
+  dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, readDataMessage, readMediaMessage,
+  type CardData, type DataParams, type DataReading, type MediaRequest,
+} from '../data-protocol.ts'
+import { readMediaThroughRoute, type DataFeed, type DataHold } from './data-feed.ts'
 
 /** Where a card stands among the mounted cards of its group. */
 export interface LiveCards {
@@ -129,6 +136,10 @@ export function withLatest(data: readonly CardData[] | undefined, latest: Latest
   return data?.map(entry => ({ ...entry, reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading }))
 }
 
+/** Media requests of one frame under way at once, and waiting behind them. */
+const MEDIA_AT_ONCE = 2
+const MEDIA_WAITING = 16
+
 /** One subscription a frame opened, and the read behind it while the card follows. */
 interface Subscription {
   readonly source: string
@@ -176,9 +187,37 @@ export function useDataRelay(
       }
     }
     sync.current = run
+    let mediaRunning = 0
+    const mediaWaiting: MediaRequest[] = []
+    let stopped = false
+    const answerMedia = (request: MediaRequest, items: readonly { readonly ref: string }[]): void => {
+      frameRef.current?.contentWindow?.postMessage({ type: MEDIA_REPLY_TYPE, token, id: request.id, source: request.source, size: request.size, refs: request.refs, items }, '*')
+    }
+    const nextMedia = (): void => {
+      while (!stopped && mediaRunning < MEDIA_AT_ONCE) {
+        const request = mediaWaiting.shift()
+        if (request === undefined) return
+        const hosts = followable(declared.current ?? []).find(entry => entry.source === request.source)?.mediaHosts ?? []
+        mediaRunning += 1
+        void readMediaThroughRoute({ sessionId, callId, source: request.source, refs: request.refs, size: request.size }, hosts).then((items) => {
+          mediaRunning -= 1
+          if (!stopped) answerMedia(request, items)
+          nextMedia()
+        })
+      }
+    }
     const onMessage = (event: MessageEvent): void => {
       const frame = frameRef.current
       if (frame === null || event.source !== frame.contentWindow) return
+      const asked = readMediaMessage(event.data, token)
+      if (asked !== undefined) {
+        const declaresMedia = followable(declared.current ?? []).some(entry => entry.source === asked.source && (entry.mediaHosts ?? []).length > 0)
+        if (!declaresMedia) return
+        if (mediaWaiting.length >= MEDIA_WAITING) { answerMedia(asked, asked.refs.map(ref => ({ ref, failure: MEDIA_UNAVAILABLE }))); return }
+        mediaWaiting.push(asked)
+        nextMedia()
+        return
+      }
       const request = readDataMessage(event.data, token)
       if (request === undefined) return
       if (request.op === 'close') {
@@ -202,6 +241,7 @@ export function useDataRelay(
       }, { rootMargin: '200px 0px' })
     if (frame !== null) observer?.observe(frame)
     return () => {
+      stopped = true
       removeEventListener('message', onMessage)
       observer?.disconnect()
       sync.current = () => undefined

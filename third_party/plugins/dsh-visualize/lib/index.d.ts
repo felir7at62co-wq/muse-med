@@ -1,4 +1,4 @@
-import { g as CardData } from "./shared-bridge.js";
+import { v as CardData } from "./shared-bridge.js";
 import z from "@deepseek-ai/schemastery";
 import { Context } from "@deepseek-ai/cordis";
 

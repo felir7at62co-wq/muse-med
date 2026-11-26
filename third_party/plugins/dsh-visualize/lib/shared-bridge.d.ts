@@ -2,6 +2,21 @@ import z from "@deepseek-ai/schemastery";
 import { Context } from "@deepseek-ai/cordis";
 
 //#region src/data-protocol.d.ts
+/** Which file of an output a link is for: a small image or a frame, or the file itself. */
+type MediaSize = 'thumb' | 'full';
+/** A link to one output, valid until `expiresAt` (ms), or why there is none. */
+type MediaItem = {
+  ref: string;
+  url: string;
+  expiresAt: number;
+  kind: 'image' | 'video';
+  w?: number;
+  h?: number;
+  sec?: number;
+} | {
+  ref: string;
+  failure: string;
+};
 /** Parameters of one read: names the source knows, scalar values. */
 type DataParams = Record<string, string | number | boolean>;
 /** Any JSON. */
@@ -28,6 +43,12 @@ interface CardData {
   params: DataParams;
   /** What the source answered when the card was made, so replay draws the card as it was. */
   reading: DataReading;
+  /**
+   * Origins the source's output links come from, recorded when the card was
+   * made; the card's document lets images and media load from them and from
+   * nowhere else. Absent for a source without outputs, and for a refused one.
+   */
+  mediaHosts?: string[];
 }
 //#endregion
 //#region src/bridge.d.ts
@@ -68,10 +89,22 @@ interface DataSource {
   readonly label: string;
   /** For the model: what it reports, its parameters, and its fields. */
   readonly description: string;
-  /** An answer younger than this is given again instead of asking the service. */
-  readonly freshMs: number;
+  /**
+   * An answer younger than this is given again instead of asking the service;
+   * a function decides per read, for a source whose parameters ask for things
+   * that change at different speeds.
+   */
+  readonly freshMs: number | ((params: DataParams) => number);
   /** Field of `data` holding rows; rows go from its end until the answer fits, and `more` counts them. */
   readonly rows?: string | undefined;
+  /**
+   * Size ceiling in bytes of one answer a card's browser half reads, where it
+   * is above the deployment's. What is recorded with a card stays within the
+   * deployment's ceiling.
+   */
+  readonly maxBytes?: number | undefined;
+  /** Links to the outputs its rows name, where it has any. */
+  readonly media?: DataMedia | undefined;
   /** For the model, where a call gets nothing: who may have this source. */
   readonly rule: string;
   /**
@@ -85,6 +118,21 @@ interface DataSource {
    * the reader; any other reads as unavailable.
    */
   read(request: DataReadRequest): Promise<DataAnswer>;
+}
+/** The outputs a source's rows name by reference, and how to get links to them. */
+interface DataMedia {
+  /** Origins its links come from, such as `https://bucket.example.com`; a card loads images and media from these alone. */
+  readonly hosts: readonly string[];
+  /**
+   * Links for references, in their order: each for one file and short-lived.
+   * Who may see which output is the service's to decide; a failure's text is
+   * for the reader. The links go to the card's browser half only, never into
+   * a record or to the model.
+   */
+  read(refs: readonly string[], size: MediaSize, request: {
+    readonly sessionId?: string | undefined;
+    readonly signal: AbortSignal;
+  }): Promise<readonly MediaItem[]>;
 }
 /** One read through the bridge: what the card gets, and the model's line. */
 interface BridgeReading {
@@ -192,6 +240,31 @@ declare class VisualizeBridge {
     readonly params: DataParams;
     readonly timeZone?: string | undefined;
   }): Promise<BridgeReading>;
+  /**
+   * A reading as a card's record keeps it: within the deployment's size
+   * ceiling, rows dropped from the end, whatever the source's own ceiling
+   * for the reads that follow.
+   * @param source - the source read.
+   * @param reading - the reading.
+   * @returns the reading to record.
+   */
+  recorded(source: DataSource, reading: DataReading): DataReading;
+  /**
+   * Links to outputs of a source, for a caller it admits. Nothing is shared or
+   * kept: each link is fresh, and is never recorded.
+   * @param source - a source from {@link sources} that has media.
+   * @param request - caller, references and size.
+   * @returns one item per reference, in order; a refusal or failure is a failure item for each.
+   */
+  media(source: DataSource, {
+    caller,
+    refs,
+    size
+  }: {
+    readonly caller: DataCaller;
+    readonly refs: readonly string[];
+    readonly size: MediaSize;
+  }): Promise<MediaItem[]>;
   private admits;
   private refuse;
   private shared;
@@ -212,6 +285,14 @@ declare module '@deepseek-ai/cordis' {
  */
 declare function handleDataRequest(bridge: VisualizeBridge, request: Request): Promise<Response>;
 /**
+ * Answer one request for links from a card's browser half. The page names a
+ * call; links are given only for a source that call declared and was not refused.
+ * @param bridge - the registry.
+ * @param request - an authenticated request from the owner's dsh web page.
+ * @returns `{ items }`, or an error status.
+ */
+declare function handleMediaRequest(bridge: VisualizeBridge, request: Request): Promise<Response>;
+/**
  * Find a call's card in the record of its conversation.
  * @param events - the conversation's events, in log order.
  * @param callId - the call.
@@ -230,4 +311,4 @@ declare function recordedCard(events: readonly {
  */
 declare function apply(ctx: Context, config: Config): void;
 //#endregion
-export { DataAnswer as a, DataSource as c, apply as d, boundData as f, CardData as g, recordedCard as h, Config as i, UNAVAILABLE as l, name as m, CardLookup as n, DataCaller as o, handleDataRequest as p, CardUse as r, DataReadRequest as s, BridgeReading as t, VisualizeBridge as u };
+export { recordedCard as _, DataAnswer as a, DataReadRequest as c, VisualizeBridge as d, apply as f, name as g, handleMediaRequest as h, Config as i, DataSource as l, handleDataRequest as m, CardLookup as n, DataCaller as o, boundData as p, CardUse as r, DataMedia as s, BridgeReading as t, UNAVAILABLE as u, CardData as v };

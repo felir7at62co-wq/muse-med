@@ -27,9 +27,24 @@ const STATION_FAILURES = {
   'sign-in-required': '没有登录 Muse 账号',
   'team-access-required': '当前 Muse 账号不在数据站成员名单里',
 }
+const GENERATION_FAILURES = {
+  'sign-in-required': '没有登录 Muse 账号',
+  forbidden: '这个账号看不到这些生成记录',
+  'not-found': '没有这条生成记录',
+  'cursor-mismatch': '这一页和现在的筛选对不上，请从第一页重新读',
+  'not-offered': '生成记录现在还读不到',
+  'server-not-configured': '生成服务还没开通',
+  'rate-limited': '读得太频繁，稍后会再读',
+  timeout: '服务没有及时回答',
+}
 export function failureOf(error) {
   if (error instanceof CardSourceError) return error
   const code = String(error?.code ?? '')
+  // The server's own sentence for the reader goes as it is.
+  if (code.startsWith('muse-gen/')) {
+    const reason = error?.details?.reason
+    return new CardSourceError(code, typeof reason === 'string' && reason !== '' ? cut(reason, 160) : GENERATION_FAILURES[code.slice('muse-gen/'.length)] ?? '暂时读不到')
+  }
   if (code.startsWith('muse-data/')) return new CardSourceError(code, STATION_FAILURES[code.slice('muse-data/'.length)] ?? '数据站暂时连不上')
   // Muse account failures carry a sentence written for the user.
   if (/^MUSE_/.test(code) && typeof error.message === 'string') return new CardSourceError(code, cut(error.message, 120))
@@ -141,11 +156,141 @@ function spendSource(rt) {
   }
 }
 
+// ---------------------------------------------------------------- generations
+const GENERATION_STATES = ['queued', 'running', 'done', 'failed', 'canceled', 'uncertain']
+const STATE_TEXT = { queued: '排队', running: '在做', done: '完成', failed: '失败', canceled: '取消', uncertain: '不确定' }
+const KIND_TEXT = { image: '图', video: '视频', upscale: '画质提升', erase: '擦字幕' }
+// Outputs one row keeps for a card; the rest are counted in moreOutputs.
+const ROW_OUTPUTS = 6
+const LIST_FILTERS = ['state', 'kind', 'from', 'to', 'cursor', 'q', 'who', 'project']
+
+const generationOutput = o => ({
+  ref: o.ref, type: o.type,
+  ...(o.w == null ? {} : { w: o.w }), ...(o.h == null ? {} : { h: o.h }), ...(o.sec == null ? {} : { sec: o.sec }),
+  thumb: o.thumb === true, adopted: o.adopted === true,
+})
+export function generationRow(row) {
+  const outputs = row.outputs.slice(0, ROW_OUTPUTS).map(generationOutput)
+  return {
+    id: row.id, kind: row.kind, status: row.status,
+    ...(row.who == null ? {} : { who: { account: row.who.account, name: cut(row.who.name, 24) } }),
+    ...(row.project == null ? {} : { project: cut(row.project, 60) }),
+    ...(row.model == null ? {} : { model: cut(row.model, 60) }),
+    ...(row.prompt_preview == null ? {} : { prompt_preview: cut(row.prompt_preview, 120) }),
+    ...(row.prompt == null ? {} : { prompt: cut(row.prompt, 500) }),
+    ...(row.progress == null ? {} : { progress: row.progress }),
+    startedAt: row.startedAt ?? null, finishedAt: row.finishedAt ?? null,
+    ...(row.cost == null ? {} : { cost: { fen: row.cost.fen, state: row.cost.state, records: row.cost.records ?? 0 } }),
+    outputs, moreOutputs: (row.moreOutputs ?? 0) + row.outputs.length - outputs.length,
+    ...(row.error == null ? {} : { error: { kind: row.error.kind, text: cut(row.error.text, 160) } }),
+  }
+}
+// One job as the gateway reports it (`museAccount.generationJob`), in the shape of a record row.
+export function jobRow(job) {
+  return generationRow({
+    id: job.job_id, kind: job.kind, status: job.state, project: job.project, model: job.model, prompt: job.prompt,
+    ...(typeof job.progress === 'number' ? { progress: Math.round(job.progress * 1000) / 10 } : {}),
+    startedAt: job.started_at, finishedAt: job.finished_at,
+    ...(job.cost == null ? {} : { cost: { fen: job.cost.fen, state: job.cost.state, records: 1 } }),
+    outputs: job.outputs,
+    // The gateway's suggestion after a failure (such as the model to use instead) goes with its words.
+    ...(job.error == null ? {} : { error: { kind: job.error.kind, text: job.error.hint ? `${job.error.text}（${job.error.hint}）` : job.error.text } }),
+  })
+}
+const money = cost => (cost === undefined ? '' : cost.fen === null ? '，未定价' : `，${cost.state === 'exact' ? '' : '约 '}¥${(cost.fen / 100).toFixed(2)}`)
+const rowLine = row => `${KIND_TEXT[row.kind] ?? row.kind}${STATE_TEXT[row.status]}${row.progress === undefined ? '' : ` ${Math.round(row.progress)}%`}「${cut(row.prompt_preview ?? row.prompt ?? '', 24)}」${row.outputs.length + row.moreOutputs > 0 ? `，${row.outputs.length + row.moreOutputs} 个结果` : ''}${money(row.cost)}${row.error === undefined ? '' : `，${row.error.text}`}`
+
+function text(params, name, max) {
+  const value = params[name]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || [...value].length > max) throw new CardSourceError('card/invalid', `参数 ${name} 要是不超过 ${max} 个字的文字`)
+  return value
+}
+
+// What the gateway's codes mean to the reader where it gave no sentence of its own.
+const MEDIA_FAILURES = { not_found: '没有这个结果', forbidden: '你看不到这个结果', not_ready: '还没有成品', gone: '已经按保留期删除', unavailable: '暂时打不开' }
+
+// Links to outputs, for the card's browser half only: never in a reading, a record or a summary.
+function generationMedia(rt, account) {
+  const hosts = Array.isArray(rt.config.cardMediaHosts) ? rt.config.cardMediaHosts.filter(host => typeof host === 'string') : []
+  if (hosts.length === 0) return {}
+  return {
+    media: {
+      hosts,
+      async read(refs, size) {
+        let answer
+        try {
+          answer = await account().generationMedia(refs, size)
+        } catch (error) {
+          throw failureOf(error)
+        }
+        return answer.map(item => (typeof item.url === 'string'
+          ? {
+              ref: item.ref, url: item.url, expiresAt: item.expires_at * 1000, kind: item.kind,
+              ...(item.width == null ? {} : { w: item.width }), ...(item.height == null ? {} : { h: item.height }),
+              ...(item.duration_sec == null ? {} : { sec: item.duration_sec }),
+            }
+          : { ref: item.ref, failure: cut(item.reason, 160) || MEDIA_FAILURES[item.code] || '暂时打不开' }))
+      },
+    },
+  }
+}
+
+function generationSource(rt) {
+  const account = () => {
+    const service = rt.ctx.get?.('museAccount')
+    if (typeof service?.generationJobs !== 'function') throw new CardSourceError('card/absent', '这里没有连接生成记录')
+    return service
+  }
+  return {
+    name: 'generation_job', label: '生成', rows: 'items', maxBytes: 16_384,
+    ...generationMedia(rt, account),
+    // A job being made changes by the second; the list is a copy the console refreshes about once a minute.
+    freshMs: params => (params.job_id === undefined ? 30_000 : 3_000),
+    description: 'image and video generations: the signed-in person\'s own, or those of one other person they may see. '
+      + 'Without `job_id`, a page of records, newest first: `{ items: [{ id, kind, status, who: { account, name }, project, model, prompt_preview, startedAt, finishedAt, cost: { fen, state, records }, outputs: [{ ref, type, w, h, sec, thumb, adopted }], moreOutputs, error: { kind, text } }], next, window: { from, to } }`. '
+      + 'Optional filters: `state` (queued, running, done, failed, canceled, uncertain), `kind` (image, video, upscale, erase), `from` and `to` (ISO 8601 with a zone, by start time; at most 31 days, and `window` is the range read), `q` (text in the prompt, at most 50 characters, any case), `who` (one account id; empty is the person), `project` (a project folder name), and `cursor` (the `next` of the page before, with the same filters). '
+      + 'A page may hold fewer than 20 rows, even none, while `next` is not null: there is more exactly when `next` is not null. The list is a copy up to two minutes behind. '
+      + 'With `job_id` alone, that job live: `{ job: { the same fields, with progress, 0–100 only where the provider gives one, and prompt, its first 500 characters } }`; follow a job just started this way. '
+      + '`cost.fen` is in fen and null when unpriced; `cost.state` is exact, estimated (most are, until the daily reconciliation) or unpriced. '
+      + '`outputs` are references, at most 6 a row, the rest counted in `moreOutputs`.',
+    async read({ params }) {
+      const service = account()
+      if (params.job_id !== undefined) {
+        const id = text(params, 'job_id', 120)
+        const extra = Object.keys(params).filter(name => name !== 'job_id')
+        if (extra.length > 0) throw new CardSourceError('card/invalid', `跟一个任务时只收 job_id，不收 ${extra.join('、')}`)
+        const row = jobRow(await service.generationJob(id))
+        return { data: { job: row }, summary: `生成任务 ${row.id}：${rowLine(row)}` }
+      }
+      const unknown = Object.keys(params).filter(name => !LIST_FILTERS.includes(name))
+      if (unknown.length > 0) throw new CardSourceError('card/invalid', `没有参数 ${unknown.join('、')}`)
+      const state = text(params, 'state', 20)
+      if (state !== undefined && !GENERATION_STATES.includes(state)) throw new CardSourceError('card/invalid', `state 只能是 ${GENERATION_STATES.join('、')}`)
+      const request = {
+        ...(state === undefined ? {} : { state }),
+        ...Object.fromEntries(['kind', 'from', 'to', 'cursor', 'who', 'project'].flatMap((name) => {
+          const value = text(params, name, 200)
+          return value === undefined ? [] : [[name, value]]
+        })),
+        ...(params.q === undefined ? {} : { q: text(params, 'q', 50) }),
+        limit: 20,
+      }
+      const page = await service.generationJobs(request)
+      const items = page.items.map(generationRow)
+      const data = { items, next: page.next ?? null, window: page.window ?? null }
+      const counts = GENERATION_STATES.map(name => [name, items.filter(row => row.status === name).length]).filter(([, n]) => n > 0)
+      const head = items.length === 0 ? '这一页没有记录' : `这一页 ${items.length} 条（${counts.map(([name, n]) => `${STATE_TEXT[name]} ${n}`).join('，')}）`
+      return { data, summary: `生成记录：${head}${data.next === null ? '，没有更多' : '，还有下一页'}。${items.slice(0, 5).map(rowLine).join('；')}` }
+    },
+  }
+}
+
 // ---------------------------------------------------------------- offering them
 export function cardSources(rt) {
   const owner = ownerGate(rt)
   const team = teamGate(rt)
-  return [[boardSource, team], [spendSource, owner]].map(([build, gate]) => {
+  return [[boardSource, team], [spendSource, owner], [generationSource, owner]].map(([build, gate]) => {
     const source = build(rt)
     return { ...source, ...gate, read: async request => source.read(request).catch((error) => { throw failureOf(error) }) }
   })

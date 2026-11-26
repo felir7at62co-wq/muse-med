@@ -14,6 +14,13 @@ import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
+import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import type { MuseGenerationJobId, MuseGenerationRef } from './generation-types.ts'
+import type {
+  MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
+} from './types.ts'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
@@ -45,8 +52,18 @@ export interface MuseAccountServiceOptions {
   readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
   /** Administrator reads of company systems, people, spend and generation records; absent where the product does not offer them. */
   readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'spend' | 'records'>
+  /** The list of the signed-in account's generations from the console's copy; absent where the product does not offer it. */
+  readonly generationRecords?: Pick<MuseGenerationRecordsClient, 'records'>
+  /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
+  readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
+}
+
+/** A gateway job id or output reference from a caller: a short opaque token, or a fixed refusal. */
+function generationToken<Brand extends MuseGenerationJobId | MuseGenerationRef>(value: string): Brand {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)) throw new MuseGenerationError('invalid-input')
+  return brandString<Brand>(value)
 }
 
 /** MUSE account Remote namespace. The Connection carrier authenticates every call. */
@@ -63,6 +80,8 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly data: MuseAccountServiceOptions['data']
   private readonly admin: MuseAccountServiceOptions['admin']
   private readonly administrators: MuseAccountServiceOptions['administrators']
+  private readonly generationRecords: MuseAccountServiceOptions['generationRecords']
+  private readonly generation: MuseAccountServiceOptions['generation']
 
   /**
    * @param ctx - Host context owning the service.
@@ -82,6 +101,8 @@ export class MuseAccountService extends TypertRemoteService {
     this.data = options.data
     this.admin = options.admin
     this.administrators = options.administrators
+    this.generationRecords = options.generationRecords
+    this.generation = options.generation
   }
 
   /**
@@ -250,6 +271,51 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('adminConfirmRole')
   async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange> {
     return await this.withAdministrators(administrators => administrators.confirm(request))
+  }
+
+  /**
+   * One page of image and video generations the signed-in account may see, newest first. The console decides whose.
+   * @param request - Filters and the previous page's cursor.
+   * @returns Rows with output references only, the next page's cursor, and the time range read.
+   */
+  @Remote('generationJobs')
+  async generationJobs(request: MuseGenerationRecordsRequest): Promise<MuseGenerationRecords> {
+    return await this.withGenerations(this.generationRecords, records => records.records(request))
+  }
+
+  /**
+   * One generation job's live state, as the gateway reports it to the signed-in account.
+   * @param id - The job's id.
+   * @returns Its state, progress where the supplier gives one, error and output references.
+   */
+  @Remote('generationJob')
+  async generationJob(id: string): Promise<MuseGenerationJobView> {
+    return await this.withGenerations(this.generation, generation => generation.job(generationToken<MuseGenerationJobId>(id)))
+  }
+
+  /**
+   * Links to generation outputs, each for one file and valid at most an hour. They are for showing
+   * the outputs now and are never to be kept or shown to a model.
+   * @param refs - 1–120 output references.
+   * @param size - `thumb` for a small image or a frame, `full` for the file.
+   * @returns One item per reference, in order: a link, or the gateway's code and sentence.
+   */
+  @Remote('generationMedia')
+  async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]> {
+    return await this.withGenerations(this.generation,
+      generation => generation.media(refs.map(ref => generationToken<MuseGenerationRef>(ref)), undefined, size))
+  }
+
+  private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {
+    // The saved login is the owner's: another person using this Muse does not read with it.
+    if (principalOf(this.ctx.invocation) !== undefined) throw new RemoteError('muse-gen/forbidden', 'MUSE generations: forbidden', {})
+    if (client === undefined) throw new RemoteError('muse-gen/not-offered', 'MUSE generations: not-offered', {})
+    try {
+      return await read(client)
+    } catch (error) {
+      const { code, reason } = error instanceof MuseGenerationError ? error : museGenerationRecordsFailure(error)
+      throw new RemoteError(`muse-gen/${code}`, `MUSE generations: ${code}`, reason === undefined ? {} : { reason })
+    }
   }
 
   private async withAdministrators<Result>(change: (administrators: NonNullable<MuseAccountServiceOptions['administrators']>) => Promise<Result>): Promise<Result> {

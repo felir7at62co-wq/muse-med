@@ -139,6 +139,19 @@ it('pages jobs with scalar filters and shows the stored prompt preview as the pr
     outputs: [{ ref: 'out-1', type: 'image', w: 1024, h: 1536 }], prompt: '白底', cost: { fen: null, state: 'unpriced' } }] })
 })
 
+it('asks for small images where a card wants them, and keeps the output\'s size and the gateway\'s sentence', async () => {
+  const { client, seen } = await fixture(() => Response.json({ items: [
+    { ref: 'out-1', ok: true, url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
+      width: 720, height: 1280, duration_sec: 5 },
+    { ref: 'out-2', ok: false, code: 'forbidden', reason: '你没有权限看这条生成记录' },
+  ] }))
+  expect(await client.media([ref('out-1'), ref('out-2')], undefined, 'thumb')).toEqual([
+    { ref: 'out-1', url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
+      width: 720, height: 1280, duration_sec: 5 },
+    { ref: 'out-2', code: 'forbidden', reason: '你没有权限看这条生成记录' }])
+  expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ refs: ['out-1', 'out-2'], size: 'thumb' })
+})
+
 it('signs links in the order asked and refuses a reply that does not match the references', async () => {
   const ok = await fixture(() => Response.json({ items: [
     { ref: 'out-1', ok: true, url: 'https://muse.tos.test/out/1.png?sig=1', expires_at: 9, kind: 'image' },

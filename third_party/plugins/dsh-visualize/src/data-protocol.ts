@@ -20,6 +20,27 @@ export const DATA_MESSAGE_TYPE = 'dsh-visualize:data'
 /** Wire type of the card→frame reading of one subscription. */
 export const READING_MESSAGE_TYPE = 'dsh-visualize:reading'
 
+/** Exact route on the host's authenticated `/api` channel that turns output references into links. */
+export const MEDIA_ROUTE_PATH = '/api/dsh-visualize/media'
+
+/** Wire type of the frame→card request for links to outputs. */
+export const MEDIA_MESSAGE_TYPE = 'dsh-visualize:media'
+
+/** Wire type of the card→frame answer with those links. */
+export const MEDIA_REPLY_TYPE = 'dsh-visualize:media-reply'
+
+/** References one media request may carry, and the longest one. */
+export const MAX_MEDIA_REFS = 120
+export const MAX_MEDIA_REF_CHARS = 200
+
+/** Which file of an output a link is for: a small image or a frame, or the file itself. */
+export type MediaSize = 'thumb' | 'full'
+
+/** A link to one output, valid until `expiresAt` (ms), or why there is none. */
+export type MediaItem =
+  | { ref: string; url: string; expiresAt: number; kind: 'image' | 'video'; w?: number; h?: number; sec?: number }
+  | { ref: string; failure: string }
+
 /** Subscriptions one frame may hold at a time. */
 export const MAX_SUBSCRIPTIONS = 8
 
@@ -80,6 +101,83 @@ export interface CardData {
   params: DataParams
   /** What the source answered when the card was made, so replay draws the card as it was. */
   reading: DataReading
+  /**
+   * Origins the source's output links come from, recorded when the card was
+   * made; the card's document lets images and media load from them and from
+   * nowhere else. Absent for a source without outputs, and for a refused one.
+   */
+  mediaHosts?: string[]
+}
+
+/** Failure text of an output whose link could not be had. */
+export const MEDIA_UNAVAILABLE = '暂时打不开'
+
+/** An origin a card may load outputs from: https, a host name, an optional port, nothing else. */
+const MEDIA_HOST = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::[0-9]{1,5})?$/u
+
+/**
+ * Narrow recorded media origins.
+ * @param value - the raw value.
+ * @returns the well-formed origins, at most 4, or undefined where none are.
+ */
+export function mediaHostsFrom(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const hosts = value.filter((entry): entry is string => typeof entry === 'string' && MEDIA_HOST.test(entry)).slice(0, 4)
+  return hosts.length === 0 ? undefined : hosts
+}
+
+/**
+ * Whether a link is one a card of these origins may show.
+ * @param url - the link.
+ * @param hosts - the card's media origins.
+ * @returns true for an https link whose origin is one of them.
+ */
+export function isMediaLink(url: string, hosts: readonly string[]): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '' && hosts.includes(parsed.origin)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Narrow one media answer for the references asked, in their order.
+ * @param value - the raw items.
+ * @param refs - the references asked.
+ * @param hosts - origins a link may come from.
+ * @returns one item per reference; anything malformed is a failure.
+ */
+export function mediaItemsFrom(value: unknown, refs: readonly string[], hosts: readonly string[]): MediaItem[] {
+  const items = Array.isArray(value) ? value : []
+  return refs.map((ref, index): MediaItem => {
+    const item = items[index] as Record<string, unknown> | null | undefined
+    if (typeof item !== 'object' || item === null || item['ref'] !== ref) return { ref, failure: MEDIA_UNAVAILABLE }
+    if (typeof item['failure'] === 'string') return { ref, failure: item['failure'].slice(0, 200) || MEDIA_UNAVAILABLE }
+    const { url, expiresAt, kind } = item
+    if (typeof url !== 'string' || !isMediaLink(url, hosts) || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)
+      || (kind !== 'image' && kind !== 'video')) return { ref, failure: MEDIA_UNAVAILABLE }
+    const measure = (name: 'w' | 'h' | 'sec'): number | undefined => {
+      const found = item[name]
+      return typeof found === 'number' && Number.isFinite(found) && found > 0 ? found : undefined
+    }
+    const w = measure('w')
+    const h = measure('h')
+    const sec = measure('sec')
+    return { ref, url, expiresAt, kind, ...w === undefined ? {} : { w }, ...h === undefined ? {} : { h }, ...sec === undefined ? {} : { sec } }
+  })
+}
+
+/**
+ * Narrow output references off the wire.
+ * @param value - the raw value.
+ * @returns 1–{@link MAX_MEDIA_REFS} distinct short references, or undefined.
+ */
+export function mediaRefsFrom(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_MEDIA_REFS) return undefined
+  if (!value.every(ref => typeof ref === 'string' && ref !== '' && ref.length <= MAX_MEDIA_REF_CHARS)) return undefined
+  const refs = value as string[]
+  return new Set(refs).size === refs.length ? refs : undefined
 }
 
 const NAME = /^[a-z][a-z0-9_]{0,39}$/u
@@ -164,11 +262,12 @@ export function cardDataFrom(value: unknown): CardData[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null) return []
-    const { source, label, params, reading } = entry as Record<string, unknown>
+    const { source, label, params, reading, mediaHosts } = entry as Record<string, unknown>
     const fixed = dataParamsFrom(params)
     const recorded = dataReadingFrom(reading)
     if (!isDataName(source) || typeof label !== 'string' || fixed === undefined || recorded === undefined) return []
-    return [{ source, label, params: fixed, reading: recorded }]
+    const hosts = isRefused(recorded) ? undefined : mediaHostsFrom(mediaHosts)
+    return [{ source, label, params: fixed, reading: recorded, ...hosts === undefined ? {} : { mediaHosts: hosts } }]
   })
 }
 
@@ -193,4 +292,38 @@ export function readDataMessage(data: unknown, token: string): DataRequest | und
   const params = dataParamsFrom(message['params'])
   if (message['op'] !== 'open' || !isDataName(message['source']) || params === undefined) return undefined
   return { op: 'open', id: id as number, source: message['source'], params }
+}
+
+/** A frame's request for links, checked. */
+export interface MediaRequest {
+  readonly id: number
+  readonly source: string
+  readonly refs: string[]
+  readonly size: MediaSize
+}
+
+/**
+ * Read one frame message as a media request.
+ * @param data - the message payload.
+ * @param token - this frame's data token.
+ * @returns the request, or undefined when the message is not one.
+ */
+export function readMediaMessage(data: unknown, token: string): MediaRequest | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const message = data as Record<string, unknown>
+  if (message['type'] !== MEDIA_MESSAGE_TYPE || message['token'] !== token) return undefined
+  const id = message['id']
+  const refs = mediaRefsFrom(message['refs'])
+  const size = message['size']
+  if (!Number.isSafeInteger(id) || !isDataName(message['source']) || refs === undefined || (size !== 'thumb' && size !== 'full')) return undefined
+  return { id: id as number, source: message['source'], refs, size }
+}
+
+/**
+ * The media origins of a card's declared sources that were not refused.
+ * @param data - the declared sources.
+ * @returns each origin once.
+ */
+export function mediaHostsOf(data: readonly CardData[] | undefined): string[] {
+  return [...new Set(followable(data ?? []).flatMap(entry => entry.mediaHosts ?? []))]
 }

@@ -1,4 +1,4 @@
-import { _ as followable, g as dataParamsFrom, h as dataKey, m as DATA_ROUTE_PATH, s as visualizeMetaFrom, v as grantedParams, x as refusedReading, y as isDataName } from "./shared-fragment.js";
+import { C as mediaHostsFrom, E as refusedReading, T as mediaRefsFrom, _ as dataKey, b as grantedParams, g as MEDIA_UNAVAILABLE, h as MEDIA_ROUTE_PATH, m as DATA_ROUTE_PATH, s as visualizeMetaFrom, v as dataParamsFrom, w as mediaItemsFrom, x as isDataName, y as followable } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 //#region src/bridge.ts
 /** Cordis plugin name. */
@@ -171,6 +171,53 @@ var VisualizeBridge = class {
 		});
 		return await this.admits(source, caller) ? value : this.refuse(source);
 	}
+	/**
+	* A reading as a card's record keeps it: within the deployment's size
+	* ceiling, rows dropped from the end, whatever the source's own ceiling
+	* for the reads that follow.
+	* @param source - the source read.
+	* @param reading - the reading.
+	* @returns the reading to record.
+	*/
+	recorded(source, reading) {
+		if (!("data" in reading)) return reading;
+		const data = boundData(reading.data, source.rows, this.config.maxAnswerBytes);
+		return data === void 0 ? {
+			at: reading.at,
+			failure: UNAVAILABLE
+		} : {
+			at: reading.at,
+			data
+		};
+	}
+	/**
+	* Links to outputs of a source, for a caller it admits. Nothing is shared or
+	* kept: each link is fresh, and is never recorded.
+	* @param source - a source from {@link sources} that has media.
+	* @param request - caller, references and size.
+	* @returns one item per reference, in order; a refusal or failure is a failure item for each.
+	*/
+	async media(source, { caller, refs, size }) {
+		const media = source.media;
+		const hosts = mediaHostsFrom(media?.hosts) ?? [];
+		const failed = (failure) => refs.map((ref) => ({
+			ref,
+			failure
+		}));
+		if (media === void 0 || hosts.length === 0) return failed(MEDIA_UNAVAILABLE);
+		if (!await this.admits(source, caller)) return failed(source.rule);
+		let items;
+		try {
+			items = await media.read(refs, size, {
+				sessionId: caller.sessionId,
+				signal: AbortSignal.timeout(this.config.readTimeoutMs)
+			});
+		} catch (error) {
+			return failed(failureText(error) === "暂时读不到" ? MEDIA_UNAVAILABLE : failureText(error));
+		}
+		if (!await this.admits(source, caller)) return failed(source.rule);
+		return mediaItemsFrom(items, refs, hosts);
+	}
 	async admits(source, caller) {
 		try {
 			return await source.admits(caller);
@@ -188,7 +235,8 @@ var VisualizeBridge = class {
 		const key = `${source.name}\n${dataKey(source.name, request.params)}\n${request.sessionId ?? ""}\n${request.timeZone ?? ""}`;
 		const known = this.readings.get(key);
 		if (known?.pending !== void 0) return known.pending;
-		if (known?.value !== void 0 && this.now() - known.at < source.freshMs) return Promise.resolve(known.value);
+		const freshMs = typeof source.freshMs === "function" ? source.freshMs(request.params) : source.freshMs;
+		if (known?.value !== void 0 && this.now() - known.at < freshMs) return Promise.resolve(known.value);
 		const pending = this.ask(source, request).then((value) => {
 			this.readings.delete(key);
 			if ("data" in value.reading && this.registered.get(source.name) === source) this.readings.set(key, {
@@ -211,8 +259,9 @@ var VisualizeBridge = class {
 				...request,
 				signal: AbortSignal.timeout(this.config.readTimeoutMs)
 			});
-			const data = boundData(answer.data, source.rows, this.config.maxAnswerBytes);
-			if (data === void 0) throw new Error(`dsh-visualize: source "${source.name}" answered more than ${String(this.config.maxAnswerBytes)} bytes`);
+			const maxBytes = Math.max(source.maxBytes ?? 0, this.config.maxAnswerBytes);
+			const data = boundData(answer.data, source.rows, maxBytes);
+			if (data === void 0) throw new Error(`dsh-visualize: source "${source.name}" answered more than ${String(maxBytes)} bytes`);
 			return {
 				reading: {
 					at: this.now(),
@@ -276,6 +325,43 @@ async function handleDataRequest(bridge, request) {
 }
 const MAX_PARAM_TEXT = 200;
 /**
+* Answer one request for links from a card's browser half. The page names a
+* call; links are given only for a source that call declared and was not refused.
+* @param bridge - the registry.
+* @param request - an authenticated request from the owner's dsh web page.
+* @returns `{ items }`, or an error status.
+*/
+async function handleMediaRequest(bridge, request) {
+	const text = await request.text();
+	if (text.length > MAX_MEDIA_REQUEST_CHARS) return reply({ code: "invalid" }, 400);
+	let body;
+	try {
+		const parsed = JSON.parse(text);
+		if (typeof parsed !== "object" || parsed === null) return reply({ code: "invalid" }, 400);
+		body = parsed;
+	} catch {
+		return reply({ code: "invalid" }, 400);
+	}
+	const refs = mediaRefsFrom(body["refs"]);
+	const size = body["size"];
+	if (!isDataName(body["source"]) || refs === void 0 || size !== "thumb" && size !== "full") return reply({ code: "invalid" }, 400);
+	const source = bridge.source(body["source"]);
+	if (source?.media === void 0) return reply({ code: "not-offered" }, 404);
+	const short = (value) => typeof value === "string" && value !== "" && value.length <= MAX_PARAM_TEXT ? value : void 0;
+	const sessionId = short(body["sessionId"]);
+	const callId = short(body["callId"]);
+	if (sessionId === void 0 || callId === void 0) return reply({ code: "invalid" }, 400);
+	const uses = await bridge.card(sessionId, callId);
+	if (uses === void 0 || !uses.some((use) => use.source === source.name)) return reply({ code: uses === void 0 ? "no-card" : "not-declared" }, 403);
+	return reply({ items: await bridge.media(source, {
+		caller: { sessionId },
+		refs,
+		size
+	}) });
+}
+/** Largest media request body the route reads: 120 references of 200 characters, and the rest. */
+const MAX_MEDIA_REQUEST_CHARS = 32768;
+/**
 * Find a call's card in the record of its conversation.
 * @param events - the conversation's events, in log order.
 * @param callId - the call.
@@ -323,7 +409,13 @@ function apply(ctx, config) {
 			requestBody: "buffered",
 			fetch: async (request) => await handleDataRequest(bridge, request)
 		}), "dsh-visualize: live data route");
+		scope.effect(() => register({
+			path: MEDIA_ROUTE_PATH,
+			methods: ["POST"],
+			requestBody: "buffered",
+			fetch: async (request) => await handleMediaRequest(bridge, request)
+		}), "dsh-visualize: output links route");
 	});
 }
 //#endregion
-export { Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleDataRequest, name, recordedCard };
+export { Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleDataRequest, handleMediaRequest, name, recordedCard };

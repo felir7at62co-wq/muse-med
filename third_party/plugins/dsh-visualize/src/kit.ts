@@ -15,6 +15,15 @@
  *   names it, so a row keeps its element, moves when the order changes, and
  *   leaves when its item does. A row whose `done(item)` becomes true sweeps.
  * - `dshViz.sweep(el)` plays the finishing sweep over an element once.
+ * - `<viz-img ref="…">` shows an output of a live source by its reference:
+ *   a small image (`size="full"` for the file), kept at the output's aspect
+ *   ratio once known; where there is no link it says why.
+ * - `<viz-video ref="…">` shows a video output's frame with a play button and
+ *   plays the file only when pressed, with sound, one video of the card at a
+ *   time. A link that lapses while it plays is asked for again once.
+ * - `source="…"` on either names the declared source the reference came
+ *   from; bind.ts sets it with `ref` (`data-viz-ref`). Outside a card that
+ *   follows a source with outputs, both stay empty.
  *
  * @module @nagi-ovo/dsh-visualize/kit
  */
@@ -25,6 +34,7 @@ export const KIT_CSS = `
 [hidden] { display: none !important; }
 viz-num { display: inline-block; font-variant-numeric: tabular-nums; }
 viz-bar { display: block; height: 6px; }
+viz-img, viz-video { display: block; position: relative; overflow: hidden; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 6%, transparent); aspect-ratio: var(--viz-media-ratio, 16 / 9); }
 .viz-sweep { position: relative; overflow: clip; }
 .viz-sweep::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--viz-done) 34%, transparent) 50%, transparent 80%); animation: viz-sweep 0.9s ease-out both; }
 @keyframes viz-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
@@ -42,6 +52,22 @@ const NUM_CSS = ':host{display:inline-block}.n{display:inline-flex;align-items:f
 const BAR_CSS = ':host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}'
   + '.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}'
   + ':host([done]) .f{background:var(--viz-done)}.still .f{transition:none}'
+
+/** Styles inside a `<viz-img>` and a `<viz-video>`. */
+const MEDIA_CSS = ':host{display:block}.m{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}'
+  + 'img,video{display:block;width:100%;height:100%;object-fit:var(--viz-media-fit,cover)}video{object-fit:contain;background:#000}'
+  + '.x{padding:6px 10px;font-size:12px;line-height:1.4;text-align:center;color:color-mix(in srgb,var(--foreground) 60%,transparent)}'
+  + '.p{position:absolute;width:44px;height:44px;border:0;border-radius:999px;cursor:pointer;display:grid;place-items:center;'
+  + 'background:rgb(0 0 0/.55);color:#fff;transition:transform .2s var(--viz-ease)}.p:hover{transform:scale(1.06)}.p:focus-visible{outline:2px solid var(--primary);outline-offset:2px}'
+  + '.still .p{transition:none}'
+
+/** What a media part says where its file would not load, and the play button's name. */
+const MEDIA_BROKEN = '图片打不开'
+const VIDEO_BROKEN = '视频打不开，点一下重试'
+const PLAY_LABEL = '播放'
+
+/** The play button's glyph. */
+const PLAY_SVG = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4.2v11.6L16 10z" fill="currentColor"/></svg>'
 
 /**
  * The kit's part of the frame helper. It stands inside the helper's closure,
@@ -121,6 +147,96 @@ export const KIT_SCRIPT = String.raw`
   }
   element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(NUM_CSS)}, '<span class="n"></span>', drawNum);
   element('viz-bar', ['value', 'max'], ${JSON.stringify(BAR_CSS)}, '<div class="t"><div class="f"></div></div>', drawBar);
+  // An output's shape, once its link says it, so the card does not jump when the image arrives.
+  function shape(el, item) {
+    if (item.w && item.h) el.style.setProperty('--viz-media-ratio', item.w + ' / ' + item.h);
+  }
+  function said(box, text) {
+    var x = box.querySelector('.x');
+    x.textContent = text || '';
+    x.hidden = !text;
+  }
+  function drawImg(el, box) {
+    var ref = el.getAttribute('ref') || '', size = el.getAttribute('size') === 'full' ? 'full' : 'thumb', key = ref + '\n' + size;
+    if (el.vizKey === key) return;
+    el.vizKey = key;
+    var img = box.querySelector('img');
+    img.hidden = true;
+    img.removeAttribute('src');
+    img.alt = el.getAttribute('alt') || '';
+    said(box, '');
+    if (ref === '') return;
+    var retried = false;
+    var show = function (item) {
+      if (el.vizKey !== key) return;
+      if (!item.url) { said(box, item.failure); return; }
+      shape(el, item);
+      img.onerror = function () {
+        if (el.vizKey !== key) return;
+        if (retried) { img.hidden = true; said(box, ${JSON.stringify(MEDIA_BROKEN)}); return; }
+        retried = true;
+        media(el.getAttribute('source'), ref, size, show, true);
+      };
+      img.src = item.url;
+      img.hidden = false;
+    };
+    media(el.getAttribute('source'), ref, size, show, false);
+  }
+  var playing = null;
+  function drawVideo(el, box) {
+    var ref = el.getAttribute('ref') || '';
+    if (el.vizKey === ref) return;
+    el.vizKey = ref;
+    var poster = box.querySelector('img'), video = box.querySelector('video'), play = box.querySelector('.p');
+    video.pause();
+    video.removeAttribute('src');
+    video.hidden = true;
+    poster.hidden = true;
+    poster.removeAttribute('src');
+    play.hidden = ref === '';
+    said(box, '');
+    if (ref === '') return;
+    var source = el.getAttribute('source'), retried = false;
+    media(source, ref, 'thumb', function (item) {
+      if (el.vizKey !== ref || !item.url) return;
+      shape(el, item);
+      poster.onerror = function () { poster.hidden = true; };
+      poster.src = item.url;
+      poster.hidden = false;
+    }, false);
+    var start = function (at) {
+      play.hidden = true;
+      said(box, '');
+      media(source, ref, 'full', function (item) {
+        if (el.vizKey !== ref) return;
+        if (!item.url) { play.hidden = false; said(box, item.failure); return; }
+        shape(el, item);
+        video.src = item.url;
+        video.hidden = false;
+        poster.hidden = true;
+        if (at > 0) video.currentTime = at;
+        var started = video.play();
+        if (started && started.catch) started.catch(function () { play.hidden = false; });
+      }, true);
+    };
+    play.onclick = function () { retried = false; start(0); };
+    video.onplay = function () {
+      if (playing && playing !== video) playing.pause();
+      playing = video;
+    };
+    video.onerror = function () {
+      if (el.vizKey !== ref || !video.getAttribute('src')) return;
+      if (!retried) { retried = true; start(video.currentTime || 0); return; }
+      video.hidden = true;
+      video.removeAttribute('src');
+      poster.hidden = !poster.getAttribute('src');
+      play.hidden = false;
+      said(box, ${JSON.stringify(VIDEO_BROKEN)});
+    };
+  }
+  element('viz-img', ['ref', 'size', 'source', 'alt'], ${JSON.stringify(MEDIA_CSS)}, '<div class="m"><img hidden><span class="x" hidden></span></div>', drawImg);
+  element('viz-video', ['ref', 'source'], ${JSON.stringify(MEDIA_CSS)},
+    '<div class="m"><img hidden><video hidden controls playsinline preload="none"></video><button class="p" type="button" aria-label="${PLAY_LABEL}" hidden>${PLAY_SVG}</button><span class="x" hidden></span></div>', drawVideo);
   function sweep(el) {
     if (!el || still()) return;
     el.classList.remove('viz-sweep');

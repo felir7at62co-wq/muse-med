@@ -13,6 +13,8 @@
 */
 /** Exact route on the host's authenticated `/api` channel that reads one source. */
 const DATA_ROUTE_PATH = "/api/dsh-visualize/data";
+/** Exact route on the host's authenticated `/api` channel that turns output references into links. */
+const MEDIA_ROUTE_PATH = "/api/dsh-visualize/media";
 /** Failure text of a source this conversation may not have. */
 const REFUSED_TEXT = "这段对话里看不到";
 /**
@@ -42,6 +44,87 @@ function isRefused(reading) {
 */
 function followable(data) {
 	return data.filter((entry) => !isRefused(entry.reading));
+}
+/** Failure text of an output whose link could not be had. */
+const MEDIA_UNAVAILABLE = "暂时打不开";
+/** An origin a card may load outputs from: https, a host name, an optional port, nothing else. */
+const MEDIA_HOST = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::[0-9]{1,5})?$/u;
+/**
+* Narrow recorded media origins.
+* @param value - the raw value.
+* @returns the well-formed origins, at most 4, or undefined where none are.
+*/
+function mediaHostsFrom(value) {
+	if (!Array.isArray(value)) return void 0;
+	const hosts = value.filter((entry) => typeof entry === "string" && MEDIA_HOST.test(entry)).slice(0, 4);
+	return hosts.length === 0 ? void 0 : hosts;
+}
+/**
+* Whether a link is one a card of these origins may show.
+* @param url - the link.
+* @param hosts - the card's media origins.
+* @returns true for an https link whose origin is one of them.
+*/
+function isMediaLink(url, hosts) {
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && hosts.includes(parsed.origin);
+	} catch {
+		return false;
+	}
+}
+/**
+* Narrow one media answer for the references asked, in their order.
+* @param value - the raw items.
+* @param refs - the references asked.
+* @param hosts - origins a link may come from.
+* @returns one item per reference; anything malformed is a failure.
+*/
+function mediaItemsFrom(value, refs, hosts) {
+	const items = Array.isArray(value) ? value : [];
+	return refs.map((ref, index) => {
+		const item = items[index];
+		if (typeof item !== "object" || item === null || item["ref"] !== ref) return {
+			ref,
+			failure: MEDIA_UNAVAILABLE
+		};
+		if (typeof item["failure"] === "string") return {
+			ref,
+			failure: item["failure"].slice(0, 200) || "暂时打不开"
+		};
+		const { url, expiresAt, kind } = item;
+		if (typeof url !== "string" || !isMediaLink(url, hosts) || typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || kind !== "image" && kind !== "video") return {
+			ref,
+			failure: MEDIA_UNAVAILABLE
+		};
+		const measure = (name) => {
+			const found = item[name];
+			return typeof found === "number" && Number.isFinite(found) && found > 0 ? found : void 0;
+		};
+		const w = measure("w");
+		const h = measure("h");
+		const sec = measure("sec");
+		return {
+			ref,
+			url,
+			expiresAt,
+			kind,
+			...w === void 0 ? {} : { w },
+			...h === void 0 ? {} : { h },
+			...sec === void 0 ? {} : { sec }
+		};
+	});
+}
+/**
+* Narrow output references off the wire.
+* @param value - the raw value.
+* @returns 1–{@link MAX_MEDIA_REFS} distinct short references, or undefined.
+*/
+function mediaRefsFrom(value) {
+	if (!Array.isArray(value) || value.length === 0 || value.length > 120) return void 0;
+	if (!value.every((ref) => typeof ref === "string" && ref !== "" && ref.length <= 200)) return void 0;
+	const refs = value;
+	return new Set(refs).size === refs.length ? refs : void 0;
 }
 const NAME = /^[a-z][a-z0-9_]{0,39}$/u;
 /**
@@ -127,15 +210,17 @@ function cardDataFrom(value) {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((entry) => {
 		if (typeof entry !== "object" || entry === null) return [];
-		const { source, label, params, reading } = entry;
+		const { source, label, params, reading, mediaHosts } = entry;
 		const fixed = dataParamsFrom(params);
 		const recorded = dataReadingFrom(reading);
 		if (!isDataName(source) || typeof label !== "string" || fixed === void 0 || recorded === void 0) return [];
+		const hosts = isRefused(recorded) ? void 0 : mediaHostsFrom(mediaHosts);
 		return [{
 			source,
 			label,
 			params: fixed,
-			reading: recorded
+			reading: recorded,
+			...hosts === void 0 ? {} : { mediaHosts: hosts }
 		}];
 	});
 }
@@ -555,4 +640,4 @@ function summaryField(summary) {
 	return typeof summary === "string" && summary.trim().length > 0 ? { summary: summary.trim() } : {};
 }
 //#endregion
-export { followable as _, applyFragmentPatch as a, isRefused as b, DEFAULT_STYLE as c, STYLE_FILES_PATH as d, STYLE_IDS as f, dataParamsFrom as g, dataKey as h, VISUALIZE_TOOL_NAME as i, PAGE_CONFIG_GLOBAL as l, DATA_ROUTE_PATH as m, IMAGE_ROUTE_PATH as n, isVisualizeMode as o, styleIdFrom as p, VISUALIZE_MODES as r, visualizeMetaFrom as s, CARD_IMAGE_TYPES as t, STYLES as u, grantedParams as v, refusedReading as x, isDataName as y };
+export { mediaHostsFrom as C, refusedReading as E, isRefused as S, mediaRefsFrom as T, dataKey as _, applyFragmentPatch as a, grantedParams as b, DEFAULT_STYLE as c, STYLE_FILES_PATH as d, STYLE_IDS as f, MEDIA_UNAVAILABLE as g, MEDIA_ROUTE_PATH as h, VISUALIZE_TOOL_NAME as i, PAGE_CONFIG_GLOBAL as l, DATA_ROUTE_PATH as m, IMAGE_ROUTE_PATH as n, isVisualizeMode as o, styleIdFrom as p, VISUALIZE_MODES as r, visualizeMetaFrom as s, CARD_IMAGE_TYPES as t, STYLES as u, dataParamsFrom as v, mediaItemsFrom as w, isDataName as x, followable as y };

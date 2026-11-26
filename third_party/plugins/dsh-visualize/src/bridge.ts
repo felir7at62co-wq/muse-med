@@ -22,8 +22,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
-  dataKey, dataParamsFrom, followable, grantedParams, isDataName, refusedReading, DATA_ROUTE_PATH,
-  type CardData, type DataParams, type DataReading, type DataValue,
+  dataKey, dataParamsFrom, followable, grantedParams, isDataName, mediaHostsFrom, mediaItemsFrom, mediaRefsFrom, refusedReading,
+  DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE,
+  type CardData, type DataParams, type DataReading, type DataValue, type MediaItem, type MediaSize,
 } from './data-protocol.ts'
 import { visualizeMetaFrom } from './fragment.ts'
 
@@ -68,10 +69,22 @@ export interface DataSource {
   readonly label: string
   /** For the model: what it reports, its parameters, and its fields. */
   readonly description: string
-  /** An answer younger than this is given again instead of asking the service. */
-  readonly freshMs: number
+  /**
+   * An answer younger than this is given again instead of asking the service;
+   * a function decides per read, for a source whose parameters ask for things
+   * that change at different speeds.
+   */
+  readonly freshMs: number | ((params: DataParams) => number)
   /** Field of `data` holding rows; rows go from its end until the answer fits, and `more` counts them. */
   readonly rows?: string | undefined
+  /**
+   * Size ceiling in bytes of one answer a card's browser half reads, where it
+   * is above the deployment's. What is recorded with a card stays within the
+   * deployment's ceiling.
+   */
+  readonly maxBytes?: number | undefined
+  /** Links to the outputs its rows name, where it has any. */
+  readonly media?: DataMedia | undefined
   /** For the model, where a call gets nothing: who may have this source. */
   readonly rule: string
   /**
@@ -85,6 +98,19 @@ export interface DataSource {
    * the reader; any other reads as unavailable.
    */
   read(request: DataReadRequest): Promise<DataAnswer>
+}
+
+/** The outputs a source's rows name by reference, and how to get links to them. */
+export interface DataMedia {
+  /** Origins its links come from, such as `https://bucket.example.com`; a card loads images and media from these alone. */
+  readonly hosts: readonly string[]
+  /**
+   * Links for references, in their order: each for one file and short-lived.
+   * Who may see which output is the service's to decide; a failure's text is
+   * for the reader. The links go to the card's browser half only, never into
+   * a record or to the model.
+   */
+  read(refs: readonly string[], size: MediaSize, request: { readonly sessionId?: string | undefined; readonly signal: AbortSignal }): Promise<readonly MediaItem[]>
 }
 
 /** One read through the bridge: what the card gets, and the model's line. */
@@ -281,6 +307,46 @@ export class VisualizeBridge {
     return await this.admits(source, caller) ? value : this.refuse(source)
   }
 
+  /**
+   * A reading as a card's record keeps it: within the deployment's size
+   * ceiling, rows dropped from the end, whatever the source's own ceiling
+   * for the reads that follow.
+   * @param source - the source read.
+   * @param reading - the reading.
+   * @returns the reading to record.
+   */
+  recorded(source: DataSource, reading: DataReading): DataReading {
+    if (!('data' in reading)) return reading
+    const data = boundData(reading.data, source.rows, this.config.maxAnswerBytes)
+    return data === undefined ? { at: reading.at, failure: UNAVAILABLE } : { at: reading.at, data }
+  }
+
+  /**
+   * Links to outputs of a source, for a caller it admits. Nothing is shared or
+   * kept: each link is fresh, and is never recorded.
+   * @param source - a source from {@link sources} that has media.
+   * @param request - caller, references and size.
+   * @returns one item per reference, in order; a refusal or failure is a failure item for each.
+   */
+  async media(
+    source: DataSource,
+    { caller, refs, size }: { readonly caller: DataCaller; readonly refs: readonly string[]; readonly size: MediaSize },
+  ): Promise<MediaItem[]> {
+    const media = source.media
+    const hosts = mediaHostsFrom(media?.hosts) ?? []
+    const failed = (failure: string): MediaItem[] => refs.map(ref => ({ ref, failure }))
+    if (media === undefined || hosts.length === 0) return failed(MEDIA_UNAVAILABLE)
+    if (!await this.admits(source, caller)) return failed(source.rule)
+    let items: readonly MediaItem[]
+    try {
+      items = await media.read(refs, size, { sessionId: caller.sessionId, signal: AbortSignal.timeout(this.config.readTimeoutMs) })
+    } catch (error) {
+      return failed(failureText(error) === UNAVAILABLE ? MEDIA_UNAVAILABLE : failureText(error))
+    }
+    if (!await this.admits(source, caller)) return failed(source.rule)
+    return mediaItemsFrom(items, refs, hosts)
+  }
+
   private async admits(source: DataSource, caller: DataCaller): Promise<boolean> {
     try {
       return await source.admits(caller)
@@ -297,7 +363,8 @@ export class VisualizeBridge {
     const key = `${source.name}\n${dataKey(source.name, request.params)}\n${request.sessionId ?? ''}\n${request.timeZone ?? ''}`
     const known = this.readings.get(key)
     if (known?.pending !== undefined) return known.pending
-    if (known?.value !== undefined && this.now() - known.at < source.freshMs) return Promise.resolve(known.value)
+    const freshMs = typeof source.freshMs === 'function' ? source.freshMs(request.params) : source.freshMs
+    if (known?.value !== undefined && this.now() - known.at < freshMs) return Promise.resolve(known.value)
     // The read is shared, so one caller that stops waiting does not cancel it for the others.
     const pending = this.ask(source, request).then((value) => {
       this.readings.delete(key)
@@ -313,8 +380,9 @@ export class VisualizeBridge {
   private async ask(source: DataSource, request: Omit<DataReadRequest, 'signal'>): Promise<BridgeReading> {
     try {
       const answer = await source.read({ ...request, signal: AbortSignal.timeout(this.config.readTimeoutMs) })
-      const data = boundData(answer.data, source.rows, this.config.maxAnswerBytes)
-      if (data === undefined) throw new Error(`dsh-visualize: source "${source.name}" answered more than ${String(this.config.maxAnswerBytes)} bytes`)
+      const maxBytes = Math.max(source.maxBytes ?? 0, this.config.maxAnswerBytes)
+      const data = boundData(answer.data, source.rows, maxBytes)
+      if (data === undefined) throw new Error(`dsh-visualize: source "${source.name}" answered more than ${String(maxBytes)} bytes`)
       return { reading: { at: this.now(), data }, summary: answer.summary }
     } catch (error) {
       const failure = failureText(error)
@@ -369,6 +437,41 @@ export async function handleDataRequest(bridge: VisualizeBridge, request: Reques
 }
 
 const MAX_PARAM_TEXT = 200
+
+/**
+ * Answer one request for links from a card's browser half. The page names a
+ * call; links are given only for a source that call declared and was not refused.
+ * @param bridge - the registry.
+ * @param request - an authenticated request from the owner's dsh web page.
+ * @returns `{ items }`, or an error status.
+ */
+export async function handleMediaRequest(bridge: VisualizeBridge, request: Request): Promise<Response> {
+  const text = await request.text()
+  if (text.length > MAX_MEDIA_REQUEST_CHARS) return reply({ code: 'invalid' }, 400)
+  let body: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== 'object' || parsed === null) return reply({ code: 'invalid' }, 400)
+    body = parsed as Record<string, unknown>
+  } catch {
+    return reply({ code: 'invalid' }, 400)
+  }
+  const refs = mediaRefsFrom(body['refs'])
+  const size = body['size']
+  if (!isDataName(body['source']) || refs === undefined || (size !== 'thumb' && size !== 'full')) return reply({ code: 'invalid' }, 400)
+  const source = bridge.source(body['source'])
+  if (source?.media === undefined) return reply({ code: 'not-offered' }, 404)
+  const short = (value: unknown): string | undefined => typeof value === 'string' && value !== '' && value.length <= MAX_PARAM_TEXT ? value : undefined
+  const sessionId = short(body['sessionId'])
+  const callId = short(body['callId'])
+  if (sessionId === undefined || callId === undefined) return reply({ code: 'invalid' }, 400)
+  const uses = await bridge.card(sessionId, callId)
+  if (uses === undefined || !uses.some(use => use.source === source.name)) return reply({ code: uses === undefined ? 'no-card' : 'not-declared' }, 403)
+  return reply({ items: await bridge.media(source, { caller: { sessionId }, refs, size }) })
+}
+
+/** Largest media request body the route reads: 120 references of 200 characters, and the rest. */
+const MAX_MEDIA_REQUEST_CHARS = 32_768
 
 /** The slice of the Host's session query a lookup needs. */
 interface SessionQuery {
@@ -435,5 +538,11 @@ export function apply(ctx: Context, config: Config): void {
       requestBody: 'buffered',
       fetch: async request => await handleDataRequest(bridge, request),
     }), 'dsh-visualize: live data route')
+    scope.effect(() => register({
+      path: MEDIA_ROUTE_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async request => await handleMediaRequest(bridge, request),
+    }), 'dsh-visualize: output links route')
   })
 }

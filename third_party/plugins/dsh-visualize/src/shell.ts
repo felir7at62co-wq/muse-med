@@ -22,7 +22,7 @@ import { DEFAULT_STYLE, STYLES, type StyleId } from './style.ts'
 import { KIT_CSS } from './kit.ts'
 import { vizHelperScript, type CardState } from './viz-helper.ts'
 import { liveCsp, newNonce, withoutDenied } from './confine.ts'
-import type { CardData } from './data-protocol.ts'
+import { mediaHostsOf, type CardData } from './data-protocol.ts'
 
 /** CDN origins a fragment may load static resources from. */
 export const RESOURCE_ORIGINS = [
@@ -147,6 +147,7 @@ export function buildFrameDoc(options: FrameDocOptions): string {
     .join(' ')
   const live = options.data !== undefined && options.data.length > 0
   const nonce = live ? options.nonce ?? newNonce() : undefined
+  const mediaHosts = live ? mediaHostsOf(options.data) : []
   const script = (body: string): string => `<script${nonce === undefined ? '' : ` nonce="${nonce}"`}>${body}</script>`
   return `<!doctype html>
 <html lang="en"${options.still === true ? ' data-viz-still' : ''}>
@@ -154,7 +155,7 @@ export function buildFrameDoc(options: FrameDocOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta http-equiv="Content-Security-Policy" content="${nonce === undefined ? FRAME_CSP : liveCsp(nonce)}">
+${live ? '<meta http-equiv="x-dns-prefetch-control" content="off">\n' : ''}<meta http-equiv="Content-Security-Policy" content="${nonce === undefined ? FRAME_CSP : liveCsp(nonce, mediaHosts)}">
 <title>${escapeHtml(options.title)}</title>
 ${live || style.fontHref === undefined ? '' : `<link rel="stylesheet" href="${escapeHtml(style.fontHref)}">\n`}<style>${FRAME_CSS}${KIT_CSS}${options.variant === 'page' ? PAGE_CSS : ''}
 :root { ${rootVars} color-scheme: ${options.colorScheme}; }

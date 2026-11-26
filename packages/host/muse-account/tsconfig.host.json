@@ -43,7 +43,8 @@
     "src/generation-types.ts",
     "src/generation-tools.ts",
     "src/video-batch.ts",
-    "src/video-tools.ts"
+    "src/video-tools.ts",
+    "src/generation-records.ts"
   ],
   "references": [
     {

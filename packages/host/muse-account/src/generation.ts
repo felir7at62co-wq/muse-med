@@ -3,9 +3,10 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
+import type { MuseGenerationMediaSize } from './types.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
-  MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationModels, MuseGenerationOptions,
+  MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels, MuseGenerationOptions,
   MuseGenerationPage, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
@@ -307,10 +308,10 @@ export class MuseGenerationClient {
    * @param refs - Output references, at most 120.
    * @param signal - Caller cancellation.
    * @param size - `thumb` asks storage for a reduced picture; a link with `thumb: false` is the full file.
-   * @returns One entry per reference, in order: a link, or a failure code.
+   * @returns One entry per reference, in order: a link, or a failure code with the gateway's sentence where it gave one.
    */
   async media(refs: readonly MuseGenerationRef[], signal?: AbortSignal,
-    size: 'thumb' | 'full' = 'full'): Promise<Array<MuseGenerationMediaLink | { ref: MuseGenerationRef; code: string }>> {
+    size: MuseGenerationMediaSize = 'full'): Promise<Array<MuseGenerationMediaLink | MuseGenerationMediaRefusal>> {
     if (refs.length === 0) return []
     if (refs.length > 120) throw new MuseGenerationError('invalid-input')
     const signed = await this.request('POST', '/api/muse/gen/media', { refs, size }, media, signal)
@@ -323,6 +324,6 @@ export class MuseGenerationClient {
         ...(item.width === undefined ? {} : { width: item.width }), ...(item.height === undefined ? {} : { height: item.height }),
         ...(item.duration_sec === undefined ? {} : { duration_sec: item.duration_sec }),
         ...(item.thumb === undefined ? {} : { thumb: item.thumb }) }
-      : { ref: item.ref, code: item.code })
+      : { ref: item.ref, code: item.code, ...(item.reason === undefined ? {} : { reason: item.reason }) })
   }
 }

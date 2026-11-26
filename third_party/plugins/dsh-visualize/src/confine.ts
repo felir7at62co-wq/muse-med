@@ -7,7 +7,11 @@
  * page through the plugin's own code alone (bind.ts).
  *
  * - The policy allows `blob:` and `data:` images, fonts and media, inline
- *   style, and nothing else: no script, request, frame, form or host.
+ *   style, and nothing else: no script, request, frame, form or host. A
+ *   card whose sources name outputs also loads images and media from the
+ *   origins those sources were recorded with: the links to them are signed
+ *   for one file each and put in by the plugin's own script, and the card
+ *   can reach no other host to carry anything there.
  * - A resource hint connects to its host without asking the policy, so a
  *   `<link>`, `<meta>` or `<base>` never reaches the document, nor does any
  *   element that loads a document or a script of its own. The server's filter
@@ -30,16 +34,18 @@ const LOCAL = 'blob: data:'
 /**
  * The Content-Security-Policy of a card with live data.
  * @param nonce - the nonce of this document's own scripts.
+ * @param mediaHosts - origins of its sources' outputs, already checked (data-protocol's `mediaHostsFrom`).
  * @returns the policy text.
  */
-export function liveCsp(nonce: string): string {
+export function liveCsp(nonce: string, mediaHosts: readonly string[] = []): string {
+  const media = [LOCAL, ...mediaHosts].join(' ')
   return [
     "default-src 'none'",
     `script-src 'nonce-${nonce}'`,
     `style-src 'unsafe-inline' ${LOCAL}`,
-    `img-src ${LOCAL}`,
+    `img-src ${media}`,
     `font-src ${LOCAL}`,
-    `media-src ${LOCAL}`,
+    `media-src ${media}`,
     "worker-src 'none'",
     "connect-src 'none'",
     "frame-src 'none'",

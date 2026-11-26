@@ -3016,7 +3016,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:63`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:64`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3170,6 +3170,8 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /** Offer the list of the signed-in account's generation records from the company console's copy. */
+  readonly generationRecords: boolean
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Minimum interval between best-effort human-task activity reports for the same login. */

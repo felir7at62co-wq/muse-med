@@ -20,6 +20,9 @@
  *   `data-viz-row-done=".finished"` plays the finishing sweep once.
  * - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
  *   writes why it could not be, and hides itself otherwise.
+ * - `data-viz-ref` sets `ref` on a `<viz-img>` or `<viz-video>` to an output
+ *   reference, and `source` to the source it came from (for a path inside a
+ *   row, the source of the row's list); the part gets the link itself.
  *
  * A card with live data has no link out: once the document is parsed every
  * link that leaves the card loses its address, an animation of an address is
@@ -35,7 +38,7 @@
  */
 
 /** Attribute names (after `data-viz-`) that take a path. */
-export const PATH_ATTRIBUTES = ['text', 'value', 'max', 'done', 'show', 'state', 'each', 'key', 'row-done'] as const
+export const PATH_ATTRIBUTES = ['text', 'value', 'max', 'done', 'show', 'state', 'ref', 'each', 'key', 'row-done'] as const
 
 /** Attribute names (after `data-viz-`) that name a source. */
 export const SOURCE_ATTRIBUTES = ['at', 'failure'] as const
@@ -235,6 +238,11 @@ export const BIND_SCRIPT = String.raw`
       el.hidden = !truthy(value);
     } else if (kind === 'state') {
       if (value === undefined) el.removeAttribute('data-state'); else el.setAttribute('data-state', String(value).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40));
+    } else if (kind === 'ref') {
+      var named = parsePath(raw), from = named && named.source ? named.source : scope && scope.source;
+      if (from) el.setAttribute('source', from);
+      if (typeof value === 'string' && value !== '' && value.length <= 200) el.setAttribute('ref', value); else el.removeAttribute('ref');
+      mark(el, value === undefined);
     }
   }
   function drawList(list, scope) {
@@ -249,6 +257,7 @@ export const BIND_SCRIPT = String.raw`
     var found = figure(list.getAttribute('data-viz-each'), scope), items = Array.isArray(found) ? found.slice(0, 200) : [];
     mark(list, !Array.isArray(found));
     var key = list.getAttribute('data-viz-key'), done = list.getAttribute('data-viz-row-done'), template = list.vizTemplate;
+    var from = path.source ? path.source : scope && scope.source;
     rows(list, items, {
       tag: template.localName,
       key: key ? function (item, index) { var k = figure(key, { item: item, index: index }); return k === undefined || k === null ? index : k; } : null,
@@ -259,7 +268,7 @@ export const BIND_SCRIPT = String.raw`
           [].slice.call(template.cloneNode(true).childNodes).forEach(function (node) { el.appendChild(node); });
           el.vizBuilt = true;
         }
-        draw(el, { item: item, index: index });
+        draw(el, { item: item, index: index, source: from });
       },
     });
   }

@@ -377,3 +377,10 @@ export interface MuseGenerationMediaLink {
   /** False when a reduced picture was asked but storage returned the full file. */
   readonly thumb?: boolean
 }
+
+/** An output the gateway gives no link for: its code, and its sentence for the reader where it gave one. */
+export interface MuseGenerationMediaRefusal {
+  readonly ref: MuseGenerationRef
+  readonly code: string
+  readonly reason?: string
+}

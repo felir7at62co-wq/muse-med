@@ -1,4 +1,4 @@
-import { a as applyFragmentPatch, b as isRefused, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, g as dataParamsFrom, h as dataKey, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES } from "./shared-fragment.js";
+import { C as mediaHostsFrom, S as isRefused, _ as dataKey, a as applyFragmentPatch, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES, v as dataParamsFrom } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -461,6 +461,14 @@ const DENIED_ELEMENTS = [
 	"portal",
 	"template"
 ];
+//#endregion
+//#region src/kit.ts
+/** Styles inside a `<viz-num>`. */
+const NUM_CSS = ":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}";
+/** Styles inside a `<viz-bar>`. */
+const BAR_CSS = ":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}";
+/** Styles inside a `<viz-img>` and a `<viz-video>`. */
+const MEDIA_CSS = ":host{display:block}.m{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}img,video{display:block;width:100%;height:100%;object-fit:var(--viz-media-fit,cover)}video{object-fit:contain;background:#000}.x{padding:6px 10px;font-size:12px;line-height:1.4;text-align:center;color:color-mix(in srgb,var(--foreground) 60%,transparent)}.p{position:absolute;width:44px;height:44px;border:0;border-radius:999px;cursor:pointer;display:grid;place-items:center;background:rgb(0 0 0/.55);color:#fff;transition:transform .2s var(--viz-ease)}.p:hover{transform:scale(1.06)}.p:focus-visible{outline:2px solid var(--primary);outline-offset:2px}.still .p{transition:none}";
 String.raw`
   function still() {
     return document.documentElement.hasAttribute('data-viz-still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -532,8 +540,98 @@ String.raw`
     Part.prototype.attributeChangedCallback = function () { if (this.isConnected) redraw(this); };
     customElements.define(tag, Part);
   }
-  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(":host{display:inline-block}.n{display:inline-flex;align-items:flex-end;white-space:pre}.c,.d{display:inline-block;height:1.2em;height:round(1.2em,1px);line-height:1.2em;line-height:round(1.2em,1px);overflow:hidden}.s{display:block;transition:transform .6s var(--viz-ease)}.s>span{display:block;height:1.2em;height:round(1.2em,1px);text-align:center}.still .s{transition:none}")}, '<span class="n"></span>', drawNum);
-  element('viz-bar', ['value', 'max'], ${JSON.stringify(":host{display:block;height:6px}.t{height:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--foreground) 12%,transparent)}.f{height:100%;width:0;border-radius:inherit;background:var(--primary);transition:width .6s var(--viz-ease),background-color .3s}:host([done]) .f{background:var(--viz-done)}.still .f{transition:none}")}, '<div class="t"><div class="f"></div></div>', drawBar);
+  element('viz-num', ['value'].concat(FORMATS, SWITCHES), ${JSON.stringify(NUM_CSS)}, '<span class="n"></span>', drawNum);
+  element('viz-bar', ['value', 'max'], ${JSON.stringify(BAR_CSS)}, '<div class="t"><div class="f"></div></div>', drawBar);
+  // An output's shape, once its link says it, so the card does not jump when the image arrives.
+  function shape(el, item) {
+    if (item.w && item.h) el.style.setProperty('--viz-media-ratio', item.w + ' / ' + item.h);
+  }
+  function said(box, text) {
+    var x = box.querySelector('.x');
+    x.textContent = text || '';
+    x.hidden = !text;
+  }
+  function drawImg(el, box) {
+    var ref = el.getAttribute('ref') || '', size = el.getAttribute('size') === 'full' ? 'full' : 'thumb', key = ref + '\n' + size;
+    if (el.vizKey === key) return;
+    el.vizKey = key;
+    var img = box.querySelector('img');
+    img.hidden = true;
+    img.removeAttribute('src');
+    img.alt = el.getAttribute('alt') || '';
+    said(box, '');
+    if (ref === '') return;
+    var retried = false;
+    var show = function (item) {
+      if (el.vizKey !== key) return;
+      if (!item.url) { said(box, item.failure); return; }
+      shape(el, item);
+      img.onerror = function () {
+        if (el.vizKey !== key) return;
+        if (retried) { img.hidden = true; said(box, ${JSON.stringify("图片打不开")}); return; }
+        retried = true;
+        media(el.getAttribute('source'), ref, size, show, true);
+      };
+      img.src = item.url;
+      img.hidden = false;
+    };
+    media(el.getAttribute('source'), ref, size, show, false);
+  }
+  var playing = null;
+  function drawVideo(el, box) {
+    var ref = el.getAttribute('ref') || '';
+    if (el.vizKey === ref) return;
+    el.vizKey = ref;
+    var poster = box.querySelector('img'), video = box.querySelector('video'), play = box.querySelector('.p');
+    video.pause();
+    video.removeAttribute('src');
+    video.hidden = true;
+    poster.hidden = true;
+    poster.removeAttribute('src');
+    play.hidden = ref === '';
+    said(box, '');
+    if (ref === '') return;
+    var source = el.getAttribute('source'), retried = false;
+    media(source, ref, 'thumb', function (item) {
+      if (el.vizKey !== ref || !item.url) return;
+      shape(el, item);
+      poster.onerror = function () { poster.hidden = true; };
+      poster.src = item.url;
+      poster.hidden = false;
+    }, false);
+    var start = function (at) {
+      play.hidden = true;
+      said(box, '');
+      media(source, ref, 'full', function (item) {
+        if (el.vizKey !== ref) return;
+        if (!item.url) { play.hidden = false; said(box, item.failure); return; }
+        shape(el, item);
+        video.src = item.url;
+        video.hidden = false;
+        poster.hidden = true;
+        if (at > 0) video.currentTime = at;
+        var started = video.play();
+        if (started && started.catch) started.catch(function () { play.hidden = false; });
+      }, true);
+    };
+    play.onclick = function () { retried = false; start(0); };
+    video.onplay = function () {
+      if (playing && playing !== video) playing.pause();
+      playing = video;
+    };
+    video.onerror = function () {
+      if (el.vizKey !== ref || !video.getAttribute('src')) return;
+      if (!retried) { retried = true; start(video.currentTime || 0); return; }
+      video.hidden = true;
+      video.removeAttribute('src');
+      poster.hidden = !poster.getAttribute('src');
+      play.hidden = false;
+      said(box, ${JSON.stringify("视频打不开，点一下重试")});
+    };
+  }
+  element('viz-img', ['ref', 'size', 'source', 'alt'], ${JSON.stringify(MEDIA_CSS)}, '<div class="m"><img hidden><span class="x" hidden></span></div>', drawImg);
+  element('viz-video', ['ref', 'source'], ${JSON.stringify(MEDIA_CSS)},
+    '<div class="m"><img hidden><video hidden controls playsinline preload="none"></video><button class="p" type="button" aria-label="${"播放"}" hidden>${"<svg width=\"18\" height=\"18\" viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M6 4.2v11.6L16 10z\" fill=\"currentColor\"/></svg>"}</button><span class="x" hidden></span></div>', drawVideo);
   function sweep(el) {
     if (!el || still()) return;
     el.classList.remove('viz-sweep');
@@ -613,6 +711,9 @@ String.raw`
 *   `data-viz-row-done=".finished"` plays the finishing sweep once.
 * - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
 *   writes why it could not be, and hides itself otherwise.
+* - `data-viz-ref` sets `ref` on a `<viz-img>` or `<viz-video>` to an output
+*   reference, and `source` to the source it came from (for a path inside a
+*   row, the source of the row's list); the part gets the link itself.
 *
 * A card with live data has no link out: once the document is parsed every
 * link that leaves the card loses its address, an animation of an address is
@@ -634,6 +735,7 @@ const PATH_ATTRIBUTES = [
 	"done",
 	"show",
 	"state",
+	"ref",
 	"each",
 	"key",
 	"row-done"
@@ -858,6 +960,11 @@ String.raw`
       el.hidden = !truthy(value);
     } else if (kind === 'state') {
       if (value === undefined) el.removeAttribute('data-state'); else el.setAttribute('data-state', String(value).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40));
+    } else if (kind === 'ref') {
+      var named = parsePath(raw), from = named && named.source ? named.source : scope && scope.source;
+      if (from) el.setAttribute('source', from);
+      if (typeof value === 'string' && value !== '' && value.length <= 200) el.setAttribute('ref', value); else el.removeAttribute('ref');
+      mark(el, value === undefined);
     }
   }
   function drawList(list, scope) {
@@ -872,6 +979,7 @@ String.raw`
     var found = figure(list.getAttribute('data-viz-each'), scope), items = Array.isArray(found) ? found.slice(0, 200) : [];
     mark(list, !Array.isArray(found));
     var key = list.getAttribute('data-viz-key'), done = list.getAttribute('data-viz-row-done'), template = list.vizTemplate;
+    var from = path.source ? path.source : scope && scope.source;
     rows(list, items, {
       tag: template.localName,
       key: key ? function (item, index) { var k = figure(key, { item: item, index: index }); return k === undefined || k === null ? index : k; } : null,
@@ -882,7 +990,7 @@ String.raw`
           [].slice.call(template.cloneNode(true).childNodes).forEach(function (node) { el.appendChild(node); });
           el.vizBuilt = true;
         }
-        draw(el, { item: item, index: index });
+        draw(el, { item: item, index: index, source: from });
       },
     });
   }
@@ -3792,7 +3900,8 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				source: source.name,
 				label: source.label,
 				params,
-				reading: readings[index].reading
+				reading: bridge()?.recorded(source, readings[index].reading) ?? readings[index].reading,
+				...mediaHostsOf(source, readings[index].reading)
 			}));
 			if (sessionId !== void 0 && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data);
 			return {
@@ -3987,6 +4096,16 @@ function contentHash(text) {
 		hash = Math.imul(hash, 16777619);
 	}
 	return (hash >>> 0).toString(16).padStart(8, "0");
+}
+/**
+* The origins a card may load a source's outputs from, recorded with the card.
+* @param source - the declared source.
+* @param reading - what it answered when the card was made.
+* @returns `{ mediaHosts }`, or nothing for a source without outputs or one that refused.
+*/
+function mediaHostsOf(source, reading) {
+	const hosts = isRefused(reading) ? void 0 : mediaHostsFrom(source.media?.hosts);
+	return hosts === void 0 ? {} : { mediaHosts: hosts };
 }
 //#endregion
 //#region src/style-setting.ts

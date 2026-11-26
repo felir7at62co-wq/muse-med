@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { apply, boundData, Config, handleDataRequest, recordedCard, UNAVAILABLE, VisualizeBridge, type CardLookup, type DataCaller, type DataSource } from '../src/bridge.ts'
-import { DATA_ROUTE_PATH, REFUSED_TEXT, type CardData } from '../src/data-protocol.ts'
+import { DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, REFUSED_TEXT, type CardData } from '../src/data-protocol.ts'
 
 const source = (name: string, read: DataSource['read'] = async () => ({ data: { total: 3 }, summary: `${name}: 3` }), extra: Partial<DataSource> = {}): DataSource => ({
   name, label: name, description: `${name} for tests`, freshMs: 1000, rule: `only for friends of ${name}`, admits: () => true, read, ...extra,
@@ -73,6 +73,20 @@ describe('reading', () => {
     expect(read).toHaveBeenCalledTimes(3)
     now += 2
     expect((await bridge.read(board, { caller, params: {} })).reading).toEqual({ at: 2_001, data: { now: 2_001 } })
+  })
+
+  it('keeps an answer as long as the source says for those parameters', async () => {
+    let now = 1_000
+    const read = vi.fn(async () => ({ data: { now }, summary: String(now) }))
+    const bridge = new VisualizeBridge(config(), () => now)
+    const board = source('board', read, { freshMs: params => (params['job_id'] === undefined ? 30_000 : 3_000) })
+    bridge.register(board)
+    await bridge.read(board, { caller, params: {} })
+    await bridge.read(board, { caller, params: { job_id: 'j' } })
+    now += 3_000
+    await bridge.read(board, { caller, params: {} })
+    await bridge.read(board, { caller, params: { job_id: 'j' } })
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   it('tells the reader why a source failed, in its own words only where it says so, and asks again next time', async () => {
@@ -175,6 +189,32 @@ describe('the size of an answer', () => {
     const board = source('board', async () => ({ data: { text: 'x'.repeat(5000) }, summary: '' }))
     bridge.register(board)
     expect((await bridge.read(board, { caller, params: {} })).reading).toMatchObject({ failure: UNAVAILABLE })
+  })
+})
+
+describe('a source that answers more than the deployment\'s ceiling', () => {
+  const rows = Array.from({ length: 200 }, (_, index) => ({ index, title: '一部名字很长的短剧' }))
+
+  it('gives a card\'s browser half up to its own ceiling, and records only what fits the deployment\'s', async () => {
+    const bridge = new VisualizeBridge(config())
+    const board = source('board', async () => ({ data: { rows }, summary: '' }), { rows: 'rows', maxBytes: 16_384 })
+    bridge.register(board)
+    const { reading } = await bridge.read(board, { caller, params: {} })
+    const live = 'data' in reading ? reading.data : {}
+    expect(Buffer.byteLength(JSON.stringify(live))).toBeGreaterThan(4096)
+    expect(Buffer.byteLength(JSON.stringify(live))).toBeLessThanOrEqual(16_384)
+    const kept = bridge.recorded(board, reading)
+    const data = 'data' in kept ? kept.data : {}
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(4096)
+    expect((data['rows'] as unknown[]).length + (data['more'] as number)).toBe(200)
+    expect(kept.at).toBe(reading.at)
+  })
+
+  it('records a failure as it is, and one that cannot fit as unavailable', () => {
+    const bridge = new VisualizeBridge(config())
+    const board = source('board')
+    expect(bridge.recorded(board, { at: 1, failure: '没有登录' })).toEqual({ at: 1, failure: '没有登录' })
+    expect(bridge.recorded(board, { at: 1, data: { text: 'x'.repeat(5000) } })).toEqual({ at: 1, failure: UNAVAILABLE })
   })
 })
 
@@ -325,8 +365,8 @@ describe('the plugin', () => {
     expect(routes).toEqual([])
     apply(host({ register: (route: typeof routes[number]) => { routes.push(route); return () => { routes.length = 0 } } }), config())
     expect(provided['visualizeBridge']).toBeInstanceOf(VisualizeBridge)
-    expect(routes.map(route => [route.path, route.methods])).toEqual([[DATA_ROUTE_PATH, ['POST']]])
-    expect((await routes[0]!.fetch(new Request('http://dsh.test/', { method: 'POST', body: '{}' }))).status).toBe(400)
+    expect(routes.map(route => [route.path, route.methods])).toEqual([[DATA_ROUTE_PATH, ['POST']], [MEDIA_ROUTE_PATH, ['POST']]])
+    for (const route of routes) expect((await route.fetch(new Request('http://dsh.test/', { method: 'POST', body: '{}' }))).status).toBe(400)
     for (const stop of undo) stop()
     expect(routes).toEqual([])
   })

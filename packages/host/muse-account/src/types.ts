@@ -313,6 +313,108 @@ export interface MuseAccountLoginResult {
   readonly status: Extract<MuseAccountStatus, { readonly state: 'signed-in' }>
 }
 
+/** Generation job states, as the gateway and the console report them. */
+export type MuseGenerationRecordState = 'queued' | 'running' | 'done' | 'failed' | 'canceled' | 'uncertain'
+
+/** Filters of one page of generation records from the console's copy; every one optional. */
+export interface MuseGenerationRecordsRequest {
+  readonly state?: MuseGenerationRecordState
+  readonly kind?: string
+  /** ISO 8601 with a zone, by start time. */
+  readonly from?: string
+  readonly to?: string
+  /** The previous page's `next`, with the same filters. */
+  readonly cursor?: string
+  /** Text in the prompt, at most 50 characters. */
+  readonly q?: string
+  /** One account; empty means the signed-in account. */
+  readonly who?: string
+  readonly project?: string
+  /** 1–50, default 20. */
+  readonly limit?: number
+}
+
+/** One output of a generation record, by reference only. */
+export interface MuseGenerationRecordOutput {
+  readonly ref: string
+  readonly type: 'image' | 'video' | 'audio'
+  readonly w?: number | null | undefined
+  readonly h?: number | null | undefined
+  readonly sec?: number | null | undefined
+  readonly thumb?: boolean | null | undefined
+  readonly adopted?: boolean | null | undefined
+}
+
+/** One generation record from the console's copy. */
+export interface MuseGenerationRecord {
+  readonly id: string
+  readonly kind: string
+  readonly status: MuseGenerationRecordState
+  readonly who?: { readonly account: string; readonly name: string } | null | undefined
+  readonly project?: string | null | undefined
+  readonly model?: string | null | undefined
+  readonly prompt_preview?: string | null | undefined
+  readonly startedAt?: string | number | null | undefined
+  readonly finishedAt?: string | number | null | undefined
+  readonly cost?: {
+    readonly fen: number | null
+    readonly state: 'exact' | 'estimated' | 'unpriced'
+    readonly records?: number | null | undefined
+  } | null | undefined
+  readonly outputs: readonly MuseGenerationRecordOutput[]
+  readonly moreOutputs?: number | null | undefined
+  readonly error?: { readonly kind: string; readonly text: string } | null | undefined
+}
+
+/** One page of generation records, the next page's cursor, and the time range read. */
+export interface MuseGenerationRecords {
+  readonly items: readonly MuseGenerationRecord[]
+  readonly next: string | null
+  readonly window?: { readonly from: string | number | null; readonly to: string | number | null } | null | undefined
+}
+
+/** One generation job's live state, as the gateway reports it. */
+export interface MuseGenerationJobView {
+  readonly job_id: string
+  readonly kind: string
+  readonly state: MuseGenerationRecordState
+  /** Fraction from 0 to 1, only where the supplier reports progress. */
+  readonly progress?: number | undefined
+  /** `hint` is the gateway's suggestion after a failure, such as the logical model to use instead. */
+  readonly error?: { readonly kind: string; readonly text: string; readonly hint?: string | undefined } | undefined
+  readonly outputs: readonly {
+    readonly ref: string
+    readonly type: 'image' | 'video'
+    readonly w?: number | undefined
+    readonly h?: number | undefined
+    readonly sec?: number | undefined
+  }[]
+  readonly prompt?: string | undefined
+  readonly model?: string | null | undefined
+  readonly project?: string | null | undefined
+  readonly cost?: { readonly fen: number | null; readonly state: 'exact' | 'estimated' | 'unpriced' } | undefined
+  readonly started_at?: string | null | undefined
+  readonly finished_at?: string | null | undefined
+}
+
+/** Which file of an output a link is for: a small image or a video frame, or the file itself. */
+export type MuseGenerationMediaSize = 'thumb' | 'full'
+
+/** A link to one output, valid until `expires_at` (seconds), or the gateway's code and sentence where there is none. */
+export type MuseGenerationMediaItem =
+  | {
+    readonly ref: string
+    readonly url: string
+    readonly expires_at: number
+    readonly kind: 'image' | 'video'
+    readonly mime?: string | undefined
+    readonly bytes?: number | undefined
+    readonly width?: number | undefined
+    readonly height?: number | undefined
+    readonly duration_sec?: number | undefined
+  }
+  | { readonly ref: string; readonly code: string; readonly reason?: string | undefined }
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'muse-data/sign-in-required': {}
@@ -324,6 +426,25 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-data/timeout': {}
     'muse-data/unavailable': {}
     'muse-data/not-requeueable': {}
+    'muse-gen/sign-in-required': { readonly reason?: string }
+    'muse-gen/forbidden': { readonly reason?: string }
+    'muse-gen/not-found': { readonly reason?: string }
+    'muse-gen/not-ready': { readonly reason?: string }
+    'muse-gen/gone': { readonly reason?: string }
+    'muse-gen/cursor-mismatch': { readonly reason?: string }
+    'muse-gen/not-offered': { readonly reason?: string }
+    'muse-gen/quota-exhausted': { readonly reason?: string }
+    'muse-gen/upstream-unavailable': { readonly reason?: string }
+    'muse-gen/request-conflict': { readonly reason?: string }
+    'muse-gen/rate-limited': { readonly reason?: string }
+    'muse-gen/invalid-input': { readonly reason?: string }
+    'muse-gen/uncertain': { readonly reason?: string }
+    'muse-gen/server-not-configured': { readonly reason?: string }
+    'muse-gen/invalid-response': { readonly reason?: string }
+    'muse-gen/timeout': { readonly reason?: string }
+    'muse-gen/unavailable': { readonly reason?: string }
+    'muse-gen/upload-failed': { readonly reason?: string }
+    'muse-gen/file-too-large': { readonly reason?: string }
     'muse-admin/sign-in-required': {}
     'muse-admin/administrator-required': {}
     'muse-admin/console-unavailable': {}

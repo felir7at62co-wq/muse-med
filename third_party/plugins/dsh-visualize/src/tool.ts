@@ -35,7 +35,7 @@ import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
 import type { BridgeReading, DataCaller, DataSource, VisualizeBridge } from './bridge.ts'
-import { dataKey, dataParamsFrom, isRefused, type CardData, type DataParams } from './data-protocol.ts'
+import { dataKey, dataParamsFrom, isRefused, mediaHostsFrom, type CardData, type DataParams, type DataReading } from './data-protocol.ts'
 import {
   applyFragmentPatch,
   isVisualizeMode,
@@ -359,7 +359,8 @@ export function visualizeTool(
       const embedded = resolved.images.map(cardImageOf)
       const report = imageReport(embedded, resolved.failures)
       const data = uses.map(({ source, params }, index): CardData => ({
-        source: source.name, label: source.label, params, reading: readings[index]!.reading,
+        source: source.name, label: source.label, params, reading: bridge()?.recorded(source, readings[index]!.reading) ?? readings[index]!.reading,
+        ...mediaHostsOf(source, readings[index]!.reading),
       }))
       if (sessionId !== undefined && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data)
       return {
@@ -584,4 +585,15 @@ function contentHash(text: string): string {
     hash = Math.imul(hash, 0x01000193)
   }
   return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * The origins a card may load a source's outputs from, recorded with the card.
+ * @param source - the declared source.
+ * @param reading - what it answered when the card was made.
+ * @returns `{ mediaHosts }`, or nothing for a source without outputs or one that refused.
+ */
+function mediaHostsOf(source: DataSource, reading: DataReading): Pick<CardData, 'mediaHosts'> {
+  const hosts = isRefused(reading) ? undefined : mediaHostsFrom(source.media?.hosts)
+  return hosts === undefined ? {} : { mediaHosts: hosts }
 }

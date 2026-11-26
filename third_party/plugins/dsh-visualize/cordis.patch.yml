@@ -7,4 +7,4 @@
     - id: dsh-visualize-bridge
       name: '@nagi-ovo/dsh-visualize/bridge'
       config:
-        sources: [transcription_board, spending]
+        sources: [transcription_board, spending, generation_job]

@@ -28,6 +28,7 @@ import { mountMuseVideoTools, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
+import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
@@ -210,6 +211,8 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /** Offer the list of the signed-in account's generation records from the company console's copy. */
+  readonly generationRecords: boolean
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Minimum interval between best-effort human-task activity reports for the same login. */
@@ -299,6 +302,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
+  generationRecords: Schema.boolean().default(true),
   administrators: Schema.boolean().default(true),
   activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
@@ -348,18 +352,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       mountMuseMediaTools(scope, media, importer)
     }).await()
   }
+  let generation: MuseGenerationClient | undefined
   if (config.generationTools) {
     // Saving results checks the Session's file policy, and putting sound back runs FFmpeg through the subprocess service.
     if (ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
       throw Error('muse-account: generationTools requires subprocess and sandboxPolicy providers')
     }
-    const generation = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+    const client = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
       maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
       maxVideoBytes: config.generationMaxVideoBytes })
-    const uploads = new MuseGenerationUploads(generation)
+    generation = client
+    const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
-    const batches = new MuseVideoBatches({ client: generation, folder: join(accountHome, 'generation', 'batches'),
+    const batches = new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
       pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
@@ -374,7 +380,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     await ctx.inject(generationDependencies, (scope) => {
-      mountMuseGenerationTools(scope, generation, uploads, { imageModel: config.generationImageModel,
+      mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
         maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
         directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
         downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
@@ -462,6 +468,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
+  let generationRecords: MuseGenerationRecordsClient | undefined
+  if (config.generationRecords) {
+    const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { reads.dispose() }, 'muse-account: stop generation reads')
+    generationRecords = reads
+  }
   let administrators: MuseAdministratorsClient | undefined
   if (config.administrators) {
     const roles = new MuseAdministratorsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.adminRequestTimeoutMs })
@@ -471,6 +484,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const service = ctx.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
     browserLogin, asr, models, feedback, voiceSlots,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
-    ...(administrators === undefined ? {} : { administrators }) })
+    ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
+    ...(generation === undefined ? {} : { generation }) })
   await service.await()
 }

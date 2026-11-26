@@ -11,6 +11,8 @@ import { MuseFeedbackError } from '../src/feedback.ts'
 import { MuseAdminError } from '../src/admin-console.ts'
 import { MuseAdministratorError } from '../src/administrators.ts'
 import { MuseDataError } from '../src/data-station.ts'
+import { MuseGenerationError } from '../src/generation.ts'
+import { MuseGenerationRecordsError } from '../src/generation-records.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
@@ -275,7 +277,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -315,7 +317,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -555,4 +557,27 @@ it('reads the saved login identity only where the product supplies one', async (
   contexts.push(none)
   await none.plugin(MuseAccountService, { controller })
   await expect(none.museAccount.loginIdentity()).rejects.toMatchObject({ code: 'gateway-unavailable' })
+})
+
+it('reads generations through the clients it was given, and says what failed as fixed codes with the server\'s sentence', async () => {
+  const context = new Context()
+  contexts.push(context)
+  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') } }
+  const page = { items: [], next: null }
+  const media = vi.fn(async () => [])
+  const job = vi.fn(async () => { throw new MuseGenerationError('forbidden', '你没有权限看这条生成记录') })
+  const records = vi.fn(async () => { throw new MuseGenerationRecordsError('cursor-mismatch') })
+  await context.plugin(MuseAccountService, { controller, generation: { job, media }, generationRecords: { records } })
+  const service = context.get('museAccount') as MuseAccountService
+  await expect(service.generationJobs({ cursor: 'c1' })).rejects.toMatchObject({ code: 'muse-gen/cursor-mismatch', details: {} })
+  await expect(service.generationJob('g1' as never)).rejects.toMatchObject({ code: 'muse-gen/forbidden', details: { reason: '你没有权限看这条生成记录' } })
+  expect(await service.generationMedia(['o1' as never], 'thumb')).toEqual([])
+  expect(media).toHaveBeenCalledWith(['o1'], undefined, 'thumb')
+  records.mockImplementationOnce(async () => page)
+  expect(await service.generationJobs({})).toBe(page)
+  const without = new Context()
+  contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).generationJob('g1' as never)).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })

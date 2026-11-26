@@ -5,7 +5,10 @@
  * hidden, or every card of it has scrolled away) rarely.
  */
 
-import { DATA_ROUTE_PATH, dataKey, dataReadingFrom, refusedReading, type DataParams, type DataReading } from '../data-protocol.ts'
+import {
+  DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE, REFUSED_TEXT, dataKey, dataReadingFrom, mediaItemsFrom, refusedReading,
+  type DataParams, type DataReading, type MediaItem, type MediaSize,
+} from '../data-protocol.ts'
 
 /** Wait after a reading that changed, one that did not, and one nobody sees. */
 export const FAST_MS = 5_000
@@ -159,6 +162,39 @@ export async function readThroughRoute(watch: DataWatch, fetchImpl: typeof fetch
     // Offline, timed out, or not JSON: the card keeps what it has.
   }
   return { at: Date.now(), failure: UNREACHABLE }
+}
+
+/** One request for links to outputs. */
+export interface MediaWatch {
+  readonly sessionId: string
+  readonly callId: string
+  readonly source: string
+  readonly refs: readonly string[]
+  readonly size: MediaSize
+}
+
+/**
+ * Ask the plugin's route for links to outputs.
+ * @param request - the call that made the card, the source, the references and the size.
+ * @param hosts - origins the card may load outputs from; a link from anywhere else is a failure.
+ * @param fetchImpl - the fetch to use.
+ * @returns one item per reference, in order; an unreachable Host fails each.
+ */
+export async function readMediaThroughRoute(request: MediaWatch, hosts: readonly string[], fetchImpl: typeof fetch = (...args) => fetch(...args)): Promise<MediaItem[]> {
+  try {
+    const response = await fetchImpl(new URL(MEDIA_ROUTE_PATH.slice(1), document.baseURI).href, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    })
+    if (response.ok) return mediaItemsFrom((await response.json() as { items?: unknown }).items, request.refs, hosts)
+    if (response.status === REFUSED_STATUS) return request.refs.map(ref => ({ ref, failure: REFUSED_TEXT }))
+  } catch {
+    // Offline, timed out, or not JSON: each output says it cannot be opened now.
+  }
+  return request.refs.map(ref => ({ ref, failure: MEDIA_UNAVAILABLE }))
 }
 
 /**

@@ -10,6 +10,8 @@
         updateCheck: false
         mainName: Muse
         mainRole: 主理人
+        # Where generated images and videos are kept; a card that shows them loads from here alone.
+        cardMediaHosts: [https://muse.tos-cn-beijing.volces.com]
 
 # DS Bot's settings shell holds the sidebar's settings seat (src/client/settings-shell.js)
 # and draws the host's settings pages in its own Settings dialog. Only the entry that
