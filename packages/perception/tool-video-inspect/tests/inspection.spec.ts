@@ -839,7 +839,25 @@ function mockWindowsOcr(result?: { ok: false; code: string }, engine: 'windows-n
     error?: string
   }[] = []
   onTestFailed(() => { console.error('OCR actual media facts', JSON.stringify(diagnostics)) })
-  return vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
+  type BridgeInput = { language: string; frames: { id: string; timestamp_seconds: number }[] }
+  const bridgeOutput = (input: BridgeInput) => Buffer.from(JSON.stringify(result ?? { ok: true,
+    language_used: input.language === 'auto' ? 'zh-Hans-CN' : input.language,
+    frames: input.frames.map((item, index) => ({ ...item, image_width: 64, image_height: 48, lines: [{
+      text: index === 0 ? '你好 Hello' : '第二句', bounding_box: { x: 8, y: 32, width: 48, height: 10 },
+      words: engine === 'rapidocr' ? [] : [{ text: index === 0 ? '你好 Hello' : '第二句', bounding_box: { x: 8, y: 32, width: 48, height: 10 } }],
+    }] })),
+  }))
+  // The RapidOCR engine keeps one worker per call; its fake records each request line and the worker's lifetime.
+  const worker = { requests: [] as string[], closed: 0, gate: undefined as Promise<void> | undefined,
+    open: vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+      request: async (line: string) => {
+        worker.requests.push(line)
+        await worker.gate
+        return bridgeOutput(JSON.parse(line) as BridgeInput)
+      },
+      close: async () => { worker.closed += 1 },
+    })) }
+  const run = vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
     if (!args[1].some(value => value.endsWith(bridge))) {
       const fact: (typeof diagnostics)[number] = { argv: args[1] }
       diagnostics.push(fact)
@@ -863,16 +881,9 @@ function mockWindowsOcr(result?: { ok: false; code: string }, engine: 'windows-n
         throw error
       }
     }
-    if (result) return { bytes: Buffer.from(JSON.stringify(result)), diagnostic: '' }
-    const input = JSON.parse(args[4].stdin ?? '{}') as { language: string; frames: { id: string; timestamp_seconds: number }[] }
-    return { bytes: Buffer.from(JSON.stringify({ ok: true,
-      language_used: input.language === 'auto' ? 'zh-Hans-CN' : input.language,
-      frames: input.frames.map((item, index) => ({ ...item, image_width: 64, image_height: 48, lines: [{
-        text: index === 0 ? '你好 Hello' : '第二句', bounding_box: { x: 8, y: 32, width: 48, height: 10 },
-        words: engine === 'rapidocr' ? [] : [{ text: index === 0 ? '你好 Hello' : '第二句', bounding_box: { x: 8, y: 32, width: 48, height: 10 } }],
-      }] })),
-    })), diagnostic: '' }
+    return { bytes: bridgeOutput(JSON.parse(args[4].stdin ?? '{}') as BridgeInput), diagnostic: '' }
   })
+  return Object.assign(run, { worker })
 }
 
 it('uses the isolated Python engine on macOS and preserves timestamped line evidence without inventing word boxes', async () => {
@@ -883,10 +894,10 @@ it('uses the isolated Python engine on macOS and preserves timestamped line evid
     raw_json_path: 'qa/rapid.json', merged_text_path: 'qa/rapid.txt' })
   expect(result.value).toMatchObject({ scan_status: 'complete', text_source: 'ocr',
     language_used: 'zh-Hans-CN', coverage: { processed_frame_count: 2, failed_frame_count: 0 } })
-  const bridgeCalls = run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.py')))
-  expect(bridgeCalls).toHaveLength(1)
-  expect(bridgeCalls[0]![1].slice(0, 3)).toEqual([process.execPath, '-I', '-B'])
-  expect(JSON.parse(bridgeCalls[0]![4].stdin!)).toMatchObject({ cpu_threads: 3 })
+  expect(run.worker.open).toHaveBeenCalledTimes(1)
+  expect(run.worker.open.mock.calls[0]![1]).toEqual([process.execPath, '-I', '-B', '-X', 'utf8', expect.stringMatching(/ocr_bridge\.py$/), '--serve'])
+  expect(run.worker.requests.map(line => JSON.parse(line) as unknown)).toEqual([expect.objectContaining({ cpu_threads: 3 })])
+  expect(run.worker.closed).toBe(1)
   const raw = JSON.parse(await readFile(join(h.root, 'qa/rapid.json'), 'utf8')) as {
     frames: { timestamp_seconds: number; lines: { words: unknown[] }[] }[] }
   expect(raw.frames.map(item => item.timestamp_seconds)).toEqual([1, 2])
@@ -899,14 +910,15 @@ it.each(['原样字幕 / 繁體字幕 / Hello', '简体字幕 / 繁體字幕 / H
     const python = process.env.DSH_OCR_TEST_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
     const h = await setup({ ocrEngine: 'rapidocr', ocrPythonPath: python,
       ocrFrameIntervalSeconds: 1, ocrBatchFrames: 1 })
-    const original = Media.runMedia, outputs: Media.MediaOutput[] = []
-    vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
-      const script = args[1].at(-1)
-      if (!script?.endsWith('ocr_bridge.py')) return await original(...args)
+    const open = Media.openMediaWorker, outputs: Uint8Array[] = []
+    vi.spyOn(Media, 'openMediaWorker').mockImplementation(async (ctx, argv, ...rest) => {
       const fixture = fileURLToPath(new URL('./fixtures/ocr-encoding.py', import.meta.url))
-      const output = await original(args[0], [...args[1].slice(0, -1), fixture, script, text], args[2], args[3], args[4])
-      outputs.push(output)
-      return output
+      const worker = await open(ctx, [...argv.slice(0, -2), fixture, ...argv.slice(-2, -1), text, ...argv.slice(-1)], ...rest)
+      return { close: () => worker.close(), request: async (line, limits) => {
+        const output = await worker.request(line, limits)
+        outputs.push(output)
+        return output
+      } }
     })
     const result = await h.ocr({ end_seconds: 1,
       raw_json_path: 'qa/unicode.json', merged_text_path: 'qa/unicode.txt' })
@@ -914,7 +926,7 @@ it.each(['原样字幕 / 繁體字幕 / Hello', '简体字幕 / 繁體字幕 / H
     expect(result.value).toMatchObject({ scan_status: 'complete', text_status: 'candidate_text_detected',
       coverage: { processed_frame_count: 1, failed_frame_count: 0 } })
     expect(outputs).toHaveLength(1)
-    expect(Buffer.from(outputs[0]!.bytes).toString('utf8')).toContain(text)
+    expect(Buffer.from(outputs[0]!).toString('utf8')).toContain(text)
     expect(result.value).toMatchObject({ preview_segments: [expect.objectContaining({ text })] })
     const raw = JSON.parse(await readFile(join(h.root, 'qa/unicode.json'), 'utf8')) as {
       frames: { lines: { text: string }[] }[]
@@ -922,8 +934,109 @@ it.each(['原样字幕 / 繁體字幕 / Hello', '简体字幕 / 繁體字幕 / H
     expect(raw.frames[0]?.lines[0]?.text).toBe(text)
     expect(raw.segments[0]?.text).toBe(text)
     expect(await readFile(join(h.root, 'qa/unicode.txt'), 'utf8')).toContain(text)
-    expect(JSON.parse(outputs[0]!.diagnostic)).toEqual({ utf8_mode: 1, stdout_encoding: 'utf-8' })
   })
+
+it('serves every batch of one call from one recognizer and extracts the next batch while it recognizes the current one', async () => {
+  const h = await setup({ ocrEngine: 'rapidocr', ocrPythonPath: process.execPath, ocrFrameIntervalSeconds: 1, ocrBatchFrames: 2 })
+  const run = mockWindowsOcr(undefined, 'rapidocr'), recognize = run.getMockImplementation()!
+  const secondBatch = Promise.withResolvers<undefined>()
+  let extractions = 0
+  // The first recognition waits for the second extraction, which only starts early when the batches overlap.
+  run.worker.gate = secondBatch.promise
+  run.mockImplementation(async (...args) => {
+    if (args[1].includes('mjpeg') && ++extractions === 2) secondBatch.resolve(undefined)
+    return await recognize(...args)
+  })
+  const result = await h.ocr({ end_seconds: 4, raw_json_path: 'qa/overlap.json', merged_text_path: 'qa/overlap.txt' })
+  expect(result.value).toMatchObject({ scan_status: 'complete', coverage: { planned_frame_count: 4, processed_frame_count: 4, failed_frame_count: 0 } })
+  expect(run.worker.open).toHaveBeenCalledTimes(1)
+  expect(run.worker.requests).toHaveLength(2)
+  expect(run.worker.closed).toBe(1)
+  const raw = JSON.parse(await readFile(join(h.root, 'qa/overlap.json'), 'utf8')) as { frames: { requested_seconds: number }[] }
+  expect(raw.frames.map(frame => frame.requested_seconds)).toEqual([0, 1, 2, 3])
+}, 30_000)
+
+it('reports the remaining samples as failed and closes the recognizer when it cannot answer', async () => {
+  const h = await setup({ ocrEngine: 'rapidocr', ocrPythonPath: process.execPath, ocrFrameIntervalSeconds: 1, ocrBatchFrames: 2 })
+  const run = mockWindowsOcr(undefined, 'rapidocr')
+  let closed = 0
+  run.worker.open.mockImplementation(async () => ({ request: async () => { throw Error('recognizer exited') }, close: async () => { closed += 1 } }))
+  const result = await h.ocr({ end_seconds: 4, raw_json_path: 'qa/dead.json', merged_text_path: 'qa/dead.txt' })
+  expect(result.value).toMatchObject({ scan_status: 'failed', failure_code: 'ocr_runtime_unavailable',
+    coverage: { planned_frame_count: 4, processed_frame_count: 0, failed_frame_count: 4 } })
+  expect(closed).toBe(1)
+})
+
+it('reports every sample as failed when the recognizer cannot start and still finishes the call', async () => {
+  const h = await setup({ ocrEngine: 'rapidocr', ocrPythonPath: process.execPath, ocrFrameIntervalSeconds: 1, ocrBatchFrames: 2 })
+  const run = mockWindowsOcr(undefined, 'rapidocr')
+  run.worker.open.mockRejectedValue(Error('recognizer could not start'))
+  const result = await h.ocr({ end_seconds: 4, raw_json_path: 'qa/nostart.json', merged_text_path: 'qa/nostart.txt' })
+  expect(result.value).toMatchObject({ scan_status: 'failed', failure_code: 'ocr_runtime_unavailable',
+    coverage: { planned_frame_count: 4, processed_frame_count: 0, failed_frame_count: 4 } })
+})
+
+const echoWorker = String.raw`let buffer = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (data) => {
+  buffer += data
+  for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+    const request = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1)
+    if (request.exit) { console.error('worker diagnostic'); process.exit(3) }
+    if (request.big) process.stdout.write('x'.repeat(request.big) + '\n')
+    else if (!request.wait) process.stdout.write(JSON.stringify({ pid: process.pid, echo: request.echo }) + '\n')
+  }
+})`
+const workerLimits = { timeoutMs: 10_000, maxBytes: 1000 }
+
+async function openEchoWorker(signal?: AbortSignal) {
+  const h = await setup()
+  return await Media.openMediaWorker(h.ctx, [process.execPath, '-e', echoWorker],
+    { mode: 'danger-full-access', workspaceRoot: h.root }, signal, { graceMs: 1000 })
+}
+
+it('answers several requests from one helper process and exits when closed', async () => {
+  const worker = await openEchoWorker()
+  const first = JSON.parse(Buffer.from(await worker.request(JSON.stringify({ echo: '字幕' }), workerLimits)).toString('utf8')) as { pid: number; echo: string }
+  const second = JSON.parse(Buffer.from(await worker.request(JSON.stringify({ echo: 'two' }), workerLimits)).toString('utf8')) as { pid: number; echo: string }
+  expect([first.echo, second.echo]).toEqual(['字幕', 'two'])
+  expect(second.pid).toBe(first.pid)
+  await worker.close()
+  expect(() => process.kill(first.pid, 0)).toThrow()
+}, 30_000)
+
+it('accepts a response of exactly the byte limit and rejects one byte more, ending the helper', async () => {
+  const worker = await openEchoWorker()
+  expect(Buffer.from(await worker.request(JSON.stringify({ big: 1000 }), workerLimits)).byteLength).toBe(1000)
+  await expect(worker.request(JSON.stringify({ big: 1001 }), workerLimits)).rejects.toThrow('byte limit')
+  await expect(worker.request(JSON.stringify({ echo: 'late' }), workerLimits)).rejects.toThrow()
+  await worker.close()
+}, 30_000)
+
+it('reports a helper that exits before answering with its exit code and diagnostic', async () => {
+  const worker = await openEchoWorker()
+  await expect(worker.request(JSON.stringify({ exit: true }), workerLimits)).rejects.toThrow(/exit 3\) before answering: worker diagnostic/)
+  await worker.close()
+}, 30_000)
+
+it('ends a helper that misses its response deadline and one that is cancelled', async () => {
+  const slow = await openEchoWorker()
+  await expect(slow.request(JSON.stringify({ wait: true }), { timeoutMs: 200, maxBytes: 1000 })).rejects.toThrow('timed out')
+  await slow.close()
+  const controller = new AbortController()
+  const cancelled = await openEchoWorker(controller.signal)
+  const pending = cancelled.request(JSON.stringify({ wait: true }), workerLimits)
+  controller.abort(Error('call cancelled'))
+  await expect(pending).rejects.toThrow('call cancelled')
+  await cancelled.close()
+  const plain = new AbortController(), stopped = await openEchoWorker(plain.signal)
+  const waiting = stopped.request(JSON.stringify({ wait: true }), workerLimits)
+  plain.abort('plain stop reason')
+  await expect(waiting).rejects.toThrow('plain stop reason')
+  await stopped.close()
+  await expect(Media.openMediaWorker((await setup()).ctx, [process.execPath, '-e', ''], { mode: 'danger-full-access', workspaceRoot: process.cwd() },
+    controller.signal, { graceMs: 1000 })).rejects.toThrow('call cancelled')
+}, 30_000)
 
 it.each(['language_unavailable', 'ocr_engine_unavailable'] as const)('reports Python OCR %s without claiming an empty successful scan', async (code) => {
   const h = await setup({ ocrEngine: 'rapidocr', ocrPythonPath: process.execPath, ocrFrameIntervalSeconds: 1 })
@@ -1695,8 +1808,8 @@ it.each(['recovered context', 'still missing', 'short zero context', 'nonzero or
         failed_frame_count: variant === 'recovered context' ? 0 : 1,
       } })
     }
-    expect(queries).toEqual(variant === 'nonzero origin' || variant === 'unordered PTS' ? ['1%3']
-      : variant === 'short zero context' ? ['1%3', '0%3'] : ['1%3', '1%4', '0%4'])
+    expect(queries).toEqual(variant === 'nonzero origin' || variant === 'unordered PTS' ? ['1%2']
+      : variant === 'short zero context' ? ['1%2', '0%2'] : ['1%2', '1%3', '1%4', '0%4'])
     if (variant === 'recovered context') {
       const raw = JSON.parse(await readFile(join(h.root, 'qa/context.json'), 'utf8')) as { frames: { timestamp_seconds: number }[] }
       expect(raw.frames.map(frame => frame.timestamp_seconds)).toEqual([1])
@@ -1781,7 +1894,7 @@ it.each([null, 'invalid', {}, { frames: null }, { frames: [] }, { frames: [], st
     expect((await h.ocr({ start_seconds: 1, end_seconds: 2 })).value).toMatchObject({ scan_status: 'failed', coverage: {
       planned_frame_count: 1, processed_frame_count: 0, failed_frame_count: 1,
     } })
-    expect(queries).toEqual(['1%3'])
+    expect(queries).toEqual(['1%2'])
     expect(run.mock.calls.some(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toBe(false)
   },
 )

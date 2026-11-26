@@ -115,6 +115,30 @@ class BridgeProtocol(unittest.TestCase):
                 with modules, versions, models:
                     self.assertEqual(BRIDGE.recognize(self.payload()), {"ok": False, "code": "frame_decode_failed"})
 
+    def test_serve_answers_each_request_line_and_loads_each_engine_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            modules, versions, models, params = self.engine_case(Path(directory))
+            requests = "\n".join([json.dumps(self.payload()), "not json", json.dumps(self.payload())]) + "\n"
+            output = io.StringIO()
+            with modules, versions, models, patch.object(sys, "stdin", io.StringIO(requests)), patch.object(sys, "stdout", output):
+                BRIDGE.serve()
+            first, invalid, second = [json.loads(line) for line in output.getvalue().splitlines()]
+            self.assertTrue(first["ok"])
+            self.assertEqual(invalid, {"ok": False, "code": "invalid_input"})
+            self.assertEqual(second, first)
+            self.assertEqual(len(params), 1)
+            self.assertEqual(first["frames"][0]["lines"][0]["text"], "原样字幕 Hello")
+
+    def test_serve_loads_a_separate_engine_for_each_thread_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            modules, versions, models, params = self.engine_case(Path(directory))
+            single, double = self.payload(), self.payload()
+            single["cpu_threads"] = 1
+            requests = "\n".join(json.dumps(item) for item in (double, single, double)) + "\n"
+            with modules, versions, models, patch.object(sys, "stdin", io.StringIO(requests)), patch.object(sys, "stdout", io.StringIO()):
+                BRIDGE.serve()
+            self.assertEqual([item["EngineConfig.onnxruntime.intra_op_num_threads"] for item in params], [2, 1])
+
     def test_main_outputs_one_json_and_keeps_engine_diagnostics_on_stderr(self):
         output, diagnostic = io.StringIO(), io.StringIO()
 

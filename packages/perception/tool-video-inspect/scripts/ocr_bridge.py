@@ -17,8 +17,11 @@ MODELS = {
 }
 
 
-def recognize(payload):
-    """Keep source IDs and timecodes, returning only observed line text and boxes."""
+def recognize(payload, engines=None):
+    """Keep source IDs and timecodes, returning only observed line text and boxes.
+
+    `engines` is the serve mode's cache of loaded engines by thread count; a request without it loads its own engine.
+    """
     if not isinstance(payload, dict) or payload.get("language") not in ("auto", "zh-Hans-CN", "zh-Hant-TW", "en-US"):
         return {"ok": False, "code": "invalid_input"}
     if payload["language"] == "zh-Hant-TW":
@@ -52,7 +55,11 @@ def recognize(payload):
                 return {"ok": False, "code": "ocr_engine_unavailable"}
             params[f"{task}.model_path"] = str(path)
         cv2.setNumThreads(threads)
-        engine = RapidOCR(params=params)
+        engine = None if engines is None else engines.get(threads)
+        if engine is None:
+            engine = RapidOCR(params=params)
+            if engines is not None:
+                engines[threads] = engine
     except (ImportError, OSError, importlib.metadata.PackageNotFoundError, RuntimeError, ValueError):
         return {"ok": False, "code": "ocr_engine_unavailable"}
     recognized = []
@@ -89,5 +96,27 @@ def main():
     sys.stdout.write("\n")
 
 
+def serve():
+    """Answer one JSON response line per JSON request line until stdin closes, loading each engine once."""
+    engines = {}
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return
+        try:
+            payload = json.loads(line)
+        except (ValueError, UnicodeError):
+            result = {"ok": False, "code": "invalid_input"}
+        else:
+            with contextlib.redirect_stdout(sys.stderr):
+                result = recognize(payload, engines)
+        json.dump(result, sys.stdout, ensure_ascii=False, allow_nan=False)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--serve"]:
+        serve()
+    else:
+        main()

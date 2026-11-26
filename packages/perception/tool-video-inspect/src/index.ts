@@ -154,7 +154,7 @@ export interface Config {
   ocrMaxRangeSeconds: number
   /** Largest planned frame count in one OCR call. */
   ocrMaxFrames: number
-  /** Largest frame count sent to one persistent OCR bridge process. */
+  /** Largest frame count sent to the OCR bridge in one request; the RapidOCR bridge stays loaded across the requests of one call. */
   ocrBatchFrames: number
   /** Largest decoded OCR frame dimension. */
   ocrFrameMaxDimension: number

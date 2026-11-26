@@ -14,7 +14,7 @@ bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
 
 
-def recognize(payload):
+def recognize(payload, engines=None):
     return {"ok": True, "language_used": "zh-Hans-CN", "frames": [
         {"id": frame["id"], "timestamp_seconds": frame["timestamp_seconds"],
          "image_width": 64, "image_height": 48, "lines": [
@@ -26,4 +26,7 @@ def recognize(payload):
 
 bridge.recognize = recognize
 print(json.dumps({"utf8_mode": sys.flags.utf8_mode, "stdout_encoding": sys.stdout.encoding}), file=sys.stderr)
-bridge.main()
+if sys.argv[-1] == "--serve":
+    bridge.serve()
+else:
+    bridge.main()

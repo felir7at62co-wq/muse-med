@@ -461,7 +461,8 @@ async function extractBatch(ctx: Context, config: Config, source: string, ffmpeg
   // Probe the frames surrounding the sampling windows before selecting visible frames.
   const startUs = Math.round(start * 1_000_000), endUs = Math.round((start + count * interval) * 1_000_000)
   const ffprobe = await ctx.subprocess.resolveExecutable(config.ffprobePath, undefined, signal)
-  let probeEnd = Math.min(sourceDuration, start + count * interval * 2)
+  // One sampling window reaches past the last requested time at any frame rate above 1/interval; the loop below widens it otherwise.
+  let probeEnd = Math.min(sourceDuration, start + count * interval)
   let probeStartUs = startUs
   let sourceFrames: { pts: number; time: number; duration?: number }[] = []
   let sourceTimeBase: OcrTimeBase
@@ -540,17 +541,41 @@ async function extractBatch(ctx: Context, config: Config, source: string, ffmpeg
   return frames
 }
 
-async function runBridge(ctx: Context, config: Config, policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal,
-  executable: string, script: string, language: OcrLanguage, frames: ExtractedFrame[]): Promise<BridgeResult> {
-  const stdin = JSON.stringify({ language, ...(config.ocrEngine === 'rapidocr' ? { cpu_threads: config.ocrCpuThreads } : {}), frames: frames.map(frame => ({ id: frame.id,
-    timestamp_seconds: frame.timestamp_seconds, image_base64: Buffer.from(frame.bytes).toString('base64') })) })
-  if (Buffer.byteLength(stdin, 'utf8') > config.maxOcrBridgeInputBytes) throw Error('OCR bridge input exceeds its byte limit')
-  const command = config.ocrEngine === 'rapidocr' ? [executable, '-I', '-B', '-X', 'utf8', script]
-    : [executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script]
-  const output = await Media.runMedia(ctx, command,
-    policy, signal, { timeoutMs: config.ocrCommandTimeoutMs, graceMs: config.graceMs,
-      maxBytes: config.maxOcrOutputBytes, maxDiagnosticBytes: config.maxOcrDiagnosticBytes, stdin })
-  return parseOcrBridgeResult(output.bytes)
+/** One OCR recognizer for a whole `video_ocr` call; RapidOCR stays loaded between batches. */
+interface BridgeRunner {
+  run(language: OcrLanguage, frames: ExtractedFrame[]): Promise<BridgeResult>
+  close(): Promise<void>
+}
+
+function openBridge(ctx: Context, config: Config, policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal,
+  executable: string, script: string): BridgeRunner {
+  const request = (language: OcrLanguage, frames: ExtractedFrame[]): string => {
+    const stdin = JSON.stringify({ language, ...(config.ocrEngine === 'rapidocr' ? { cpu_threads: config.ocrCpuThreads } : {}),
+      frames: frames.map(frame => ({ id: frame.id, timestamp_seconds: frame.timestamp_seconds,
+        image_base64: Buffer.from(frame.bytes).toString('base64') })) })
+    if (Buffer.byteLength(stdin, 'utf8') > config.maxOcrBridgeInputBytes) throw Error('OCR bridge input exceeds its byte limit')
+    return stdin
+  }
+  if (config.ocrEngine !== 'rapidocr') {
+    return { close: () => Promise.resolve(), run: async (language, frames) => {
+      const command = [executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script]
+      const output = await Media.runMedia(ctx, command,
+        policy, signal, { timeoutMs: config.ocrCommandTimeoutMs, graceMs: config.graceMs,
+          maxBytes: config.maxOcrOutputBytes, maxDiagnosticBytes: config.maxOcrDiagnosticBytes, stdin: request(language, frames) })
+      return parseOcrBridgeResult(output.bytes)
+    } }
+  }
+  let worker: Promise<Media.MediaWorker> | undefined
+  return {
+    run: async (language, frames) => {
+      const line = request(language, frames)
+      worker ??= Media.openMediaWorker(ctx, [executable, '-I', '-B', '-X', 'utf8', script, '--serve'], policy, signal,
+        { graceMs: config.graceMs, maxDiagnosticBytes: config.maxOcrDiagnosticBytes })
+      const limits = { timeoutMs: config.ocrCommandTimeoutMs, maxBytes: config.maxOcrOutputBytes }
+      return parseOcrBridgeResult(await (await worker).request(line, limits))
+    },
+    close: async () => { await worker?.then(async (opened) => { await opened.close() }, () => undefined) },
+  }
 }
 
 function textStatus(scanStatus: ScanStatus, frames: RawOcrFrame[], segments: OcrSegment[]): TextStatus {
@@ -699,53 +724,66 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
             failureCode = 'ocr_runtime_unavailable'
           }
           if (!ffmpeg || !executable) failed.push(...planned)
-          else for (let offset = 0; offset < planned.length; offset += config.ocrBatchFrames) {
-            const batchPlan = planned.slice(offset, offset + config.ocrBatchFrames)
-            let extracted: ExtractedFrame[]
+          else {
+            const language = args.language ?? config.ocrLanguage
+            const bridge = openBridge(ctx, config, policy, signal, executable, script)
+            // Frames of the next batch are extracted while the recognizer works on this batch; each is still read in batch order.
+            const prefetchStop = new AbortController(), prefetchSignal = AbortSignal.any([signal, prefetchStop.signal])
+            const extractAt = (offset: number) => extractBatch(ctx, config, source, ffmpeg, policy, prefetchSignal,
+              start + offset * interval, Math.min(config.ocrBatchFrames, planned.length - offset), interval, metadata.duration_seconds)
+              .then(extracted => ({ extracted }), (error: unknown) => ({ error }))
+            let ahead = extractAt(0)
             try {
-              extracted = await extractBatch(ctx, config, source, ffmpeg, policy, signal,
-                start + offset * interval, batchPlan.length, interval, metadata.duration_seconds)
+              for (let offset = 0; offset < planned.length; offset += config.ocrBatchFrames) {
+                const batchPlan = planned.slice(offset, offset + config.ocrBatchFrames)
+                const batch = await ahead
+                if (offset + config.ocrBatchFrames < planned.length) ahead = extractAt(offset + config.ocrBatchFrames)
+                if ('error' in batch) {
+                  signal.throwIfAborted()
+                  if (batch.error instanceof OcrTimestampOriginError) throw batch.error
+                  failed.push(...batchPlan)
+                  continue
+                }
+                const extracted = batch.extracted
+                const missing = batchPlan.slice(extracted.length)
+                failed.push(...missing)
+                let result: BridgeResult
+                try {
+                  result = await bridge.run(language, extracted)
+                }
+                catch {
+                  signal.throwIfAborted()
+                  failed.push(...extracted.map(frame => frame.requested_seconds))
+                  failureCode = 'ocr_runtime_unavailable'
+                  failed.push(...planned.slice(offset + batchPlan.length))
+                  break
+                }
+                if (!result.ok) {
+                  failed.push(...extracted.map(frame => frame.requested_seconds))
+                  if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
+                    failureCode = result.code
+                    failed.push(...planned.slice(offset + batchPlan.length))
+                    break
+                  } else failureCode = 'ocr_runtime_unavailable'
+                  continue
+                }
+                languageUsed = result.language_used
+                const byId = new Map(extracted.map(frame => [frame.id, frame]))
+                for (const frame of result.frames) {
+                  const extractedFrame = byId.get(frame.id)
+                  if (!extractedFrame || Math.abs(extractedFrame.timestamp_seconds - frame.timestamp_seconds) > 0.001) continue
+                  frames.push({ id: frame.id, requested_seconds: extractedFrame.requested_seconds,
+                    timestamp_seconds: frame.timestamp_seconds, image_width: frame.image_width, image_height: frame.image_height,
+                    lines: frame.lines })
+                  byId.delete(frame.id)
+                }
+                failed.push(...Array.from(byId.values(), frame => frame.requested_seconds))
+              }
+            } finally {
+              prefetchStop.abort()
+              await ahead
+              await bridge.close()
             }
-            catch (error) {
-              signal.throwIfAborted()
-              if (error instanceof OcrTimestampOriginError) throw error
-              failed.push(...batchPlan)
-              continue
-            }
-            const missing = batchPlan.slice(extracted.length)
-            failed.push(...missing)
-            let result: BridgeResult
-            try {
-              result = await runBridge(ctx, config, policy, signal, executable, script,
-                args.language ?? config.ocrLanguage, extracted)
-            }
-            catch {
-              signal.throwIfAborted()
-              failed.push(...extracted.map(frame => frame.requested_seconds))
-              failureCode = 'ocr_runtime_unavailable'
-              failed.push(...planned.slice(offset + batchPlan.length))
-              break
-            }
-            if (!result.ok) {
-              failed.push(...extracted.map(frame => frame.requested_seconds))
-              if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
-                failureCode = result.code
-                failed.push(...planned.slice(offset + batchPlan.length))
-                break
-              } else failureCode = 'ocr_runtime_unavailable'
-              continue
-            }
-            languageUsed = result.language_used
-            const byId = new Map(extracted.map(frame => [frame.id, frame]))
-            for (const frame of result.frames) {
-              const extractedFrame = byId.get(frame.id)
-              if (!extractedFrame || Math.abs(extractedFrame.timestamp_seconds - frame.timestamp_seconds) > 0.001) continue
-              frames.push({ id: frame.id, requested_seconds: extractedFrame.requested_seconds,
-                timestamp_seconds: frame.timestamp_seconds, image_width: frame.image_width, image_height: frame.image_height,
-                lines: frame.lines })
-              byId.delete(frame.id)
-            }
-            failed.push(...Array.from(byId.values(), frame => frame.requested_seconds))
           }
         }
       }
