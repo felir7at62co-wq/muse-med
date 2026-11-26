@@ -77,19 +77,33 @@ export function apply(ctx: Context, config: Config): void {
   const style = () => readStyle(config.style)
   const imageRoute = registerImageRoute(ctx)
   const images = { delivery: () => imageRoute.ready }
-  // The tool's description names the style, so it is rebuilt when the
-  // setting changes; calls already read the style per call.
-  let toolStyle = style()
   // The bridge is its own composition row; a host without it has cards without live data.
   const bridge = (): VisualizeBridge | undefined => ctx.get('visualizeBridge')
+  // The tool's description names the style and the live sources, so it is
+  // rebuilt when either changes; calls already read both per call.
+  const said = (): string => `${style()}\n${(bridge()?.sources() ?? []).map(source => source.name).join(',')}`
+  let toolSaid = said()
   const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge)
   let disposeTool = ctx.tools.register(tool())
-  const events = ctx as unknown as { on(name: 'loader/volatile-update', listener: () => void): unknown }
-  events.on('loader/volatile-update', () => {
-    if (style() === toolStyle) return
+  const retell = (): void => {
+    if (said() === toolSaid) return
     disposeTool()
-    toolStyle = style()
+    toolSaid = said()
     disposeTool = ctx.tools.register(tool())
+  }
+  const events = ctx as unknown as { on(name: 'loader/volatile-update', listener: () => void): unknown }
+  events.on('loader/volatile-update', retell)
+  // Sources arrive one by one as other plugins start: say them once, after the last of a run.
+  let telling = false
+  ctx.inject(['visualizeBridge'], (scope) => {
+    const offered = bridge()
+    if (offered === undefined) return
+    scope.effect(() => offered.watch(() => {
+      if (telling) return
+      telling = true
+      queueMicrotask(() => { telling = false; retell() })
+    }), 'dsh-visualize: tool description follows the live sources')
+    retell()
   })
   ctx.skills.registerProvider(() => visualizeSkillProvider(style, cwd => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []))
   injectPageConfig(ctx, style)

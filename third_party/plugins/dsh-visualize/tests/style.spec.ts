@@ -166,6 +166,8 @@ describe('page style config', () => {
       skills: { registerProvider() {} },
       on: (name: string, listener: (table: unknown[]) => void) => listeners.set(name, listener),
       inject: () => {},
+      // The tool's description asks for the live sources when it is registered; this host has no bridge.
+      get: () => undefined,
     } as unknown as Context
     apply(ctx, { maxFragmentBytes: 1000, style: 'sketch' })
     const table: unknown[] = []

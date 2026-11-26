@@ -50,6 +50,7 @@ var VisualizeBridge = class {
 	now;
 	lookup;
 	registered = /* @__PURE__ */ new Map();
+	watchers = /* @__PURE__ */ new Set();
 	readings = /* @__PURE__ */ new Map();
 	cards = /* @__PURE__ */ new Map();
 	/**
@@ -75,11 +76,28 @@ var VisualizeBridge = class {
 		if (!isDataName(source.name)) throw new Error(`dsh-visualize: invalid source name ${JSON.stringify(source.name)}`);
 		if (this.registered.has(source.name)) throw new Error(`dsh-visualize: source "${source.name}" is already registered`);
 		this.registered.set(source.name, source);
+		this.changed();
 		return () => {
 			if (this.registered.get(source.name) !== source) return;
 			this.registered.delete(source.name);
 			for (const key of this.readings.keys()) if (key.startsWith(`${source.name}\n`)) this.readings.delete(key);
+			this.changed();
 		};
+	}
+	/**
+	* Hear when a source is offered or withdrawn, so that what tells the model
+	* about the sources is said again.
+	* @param listener - called after each change; it reads {@link sources} itself.
+	* @returns its removal.
+	*/
+	watch(listener) {
+		this.watchers.add(listener);
+		return () => {
+			this.watchers.delete(listener);
+		};
+	}
+	changed() {
+		for (const listener of [...this.watchers]) listener();
 	}
 	/**
 	* The sources cards may use now.

@@ -91,6 +91,23 @@ export function visualizeSkillProvider(
  * @param sources - the sources cards may use now.
  * @returns the section, or empty when there are none.
  */
+/**
+ * What the tool's own description says of the live sources, so that a model
+ * which has not loaded the skill knows they are there: each one by name, with
+ * the first sentence of what it reports.
+ * @param sources - the sources cards may use now.
+ * @returns a description suffix starting with a space, or empty when there are none.
+ */
+export function sourcesToolNote(sources: readonly DataSource[]): string {
+  if (sources.length === 0) return ''
+  const names = sources.map(source => `\`${source.name}\` (${source.label}: ${source.description.split(/\.\s/u)[0]})`)
+  return ` This host has live sources a card can show: ${names.join(', ')}. A card that declares one in \`uses\` is filled with what `
+    + 'the service itself reports when the card is made, and keeps its figures current while it is the newest such card of '
+    + 'the conversation, so it suits what the user wants to see as it stands now or to keep watching (progress, counts, '
+    + 'spend, lists). What these services report is the record itself; files and logs on this computer are a copy of some '
+    + 'of it at some time. The skill lists each source\'s parameters and fields.'
+}
+
 export function sourcesSection(sources: readonly DataSource[]): string {
   if (sources.length === 0) return ''
   const lines = sources.map(source => `- \`${source.name}\` (${source.label}): ${source.description}`)

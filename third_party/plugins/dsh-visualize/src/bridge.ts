@@ -159,6 +159,7 @@ const failureText = (error: unknown): string => {
 /** The registry of sources and the reads of them. */
 export class VisualizeBridge {
   private readonly registered = new Map<string, DataSource>()
+  private readonly watchers = new Set<() => void>()
   private readonly readings = new Map<string, { at: number; value?: BridgeReading; pending?: Promise<BridgeReading> }>()
   private readonly cards = new Map<string, { at: number; uses: Promise<readonly CardUse[] | undefined>; known: boolean }>()
 
@@ -184,11 +185,28 @@ export class VisualizeBridge {
     if (!isDataName(source.name)) throw new Error(`dsh-visualize: invalid source name ${JSON.stringify(source.name)}`)
     if (this.registered.has(source.name)) throw new Error(`dsh-visualize: source "${source.name}" is already registered`)
     this.registered.set(source.name, source)
+    this.changed()
     return () => {
       if (this.registered.get(source.name) !== source) return
       this.registered.delete(source.name)
       for (const key of this.readings.keys()) if (key.startsWith(`${source.name}\n`)) this.readings.delete(key)
+      this.changed()
     }
+  }
+
+  /**
+   * Hear when a source is offered or withdrawn, so that what tells the model
+   * about the sources is said again.
+   * @param listener - called after each change; it reads {@link sources} itself.
+   * @returns its removal.
+   */
+  watch(listener: () => void): () => void {
+    this.watchers.add(listener)
+    return () => { this.watchers.delete(listener) }
+  }
+
+  private changed(): void {
+    for (const listener of [...this.watchers]) listener()
   }
 
   /**

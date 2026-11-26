@@ -167,6 +167,17 @@ describe('uses', () => {
     await expect(call({ fragment: '<p data-viz-text=".title"></p>', uses })).rejects.toThrow('reads none of them')
   })
 
+  it('names the live sources in the tool\'s own description, for a model that has not loaded the skill', () => {
+    const { tool } = setup()
+    expect(tool.description).toContain('This host has live sources a card can show: `board` (转写: ')
+    expect(tool.description).toContain('`library` (剧本库: ')
+    expect(tool.description).toContain('keeps its figures current')
+    // Only the first sentence of a source: its fields are the skill's to list.
+    expect(tool.description).not.toContain('{ active')
+    const none = setup(new VisualizeBridge(CONFIG, () => 7))
+    expect(none.tool.description).not.toContain('live sources a card can show')
+  })
+
   it('counts a source declared twice once', async () => {
     const { call } = setup()
     expect((await call({ fragment: CARD, uses: { data: [{ source: 'board' }, { source: 'board', params: {} }] } }))['data']).toHaveLength(1)

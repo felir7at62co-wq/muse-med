@@ -124,6 +124,7 @@ declare class VisualizeBridge {
   private readonly now;
   private readonly lookup;
   private readonly registered;
+  private readonly watchers;
   private readonly readings;
   private readonly cards;
   /**
@@ -140,6 +141,14 @@ declare class VisualizeBridge {
    * @returns its removal.
    */
   register(source: DataSource): () => void;
+  /**
+   * Hear when a source is offered or withdrawn, so that what tells the model
+   * about the sources is said again.
+   * @param listener - called after each change; it reads {@link sources} itself.
+   * @returns its removal.
+   */
+  watch(listener: () => void): () => void;
+  private changed;
   /**
    * The sources cards may use now.
    * @returns the registered ones the deployment lists, in its order.

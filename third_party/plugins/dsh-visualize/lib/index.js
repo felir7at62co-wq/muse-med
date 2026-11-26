@@ -3393,6 +3393,17 @@ function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sour
 * @param sources - the sources cards may use now.
 * @returns the section, or empty when there are none.
 */
+/**
+* What the tool's own description says of the live sources, so that a model
+* which has not loaded the skill knows they are there: each one by name, with
+* the first sentence of what it reports.
+* @param sources - the sources cards may use now.
+* @returns a description suffix starting with a space, or empty when there are none.
+*/
+function sourcesToolNote(sources) {
+	if (sources.length === 0) return "";
+	return ` This host has live sources a card can show: ${sources.map((source) => `\`${source.name}\` (${source.label}: ${source.description.split(/\.\s/u)[0]})`).join(", ")}. A card that declares one in \`uses\` is filled with what the service itself reports when the card is made, and keeps its figures current while it is the newest such card of the conversation, so it suits what the user wants to see as it stands now or to keep watching (progress, counts, spend, lists). What these services report is the record itself; files and logs on this computer are a copy of some of it at some time. The skill lists each source's parameters and fields.`;
+}
 function sourcesSection(sources) {
 	if (sources.length === 0) return "";
 	return `\n## Live sources\n\nSources a card can declare here:\n\n${sources.map((source) => `- \`${source.name}\` (${source.label}): ${source.description}`).join("\n")}\n`;
@@ -3525,7 +3536,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 	const fetchUrl = images.fetchUrl ?? urlFetcher({ maxRedirects: imageLimits.maxRedirects });
 	return defineTool({
 		name: VISUALIZE_TOOL_NAME,
-		description: DESCRIPTION + styleToolNote(currentStyle()),
+		description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? []) + styleToolNote(currentStyle()),
 		parameters: {
 			action: {
 				type: "string",
@@ -4651,15 +4662,31 @@ function apply(ctx, config) {
 	const style = () => readStyle(config.style);
 	const imageRoute = registerImageRoute(ctx);
 	const images = { delivery: () => imageRoute.ready };
-	let toolStyle = style();
 	const bridge = () => ctx.get("visualizeBridge");
+	const said = () => `${style()}\n${(bridge()?.sources() ?? []).map((source) => source.name).join(",")}`;
+	let toolSaid = said();
 	const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge);
 	let disposeTool = ctx.tools.register(tool());
-	ctx.on("loader/volatile-update", () => {
-		if (style() === toolStyle) return;
+	const retell = () => {
+		if (said() === toolSaid) return;
 		disposeTool();
-		toolStyle = style();
+		toolSaid = said();
 		disposeTool = ctx.tools.register(tool());
+	};
+	ctx.on("loader/volatile-update", retell);
+	let telling = false;
+	ctx.inject(["visualizeBridge"], (scope) => {
+		const offered = bridge();
+		if (offered === void 0) return;
+		scope.effect(() => offered.watch(() => {
+			if (telling) return;
+			telling = true;
+			queueMicrotask(() => {
+				telling = false;
+				retell();
+			});
+		}), "dsh-visualize: tool description follows the live sources");
+		retell();
 	});
 	ctx.skills.registerProvider(() => visualizeSkillProvider(style, (cwd) => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []));
 	injectPageConfig(ctx, style);

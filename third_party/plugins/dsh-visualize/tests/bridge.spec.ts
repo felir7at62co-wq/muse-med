@@ -31,6 +31,21 @@ describe('the registry', () => {
     expect(() => bridge.register(source('Board!'))).toThrow('invalid source name')
   })
 
+  it('says when a source is offered or withdrawn, to whoever still listens', () => {
+    const bridge = new VisualizeBridge(config())
+    const heard: string[][] = []
+    const stop = bridge.watch(() => { heard.push(bridge.sources().map(entry => entry.name)) })
+    const withdraw = bridge.register(source('board'))
+    bridge.register(source('library'))
+    withdraw()
+    // A second withdrawal changes nothing, so it says nothing.
+    withdraw()
+    expect(heard).toEqual([['board'], ['library', 'board'], ['library']])
+    stop()
+    bridge.register(source('board'))
+    expect(heard).toHaveLength(3)
+  })
+
   it('offers nothing by default', () => {
     const defaults = Config({} as Config)
     expect(defaults.sources).toEqual([])

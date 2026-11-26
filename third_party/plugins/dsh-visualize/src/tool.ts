@@ -29,7 +29,7 @@ import {
   type ImageLimits,
   type UrlFetcher,
 } from './images.ts'
-import { SKILL_BODY_PATH, SKILL_RESOURCE_DIR } from './skill.ts'
+import { SKILL_BODY_PATH, SKILL_RESOURCE_DIR, sourcesToolNote } from './skill.ts'
 import { bindingsOf } from './bind.ts'
 import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
@@ -109,7 +109,7 @@ export function visualizeTool(
   const fetchUrl = images.fetchUrl ?? urlFetcher({ maxRedirects: imageLimits.maxRedirects })
   return defineTool({
     name: VISUALIZE_TOOL_NAME,
-    description: DESCRIPTION + styleToolNote(currentStyle()),
+    description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? []) + styleToolNote(currentStyle()),
     parameters: {
       action: {
         type: 'string',

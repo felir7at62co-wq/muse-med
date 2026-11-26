@@ -218,7 +218,7 @@
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "37a964fa160a27714fecae994c357d3d85b40ddf7e5a297d7f8b51297c808c3f"
+          "sha256": "4e4177a29e945a369b1c3ac10c26baee3c4c1f610d229addc09117e12788b7ea"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -262,7 +262,7 @@
         },
         "src/tool.ts": {
           "upstreamSha256": "403dfd8dab2fd4b724b0938e0dd77bcfc00190afde15b94114ff4720484319f4",
-          "sha256": "ec2eb7fd1414ba9da2802fbc759ace108af00cbba2cc76a8302dbc8199ef6e83"
+          "sha256": "797b445e972226c37fea38ef18fd76952dca45e5e63ef5d8bacdbe96f4565a76"
         },
         "tests/frame-height.spec.tsx": {
           "upstreamSha256": null,
@@ -310,7 +310,7 @@
         },
         "src/bridge.ts": {
           "upstreamSha256": null,
-          "sha256": "d3f1e7fc3fee26be9144ae564c24539117ae46b258834a72e999193f11158e0d"
+          "sha256": "4064c0a1851b0768965b6dc671894d73cdf07ee45b607d09811e9077cf033904"
         },
         "src/client/data-bridge.ts": {
           "upstreamSha256": null,
@@ -330,7 +330,7 @@
         },
         "src/index.ts": {
           "upstreamSha256": "c54cff730cdde17c71dccdda1d21ccbb6badb54af646ca44a15bfa7ca0beafb8",
-          "sha256": "e7fb00608e882909d07e185e71dcefb2344770eec3fe6635178786596d623ffe"
+          "sha256": "daad508437a1dbe653e9c576c82109103a6fd50704856a5da13f9eb1472afd2f"
         },
         "src/kit.ts": {
           "upstreamSha256": null,
@@ -342,7 +342,7 @@
         },
         "src/skill.ts": {
           "upstreamSha256": "2dd93a3ad4679d94ee02ec32e0c475c21212eb5ea1fee725103479dfcc06d4cd",
-          "sha256": "42fd618e0c4ca1446094806e6493ebe91ada6025859a8a4e6e8c347a4c18f1ad"
+          "sha256": "c8b70425c135f67274552d1425817c89cf4491ae6eec3c57710e1a931d9176cf"
         },
         "src/viz-helper.ts": {
           "upstreamSha256": "35b4bd39dac468fc4f3b8fd73210bdc423dd652ba7a9635f740c4e18b8eab605",
@@ -350,7 +350,7 @@
         },
         "tests/bridge.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "bb2486d24908e3d4de25aaf094fdf4a45074ecd25e7b32e192b5f61cecb3769b"
+          "sha256": "644f5b3345fe478bf4138d68c9fa5e3f8603d246289a7e3debd841f37ce186b4"
         },
         "tests/data-bridge.spec.tsx": {
           "upstreamSha256": null,
@@ -370,7 +370,7 @@
         },
         "tests/live-uses.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "9de68a3c9339b014f249460be4f822c824d2153e0571cc729027927522afc2e8"
+          "sha256": "26498a7f53a7aa998ba692945f9e943c9488c95c6eb8a35897bdb48b63d6ba37"
         },
         "tsconfig.client.json": {
           "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",
@@ -406,11 +406,11 @@
         },
         "lib/bridge.js": {
           "upstreamSha256": null,
-          "sha256": "5983da8e32d24d1aee70f1f01fc8caf47aa9ae8bb837c9e7e6c846a2ae2a2ab6"
+          "sha256": "00a97ae81740b69342539fda8363cfe261035a35310b9741dba3665e89673260"
         },
         "lib/shared-bridge.d.ts": {
           "upstreamSha256": null,
-          "sha256": "dcd68af6bbc5fb6a3b088fe8b4089348eac68c06ded491876bbeccdea2c35e83"
+          "sha256": "18726036f847887a90435f035dc4cc6accb8e457e353e63e86a6b0f9dcf28714"
         },
         "lib/shared-fragment.js": {
           "upstreamSha256": null,
@@ -443,6 +443,14 @@
         "tests/bind.spec.ts": {
           "upstreamSha256": null,
           "sha256": "0648d3ef73fc806f6ca42dd99f85ce112a2628b88bb9e52b26ba1cc1a648f897"
+        },
+        "tests/style.spec.ts": {
+          "upstreamSha256": "296aeb1cb837617cb8eda69595498dfbf902835100d3fbb9f2b8d3db072eb341",
+          "sha256": "0d29308b344180fd161f103bda335256153cf3e053b1c0bdcbb54aa48c9bcda5"
+        },
+        "tests/tool-retell.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "6217f11c5b2e4538927574bca5be20602bfac577974e1fc6b4b5a75f7f6f7216"
         }
       }
     }
