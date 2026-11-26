@@ -8,6 +8,14 @@
  */
 import type { Cost, JobState, JobStatus, Provider, ShotVersion } from './regeneration.ts'
 
+/** One row of the studio's credit ledger, as the Muse connection reports it. */
+export interface LedgerRow {
+  readonly kind: string
+  /** Signed: a hold is negative; a settlement is positive when it gives back and negative when it charges more. */
+  readonly amountFen: number
+  readonly jobId?: string
+}
+
 /** Run one studio workflow of the signed-in account and return its JSON answer. */
 export type StudioRead = (workflow: 'get_job' | 'get_shot', args: Readonly<Record<string, string>>) => Promise<unknown>
 
@@ -23,10 +31,39 @@ function fields(value: unknown, what: string): Fields {
 }
 
 /**
+ * What one job cost, from the rows of the ledger. The studio holds the estimate when a job is submitted and, when it ends,
+ * writes one settlement row that gives back the difference, charges more, or gives back all of it; that row is the only
+ * sign that the job is settled.
+ * @param jobId - The studio's id of the job.
+ * @param rows - Ledger rows, newest first or in any order.
+ * @returns `unknown` when no hold of the job is among the rows (the credit gate was off, or the row is not in the rows
+ *   read); `estimated` while only the hold is there; `refunded` when all of it came back; `settled` otherwise.
+ */
+export function costOfJob(jobId: string, rows: readonly LedgerRow[]): Cost {
+  const mine = rows.filter(row => row.jobId === jobId)
+  const held = -mine.filter(row => row.kind === 'hold').reduce((sum, row) => sum + row.amountFen, 0)
+  if (!(held > 0)) return { state: 'unknown' }
+  const settlements = mine.filter(row => row.kind === 'settle' || row.kind === 'refund')
+  if (settlements.length === 0) return { state: 'estimated', fen: held }
+  const cost = held - settlements.reduce((sum, row) => sum + row.amountFen, 0)
+  if (cost < 0) return { state: 'unknown' }
+  return cost === 0 ? { state: 'refunded', fen: held } : { state: 'settled', fen: cost }
+}
+
+/**
+ * The cost of a job read from the signed-in account's ledger. The connection returns only the newest 50 rows, so the
+ * cost of an older job is unknown.
+ * @param readLedger - Reads the newest rows of the account's ledger.
+ * @returns A function for the `cost` argument of {@link jingliuProvider}.
+ */
+export function ledgerCost(readLedger: () => Promise<readonly LedgerRow[]>): (jobId: string) => Promise<Cost> {
+  return async jobId => costOfJob(jobId, await readLedger())
+}
+
+/**
  * A provider that reads jobs and shots from the studio.
  * @param read - Runs a read workflow of the signed-in account.
- * @param cost - Reads what a job cost. Without it the cost of a job is unknown; the studio's ledger answer does not name
- *   the job yet, so there is no honest default.
+ * @param cost - Reads what a job cost, usually {@link ledgerCost}. Without it the cost of a job is unknown.
  * @returns The provider.
  */
 export function jingliuProvider(read: StudioRead, cost: (jobId: string) => Promise<Cost> = () => Promise.resolve({ state: 'unknown' })): Provider {

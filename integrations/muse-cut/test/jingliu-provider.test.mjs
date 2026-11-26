@@ -1,7 +1,7 @@
 // The studio as a provider: what it reads, and what it refuses to guess. Run with: node --test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { jingliuProvider } from '../src/jingliu-provider.ts'
+import { costOfJob, jingliuProvider, ledgerCost } from '../src/jingliu-provider.ts'
 
 /** A studio that answers each read workflow from a table, and remembers what it was asked. */
 function studio(answers) {
@@ -48,4 +48,35 @@ test('the video of a shot is its address and its length in milliseconds, or noth
 test('without a way to read the ledger the cost of a job is unknown, never 0', async () => {
   assert.deepEqual(await jingliuProvider(studio({}).read).cost('j1'), { state: 'unknown' })
   assert.deepEqual(await jingliuProvider(studio({}).read, async () => ({ state: 'settled', fen: 860 })).cost('j1'), { state: 'settled', fen: 860 })
+})
+
+const row = (kind, amountFen, jobId) => (jobId === undefined ? { kind, amountFen } : { kind, amountFen, jobId })
+
+test('what a job cost is read from the rows that name it', () => {
+  assert.deepEqual(costOfJob('j1', []), { state: 'unknown' }, 'no hold: the gate was off or the row is older than the rows read, so not 0')
+  assert.deepEqual(costOfJob('j1', [row('hold', -900, 'j1')]), { state: 'estimated', fen: 900 }, 'held, not settled yet')
+  assert.deepEqual(costOfJob('j1', [row('settle', 40, 'j1'), row('hold', -900, 'j1')]), { state: 'settled', fen: 860 }, 'the difference came back')
+  assert.deepEqual(costOfJob('j1', [row('hold', -900, 'j1'), row('settle', 0, 'j1')]), { state: 'settled', fen: 900 }, 'a settlement of 0 still settles')
+  assert.deepEqual(costOfJob('j1', [row('hold', -900, 'j1'), row('settle', -300, 'j1')]), { state: 'settled', fen: 1200 }, 'more was charged than held')
+  assert.deepEqual(costOfJob('j1', [row('hold', -900, 'j1'), row('settle', 900, 'j1')]), { state: 'refunded', fen: 900 }, 'a failed job gives all of it back')
+})
+
+test('rows of other jobs, and rows without a job, are not counted', () => {
+  const rows = [row('hold', -500, 'j2'), row('grant', 100000), row('spend', -25), row('hold', -900, 'j1'), row('settle', 40, 'j2')]
+  assert.deepEqual(costOfJob('j1', rows), { state: 'estimated', fen: 900 })
+  assert.deepEqual(costOfJob('j2', rows), { state: 'settled', fen: 460 })
+  assert.deepEqual(costOfJob('j3', rows), { state: 'unknown' })
+})
+
+test('rows that do not add up are unknown, not a guess', () => {
+  assert.deepEqual(costOfJob('j1', [row('hold', -900, 'j1'), row('settle', 1200, 'j1')]), { state: 'unknown' }, 'more came back than was held')
+  assert.deepEqual(costOfJob('j1', [row('hold', 900, 'j1')]), { state: 'unknown' }, 'a hold that adds money')
+})
+
+test('the provider takes its cost from the ledger it is given', async () => {
+  let reads = 0
+  const provider = jingliuProvider(studio({}).read, ledgerCost(async () => { reads += 1; return [row('hold', -900, 'j1'), row('settle', 40, 'j1')] }))
+  assert.deepEqual(await provider.cost('j1'), { state: 'settled', fen: 860 })
+  assert.deepEqual(await provider.cost('j2'), { state: 'unknown' })
+  assert.equal(reads, 2)
 })
