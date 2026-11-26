@@ -75,10 +75,19 @@ it('carries every sentence of the resident short-drama prompt into the lean pers
 
 // 2026-11-26: a cloud Bot told to read a file in the owner's Mac folder searched only its own disk, never tried ssh,
 // built three Feishu groups on a guessed rule and then said the Mac was out of reach.
-it('tells the lean persona it may run in the cloud and to reach the computer a named file is on before acting', async () => {
-  const persona = compact(prefix(await rows('short-drama-v2')))
-  expect(persona).toContain(compact('在用户的电脑上或云端工作区里工作。'))
-  expect(persona).toContain(compact('用户要你先看某个文件时先看完再动手；本机没有，就想它在哪台电脑上，能连就连（如 ~/.ssh/config 里的主机）；没试过不说“访问不到”，进不去先说明试了什么、卡在哪，再动手。'))
+it('leaves the machine to the probed context and keeps the look-first and try-first habits in the lean persona', async () => {
+  const lean = await rows('short-drama-v2')
+  const persona = compact(prefix(lean))
+  expect(persona.startsWith(compact('你是 Muse 里的短剧创作与制作 Agent。# 工作方式'))).toBe(true)
+  expect(persona).not.toContain('用户的电脑上工作')
+  expect(persona).toContain(compact('先看用户指的地方再动手；拿不准先试，做不到说清原因。'))
+  const machine = lean.find(row => row.id === 'muse-machine-context')
+  expect(machine?.name).toBe('@deepseek-ai/dsh-desktop-host/machine-context')
+  // The deployment words the note; the preset only names the commands worth reporting.
+  expect(machine?.config).toEqual({
+    note: { __jsExpr: "process.env.MUSE_MACHINE_NOTE || ''" },
+    tools: ['ssh', 'scp', 'rsync', 'git', 'python3', 'node', 'ffmpeg', 'lark-cli'],
+  })
 })
 
 it('mounts the craft skills instead of the resident guidance rows and keeps them restorable', async () => {
@@ -87,7 +96,7 @@ it('mounts the craft skills instead of the resident guidance rows and keeps them
   expect(lean.map(row => row.id)).not.toContain('short-drama-guidance')
   expect(lean.map(row => row.id)).not.toContain('editing-policy')
   expect(lean.find(row => row.id === 'muse-craft')?.name).toBe('@deepseek-ai/dsh-desktop-host/craft')
-  const others = (list: Row[]): string[] => list.map(row => row.id).filter(id => !['short-drama-guidance', 'editing-policy', 'muse-craft'].includes(id))
+  const others = (list: Row[]): string[] => list.map(row => row.id).filter(id => !['short-drama-guidance', 'editing-policy', 'muse-craft', 'muse-machine-context'].includes(id))
   expect(others(lean)).toEqual(others(full))
   const names = Craft.readCraftSkills().map(skill => skill.name)
   expect(names).toContain('muse-script-refine')

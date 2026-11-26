@@ -12,6 +12,9 @@
       "path": "../../packages/session/working-directory"
     },
     {
+      "path": "../../packages/shell/shell"
+    },
+    {
       "path": "../../packages/storage/storage-domain"
     },
     {
