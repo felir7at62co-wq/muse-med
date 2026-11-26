@@ -2,7 +2,7 @@
 +++ b/src/native/app-source.js
 @@ -13 +12,0 @@
 -const sdkPlayback = require('./sdk-playback');
-@@ -819,18 +818,2 @@
+@@ -818,18 +817,2 @@
 -async function resolveSdkAppPlayUrl(vid, options, onFailure) {
 -    const sdkResult = await sdkPlayback.resolveSdkPlayback(vid, {
 -        signal: options.signal, contentType: options.contentType, onError: onFailure,
@@ -25,87 +25,60 @@
 +    return null;
 --- a/src/native/hongguo.js
 +++ b/src/native/hongguo.js
-@@ -910 +910 @@
--        return result;
-+        if (result?.url) return result;
-@@ -932,5 +932,8 @@
-       } catch (error) {
-         throwIfAborted(signal);
-         if (error.code === 'ERR_CANCELED') throw error;
-+        if (error.code === 'DEVICE_REJECTED') {
-+          throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
-+        }
-         sources.push(sourceFailure('openhongguo', error));
-       }
+@@ -1080 +1080 @@
+-          return result;
++          if (result?.url) return result;
+@@ -1104,0 +1105,3 @@
++          if (error.code === 'DEVICE_REJECTED' && !attemptSignal.aborted) {
++            throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
++          }
 --- a/src/native/openhongguo-source.js
 +++ b/src/native/openhongguo-source.js
-@@ -10,0 +11,2 @@
+@@ -7 +7 @@
+-const { throwIfAborted, withAbort } = require('./request-signal');
++const { abortError, throwIfAborted } = require('./request-signal');
+@@ -12,0 +13,14 @@
 +let activeSignal;
-+let pending = Promise.resolve();
-@@ -25 +27 @@
++let pendingLookup = Promise.resolve();
++
++async function withAbort(promise, signal) {
++    try {
++        const result = await promise;
++        throwIfAborted(signal);
++        return result;
++    } catch (error) {
++        throwIfAborted(signal);
++        throw error;
++    }
++}
++
+@@ -34 +48 @@
 -  loadSdk = () => import('openhongguo'),
 +  loadSdk = () => import('./openhongguo/index.js'),
-@@ -34,2 +36,2 @@
+@@ -43,2 +57,2 @@
 -        .then(({ createClient, fileProfileStore }) => createClient({
 -          profile: fileProfileStore(getProfilePath()),
 +        .then(({ createClient, memoryProfileStore }) => createClient({
 +          profile: memoryProfileStore(),
-@@ -54,0 +57 @@
-+      signal: activeSignal,
-@@ -90,13 +93,9 @@
--function withAbort(promise, signal) {
--  if (!signal) return promise;
--  throwIfAborted(signal);
--  return new Promise((resolve, reject) => {
--    const abort = () => {
--      cleanup();
--      reject(abortError(signal));
--    };
--    const cleanup = () => signal.removeEventListener('abort', abort);
--    signal.addEventListener('abort', abort, { once: true });
--    promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
--    if (signal.aborted) abort();
--  });
-+async function withAbort(promise, signal) {
-+  try {
-+    const result = await promise;
-+    throwIfAborted(signal);
-+    return result;
-+  } catch (error) {
-+    throwIfAborted(signal);
-+    throw error;
-+  }
-@@ -181 +180 @@
+@@ -205 +219 @@
 -  async function resolve(vid, options = {}) {
 +  async function resolveOne(vid, options = {}) {
-@@ -196,8 +195 @@
--      if (error?.code === 'DEVICE_REJECTED' && typeof client.resetDevice === 'function') {
--        await withAbort(client.resetDevice(), options.signal).catch(() => {});
--        try {
--          result = await withAbort(client.resolvePlayback(String(vid)), options.signal);
--        } catch (retryError) {
--          throw noteFailure(retryError);
--        }
--      } else throw error;
-+      throw error;
-@@ -218,0 +211,21 @@
+@@ -243,0 +258,19 @@
 +  function resolve(vid, options = {}) {
 +    let started = false;
 +    let rejectWaiting;
 +    const cancelled = new Promise((resolve, reject) => { rejectWaiting = reject; });
-+    const cancelWaiting = () => {
-+      if (!started) rejectWaiting(abortError(options.signal));
-+    };
++    const cancelWaiting = () => { if (!started) rejectWaiting(abortError(options.signal)); };
 +    options.signal?.addEventListener('abort', cancelWaiting, { once: true });
-+    const task = pending.then(async () => {
++    const task = pendingLookup.then(async () => {
 +      started = true;
 +      options.signal?.removeEventListener('abort', cancelWaiting);
 +      throwIfAborted(options.signal);
 +      activeSignal = options.signal;
-+      try { return await resolveOne(vid, options); }
++      try { return await resolveOne(vid, { ...options, signal: activeSignal }); }
 +      finally { activeSignal = undefined; }
 +    });
-+    pending = task.catch(() => {});
++    pendingLookup = task.catch(() => {});
 +    if (options.signal?.aborted) cancelWaiting();
 +    return Promise.race([task, cancelled]);
 +  }

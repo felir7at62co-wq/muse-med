@@ -1,4 +1,4 @@
-/* GPL-3.0: https://github.com/jackotom/hongguo-drama f31d87437a77e9b1b3fa8dfd81c9cecee52296eb; corresponding source: source.tar.gz */
+/* GPL-3.0: https://github.com/jackotom/hongguo-drama d71d6472056969493a2aedff05d5e8662369efbe; corresponding source: source.tar.gz */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -17174,11 +17174,17 @@ var require_web_media_guard = __commonJS({
     globalV6.addSubnet("::ffff:0:0", 96, "ipv6");
     var fakeV4 = new BlockList();
     fakeV4.addSubnet("198.18.0.0", 15, "ipv4");
+    var fakeV6 = new BlockList();
+    fakeV6.addSubnet("fc00::", 18, "ipv6");
+    fakeV6.addSubnet("::ffff:198.18.0.0", 111, "ipv6");
     function isPublicAddress(address) {
       const family = isIP(address);
       return family === 4 ? !blocked.check(address, "ipv4") : family === 6 && globalV6.check(address, "ipv6") && !blocked.check(address, "ipv6");
     }
-    var isFakeAddress = (address) => isIP(address) === 4 && fakeV4.check(address, "ipv4");
+    function isFakeAddress(address) {
+      const family = isIP(address);
+      return family === 4 ? fakeV4.check(address, "ipv4") : family === 6 && fakeV6.check(address, "ipv6");
+    }
     function isPublicMediaUrl2(value) {
       try {
         const url = new URL(value);
@@ -17311,7 +17317,7 @@ var require_request_signal = __commonJS({
     function throwIfAborted2(signal) {
       if (signal?.aborted) throw abortError2(signal);
     }
-    function boundedSignal(parent, timeout) {
+    function boundedSignal2(parent, timeout) {
       const controller = new AbortController();
       const timeoutReason = () => Object.assign(new Error("App \u7247\u6E90\u8BF7\u6C42\u8D85\u65F6"), { name: "TimeoutError" });
       const abort = () => controller.abort(parent?.reason?.name === "TimeoutError" ? timeoutReason() : void 0);
@@ -17345,7 +17351,30 @@ var require_request_signal = __commonJS({
       ].includes(code)) return "TLS";
       return void 0;
     }
-    module2.exports = { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal, networkFailure };
+    function withAbort(promise, signal) {
+      if (!signal) return promise;
+      throwIfAborted2(signal);
+      return new Promise((resolve, reject) => {
+        const abort = () => {
+          cleanup();
+          reject(abortError2(signal));
+        };
+        const cleanup = () => signal.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
+        Promise.resolve(promise).then((value) => {
+          cleanup();
+          resolve(value);
+        }, (error) => {
+          cleanup();
+          reject(error);
+        });
+        if (signal.aborted) abort();
+      });
+    }
+    function createAbortController() {
+      return new AbortController();
+    }
+    module2.exports = { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal: boundedSignal2, networkFailure, withAbort, createAbortController };
   }
 });
 
@@ -19260,10 +19289,11 @@ var require_playback_device = __commonJS({
   "src/native/playback-device.js"(exports2, module2) {
     var crypto2 = require("node:crypto");
     var { gzipSync } = require("node:zlib");
-    var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal, networkFailure } = require_request_signal();
+    var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal: boundedSignal2, networkFailure, withAbort, createAbortController } = require_request_signal();
     var REGISTER_URL = "https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1";
     var KDF_SALT = Buffer.from("4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58", "hex");
     var registration;
+    var registrationState = null;
     var retryAfter = 0;
     var registrationRetryAfter = 0;
     var lastRegistrationFailure;
@@ -19281,7 +19311,7 @@ var require_playback_device = __commonJS({
         registrationFailure: lastRegistrationFailure,
         ...lastNetworkFailure ? { networkFailure: lastNetworkFailure } : {}
       });
-      const request = boundedSignal(signal, 8e3);
+      const request = boundedSignal2(signal, 8e3);
       try {
         throwIfAborted2(request.signal);
         const now = Date.now();
@@ -19391,19 +19421,52 @@ var require_playback_device = __commonJS({
       }
     }
     function getPlaybackDevice(requestJson, { signal } = {}) {
+      if (signal?.aborted) return Promise.reject(abortError2(signal));
       if (retryAfter && Date.now() >= retryAfter) {
         registration = void 0;
+        registrationState = null;
         retryAfter = 0;
       }
-      registration ||= Promise.resolve().then(() => registerPlaybackDevice(requestJson, { signal })).catch((error) => {
-        if (error.code === "ERR_CANCELED") registration = void 0;
-        else retryAfter = Date.now() + 1e4;
-        throw error;
+      if (!registration) {
+        const controller = createAbortController();
+        const state2 = { controller, waiters: 0, settled: false };
+        registrationState = state2;
+        registration = Promise.resolve().then(() => registerPlaybackDevice(requestJson, { signal: controller.signal })).then((value) => {
+          state2.settled = true;
+          return value;
+        }, (error) => {
+          state2.settled = true;
+          if (registrationState === state2) registrationState = null;
+          if (error.code === "ERR_CANCELED") registration = void 0;
+          else retryAfter = Date.now() + 1e4;
+          throw error;
+        });
+      }
+      const state = registrationState;
+      if (!signal) {
+        if (state && !state.settled) state.waiters++;
+        return registration;
+      }
+      if (!state || state.settled) return withAbort(registration, signal);
+      state.waiters++;
+      let released = false;
+      const releaseWaiter = (aborted) => {
+        if (released) return;
+        released = true;
+        state.waiters = Math.max(0, state.waiters - 1);
+        if (aborted && !state.settled && state.waiters === 0) state.controller.abort();
+      };
+      const onAbort = () => releaseWaiter(true);
+      signal.addEventListener("abort", onAbort, { once: true });
+      return withAbort(registration, signal).finally(() => {
+        signal.removeEventListener("abort", onAbort);
+        releaseWaiter(false);
       });
-      return registration;
     }
     function resetPlaybackDevice() {
+      registrationState?.controller?.abort();
       registration = void 0;
+      registrationState = null;
       retryAfter = 0;
       registrationRetryAfter = 0;
       lastRegistrationFailure = void 0;
@@ -19434,7 +19497,7 @@ var require_source_policy = __commonJS({
     var activePolicy = Object.freeze({ revision: 0, routes: Object.freeze([]) });
     function safeUrl(value) {
       const url = new URL(String(value || ""));
-      if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || !SAFE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+      if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || url.search || !SAFE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
         throw new Error("\u52A8\u6001\u53D6\u6E90\u5730\u5740\u4E0D\u662F\u53D7\u652F\u6301\u7684\u7EA2\u679C\u5B98\u65B9 HTTPS \u57DF\u540D");
       }
       url.hash = "";
@@ -19454,7 +19517,7 @@ var require_source_policy = __commonJS({
         if (label === "\u67E5\u8BE2\u5B57\u6BB5" && PROTECTED_QUERY_FIELDS.has(key)) throw new Error(`\u4E0D\u5141\u8BB8\u52A8\u6001\u8986\u76D6\u8EAB\u4EFD\u6216\u65F6\u95F4\u5B57\u6BB5 ${key}`);
         if (!["string", "number", "boolean"].includes(typeof raw)) throw new Error(`${label}\u5B57\u6BB5\u503C\u7C7B\u578B\u65E0\u6548`);
         const text = String(raw);
-        if (text.length > MAX_VALUE_LENGTH) throw new Error(`${label}\u5B57\u6BB5\u503C\u8FC7\u957F`);
+        if (text.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(text)) throw new Error(`${label}\u5B57\u6BB5\u503C\u65E0\u6548`);
         result[key] = raw;
       }
       return result;
@@ -20114,7 +20177,7 @@ var require_app_source = __commonJS({
     var sourcePolicy = require_source_policy();
     var { signPlayer } = require_playback_signature();
     var { signPlaybackV5 } = require_playback_v5();
-    var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal, networkFailure } = require_request_signal();
+    var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal: boundedSignal2, networkFailure } = require_request_signal();
     var sm3 = require_sm3();
     var { normalizeDownloadQuality: normalizeDownloadQuality2, meetsDownloadQuality } = require_download_quality();
     var localId = () => String(1000000000000000n + BigInt("0x" + crypto2.randomBytes(6).toString("hex")));
@@ -20131,6 +20194,7 @@ var require_app_source = __commonJS({
     var playbackV8Probe = null;
     var V8_EMPTY_COOLDOWN_MS = 60 * 1e3;
     var VIDEO_API = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/";
+    var VIDEO_DETAIL_API = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/";
     var VIDEO_TAB_API = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/";
     var PLAYER_API = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1";
     var PRELOAD_API = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1";
@@ -21214,7 +21278,7 @@ var require_app_source = __commonJS({
         if (preferred) return preferred;
       }
       const previousRejection = playbackRejection;
-      const v8Probe = options.preferSdk ? null : beginPlaybackV8Probe();
+      const v8Probe = options.preferSdk || !allowSdk ? null : beginPlaybackV8Probe();
       let v8ProbeSettled = false;
       const settleV8Probe = (state) => {
         if (v8ProbeSettled || !v8Probe?.settle) return;
@@ -21229,6 +21293,7 @@ var require_app_source = __commonJS({
         const preferred = await trySdk();
         if (preferred) return preferred;
       }
+      const v8Options = allowSdk ? options : { ...options, v8Fallback: true };
       const pending = playbackQueue.then(async () => {
         throwIfAborted2(options.signal);
         if (playbackRejection !== previousRejection) throw playbackRejection;
@@ -21250,7 +21315,7 @@ var require_app_source = __commonJS({
           }
           for (; ; ) {
             try {
-              const result = await fetchAppPlayUrlFresh(vid, options);
+              const result = await fetchAppPlayUrlFresh(vid, v8Options);
               if (sdkFailure) result.sdkFailure = sdkFailure;
               return result;
             } catch (error) {
@@ -21261,6 +21326,7 @@ var require_app_source = __commonJS({
                 settleV8Probe("skip");
                 throw error;
               }
+              if (empty && !allowSdk) throw error;
               if (identityRotated || !empty && !rejected) throw error;
               if (empty && Date.now() - playbackIdentityResetAt < 3e4) throw error;
               playbackDevice.resetPlaybackDevice?.();
@@ -21323,7 +21389,7 @@ var require_app_source = __commonJS({
       const identity = await getIdentity(requestJson, { signal: options.signal });
       throwIfAborted2(options.signal);
       const deadline = Date.now() + 12e3;
-      const request = boundedSignal(options.signal, 12e3);
+      const request = boundedSignal2(options.signal, 12e3);
       const { signal } = request;
       try {
         const policyRevision = sourcePolicy.getPolicy().revision;
@@ -21350,7 +21416,7 @@ var require_app_source = __commonJS({
         ]);
         const preferred = candidates.find((route) => route.id === preferredPlaybackRoute);
         const routes = preferred ? [preferred, ...candidates.filter((route) => route !== preferred)] : candidates;
-        let response, lastError, successfulRoute = "";
+        let response, lastError, successfulRoute = "", model = null;
         const rememberPreferredRoute = () => Promise.resolve().then(() => {
           if (!signal.aborted && successfulRoute) preferredPlaybackRoute = successfulRoute;
         });
@@ -21381,26 +21447,27 @@ var require_app_source = __commonJS({
             }
           }
           if (!response) continue;
-          const businessCode2 = Number(response.Code || response.code || 0);
-          if (businessCode2 !== 0) {
+          const businessCode = Number(response.Code || response.code || 0);
+          if (businessCode !== 0) {
             lastError = Object.assign(new Error("App \u63A5\u53E3\u6682\u672A\u63D0\u4F9B\u672C\u96C6\u64AD\u653E\u4FE1\u606F"), {
               code: "BUSINESS_REJECTED",
-              businessCode: businessCode2
+              businessCode
             });
             throw lastError;
           }
-          const entries2 = response.data?.[contentType] ?? response.data?.video_model_data ?? response.data;
-          const entry2 = entries2?.[vid];
-          const candidate = typeof entry2?.video_model === "string" ? jsonBody(entry2.video_model) : entry2?.video_model;
+          const entries = response.data?.[contentType] ?? response.data?.video_model_data ?? response.data;
+          const entry = entries?.[vid];
+          const candidate = typeof entry?.video_model === "string" ? jsonBody(entry.video_model) : entry?.video_model;
           if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
             throw Object.assign(new Error("App \u63A5\u53E3\u672A\u8FD4\u56DE\u6240\u9009\u5206\u96C6\uFF0C\u5DF2\u505C\u6B62\u53D6\u5740"), {
-              code: entry2?.video_model ? "INVALID_RESPONSE" : "MISSING_MODEL"
+              code: entry?.video_model ? "INVALID_RESPONSE" : "MISSING_MODEL"
             });
           }
+          model = candidate;
           successfulRoute = routeCandidate.id;
           break;
         }
-        if (!response) {
+        if (!response || !model) {
           throw lastError || Object.assign(new Error("App \u63A5\u53E3\u8FD4\u56DE\u7A7A\u54CD\u5E94\uFF08HTTP 200\uFF09\uFF0C\u539F\u56E0\u5C1A\u672A\u786E\u8BA4"), {
             code: "EMPTY_RESPONSE",
             status: 200,
@@ -21409,15 +21476,6 @@ var require_app_source = __commonJS({
         }
         playbackV8CooldownUntil = 0;
         playbackEmptyRounds = 0;
-        const businessCode = Number(response.Code || response.code || 0);
-        if (businessCode !== 0) throw Object.assign(new Error("App \u63A5\u53E3\u6682\u672A\u63D0\u4F9B\u672C\u96C6\u64AD\u653E\u4FE1\u606F"), {
-          code: "BUSINESS_REJECTED",
-          businessCode
-        });
-        const entries = response.data?.[contentType] ?? response.data?.video_model_data ?? response.data;
-        const entry = entries?.[vid];
-        const model = typeof entry?.video_model === "string" ? jsonBody(entry.video_model) : entry?.video_model;
-        if (!model || typeof model !== "object" || Array.isArray(model)) throw Object.assign(new Error("App \u63A5\u53E3\u672A\u8FD4\u56DE\u6240\u9009\u5206\u96C6\uFF0C\u5DF2\u505C\u6B62\u53D6\u5740"), { code: entry?.video_model ? "INVALID_RESPONSE" : "MISSING_MODEL" });
         const inline = model.video_list && typeof model.video_list === "object" && Object.keys(model.video_list).length > 0;
         const readFallback = async ({ codec = "", forceCodec = "" } = {}) => {
           let fallback = parseFallback(model.fallback_api);
@@ -21473,6 +21531,7 @@ var require_app_source = __commonJS({
               rememberPreferredRoute();
               return parsed;
             } catch (fallbackError) {
+              throwIfAborted2(signal);
               lastError2 = fallbackError;
             }
           }
@@ -21575,7 +21634,115 @@ var require_app_source = __commonJS({
         } : {}
       });
     }
-    module2.exports = { fetchAppPlayUrl, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+    function videoDetailRequest(identity, seriesId) {
+      const payload = JSON.stringify({
+        series_id: String(seriesId),
+        biz_param: {
+          caller_scene: "single_col",
+          detail_page_version: 0,
+          from_video_id: "",
+          need_all_video_definition: false,
+          need_mp4_align: false,
+          source: 4,
+          video_id_type: 1
+        }
+      });
+      const body = gzipSync(Buffer.from(payload));
+      return signedRoute(VIDEO_DETAIL_API, {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74532",
+        version_name: "7.4.5.32",
+        update_version_code: "74532",
+        manifest_version_code: "74532",
+        os: "android",
+        ssmix: "a",
+        channel: "update_64",
+        device_platform: "android",
+        device_type: "25053RT47C",
+        device_brand: "Redmi",
+        os_version: "16",
+        os_api: "36",
+        ac: "wifi",
+        language: "zh",
+        host_abi: "arm64-v8a",
+        iid: identity.iid,
+        cdid: identity.cdid,
+        device_id: identity.device_id
+      }, body, { auth: "v5" }, { field21: 312 });
+    }
+    function safeDetailCover(value) {
+      const url = str(value).trim();
+      return /^https?:\/\//i.test(url) ? url : "";
+    }
+    function detailContentType(value, fallback = "1004") {
+      const normalized = String(value ?? "");
+      return ["1001", "1004"].includes(normalized) ? normalized : fallback;
+    }
+    async function fetchAppEpisodeList(seriesId, options = {}) {
+      throwIfAborted2(options.signal);
+      const sid = String(seriesId || "");
+      if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error("\u7EA2\u679C\u5267\u96C6\u7F16\u53F7\u65E0\u6548"), { code: "INVALID_OPTIONS" });
+      const deadline = Number(options.deadline) || Date.now() + 9e3;
+      if (deadline <= Date.now()) throw Object.assign(new Error("App \u8BE6\u60C5\u8BF7\u6C42\u8D85\u65F6"), { code: "ETIMEDOUT" });
+      const identity = await playbackDevice.registerPlaybackDevice(requestJson, { signal: options.signal });
+      throwIfAborted2(options.signal);
+      const req = videoDetailRequest(identity, sid);
+      const response = await requestJson(req.url, {
+        method: "POST",
+        headers: req.headers,
+        data: req.body,
+        maxContentLength: 8 * 1024 * 1024,
+        preserveLargeIntegerFields: ["series_id", "vid"]
+      }, deadline, options.signal);
+      throwIfAborted2(options.signal);
+      if (!response || Number(response.code) !== 0) {
+        throw Object.assign(new Error("App \u8BE6\u60C5\u63A5\u53E3\u62D2\u7EDD\u8BF7\u6C42"), { code: "BUSINESS_REJECTED" });
+      }
+      const vd = response.data?.video_data;
+      if (!vd || String(vd.series_id || "") !== sid) {
+        throw Object.assign(new Error("App \u8BE6\u60C5\u8FD4\u56DE\u7684\u5267\u96C6\u4E0E\u8BF7\u6C42\u4E0D\u4E00\u81F4"), { code: "INVALID_RESPONSE" });
+      }
+      const rows = Array.isArray(vd.video_list) ? vd.video_list : [];
+      if (!rows.length) throw Object.assign(new Error("App \u8BE6\u60C5\u5206\u96C6\u5217\u8868\u4E3A\u7A7A"), { code: "INVALID_RESPONSE" });
+      const requestedType = detailContentType(options.content_type || options.contentType, "");
+      const seriesType = detailContentType(vd.content_type, "");
+      const seriesTitle = typeof vd.series_title === "string" && vd.series_title ? vd.series_title : "\u672A\u547D\u540D\u77ED\u5267";
+      const seriesCover = safeDetailCover(vd.series_cover || vd.cover_url);
+      const episodes = rows.map((item, index) => {
+        const vid = String(item?.vid || "");
+        if (!/^\d{1,30}$/.test(vid) || item?.series_id != null && String(item.series_id) !== sid) {
+          throw Object.assign(new Error("App \u8BE6\u60C5\u5206\u96C6\u6570\u636E\u5F02\u5E38"), { code: "INVALID_RESPONSE" });
+        }
+        const contentType = requestedType || detailContentType(item?.content_type, seriesType || "1004");
+        return {
+          vid,
+          vid_index: Number(item.vid_index) > 0 ? Number(item.vid_index) : index + 1,
+          title: typeof item.title === "string" ? item.title : "",
+          series_id: sid,
+          series_title: seriesTitle,
+          cover: safeDetailCover(item.cover_url || item.series_cover) || seriesCover,
+          content_type: contentType,
+          web_available: null,
+          locked: item.disable_play === true
+        };
+      }).sort((a, b) => a.vid_index - b.vid_index);
+      if (new Set(episodes.map((item) => item.vid)).size !== episodes.length || Number(vd.episode_cnt) > episodes.length) {
+        throw Object.assign(new Error("App \u8BE6\u60C5\u5206\u96C6\u5217\u8868\u4E0D\u5B8C\u6574"), { code: "INVALID_RESPONSE" });
+      }
+      return {
+        series_id: sid,
+        series_title: seriesTitle,
+        cover: seriesCover || episodes[0] && episodes[0].cover || "",
+        description: typeof vd.series_intro === "string" ? vd.series_intro : "",
+        content_type: requestedType || seriesType || episodes[0]?.content_type || "1004",
+        total: episodes.length,
+        web_accessible_episodes: null,
+        episodes,
+        source: "app"
+      };
+    }
+    module2.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
   }
 });
 
@@ -21681,6 +21848,7 @@ var require_hongguo_creator_album = __commonJS({
 var require_openhongguo_source = __commonJS({
   "src/native/openhongguo-source.js"(exports2, module2) {
     "use strict";
+    var os = require("node:os");
     var path2 = require("node:path");
     var axios2 = require_axios();
     var { abortError: abortError2, throwIfAborted: throwIfAborted2 } = require_request_signal();
@@ -21688,13 +21856,32 @@ var require_openhongguo_source = __commonJS({
     var { isPublicMediaUrl: isPublicMediaUrl2 } = require_web_media_guard();
     var ANONYMOUS_LIMIT_COOLDOWN_MS = 6e4;
     var activeSignal;
-    var pending = Promise.resolve();
+    var pendingLookup = Promise.resolve();
+    async function withAbort(promise, signal) {
+      try {
+        const result = await promise;
+        throwIfAborted2(signal);
+        return result;
+      } catch (error) {
+        throwIfAborted2(signal);
+        throw error;
+      }
+    }
+    function isSafeHttpsMediaUrl(value) {
+      if (!isPublicMediaUrl2(value)) return false;
+      try {
+        return new URL(String(value)).protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
     function profilePath() {
       try {
         const { app } = require("electron");
         return path2.join(app.getPath("userData"), "openhongguo", "anonymous.json");
       } catch {
-        const base = process.platform === "darwin" ? path2.join(process.env.HOME || "", "Library", "Application Support") : process.env.XDG_CONFIG_HOME || path2.join(process.env.HOME || "", ".config");
+        const home = os.homedir() || "";
+        const base = process.platform === "win32" ? process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local") : process.platform === "darwin" ? path2.join(home, "Library", "Application Support") : process.env.XDG_CONFIG_HOME || path2.join(home, ".config");
         return path2.join(base, "openhongguo", "anonymous.json");
       }
     }
@@ -21703,38 +21890,47 @@ var require_openhongguo_source = __commonJS({
       createTransport = axiosTransport,
       getProfilePath = profilePath
     } = {}) {
-      let pending2 = null;
+      let pending = null;
       return async () => {
-        if (!pending2) {
-          pending2 = Promise.resolve().then(loadSdk).then(({ createClient, memoryProfileStore }) => createClient({
+        if (!pending) {
+          pending = Promise.resolve().then(loadSdk).then(({ createClient, memoryProfileStore }) => createClient({
             profile: memoryProfileStore(),
             transport: createTransport(),
             retryAttempts: 1,
             deviceResets: 0,
             timeoutMs: 15e3
           })).catch((error) => {
-            pending2 = null;
+            pending = null;
             throw error;
           });
         }
-        return pending2;
+        return pending;
       };
     }
     var defaultClient = createLazyClient();
     function axiosTransport({ request = axios2, timeout = 15e3 } = {}) {
       return async (req) => {
+        const requestHeaders = { ...req.headers || {} };
+        for (const name of Object.keys(requestHeaders)) {
+          if (name.toLowerCase() === "accept-encoding") delete requestHeaders[name];
+        }
+        requestHeaders["Accept-Encoding"] = "gzip";
         const response = await request({
-          signal: activeSignal,
           method: req.method || "GET",
           url: req.url,
-          headers: req.headers,
+          headers: requestHeaders,
           ...req.body?.length ? { data: Buffer.from(req.body) } : {},
+          ...req.signal ? { signal: req.signal } : {},
           responseType: "arraybuffer",
           responseEncoding: null,
           transformResponse: [(data) => data],
           decompress: false,
           maxContentLength: 8 * 1024 * 1024,
           maxRedirects: 5,
+          beforeRedirect: (options, response2, request2) => {
+            const target = response2?.headers?.location ? new URL(response2.headers.location, request2?.url || req.url).href : `${options.protocol || ""}//${options.hostname || ""}${options.port ? `:${options.port}` : ""}${options.path || "/"}`;
+            if (!isPublicMediaUrl2(target)) throw Object.assign(new Error("openhongguo \u91CD\u5B9A\u5411\u5730\u5740\u4E0D\u5B89\u5168"), { code: "SECURITY_BLOCKED" });
+          },
           timeout,
           validateStatus: () => true
         });
@@ -21759,16 +21955,6 @@ var require_openhongguo_source = __commonJS({
         };
       };
     }
-    async function withAbort(promise, signal) {
-      try {
-        const result = await promise;
-        throwIfAborted2(signal);
-        return result;
-      } catch (error) {
-        throwIfAborted2(signal);
-        throw error;
-      }
-    }
     function streamPixels(stream) {
       const pair = [stream?.width, stream?.height].map(Number);
       return pair.every((value) => Number.isFinite(value) && value > 0) ? Math.min(...pair) : 0;
@@ -21782,7 +21968,7 @@ var require_openhongguo_source = __commonJS({
           stream,
           pixels: streamPixels(stream),
           codec,
-          safeUrls: [stream.url, stream.backup_url].filter((url) => isPublicMediaUrl2(url)),
+          safeUrls: [stream.url, stream.backup_url].filter((url) => isSafeHttpsMediaUrl(url)),
           codecRank: ["h264", "avc", "avc1"].includes(codec) ? 0 : ["bytevc1", "hvc1", "hev1", "hevc", "h265"].includes(codec) ? 1 : 9
         };
       }).filter((row) => row.codecRank < 9 && row.safeUrls.length > 0).filter((row) => requested === "auto" || allowLowerQuality || !target || row.pixels >= target).sort((a, b) => {
@@ -21807,14 +21993,14 @@ var require_openhongguo_source = __commonJS({
       return rows;
     }
     function candidateFrom(stream, playback, contentKey, vid) {
-      const urls = [stream.url, stream.backup_url].filter((url) => isPublicMediaUrl2(url));
+      const urls = [stream.url, stream.backup_url].filter((url) => isSafeHttpsMediaUrl(url));
       const codec = String(stream.codec || "").toLowerCase();
       return urls.map((url) => ({
         url,
         source: "openhongguo",
         sourceProvider: "openhongguo",
         vid: String(playback.episode_id || vid),
-        codec: ["bytevc1", "hvc1", "hev1", "hevc", "h265"].includes(codec) ? "hevc" : codec === "bytevc2" ? "bytevc2" : codec || "",
+        codec: ["bytevc1", "hvc1", "hev1", "hevc", "h265"].includes(codec) ? "hevc" : codec || "",
         format: stream.hls ? "hls" : "mp4",
         quality: stream.definition || stream.quality || "",
         width: Number(stream.width) || void 0,
@@ -21824,15 +22010,32 @@ var require_openhongguo_source = __commonJS({
         userAgent: "okhttp/4.12.0"
       }));
     }
+    function episodeContentType(value, fallback = "1004") {
+      const normalized = String(value ?? "");
+      return ["1001", "1004"].includes(normalized) ? normalized : fallback;
+    }
+    function safeCoverUrl(value) {
+      const url = String(value || "").trim();
+      return /^https?:\/\//i.test(url) ? url : "";
+    }
     function createOpenhongguoSource({
       getClient = defaultClient,
       now = Date.now,
       anonymousLimitCooldownMs = ANONYMOUS_LIMIT_COOLDOWN_MS
     } = {}) {
       let anonymousLimitedUntil = 0;
+      let resettingDevice = null;
       const noteFailure = (error) => {
         if (error?.code === "ANONYMOUS_LIMITED") anonymousLimitedUntil = now() + anonymousLimitCooldownMs;
         return error;
+      };
+      const resetDeviceOnce = (client) => {
+        if (!resettingDevice) {
+          resettingDevice = Promise.resolve().then(() => client.resetDevice()).finally(() => {
+            resettingDevice = null;
+          });
+        }
+        return resettingDevice;
       };
       async function resolveOne(vid, options = {}) {
         throwIfAborted2(options.signal);
@@ -21849,7 +22052,16 @@ var require_openhongguo_source = __commonJS({
         } catch (error) {
           throwIfAborted2(options.signal);
           noteFailure(error);
-          throw error;
+          if (error?.code === "DEVICE_REJECTED" && typeof client.resetDevice === "function") {
+            await withAbort(resetDeviceOnce(client), options.signal).catch(() => {
+            });
+            throwIfAborted2(options.signal);
+            try {
+              result = await withAbort(client.resolvePlayback(String(vid)), options.signal);
+            } catch (retryError) {
+              throw noteFailure(retryError);
+            }
+          } else throw error;
         }
         const playback = result?.playback;
         if (!playback || !Array.isArray(playback.streams) || !playback.streams.length) {
@@ -21874,23 +22086,85 @@ var require_openhongguo_source = __commonJS({
           if (!started) rejectWaiting(abortError2(options.signal));
         };
         options.signal?.addEventListener("abort", cancelWaiting, { once: true });
-        const task = pending.then(async () => {
+        const task = pendingLookup.then(async () => {
           started = true;
           options.signal?.removeEventListener("abort", cancelWaiting);
           throwIfAborted2(options.signal);
           activeSignal = options.signal;
           try {
-            return await resolveOne(vid, options);
+            return await resolveOne(vid, { ...options, signal: activeSignal });
           } finally {
             activeSignal = void 0;
           }
         });
-        pending = task.catch(() => {
+        pendingLookup = task.catch(() => {
         });
         if (options.signal?.aborted) cancelWaiting();
         return Promise.race([task, cancelled]);
       }
-      return { resolve };
+      async function list(seriesId, options = {}) {
+        throwIfAborted2(options.signal);
+        const sid = String(seriesId);
+        if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error("\u7EA2\u679C\u5267\u96C6\u7F16\u53F7\u65E0\u6548"), { code: "INVALID_OPTIONS" });
+        const client = await withAbort(getClient(), options.signal);
+        let details;
+        try {
+          details = await withAbort(client.getSeriesBatch([sid]), options.signal);
+        } catch (error) {
+          throwIfAborted2(options.signal);
+          if (error?.code === "DEVICE_REJECTED" && typeof client.resetDevice === "function") {
+            await withAbort(resetDeviceOnce(client), options.signal).catch(() => {
+            });
+            throwIfAborted2(options.signal);
+            details = await withAbort(client.getSeriesBatch([sid]), options.signal);
+          } else {
+            throw error;
+          }
+        }
+        const detail = Array.isArray(details) ? details[0] : null;
+        const series = detail?.series;
+        const rows = Array.isArray(detail?.episodes) ? detail.episodes : [];
+        if (String(series?.id || "") !== sid || !rows.length) {
+          throw Object.assign(new Error("openhongguo \u672A\u8FD4\u56DE\u5B8C\u6574\u5206\u96C6"), { code: "INVALID_RESPONSE" });
+        }
+        const requestedContentType = episodeContentType(options.content_type || options.contentType, "");
+        const seriesContentType = episodeContentType(series?.content_type, "");
+        const seriesCover = safeCoverUrl(series.cover_url);
+        const episodes = rows.map((item, index) => {
+          const vid = String(item?.id || "");
+          if (!/^\d{1,30}$/.test(vid) || String(item?.series_id || "") !== sid) {
+            throw Object.assign(new Error("openhongguo \u5206\u96C6\u6570\u636E\u5F02\u5E38"), { code: "INVALID_RESPONSE" });
+          }
+          const contentType = requestedContentType || episodeContentType(item?.content_type, seriesContentType || "1004");
+          return {
+            vid,
+            vid_index: Number(item.number) > 0 ? Number(item.number) : index + 1,
+            title: item.title || "",
+            series_id: sid,
+            series_title: series.title || "\u672A\u547D\u540D\u77ED\u5267",
+            cover: safeCoverUrl(item.cover_url) || seriesCover,
+            content_type: contentType,
+            web_available: null,
+            locked: item.playable === false
+          };
+        }).sort((a, b) => a.vid_index - b.vid_index);
+        if (new Set(episodes.map((item) => item.vid)).size !== episodes.length || Number(series.episode_count) > episodes.length) {
+          throw Object.assign(new Error("openhongguo \u5206\u96C6\u5217\u8868\u4E0D\u5B8C\u6574"), { code: "INVALID_RESPONSE" });
+        }
+        const topContentType = requestedContentType || seriesContentType || episodes[0]?.content_type || "1004";
+        return {
+          series_id: sid,
+          series_title: series.title || "\u672A\u547D\u540D\u77ED\u5267",
+          cover: seriesCover || episodes[0] && episodes[0].cover || "",
+          description: series.description || "",
+          content_type: topContentType,
+          total: episodes.length,
+          web_accessible_episodes: null,
+          episodes,
+          source: "openhongguo"
+        };
+      }
+      return { resolve, list };
     }
     var provider = createOpenhongguoSource();
     module2.exports = {
@@ -21900,6 +22174,7 @@ var require_openhongguo_source = __commonJS({
       selectStreams,
       candidateFrom,
       createOpenhongguoSource,
+      fetchEpisodeList: (...args) => provider.list(...args),
       fetchPlayUrlSingle: (...args) => provider.resolve(...args)
     };
   }
@@ -21913,7 +22188,7 @@ var crypto = require("crypto");
 var { URL: URL2 } = require("node:url");
 var { normalizeDownloadQuality } = require_download_quality();
 var { isPublicMediaUrl, webMediaRequestOptions } = require_web_media_guard();
-var { abortError, throwIfAborted } = require_request_signal();
+var { abortError, throwIfAborted, boundedSignal } = require_request_signal();
 var playbackSourceOrder = require_source_order();
 var API = "https://api5-normal-sinfonlineb.fqnovel.com";
 var UA = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)";
@@ -21985,9 +22260,9 @@ var MODEL_BIZ_PARAM = {
   video_platform: 1024
 };
 async function apiCall(apiPath, body, retries = 3, timeout = 25e3, deadline = 0, requestSignal) {
-  const q = { ...COMMON_QUERY, _rticket: Date.now().toString() };
   for (let i = 0; i < retries; i++) {
     throwIfAborted(requestSignal);
+    const q = { ...COMMON_QUERY, _rticket: Date.now().toString() };
     const remaining = deadline ? deadline - Date.now() : timeout;
     if (remaining <= 0) throw new Error("\u8BF7\u6C42\u8D85\u65F6");
     const signal = {};
@@ -22042,7 +22317,19 @@ async function apiCall(apiPath, body, retries = 3, timeout = 25e3, deadline = 0,
         if (err.detail === void 0) err.detail = signal;
         throw err;
       }
-      await new Promise((r) => setTimeout(r, wait));
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          requestSignal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, wait);
+        timer.unref?.();
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(abortError(requestSignal));
+        };
+        requestSignal?.addEventListener("abort", onAbort, { once: true });
+        if (requestSignal?.aborted) onAbort();
+      });
     }
   }
 }
@@ -22135,9 +22422,43 @@ async function fetchSiteHtml(url, timeout = 3e4, signal, { trustedOfficialDns = 
   throwIfAborted(signal);
   return typeof res.data === "string" ? res.data : JSON.stringify(res.data);
 }
-async function fetchPublicFallbackPlayUrl(vid, signal) {
+var episodeIndexByVid = /* @__PURE__ */ new Map();
+var MAX_EPISODE_INDEX_CACHE = 4096;
+function rememberEpisodeIndices(list) {
+  const sid = String(list?.series_id || "");
+  if (!/^\d{1,30}$/.test(sid) || !Array.isArray(list?.episodes)) return list;
+  for (const ep of list.episodes) {
+    const vid = String(ep?.vid || "");
+    const idx = Number(ep?.vid_index);
+    if (!/^\d{1,30}$/.test(vid) || !Number.isSafeInteger(idx) || idx < 1) continue;
+    const key = `${sid}:${vid}`;
+    episodeIndexByVid.delete(key);
+    episodeIndexByVid.set(key, idx);
+  }
+  while (episodeIndexByVid.size > MAX_EPISODE_INDEX_CACHE) {
+    episodeIndexByVid.delete(episodeIndexByVid.keys().next().value);
+  }
+  return list;
+}
+async function fetchWebPublicTokens(sid, signal) {
+  if (!/^\d{1,30}$/.test(String(sid || ""))) return [];
+  return cachedRequest(`web-tokens:${sid}`, 3e5, async (reqSignal) => {
+    const html = await fetchSiteHtml(`${SITE_ORIGIN}/player/${encodeURIComponent(sid)}`, 4e3, reqSignal);
+    throwIfAborted(reqSignal);
+    const router = require_catalog().readRouterData(html);
+    const data = router.loaderData?.["player_(series_id)/page"] ?? router.loaderData?.["player_(series_id)/(vid)/page"] ?? router.loaderData?.detail_page;
+    const detail = data?.seriesDetail;
+    if (!data || data.isSuccess === false || String(detail?.series_id || "") !== String(sid) || !Array.isArray(detail?.vid_list)) {
+      return [];
+    }
+    return detail.vid_list.map(String);
+  }, { signal });
+}
+async function fetchPublicFallbackPlayUrl(vid, signal, canonicalVid = vid) {
   throwIfAborted(signal);
-  if (!/^\d{1,30}$/.test(String(vid))) return null;
+  const itemId = String(vid);
+  if (!/^(?:\d{1,30}|v\d+_[A-Za-z0-9_-]{8,128})$/.test(itemId)) return null;
+  if (typeof axios !== "function") return null;
   const guarded = webMediaRequestOptions(PUBLIC_FALLBACK_PLAY_URL, { trustedOfficialDns: true });
   const response = await axios({
     ...guarded,
@@ -22149,7 +22470,7 @@ async function fetchPublicFallbackPlayUrl(vid, signal) {
       "Content-Type": "application/json",
       Referer: WEB_REFERER
     },
-    data: { item_id: String(vid) },
+    data: { item_id: itemId },
     timeout: 6e3,
     maxRedirects: 0,
     responseType: "json",
@@ -22181,7 +22502,7 @@ async function fetchPublicFallbackPlayUrl(vid, signal) {
     contentKey: null,
     codec: "h264",
     source: "web",
-    vid: String(vid),
+    vid: String(canonicalVid),
     quality: "360p",
     userAgent: WEB_UA,
     referer: WEB_REFERER
@@ -22204,6 +22525,7 @@ function parseEpisodeListHtml(html, seriesId) {
   const cover = typeof detail.series_cover === "string" ? detail.series_cover : "";
   const accessible = detail.accessible_episode_cnt;
   const webAccessibleEpisodes = accessible != null && /^\d+$/.test(String(accessible)) ? Math.min(Number(accessible), vids.length) : null;
+  const episodeCount = Number(detail.episode_cnt) || Number(detail.series_episode_info?.episode_cnt) || null;
   const episodes = vids.map((vid, i) => ({
     vid,
     vid_index: i + 1,
@@ -22218,6 +22540,8 @@ function parseEpisodeListHtml(html, seriesId) {
     series_title: seriesTitle,
     cover: cover || episodes[0] && episodes[0].cover || "",
     total: episodes.length,
+    episode_count: episodeCount,
+    complete: episodeCount == null || episodes.length >= episodeCount,
     web_accessible_episodes: webAccessibleEpisodes,
     episodes,
     source: "web"
@@ -22235,6 +22559,23 @@ async function fetchPlayUrlFromWeb(vid, sid, onFailure, signal) {
   } catch (error) {
     throwIfAborted(signal);
     if (error.code === "PUBLIC_ACCESS_LIMITED") {
+      const epIndex = sid ? episodeIndexByVid.get(`${sid}:${vid}`) : null;
+      if (epIndex >= 1 && epIndex <= 10) {
+        try {
+          const tokens = await fetchWebPublicTokens(sid, signal);
+          const token = tokens[epIndex - 1];
+          if (typeof token === "string" && /^v\d+_[A-Za-z0-9_-]{8,128}$/.test(token)) {
+            const tokenFallback = await fetchPublicFallbackPlayUrl(token, signal, vid);
+            if (tokenFallback) return tokenFallback;
+          }
+        } catch (tokenError) {
+          throwIfAborted(signal);
+          if (tokenError.code === "PUBLIC_ACCESS_LIMITED") {
+            onFailure?.(tokenError);
+            return null;
+          }
+        }
+      }
       onFailure?.(error);
       return null;
     }
@@ -22409,11 +22750,14 @@ async function fetchEpisodeList(seriesId, options = {}) {
     6e4,
     async () => {
       try {
-        return await fetchEpisodeListFresh(seriesId, { deadline: Number(options.deadline) || 0 });
+        return rememberEpisodeIndices(await fetchEpisodeListFresh(seriesId, {
+          deadline: Number(options.deadline) || 0,
+          content_type: options.content_type || options.contentType
+        }));
       } catch (error) {
         if (!/^\d{1,30}$/.test(String(seriesId))) throw error;
         try {
-          return await require_hongguo_creator_album().fetchCreatorAlbum(seriesId, { deadline: Date.now() + 5e3 });
+          return rememberEpisodeIndices(await require_hongguo_creator_album().fetchCreatorAlbum(seriesId, { deadline: Date.now() + 5e3 }));
         } catch {
           throw error;
         }
@@ -22451,8 +22795,12 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
   };
   let firstValue = null;
   let firstError = null;
+  let hedgeTimer = null;
+  const hedgeCancel = new AbortController();
   const first = race(1500, true).then((value) => {
     firstValue = value;
+    clearTimeout(hedgeTimer);
+    hedgeCancel.abort();
     return value;
   }, (error) => {
     firstError = error;
@@ -22460,7 +22808,14 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
   });
   const hedge = (async () => {
     const wait = deadline ? Math.min(600, Math.max(0, deadline - Date.now())) : 600;
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    await new Promise((resolve) => {
+      hedgeTimer = setTimeout(resolve, wait);
+      hedgeTimer.unref?.();
+      hedgeCancel.signal.addEventListener("abort", () => {
+        clearTimeout(hedgeTimer);
+        resolve();
+      }, { once: true });
+    });
     if (firstValue) return firstValue;
     if (deadline && Date.now() >= deadline) throw new Error("\u52A0\u8F7D\u8D85\u65F6\u6216\u8FDE\u63A5\u4E2D\u65AD");
     return Promise.any([race(3500, true), race(3500, false)]);
@@ -22471,12 +22826,84 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
     const nested = (aggregate.errors || [aggregate]).flatMap((error) => error?.errors || [error]);
     const second = nested.find((error) => error !== firstError) || nested[0] || aggregate;
     throw new Error(`${describeWebLoadError(firstError)}\uFF1B\u91CD\u8BD5\u5931\u8D25\uFF1A${describeWebLoadError(second)}`);
+  } finally {
+    clearTimeout(hedgeTimer);
+    hedgeCancel.abort();
   }
 }
-async function fetchEpisodeListFresh(seriesId, { deadline = 0 } = {}) {
+var OPENHONGGUO_LIST_TIMEOUT_MS = 9e3;
+var APP_DETAIL_LIST_TIMEOUT_MS = 9e3;
+function describeListSourceError(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  if (code === "ETIMEDOUT" || code === "ECONNABORTED" || code === "TIMEOUT" || error?.name === "TimeoutError" || /超时|timeout/i.test(message)) {
+    return "\u8BF7\u6C42\u8D85\u65F6";
+  }
+  if (code === "ERR_CANCELED" || /aborted|canceled/i.test(message)) {
+    return "\u52A0\u8F7D\u8D85\u65F6\u6216\u8FDE\u63A5\u4E2D\u65AD";
+  }
+  if (code === "ANONYMOUS_LIMITED") return "\u533F\u540D\u8BBE\u5907\u6682\u65F6\u53D7\u9650";
+  if (code === "DEVICE_REJECTED") return "\u533F\u540D\u8BBE\u5907\u88AB\u62D2";
+  if (code === "DEVICE_REGISTRATION_FAILED") return "\u533F\u540D\u8BBE\u5907\u6CE8\u518C\u5931\u8D25";
+  if (code === "RATE_LIMITED") return "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41";
+  if (code === "BUSINESS_REJECTED") return "\u63A5\u53E3\u6682\u65F6\u62D2\u7EDD\u8BF7\u6C42";
+  if (code === "EMPTY_RESPONSE") return "\u63A5\u53E3\u8FD4\u56DE\u7A7A\u54CD\u5E94";
+  if (code === "SECURITY_BLOCKED") return "\u8BF7\u6C42\u88AB\u5B89\u5168\u6821\u9A8C\u963B\u6B62";
+  if (code === "INVALID_OPTIONS") return "\u5267\u96C6\u7F16\u53F7\u65E0\u6548";
+  if (code === "INVALID_RESPONSE") return "\u5206\u96C6\u5217\u8868\u4E0D\u5B8C\u6574\u6216\u6570\u636E\u5F02\u5E38";
+  if (code === "CONTENT_UNAVAILABLE") return "\u5267\u96C6\u6682\u4E0D\u53EF\u7528";
+  if (["ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "EPIPE", "ERR_NETWORK", "TRANSPORT"].includes(code)) {
+    return "\u7F51\u7EDC\u8FDE\u63A5\u5931\u8D25";
+  }
+  return "\u6682\u4E0D\u53EF\u7528";
+}
+async function fetchEpisodeListFresh(seriesId, { deadline = 0, content_type } = {}) {
+  let sdkError;
+  const remaining = deadline ? deadline - Date.now() : OPENHONGGUO_LIST_TIMEOUT_MS;
+  if (deadline && remaining <= 0) {
+    sdkError = Object.assign(new Error("\u8BF7\u6C42\u8D85\u65F6"), { code: "ETIMEDOUT" });
+  } else {
+    const sdkTimeout = deadline ? Math.min(OPENHONGGUO_LIST_TIMEOUT_MS, Math.max(1, Math.floor(remaining * 0.5))) : OPENHONGGUO_LIST_TIMEOUT_MS;
+    const budget = boundedSignal(void 0, sdkTimeout);
+    try {
+      return await require_openhongguo_source().fetchEpisodeList(seriesId, {
+        deadline,
+        content_type,
+        signal: budget.signal
+      });
+    } catch (error) {
+      sdkError = budget.signal.aborted ? abortError(budget.signal) : error;
+    } finally {
+      budget.dispose();
+    }
+  }
+  let appError = null;
+  const appSource = require_app_source();
+  if (typeof appSource?.fetchAppEpisodeList === "function") {
+    const appRemaining = deadline ? deadline - Date.now() : APP_DETAIL_LIST_TIMEOUT_MS;
+    if (deadline && appRemaining <= 0) {
+      appError = Object.assign(new Error("\u8BF7\u6C42\u8D85\u65F6"), { code: "ETIMEDOUT" });
+    } else {
+      const appTimeout = deadline ? Math.min(APP_DETAIL_LIST_TIMEOUT_MS, Math.max(1, Math.floor(appRemaining * 0.6))) : APP_DETAIL_LIST_TIMEOUT_MS;
+      const appBudget = boundedSignal(void 0, appTimeout);
+      try {
+        return await appSource.fetchAppEpisodeList(seriesId, {
+          deadline: Date.now() + appTimeout,
+          content_type,
+          signal: appBudget.signal
+        });
+      } catch (error) {
+        appError = appBudget.signal.aborted ? abortError(appBudget.signal) : error;
+      } finally {
+        appBudget.dispose();
+      }
+    }
+  }
   let webError;
   try {
-    return await fetchEpisodeListFromWeb(seriesId, deadline);
+    const web = await fetchEpisodeListFromWeb(seriesId, deadline);
+    if (web.complete !== false) return web;
+    webError = new Error(`\u5B98\u7F51\u4EC5\u8FD4\u56DE ${web.episodes.length}/${web.episode_count} \u96C6\u9884\u89C8`);
   } catch (error) {
     webError = error;
   }
@@ -22489,7 +22916,8 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0 } = {}) {
   try {
     j = await apiCall("/novel/player/multi_video_detail/preload/v1", body, 3, 25e3, deadline);
   } catch (e) {
-    throw new Error(`\u83B7\u53D6\u5206\u96C6\u5931\u8D25\uFF1A\u5B98\u7F51\u6570\u636E\u6E90\uFF08${webError.message}\uFF09\uFF0C\u5907\u7528\u63A5\u53E3\uFF08${e.message}\uFF09`);
+    const appPart = appError ? `\uFF0CApp\u8BE6\u60C5\uFF08${describeListSourceError(appError)}\uFF09` : "";
+    throw new Error(`\u83B7\u53D6\u5206\u96C6\u5931\u8D25\uFF1Aopenhongguo\uFF08${describeListSourceError(sdkError)}\uFF09${appPart}\uFF0C\u5B98\u7F51\u6570\u636E\u6E90\uFF08${webError.message}\uFF09\uFF0C\u5907\u7528\u63A5\u53E3\uFF08${e.message}\uFF09`);
   }
   if (!j || j.code !== 0) {
     throw new Error("detail API \u5931\u8D25: " + JSON.stringify(j || {}).slice(0, 200));
@@ -22592,11 +23020,11 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
   try {
     throwIfAborted(options.signal);
     const quality = normalizeDownloadQuality(options.quality);
-    if (String(vid).startsWith("reelshort:") || String(sid).startsWith("reelshort:")) return require_reelshort().fetchPlayUrlSingle(vid, sid);
+    if (String(vid).startsWith("reelshort:") || String(sid).startsWith("reelshort:")) return require_reelshort().fetchPlayUrlSingle(vid, sid, options);
     if (String(vid).startsWith("dramabox:") || String(sid).startsWith("dramabox:")) return require_dramabox().fetchPlayUrlSingle(vid, sid, options);
     if (String(vid).startsWith("custom:") || String(sid).startsWith("custom:")) return require_custom_source().fetchPlayUrlSingle(vid, sid, options);
-    if (String(vid).startsWith("hema:") || String(sid).startsWith("hema:")) return require_hema().fetchPlayUrlSingle(vid, sid);
-    if (String(vid).startsWith("xifan:") || String(sid).startsWith("xifan:")) return require_xifan().fetchPlayUrlSingle(vid, sid);
+    if (String(vid).startsWith("hema:") || String(sid).startsWith("hema:")) return require_hema().fetchPlayUrlSingle(vid, sid, options);
+    if (String(vid).startsWith("xifan:") || String(sid).startsWith("xifan:")) return require_xifan().fetchPlayUrlSingle(vid, sid, options);
     const skipWeb = (failedWebMedia.get(String(vid)) || 0) > Date.now();
     const allowLowerQuality = options.allowLowerQuality === true && quality !== "auto";
     const contentType = ["1001", "1004"].includes(String(options.content_type || options.contentType)) ? String(options.content_type || options.contentType) : "1004";
@@ -22707,7 +23135,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = "a
   if (quality !== "auto" && allowLowerQuality && order.includes("web")) {
     order = [...order.filter((item) => item !== "web"), "web"];
   }
-  const fetchApp = async () => {
+  const fetchApp = async (attemptSignal) => {
     try {
       return await require_app_source().fetchAppPlayUrl(String(vid), {
         quality,
@@ -22716,20 +23144,21 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = "a
         allowSdk: false,
         sdkPriority,
         contentType,
-        signal
+        signal: attemptSignal
       });
     } catch (error) {
       throwIfAborted(signal);
       if (error.code === "ERR_CANCELED") throw error;
       sources.push(sourceFailure("app", error));
     }
+    if (quality !== "auto" && !allowLowerQuality) return null;
     const body = {
       biz_param: MODEL_BIZ_PARAM,
       dr_scene: "preload",
-      mixed_video_id_map: { "1004": [vid] }
+      mixed_video_id_map: { [contentType]: [vid] }
     };
     try {
-      const j = await apiCall("/novel/player/multi_video_model/preload/v1", body, 1, 6e3, 0, signal);
+      const j = await apiCall("/novel/player/multi_video_model/preload/v1", body, 1, 6e3, 0, attemptSignal);
       throwIfAborted(signal);
       const item = j?.data?.[vid] || {};
       const [url, spadeA, codec] = parseModelVideo(item.video_model);
@@ -22742,59 +23171,66 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = "a
     }
     return null;
   };
+  const providerBudgets = { openhongguo: 9e3, sdk: 2e4, app: 12e3, web: 8e3 };
   for (const provider of order) {
     throwIfAborted(signal);
-    if (provider === "app") {
-      const result = await fetchApp();
-      if (result?.url) return result;
-    } else if (provider === "sdk") {
-      try {
-        const result = await require_app_source().fetchAppPlayUrl(String(vid), {
-          quality,
-          allowLowerQuality,
-          allowV8: false,
-          allowSdk: true,
-          preferSdk: true,
-          parallelSdk: true,
-          sdkPriority: sdkPriority === true,
-          contentType,
-          sdkBatchVids,
-          sdkFresh,
-          signal
-        });
-        throwIfAborted(signal);
+    const budget = boundedSignal(signal, providerBudgets[provider] || 15e3);
+    const attemptSignal = budget.signal;
+    try {
+      if (provider === "app") {
+        const result = await fetchApp(attemptSignal);
         if (result?.url) return result;
-      } catch (error) {
-        throwIfAborted(signal);
-        if (error.code === "ERR_CANCELED") throw error;
-        sources.push(sourceFailure("sdk", error));
-      }
-    } else if (provider === "web") {
-      if (quality !== "auto" && !allowLowerQuality) {
-        sources.push({ source: "web", code: "QUALITY_UNAVAILABLE", message: `\u672A\u9009\u62E9\u5141\u8BB8\u964D\u7EA7\u5230\u5B98\u7F51\u516C\u5F00\u7247\u6E90\uFF08${quality}\uFF09` });
-        continue;
-      }
-      const web = await fetchPlayUrlFromWeb(vid, sid, (error) => sources.push(sourceFailure("web", error)), signal);
-      throwIfAborted(signal);
-      if (web?.url) return web;
-    } else if (provider === "openhongguo") {
-      try {
-        const result = await require_openhongguo_source().fetchPlayUrlSingle(String(vid), {
-          quality,
-          allowLowerQuality,
-          signal
-        });
-        throwIfAborted(signal);
-        if (result?.url) return result;
-        sources.push(sourceFailure("openhongguo"));
-      } catch (error) {
-        throwIfAborted(signal);
-        if (error.code === "ERR_CANCELED") throw error;
-        if (error.code === "DEVICE_REJECTED") {
-          throw unavailableSources([{ source: "openhongguo", code: "DEVICE_REJECTED", message: "\u8BBE\u5907\u88AB\u62D2\u7EDD" }], quality);
+      } else if (provider === "sdk") {
+        try {
+          const result = await require_app_source().fetchAppPlayUrl(String(vid), {
+            quality,
+            allowLowerQuality,
+            allowV8: false,
+            allowSdk: true,
+            preferSdk: true,
+            parallelSdk: true,
+            sdkPriority: sdkPriority === true,
+            contentType,
+            sdkBatchVids,
+            sdkFresh,
+            signal: attemptSignal
+          });
+          throwIfAborted(signal);
+          if (result?.url) return result;
+        } catch (error) {
+          throwIfAborted(signal);
+          if (error.code === "ERR_CANCELED" && !attemptSignal.aborted) throw error;
+          sources.push(sourceFailure("sdk", attemptSignal.aborted ? abortError(attemptSignal) : error));
         }
-        sources.push(sourceFailure("openhongguo", error));
+      } else if (provider === "web") {
+        if (quality !== "auto" && !allowLowerQuality) {
+          sources.push({ source: "web", code: "QUALITY_UNAVAILABLE", message: `\u672A\u9009\u62E9\u5141\u8BB8\u964D\u7EA7\u5230\u5B98\u7F51\u516C\u5F00\u7247\u6E90\uFF08${quality}\uFF09` });
+          continue;
+        }
+        const web = await fetchPlayUrlFromWeb(vid, sid, (error) => sources.push(sourceFailure("web", error)), attemptSignal);
+        throwIfAborted(signal);
+        if (web?.url) return web;
+      } else if (provider === "openhongguo") {
+        try {
+          const result = await require_openhongguo_source().fetchPlayUrlSingle(String(vid), {
+            quality,
+            allowLowerQuality,
+            signal: attemptSignal
+          });
+          throwIfAborted(signal);
+          if (result?.url) return result;
+          sources.push(sourceFailure("openhongguo"));
+        } catch (error) {
+          throwIfAborted(signal);
+          if (error.code === "ERR_CANCELED" && !attemptSignal.aborted) throw error;
+          if (error.code === "DEVICE_REJECTED" && !attemptSignal.aborted) {
+            throw unavailableSources([{ source: "openhongguo", code: "DEVICE_REJECTED", message: "\u8BBE\u5907\u88AB\u62D2\u7EDD" }], quality);
+          }
+          sources.push(sourceFailure("openhongguo", attemptSignal.aborted ? abortError(attemptSignal) : error));
+        }
       }
+    } finally {
+      budget.dispose();
     }
   }
   throw unavailableSources(sources, allowLowerQuality ? "auto" : quality);
@@ -23129,16 +23565,18 @@ function decryptMp4Buffer(data, key) {
   const newMoov = rebuildMoov(data, moov.off, moov.size, top);
   const out = [];
   let off = 0;
-  while (off < total) {
+  while (off + 8 <= total) {
     let size = data.readUInt32BE(off);
     const typ = data.subarray(off + 4, off + 8).toString("latin1");
     let hdr = 8;
     if (size === 1) {
+      if (off + 16 > total) break;
       size = Number(data.readBigUInt64BE(off + 8));
       hdr = 16;
     } else if (size === 0) {
       size = total - off;
     }
+    if (!Number.isSafeInteger(size) || size < hdr || off + size > total) break;
     if (typ === "moov") {
       out.push(newMoov);
     } else {
