@@ -126,8 +126,9 @@ export function billingLedger(value: unknown, userId: number): StudioBillingEntr
   return value.ledger.slice(0, 50).map((row: unknown) => {
     if (!isRecord(row) || typeof row.ts !== 'string' || !Number.isFinite(Date.parse(row.ts)) ||
       typeof row.entry !== 'string' || typeof row.amount_fen !== 'number' || !Number.isSafeInteger(row.amount_fen)) return invalid()
+    if (row.job_id !== undefined && row.job_id !== null && typeof row.job_id !== 'string') return invalid()
     const kind = ledgerKinds.find(entry => entry === row.entry) ?? 'other'
-    return { time: row.ts, kind, amountFen: row.amount_fen }
+    return { time: row.ts, kind, amountFen: row.amount_fen, ...(typeof row.job_id === 'string' && row.job_id !== '' && { jobId: row.job_id }) }
   })
 }
 

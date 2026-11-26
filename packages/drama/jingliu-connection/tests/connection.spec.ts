@@ -256,7 +256,7 @@ it('reads the signed-in user’s Jingliu balance and projects their newest ledge
       case '/jingliu/fwp/v2/auth/me': return [200, { user: { id: 45 } }]
       case '/jingliu/fwp/v2/budget/me': return [200, accountBalance]
       case '/jingliu/fwp/v2/budget/users/45': return [200, { user_id: 45, ledger: [
-        hold, { ts: time, entry: 'settle', amount_fen: 25 }, { ts: time, entry: 'private marker', amount_fen: 0 },
+        { ...hold, job_id: 'ab12cd34ef56ab12' }, { ts: time, entry: 'settle', amount_fen: 25, job_id: null }, { ts: time, entry: 'private marker', amount_fen: 0, job_id: '' },
         ...Array.from({ length: 50 }, () => hold),
       ] }]
       default: return [404, {}]
@@ -266,7 +266,7 @@ it('reads the signed-in user’s Jingliu balance and projects their newest ledge
   const details = await ctx.jingliuConnection.billingDetails(new AbortController().signal)
   expect(details.balance).toEqual({ unlimited: false, available: '12.50', usedFen: 250, heldFen: 125, enforced: false })
   expect(details.ledger?.slice(0, 3)).toEqual([
-    { time, kind: 'hold', amountFen: -125 }, { time, kind: 'settle', amountFen: 25 }, { time, kind: 'other', amountFen: 0 },
+    { time, kind: 'hold', amountFen: -125, jobId: 'ab12cd34ef56ab12' }, { time, kind: 'settle', amountFen: 25 }, { time, kind: 'other', amountFen: 0 },
   ])
   expect(details.ledger).toHaveLength(50)
   expect(requests.map(req => [req.method, req.url])).toEqual([
@@ -297,6 +297,8 @@ it('keeps a balance with a missing ledger and rejects an unverified or invalid d
   budget = [200, { user_id: 46, ledger: [] }]
   await expect(ctx.jingliuConnection.billingDetails(signal)).rejects.toMatchObject({ code: 'JINGLIU_INVALID_RESULT' })
   budget = [200, { user_id: 45, ledger: [{ ...hold, amount_fen: 0.5 }] }]
+  await expect(ctx.jingliuConnection.billingDetails(signal)).rejects.toMatchObject({ code: 'JINGLIU_INVALID_RESULT' })
+  budget = [200, { user_id: 45, ledger: [{ ...hold, job_id: 7 }] }]
   await expect(ctx.jingliuConnection.billingDetails(signal)).rejects.toMatchObject({ code: 'JINGLIU_INVALID_RESULT' })
   budget = [403, {}]
   await expect(ctx.jingliuConnection.billingDetails(signal)).rejects.toMatchObject({ status: 403 })
