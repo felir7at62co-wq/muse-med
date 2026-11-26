@@ -18,7 +18,7 @@ test('passes requested quality without exposing keys in catalog or changing epis
   let options;
   const source = new JackotomSource(resolveConfig(), { fetchPlayUrlSingle: async (_vid, _id, o) => { options = o; return { vid, url: 'https://a.qznovelvod.com/video', contentKey: 'a'.repeat(32), width: 1080, height: 1920 }; } });
   const media = (await source.videoUrls([vid], signal(), id)).get(vid);
-  assert.equal(options.quality, '1080p'); assert.equal(media.encryption.contentKey, 'a'.repeat(32));
+  assert.equal(options.quality, 'auto'); assert.equal(media.encryption.contentKey, 'a'.repeat(32));
 });
 test('stops on denied source and missing decoder configuration before subsequent episode requests', async () => {
   let calls = 0;

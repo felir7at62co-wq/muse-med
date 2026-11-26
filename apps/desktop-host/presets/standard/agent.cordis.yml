@@ -304,7 +304,7 @@
 - id: muse-hongguo-download
   name: muse-hongguo-download
   config:
-    quality: 1080p
+    quality: auto
     ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
     ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
     bytevc2Executable: !!js process.env.MUSE_HONGGUO_BYTEVC2_PATH || ''
