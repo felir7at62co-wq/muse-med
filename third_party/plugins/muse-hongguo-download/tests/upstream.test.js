@@ -18,6 +18,41 @@ test('the bundled Node engine does not include the upstream desktop SDK helper',
   assert.doesNotMatch(engine, /hongguo-sdk-playback|src\/native\/sdk-playback\.js/);
 });
 
+test('bundled lookups continue after a source failure and stop on a device refusal', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'hongguo-source-order-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'engine.cjs');
+  const engine = await readFile(new URL('../upstream/engine.cjs', import.meta.url), 'utf8');
+  await writeFile(path, engine + `
+    module.exports.installSources = function (openSource, appSource) {
+      require_openhongguo_source().fetchPlayUrlSingle = openSource;
+      require_app_source().fetchAppPlayUrl = appSource;
+    };
+  `);
+  const { fetchPlayUrlSingle, installSources } = createRequire(import.meta.url)(path);
+  const url = 'https://example.invalid/episode.mp4';
+  const calls = [];
+  installSources(async vid => {
+    calls.push('openhongguo');
+    throw Object.assign(new Error('fixture failure'), { code: vid === '1' ? 'NO_COMPATIBLE_SOURCE' : 'DEVICE_REJECTED' });
+  }, async (vid, options) => {
+    calls.push(options.allowSdk ? 'sdk' : 'app');
+    return options.allowSdk ? null : { url, vid, source: 'app' };
+  });
+
+  const available = await fetchPlayUrlSingle('1', '100', { quality: '720p' });
+  assert.deepEqual(available, { url, vid: '1', source: 'app' });
+  assert.deepEqual(calls.splice(0), ['openhongguo', 'sdk', 'app']);
+
+  const refused = await fetchPlayUrlSingle('2', '100', { quality: '720p' });
+  assert.equal(refused.url, null);
+  assert.equal(refused.code, 'SOURCE_UNAVAILABLE');
+  assert.deepEqual(refused.sources.map(({ source, code }) => ({ source, code })), [
+    { source: 'openhongguo', code: 'DEVICE_REJECTED' },
+  ]);
+  assert.deepEqual(calls, ['openhongguo']);
+});
+
 test('loads Electron net only in an Electron browser process', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hongguo-electron-'));
   const engine = join(directory, 'engine.cjs');

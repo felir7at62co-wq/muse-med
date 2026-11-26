@@ -4,7 +4,7 @@
   "revision": "f31d87437a77e9b1b3fa8dfd81c9cecee52296eb",
   "version": "8.3.0",
   "license": "GPL-3.0",
-  "engineSha256": "9066b9654f9a058fed11499c4cc6101a81b27c5543220a0602cf2d37adb1d230",
+  "engineSha256": "ba5add9a2aa0e5cc2448491ebc5ca9937d7d66542f1c488a74b9441ec80499fa",
   "originalRuntimeIncluded": false,
   "credentialFilesIncluded": false,
   "sourceArchive": "upstream/source.tar.gz",
@@ -24,7 +24,7 @@
     },
     {
       "file": "patches/0004-muse-node-without-desktop-sdk.patch",
-      "sha256": "9fed791c3042f70882fe58dda4d419cf739b898229f708cb4159476b02ac371d"
+      "sha256": "e4bc2349fee96d88e3b753338274c71e7e40f0c143c744eb593082b8647ab556"
     }
   ],
   "openhongguo": {

@@ -28,8 +28,15 @@
 @@ -910 +910 @@
 -        return result;
 +        if (result?.url) return result;
-@@ -934,0 +935 @@
-+        if (error.code === 'DEVICE_REJECTED') throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
+@@ -932,5 +932,8 @@
+       } catch (error) {
+         throwIfAborted(signal);
+         if (error.code === 'ERR_CANCELED') throw error;
++        if (error.code === 'DEVICE_REJECTED') {
++          throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
++        }
+         sources.push(sourceFailure('openhongguo', error));
+       }
 --- a/src/native/openhongguo-source.js
 +++ b/src/native/openhongguo-source.js
 @@ -10,0 +11,2 @@
