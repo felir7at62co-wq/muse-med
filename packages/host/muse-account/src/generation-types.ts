@@ -22,7 +22,11 @@ export type MuseGenerationMediaType = 'image' | 'video'
 /** Money in fen as far as it is known; `fen` is null while the price is unknown, never 0 for unknown. */
 export interface MuseGenerationCost {
   readonly fen: number | null
+  /** The same amount in yuan with two decimals, as text. */
+  readonly yuan?: string | null | undefined
   readonly state: 'exact' | 'estimated' | 'unpriced'
+  /** How the price was worked out, for example the model and its token counts. */
+  readonly basis?: string | undefined
 }
 
 /** One generated file, identified only by its reference. */
@@ -50,6 +54,8 @@ export interface MuseGenerationJob {
   readonly model?: string | undefined
   readonly project?: string | undefined
   readonly cost?: MuseGenerationCost | undefined
+  /** Channels tried before the one that produced the result. */
+  readonly attempts?: ReadonlyArray<{ readonly model: string; readonly error_kind: string }> | undefined
   readonly started_at?: string | undefined
   readonly finished_at?: string | undefined
 }
@@ -64,7 +70,10 @@ export interface MuseGenerationReceipt {
 /** Price the gateway expects for one submission. */
 export interface MuseGenerationQuote {
   readonly fen: number | null
+  readonly yuan?: string | null | undefined
   readonly basis: string
+  /** The model the gateway will try first. */
+  readonly model?: string | undefined
 }
 
 /** Aspect ratios a generation request may name; suppliers may support a subset. */
@@ -144,6 +153,73 @@ export interface MuseGenerationListQuery {
 export interface MuseGenerationPage {
   readonly items: readonly MuseGenerationJob[]
   readonly next: string | null
+  /** The time range the gateway actually searched. */
+  readonly window?: { readonly from: string; readonly to: string } | undefined
+}
+
+/** How a model is priced; `yuan_per_unit` is null while the price is unknown. */
+export interface MuseGenerationPrice {
+  readonly unit?: 'image' | 'second' | 'token' | undefined
+  readonly yuan_per_unit?: number | null | undefined
+  readonly basis?: string | undefined
+}
+
+/** One exact model the person may name, with its options and its status from the latest real call. */
+export interface MuseGenerationModel {
+  readonly id: string
+  readonly price?: MuseGenerationPrice | undefined
+  readonly status?: 'available' | 'failing' | 'unknown' | undefined
+  readonly last_error_kind?: string | undefined
+  readonly last_at?: string | undefined
+  readonly ratios?: readonly string[] | undefined
+  readonly counts?: readonly number[] | undefined
+  readonly durations?: readonly number[] | undefined
+  readonly resolutions?: readonly string[] | undefined
+  readonly audio?: boolean | undefined
+}
+
+/** Exact models of one kind; images also have a logical model that walks its channel chain. */
+export interface MuseGenerationModelFamily {
+  readonly logical?: {
+    readonly id: string
+    readonly chain: readonly string[]
+    /** The channel that last succeeded; the chain starts there. */
+    readonly current?: string | null | undefined
+    readonly cooldown_min?: number | undefined
+  } | undefined
+  readonly models: readonly MuseGenerationModel[]
+}
+
+/** Another model usable now, offered after the named video model's supplier failed. */
+export interface MuseGenerationAlternative {
+  readonly id: string
+  readonly price?: MuseGenerationPrice | undefined
+  readonly status?: 'available' | 'failing' | 'unknown' | undefined
+}
+
+/** One batch entry for a video price estimate. */
+export interface MuseVideoEstimateItem {
+  readonly model: string
+  readonly resolution?: string
+  readonly ratio?: MuseGenerationRatio
+  readonly duration_sec: number
+  readonly shots: number
+}
+
+/** Total and per-item video price; null where a price cannot be worked out. */
+export interface MuseVideoEstimate {
+  readonly fen: number | null
+  readonly yuan?: string | null | undefined
+  readonly basis: string
+  readonly items: ReadonlyArray<{ readonly fen: number | null; readonly yuan?: string | null | undefined; readonly basis: string }>
+}
+
+/** Models each operation offers. */
+export interface MuseGenerationModels {
+  readonly image: MuseGenerationModelFamily
+  readonly video: MuseGenerationModelFamily
+  readonly upscale: { readonly resolutions?: readonly string[] | undefined; readonly price?: MuseGenerationPrice | undefined }
+  readonly erase: { readonly price?: MuseGenerationPrice | undefined }
 }
 
 /** Bounded failures without response bodies, signed links or credentials. */
@@ -177,4 +253,9 @@ export interface MuseGenerationMediaLink {
   readonly kind: MuseGenerationMediaType
   readonly mime?: string
   readonly bytes?: number
+  readonly width?: number
+  readonly height?: number
+  readonly duration_sec?: number
+  /** False when a reduced picture was asked but storage returned the full file. */
+  readonly thumb?: boolean
 }

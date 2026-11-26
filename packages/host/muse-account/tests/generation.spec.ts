@@ -59,6 +59,29 @@ it('maps named refusals and keeps the gateway sentence only for codes it owns', 
   await expect(proxy.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'server-not-configured' })
 })
 
+it('keeps the default model hint after a named model failed, and reads quotes, costs and models with their basis', async () => {
+  const named = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: '这个模型的供应商暂时不可用', hint: 'muse-image' }, { status: 503 }))
+  await expect(named.client.submit('image', key, { prompt: 'p', model: 'gemini-3.1-flash-image' }, false))
+    .rejects.toMatchObject({ code: 'upstream-unavailable', hint: 'muse-image' })
+  const priced = await fixture(url => url.endsWith('/quote')
+    ? Response.json({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
+    : url.endsWith('/models')
+      ? Response.json({ image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6', 'gpt-image-2.5'], current: 'gpt-image-2.6' },
+        models: [{ id: 'gpt-image-2.6', price: { unit: 'image', yuan_per_unit: 0.45, basis: '按张' }, status: 'available' }] },
+      video: { models: [{ id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available' }] }, upscale: {}, erase: {} })
+      : Response.json({ job_id: 'job-3', kind: 'image', state: 'done', model: 'gpt-image-2.5',
+        outputs: [{ ref: 'out-3', kind: 'image' }], cost: { fen: 40, yuan: '0.40', state: 'exact', basis: '按张' },
+        attempts: [{ model: 'gpt-image-2.6', error_kind: 'upstream' }] }))
+  const video = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: 'seedance-2.0 的供应商额度不足',
+    alternatives: [{ id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' }] }, { status: 503 }))
+  await expect(video.client.submit('video', key, { prompt: 'p', model: 'seedance-2.0' }, true))
+    .rejects.toMatchObject({ code: 'upstream-unavailable', alternatives: [{ id: 'seedance-2.5' }] })
+  expect(await priced.client.quote('image', { prompt: 'p' })).toEqual({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
+  expect((await priced.client.models()).image.logical.current).toBe('gpt-image-2.6')
+  expect(await priced.client.job(brandString<MuseGenerationJobId>('job-3'))).toMatchObject({ model: 'gpt-image-2.5',
+    outputs: [{ ref: 'out-3', type: 'image' }], cost: { yuan: '0.40', basis: '按张' }, attempts: [{ model: 'gpt-image-2.6' }] })
+})
+
 it('reports a paid submission whose acceptance cannot be confirmed as uncertain, but a failed read as unavailable', async () => {
   const broken = await fixture(() => new Response('oops', { status: 502 }))
   await expect(broken.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
@@ -108,11 +131,11 @@ it('refuses oversized files before asking for a signature and hides a failed sto
 
 it('pages jobs with scalar filters and shows the stored prompt preview as the prompt', async () => {
   const { client, seen } = await fixture(() => Response.json({
-    items: [{ job_id: 'job-2', kind: 'image', state: 'done', outputs: [{ ref: 'out-1', type: 'image', w: 1024, h: 1536 }],
-      prompt_preview: '白底', cost: { fen: null, state: 'unpriced' } }], next: 'c2' }))
+    items: [{ job_id: 'job-2', kind: 'image', state: 'done', outputs: [{ ref: 'out-1', kind: 'image', w: 1024, h: 1536 }],
+      prompt_preview: '白底', cost: { fen: null, state: 'unpriced' } }], next: 'c2', window: { from: '2026-11-20T00:00:00+08:00', to: '2026-11-27T00:00:00+08:00' } }))
   const page = await client.list({ state: 'done', kind: 'image', q: '白底', limit: 20 })
   expect(new URL(seen[0]!.url).search).toBe('?state=done&kind=image&q=%E7%99%BD%E5%BA%95&limit=20')
-  expect(page).toEqual({ next: 'c2', items: [{ job_id: 'job-2', kind: 'image', state: 'done',
+  expect(page).toEqual({ next: 'c2', window: { from: '2026-11-20T00:00:00+08:00', to: '2026-11-27T00:00:00+08:00' }, items: [{ job_id: 'job-2', kind: 'image', state: 'done',
     outputs: [{ ref: 'out-1', type: 'image', w: 1024, h: 1536 }], prompt: '白底', cost: { fen: null, state: 'unpriced' } }] })
 })
 

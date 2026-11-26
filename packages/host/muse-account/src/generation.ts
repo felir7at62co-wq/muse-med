@@ -5,8 +5,9 @@ import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
-  MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuote,
-  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
+  MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationModels, MuseGenerationOptions,
+  MuseGenerationPage, MuseGenerationQuote,
+  MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
 
 /** Gateway job IDs and storage references are short opaque tokens. */
@@ -22,35 +23,61 @@ const positive = z.number().positive()
 const https = z.string().max(8192).refine(value => value.startsWith('https://') && URL.canParse(value))
 const fen = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable()
 const text = (max: number) => z.string().max(max)
-const output = z.object({ ref, type: mediaType, w: positive.optional(), h: positive.optional(), sec: positive.optional() })
+// The gateway names an output's media kind `kind`; Muse readers use `type`, as the console and cards do.
+const output = z.object({ ref, kind: mediaType, w: positive.optional(), h: positive.optional(), sec: positive.optional() })
+  .transform(({ kind: type, ...rest }) => ({ ...rest, type }))
+const yuan = z.string().regex(/^\d{1,12}\.\d{2}$/u)
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
   progress: z.number().min(0).max(1).optional(),
   error: z.object({ kind: text(64), text: text(160) }).optional(),
   outputs: z.array(output).max(64).default([]),
   prompt: text(500).optional(), prompt_preview: text(120).optional(), model: text(200).optional(), project: text(100).optional(),
-  cost: z.object({ fen, state: z.enum(['exact', 'estimated', 'unpriced']) }).optional(),
+  cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(500).optional() }).optional(),
+  attempts: z.array(z.object({ model: text(200), error_kind: text(64) })).max(16).optional(),
   started_at: text(64).optional(), finished_at: text(64).optional(),
 }).transform(({ prompt_preview, ...rest }) => ({ ...rest,
   ...(rest.prompt === undefined && prompt_preview !== undefined ? { prompt: prompt_preview } : {}) }))
 const receipt = z.object({ job_id: jobId, request_id: requestId, state })
-const quote = z.object({ fen, basis: text(500) })
-const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable() })
+const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional() })
+const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
+  window: z.object({ from: text(64), to: text(64) }).optional() })
+const choices = z.array(z.string().max(64)).max(64)
+const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
+  basis: text(500).optional() })
+const model = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
+  last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
+  counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
+  resolutions: choices.optional(), audio: z.boolean().optional() })
+// Images have a logical model that walks a channel chain; videos list exact models only.
+const family = z.object({
+  logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),
+    cooldown_min: z.number().nonnegative().optional() }).optional(),
+  models: z.array(model).max(64),
+})
+const alternative = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() })
+const estimate = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500),
+  items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500) })).max(200) })
+const models = z.object({ image: family, video: family,
+  upscale: z.object({ resolutions: choices.optional(), price: price.optional() }), erase: z.object({ price: price.optional() }) })
 const upload = z.object({
   ref, put_url: https,
   headers: z.record(z.string().max(256), z.string().max(4096)).default({}), expires_at: z.number().positive(),
 })
 const media = z.object({ items: z.array(z.union([
   z.object({ ref, ok: z.literal(true), url: https,
-    expires_at: z.number().positive(), kind: mediaType, mime: text(128).optional(), bytes: z.number().int().positive().optional() }),
+    expires_at: z.number().positive(), kind: mediaType, mime: text(128).optional(), bytes: z.number().int().positive().optional(),
+    width: positive.optional(), height: positive.optional(), duration_sec: positive.optional(), thumb: z.boolean().optional() }),
   z.object({ ref, ok: z.literal(false), code: text(32), reason: text(200).optional() }),
 ])).max(120) })
-const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional() })
+const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional(),
+  hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional() })
 
 /** Gateway refusal codes mapped to product failures; unknown codes are not trusted. */
 const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   quota_exhausted: 'quota-exhausted', upstream_unavailable: 'upstream-unavailable', request_conflict: 'request-conflict',
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
+  gen_not_configured: 'server-not-configured',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -59,8 +86,11 @@ export class MuseGenerationError extends Error {
    * @param code - Safe product failure.
    * @param reason - Gateway sentence for a known refusal, at most 160 characters.
    * @param retryAfter - Optional server delay in seconds.
+   * @param hint - Logical model the gateway suggests after a named image model's supplier failed.
+   * @param alternatives - Other video models usable now, after a video model's supplier failed; the gateway never switches itself.
    */
-  constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number) {
+  constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number, readonly hint?: string,
+    readonly alternatives?: readonly MuseGenerationAlternative[]) {
     super(`Muse generation: ${code}`)
   }
 }
@@ -104,7 +134,11 @@ export class MuseGenerationClient {
     const known = body.code === undefined ? undefined : REFUSALS[body.code]
     const reason = known === undefined || body.reason === undefined ? undefined : body.reason.slice(0, 160)
     if (response.status === 429) return new MuseGenerationError('rate-limited', reason, retryAfter(response))
-    if (known !== undefined) return new MuseGenerationError(known, reason, retryAfter(response))
+    // A named model that failed comes with the logical model to use instead.
+    const named = body.hint !== undefined && /^[a-z][a-z0-9.-]{0,63}$/u.test(body.hint)
+    const hint = known === 'upstream-unavailable' && named ? body.hint : undefined
+    const alternatives = known === 'upstream-unavailable' ? body.alternatives : undefined
+    if (known !== undefined) return new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives)
     if (response.status === 402) return new MuseGenerationError('quota-exhausted')
     if (response.status === 400 || response.status === 422) return new MuseGenerationError('invalid-input')
     if (response.status === 403) return new MuseGenerationError('forbidden')
@@ -207,6 +241,27 @@ export class MuseGenerationClient {
   }
 
   /**
+   * Read the models each operation offers: the default logical model and its channel order, each exact model's price,
+   * options and last known status.
+   * @param signal - Caller cancellation.
+   * @returns Per-operation model lists.
+   */
+  async models(signal?: AbortSignal): Promise<MuseGenerationModels> {
+    return await this.request('GET', '/api/muse/gen/models', undefined, models, signal)
+  }
+
+  /**
+   * Price a batch of video shots without recording or spending, for multi-episode totals.
+   * @param items - Up to 200 entries of model, options, seconds per shot and shot count.
+   * @param signal - Caller cancellation.
+   * @returns The total and per-item prices; an item that cannot be priced makes it and the total null.
+   */
+  async videoEstimate(items: readonly MuseVideoEstimateItem[], signal?: AbortSignal): Promise<MuseVideoEstimate> {
+    if (items.length === 0 || items.length > 200) throw new MuseGenerationError('invalid-input')
+    return await this.request('POST', '/api/muse/gen/video/estimate', { items }, estimate, signal)
+  }
+
+  /**
    * Store one local file for use as a generation input. The signed upload URL stays inside this method.
    * @param file - The bytes, their media type, MIME type and SHA-256 digest.
    * @param signal - Caller cancellation.
@@ -240,19 +295,23 @@ export class MuseGenerationClient {
    * Sign short-lived links for stored outputs the caller may read. Host-internal: links never reach a model or a log.
    * @param refs - Output references, at most 120.
    * @param signal - Caller cancellation.
+   * @param size - `thumb` asks storage for a reduced picture; a link with `thumb: false` is the full file.
    * @returns One entry per reference, in order: a link, or a failure code.
    */
-  async media(refs: readonly MuseGenerationRef[],
-    signal?: AbortSignal): Promise<Array<MuseGenerationMediaLink | { ref: MuseGenerationRef; code: string }>> {
+  async media(refs: readonly MuseGenerationRef[], signal?: AbortSignal,
+    size: 'thumb' | 'full' = 'full'): Promise<Array<MuseGenerationMediaLink | { ref: MuseGenerationRef; code: string }>> {
     if (refs.length === 0) return []
     if (refs.length > 120) throw new MuseGenerationError('invalid-input')
-    const signed = await this.request('POST', '/api/muse/gen/media', { refs, size: 'full' }, media, signal)
+    const signed = await this.request('POST', '/api/muse/gen/media', { refs, size }, media, signal)
     if (signed.items.length !== refs.length || signed.items.some((item, index) => item.ref !== refs[index])) {
       throw new MuseGenerationError('invalid-response')
     }
     return signed.items.map(item => item.ok
       ? { ref: item.ref, url: item.url, expires_at: item.expires_at, kind: item.kind,
-        ...(item.mime === undefined ? {} : { mime: item.mime }), ...(item.bytes === undefined ? {} : { bytes: item.bytes }) }
+        ...(item.mime === undefined ? {} : { mime: item.mime }), ...(item.bytes === undefined ? {} : { bytes: item.bytes }),
+        ...(item.width === undefined ? {} : { width: item.width }), ...(item.height === undefined ? {} : { height: item.height }),
+        ...(item.duration_sec === undefined ? {} : { duration_sec: item.duration_sec }),
+        ...(item.thumb === undefined ? {} : { thumb: item.thumb }) }
       : { ref: item.ref, code: item.code })
   }
 }
