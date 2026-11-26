@@ -15,7 +15,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 - **用量**（`/console/usage`）：今天、7 天、本月或上月的花费，分语言、图片、视频；每天的花费；按人、按模型排行。普通员工直接进自己的页（`/console/usage/person`）。
 - **生成记录**（`/console/records`）：每次模型调用一行，可筛选，可导出最多 10,000 行 CSV。像表格公式开头的单元格前面加 `'`。
-- **用量管理**（`/console/quota`）：每人一个月一个额度（元），语言、图片、视频合在一起算；部门统一设；组长看哪些部门；待发的提醒；改动记录。
+- **用量管理**（`/console/quota`）：每人一个月一个额度（元），语言、图片、视频合在一起算（空着就是不限；填 0 表示一花钱就到线）；部门统一设；组长看哪些部门；待发的提醒；改动记录。
 - **剧本榜**（`/console/scripts`）：定稿剧本的集数进度、字数、每分钟字数（低于 450 会标出来）、版本、每一集和下载。
 - **数据榜**（`/console/data`）、**技能市场**（`/console/skills`）、**意见箱**（`/console/feedback`）：用看的人自己的登录去读数据站、市场和网关。管理员能改意见状态、回复。
 - **服务器状态**（`/console/server`）：先列出哪里不对，再分格显示服务、网关内存、出错率、上游 402/429、硬盘和 inode、中央 Muse 体检、转写产出、登录和证书到期，以及网关要读的两个文件多久没更新。只显示，不报警。
@@ -58,7 +58,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 ## Deployment
 
 1. 建 `/var/lib/muse-console/state`（0700，`muse-console`），以及 `/var/lib/muse-console/quota`、`/var/lib/muse-console/access`（2750，`muse-console:muse-gateway`，setgid 让新文件保持网关的组）。原来的复印目录不动。
-2. 装新的环境文件、`/etc/muse-console/` 下的角色文件（0640 `root:muse-console`）和更新后的 unit。管理台要能读剧本库目录和巡查窗 socket（socket 的组设成 `muse-console`）。
+2. 装新的环境文件、`/etc/muse-console/` 下的角色文件（0640 `root:muse-console`）和更新后的 unit。管理台要能读剧本库目录和巡查窗 socket（socket 的组设成 `muse-console`）。改意见、看技能待审由网关自己的管理员标记决定，所以三位全权管理员在网关里也要是管理员。数据站走主站读时，要确认 nginx 只给数据站自己认可的已登录请求加钥匙，匿名访问 `/data/` 的人拿不到。
 3. 重启 `muse-console.service`，网关不动。检查 `/console/healthz`、匿名访问回 401、员工能看自己的页、管理员能看用量、用量管理和服务器状态页，两个给网关的文件都出现了。
 
 回退：换回上一个发布和环境文件。状态库留着，旧版本不会用它。

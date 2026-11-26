@@ -148,10 +148,10 @@ const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits
  * Queue reminders for quota steps reached this month: each step once per person per month, to the person, their leads
  * and the owner. Texts are fixed templates and carry no conversation content.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,nameOf:(id:string)=>string,leadsOf:(id:string)=>string[],owner:string,link:string,enforced:boolean,now:number}} input States, names, recipients and wording.
+ * @param {{states:ReturnType<typeof quotaStates>,nameOf:(id:string)=>string,leadsOf:(id:string)=>string[],owner:string,linkOf:(id:string)=>string,enforced:boolean,now:number}} input States, names, recipients, a link every recipient can open (the person's usage page) and whether the gateway enforces the stop list.
  * @returns {number} Reminders queued.
  */
-export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,link,enforced,now}){
+export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforced,now}){
  const insert=db.prepare('INSERT OR IGNORE INTO notices(at,kind,account,period,step,text,recipients,state) VALUES(?,?,?,?,?,?,?,?)');
  const period=monthKey(now);let queued=0;
  for(const state of states){
@@ -159,8 +159,11 @@ export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,link,enforced,
   const main=Object.entries(state.split).sort((a,b)=>b[1]-a[1])[0]?.[0];
   const kind={language:'语言模型',image:'生图',video:'生视频'}[main]??'模型';
   const used=(state.unpriced?'至少 ':'')+yuanText(state.usedFen);
+  const link=linkOf(state.account);
   const text=state.step===100
-   ?`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。${enforced?'网关已停用他的语言模型、生图和生视频，':''}主人或管理员在管理台加额度后恢复：${link}`
+   ?(enforced
+    ?`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用他的语言模型、生图和生视频，主人或管理员加额度后恢复。明细：${link}`
+    :`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
    :`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
   const recipients=[...new Set([state.account,...leadsOf(state.account),owner])];
   for(const step of STEPS.filter(value=>value<=state.step))

@@ -15,7 +15,7 @@ The Muse console is a separately deployed web service at `/console` on the Muse 
 
 - **Usage** (`/console/usage`): spend for today, 7 days, this month or last month, split into language, image and video; spend per day; ranking by person and by model. Members land on their own page (`/console/usage/person`).
 - **Generation records** (`/console/records`): one row per model request, with filters and CSV export of up to 10,000 rows. Cells that start like a spreadsheet formula are prefixed with `'`.
-- **Usage management** (`/console/quota`): one monthly quota in yuan per person for language, image and video together, department defaults, which departments each lead sees, queued reminders and the change record.
+- **Usage management** (`/console/quota`): one monthly quota in yuan per person for language, image and video together (empty means no limit, 0 means any spend reaches it), department defaults, which departments each lead sees, queued reminders and the change record.
 - **Script board** (`/console/scripts`): finalized scripts with episode progress, characters, characters per minute (under 450 is flagged), versions, episodes and download.
 - **Data board** (`/console/data`), **Skills market** (`/console/skills`), **Feedback** (`/console/feedback`): read from the data station, the market and the gateway with the viewer's own sign-in. Managers can change feedback status and reply.
 - **Server status** (`/console/server`): problems first, then services, gateway memory, error rates, upstream 402/429, disk and inodes, central Muse health events, transcription output, sign-in and certificate expiry, and the age of the two files the gateway reads. Display only; it sends no alerts.
@@ -58,7 +58,7 @@ Server status reads the read-only patrol door's socket: the overview when the pa
 ## Deployment
 
 1. Create `/var/lib/muse-console/state` (0700, `muse-console`), `/var/lib/muse-console/quota` and `/var/lib/muse-console/access` (2750, `muse-console:muse-gateway`, setgid so new files keep the gateway's group). Keep the existing export directory.
-2. Install the new environment file, the roles file under `/etc/muse-console/` (0640 `root:muse-console`) and the updated units. The console needs read access to the scripts root and to the patrol door's socket (socket group `muse-console`).
+2. Install the new environment file, the roles file under `/etc/muse-console/` (0640 `root:muse-console`) and the updated units. The console needs read access to the scripts root and to the patrol door's socket (socket group `muse-console`). Feedback changes and the skills review list are decided by the gateway's own administrator flag, so the full administrators must also be gateway administrators. When the data station is read through the site, check that nginx adds the station's key only for signed-in requests the station itself accepts, never for anonymous `/data/` callers.
 3. Restart `muse-console.service`; the gateway is not touched. Verify `/console/healthz`, an anonymous 401, a member's own page, an administrator's usage, quota and server pages, and that both gateway files appear.
 
 Rollback restores the previous release and environment file; the state database stays and is ignored by the old release.

@@ -52,12 +52,11 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
- const link=config.publicOrigin+config.basePath+'/quota';
  state.exec('BEGIN');
  let document,queued=0;
  try{
   document=stopListDocument(state,{states,now});
-  queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,link,enforced,now});
+  queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));
   for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);

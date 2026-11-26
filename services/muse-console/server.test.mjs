@@ -15,6 +15,7 @@ import {formToken} from './forms.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota} from './quota.mjs';
+import {loadConfig} from './config.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -61,7 +62,8 @@ test('members see only their own usage and records, and none of the management p
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
   const records=await (await app.get('c','/console/records?range=today')).text();
-  assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);
+  assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);assert.doesNotMatch(records,/=cmd/);
+  assert.match(await (await app.get('own','/console/records?range=today')).text(),/=cmd/);
   const csv=await (await app.get('c','/console/records.csv?range=today&account=u4')).text();
   assert.equal(csv.trim().split('\n').length,1);
  }finally{await app.close();}
@@ -153,6 +155,24 @@ test('quota reminders are queued once per step per month to the person, their le
   quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
   const rows=app.state.prepare("SELECT step,recipients,text FROM notices WHERE kind='quota' AND state='pending'").all();
   assert.equal(rows.length,1);assert.equal(rows[0].step,100);
-  assert.deepEqual(JSON.parse(rows[0].recipients),['u3','u2','u0']);assert.match(rows[0].text,/网关已停用/);
+  assert.deepEqual(JSON.parse(rows[0].recipients),['u3','u2','u0']);assert.match(rows[0].text,/网关已停用/);assert.match(rows[0].text,/\/console\/usage\/person\?id=u3/);
+  app.state.exec('DELETE FROM notices');
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:false,now:Date.now()});
+  const soft=app.state.prepare("SELECT text FROM notices WHERE kind='quota' AND account='u3' AND state='pending'").get();
+  assert.match(soft.text,/只提醒，不会停用/);assert.doesNotMatch(soft.text,/加额度后恢复/);
  }finally{await app.close();}
+});
+
+test('the data station is only read through the site itself or loopback, since reads carry the viewer\'s session',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-config-'));
+ try{
+  writeFileSync(join(dir,'roles.json'),JSON.stringify({owner:'u0',admins:['u1']}));writeFileSync(join(dir,'services.json'),'[]');
+  const env={MUSE_CONSOLE_PORT:'19460',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19389',MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_STATE_DB:'/x/s',
+   MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
+  assert.equal(loadConfig(env).dataOrigin,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
+  for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
+  assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

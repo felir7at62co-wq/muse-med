@@ -50,6 +50,21 @@ function publicOrigin(env,name){
 
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * Where the data station is read. Every read carries the viewer's own session cookie, so only the site itself (through
+ * nginx, which adds the station's key) or a loopback origin is accepted.
+ * @param {Record<string,string|undefined>} env Process environment.
+ * @returns {string|null} Origin, or null when the data board is off.
+ */
+function dataOrigin(env){
+ const value=env.MUSE_CONSOLE_DATA_ORIGIN?.trim();
+ if(!value)return null;
+ let url;
+ try{url=new URL(value);}catch{fail('MUSE_CONSOLE_DATA_ORIGIN must be a URL');}
+ if(url.origin===publicOrigin(env,'MUSE_CONSOLE_PUBLIC_ORIGIN')&&url.pathname==='/'&&!url.search&&!url.hash&&!url.username)return url.origin;
+ return loopbackOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN');
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -117,7 +132,7 @@ export function loadConfig(env=process.env){
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
-  dataOrigin:env.MUSE_CONSOLE_DATA_ORIGIN?.trim()?publicOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN'):null,
+  dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
  });

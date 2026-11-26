@@ -10,6 +10,7 @@
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
@@ -84,9 +85,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    routes:routeHealth(ctx),files:{stopList:fileAge(config.stopListFile,ctx.now),viewers:fileAge(config.viewersFile,ctx.now)},now:ctx.now});
  }
 
+ // One feedback list per viewer for 30 seconds: the gateway answers what that viewer may see, so copies are never shared.
+ const feedbackLists=new Map();
+ const viewerKey=session=>createHash('sha256').update(session).digest('hex');
+ async function feedbackItems(ctx){
+  const key=viewerKey(ctx.viewer.session),hit=feedbackLists.get(key);
+  if(hit&&ctx.now-hit.at<30_000)return hit.items;
+  const items=[];
+  for(let offset=0;offset<500;offset+=100){const pageOf=await sources.feedback.list(ctx.viewer.session,{view:'all',offset,limit:100});items.push(...pageOf.items);if(items.length>=pageOf.total||!pageOf.items.length)break;}
+  feedbackLists.set(key,{at:ctx.now,items});
+  if(feedbackLists.size>200)for(const [entry,item] of feedbackLists)if(ctx.now-item.at>=30_000)feedbackLists.delete(entry);
+  return items;
+ }
+
  async function feedbackPage(ctx,params){
-  const cookie=ctx.viewer.session,items=[];
-  for(let offset=0;offset<500;offset+=100){const pageOf=await sources.feedback.list(cookie,{view:'all',offset,limit:100});items.push(...pageOf.items);if(items.length>=pageOf.total||!pageOf.items.length)break;}
+  const cookie=ctx.viewer.session,items=await feedbackItems(ctx);
   const counts={all:items.length};for(const item of items)counts[item.status]=(counts[item.status]??0)+1;
   const filter={status:['new','planned','resolved'].includes(params.get('status'))?params.get('status'):'',kind:['bug','suggestion'].includes(params.get('kind'))?params.get('kind'):''};
   const group={new:['new','reviewing'],planned:['planned'],resolved:['resolved','closed']};
@@ -126,6 +139,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/feedback/update'&&sources.feedback){
    const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
    await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
+   feedbackLists.delete(viewerKey(ctx.viewer.session));
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }

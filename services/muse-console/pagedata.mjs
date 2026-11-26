@@ -93,7 +93,7 @@ export function recordsData(ctx,params,{limit}){
  const scope={...range,accountIds,provider:filters.provider,model:filters.model,status:filters.status};
  const page=list(db,ctx.prices,{...scope,before:filters.before,limit});
  const visible=ctx.names.members.filter(member=>canSee(ctx.scope,member.id));
- return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,range),
+ return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,{...range,accountIds}),
   accounts:visible.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
   departments:ctx.scope.all?ctx.names.departmentOptions:[],exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
 }

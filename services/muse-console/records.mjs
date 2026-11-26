@@ -147,11 +147,12 @@ export function byProvider(db,range){
 /**
  * Distinct providers and models seen on the range's days, for filter menus.
  * @param {DatabaseSync} db Export database.
- * @param {{from:number,to:number}} range Time range.
- * @returns {{providers:string[],models:string[]}} Sorted values.
+ * @param {{from:number,to:number,accountIds?:string[]|null}} range Time range and the accounts the viewer may see (null for everyone).
+ * @returns {{providers:string[],models:string[]}} Sorted values seen on those accounts' requests.
  */
 export function choices(db,range){
- const rows=db.prepare('SELECT DISTINCT provider,model FROM daily WHERE day_start>=? AND day_start<?').all(dayStart(range.from),range.to);
+ const {sql,params}=dailyWhere(range);
+ const rows=db.prepare(`SELECT DISTINCT provider,model FROM daily WHERE ${sql}`).all(...params);
  return {providers:[...new Set(rows.map(row=>row.provider))].sort(),models:[...new Set(rows.map(row=>row.model))].sort()};
 }
 

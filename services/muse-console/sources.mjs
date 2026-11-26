@@ -1,7 +1,7 @@
 /**
  * Read adapters for the feedback box, the data station and the skills market.
  *
- * Every call goes to a loopback origin the integrator passes in and carries the viewer's OWN session cookie, so each
+ * Every call goes to an origin the configuration allows (loopback, or the site itself for the data station) and carries the viewer's OWN session cookie, so each
  * service decides what this viewer may see; the console holds no credential. Cookies and response bodies are never
  * logged or put into errors. Every failure becomes a `SourceError` (`status` 502 for transport and server faults);
  * `code` and `upstream` say what happened so the page can word it.
