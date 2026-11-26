@@ -138,9 +138,10 @@ for(const mode of ['cloud','desktop'])test(mode+' invalid requests retain no raw
  const f=await relay(t,mode,res=>{res.writeHead(429,{'content-type':'application/json'});res.end(JSON.stringify({error:{message:'PRIVATE_PROVIDER_KEY quota exceeded',code:'insufficient_quota'}}));});
  const invalid=await f.post('PRIVATE_INVALID_BODY','PRIVATE_INVALID_ID');assert.equal(invalid.status,400);await invalid.text();
  const bad=await f.recorded;assert.equal(bad.client_request_id,null);assert.equal(bad.client_request_id_state,'invalid');assert.equal(bad.forward_bytes,null);assert.equal(f.written.length,0);
- const response=await f.post(JSON.stringify({model:'catalog-model',messages:[],stream:true}));assert.equal(response.status,429);const text=await response.text();assert.doesNotMatch(text,/PRIVATE_PROVIDER_KEY/);
+ // The desktop relay turns a supplier quota refusal into 503 upstream_unavailable; the cloud relay passes the status through.
+ const response=await f.post(JSON.stringify({model:'catalog-model',messages:[],stream:true}));assert.equal(response.status,mode==='desktop'?503:429);const text=await response.text();assert.doesNotMatch(text,/PRIVATE_PROVIDER_KEY/);
  // The body completes before the terminal request sink; await the real handler in the fixture's cleanup too.
- const record=f.records.find(item=>item.upstream_status===429);assert.ok(record);assert.equal(record.error_kind,'upstream_http');assert.equal(record.client_status,429);
+ const record=f.records.find(item=>item.upstream_status===429);assert.ok(record);assert.equal(record.error_kind,'upstream_http');assert.equal(record.client_status,mode==='desktop'?503:429);
  assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|Bearer/);assert.equal(f.written.length,1);
 });
 
