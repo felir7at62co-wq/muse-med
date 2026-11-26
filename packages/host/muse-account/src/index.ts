@@ -21,6 +21,8 @@ import { mountMuseWebSearch } from './web-search.ts'
 import { MuseMediaClient } from './media.ts'
 import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
+import { MuseGenerationClient } from './generation.ts'
+import { mountMuseGenerationTools } from './generation-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
@@ -44,6 +46,9 @@ export type * from './types.ts'
 export { mountMuseFeedbackTools } from './feedback-tools.ts'
 export type { MuseDouyinToolOptions } from './douyin-tools.ts'
 export type { MuseDataToolOptions } from './data-tools.ts'
+export { MuseGenerationClient, MuseGenerationError } from './generation.ts'
+export { MUSE_GENERATION_PAID_TOOLS } from './generation-tools.ts'
+export type * from './generation-types.ts'
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'muse-account'
@@ -101,6 +106,25 @@ export interface Config {
   readonly feedbackTools: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
+  /**
+   * Register paid image, video, upscale and subtitle-erase tools and the job query, relayed by the gateway with the
+   * current private Muse login.
+   */
+  readonly generationTools: boolean
+  /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
+  readonly generationRequestTimeoutMs: number
+  /** Deadline for one direct upload of a reference image or source video to company storage. */
+  readonly generationUploadTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the generation endpoints. */
+  readonly generationMaxReplyBytes: number
+  /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
+  readonly generationMaxImageBytes: number
+  /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
+  readonly generationMaxVideoBytes: number
+  /** Most items one image or video call may submit. */
+  readonly generationMaxItems: number
+  /** Uploads, quotes and submissions in flight at once for one call. */
+  readonly generationConcurrency: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -205,6 +229,14 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   feedbackExcerptChars: Schema.number().step(1).min(100).max(1_200).default(1_000),
   feedbackTools: Schema.boolean().default(false),
   mediaTools: Schema.boolean().default(false),
+  generationTools: Schema.boolean().default(false),
+  generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
+  generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
+  generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
+  generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -282,6 +314,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       scope.effect(() => async () => { await importer.dispose(); await media.dispose() }, 'muse-account: settle company media')
       mountMuseMediaTools(scope, media, importer)
     }).await()
+  }
+  if (config.generationTools) {
+    const generation = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
+      maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
+      maxVideoBytes: config.generationMaxVideoBytes })
+    mountMuseGenerationTools(ctx, generation, { maxItems: config.generationMaxItems, concurrency: config.generationConcurrency })
   }
   if (config.douyinDownloadTool) {
     const station = new MuseDouyinStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.douyinStationPath,

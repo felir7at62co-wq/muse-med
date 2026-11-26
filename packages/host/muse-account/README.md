@@ -79,6 +79,13 @@ With `mediaTools: true`, four deferred tools use the current private Muse login:
 
 Cloud submission requires a stable `requestId`; uncertainty requires querying the original job, never a new submission key. `cloud_saved` describes complete cloud storage only. `partial` exposes only individually accepted files and remains partial after importing one of them. Import uses the exact filename from the cloud manifest, including accepted spaces and parentheses, without renaming it. Manifest and import validation share the same filename policy: an ASCII letter or digit first, at most 128 characters from letters, digits, dot, underscore, hyphen, space and parentheses, with no `..` or path separators. The importer requires an initiating local workspace, rejects read-only policy and existing-file replacement, and uses the configured OS sandbox for workspace-write helpers. Complete byte counts, SHA-256, FFprobe metadata and full FFmpeg decoding must pass before publication. Metadata and decoding run through the configured managed subprocess service with the same workspace policy and bounded output. The receiver waits for those facts on its private control pipe before accepting a commit. `local_ready` identifies one verified image or video, with its source job state and file coverage; images do not establish video success. Use the existing `present` tool with the returned path for file cards and video inventory. The private helper is bundled inline, has no public executable, and receives no account credential.
 
+<a id="paid-generation"></a>
+### Paid generation
+
+With `generationTools: true`, five deferred tools use the current private Muse login against the gateway's `/api/muse/gen/*` routes: `image_generate`, `video_generate`, `video_upscale`, `subtitle_erase`, and the read-only `generation_job`. Supplier and storage credentials stay on the gateway, which charges each job to the signed-in person and refuses it with `quota-exhausted` when that person's quota is used up. A supplier outage is reported as `upstream-unavailable`, not as the person's quota. Desktop enables them.
+
+A call first uploads any named working-folder files through a gateway-signed storage URL, then asks the gateway's price for every item, then passes the whole call's price once to the Host's `museSpend` rule (DS Bot): below the owner's limit it proceeds unasked, from the limit up or with an unknown price it asks on the owner's money card, and the four paid tools are registered with `approval.allowMoneyAsks` so the card appears under every permission mode. Without `museSpend`, every paid call asks through ordinary approval. Each item is then submitted under `<request_id>-<n>` (a single item keeps `request_id`) with a `carded` flag the gateway records for the daily unasked-spend reminder. A transport failure, timeout, 5xx or malformed reply after a submission was sent is `uncertain`, never a failure: the tool tells the model to repeat the call with the same key and arguments, which the gateway answers with the original receipt. Results are output references; signed upload and download URLs never enter a tool result, the log or the model. `generation_job` reads one job or pages one person's jobs with scalar filters.
+
 <a id="data-station-douyin-downloads"></a>
 ### Data-station Douyin downloads
 
@@ -137,6 +144,14 @@ The Desktop Host mounts this row from [`desktop.cordis.patch.yml`](../../../apps
 | `modelRequestImageMaxBytes` | Adapter default (`20 MiB`) | Optional positive safe integer limiting accumulated base64 images per model request. Mount `compaction-image-offload` to log omission of the oldest image occurrences and retry; source attachments remain readable. This does not limit text output. |
 | `modelRetryPolicy` | Adapter default (normal, 5 retries, 0.5–10 s) | Optional provider `retryPolicy` for every account model route, validated at load. `dsh-llm-retry` applies it to failed steps and `compaction-basic` to summary requests. |
 | `feedbackTools` | `false` | Register explicit user submission and owner-scoped receipt-query tools; Muse Desktop enables them. |
+| `generationTools` | `false` | Register four deferred paid generation tools and `generation_job`; Desktop enables them. |
+| `generationRequestTimeoutMs` | 60,000 | Quote, submission, query and signing deadline, 1,000–300,000 ms. |
+| `generationUploadTimeoutMs` | 1,800,000 | Direct storage upload deadline, 10,000–3,600,000 ms. |
+| `generationMaxReplyBytes` | 1,048,576 | Largest generation JSON reply accepted, 1,024–16,777,216 bytes. |
+| `generationMaxImageBytes` | 20,971,520 | Largest reference image uploaded. |
+| `generationMaxVideoBytes` | 2,147,483,648 | Largest source video uploaded for upscale or subtitle erase. |
+| `generationMaxItems` | 24 | Most items one image or video call submits, 1–100. |
+| `generationConcurrency` | 3 | Uploads, quotes and submissions in flight for one call, 1–8. |
 | `mediaTools` | `false` | Register four deferred company media tools; Desktop enables them. |
 | `mediaRequestTimeoutMs` | 60,000 | Metadata and receipt deadline in milliseconds, 1,000–120,000. |
 | `mediaFileTimeoutMs` | 1,800,000 | Whole file-transfer and consumer deadline, 10,000–3,600,000 ms. |
@@ -239,7 +254,7 @@ Model requests use the selected account provider and model. Optional account sea
 
 #### Token effect
 
-When `feedbackTools` is enabled, two feedback tool schemas join the model request; receipt results enter normal tool history. With feedback and media tools disabled, the package adds no tool schemas or system-prompt text. Enabling `mediaTools` registers four deferred schemas; discovery controls admission, while accepted results enter ordinary logged tool history. Enabling `douyinDownloadTool` registers one deferred schema; a whole-series result lists every returned episode with its address, so up to `douyinListLimit` work entries enter tool history. Optional account search uses the existing web tool schema and appends its returned sources to the conversation.
+When `feedbackTools` is enabled, two feedback tool schemas join the model request; receipt results enter normal tool history. With feedback and media tools disabled, the package adds no tool schemas or system-prompt text. Enabling `mediaTools` registers four deferred schemas; discovery controls admission, while accepted results enter ordinary logged tool history. Enabling `generationTools` registers five deferred schemas; each call returns per-item job IDs and references only, and `generation_job` list pages hold at most 50 rows with prompt previews of at most 120 characters. Enabling `douyinDownloadTool` registers one deferred schema; a whole-series result lists every returned episode with its address, so up to `douyinListLimit` work entries enter tool history. Optional account search uses the existing web tool schema and appends its returned sources to the conversation.
 
 #### KV Cache effect
 
@@ -254,6 +269,7 @@ These limits apply to the bundled Desktop account flow.
 - **Same-user file access** — the saved cookie is outside the model conversation, but an agent process running as the same OS user may be able to read the session file through file tools. UI and Remote routing do not provide complete isolation; stronger separation requires OS credential storage, a separate account, or narrower sandbox read permissions.
 - **Gateway dependency** — account-authorized models, web search and speech require matching deployed gateway services. Source packaging alone does not enable them.
 - **Usage coverage** — account history may still contain direct-route counts that older clients reported; those are client reports, not supplier billing records. Historical calls before tracking are not reconstructed.
+- **Generation results stay remote** — The tools return output references. Saving an output into the working folder, and putting the original sound back after `video_upscale`, are not implemented yet; cards preview outputs through the gateway's signed links.
 - **Data-station dependency** — `douyin_download` requires the data station's account-token routes under `douyinStationPath` and its team list. Without them, every action reports `unavailable` or `team-access-required`; no local downloader takes over.
 
 <a id="dev-note"></a>
