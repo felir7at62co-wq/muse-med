@@ -131,7 +131,12 @@ async function main(){
   let generations=null;
   // The gateway creates its generation database on the first start of the release that records jobs; until then skip it.
   if(options.genSource&&!existsSync(options.genSource))generations={skipped:'missing'};
-  else if(options.genSource){const gen=new DatabaseSync(options.genSource,{readOnly:true});try{generations=exportGenerations(gen,target,{retentionMs,now});}finally{gen.close();}}
+  else if(options.genSource){
+   const gen=new DatabaseSync(options.genSource,{readOnly:true});
+   // The file can exist before the gateway has created the table; copy nothing rather than fail every minute.
+   try{generations=gen.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generations'").get()?exportGenerations(gen,target,{retentionMs,now}):{skipped:'no_table'};}
+   finally{gen.close();}
+  }
   console.log(JSON.stringify({ok:true,...result,generations}));
  }finally{source.close();target.close();}
 }
