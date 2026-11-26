@@ -20,15 +20,16 @@ import type {
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
 export const MUSE_GENERATION_PAID_TOOLS = ['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase'] as const
 
-const RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '7:10', '9:16', '16:9', '21:9']
+const RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
 const STATES = ['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'] as const
 const KINDS = ['image', 'video', 'upscale', 'erase'] as const
 const MIME: Readonly<Record<string, { kind: MuseGenerationMediaType; mime: string }>> = {
   '.png': { kind: 'image', mime: 'image/png' }, '.jpg': { kind: 'image', mime: 'image/jpeg' }, '.jpeg': { kind: 'image', mime: 'image/jpeg' },
   '.webp': { kind: 'image', mime: 'image/webp' }, '.mp4': { kind: 'video', mime: 'video/mp4' }, '.mov': { kind: 'video', mime: 'video/quicktime' },
-  '.webm': { kind: 'video', mime: 'video/webm' },
 }
 const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
+/** The gateway accepts request IDs of 1–64 letters, digits, `-` and `_`; 60 leaves room for the per-item `-NN`. */
+const requestBase = /^[A-Za-z0-9_-]{1,60}$/u
 /** Saved-file extension by MIME type; the first extension listed for a type wins. */
 const EXTENSIONS: ReadonlyMap<string, string> = new Map(Object.entries(MIME).reverse().map(([extension, type]) => [type.mime, extension]))
 const TYPE_EXTENSIONS: Readonly<Record<MuseGenerationMediaType, string>> = { image: '.png', video: '.mp4' }
@@ -86,7 +87,7 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console.',
   'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
   uncertain: 'Acceptance is unknown. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work.',
-  'request-conflict': 'This request_id was already used with different arguments. Read the original job or choose a new request_id for new work.',
+  'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
   'sign-in-required': 'The Muse login is missing or expired. Ask the person to sign in again.',
   'rate-limited': 'The gateway asked to wait before the next request.',
   'not-ready': 'Only a done job can be saved. A queued or running job can be saved after get reports it done.',
@@ -141,7 +142,12 @@ function workspacePath(cwd: string, path: string, refusal: string): string {
 async function workspaceFile(exec: ToolRunContext, path: string, expected: MuseGenerationMediaType) {
   const cwd = exec.agent?.session.header.cwd
   if (cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
-  const full = workspacePath(cwd, path, '只能使用当前工作目录里的文件。')
+  const named = workspacePath(cwd, path, '只能使用当前工作目录里的文件。')
+  // A symbolic link inside the working folder must not upload a file outside it.
+  let full: string
+  try { full = await realpath(named) }
+  catch (_error) { throw new MuseGenerationError('invalid-input', `找不到文件 ${basename(named)}。`) }
+  if (!within(await realpath(cwd), full)) throw new MuseGenerationError('invalid-input', '只能使用当前工作目录里的文件。')
   const type = MIME[extname(full).toLowerCase()]
   if (type === undefined || type.kind !== expected) throw new MuseGenerationError('invalid-input', `${basename(full)} 不是支持的${expected === 'image' ? '图片' : '视频'}格式。`)
   const info = await stat(full).catch(() => undefined)
@@ -162,8 +168,8 @@ function refs(values: readonly string[] | undefined): MuseGenerationRef[] {
 
 /** A request key the gateway accepts, with room for the per-item suffix. */
 function requestKey(value: string | undefined): string {
-  if (value === undefined || !token.test(value) || value.length > 120) {
-    throw new MuseGenerationError('invalid-input', 'request_id 必须是 1–120 个字母、数字或 . _ : - 组成的稳定编号。')
+  if (value === undefined || !requestBase.test(value)) {
+    throw new MuseGenerationError('invalid-input', 'request_id 必须是 1–60 个字母、数字、- 或 _ 组成的稳定编号。')
   }
   return value
 }
@@ -331,6 +337,22 @@ export function mountMuseGenerationTools(ctx: Context,
     return allowed ? { carded: true } : { refused: '这次生成没有得到确认，没有提交。' }
   }
 
+  /**
+   * Upload one working-folder file, or reuse the reference of identical bytes uploaded earlier while this Host runs, so a
+   * repeated call after an uncertain result sends the same request body and reads the original receipt.
+   */
+  const uploads = new Map<string, Promise<MuseGenerationRef>>()
+  async function uploaded(exec: ToolRunContext, path: string, kind: MuseGenerationMediaType): Promise<MuseGenerationRef> {
+    const file = await workspaceFile(exec, path, kind)
+    const key = `${file.sha256}:${String(file.body.size)}:${file.mime}`
+    const known = uploads.get(key)
+    if (known !== undefined) return await known
+    const pending = client.upload(file, exec.signal)
+    uploads.set(key, pending)
+    try { return await pending }
+    catch (error) { uploads.delete(key); throw error }
+  }
+
   /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
     planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
@@ -340,7 +362,7 @@ export function mountMuseGenerationTools(ctx: Context,
     const bodies = await pool(planned, options.concurrency, async (item) => {
       let body = item.body
       for (const file of item.files) {
-        const ref = await client.upload(await workspaceFile(exec, file.path, file.kind), exec.signal)
+        const ref = await uploaded(exec, file.path, file.kind)
         body = file.field === 'refs'
           ? { ...body, refs: [...((body as { refs?: readonly MuseGenerationRef[] }).refs ?? []), ref] }
           : { ...body, [file.field]: ref }
@@ -462,7 +484,7 @@ export function mountMuseGenerationTools(ctx: Context,
   }
 
   const project = { type: 'string', description: 'Project folder name recorded with the job. Defaults to the conversation\'s working folder name.' } as const
-  const requestId = { type: 'string', description: 'Stable submission key (letters, digits, . _ : -). Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
+  const requestId = { type: 'string', description: 'Stable submission key of 1–60 letters, digits, - or _. Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
   const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them.' } as const
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
   const ratio = { type: 'string', enum: [...RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
@@ -562,7 +584,7 @@ export function mountMuseGenerationTools(ctx: Context,
   ctx.tools.register(defineTool({
     name: 'video_upscale', deferLoading: true,
     description: 'Upscale one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. The upscaled file has no sound; generation_job save with audio_from puts the original sound back. quote:true prices it without spending.',
-    parameters: { request_id: requestId, quote, model, project,
+    parameters: { request_id: requestId, quote, project,
       source: { type: 'string', description: 'Result ref of the video.' },
       file: { type: 'string', description: 'Video file in the working folder.' },
       resolution: { type: 'string', description: 'Target resolution, for example 1080p.' } },
@@ -573,7 +595,6 @@ export function mountMuseGenerationTools(ctx: Context,
         const input = source(args)
         return await run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
           ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
-          ...(args.model === undefined ? {} : { model: args.model }),
           ...defaultProject(exec, args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
     },
@@ -582,7 +603,7 @@ export function mountMuseGenerationTools(ctx: Context,
   ctx.tools.register(defineTool({
     name: 'subtitle_erase', deferLoading: true,
     description: 'Remove burned-in subtitles from one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.',
-    parameters: { request_id: requestId, quote, model, project,
+    parameters: { request_id: requestId, quote, project,
       source: { type: 'string', description: 'Result ref of the video.' },
       file: { type: 'string', description: 'Video file in the working folder.' },
       region: { type: 'object', additionalProperties: false, properties: {
@@ -599,15 +620,14 @@ export function mountMuseGenerationTools(ctx: Context,
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
         return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...(args.model === undefined ? {} : { model: args.model }),
-          ...defaultProject(exec, args.project) } }], args.quote === true)
+          ...(region === undefined ? {} : { region }), ...defaultProject(exec, args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
       job_id: { type: 'string', description: 'Required by get and save.' },

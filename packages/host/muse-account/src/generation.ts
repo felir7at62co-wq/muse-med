@@ -27,24 +27,31 @@ const text = (max: number) => z.string().max(max)
 const output = z.object({ ref, kind: mediaType, w: positive.optional(), h: positive.optional(), sec: positive.optional() })
   .transform(({ kind: type, ...rest }) => ({ ...rest, type }))
 const yuan = z.string().regex(/^\d{1,12}\.\d{2}$/u)
+const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
+  basis: text(500).optional() })
+const alternative = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() })
+// The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
+// Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
   progress: z.number().min(0).max(1).optional(),
-  error: z.object({ kind: text(64), text: text(160) }).optional(),
+  error: z.object({ kind: text(64), text: text(320), hint: text(200).optional(),
+    alternatives: z.array(alternative).max(32).optional() }).optional(),
   outputs: z.array(output).max(64).default([]),
-  prompt: text(500).optional(), prompt_preview: text(120).optional(), model: text(200).optional(), project: text(100).optional(),
-  cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(500).optional() }).optional(),
-  attempts: z.array(z.object({ model: text(200), error_kind: text(64) })).max(16).optional(),
-  started_at: text(64).optional(), finished_at: text(64).optional(),
-}).transform(({ prompt_preview, ...rest }) => ({ ...rest,
-  ...(rest.prompt === undefined && prompt_preview !== undefined ? { prompt: prompt_preview } : {}) }))
+  prompt: text(1000).nullish(), prompt_preview: text(240).nullish(), model: text(200).nullish(), project: text(200).nullish(),
+  cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(1000).optional() }).optional(),
+  attempts: z.array(z.object({ model: text(200), error_kind: text(64),
+    possible_double_charge: z.boolean().optional() })).max(16).optional(),
+  started_at: text(64).nullish(), finished_at: text(64).nullish(),
+}).transform(({ prompt, prompt_preview, ...rest }) => {
+  const shown = prompt ?? prompt_preview
+  return { ...rest, ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
+})
 const receipt = z.object({ job_id: jobId, request_id: requestId, state })
 const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional() })
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
-const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
-  basis: text(500).optional() })
 const model = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
@@ -55,11 +62,12 @@ const family = z.object({
     cooldown_min: z.number().nonnegative().optional() }).optional(),
   models: z.array(model).max(64),
 })
-const alternative = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() })
 const estimate = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500),
   items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500) })).max(200) })
+// upscale and erase are null while the gateway has no subtitle and upscale supplier configured.
 const models = z.object({ image: family, video: family,
-  upscale: z.object({ resolutions: choices.optional(), price: price.optional() }), erase: z.object({ price: price.optional() }) })
+  upscale: z.object({ resolutions: choices.optional(), price: price.optional() }).nullable(),
+  erase: z.object({ price: price.optional() }).nullable() })
 const upload = z.object({
   ref, put_url: https,
   headers: z.record(z.string().max(256), z.string().max(4096)).default({}), expires_at: z.number().positive(),
@@ -77,7 +85,7 @@ const failure = z.object({ code: z.string().max(64).optional(), reason: z.string
 const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   quota_exhausted: 'quota-exhausted', upstream_unavailable: 'upstream-unavailable', request_conflict: 'request-conflict',
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
-  gen_not_configured: 'server-not-configured',
+  gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -127,23 +135,26 @@ export class MuseGenerationClient {
     this.origin = museGatewayOrigin(options.baseUrl)
   }
 
-  private async refusal(response: Response, maxBytes: number): Promise<MuseGenerationError> {
+  /** @returns The failure, and whether the gateway named it with a code it owns. */
+  private async refusal(response: Response, maxBytes: number): Promise<{ error: MuseGenerationError; named: boolean }> {
     let body: z.infer<typeof failure> = {}
     try { body = failure.parse(await bounded(response, maxBytes)) }
     catch (_error) { /* A body without the gateway's fields is an unknown refusal. */ }
     const known = body.code === undefined ? undefined : REFUSALS[body.code]
     const reason = known === undefined || body.reason === undefined ? undefined : body.reason.slice(0, 160)
-    if (response.status === 429) return new MuseGenerationError('rate-limited', reason, retryAfter(response))
+    if (response.status === 429) return { error: new MuseGenerationError('rate-limited', reason, retryAfter(response)), named: true }
     // A named model that failed comes with the logical model to use instead.
-    const named = body.hint !== undefined && /^[a-z][a-z0-9.-]{0,63}$/u.test(body.hint)
-    const hint = known === 'upstream-unavailable' && named ? body.hint : undefined
+    const hintValid = body.hint !== undefined && /^[a-z][a-z0-9.-]{0,63}$/u.test(body.hint)
+    const hint = known === 'upstream-unavailable' && hintValid ? body.hint : undefined
     const alternatives = known === 'upstream-unavailable' ? body.alternatives : undefined
-    if (known !== undefined) return new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives)
-    if (response.status === 402) return new MuseGenerationError('quota-exhausted')
-    if (response.status === 400 || response.status === 422) return new MuseGenerationError('invalid-input')
-    if (response.status === 403) return new MuseGenerationError('forbidden')
-    if (response.status === 404 || response.status === 405) return new MuseGenerationError('server-not-configured')
-    return new MuseGenerationError('unavailable', undefined, retryAfter(response))
+    if (known !== undefined) return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives), named: true }
+    const unnamed = (code: MuseGenerationFailure, after?: number) =>
+      ({ error: new MuseGenerationError(code, undefined, after), named: false })
+    if (response.status === 402) return unnamed('quota-exhausted')
+    if (response.status === 400 || response.status === 422) return unnamed('invalid-input')
+    if (response.status === 403) return unnamed('forbidden')
+    if (response.status === 404 || response.status === 405) return unnamed('server-not-configured')
+    return unnamed('unavailable', retryAfter(response))
   }
 
   /**
@@ -175,8 +186,8 @@ export class MuseGenerationClient {
       if (!response.ok) {
         const refused = await this.refusal(response, this.options.maxReplyBytes)
         // Only a refusal the gateway names, or a client error, proves a paid submission was not accepted.
-        if (paid && refused.code === 'unavailable' && response.status >= 500) throw new MuseGenerationError('uncertain')
-        throw refused
+        if (paid && !refused.named && response.status >= 500) throw new MuseGenerationError('uncertain')
+        throw refused.error
       }
       const parsed = schema.safeParse(await bounded(response, this.options.maxReplyBytes))
       if (!parsed.success) throw new MuseGenerationError(paid ? 'uncertain' : 'invalid-response')

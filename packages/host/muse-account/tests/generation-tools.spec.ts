@@ -1,7 +1,7 @@
 /** Generation tools: deferred registration, the owner's spending rule, per-item keys, fixed failure guidance and saving results. */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -70,6 +70,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn> }, setup: Setu
   }
   return { ctx, client, fiber, cwd,
     call: async (name: string, args: object) => await run(name, args, false),
+    callAs: async (name: string, args: object) => await run(name, args, true),
     save: async (args: object) => await run('generation_job', { action: 'save', ...args }, true) }
 }
 
@@ -297,4 +298,33 @@ it('reports a failed named video model with the alternatives and switches nothin
     alternatives: [{ id: 'seedance-2.5' }] }] })
   expect(f.client.submit).toHaveBeenCalledTimes(1)
   expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'seedance-2.0' })
+})
+
+it('reuses the upload of identical bytes when a call is repeated after an uncertain result', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  await writeFile(join(f.cwd, 'face.png'), 'png-bytes')
+  f.client.upload.mockResolvedValue(ref('gi_aaaaaaaaaaaaaaaaaaaaaaaa'))
+  f.client.quote.mockResolvedValue({ fen: 10, basis: '按张' })
+  f.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain')).mockResolvedValueOnce(receipt('job-5', 'hero'))
+  const args = { request_id: 'hero', items: [{ prompt: '主角', files: ['face.png'] }] }
+  expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'failed', jobs: [{ code: 'uncertain' }] })
+  expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-5' }] })
+  expect(f.client.upload).toHaveBeenCalledTimes(1)
+  expect(f.client.submit.mock.calls[1]![2]).toEqual(f.client.submit.mock.calls[0]![2])
+})
+
+it('refuses request keys and file links the gateway would not accept, before any upload', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  for (const requestId of ['ep1.shot3', 'x'.repeat(61)]) {
+    expect(await f.callAs('image_generate', { request_id: requestId, items: [{ prompt: 'a' }] })).toMatchObject({ code: 'invalid-input' })
+  }
+  const outside = await mkdtemp(join(tmpdir(), 'muse-generation-outside-')); roots.push(outside)
+  await writeFile(join(outside, 'secret.png'), 'outside')
+  await symlink(join(outside, 'secret.png'), join(f.cwd, 'linked.png'))
+  expect(await f.callAs('image_generate', { request_id: 'linked', items: [{ prompt: 'a', files: ['linked.png'] }] }))
+    .toMatchObject({ code: 'invalid-input' })
+  for (const name of ['video_upscale', 'subtitle_erase']) {
+    expect(JSON.stringify(f.ctx.tools.schemas().find(row => row.name === name))).not.toContain('"model"')
+  }
+  expect(f.client.upload).not.toHaveBeenCalled()
 })

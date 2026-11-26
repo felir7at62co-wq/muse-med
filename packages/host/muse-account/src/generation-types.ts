@@ -47,17 +47,28 @@ export interface MuseGenerationJob {
   readonly state: MuseGenerationState
   /** Fraction from 0 to 1, present only when the supplier reports progress. */
   readonly progress?: number | undefined
-  readonly error?: { readonly kind: string; readonly text: string } | undefined
+  /** `hint` names the logical image model after a named image model's supplier failed; `alternatives` lists other video models. */
+  readonly error?: {
+    readonly kind: string
+    readonly text: string
+    readonly hint?: string | undefined
+    readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
+  } | undefined
   readonly outputs: readonly MuseGenerationOutput[]
   /** Stored head of the prompt (one job) or its preview (list rows). */
   readonly prompt?: string | undefined
-  readonly model?: string | undefined
-  readonly project?: string | undefined
+  readonly model?: string | null | undefined
+  readonly project?: string | null | undefined
   readonly cost?: MuseGenerationCost | undefined
   /** Channels tried before the one that produced the result. */
-  readonly attempts?: ReadonlyArray<{ readonly model: string; readonly error_kind: string }> | undefined
-  readonly started_at?: string | undefined
-  readonly finished_at?: string | undefined
+  /** `possible_double_charge` marks an attempt whose supplier may have charged although it gave no result. */
+  readonly attempts?: ReadonlyArray<{
+    readonly model: string
+    readonly error_kind: string
+    readonly possible_double_charge?: boolean | undefined
+  }> | undefined
+  readonly started_at?: string | null | undefined
+  readonly finished_at?: string | null | undefined
 }
 
 /** Submission acknowledgement; a receipt for a reused key is the original job. */
@@ -77,7 +88,7 @@ export interface MuseGenerationQuote {
 }
 
 /** Aspect ratios a generation request may name; suppliers may support a subset. */
-export type MuseGenerationRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '7:10' | '9:16' | '16:9' | '21:9'
+export type MuseGenerationRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9'
 
 /** Normalized rectangle with each value in 0..1, measured from the top-left corner. */
 export interface MuseGenerationRegion {
@@ -218,8 +229,10 @@ export interface MuseVideoEstimate {
 export interface MuseGenerationModels {
   readonly image: MuseGenerationModelFamily
   readonly video: MuseGenerationModelFamily
-  readonly upscale: { readonly resolutions?: readonly string[] | undefined; readonly price?: MuseGenerationPrice | undefined }
-  readonly erase: { readonly price?: MuseGenerationPrice | undefined }
+  /** Null while the gateway has no upscale supplier configured. */
+  readonly upscale: { readonly resolutions?: readonly string[] | undefined; readonly price?: MuseGenerationPrice | undefined } | null
+  /** Null while the gateway has no subtitle-erase supplier configured. */
+  readonly erase: { readonly price?: MuseGenerationPrice | undefined } | null
 }
 
 /** Bounded failures without response bodies, signed links or credentials. */

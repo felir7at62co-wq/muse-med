@@ -149,3 +149,16 @@ it('signs links in the order asked and refuses a reply that does not match the r
   const swapped = await fixture(() => Response.json({ items: [{ ref: 'out-2', ok: false, code: 'gone' }, { ref: 'out-1', ok: false, code: 'gone' }] }))
   await expect(swapped.client.media([ref('out-1'), ref('out-2')])).rejects.toMatchObject({ code: 'invalid-response' })
 })
+
+it('reads running and project-less jobs with nulls, keeps error alternatives, and treats a restarting gateway as unavailable', async () => {
+  const failedJob = await fixture(() => Response.json({ job_id: 'gj_1', request_id: 'r1', kind: 'video', state: 'failed', outputs: [], prompt: '',
+    model: 'seedance-2.0', project: null, started_at: '2026-11-27T01:00:00.000Z', finished_at: null,
+    error: { kind: 'upstream_unavailable', text: '额度不足', alternatives: [{ id: 'seedance-2.5', status: 'available' }] },
+    attempts: [{ model: 'seedance-2.0', error_kind: 'timeout', possible_double_charge: true }] }))
+  expect(await failedJob.client.job(brandString<MuseGenerationJobId>('gj_1'))).toMatchObject({ project: null, finished_at: null,
+    error: { alternatives: [{ id: 'seedance-2.5' }] }, attempts: [{ possible_double_charge: true }] })
+  const restarting = await fixture(() => Response.json({ code: 'gateway_restarting', reason: '网关正在重启，请稍后再试' }, { status: 503 }))
+  await expect(restarting.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'unavailable' })
+  const bare = await fixture(() => Response.json({ image: { models: [] }, video: { models: [] }, upscale: null, erase: null }))
+  expect(await bare.client.models()).toMatchObject({ upscale: null, erase: null })
+})
