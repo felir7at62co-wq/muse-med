@@ -80,18 +80,33 @@ test('refuses missing or conflicting codec configuration when decrypting CENC', 
   }
 });
 
-test('refuses packaging when the retained local codec patch changes', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'hongguo-patch-integrity-'));
+async function verifyModifiedPackage(modify) {
+  const directory = await mkdtemp(join(tmpdir(), 'hongguo-package-integrity-'));
   try {
     const root = new URL('../', import.meta.url);
     for (const file of ['SOURCE.json', 'upstream', 'patches', 'scripts/verify-upstream.mjs']) {
       await cp(new URL(file, root), join(directory, file), { recursive: true });
     }
-    await appendFile(join(directory, 'patches/0001-bytevc2-cenc.patch'), '\nchanged');
-    const result = spawnSync(process.execPath, [join(directory, 'scripts/verify-upstream.mjs')], { encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /local patch checksum mismatch/);
+    await modify(directory);
+    return spawnSync(process.execPath, [join(directory, 'scripts/verify-upstream.mjs')], { encoding: 'utf8' });
   } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
+test('refuses packaging when the retained local codec patch changes', async () => {
+  const result = await verifyModifiedPackage(directory =>
+    appendFile(join(directory, 'patches/0001-bytevc2-cenc.patch'), '\nchanged'));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /local patch checksum mismatch/);
+});
+
+test('refuses packaging when the vendor version differs from the reviewed pin', async () => {
+  const result = await verifyModifiedPackage(async directory => {
+    const path = join(directory, 'upstream/package.json');
+    const vendor = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...vendor, version: '8.2.0' }));
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /vendor metadata differs from the reviewed pin/);
 });
 
 test('refuses subsample or wide-IV CENC instead of altering clear sample bytes', () => {
