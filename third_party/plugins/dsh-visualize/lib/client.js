@@ -294,6 +294,58 @@ window.__ModuleLoader__.load({
 		function mediaHostsOf(data) {
 			return [...new Set(followable(data ?? []).flatMap((entry) => entry.mediaHosts ?? []))];
 		}
+		/** Exact route on the host's authenticated `/api` channel that hands a reader's press on a card to its conversation. */
+		const ACTION_ROUTE_PATH = "/api/dsh-visualize/act";
+		/** Wire type of the frame→card press of a form that asks for a tool. */
+		const ACTION_MESSAGE_TYPE = "dsh-visualize:act";
+		/** Wire type of the card→frame answer to that press. */
+		const ACTION_REPLY_TYPE = "dsh-visualize:act-reply";
+		/** Where a press was not handed on, or no answer came, and nothing more is known. */
+		const ACTION_NOT_SENT = "没有送出，请再按一次";
+		/**
+		* Narrow a form's values.
+		* @param value - the raw value.
+		* @returns the values, or undefined when one is malformed or they are too many or too long.
+		*/
+		function actionArgsFrom(value) {
+			if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+			const entries = Object.entries(value);
+			if (entries.length > 16) return void 0;
+			const args = {};
+			for (const [name, entry] of entries) {
+				if (!isDataName(name)) return void 0;
+				if (typeof entry === "string") {
+					if (entry.length > 4e3) return void 0;
+				} else if (typeof entry === "number") {
+					if (!Number.isFinite(entry)) return void 0;
+				} else if (Array.isArray(entry)) {
+					if (entry.length > 12 || !entry.every((item) => typeof item === "string" && item.length <= 200)) return void 0;
+				} else if (typeof entry !== "boolean") return;
+				args[name] = entry;
+			}
+			return JSON.stringify(args).length <= 8e3 ? args : void 0;
+		}
+		/**
+		* Read one frame message as a press.
+		* @param data - the message payload.
+		* @param token - this frame's data token.
+		* @returns the press, or undefined when the message is not one.
+		*/
+		function readActionMessage(data, token) {
+			if (typeof data !== "object" || data === null) return void 0;
+			const message = data;
+			if (message["type"] !== "dsh-visualize:act" || message["token"] !== token) return void 0;
+			const id = message["id"];
+			const args = actionArgsFrom(message["args"]);
+			const label = typeof message["label"] === "string" ? message["label"].replace(/\s+/gu, " ").trim().slice(0, 40) : "";
+			if (!Number.isSafeInteger(id) || !isDataName(message["action"]) || args === void 0) return void 0;
+			return {
+				id,
+				action: message["action"],
+				args,
+				label
+			};
+		}
 		//#endregion
 		//#region src/style.ts
 		/**
@@ -2002,6 +2054,57 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
       });
     });
   }
+  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's.
+  var acting = Object.create(null), nextAct = 0, ACT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+  function formArgs(form, submitter) {
+    var args = {}, lists = {};
+    [].slice.call(form.elements).forEach(function (el) {
+      var name = el.name, type = String(el.type || '').toLowerCase();
+      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image') return;
+      if ((el.localName === 'button' || type === 'submit' || type === 'button') && el !== submitter) return;
+      if (type === 'checkbox' && !el.hasAttribute('value')) { args[name] = el.checked; return; }
+      if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
+      if (el.localName === 'select' && el.multiple) { lists[name] = [].slice.call(el.selectedOptions).map(function (o) { return o.value; }); return; }
+      if (type === 'checkbox') { (lists[name] = lists[name] || []).push(el.value); return; }
+      if ((type === 'number' || type === 'range') && el.value !== '' && isFinite(Number(el.value))) { args[name] = Number(el.value); return; }
+      if (el.value !== '') args[name] = el.value;
+    });
+    for (var k in lists) args[k] = lists[k].slice(0, 12);
+    return args;
+  }
+  function callState(form, state, text) {
+    if (state === 'busy') form.setAttribute('data-viz-busy', ''); else form.removeAttribute('data-viz-busy');
+    if (state === 'busy') form.removeAttribute('data-viz-call-state'); else form.setAttribute('data-viz-call-state', state);
+    [].slice.call(form.querySelectorAll('[data-viz-call-status]')).forEach(function (out) { out.textContent = text || ''; out.hidden = !text; });
+  }
+  if (DATA_TOKEN !== null && USES.length > 0) {
+    document.addEventListener('submit', function (event) {
+      var form = event.target;
+      if (!form || form.localName !== 'form') return;
+      event.preventDefault();
+      var action = form.getAttribute('data-viz-call') || '';
+      if (!ACT_NAME.test(action) || form.hasAttribute('data-viz-busy')) return;
+      var submitter = event.submitter || null, id = ++nextAct;
+      var label = submitter ? String(submitter.textContent || submitter.value || '').trim().slice(0, 40) : '';
+      acting[id] = form;
+      callState(form, 'busy', '');
+      setTimeout(function () {
+        if (acting[id] !== form) return;
+        delete acting[id];
+        callState(form, 'failed', ${JSON.stringify(ACTION_NOT_SENT)});
+      }, 20000);
+      parent.postMessage({ type: ${JSON.stringify(ACTION_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, action: action, args: formArgs(form, submitter), label: label }, '*');
+    }, true);
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(ACTION_REPLY_TYPE)} || m.token !== DATA_TOKEN) return;
+      var form = acting[m.id];
+      if (!form) return;
+      delete acting[m.id];
+      var state = m.outcome === 'sent' || m.outcome === 'refused' ? m.outcome : 'failed';
+      callState(form, state, state === 'sent' ? '' : String(m.text || '').slice(0, 200));
+    });
+  }
   ${KIT_SCRIPT}
   ${BIND_SCRIPT}
   window.dshViz = {
@@ -3279,6 +3382,40 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				failure: MEDIA_UNAVAILABLE
 			}));
 		}
+		/** Text where the Host has no such card, or the tool is not offered. */
+		const PRESS_REFUSED = "这张卡上的按钮在这里不能用";
+		/**
+		* Hand a press to the plugin's route.
+		* @param press - the call that made the card, the tool, the form's values and the button's words.
+		* @param fetchImpl - the fetch to use.
+		* @returns what became of it; an unreachable Host is a failure.
+		*/
+		async function pressThroughRoute(press, fetchImpl = (...args) => fetch(...args)) {
+			try {
+				const response = await fetchImpl(new URL(ACTION_ROUTE_PATH.slice(1), document.baseURI).href, {
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(press),
+					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
+				});
+				if (response.ok) {
+					const answer = await response.json();
+					if (answer.outcome === "sent") return { outcome: "sent" };
+					if ((answer.outcome === "refused" || answer.outcome === "failed") && typeof answer.text === "string") return {
+						outcome: answer.outcome,
+						text: answer.text.slice(0, 200)
+					};
+				} else if (response.status === REFUSED_STATUS || response.status === 404) return {
+					outcome: "refused",
+					text: PRESS_REFUSED
+				};
+			} catch {}
+			return {
+				outcome: "failed",
+				text: ACTION_NOT_SENT
+			};
+		}
 		/**
 		* The feed of one plugin activation on this page.
 		* @returns the feed.
@@ -3312,6 +3449,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* A frame may also ask for links to outputs a declared source named; the
 		* card asks the Host for them whether or not it follows, a few requests at a
 		* time, and only for a source the call declared with media origins.
+		*
+		* A press of a form that asks for a tool is handed to the Host only while the
+		* reader is pressing inside this very frame, one at a time and not twice in
+		* quick succession; the frame is told what became of it either way.
 		*/
 		/**
 		* Build a register of mounted cards by group.
@@ -3409,6 +3550,9 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading
 			}));
 		}
+		/** What the frame is told where a press was not the reader's, or came too soon. */
+		const NOT_PRESSED = "要在卡上亲手按一下才会送出";
+		const TOO_SOON = "刚送出过，稍等一下再按";
 		/** Media requests of one frame under way at once, and waiting behind them. */
 		const MEDIA_AT_ONCE = 2;
 		const MEDIA_WAITING = 16;
@@ -3488,9 +3632,50 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						});
 					}
 				};
+				let pressing = false;
+				let lastPress = -Infinity;
+				const answerPress = (press, outcome) => {
+					frameRef.current?.contentWindow?.postMessage({
+						type: ACTION_REPLY_TYPE,
+						token,
+						id: press.id,
+						...outcome
+					}, "*");
+				};
 				const onMessage = (event) => {
 					const frame = frameRef.current;
 					if (frame === null || event.source !== frame.contentWindow) return;
+					const press = readActionMessage(event.data, token);
+					if (press !== void 0) {
+						if (!readerIsInFrame(frame)) {
+							answerPress(press, {
+								outcome: "refused",
+								text: NOT_PRESSED
+							});
+							return;
+						}
+						const now = performance.now();
+						if (pressing || now - lastPress < 1500) {
+							answerPress(press, {
+								outcome: "refused",
+								text: TOO_SOON
+							});
+							return;
+						}
+						pressing = true;
+						lastPress = now;
+						pressThroughRoute({
+							sessionId,
+							callId,
+							action: press.action,
+							args: press.args,
+							label: press.label
+						}).then((outcome) => {
+							pressing = false;
+							if (!stopped) answerPress(press, outcome);
+						});
+						return;
+					}
 					const asked = readMediaMessage(event.data, token);
 					if (asked !== void 0) {
 						if (!followable(declared.current ?? []).some((entry) => entry.source === asked.source && (entry.mediaHosts ?? []).length > 0)) return;

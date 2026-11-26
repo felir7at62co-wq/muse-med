@@ -66,6 +66,7 @@ export function visualizeSkillProvider(
   style: StyleId | (() => StyleId) = DEFAULT_STYLE,
   locate: (cwd: string | undefined) => StyleFileLocations = () => ({}),
   sources: () => readonly DataSource[] = () => [],
+  actions: () => readonly string[] = () => [],
 ): SkillProvider {
   return {
     name: PROVIDER_NAME,
@@ -79,7 +80,7 @@ export function visualizeSkillProvider(
         provider: CANDIDATE.provider,
         source: CANDIDATE.source,
         resourceBase: RESOURCE_BASE,
-        content: body + sourcesSection(sources()) + await activeStyleSection(typeof style === 'function' ? style() : style, locate(options?.cwd)),
+        content: body + sourcesSection(sources(), actions()) + await activeStyleSection(typeof style === 'function' ? style() : style, locate(options?.cwd)),
       }
     },
   }
@@ -98,7 +99,7 @@ export function visualizeSkillProvider(
  * @param sources - the sources cards may use now.
  * @returns a description suffix starting with a space, or empty when there are none.
  */
-export function sourcesToolNote(sources: readonly DataSource[]): string {
+export function sourcesToolNote(sources: readonly DataSource[], actions: readonly string[] = []): string {
   if (sources.length === 0) return ''
   const names = sources.map(source => `\`${source.name}\` (${source.label}: ${source.description.split(/\.\s/u)[0]})`)
   return ` This host has live sources a card can show: ${names.join(', ')}. A card that declares one in \`uses\` is filled with what `
@@ -106,10 +107,12 @@ export function sourcesToolNote(sources: readonly DataSource[]): string {
     + 'the conversation, so it suits what the user wants to see as it stands now or to keep watching (progress, counts, '
     + 'spend, lists). What these services report is the record itself; files and logs on this computer are a copy of some '
     + 'of it at some time. The skill lists each source\'s parameters and fields.'
+    + (actions.length === 0 ? '' : ` Such a card can also hold a form the user edits and presses to ask you for one of these tools: ${actions.map(name => `\`${name}\``).join(', ')}; the skill says how.`)
 }
 
-export function sourcesSection(sources: readonly DataSource[]): string {
+export function sourcesSection(sources: readonly DataSource[], actions: readonly string[] = []): string {
   if (sources.length === 0) return ''
   const lines = sources.map(source => `- \`${source.name}\` (${source.label}): ${source.description}`)
-  return `\n## Live sources\n\nSources a card can declare here:\n\n${lines.join('\n')}\n`
+  const forms = actions.length === 0 ? '' : `\nTools a card's form can ask for here (\`data-viz-call\`): ${actions.map(name => `\`${name}\``).join(', ')}.\n`
+  return `\n## Live sources\n\nSources a card can declare here:\n\n${lines.join('\n')}\n${forms}`
 }

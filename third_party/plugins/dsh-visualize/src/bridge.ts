@@ -22,9 +22,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
-  dataKey, dataParamsFrom, followable, grantedParams, isDataName, mediaHostsFrom, mediaItemsFrom, mediaRefsFrom, refusedReading,
-  DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE,
-  type CardData, type DataParams, type DataReading, type DataValue, type MediaItem, type MediaSize,
+  actionArgsFrom, dataKey, dataParamsFrom, followable, grantedParams, isDataName, mediaHostsFrom, mediaItemsFrom, mediaRefsFrom, refusedReading,
+  ACTION_NOT_SENT, ACTION_ROUTE_PATH, DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE,
+  type ActionArgs, type ActionOutcome, type CardData, type DataParams, type DataReading, type DataValue, type MediaItem, type MediaSize,
 } from './data-protocol.ts'
 import { visualizeMetaFrom } from './fragment.ts'
 
@@ -113,6 +113,32 @@ export interface DataMedia {
   read(refs: readonly string[], size: MediaSize, request: { readonly sessionId?: string | undefined; readonly signal: AbortSignal }): Promise<readonly MediaItem[]>
 }
 
+/** A reader's press on a card's form, for the conversation the card is in. */
+export interface CardAction {
+  readonly sessionId: string
+  /** The tool the form asks for, one the deployment lists. */
+  readonly action: string
+  /** The form's values, as the reader left them. */
+  readonly args: ActionArgs
+  /** The pressed button's words. */
+  readonly label: string
+}
+
+/**
+ * Who hands a press to the conversation. A card never calls a tool itself: the
+ * actor puts the reader's request into the conversation as the reader's own
+ * message, and the conversation's agent makes the call, with every check the
+ * tool has.
+ */
+export interface CardActor {
+  /** For the reader, where a press is refused: who may press. */
+  readonly rule: string
+  /** Whether a press in this conversation may be handed on now. */
+  admits(caller: DataCaller): boolean | Promise<boolean>
+  /** Hand it on; resolves once the conversation has it. An error whose `expose` is true has a message for the reader. */
+  act(action: CardAction): Promise<void>
+}
+
 /** One read through the bridge: what the card gets, and the model's line. */
 export interface BridgeReading {
   readonly reading: DataReading
@@ -129,6 +155,8 @@ export interface Config {
   maxAnswerBytes: number
   /** How long one read may take. */
   readTimeoutMs: number
+  /** Tools a card's form may ask for, by name. None by default. */
+  actions: string[]
 }
 
 /** Schemastery configuration validated by the Loader. */
@@ -137,10 +165,14 @@ export const Config: z<Config> = z.object({
   maxSources: z.natural().min(1).default(4),
   maxAnswerBytes: z.natural().min(256).default(4096),
   readTimeoutMs: z.natural().min(100).default(25_000),
+  actions: z.array(z.string()).default([]),
 })
 
 /** Failure text where a source gave none for the reader. */
 export const UNAVAILABLE = '暂时读不到'
+
+/** Where a press asks for a tool no card may ask for here. */
+export const ACTION_UNOFFERED = '这张卡上的按钮在这里不能用'
 
 /** Readings kept for sharing. */
 const KEPT_READINGS = 100
@@ -188,6 +220,7 @@ export class VisualizeBridge {
   private readonly watchers = new Set<() => void>()
   private readonly readings = new Map<string, { at: number; value?: BridgeReading; pending?: Promise<BridgeReading> }>()
   private readonly cards = new Map<string, { at: number; uses: Promise<readonly CardUse[] | undefined>; known: boolean }>()
+  private actor: CardActor | undefined
 
   /**
    * @param config - validated deployment configuration.
@@ -217,6 +250,54 @@ export class VisualizeBridge {
       this.registered.delete(source.name)
       for (const key of this.readings.keys()) if (key.startsWith(`${source.name}\n`)) this.readings.delete(key)
       this.changed()
+    }
+  }
+
+  /**
+   * Take presses on cards' forms. One actor at a time.
+   * @param actor - who hands a press to its conversation.
+   * @returns its removal.
+   */
+  registerActor(actor: CardActor): () => void {
+    if (this.actor !== undefined) throw new Error('dsh-visualize: a card actor is already registered')
+    this.actor = actor
+    this.changed()
+    return () => {
+      if (this.actor !== actor) return
+      this.actor = undefined
+      this.changed()
+    }
+  }
+
+  /**
+   * The tools a card's form may ask for now.
+   * @returns the deployment's list where an actor takes presses, else none.
+   */
+  actions(): string[] {
+    return this.actor === undefined ? [] : this.config.actions.filter(isDataName)
+  }
+
+  /**
+   * Hand a reader's press to its conversation, for a caller the actor admits.
+   * @param caller - the conversation of the card.
+   * @param action - the tool asked for, with the form's values and the button's words.
+   * @returns whether it was handed on, or why not.
+   */
+  async act(caller: DataCaller, { action, args, label }: Omit<CardAction, 'sessionId'>): Promise<ActionOutcome> {
+    const actor = this.actor
+    if (actor === undefined || !this.actions().includes(action) || caller.sessionId === undefined) return { outcome: 'refused', text: ACTION_UNOFFERED }
+    let admitted = false
+    try {
+      admitted = await actor.admits(caller)
+    } catch {
+      admitted = false
+    }
+    if (!admitted) return { outcome: 'refused', text: actor.rule }
+    try {
+      await actor.act({ sessionId: caller.sessionId, action, args, label })
+      return { outcome: 'sent' }
+    } catch (error) {
+      return { outcome: 'failed', text: failureText(error) === UNAVAILABLE ? ACTION_NOT_SENT : failureText(error) }
     }
   }
 
@@ -473,6 +554,40 @@ export async function handleMediaRequest(bridge: VisualizeBridge, request: Reque
 /** Largest media request body the route reads: 120 references of 200 characters, and the rest. */
 const MAX_MEDIA_REQUEST_CHARS = 32_768
 
+/** Largest press body the route reads: the form's values, and the rest. */
+const MAX_ACTION_REQUEST_CHARS = 12_288
+
+/**
+ * Hand one press from a card's browser half to its conversation. The page
+ * names a call; a press counts only for a card the Host recorded in that
+ * conversation, for a tool the deployment lists.
+ * @param bridge - the registry.
+ * @param request - an authenticated request from the owner's dsh web page.
+ * @returns the outcome, or an error status.
+ */
+export async function handleActionRequest(bridge: VisualizeBridge, request: Request): Promise<Response> {
+  const text = await request.text()
+  if (text.length > MAX_ACTION_REQUEST_CHARS) return reply({ code: 'invalid' }, 400)
+  let body: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== 'object' || parsed === null) return reply({ code: 'invalid' }, 400)
+    body = parsed as Record<string, unknown>
+  } catch {
+    return reply({ code: 'invalid' }, 400)
+  }
+  const args = actionArgsFrom(body['args'])
+  const label = typeof body['label'] === 'string' ? body['label'].slice(0, 40) : ''
+  if (!isDataName(body['action']) || args === undefined) return reply({ code: 'invalid' }, 400)
+  if (!bridge.actions().includes(body['action'])) return reply({ code: 'not-offered' }, 404)
+  const short = (value: unknown): string | undefined => typeof value === 'string' && value !== '' && value.length <= MAX_PARAM_TEXT ? value : undefined
+  const sessionId = short(body['sessionId'])
+  const callId = short(body['callId'])
+  if (sessionId === undefined || callId === undefined) return reply({ code: 'invalid' }, 400)
+  if (await bridge.card(sessionId, callId) === undefined) return reply({ code: 'no-card' }, 403)
+  return reply(await bridge.act({ sessionId }, { action: body['action'], args, label }))
+}
+
 /** The slice of the Host's session query a lookup needs. */
 interface SessionQuery {
   observeSession(sessionId: string, options: { readonly signal: AbortSignal; readonly projectionMode: 'none' }): Promise<{
@@ -544,5 +659,11 @@ export function apply(ctx: Context, config: Config): void {
       requestBody: 'buffered',
       fetch: async request => await handleMediaRequest(bridge, request),
     }), 'dsh-visualize: output links route')
+    scope.effect(() => register({
+      path: ACTION_ROUTE_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async request => await handleActionRequest(bridge, request),
+    }), 'dsh-visualize: card press route')
   })
 }

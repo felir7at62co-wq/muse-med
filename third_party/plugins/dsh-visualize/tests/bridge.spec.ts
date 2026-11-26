@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { apply, boundData, Config, handleDataRequest, recordedCard, UNAVAILABLE, VisualizeBridge, type CardLookup, type DataCaller, type DataSource } from '../src/bridge.ts'
-import { DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, REFUSED_TEXT, type CardData } from '../src/data-protocol.ts'
+import { ACTION_ROUTE_PATH, DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, REFUSED_TEXT, type CardData } from '../src/data-protocol.ts'
 
 const source = (name: string, read: DataSource['read'] = async () => ({ data: { total: 3 }, summary: `${name}: 3` }), extra: Partial<DataSource> = {}): DataSource => ({
   name, label: name, description: `${name} for tests`, freshMs: 1000, rule: `only for friends of ${name}`, admits: () => true, read, ...extra,
 })
 /** The conversation most reads are for. */
 const caller: DataCaller = { sessionId: 's' }
-const config = (extra: Partial<Config> = {}): Config => ({ sources: ['library', 'board'], maxSources: 4, maxAnswerBytes: 4096, readTimeoutMs: 1000, ...extra })
+const config = (extra: Partial<Config> = {}): Config => ({ sources: ['library', 'board'], maxSources: 4, maxAnswerBytes: 4096, readTimeoutMs: 1000, actions: [], ...extra })
 
 describe('the registry', () => {
   it('offers only what the deployment lists and something registered, in the listed order', () => {
@@ -365,7 +365,7 @@ describe('the plugin', () => {
     expect(routes).toEqual([])
     apply(host({ register: (route: typeof routes[number]) => { routes.push(route); return () => { routes.length = 0 } } }), config())
     expect(provided['visualizeBridge']).toBeInstanceOf(VisualizeBridge)
-    expect(routes.map(route => [route.path, route.methods])).toEqual([[DATA_ROUTE_PATH, ['POST']], [MEDIA_ROUTE_PATH, ['POST']]])
+    expect(routes.map(route => [route.path, route.methods])).toEqual([[DATA_ROUTE_PATH, ['POST']], [MEDIA_ROUTE_PATH, ['POST']], [ACTION_ROUTE_PATH, ['POST']]])
     for (const route of routes) expect((await route.fetch(new Request('http://dsh.test/', { method: 'POST', body: '{}' }))).status).toBe(400)
     for (const stop of undo) stop()
     expect(routes).toEqual([])

@@ -81,7 +81,7 @@ export function apply(ctx: Context, config: Config): void {
   const bridge = (): VisualizeBridge | undefined => ctx.get('visualizeBridge')
   // The tool's description names the style and the live sources, so it is
   // rebuilt when either changes; calls already read both per call.
-  const said = (): string => `${style()}\n${(bridge()?.sources() ?? []).map(source => source.name).join(',')}`
+  const said = (): string => `${style()}\n${(bridge()?.sources() ?? []).map(source => source.name).join(',')}\n${(bridge()?.actions() ?? []).join(',')}`
   let toolSaid = said()
   const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge)
   let disposeTool = ctx.tools.register(tool())
@@ -105,7 +105,7 @@ export function apply(ctx: Context, config: Config): void {
     }), 'dsh-visualize: tool description follows the live sources')
     retell()
   })
-  ctx.skills.registerProvider(() => visualizeSkillProvider(style, cwd => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []))
+  ctx.skills.registerProvider(() => visualizeSkillProvider(style, cwd => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? [], () => bridge()?.actions() ?? []))
   injectPageConfig(ctx, style)
   registerStyleFiles(ctx)
   declineGeneratedSettingsPage(ctx)

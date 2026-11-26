@@ -11,7 +11,7 @@ import { REFUSED_TEXT } from '../src/data-protocol.ts'
  * checks them against what the deployment offers and records one reading of
  * each, and the model is told what they said.
  */
-const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000 }
+const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000, actions: [] }
 const board: DataSource = { name: 'board', label: '转写', description: 'the board. No parameters.', freshMs: 1000, rule: 'anyone', admits: () => true, read: async () => ({ data: { active: 3 }, summary: '在做 3 部' }) }
 const library: DataSource = {
   name: 'library', label: '剧本库', description: 'scripts. Parameter: `q`.', freshMs: 1000, rule: 'anyone', admits: () => true,

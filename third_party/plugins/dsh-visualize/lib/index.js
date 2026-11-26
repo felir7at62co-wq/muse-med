@@ -1,4 +1,4 @@
-import { C as mediaHostsFrom, S as isRefused, _ as dataKey, a as applyFragmentPatch, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES, v as dataParamsFrom } from "./shared-fragment.js";
+import { D as mediaHostsFrom, E as isRefused, S as dataParamsFrom, T as isDataName, a as applyFragmentPatch, b as actionsOf, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES, x as dataKey } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -3477,7 +3477,7 @@ const CANDIDATE = {
 * @param sources - the live sources cards may use now.
 * @returns the provider.
 */
-function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sources = () => []) {
+function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sources = () => [], actions = () => []) {
 	return {
 		name: PROVIDER_NAME,
 		list: () => Promise.resolve([CANDIDATE]),
@@ -3490,7 +3490,7 @@ function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sour
 				provider: CANDIDATE.provider,
 				source: CANDIDATE.source,
 				resourceBase: RESOURCE_BASE,
-				content: body + sourcesSection(sources()) + await activeStyleSection(typeof style === "function" ? style() : style, locate(options?.cwd))
+				content: body + sourcesSection(sources(), actions()) + await activeStyleSection(typeof style === "function" ? style() : style, locate(options?.cwd))
 			};
 		}
 	};
@@ -3508,13 +3508,15 @@ function visualizeSkillProvider(style = DEFAULT_STYLE, locate = () => ({}), sour
 * @param sources - the sources cards may use now.
 * @returns a description suffix starting with a space, or empty when there are none.
 */
-function sourcesToolNote(sources) {
+function sourcesToolNote(sources, actions = []) {
 	if (sources.length === 0) return "";
-	return ` This host has live sources a card can show: ${sources.map((source) => `\`${source.name}\` (${source.label}: ${source.description.split(/\.\s/u)[0]})`).join(", ")}. A card that declares one in \`uses\` is filled with what the service itself reports when the card is made, and keeps its figures current while it is the newest such card of the conversation, so it suits what the user wants to see as it stands now or to keep watching (progress, counts, spend, lists). What these services report is the record itself; files and logs on this computer are a copy of some of it at some time. The skill lists each source's parameters and fields.`;
+	return ` This host has live sources a card can show: ${sources.map((source) => `\`${source.name}\` (${source.label}: ${source.description.split(/\.\s/u)[0]})`).join(", ")}. A card that declares one in \`uses\` is filled with what the service itself reports when the card is made, and keeps its figures current while it is the newest such card of the conversation, so it suits what the user wants to see as it stands now or to keep watching (progress, counts, spend, lists). What these services report is the record itself; files and logs on this computer are a copy of some of it at some time. The skill lists each source's parameters and fields.` + (actions.length === 0 ? "" : ` Such a card can also hold a form the user edits and presses to ask you for one of these tools: ${actions.map((name) => `\`${name}\``).join(", ")}; the skill says how.`);
 }
-function sourcesSection(sources) {
+function sourcesSection(sources, actions = []) {
 	if (sources.length === 0) return "";
-	return `\n## Live sources\n\nSources a card can declare here:\n\n${sources.map((source) => `- \`${source.name}\` (${source.label}): ${source.description}`).join("\n")}\n`;
+	const lines = sources.map((source) => `- \`${source.name}\` (${source.label}): ${source.description}`);
+	const forms = actions.length === 0 ? "" : `\nTools a card's form can ask for here (\`data-viz-call\`): ${actions.map((name) => `\`${name}\``).join(", ")}.\n`;
+	return `\n## Live sources\n\nSources a card can declare here:\n\n${lines.join("\n")}\n${forms}`;
 }
 /** Sessions whose retry streaks are remembered; the oldest is dropped beyond this. */
 const MAX_SESSIONS = 256;
@@ -3644,7 +3646,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 	const fetchUrl = images.fetchUrl ?? urlFetcher({ maxRedirects: imageLimits.maxRedirects });
 	return defineTool({
 		name: VISUALIZE_TOOL_NAME,
-		description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? []) + styleToolNote(currentStyle()),
+		description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? [], bridge()?.actions() ?? []) + styleToolNote(currentStyle()),
 		parameters: {
 			action: {
 				type: "string",
@@ -3848,6 +3850,7 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				live: uses.length > 0
 			});
 			assertBindings(fragment, uses);
+			assertActions(fragment, uses, bridge());
 			const title = action === "update" ? required(args.title, "title", action).trim() : args.title?.trim() || "Visualization";
 			const summary = args.summary?.replaceAll(/\s+/gu, " ").trim().slice(0, MAX_SUMMARY_CHARS);
 			const configured = currentStyle();
@@ -3988,6 +3991,23 @@ function assertBindings(fragment, uses) {
 		if (source.nth > declared) throw new Error(`invalid visualization: data-viz-${attribute}="${value}" names declaration ${String(source.nth)} of "${source.name}", but \`uses.data\` declares ${String(declared)}`);
 	}
 	if (uses.length > 0 && !bindings.some(({ source }) => source !== void 0)) throw new Error("invalid visualization: the card declares live sources but reads none of them; put a figure in with data-viz-text, data-viz-value or data-viz-each");
+}
+/**
+* Refuse a form that asks for a tool no card may ask for here, and a form in
+* a card that declares no live source: only such a card runs no script of its
+* own, so only there is a press the reader's alone.
+* @param fragment - the linted fragment.
+* @param uses - the declared sources.
+* @param bridge - the registry, where this host has one.
+* @throws Error naming the form and what is offered.
+*/
+function assertActions(fragment, uses, bridge) {
+	const asked = actionsOf(fragment);
+	if (asked.length === 0) return;
+	const offered = bridge?.actions() ?? [];
+	if (offered.length === 0) throw new Error("invalid visualization: no card here may ask for a tool; drop data-viz-call");
+	if (uses.length === 0) throw new Error("invalid visualization: a form with data-viz-call needs a live source in `uses.data`, so that the card runs no script of its own");
+	for (const name of asked) if (!isDataName(name) || !offered.includes(name)) throw new Error(`invalid visualization: data-viz-call="${name}" is no tool a card may ask for; offered: ${offered.join(", ")}`);
 }
 /**
 * The model-facing lines on the live sources: what each one reported when the
@@ -4782,7 +4802,7 @@ function apply(ctx, config) {
 	const imageRoute = registerImageRoute(ctx);
 	const images = { delivery: () => imageRoute.ready };
 	const bridge = () => ctx.get("visualizeBridge");
-	const said = () => `${style()}\n${(bridge()?.sources() ?? []).map((source) => source.name).join(",")}`;
+	const said = () => `${style()}\n${(bridge()?.sources() ?? []).map((source) => source.name).join(",")}\n${(bridge()?.actions() ?? []).join(",")}`;
 	let toolSaid = said();
 	const tool = () => visualizeTool(ctx, config.maxFragmentBytes, style, images, bridge);
 	let disposeTool = ctx.tools.register(tool());
@@ -4807,7 +4827,7 @@ function apply(ctx, config) {
 		}), "dsh-visualize: tool description follows the live sources");
 		retell();
 	});
-	ctx.skills.registerProvider(() => visualizeSkillProvider(style, (cwd) => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? []));
+	ctx.skills.registerProvider(() => visualizeSkillProvider(style, (cwd) => styleFileLocations(ctx, cwd), () => bridge()?.sources() ?? [], () => bridge()?.actions() ?? []));
 	injectPageConfig(ctx, style);
 	registerStyleFiles(ctx);
 	declineGeneratedSettingsPage(ctx);

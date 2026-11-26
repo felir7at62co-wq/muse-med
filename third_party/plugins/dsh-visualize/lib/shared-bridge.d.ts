@@ -50,6 +50,17 @@ interface CardData {
    */
   mediaHosts?: string[];
 }
+/** One value of a form: text, a number, a switch, or several choices. */
+type ActionValue = string | number | boolean | string[];
+/** The values of a form, by control name. */
+type ActionArgs = Record<string, ActionValue>;
+/** What became of a press: handed to the conversation, or why not. */
+type ActionOutcome = {
+  outcome: 'sent';
+} | {
+  outcome: 'refused' | 'failed';
+  text: string;
+};
 //#endregion
 //#region src/bridge.d.ts
 /** Cordis plugin name. */
@@ -134,6 +145,30 @@ interface DataMedia {
     readonly signal: AbortSignal;
   }): Promise<readonly MediaItem[]>;
 }
+/** A reader's press on a card's form, for the conversation the card is in. */
+interface CardAction {
+  readonly sessionId: string;
+  /** The tool the form asks for, one the deployment lists. */
+  readonly action: string;
+  /** The form's values, as the reader left them. */
+  readonly args: ActionArgs;
+  /** The pressed button's words. */
+  readonly label: string;
+}
+/**
+ * Who hands a press to the conversation. A card never calls a tool itself: the
+ * actor puts the reader's request into the conversation as the reader's own
+ * message, and the conversation's agent makes the call, with every check the
+ * tool has.
+ */
+interface CardActor {
+  /** For the reader, where a press is refused: who may press. */
+  readonly rule: string;
+  /** Whether a press in this conversation may be handed on now. */
+  admits(caller: DataCaller): boolean | Promise<boolean>;
+  /** Hand it on; resolves once the conversation has it. An error whose `expose` is true has a message for the reader. */
+  act(action: CardAction): Promise<void>;
+}
 /** One read through the bridge: what the card gets, and the model's line. */
 interface BridgeReading {
   readonly reading: DataReading;
@@ -149,11 +184,15 @@ interface Config {
   maxAnswerBytes: number;
   /** How long one read may take. */
   readTimeoutMs: number;
+  /** Tools a card's form may ask for, by name. None by default. */
+  actions: string[];
 }
 /** Schemastery configuration validated by the Loader. */
 declare const Config: z<Config>;
 /** Failure text where a source gave none for the reader. */
 declare const UNAVAILABLE = "\u6682\u65F6\u8BFB\u4E0D\u5230";
+/** Where a press asks for a tool no card may ask for here. */
+declare const ACTION_UNOFFERED = "\u8FD9\u5F20\u5361\u4E0A\u7684\u6309\u94AE\u5728\u8FD9\u91CC\u4E0D\u80FD\u7528";
 /** What a call declared and was given. */
 type CardUse = Pick<CardData, 'source' | 'params'>;
 /** Find a call in the Host's record of its conversation; undefined when it made no card. */
@@ -175,6 +214,7 @@ declare class VisualizeBridge {
   private readonly watchers;
   private readonly readings;
   private readonly cards;
+  private actor;
   /**
    * @param config - validated deployment configuration.
    * @param now - the clock.
@@ -189,6 +229,28 @@ declare class VisualizeBridge {
    * @returns its removal.
    */
   register(source: DataSource): () => void;
+  /**
+   * Take presses on cards' forms. One actor at a time.
+   * @param actor - who hands a press to its conversation.
+   * @returns its removal.
+   */
+  registerActor(actor: CardActor): () => void;
+  /**
+   * The tools a card's form may ask for now.
+   * @returns the deployment's list where an actor takes presses, else none.
+   */
+  actions(): string[];
+  /**
+   * Hand a reader's press to its conversation, for a caller the actor admits.
+   * @param caller - the conversation of the card.
+   * @param action - the tool asked for, with the form's values and the button's words.
+   * @returns whether it was handed on, or why not.
+   */
+  act(caller: DataCaller, {
+    action,
+    args,
+    label
+  }: Omit<CardAction, 'sessionId'>): Promise<ActionOutcome>;
   /**
    * Hear when a source is offered or withdrawn, so that what tells the model
    * about the sources is said again.
@@ -293,6 +355,15 @@ declare function handleDataRequest(bridge: VisualizeBridge, request: Request): P
  */
 declare function handleMediaRequest(bridge: VisualizeBridge, request: Request): Promise<Response>;
 /**
+ * Hand one press from a card's browser half to its conversation. The page
+ * names a call; a press counts only for a card the Host recorded in that
+ * conversation, for a tool the deployment lists.
+ * @param bridge - the registry.
+ * @param request - an authenticated request from the owner's dsh web page.
+ * @returns the outcome, or an error status.
+ */
+declare function handleActionRequest(bridge: VisualizeBridge, request: Request): Promise<Response>;
+/**
  * Find a call's card in the record of its conversation.
  * @param events - the conversation's events, in log order.
  * @param callId - the call.
@@ -311,4 +382,4 @@ declare function recordedCard(events: readonly {
  */
 declare function apply(ctx: Context, config: Config): void;
 //#endregion
-export { recordedCard as _, DataAnswer as a, DataReadRequest as c, VisualizeBridge as d, apply as f, name as g, handleMediaRequest as h, Config as i, DataSource as l, handleDataRequest as m, CardLookup as n, DataCaller as o, boundData as p, CardUse as r, DataMedia as s, BridgeReading as t, UNAVAILABLE as u, CardData as v };
+export { CardData as S, handleActionRequest as _, CardLookup as a, name as b, DataAnswer as c, DataReadRequest as d, DataSource as f, boundData as g, apply as h, CardActor as i, DataCaller as l, VisualizeBridge as m, BridgeReading as n, CardUse as o, UNAVAILABLE as p, CardAction as r, Config as s, ACTION_UNOFFERED as t, DataMedia as u, handleDataRequest as v, recordedCard as x, handleMediaRequest as y };

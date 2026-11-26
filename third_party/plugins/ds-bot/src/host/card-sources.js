@@ -3,7 +3,7 @@
 // the model. Which of them cards may use is the bridge's own configuration; who may have
 // each one is card-gate.js.
 import { DAY_MS, dayKey, hourMs, mondayOf } from '../shared/usage-time.js'
-import { ownerGate, teamGate } from './card-gate.js'
+import { ownerGate, pressGate, teamGate } from './card-gate.js'
 
 // A drama that left the running list stays on the board this long, so its end shows.
 const ENDED_MS = 45_000
@@ -296,10 +296,30 @@ export function cardSources(rt) {
   })
 }
 
+// ---------------------------------------------------------------- presses
+// A press on a card's form reaches the Bot as the owner's own message: the tool and the form's values, which the Bot
+// puts into the tool's own arguments. The Bot makes the call, so its quote and approval happen as for any other request.
+export function pressText({ action, args, label }) {
+  const pressed = label === '' ? '卡上的按钮' : `「${cut(label, 20)}」`
+  return `（在卡片上按了${pressed}）请用下面这些值调用 ${action}，值不要改：\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``
+}
+
+export function cardActor(rt) {
+  return {
+    ...pressGate(rt),
+    async act(press) {
+      await rt.load()
+      await rt.sendUser({ sessionId: press.sessionId, content: [{ type: 'text', text: pressText(press) }] })
+    },
+  }
+}
+
 export function install(rt) {
   const sources = cardSources(rt)
   // The bridge is another plugin's service, and a composition may be without it.
   rt.ctx.inject?.(['visualizeBridge'], (ctx) => {
     for (const source of sources) ctx.effect(() => ctx.visualizeBridge.register(source), `ds-bot: card source ${source.name}`)
+    // An older bridge takes no presses.
+    if (typeof ctx.visualizeBridge.registerActor === 'function') ctx.effect(() => ctx.visualizeBridge.registerActor(cardActor(rt)), 'ds-bot: card presses')
   })
 }

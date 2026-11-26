@@ -35,7 +35,7 @@ import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
 import type { BridgeReading, DataCaller, DataSource, VisualizeBridge } from './bridge.ts'
-import { dataKey, dataParamsFrom, isRefused, mediaHostsFrom, type CardData, type DataParams, type DataReading } from './data-protocol.ts'
+import { actionsOf, dataKey, dataParamsFrom, isDataName, isRefused, mediaHostsFrom, type CardData, type DataParams, type DataReading } from './data-protocol.ts'
 import {
   applyFragmentPatch,
   isVisualizeMode,
@@ -109,7 +109,7 @@ export function visualizeTool(
   const fetchUrl = images.fetchUrl ?? urlFetcher({ maxRedirects: imageLimits.maxRedirects })
   return defineTool({
     name: VISUALIZE_TOOL_NAME,
-    description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? []) + styleToolNote(currentStyle()),
+    description: DESCRIPTION + sourcesToolNote(bridge()?.sources() ?? [], bridge()?.actions() ?? []) + styleToolNote(currentStyle()),
     parameters: {
       action: {
         type: 'string',
@@ -293,6 +293,7 @@ export function visualizeTool(
       const sessionId = exec.agent?.session.header?.id
       const { sizeBytes, warnings } = lint.check({ fragment, maxBytes: maxFragmentBytes, sessionId, base, live: uses.length > 0 })
       assertBindings(fragment, uses)
+      assertActions(fragment, uses, bridge())
       // A patched card keeps its identity only if the caller restates it, so
       // the title is required on update rather than silently re-defaulted.
       const title = action === 'update' ? required(args.title, 'title', action).trim() : args.title?.trim() || 'Visualization'
@@ -449,6 +450,26 @@ function assertBindings(fragment: string, uses: readonly DeclaredUse[]): void {
   }
   if (uses.length > 0 && !bindings.some(({ source }) => source !== undefined)) {
     throw new Error('invalid visualization: the card declares live sources but reads none of them; put a figure in with data-viz-text, data-viz-value or data-viz-each')
+  }
+}
+
+/**
+ * Refuse a form that asks for a tool no card may ask for here, and a form in
+ * a card that declares no live source: only such a card runs no script of its
+ * own, so only there is a press the reader's alone.
+ * @param fragment - the linted fragment.
+ * @param uses - the declared sources.
+ * @param bridge - the registry, where this host has one.
+ * @throws Error naming the form and what is offered.
+ */
+function assertActions(fragment: string, uses: readonly DeclaredUse[], bridge: VisualizeBridge | undefined): void {
+  const asked = actionsOf(fragment)
+  if (asked.length === 0) return
+  const offered = bridge?.actions() ?? []
+  if (offered.length === 0) throw new Error('invalid visualization: no card here may ask for a tool; drop data-viz-call')
+  if (uses.length === 0) throw new Error('invalid visualization: a form with data-viz-call needs a live source in `uses.data`, so that the card runs no script of its own')
+  for (const name of asked) {
+    if (!isDataName(name) || !offered.includes(name)) throw new Error(`invalid visualization: data-viz-call="${name}" is no tool a card may ask for; offered: ${offered.join(', ')}`)
   }
 }
 

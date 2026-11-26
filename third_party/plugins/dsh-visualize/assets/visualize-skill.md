@@ -245,6 +245,42 @@ be read; a step that is not there gives no figure.
   and images included, holds no frame, object, link, meta, base or template element, has
   no link out, and `dshViz.canPrompt` is false. Tabs (`.viz-tabs`) still work.
 
+### A form the user presses
+
+Where this host lists tools a form can ask for (end of this skill), a card
+with live data can hold a form the user edits and presses to ask you for one
+of them. The card never calls the tool: a press puts the user's request into
+this conversation as their own message, naming the tool and the form's
+values, and you make the call as usual, with every check the tool has.
+
+```html
+<form data-viz-call="video_generate">
+  <textarea name="prompt">雨夜街头，女主回头</textarea>
+  <select name="ratio"><option>9:16</option><option>16:9</option></select>
+  <input name="duration_sec" type="number" value="5" min="3" max="10">
+  <button>生成</button>
+  <small data-viz-call-status hidden></small>
+</form>
+```
+
+- `data-viz-call` names the tool; each control's `name` names the value it
+  holds, after the tool's own parameter (for a tool that takes a list of
+  items, the field of one item), with what the user leaves in it. Number and range inputs
+  give numbers, a checkbox without `value` gives true or false, checked boxes
+  or a multiple select sharing a name give a list, and the pressed button's
+  own `name` and `value` count too: inside a row of a list, `<button
+  name="based_on" data-viz-value=".outputs[0].ref">改一版</button>` asks for a
+  new version of that output with the form's other values.
+- Write in the form what the user should see and change: what it asks for
+  and with which values is theirs to check before they press.
+- While a press is under way the form has `data-viz-busy`; afterwards
+  `data-viz-call-state` is `sent`, `refused` or `failed`, and a
+  `[data-viz-call-status]` element inside says why where it was not sent.
+- When the message arrives, call the tool with those values unchanged, put
+  into its own arguments (one item per thing asked for).
+  To show what it starts, update the card (`uses` may follow it with the
+  parameters its source lists) or make a new one.
+
 ## Moving parts
 
 The frame has these ready. They follow the theme, and jump to their end

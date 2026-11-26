@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { cardSources, failureOf, spendTotals } from '../src/host/card-sources.js'
+import { cardActor, cardSources, failureOf, pressText, spendTotals } from '../src/host/card-sources.js'
 import { fakeContext } from './fake-ctx.js'
 
 const drama = (id, title, state, episode, total, extra = {}) => ({
@@ -228,4 +228,14 @@ test('generations: links to outputs come from the configured storage alone, and 
   account.generationMedia = async () => { throw Object.assign(new Error('x'), { code: 'muse-gen/sign-in-required', details: {} }) }
   await assert.rejects(media.read(['o1'], 'full', { signal: AbortSignal.timeout(1000) }), { expose: true, message: '没有登录 Muse 账号' })
   assert.equal(sourcesOf({ museAccount: account }).byName.generation_job.media, undefined)
+})
+
+test('a press reaches the Bot as the owner\'s own message: the tool and the form\'s values, unchanged', async () => {
+  const text = pressText({ action: 'video_generate', args: { prompt: '雨夜街头', duration_sec: 5 }, label: '生成' })
+  assert.equal(text, '（在卡片上按了「生成」）请用下面这些值调用 video_generate，值不要改：\n```json\n{\n  "prompt": "雨夜街头",\n  "duration_sec": 5\n}\n```')
+  assert.match(pressText({ action: 'image_generate', args: {}, label: '' }), /^（在卡片上按了卡上的按钮）请用下面这些值调用 image_generate/)
+  const sent = []
+  const rt = { load: async () => {}, sendUser: async (message) => { sent.push(message) } }
+  await cardActor(rt).act({ sessionId: 's1', action: 'video_generate', args: { prompt: 'x' }, label: '生成' })
+  assert.deepEqual(sent, [{ sessionId: 's1', content: [{ type: 'text', text: pressText({ action: 'video_generate', args: { prompt: 'x' }, label: '生成' }) }] }])
 })

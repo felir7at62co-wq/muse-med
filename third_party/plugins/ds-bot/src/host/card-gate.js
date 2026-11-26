@@ -37,6 +37,12 @@ const gate = (rt, rule, accepts) => ({
 // Spending: only what the owner typed in Muse.
 export const ownerGate = rt => gate(rt, 'It is only for a message the owner typed in Muse, in a chat no chat app shares.', typedInMuse)
 
+// A press on a card's form: the reader is the owner, on the page, so only the conversation is asked about.
+export const pressGate = rt => ({
+  rule: '只有主人在 Muse 里、没有聊天软件共享的对话里才能按',
+  admits: async ({ sessionId }) => ownersAlone(rt, sessionId),
+})
+
 // Team progress, with no money and no account in it: also what the owner's schedules ask,
 // which report to nobody but the owner.
 export const teamGate = rt => gate(rt, 'It is only for the owner\'s messages and schedules in Muse, in a chat no chat app shares.', source => typedInMuse(source) || source?.kind === 'schedule')

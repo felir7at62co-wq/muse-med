@@ -9,7 +9,7 @@ import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
  * one by one after this plugin started: the tool is registered again once per
  * run of changes, so the model is told of all of them.
  */
-const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000 }
+const CONFIG: Config = { sources: ['board', 'library'], maxSources: 2, maxAnswerBytes: 4096, readTimeoutMs: 1000, actions: [] }
 const source = (name: string): DataSource => ({
   name, label: name, description: `the ${name}. No parameters.`, freshMs: 1000, rule: 'anyone', admits: () => true, read: async () => ({ data: {}, summary: '' }),
 })

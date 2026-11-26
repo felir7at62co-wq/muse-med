@@ -93,7 +93,7 @@ describe('the card\'s document', () => {
 })
 
 describe('the route', () => {
-  const config: Config = { sources: ['gen', 'board'], maxSources: 4, maxAnswerBytes: 4096, readTimeoutMs: 1000 }
+  const config: Config = { sources: ['gen', 'board'], maxSources: 4, maxAnswerBytes: 4096, readTimeoutMs: 1000, actions: [] }
   const card = { sessionId: 's', callId: 'call-1' }
   const post = (body: unknown) => new Request(`http://dsh.test${MEDIA_ROUTE_PATH}`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
   function setup({ admits = () => true, read }: { admits?: DataSource['admits']; read?: DataMedia['read'] } = {}) {

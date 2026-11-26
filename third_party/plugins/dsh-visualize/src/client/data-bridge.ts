@@ -12,14 +12,19 @@
  * A frame may also ask for links to outputs a declared source named; the
  * card asks the Host for them whether or not it follows, a few requests at a
  * time, and only for a source the call declared with media origins.
+ *
+ * A press of a form that asks for a tool is handed to the Host only while the
+ * reader is pressing inside this very frame, one at a time and not twice in
+ * quick succession; the frame is told what became of it either way.
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import {
-  dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, readDataMessage, readMediaMessage,
-  type CardData, type DataParams, type DataReading, type MediaRequest,
+  ACTION_REPLY_TYPE, dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, readActionMessage,
+  readDataMessage, readMediaMessage, type ActionOutcome, type ActionRequest, type CardData, type DataParams, type DataReading, type MediaRequest,
 } from '../data-protocol.ts'
-import { readMediaThroughRoute, type DataFeed, type DataHold } from './data-feed.ts'
+import { pressThroughRoute, readMediaThroughRoute, type DataFeed, type DataHold } from './data-feed.ts'
+import { readerIsInFrame } from './prompt-bridge.ts'
 
 /** Where a card stands among the mounted cards of its group. */
 export interface LiveCards {
@@ -136,6 +141,13 @@ export function withLatest(data: readonly CardData[] | undefined, latest: Latest
   return data?.map(entry => ({ ...entry, reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading }))
 }
 
+/** Shortest gap between two presses of one card that are handed on. */
+export const PRESS_INTERVAL_MS = 1500
+
+/** What the frame is told where a press was not the reader's, or came too soon. */
+const NOT_PRESSED = '要在卡上亲手按一下才会送出'
+const TOO_SOON = '刚送出过，稍等一下再按'
+
 /** Media requests of one frame under way at once, and waiting behind them. */
 const MEDIA_AT_ONCE = 2
 const MEDIA_WAITING = 16
@@ -206,9 +218,27 @@ export function useDataRelay(
         })
       }
     }
+    let pressing = false
+    let lastPress = -Infinity
+    const answerPress = (press: ActionRequest, outcome: ActionOutcome): void => {
+      frameRef.current?.contentWindow?.postMessage({ type: ACTION_REPLY_TYPE, token, id: press.id, ...outcome }, '*')
+    }
     const onMessage = (event: MessageEvent): void => {
       const frame = frameRef.current
       if (frame === null || event.source !== frame.contentWindow) return
+      const press = readActionMessage(event.data, token)
+      if (press !== undefined) {
+        if (!readerIsInFrame(frame)) { answerPress(press, { outcome: 'refused', text: NOT_PRESSED }); return }
+        const now = performance.now()
+        if (pressing || now - lastPress < PRESS_INTERVAL_MS) { answerPress(press, { outcome: 'refused', text: TOO_SOON }); return }
+        pressing = true
+        lastPress = now
+        void pressThroughRoute({ sessionId, callId, action: press.action, args: press.args, label: press.label }).then((outcome) => {
+          pressing = false
+          if (!stopped) answerPress(press, outcome)
+        })
+        return
+      }
       const asked = readMediaMessage(event.data, token)
       if (asked !== undefined) {
         const declaresMedia = followable(declared.current ?? []).some(entry => entry.source === asked.source && (entry.mediaHosts ?? []).length > 0)

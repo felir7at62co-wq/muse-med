@@ -10,7 +10,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
+import { ACTION_MESSAGE_TYPE, ACTION_REPLY_TYPE, ACTION_ROUTE_PATH, DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
 import type { VisualizeMeta } from '../src/fragment.ts'
 import { createLiveCards, type LiveData } from '../src/client/data-bridge.ts'
 import type { DataWatch } from '../src/client/data-feed.ts'
@@ -93,6 +93,29 @@ describe('around the frame', () => {
     for (let id = 1; id <= MAX_SUBSCRIPTIONS + 1; id++) card.send({ id, params: { q: String(id) } })
     card.send({ id: 1 })
     expect(watched).toHaveLength(MAX_SUBSCRIPTIONS)
+  })
+
+  it('hands a press on only while the reader presses inside the frame, and not twice in a moment', async () => {
+    const fetched: { url: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      fetched.push({ url, body: JSON.parse(String(init.body)) })
+      return Response.json({ outcome: 'sent' })
+    }))
+    const card = mount(DATA, 1)
+    card.listen()
+    const press = { type: ACTION_MESSAGE_TYPE, id: 5, action: 'video_generate', args: { prompt: '雨夜' }, label: '生成' }
+    card.send(press)
+    expect(card.posted).toEqual([{ type: ACTION_REPLY_TYPE, token: card.token(), id: 5, outcome: 'refused', text: '要在卡上亲手按一下才会送出' }])
+    expect(fetched).toEqual([])
+    card.frame().focus()
+    card.send({ ...press, id: 6 })
+    card.send({ ...press, id: 7 })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(fetched).toEqual([{ url: expect.stringContaining(ACTION_ROUTE_PATH.slice(1)) as unknown as string, body: { sessionId: 's', callId: 'call-1', action: 'video_generate', args: { prompt: '雨夜' }, label: '生成' } }])
+    expect(card.posted.slice(1)).toEqual([
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 7, outcome: 'refused', text: '刚送出过，稍等一下再按' },
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 6, outcome: 'sent' },
+    ])
   })
 
   it('asks nothing more of a source its call was refused, and nothing without the call', () => {

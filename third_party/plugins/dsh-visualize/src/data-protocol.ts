@@ -327,3 +327,92 @@ export function readMediaMessage(data: unknown, token: string): MediaRequest | u
 export function mediaHostsOf(data: readonly CardData[] | undefined): string[] {
   return [...new Set(followable(data ?? []).flatMap(entry => entry.mediaHosts ?? []))]
 }
+
+/** Exact route on the host's authenticated `/api` channel that hands a reader's press on a card to its conversation. */
+export const ACTION_ROUTE_PATH = '/api/dsh-visualize/act'
+
+/** Wire type of the frame→card press of a form that asks for a tool. */
+export const ACTION_MESSAGE_TYPE = 'dsh-visualize:act'
+
+/** Wire type of the card→frame answer to that press. */
+export const ACTION_REPLY_TYPE = 'dsh-visualize:act-reply'
+
+/** Values one press may carry, the longest text of one, the longest list, and the whole as JSON. */
+export const MAX_ACTION_ARGS = 16
+export const MAX_ACTION_TEXT = 4000
+export const MAX_ACTION_LIST = 12
+export const MAX_ACTION_JSON = 8000
+
+/** Where a press was not handed on, or no answer came, and nothing more is known. */
+export const ACTION_NOT_SENT = '没有送出，请再按一次'
+
+/** One value of a form: text, a number, a switch, or several choices. */
+export type ActionValue = string | number | boolean | string[]
+
+/** The values of a form, by control name. */
+export type ActionArgs = Record<string, ActionValue>
+
+/** What became of a press: handed to the conversation, or why not. */
+export type ActionOutcome = { outcome: 'sent' } | { outcome: 'refused' | 'failed'; text: string }
+
+/**
+ * Narrow a form's values.
+ * @param value - the raw value.
+ * @returns the values, or undefined when one is malformed or they are too many or too long.
+ */
+export function actionArgsFrom(value: unknown): ActionArgs | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const entries = Object.entries(value)
+  if (entries.length > MAX_ACTION_ARGS) return undefined
+  const args: ActionArgs = {}
+  for (const [name, entry] of entries) {
+    if (!isDataName(name)) return undefined
+    if (typeof entry === 'string') {
+      if (entry.length > MAX_ACTION_TEXT) return undefined
+    } else if (typeof entry === 'number') {
+      if (!Number.isFinite(entry)) return undefined
+    } else if (Array.isArray(entry)) {
+      if (entry.length > MAX_ACTION_LIST || !entry.every(item => typeof item === 'string' && item.length <= MAX_PARAM_CHARS)) return undefined
+    } else if (typeof entry !== 'boolean') {
+      return undefined
+    }
+    args[name] = entry as ActionValue
+  }
+  return JSON.stringify(args).length <= MAX_ACTION_JSON ? args : undefined
+}
+
+/** A frame's press, checked. */
+export interface ActionRequest {
+  readonly id: number
+  readonly action: string
+  readonly args: ActionArgs
+  /** The pressed button's words, for the message the conversation gets. */
+  readonly label: string
+}
+
+/**
+ * Read one frame message as a press.
+ * @param data - the message payload.
+ * @param token - this frame's data token.
+ * @returns the press, or undefined when the message is not one.
+ */
+export function readActionMessage(data: unknown, token: string): ActionRequest | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const message = data as Record<string, unknown>
+  if (message['type'] !== ACTION_MESSAGE_TYPE || message['token'] !== token) return undefined
+  const id = message['id']
+  const args = actionArgsFrom(message['args'])
+  const label = typeof message['label'] === 'string' ? message['label'].replace(/\s+/gu, ' ').trim().slice(0, 40) : ''
+  if (!Number.isSafeInteger(id) || !isDataName(message['action']) || args === undefined) return undefined
+  return { id: id as number, action: message['action'], args, label }
+}
+
+/**
+ * The tools a card's forms ask for, by their `data-viz-call` attribute.
+ * @param fragment - the card's markup.
+ * @returns each name once, in order; a value that is not a name is kept as it is, for the caller to refuse.
+ */
+export function actionsOf(fragment: string): string[] {
+  const found = [...fragment.matchAll(/(?<![A-Za-z0-9_-])data-viz-call\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gu)]
+  return [...new Set(found.map(match => (match[1] ?? match[2] ?? match[3] ?? '').trim()))]
+}

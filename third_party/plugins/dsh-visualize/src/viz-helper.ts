@@ -59,6 +59,15 @@
  *   media parts get their links through this script, which asks the card
  *   around the frame for references a declared source named, in batches;
  *   a link is kept until shortly before it expires.
+ * - In a card with live data, a `<form data-viz-call="tool">` is the
+ *   reader's request for that tool: a press of one of its submit buttons
+ *   hands the card its values (each control by its `name`: text, a number
+ *   for number and range inputs, a switch for a checkbox without `value`,
+ *   a list for checked boxes and multiple selects that share a name, and the
+ *   pressed button's own `name` and `value`), and the card hands them to the
+ *   conversation. While it is under way the form has `data-viz-busy`;
+ *   afterwards `data-viz-call-state` is `sent`, `refused` or `failed`, and a
+ *   `[data-viz-call-status]` element inside says why where it was not sent.
  * - `.viz-tabs` work without script: a click selects its `.viz-tab`, and a
  *   tab's `aria-controls` panel shows while the others hide; a `.viz-tabs`
  *   with an id, marked or inside a `data-viz-keep` container, keeps the pick.
@@ -67,7 +76,10 @@
  */
 
 import type { ChartPreset, StyleId } from './style.ts'
-import { DATA_MESSAGE_TYPE, MAX_MEDIA_REFS, MEDIA_MESSAGE_TYPE, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, followable, type CardData } from './data-protocol.ts'
+import {
+  ACTION_MESSAGE_TYPE, ACTION_NOT_SENT, ACTION_REPLY_TYPE, DATA_MESSAGE_TYPE, MAX_ACTION_LIST, MAX_MEDIA_REFS, MEDIA_MESSAGE_TYPE, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE,
+  READING_MESSAGE_TYPE, followable, type CardData,
+} from './data-protocol.ts'
 import { BIND_SCRIPT } from './bind.ts'
 import { KIT_SCRIPT } from './kit.ts'
 
@@ -584,6 +596,57 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
         delete mediaWaiting[key];
         waiting.forEach(function (done) { try { done(item); } catch (error) { setTimeout(function () { throw error; }); } });
       });
+    });
+  }
+  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's.
+  var acting = Object.create(null), nextAct = 0, ACT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+  function formArgs(form, submitter) {
+    var args = {}, lists = {};
+    [].slice.call(form.elements).forEach(function (el) {
+      var name = el.name, type = String(el.type || '').toLowerCase();
+      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image') return;
+      if ((el.localName === 'button' || type === 'submit' || type === 'button') && el !== submitter) return;
+      if (type === 'checkbox' && !el.hasAttribute('value')) { args[name] = el.checked; return; }
+      if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
+      if (el.localName === 'select' && el.multiple) { lists[name] = [].slice.call(el.selectedOptions).map(function (o) { return o.value; }); return; }
+      if (type === 'checkbox') { (lists[name] = lists[name] || []).push(el.value); return; }
+      if ((type === 'number' || type === 'range') && el.value !== '' && isFinite(Number(el.value))) { args[name] = Number(el.value); return; }
+      if (el.value !== '') args[name] = el.value;
+    });
+    for (var k in lists) args[k] = lists[k].slice(0, ${MAX_ACTION_LIST});
+    return args;
+  }
+  function callState(form, state, text) {
+    if (state === 'busy') form.setAttribute('data-viz-busy', ''); else form.removeAttribute('data-viz-busy');
+    if (state === 'busy') form.removeAttribute('data-viz-call-state'); else form.setAttribute('data-viz-call-state', state);
+    [].slice.call(form.querySelectorAll('[data-viz-call-status]')).forEach(function (out) { out.textContent = text || ''; out.hidden = !text; });
+  }
+  if (DATA_TOKEN !== null && USES.length > 0) {
+    document.addEventListener('submit', function (event) {
+      var form = event.target;
+      if (!form || form.localName !== 'form') return;
+      event.preventDefault();
+      var action = form.getAttribute('data-viz-call') || '';
+      if (!ACT_NAME.test(action) || form.hasAttribute('data-viz-busy')) return;
+      var submitter = event.submitter || null, id = ++nextAct;
+      var label = submitter ? String(submitter.textContent || submitter.value || '').trim().slice(0, 40) : '';
+      acting[id] = form;
+      callState(form, 'busy', '');
+      setTimeout(function () {
+        if (acting[id] !== form) return;
+        delete acting[id];
+        callState(form, 'failed', ${JSON.stringify(ACTION_NOT_SENT)});
+      }, 20000);
+      parent.postMessage({ type: ${JSON.stringify(ACTION_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, action: action, args: formArgs(form, submitter), label: label }, '*');
+    }, true);
+    addEventListener('message', function (event) {
+      var m = event.data;
+      if (event.source !== parent || !m || m.type !== ${JSON.stringify(ACTION_REPLY_TYPE)} || m.token !== DATA_TOKEN) return;
+      var form = acting[m.id];
+      if (!form) return;
+      delete acting[m.id];
+      var state = m.outcome === 'sent' || m.outcome === 'refused' ? m.outcome : 'failed';
+      callState(form, state, state === 'sent' ? '' : String(m.text || '').slice(0, 200));
     });
   }
   ${KIT_SCRIPT}
