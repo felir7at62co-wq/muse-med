@@ -15,11 +15,11 @@
   en: 4003c073772ebfb5
   zh: f5ed80ed4e2e6f9a
 /muse-accounts-gateway/personal-groups-and-token-usage:
-  en: 1c799beabb491460
-  zh: e7c3e755e81b6b1f
+  en: 08ffbd22eb7bf45f
+  zh: e62910926767cc2a
 /muse-accounts-gateway/production-source:
-  en: 471a2c44a8d05570
-  zh: 7c367b8a5baf8bbb
+  en: dd4d002d8adcdb45
+  zh: f97bc1e8b2a7094f
 /muse-accounts-gateway/feedback-inbox:
   en: 6b766362eca0b7e3
   zh: c7804191da7c1e19
@@ -35,6 +35,9 @@
 /muse-accounts-gateway/shared-voice-registration:
   en: 34565094c1692986
   zh: 6cb31dfe6e6e83e8
+/muse-accounts-gateway/generation-relay:
+  en: 0560ddba8dd44908
+  zh: 890b606d3f950d08
 /muse-accounts-gateway/release-inputs:
   en: cc1c5f9f8891e2f9
   zh: e99986fa909e9b88
@@ -50,6 +53,9 @@
 /muse-accounts-gateway/release-inputs/model-request-diagnostics:
   en: 9386a54ab336f13a
   zh: 47b6dfbc0f791a61
+/muse-accounts-gateway/release-inputs/model-upstream-connections:
+  en: 7664778af03b4bfd
+  zh: 475ff58e72ab327a
 /muse-accounts-gateway/release-inputs/deepseek-flash-supplier-routing:
   en: 75addc44f17b7031
   zh: 5487e87ac9e0707e

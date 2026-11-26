@@ -45,6 +45,11 @@ kind: "package-reference"
 | 飞书登录 `organizationSync` | 开启：登录时申请三项通讯录权限并保存用户所在部门 | 设为 `false` 关闭；见[飞书登录](#feishu-login) |
 | `MUSE_VOICE_SLOTS_DIR` | 开启：使用账号文件旁的 `voice-slots` | 改为其他绝对私密目录，或设为空以关闭[共享声线登记](#shared-voice-registration) |
 | `MUSE_BOT_TEAM_DB` | 开启：使用账号文件旁的 `bot-team.sqlite` | 改为其他私密 SQLite 文件，或设为空以关闭 Bot 团队账本 |
+| `MUSE_FEISHU_ORGANIZATION_SYNC` | 由飞书登录配置里的 `organizationSync` 决定 | `off`：登录时不申请通讯录权限，和以前的正式环境一样；`on`：强制申请；其他值会阻止启动。后台组织同步不受影响 |
+| `MUSE_QUOTA_BLOCKED_FILE` | 开启：聊天请求和生成提交都查 `/var/lib/muse-console/quota/blocked.json`，名单上的账号回 402 `quota_exhausted`；文件不存在时谁也不拦；`MUSE_QUOTA_STALE_OPEN` 为 `on`（默认）时，超过 10 分钟没更新的名单不生效 | 改成其他路径；`MUSE_QUOTA_STALE_OPEN=off` 时过期名单照样生效 |
+| （无） | 开启：供应商回 402，或回 401/403 且说明余额用尽（`insufficient_user_quota`、余额不足、额度不足）时，聊天回 503 `upstream_unavailable`，不再原样转出供应商的状态码 | 不能配置 |
+| `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | 设为 `0` 分别关闭 |
+| `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储和 MediaKit 的变量配好之前，生成接口回 503 `gen_not_configured` | 改成其他数据库路径 |
 | 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
 
 `deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。

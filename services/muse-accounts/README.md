@@ -45,6 +45,11 @@ Switches that need no secret, configuration file or server change are on by defa
 | Feishu login `organizationSync` | on: sign-in requests the three contact scopes and stores the user's departments | `false` turns it off; see [Feishu login](#feishu-login) |
 | `MUSE_VOICE_SLOTS_DIR` | on: `voice-slots` beside the account file | another absolute private directory, or empty to disable [shared voice registration](#shared-voice-registration) |
 | `MUSE_BOT_TEAM_DB` | on: `bot-team.sqlite` beside the account file | another private SQLite file, or empty to disable the Bot team ledger |
+| `MUSE_FEISHU_ORGANIZATION_SYNC` | the Feishu login configuration decides `organizationSync` | `off` makes sign-in request no contact scopes, as production did before; `on` forces them; other values stop startup. The background organization sync is unaffected |
+| `MUSE_QUOTA_BLOCKED_FILE` | on: chat requests and generation submits check `/var/lib/muse-console/quota/blocked.json` and answer 402 `quota_exhausted` for listed accounts; a missing file stops nobody; a list older than 10 minutes is ignored while `MUSE_QUOTA_STALE_OPEN` is `on` (default) | another path; `MUSE_QUOTA_STALE_OPEN=off` keeps applying a stale list |
+| (none) | on: a supplier's 402, or a 401/403 that reports an exhausted balance (`insufficient_user_quota`, 余额不足, 额度不足), leaves chat as 503 `upstream_unavailable` instead of passing the supplier status through | not configurable |
+| `MUSE_MODEL_CONNECT_RETRIES`, `MUSE_MODEL_CONNECT_RETRY_DELAY_MS`, `MUSE_MODEL_DNS_CACHE_MS` | on: a model request whose connection fails before any byte was sent is retried once after 250 ms; supplier addresses are cached for 30 s | `0` turns each off |
+| `MUSE_GEN_DB` | on: at start the gateway creates `generations/generations.sqlite` (0700 directory, 0600 file) beside the account file and fetches 剧变's public price list; the generation routes answer 503 `gen_not_configured` until the object-storage and MediaKit variables exist | another path for the database |
 | Market policy `web` | `bots-and-skills`: production's Bot and Skills page | `skills` needs the built market browser module and a catalog that answers `/me` with `accountId`; see [Skill market proxy](#skill-market-proxy) |
 
 The `deployment/` overlay tools accept only the retired `20261117-r24-native-company` and `20261117-r25-account-profile` inputs.
