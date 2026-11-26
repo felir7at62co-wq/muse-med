@@ -60,7 +60,12 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(entry).toMatch(/`tool_search` 搜 `video_ocr`.*按时间与 ASR 对齐/su)
   expect(entry).toMatch(/`output_json` 的说话人分组/u)
   expect(entry).toMatch(/`video_inspect` 先 `scan`.*`observe` 逐帧记录.*`status` 显示 `complete`/su)
-  expect(entry).toMatch(/▲行写看帧记录里实际看到的.*每集都要有/su)
+  // 2026-11-26 owner standard: about 600 characters per minute, no copying of frame notes into ▲ lines, appearance written once.
+  expect(entry).toMatch(/▲行只写推动剧情的可见动作、反应和关键道具，每集都要有/u)
+  expect(entry).toMatch(/看帧记录是写稿的依据和核对材料，不照搬进正文，不逐个镜头复述，不写“镜头切到”“近景”这类镜头语言/u)
+  expect(entry).toMatch(/长相、衣着只在第一次出场或有变化时写一次，之后只写动作和神态/u)
+  expect(entry).toMatch(/成稿约每分钟 600 个汉字（含对白和▲行，一个多小时的剧约四万字），这是参照不是硬线.*明显超出时先删重复的外貌、环境和动作描写，不删台词/su)
+  expect(entry).toMatch(/简报写明原片、ASR、OCR 和人物表的路径、上一段的篇幅和外貌口径、发现稿件被别人改过就停下报主控而不覆盖/u)
   expect(entry).toMatch(/不补写原片没有的台词、动作或钩子/u)
   expect(entry).toMatch(/不用脚本把 ASR 批量套进模板/u)
   expect(entry).toMatch(/`source_mode: "video"`.*`video_dir`.*`screenplay_export_docx` 按集顺序导出 Word/su)
@@ -90,6 +95,10 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(series).toMatch(/每批汇报只写实际做过的核对.*`scan_status`.*`silent`/su)
   expect(series).toMatch(/每批写完，用 `manuscript_revision` 的 `transcript_coverage` 逐集比对.*不代替 `source_fidelity`.*照录各集 `summary`/su)
   expect(series).toMatch(/人物表存成 JSON.*`characters_path` 直接读这份文件.*只有主控改这份文件/su)
+  expect(series).toMatch(/外貌只记一句不随场景变的特征（年龄、脸、发型、体型、标志性配饰），不记衣着，供认人用，不抄进正文；长得像或穿同样制服的人写进“容易混淆的说明”/u)
+  expect(series).toMatch(/同一集同一时间只由派给它的那一个代理写；主控要改仍在写的集，通知该代理去改，不直接改/u)
+  expect(series).toMatch(/`FS_STALE_VERSION`.*不是主控通知过的改动.*这时不按通用做法在新内容上重试，停下，不覆盖也不改回.*报主控.*不用候选稿整集覆盖/su)
+  expect(series).toMatch(/补的是推动剧情的遗漏，不按记录逐条补 ▲/u)
   expect(series).toMatch(/交回前做分集自查.*`speaker_voice_conflicts`.*写明保留理由.*报主控登记.*附本集 `summary`/su)
   expect(series).toMatch(/`cross_episode` 检查全部相邻两集.*`MANUSCRIPT_MATERIALS_BUDGET` 时按集分批.*发回负责该集的分集代理/su)
 
@@ -97,4 +106,11 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   for (const field of ['next_start_seconds', 'raw_json_path', 'merged_text_path', 'scan_status', 'persistent_text_candidate']) {
     expect(ocrTool).toContain(field)
   }
+})
+
+it('gives video transcription its own length figure and keeps one appearance mention per character in the shared writing method', async () => {
+  const quality = await readFile(join(productRoot, 'screenplay-format', 'references', 'writing-quality.md'), 'utf8')
+  // The shared method still refuses to invent length targets for other work, but video transcription has the owner's figure.
+  expect(quality).toMatch(/视频转写未另行约定时成稿约每分钟 600 个汉字（含对白和▲行，见 `video-to-screenplay`）；其余任务未要求字数或时长时按情节节奏安排，不自行建立长度指标或字数表/u)
+  expect(quality).toMatch(/同一人物的长相、衣着只在首次出场或发生变化时写一次，不随镜头切换重复/u)
 })

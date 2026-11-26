@@ -126,7 +126,7 @@ function assessEpisode(lines: readonly string[], range: { episode: number; start
     lastBody = { line: number, hookOnly: hook !== null && plain.slice(hook[0].length).trim().length === 0 }
   }
   if (scenes.length === 0) errors.add(`第${range.episode}集没有「${range.episode}-1 地点 日 内」格式的场次标题。`)
-  if (actions === 0) errors.add(`第${range.episode}集没有一行▲动作。▲行来自画面观察，写人物位置、动作、表情和关键道具。`)
+  if (actions === 0) errors.add(`第${range.episode}集没有一行▲动作。▲行写推动剧情的可见动作、反应和关键道具。`)
   if (lastBody?.hookOnly === true) errors.add(`第${lastBody.line}行「【下集钩子】」是第${range.episode}集最后一行；钩子标记后要有原片里的悬念动作或台词，原片没有悬念时删掉标记。`)
   for (const scene of scenes) if (scene.actions === 0) warnings.add(`第${scene.line}行场次「${scene.description}」没有▲动作行。`)
   const ranked = [...speakers.entries()].map(([name, count]) => ({ name, lines: count })).toSorted((a, b) => b.lines - a.lines)
