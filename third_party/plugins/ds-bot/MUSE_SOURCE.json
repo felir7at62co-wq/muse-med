@@ -245,6 +245,7 @@
     "The Muse spider moves its legs (`src/client/spider-motion.js`): `dev/spider.mjs` also takes the traced drawing apart into the torso and six legs (three behind the torso, three in front), each leg an ellipse fitted to the artwork with the point it turns about, and completes a part where another covers it, so at rest the parts are the same picture as the whole drawing. `characterMarkup(shape, color, true)` draws the parts for a mark with `rig` (the details avatar and a Main Bot's tile; `data-rig` on the mark), the far legs and the eyes inside the torso's group; every other mark keeps the whole drawing unchanged. The motion is CSS transforms by `data-state` (rest, thinking, working, a question for the user, waiting, done, petting) whose loops start and end at rest; Bot animation Quiet keeps the spider still at rest, reduced interface motion leaves only the blink, and motion off stops it. The details page's whole-figure keyframes in `details-avatar.js` are replaced by these",
     "The desktop bundle mounts bot on the Muse short-drama preset. It uses Muse's existing search plugin and serves the host settings pages in the Bot settings dialog.",
     "Settings → General switches between the Bot and native Agent views.",
-    "The drawer renders the asset library and open terminals. A retired drawer destination opens on Details."
+    "The drawer renders the asset library and open terminals. A retired drawer destination opens on Details.",
+    "The Bot shell uses the desktop frame's rail geometry and closes Settings when an onboarding step mounts its dialog."
   ]
 }

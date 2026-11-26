@@ -410,15 +410,11 @@ function frameGridRules() {
   return grids
 }
 
-// Our own column takes the collapsed shell sidebar's place, so the Bot view asks the
-// shell for no rail at all, at every width and on every platform, and leaves the frame's
-// columns to the shell. A grid override only covered a wide window with the right column
-// closed; the web rail stayed beside an open right column and below 1024px.
-test('the Bot view hides the shell\'s collapsed rail instead of overriding the frame\'s grid', () => {
+test('the Bot view leaves collapsed sidebar geometry to the host frame', () => {
   const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   const shell = /const installShell = \(\) => \[([\s\S]*?)\n  \]\n/.exec(source)?.[1]
   assert.ok(shell, 'the shell group is found')
-  assert.match(shell, /\(\) => ctx\.layout\.hideSidebarRail\(\),/)
+  assert.doesNotMatch(shell, /ctx\.layout\.(?:hide|retain)SidebarRail/)
   assert.deepEqual(frameGridRules(), [])
 })
 

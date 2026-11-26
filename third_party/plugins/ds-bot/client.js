@@ -46808,12 +46808,6 @@ function SettingsShell(props) {
     if (!active) setCompleted(/* @__PURE__ */ new Set());
   }, [active]);
   const step = pickStep({ steps, requested, active, completed });
-  const seen = (0, import_react67.useRef)(step);
-  (0, import_react67.useEffect)(() => {
-    const appeared = seen.current === void 0 && step !== void 0;
-    seen.current = step;
-    if (appeared && settings) actions.closeSettings();
-  }, [step, settings]);
   const complete = (id) => {
     finishOnboarding();
     setCompleted((previous) => previous.has(id) ? previous : /* @__PURE__ */ new Set([...previous, id]));
@@ -46877,6 +46871,7 @@ function SettingsShell(props) {
       stepId: step.id,
       explicit: requested !== void 0,
       complete: () => complete(step.id),
+      onVisible: actions.closeSettings,
       openSection: (id) => {
         finishOnboarding();
         actions.openSettings(...settingsPlace(id));
@@ -53544,9 +53539,6 @@ function apply2(ctx) {
       };
     },
     ...SHELL_SHEETS.map(([text, tag]) => () => installCompiledStyles(text, tag)),
-    // Our own column takes the collapsed shell sidebar's place, so the shell keeps no
-    // rail track under it: on the web as in the desktop apps, at every width.
-    () => ctx.layout.hideSidebarRail(),
     () => installFrameWatch(frame2),
     () => installFrameSync(),
     () => installTheme(),

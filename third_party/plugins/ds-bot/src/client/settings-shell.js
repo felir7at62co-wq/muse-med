@@ -240,13 +240,6 @@ export function SettingsShell(props) {
   const [completed, setCompleted] = useState(() => new Set())
   useEffect(() => { if (!active) setCompleted(new Set()) }, [active])
   const step = pickStep({ steps, requested, active, completed })
-  // A step that appears takes over from an open Settings dialog.
-  const seen = useRef(step)
-  useEffect(() => {
-    const appeared = seen.current === undefined && step !== undefined
-    seen.current = step
-    if (appeared && settings) actions.closeSettings()
-  }, [step, settings])
   const complete = (id) => {
     finishOnboarding()
     setCompleted(previous => (previous.has(id) ? previous : new Set([...previous, id])))
@@ -288,6 +281,7 @@ export function SettingsShell(props) {
     }), document.body) : null,
     step !== undefined ? renderSlot('settings.onboarding', {
       stepId: step.id, explicit: requested !== undefined, complete: () => complete(step.id),
+      onVisible: actions.closeSettings,
       openSection: (id) => { finishOnboarding(); actions.openSettings(...settingsPlace(id)) },
     }, { only: step.id }) : null)
 }

@@ -26,6 +26,7 @@ const load = (text) => {
   runInNewContext(text, {
     module, exports: module.exports,
     window: { innerWidth: 1280, matchMedia: () => ({ matches: false }) },
+    document: { body: {} },
     requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise,
     require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })),
   })
@@ -204,6 +205,36 @@ test('the coordinator runs first-run steps on a blank main view, and a requested
   assert.equal(shell.pickStep({ steps, active: true, completed: new Set(['a']) }).id, 'b')
   assert.equal(shell.pickStep({ steps, active: false, completed: new Set() }), undefined)
   assert.equal(shell.pickStep({ steps, requested: 'a', active: false, completed: new Set(['a']) }).id, 'a')
+})
+
+test('an onboarding step closes Settings when its dialog is visible', () => {
+  let open = true
+  const closeSettings = () => { open = false }
+  const select = value => pick => pick(value)
+  const owners = []
+  const props = {
+    wide: true,
+    renderSlot: (name, owner) => { if (name === 'settings.onboarding') owners.push(owner); return null },
+    actions: { closeSettings },
+    useUi: select({ settings: { page: 'general', id: null } }),
+    useRoster: select(roster),
+    useUpdate: select({}),
+    useSessions: select({ phase: 'ready', byId: {} }),
+    useSections: select([]),
+    useGeneralItems: select([]),
+    useOnboardingSteps: select([{ id: 'muse-account' }]),
+    useOnboardingRequest: select(undefined),
+    useConnectionState: select(undefined),
+    useDesktopUpdate: select({}),
+    useSettingsShortcut: select(undefined),
+  }
+  shell.SettingsShell(props)
+  assert.equal(open, true)
+  assert.equal(owners.length, 1)
+  assert.equal(owners[0].stepId, 'muse-account')
+  assert.equal(owners[0].onVisible, closeSettings)
+  owners[0].onVisible()
+  assert.equal(open, false)
 })
 
 test('a step\'s openSection lands on DS Bot\'s page for that section', () => {
@@ -388,6 +419,7 @@ const mounted = async () => {
   runInNewContext(await bundle("export * from './src/client/settings-shell.js'"), {
     module, exports: module.exports,
     window: { innerWidth: 1280, matchMedia: () => ({ matches: false }) },
+    document: { body: {} },
     requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise,
     require: name => (name === 'react' ? recording : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })),
   })
