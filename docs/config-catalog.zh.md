@@ -3016,7 +3016,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:55`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:60`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3069,6 +3069,25 @@ export interface Config {
   readonly feedbackTools: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
+  /**
+   * Register paid image, video, upscale and subtitle-erase tools and the job query, relayed by the gateway with the
+   * current private Muse login.
+   */
+  readonly generationTools: boolean
+  /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
+  readonly generationRequestTimeoutMs: number
+  /** Deadline for one direct upload of a reference image or source video to company storage. */
+  readonly generationUploadTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the generation endpoints. */
+  readonly generationMaxReplyBytes: number
+  /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
+  readonly generationMaxImageBytes: number
+  /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
+  readonly generationMaxVideoBytes: number
+  /** Most items one image or video call may submit. */
+  readonly generationMaxItems: number
+  /** Uploads, quotes and submissions in flight at once for one call. */
+  readonly generationConcurrency: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -6179,7 +6198,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-video-inspect`
 
 - `inject`: `tools` · `fs` · `subprocess` · `attachments` · `sandboxPolicy`
-- `source`: [`packages/perception/tool-video-inspect/src/index.ts:37`](../packages/perception/tool-video-inspect/src/index.ts)
+- `source`: [`packages/perception/tool-video-inspect/src/index.ts:38`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-resolved media executables and inspection bounds. */
@@ -6278,6 +6297,12 @@ export interface Config {
   maxContactPixels: number
   /** Maximum complete overview-page or complete-review grid-page bytes per call. */
   maxContactBytes: number
+  /** Maximum images in one `image_contact_sheet` call, across all pages. */
+  maxContactImages: number
+  /** Largest encoded source image `image_contact_sheet` reads, in bytes. */
+  maxContactImageBytes: number
+  /** Largest recognized text returned per image by `image_contact_sheet`, in UTF-16 code units. */
+  maxContactOcrCharacters: number
   /** Local OCR engine; the RapidOCR deployment includes its Python runtime and pinned models. */
   ocrEngine: 'windows-native' | 'rapidocr'
   /** Same-world Python interpreter for the RapidOCR bridge. */

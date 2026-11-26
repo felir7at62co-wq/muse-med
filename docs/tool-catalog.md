@@ -27,7 +27,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-episode-subtitles` | `episode_subtitles` | `ctx.tools`, `ctx.systemPrompt`, `ctx.museAccount`, `ctx.subprocess`, `FFmpeg and FFprobe on PATH (or configured)`, `Python with pypinyin 0.55.0 (source or pythonPath)` | `tool/call`, `tool/result`, `transcript/packs, transcript/jobs and transcript/shots`, `editing/<episode>-shots.json`, `editing/<episode>.srt and its version 2 .clock.json`, `subtitles/<episode>.state.json, .review.json and .decisions.json` | - | `build` packs the shots that miss the transcript cache into a few cloud uploads, splits the words back per shot, corrects them toward the locked script with the bundled correction rules, and lays out the clock from measured durations; repeat the same call until it is not `waiting`. `review` pages pending items and applies `heard`, `script` or `drop` decisions without new recognition. |
 | `@deepseek-ai/dsh-tool-drama-tos-upload` | `drama_tos_upload` | `ctx.tools`, `TOS access key credential references`, `network access to Volcengine TOS` | `tool/call`, `tool/result`, `public TOS objects below download-video-date/{platform}/{date}/{work_id}/`, `local file deletion only when remove_local is true` | - | Optional package: only the cloud transcription deployment composes it, with its credential references. |
 | `@deepseek-ai/dsh-tool-hit-queue` | `drama_hit_queue` | `ctx.tools`, `data station service token credential reference`, `network access to the data station service API` | `tool/call`, `tool/result`, `data station transcription job state` | - | Optional package: only the cloud transcription deployment composes it. Each dispatched worker claims its own work; the Main Session router does not call it. |
-| `@deepseek-ai/dsh-tool-video-inspect` | `video_contact_sheet`, `video_inspect`, `video_ocr` | `ctx.tools`, `ctx.fs`, `ctx.subprocess`, `ctx.attachments`, `ctx.sandboxPolicy`, `FFmpeg and FFprobe` | `tool/call`, `tool/result with timestamped image attachments`, `optional project-relative JSON manifest` | `video_source_review` | The default video_inspect retains metadata and sample operations. Creation enables sourceReviewCompanion to add video_source_review with complete scan/next/observe operations without replacing legacy sampling or trusted receipts. Video observations cover only the reported sampled frames and time ranges. Use audio_transcribe separately for timed speech; sampling never submits a paid transcription. |
+| `@deepseek-ai/dsh-tool-video-inspect` | `image_contact_sheet`, `video_contact_sheet`, `video_inspect`, `video_ocr` | `ctx.tools`, `ctx.fs`, `ctx.subprocess`, `ctx.attachments`, `ctx.sandboxPolicy`, `FFmpeg and FFprobe` | `tool/call`, `tool/result with timestamped image attachments`, `optional project-relative JSON manifest` | `video_source_review` | The default video_inspect retains metadata and sample operations. Creation enables sourceReviewCompanion to add video_source_review with complete scan/next/observe operations without replacing legacy sampling or trusted receipts. Video observations cover only the reported sampled frames and time ranges. Use audio_transcribe separately for timed speech; sampling never submits a paid transcription. |
 | `@deepseek-ai/dsh-tool-executor-ptc` | `run_code` | `ctx.workingDirectory (Agent executions)`, `ctx.tools`, `ctx.ptcRuntime`, `ctx.systemPrompt` | `tool/call`, `one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`, `tool/result` | - | The PTC executor exposes only run_code to the model and declares other visible capabilities in a generated SDK in the runtime’s language. Program bindings enter the shared guarded tool pipeline in submission order; concurrency-safe bodies overlap up to maxParallelSubCalls, and nested results remain linked to the outer program. The resolved timeout and maxSubCallsPerMinute set the total call allowance; exceeding it terminates the program. |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agents`, `ctx.userQuestions (execution time, opportunistic)` | `tool/call`, `plan/mode inactive on an approved review`, `tool/result` | - | exit_plan_mode stays in the model-facing schema while planning is inactive so transitions add no tool-catalog churn on top of the plan-policy change. Its execute path rejects calls outside plan mode; in plan mode it presents the plan over the user-questions seam (approve / keep planning with feedback), and approval logs plan mode inactive at the step boundary. |
 | `@deepseek-ai/dsh-tool-bash` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`, `tool/result` | - | The bash tool is the model-facing consumer of the bash executor seam. With a job registry composed every call registers with the generic `ctx.jobs` runtime as it starts, collected/stopped through the `job_*` tools from `@deepseek-ai/dsh-tool-jobs`; without one, or with `enableRunInBackground: false`, the tool registers a foreground-only schema without the `run_in_background` parameter. |
@@ -2106,6 +2106,63 @@ Optional package: only the cloud transcription deployment composes it. Each disp
 <a id="deepseek-aidsh-tool-video-inspect"></a>
 
 ## `@deepseek-ai/dsh-tool-video-inspect`
+
+### `image_contact_sheet`
+
+View many local images at once as labelled grid pages, to check a batch of generated images without reading each one. Returns actual grid images and, per image, its index, label, path, size, page, cell and recognized text (ocr). A whole batch is visible at once, including wrong or garbled text, logos or brand marks, and unwanted faces. An unreadable file is reported on its own and does not fail the call. Thumbnails hide small detail: use read_image on a doubtful path for a full-size look. OCR can misread, so verify required text on the image.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "file_paths": {
+      "type": "array",
+      "description": "Local image paths in the current Session filesystem; 1 to 48.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "columns": {
+      "type": "integer",
+      "description": "Cells per row; default 3."
+    },
+    "rows": {
+      "type": "integer",
+      "description": "Rows per page; default 3. More images form further pages."
+    },
+    "tile_width": {
+      "type": "integer",
+      "description": "Cell image width in pixels; default 320. Height follows the images' typical aspect ratio."
+    },
+    "labels": {
+      "type": "array",
+      "description": "One short caption per path, same order and length. Default: the 1-based index and file name.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ocr": {
+      "type": "boolean",
+      "description": "Recognize text in each image locally; default true."
+    },
+    "language": {
+      "type": "string",
+      "description": "OCR language; default auto.",
+      "enum": [
+        "auto",
+        "zh-Hans-CN",
+        "zh-Hant-TW",
+        "en-US"
+      ]
+    }
+  },
+  "required": [
+    "file_paths"
+  ]
+}
+```
+
+Source: [`packages/perception/tool-video-inspect/src/index.ts`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ### `video_contact_sheet`
 

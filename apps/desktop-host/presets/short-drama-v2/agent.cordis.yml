@@ -72,6 +72,16 @@
     # A production call runs only once the skills holding its working method are in effect. Every matching
     # rule applies, and the Host adds the missing skills to the conversation before the call is repeated.
     toolSkills:
+      - tools: [image_generate]
+        skill: muse-asset-design
+      - tools: [video_generate]
+        skill: muse-video-production
+      - tools: [video_generate]
+        skill: muse-blocking-reference
+      - tools: [video_upscale, subtitle_erase]
+        skill: muse-episode-delivery
+      - tools: [image_contact_sheet]
+        skill: muse-visual-review
       - tools: [drama_shot, muse_production]
         skill: muse-video-production
       - tools: ['drama_character_reference*']
