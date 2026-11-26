@@ -6,12 +6,12 @@
  * request finishes. The target uses a rollback journal so a reader without write access can open it.
  *
  * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--window-minutes 30] [--retention-days 120]
- * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs); leave it out until that table exists.
+ * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs); while that file does not exist yet the step is skipped.
  */
 import {DatabaseSync} from 'node:sqlite';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {realpathSync} from 'node:fs';
+import {realpathSync,existsSync} from 'node:fs';
 import {exportGenerations} from './generations.mjs';
 
 export const COLUMNS=['id','account_id','provider','model','entry','started_at','finished_at','outcome','usage_state','http_status',
@@ -129,7 +129,9 @@ async function main(){
   const now=Date.now(),retentionMs=options.retentionDays*86_400_000;
   const result=exportRequests(source,target,{windowMs:options.windowMinutes*60_000,retentionMs,now});
   let generations=null;
-  if(options.genSource){const gen=new DatabaseSync(options.genSource,{readOnly:true});try{generations=exportGenerations(gen,target,{retentionMs,now});}finally{gen.close();}}
+  // The gateway creates its generation database on the first start of the release that records jobs; until then skip it.
+  if(options.genSource&&!existsSync(options.genSource))generations={skipped:'missing'};
+  else if(options.genSource){const gen=new DatabaseSync(options.genSource,{readOnly:true});try{generations=exportGenerations(gen,target,{retentionMs,now});}finally{gen.close();}}
   console.log(JSON.stringify({ok:true,...result,generations}));
  }finally{source.close();target.close();}
 }

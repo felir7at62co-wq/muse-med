@@ -5,13 +5,13 @@ Description=Copy gateway request metadata and generation jobs for the Muse conso
 Type=oneshot
 User=muse-gateway
 UMask=0027
-ExecStart=/opt/muse/runtime/node/bin/node /opt/muse/console/current/export.mjs --source /var/lib/muse/accounts/model-usage/requests.sqlite --target /var/lib/muse-console/export/export.sqlite
+ExecStart=/opt/muse/runtime/node/bin/node /opt/muse/console/current/export.mjs --source /var/lib/muse/accounts/model-usage/requests.sqlite --target /var/lib/muse-console/export/export.sqlite --gen-source /var/lib/muse/accounts/generations/generations.sqlite
 TimeoutStartSec=15min
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-# Once the gateway records generation jobs, add `--gen-source /var/lib/muse/accounts/generations/generations.sqlite`
-# and that directory to ReadWritePaths (WAL: a read-only open still updates the shared-memory file).
+# The gateway creates generations/ on the first start of the release that records jobs; until then the exporter skips it,
+# and the leading '-' keeps systemd from refusing to start while the directory is missing.
 # The source is in WAL mode: even a read-only open updates its shared-memory file, owned by this same user.
-ReadWritePaths=/var/lib/muse-console/export /var/lib/muse/accounts/model-usage
+ReadWritePaths=/var/lib/muse-console/export /var/lib/muse/accounts/model-usage -/var/lib/muse/accounts/generations
 ProtectHome=yes
