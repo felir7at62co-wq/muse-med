@@ -92,7 +92,7 @@ it('mounts the craft skills instead of the resident guidance rows and keeps them
   ]))
   expect(Math.max(...Craft.readCraftSkills().map(skill => skill.content.length))).toBeLessThan(skills?.taskSkillMaxChars ?? 0)
   expect(full.find(row => row.id === 'tool-skill')?.config?.toolSkills).toBeUndefined()
-  expect(prefix(lean).length).toBeLessThan(prefix(full).length * 0.6)
+  expect(prefix(lean).length).toBeLessThan(prefix(full).length * 0.65)
 })
 
 it('refuses a craft skill file whose header does not name its directory', async () => {

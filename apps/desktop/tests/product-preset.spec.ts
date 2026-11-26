@@ -122,7 +122,7 @@ it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', as
     expect(prompt).toContain('有台词时按7个有效字/秒计算预算')
     expect(prompt).toContain('不往原台词中插素材编号')
     expect(prompt).toContain('保持原文、说话人、顺序和发声连续')
-    expect(prompt).toContain('用户同意修改后，用 get_shot 回读镜头最终保存的提示词、时长与所选参考')
+    expect(prompt).toContain('用户同意修改后，回读镜头最终保存的提示词、时长与所选参考')
     expect(prompt).toContain('所有资产图默认16:9横版；用户明确指定其他比例时按指定执行，资产图比例与视频成片比例分别处理')
     expect(prompt).toContain('人物素材未指定版式时，默认使用16:9横版白底设定板，四个独立区域从左到右依次为同一人物的正脸胸像、正面（0°）全身、严格侧面（90°）全身、背面（180°）全身')
     expect(prompt).toContain('本轮用户明确要求单画面全身图、单视图或人物立绘时，只展示一个完整、面容可见的人物，保留头顶至双脚')
