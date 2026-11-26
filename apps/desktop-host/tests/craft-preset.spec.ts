@@ -73,6 +73,14 @@ it('carries every sentence of the resident short-drama prompt into the lean pers
   expect(carried).toContain(compact('以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。'))
 })
 
+// 2026-11-26: a cloud Bot told to read a file in the owner's Mac folder searched only its own disk, never tried ssh,
+// built three Feishu groups on a guessed rule and then said the Mac was out of reach.
+it('tells the lean persona it may run in the cloud and to reach the computer a named file is on before acting', async () => {
+  const persona = compact(prefix(await rows('short-drama-v2')))
+  expect(persona).toContain(compact('在用户的电脑上或云端工作区里工作。'))
+  expect(persona).toContain(compact('用户要你先看某个文件时先看完再动手；本机没有，就想它在哪台电脑上，能连就连（如 ~/.ssh/config 里的主机）；没试过不说“访问不到”，进不去先说明试了什么、卡在哪，再动手。'))
+})
+
 it('mounts the craft skills instead of the resident guidance rows and keeps them restorable', async () => {
   const lean = await rows('short-drama-v2')
   const full = await rows('short-drama')
