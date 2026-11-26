@@ -306,7 +306,7 @@
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
-          "sha256": "6ef9346bff857a3885e6295d6f7476f19ab23e44ba90b15939753a7803f30b91"
+          "sha256": "e75aabf0f8ac42649bdb9cb21b0cc2bb317e63f32407fae0c3c1f240d67331aa"
         },
         "src/bridge.ts": {
           "upstreamSha256": null,
@@ -370,7 +370,7 @@
         },
         "tests/live-uses.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "726841c8c77c22de4d8be99fbbd245e513877d0371a4b3087e43428136876466"
+          "sha256": "9de68a3c9339b014f249460be4f822c824d2153e0571cc729027927522afc2e8"
         },
         "tsconfig.client.json": {
           "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",
