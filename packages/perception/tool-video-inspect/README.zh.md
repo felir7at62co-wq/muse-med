@@ -81,6 +81,9 @@ kind: "package-reference"
 `video_contact_sheet` 返回带时间标签的视频概览图，默认3列3行九宫格，`columns: 3, rows: 2` 为六宫格。按从左到右、从上到下的源时间顺序排列；`frame_count` 可跨多页，`timestamps_seconds` 指定具体时刻，或用 `frame_interval_seconds` 按间隔取帧且不同时指定帧数。`strategy: scene` 优先查看检测到的切点两侧，在结果和清单中保留 `sampling_plan.selected` 与全部尚未查看的 `sampling_plan.deferred` 候选。清单保留原始抽帧引用；疑点先对当前来源成功调用 `video_inspect method=metadata`，再于包含该时刻的有界区间抽帧查看大图。本次仅返回概览页图像，宫格不会签发受信任的视频检查凭据。
 
 概览配置为 `contactColumns`、`contactRows`（默认均为3）、`contactTileWidth`（320像素）、`maxContactFrames`（32帧）、`maxContactRangeSeconds`（300秒）、`maxContactPixels`（每页16,000,000像素）和 `maxContactBytes`（全部页合计8MiB）。单格保持源比例，标签使用实际解码时间。还须满足图片存储的尺寸限制。超大布局、冲突的采样参数、源文件变化和已有清单均报错，不静默丢帧；长视频按 `next_start_seconds` 继续查看。人物或动作的细节验收不能只用缩略图。
+
+`image_contact_sheet` 把多张本地静态图片拼成带标签的网格页，一次调用即可检查一批图片（例如三十张生成素材）。`file_paths` 接受 1 到 `maxContactImages` 张图片；`columns`、`rows`、`tile_width` 默认值与视频概览相同；`labels` 为每个路径提供一条标题（默认是从 1 开始的序号加文件名，按单格宽度截短）；`ocr`（默认 true）为每张图增加识别出的文字行；`language` 选择 OCR 语言。单格采用可读图片的典型宽高比，完整容纳、不裁剪。页面为按 `reviewContactJpegQuality` 编码的 JPEG 图片。结果列出每张图的 `index`、`label`、`path`、`width`、`height`、`page`、`cell` 和 `ocr_text`；无法读取、过大或无法解码的文件各自带 `error`，只有没有任何可读图片时调用才失败。OCR 复用 `video_ocr` 的引擎与桥接；引擎缺失时结果报告 `ocr.status: unavailable` 及失败码，网格照常返回。配置新增 `maxContactImages`（48）、`maxContactImageBytes`（每张源图 32MiB）和 `maxContactOcrCharacters`（每张图 400 字符）；`maxContactPixels`、`maxContactBytes` 和 `maxSourcePixels` 同样适用。该工具在完整审看部署中也会注册，且从不把文件内容作为文本返回。
+
 ## 执行与存储
 
 读取经由 `ctx.fs`；探测和解码经由 `ctx.subprocess`，遵守当前 Session 文件策略。受限执行要求有可用沙箱提供方。FFmpeg 只接受本地文件与管道协议。源文件大小、编码画面面积（`maxSourcePixels`，默认 33,177,600）、时长、画面尺寸、完整图像字节数、进程超时和同时检查数量均可按部署配置。`maxConcurrent`（默认 2）统一限制同一插件实例所有 Session 和视频工具的检查数。所有槽位都占用时，调用方按到达顺序最多等待 `slotWaitMs`（默认 0，即立即失败）；仍未获得槽位的调用方收到 `VIDEO_INSPECT_BUSY` 错误，告诉模型再次调用，且它正在查看的帧仍在上下文中。短剧部署把 `slotWaitMs` 设为 300000 并保留两个槽位，因为扫描会在用户机器上用 FFmpeg 解码整集，而并行转写工作者否则会在普通批次上收到繁忙错误。取消和卸载插件会停止等待中的调用方。每条命令都等待进程范围退出，包括取消和失败。卸载插件会取消并等待其活动检查。
@@ -141,6 +144,20 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 
 结果追加，不改写之前的消息。固定参数定义会改变可复用请求前缀；只有调用方主动读取证据文件时，其内容才进入上下文。
 
+### `image_contact_sheet` 工具
+
+#### 模型看到什么
+
+先是摘要（图片、页、列、行数量，OCR 状态，失败文件），随后每页给出格子清单（序号、标签、路径、尺寸、格号、识别文字）和实际的网格图片。OCR 文字是机器识别，结果中已如此标注；模型对照图片核对要求的文字，并用 `read_image` 打开存疑路径。
+
+#### Token 影响
+
+参数定义增加固定请求开销。结果每页增加一张图片（默认九格）和每格一行文本，每张图的识别文字受 `maxContactOcrCharacters` 限制。三十张图约占四张页面图片，而不是三十次 `read_image` 调用。
+
+#### KV Cache 影响
+
+结果追加，不改写之前的消息。固定参数定义会改变可复用请求前缀；页面图片在后续请求中增加视觉输入，直到常规图片卸载策略生效。
+
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
@@ -153,6 +170,7 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 - 后轮图片输入凭据要求全部目标帧仍可见，不计已卸载的图片。它仅证明采样图片送达，不证明注意力、故事理解、艺术质量或连续观看。故事覆盖、未解关键问题与语义判断仍由调用方负责。
 - 证据恢复要求原模型路由及其支持图片的投影仍可用。助手带有其他供应商的私有回放状态，而此处不能重建适配器专属投影时，不签发凭据；此类供应商切换须使用新 Session。
 - 网格格子把画面缩到 `contactTileWidth`，字幕、小道具和面部可能无法辨认。无论格子是否清晰，拼入网格的帧都计为已展示；单帧仍可通过 `revisit` 获取。
+- `image_contact_sheet` 的缩略图和 OCR 可能漏掉或误识小字、标志和人脸；OCR 需要已配置的引擎（`windows-native` 只能在 Windows 运行），且工具不判断某个标志是否为现实品牌。存疑图片由模型用 `read_image` 确认。
 - 因路由请求图片预算而被移出的帧图（包括仍待观察的帧）使用 `dsh-compaction-image-offload` 的请求上限占位文字，而不是帧图移除说明；批次缩小使这种省略较少发生。
 
 <a id="dev-note"></a>

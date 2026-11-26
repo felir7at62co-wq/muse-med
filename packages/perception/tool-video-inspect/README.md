@@ -73,6 +73,8 @@ The successful result includes `raw_json_sha256`, the SHA-256 of the complete ra
 
 Overview configuration uses `contactColumns` and `contactRows` (both default 3), `contactTileWidth` (320 pixels), `maxContactFrames` (32), `maxContactRangeSeconds` (300 seconds), `maxContactPixels` (16,000,000 per page) and `maxContactBytes` (8 MiB across pages). Cells preserve the source aspect ratio; labels use actual decoded timestamps. Image-store dimension limits also apply. Oversized layouts, conflicting sampling arguments, changed sources and existing manifests fail rather than silently dropping cells. Follow `next_start_seconds` to inspect longer videos; overview thumbnails are not sufficient for detailed identity or action approval.
 
+`image_contact_sheet` tiles many local still images into labelled grid pages so a batch (for example thirty generated assets) can be checked in one call. `file_paths` takes 1 to `maxContactImages` images; `columns`, `rows` and `tile_width` default to the video overview values, `labels` supplies one caption per path (default: 1-based index and file name, shortened to fit the cell), `ocr` (default true) adds recognized text lines per image and `language` selects the OCR language. Cells use the typical aspect ratio of the readable images and are fitted without cropping. Pages are JPEG images at `reviewContactJpegQuality`. The result lists each image's `index`, `label`, `path`, `width`, `height`, `page`, `cell` and `ocr_text`; an unreadable, oversized or undecodable file carries its own `error` and the call fails only when no image is readable. OCR reuses the `video_ocr` engine and bridge; when the engine is missing the result reports `ocr.status: unavailable` with a failure code and the grid is still returned. Configuration adds `maxContactImages` (48), `maxContactImageBytes` (32 MiB per source image) and `maxContactOcrCharacters` (400 per image); `maxContactPixels`, `maxContactBytes` and `maxSourcePixels` also apply. The tool is registered in complete-review deployments too, and never returns file contents as text.
+
 `strategy=scene_dialogue` selects frames before and after actual FFmpeg scene transitions and, when `transcript_path` points to the matching `audio_transcribe` JSON, spoken utterance midpoints. Speaker identifiers distinguish ASR voices rather than named characters. The caller must use a transcript from the same complete clip; a range check alone cannot establish that association. `sampling_plan.selected` explains the returned observations; `sampling_plan.deferred` lists unviewed points. Selected utterance points retain original ASR `start`, `end`, optional `speaker_id`, a bounded `text` preview and `text_truncated`; coincident selected points retain each segment. Deferred points contain only times and reasons; full speech remains in the original ASR JSON. These fields help compare speech timing with the image without assigning character names or verifying timbre. Read these remaining timecodes with `timestamps_seconds` in subsequent bounded calls, and inspect ambiguous actions or speaker identity in narrower intervals. A cut detector can miss gradual transitions.
 
 The deployment can configure `sceneThreshold` (default 0.25), `scenePaddingSeconds` (0.12), `maxPlanPoints` (1000), `maxTranscriptBytes` (2097152), and `utterancePreviewCharacters` (80 visible Unicode characters). A candidate-plan overflow rejects the call with a shorter-interval instruction instead of hiding events. An absent transcript still permits scene-based sampling. Transcript changes during reading or extraction abort publication.
@@ -137,6 +139,20 @@ The schema adds a fixed request cost. A result adds bounded text only, controlle
 
 The result appends without rewriting earlier messages. The fixed schema changes the reusable request prefix; evidence-file contents enter context only when the caller deliberately reads them.
 
+### The `image_contact_sheet` tool
+
+#### What the model sees
+
+A summary (image, page, column and row counts, OCR status, failed files), then for each page its cell list (index, label, path, size, cell, recognized text) followed by the actual grid image. OCR text is machine recognition and is labelled as such; the model compares required text against the image and opens a doubtful path with `read_image`.
+
+#### Token effect
+
+The schema adds a fixed request cost. A result adds one image per page (nine cells by default) and a text line per cell, bounded by `maxContactOcrCharacters` per image. Thirty images cost about four page images instead of thirty `read_image` calls.
+
+#### KV Cache effect
+
+The result appends without rewriting earlier messages. The fixed schema changes the reusable request prefix; page images add visual input to later requests until the ordinary image offload policy applies.
+
 ## Known Limitations and Deferred Work
 
 - Sampled frames can miss short actions, transitions and lip movement. Inspect uncertain timecodes and additional intervals; sampling does not establish complete video coverage.
@@ -148,6 +164,7 @@ The result appends without rewriting earlier messages. The fixed schema changes 
 - A later image-input receipt requires every target frame to remain visible, excluding offloaded images. It establishes delivery of sampled frames, without proving attention, story interpretation, artistic quality or continuous viewing. Story coverage, unresolved critical issues and semantic decisions remain the caller's responsibility.
 - Evidence recovery requires the original model route and its image-capable projection to remain available. Private assistant replay state from another provider blocks issuance when the adapter-specific projection cannot be reconstructed; use a fresh Session for that provider switch.
 - Grid cells downscale frames to `contactTileWidth`, so subtitles, small props and faces can become unreadable. A tiled frame counts as shown whether or not its cell was legible; single frames remain available through `revisit`.
+- `image_contact_sheet` thumbnails and OCR can miss or misread small text, logos and faces, and OCR needs the configured engine (`windows-native` runs only on Windows); it never judges whether a mark is a real-world brand. The model confirms a doubtful image with `read_image`.
 - A frame image that a route's request-image budget forces out, including one still awaiting observation, carries the request-limit placeholder of `dsh-compaction-image-offload` instead of the frame removal notice; batch shrinking keeps such omissions rare.
 
 ### Dev Note

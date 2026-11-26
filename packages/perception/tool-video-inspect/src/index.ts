@@ -14,6 +14,7 @@ import { ADAPTIVE_PLAN_SCHEMA, SAMPLING_ADVICE, adaptivePlan, sceneTimecodes, ty
 import { probeVideo, runMedia, type VideoMetadata } from './media.ts'
 import { installVideoEvidence } from './evidence.ts'
 import { applyContactSheets } from './contact.ts'
+import { applyImageContactSheet } from './image-contact.ts'
 import { applyVideoOcr } from './ocr.ts'
 import { applyCompleteReview } from './review.ts'
 
@@ -129,6 +130,12 @@ export interface Config {
   maxContactPixels: number
   /** Maximum complete overview-page or complete-review grid-page bytes per call. */
   maxContactBytes: number
+  /** Maximum images in one `image_contact_sheet` call, across all pages. */
+  maxContactImages: number
+  /** Largest encoded source image `image_contact_sheet` reads, in bytes. */
+  maxContactImageBytes: number
+  /** Largest recognized text returned per image by `image_contact_sheet`, in UTF-16 code units. */
+  maxContactOcrCharacters: number
   /** Local OCR engine; the RapidOCR deployment includes its Python runtime and pinned models. */
   ocrEngine: 'windows-native' | 'rapidocr'
   /** Same-world Python interpreter for the RapidOCR bridge. */
@@ -218,6 +225,9 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   maxContactRangeSeconds: Schema.number().min(1).max(3600).default(300),
   maxContactPixels: Schema.number().step(1).min(1).max(33_177_600).default(16_000_000),
   maxContactBytes: Schema.number().step(1).min(1024).max(32 * 1024 * 1024).default(8 * 1024 * 1024),
+  maxContactImages: Schema.number().step(1).min(1).max(500).default(48),
+  maxContactImageBytes: Schema.number().step(1).min(1024).max(256 * 1024 * 1024).default(32 * 1024 * 1024),
+  maxContactOcrCharacters: Schema.number().step(1).min(1).max(10_000).default(400),
   ocrEngine: Schema.union(['windows-native', 'rapidocr']).default('windows-native'),
   ocrPythonPath: Schema.string().default('python3'),
   ocrCpuThreads: Schema.number().step(1).min(1).max(16).default(2),
@@ -383,6 +393,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       } finally { release() }
     } finally { active.delete(owner); completion.resolve() }
   }
+  applyImageContactSheet(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   if (config.requireCompleteReview) {
     await applyCompleteReview(ctx, config, run, imageRoute)
     applyVideoOcr(ctx, config, { run })

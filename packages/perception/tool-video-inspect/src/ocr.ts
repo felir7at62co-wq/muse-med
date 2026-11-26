@@ -559,6 +559,61 @@ function textStatus(scanStatus: ScanStatus, frames: RawOcrFrame[], segments: Ocr
   return frames.every(frame => frame.lines.length === 0) ? 'no_text_detected' : 'indeterminate'
 }
 
+/** Text recognized in still images by the configured local engine. */
+export type StillOcrResult =
+  | { status: 'ok' | 'partial'; language_used?: string; lines: Map<string, string[]> }
+  | { status: 'unavailable'; failure_code: NonNullable<OcrEvidence['failure_code']> }
+
+/**
+ * Recognize text in complete still images with the same local bridge as `video_ocr`.
+ * @param ctx - Host context owning subprocess, filesystem and sandbox services.
+ * @param config - Validated OCR engine and bridge limits.
+ * @param policy - Calling Session's execution policy.
+ * @param signal - Cancels extraction and bridge processes.
+ * @param images - Caller-keyed encoded images the bridge's decoder accepts.
+ * @param language - OCR language requested for every image.
+ * @returns Recognized line text per supplied key; `partial` when a batch failed, `unavailable` when the engine cannot run.
+ */
+export async function recognizeStillImages(ctx: Context, config: Config, policy: ReturnType<Context['sandboxPolicy']['resolve']>,
+  signal: AbortSignal, images: readonly { id: string; bytes: Uint8Array }[], language: OcrLanguage): Promise<StillOcrResult> {
+  if (config.ocrEngine === 'windows-native' && platform() !== 'win32') return { status: 'unavailable', failure_code: 'windows_only' }
+  const script = ctx.fs.processPathFromHostPath(ocrBridgeHostPath(import.meta.url, config.ocrEngine))
+  if (script === undefined) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
+  let executable: string
+  try {
+    executable = await ctx.subprocess.resolveExecutable(config.ocrEngine === 'rapidocr' ? config.ocrPythonPath : config.powershellPath, undefined, signal)
+  } catch {
+    signal.throwIfAborted()
+    return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
+  }
+  const lines = new Map<string, string[]>()
+  let languageUsed: string | undefined, failed = false
+  for (let offset = 0; offset < images.length; offset += config.ocrBatchFrames) {
+    const batch = images.slice(offset, offset + config.ocrBatchFrames)
+    let result: BridgeResult
+    try {
+      result = await runBridge(ctx, config, policy, signal, executable, script, language,
+        batch.map(image => ({ id: image.id, requested_seconds: 0, timestamp_seconds: 0, bytes: image.bytes })))
+    } catch {
+      signal.throwIfAborted()
+      failed = true
+      continue
+    }
+    if (!result.ok) {
+      if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
+        return { status: 'unavailable', failure_code: result.code }
+      }
+      failed = true
+      continue
+    }
+    languageUsed = result.language_used
+    for (const frame of result.frames) lines.set(frame.id, frame.lines.map(item => item.text))
+  }
+  if (lines.size === 0 && images.length > 0) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
+  return { status: failed || lines.size < images.length ? 'partial' : 'ok', lines,
+    ...languageUsed === undefined ? {} : { language_used: languageUsed } }
+}
+
 /** Register local OCR without adding any cloud or ASR fallback path.
  * @param ctx - Host context owning tool, filesystem, subprocess and sandbox services.
  * @param config - Validated video inspection and OCR deployment limits.

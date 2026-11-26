@@ -15,8 +15,8 @@
   en: a440c3eca6422a79
   zh: b1dbab00189814be
 /deepseek-ai-dsh-tool-video-inspect/use-this-package:
-  en: 55b5e6a7a314bc1d
-  zh: d1b123942a6b4717
+  en: d01253f6c7663ca3
+  zh: cb95d416833aaa0d
 /deepseek-ai-dsh-tool-video-inspect/execution-and-storage:
   en: 7de142ad9ac00e21
   zh: 5c6a98f5aed0a0ca
@@ -46,10 +46,22 @@
   zh: 77fc84e5cd342374
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/kv-cache-effect:
   en: a5d2770f8092ba00
-  zh: 9f9ce0408ded5c54
+  zh: 9ce50e5f8f4c7140
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool:
+  en: 8357c2256a6699d0
+  zh: afb94d5804cd6068
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/what-the-model-sees:
+  en: b3dacebe19b531bc
+  zh: 655ddd1233d83231
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/token-effect:
+  en: 1a8463625da08c1e
+  zh: c944c349198f3df2
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/kv-cache-effect:
+  en: 20f39b734c9dae9b
+  zh: a8a8287757436dbf
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work:
-  en: 1b3a42926e0a52fe
-  zh: 950303f904b28b3d
+  en: e523cd350012f56c
+  zh: 1bc9ba67a895e3cf
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work/dev-note:
   en: 97ce504aefb8bdbc
   zh: 51f43403a3db8aca
