@@ -381,7 +381,7 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
           errorLine,
           h(PageBoundary, null,
           shown === 'account' ? h(AccountPage, { roster, actions, run, dsh, Section: SetSection, Row: SetRow }) : null,
-          shown === 'balance' ? h(BalancePage, { useUi, actions, Section: SetSection, Row: SetRow }) : null,
+          shown === 'balance' ? h(BalancePage, { roster, useUi, actions, run, Section: SetSection, Row: SetRow }) : null,
           shown === 'company' ? h(CompanyPage, { roster, useUi, actions, Section: SetSection, Row: SetRow }) : null,
           shown === 'computer' ? h(ComputerPage, { roster, actions, run, Section: SetSection, Row: SetRow, Switch }) : null,
           shown === 'general' ? h(GeneralPage, { roster, actions, run, dsh }) : null,

@@ -23,6 +23,7 @@ import { SIDE_CSS, sideSource } from './side-chat.js'
 import { VOICE_BUNDLE, closingReplyText, requestPreparation } from './speech.js'
 import { sameVersion } from './dsh-offer.js'
 import { QuestionCard, QuestionDock } from './questions.js'
+import { APPROVAL_CSS, ApprovalSeat, endedText, withPending, withSettled, withoutPending } from './approval-card.js'
 import { AnsweredReply, WidgetDock, WIDGET_CSS } from './widget-cell.js'
 import { CHANGES_CSS } from './changes-card.js'
 import { HandoffDock, HANDOFF_CSS } from './handoff-card.js'
@@ -213,6 +214,8 @@ export function apply(ctx) {
   // Edited dock cards keep their component when history arrives. This source
   // holds only request identities and counts, never drafts or secret values.
   const heldCards = createSource({})
+  // Muse: per Session, the approval it waits for and the ones this window answered.
+  const approvalCards = createSource({})
   // Per Session, the first visible time and the end time of each turn the transcript
   // has rendered; time separators compare one turn's end with the next turn's start.
   const turnClock = createSource({})
@@ -772,6 +775,14 @@ export function apply(ctx) {
       frame.set(state => (state.sidebarWidth === width ? state : { ...state, sidebarWidth: width }))
     },
     setLeftDrawer: (on) => ui.set(state => (state.leftDrawer === on ? state : { ...state, leftDrawer: on })),
+    // Muse: a company member picked in the top search. Their row is in the open column's
+    // list, so a folded or hidden column comes back, floating as a drawer where it cannot
+    // dock; the token keeps the list from clearing a later pick.
+    revealMember: (id) => {
+      if (sidebarPref.getSnapshot() !== 'open') actions.setSidebarPref('open')
+      ui.set(state => ({ ...state, leftDrawer: true, panelYield: false, memberFocus: { id, token: Date.now() } }))
+    },
+    clearMemberFocus: token => ui.set(state => (state.memberFocus?.token === token ? { ...state, memberFocus: null } : state)),
     setPanelYield: (on) => ui.set(state => (state.panelYield === on ? state : { ...state, panelYield: on })),
     // Agent mode hands the surface back to the shell; everything open on the Bot
     // surface closes first so nothing stale reopens on the way back.
@@ -900,7 +911,11 @@ export function apply(ctx) {
     // Muse: the company page is listed for an administrator the gateway confirms. A confirmation that
     // fails keeps what the last one said; every read is authorized again by the gateway itself.
     const remote = scope.remote.museAccount
-    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: request => remote.adminSpend(request), records: request => remote.adminRecords(request) }
+    const company = { systems: () => remote.adminSystems(), people: () => remote.adminPeople(), spend: request => remote.adminSpend(request), records: request => remote.adminRecords(request),
+      // Full administrator changes, where the account service offers them; each one needs the gateway's administrator password.
+      ...(typeof remote.adminAdministrators === 'function'
+        ? { administrators: () => remote.adminAdministrators(), prepareRole: request => remote.adminPrepareRole(request), confirmRole: request => remote.adminConfirmRole(request) }
+        : {}) }
     const confirm = () => {
       if (typeof remote.adminSystems !== 'function') return
       void remote.status({ verify: true }).then((result) => {
@@ -929,6 +944,23 @@ export function apply(ctx) {
   // Muse: the Jingliu credit balance for the quota button beside the capsule, while
   // ui-jingliu has the Jingliu Remote mounted; `actions.refreshQuota` reads it again.
   installQuota(ctx, { ui, actions })
+  // Muse: the approval a Session waits for, and how it ended in this window.
+  actions.notePendingApproval = (pending) => {
+    approvalCards.set(state => withPending(state, pending))
+    return () => approvalCards.set((state) => {
+      const next = withoutPending(state, pending)
+      const ended = pending.callId !== undefined && state[pending.sessionId]?.settled?.[pending.callId] === undefined && !pending.answerable
+      return ended ? withSettled(next, pending.sessionId, pending.callId, { key: pending.key, ...endedText(pending), outcome: 'closed' }) : next
+    })
+  }
+  actions.noteApprovalAnswer = (pending, entry) => {
+    if (pending.callId === undefined) return
+    approvalCards.set((state) => {
+      if (entry !== undefined) return withSettled(state, pending.sessionId, pending.callId, entry)
+      const { [pending.callId]: _gone, ...rest } = state[pending.sessionId]?.settled ?? {}
+      return { ...state, [pending.sessionId]: { ...state[pending.sessionId], settled: rest } }
+    })
+  }
   // Muse: pages and right-column tabs other plugins add, which the sidebar foot opens:
   // the asset library.
   const hasMainPanel = id => (ctx.slots.entries?.('main') ?? []).some(entry => entry.options.key === id)
@@ -1099,7 +1131,7 @@ export function apply(ctx) {
       else if (kind === 'letgo') void actions.computerAllowForeground(botId)
     })
   }
-  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, bubbleCards, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, settingsShellHeld } })
+  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, bubbleCards, approvalCards, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, settingsShellHeld } })
   // Since DSH 0.2.1-alpha.3 user text is drawn by rules and a content factory, not the
   // primitives' text projection; the user's bubble draws with either (user-message.js).
   const hostDrawsUserText = typeof ctx.uiConversation.userText?.register === 'function'
@@ -1369,6 +1401,7 @@ export function apply(ctx) {
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + BOT_MODELS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],
     [USAGE_CSS, 'usage'],
     [COMPANY_CSS, 'company'],
+    [APPROVAL_CSS, 'approvals'],
     [SCHEDULE_CSS, 'schedules'],
     [FEEDBACK_CSS, 'feedback'],
     [ABOUT_CSS, 'about'],
@@ -1492,6 +1525,12 @@ export function apply(ctx) {
       priority: BOT_PRIORITY,
       select: owner => (owner.pendingInteraction?.kind === 'question' ? owner.pendingInteraction : null),
     }, QuestionCard),
+    // Muse: an approval waits in the transcript like a question; see approval-card.js.
+    () => shadow('conversation.composer', {
+      priority: BOT_PRIORITY,
+      select: owner => (owner.pendingInteraction?.kind === 'approval' ? owner.pendingInteraction : null),
+      inject: face,
+    }, ApprovalSeat),
     () => shadow('conversation.input.dock', { id: 'bot-paste', order: -130, inject: face }, PasteDock),
     () => shadow('conversation.input.dock', { id: 'bot-members', order: -120, inject: face }, MemberDock),
     () => shadow('conversation.input.dock', { id: 'bot-model', order: -110, inject: face }, ModelChoiceDock),

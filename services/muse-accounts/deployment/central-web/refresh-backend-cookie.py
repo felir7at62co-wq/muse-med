@@ -1,4 +1,8 @@
-"""Refresh Central Web's server-side browser cookie from the active Muse Web process."""
+"""Refresh the front door's server-side browser cookies from the active Muse Web processes.
+
+Central mode refreshes the one cookie of muse-cloud.service. Person mode (a ``people`` map in the same settings)
+refreshes one cookie per person from that person's muse-person@<handle>.service.
+"""
 
 import http.client
 import json
@@ -13,6 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 
 UNIT = "muse-cloud.service"
 COOKIE_DIRECTORY = Path("/run/muse-central-web-auth")
+PERSON_COOKIE_DIRECTORY = Path("/run/muse-person-web-auth")
+HANDLE = re.compile(r"[a-z][a-z0-9-]{1,23}")
 BOOTSTRAP_PATTERN = r"https?://[^\s<>\"']+[?&]token=[A-Za-z0-9_-]+"
 
 
@@ -22,18 +28,18 @@ def command(*argv):
     return result.stdout
 
 
-def active_invocation():
-    """Return the current systemd invocation identifier."""
-    value = command("systemctl", "show", "-p", "InvocationID", "--value", UNIT).strip()
+def active_invocation(unit):
+    """Return the current systemd invocation identifier of ``unit``."""
+    value = command("systemctl", "show", "-p", "InvocationID", "--value", unit).strip()
     if not re.fullmatch(r"[0-9a-f]{32}", value) or value == "0" * 32:
         raise ValueError("Missing active invocation")
     return value
 
 
-def bootstrap_path(origin, invocation):
+def bootstrap_path(origin, invocation, unit):
     """Extract the current process's token exchange path for the configured backend."""
     rows = command(
-        "journalctl", "-u", UNIT, f"_SYSTEMD_INVOCATION_ID={invocation}",
+        "journalctl", "-u", unit, f"_SYSTEMD_INVOCATION_ID={invocation}",
         "--grep=token=", "-o", "json", "--no-pager", "-n", "5",
         "--output-fields=MESSAGE",
     )
@@ -91,31 +97,73 @@ def write_cookie(path, cookie):
         Path(filename).unlink(missing_ok=True)
 
 
+def backend_origin(value, loopback_only=False):
+    """Parse a private plain-HTTP backend origin."""
+    origin = urlsplit(value)
+    if (
+        origin.scheme != "http" or not origin.hostname or not origin.port
+        or origin.username is not None or origin.password is not None
+        or origin.path not in ("", "/") or origin.query or origin.fragment
+        or (loopback_only and origin.hostname != "127.0.0.1")
+    ):
+        raise ValueError("Invalid backend settings")
+    return origin
+
+
+def targets(config):
+    """Return (unit, origin, cookie path) for every host the settings name; the unit and path follow fixed rules."""
+    people = config.get("people")
+    if people is None:
+        target = Path(config["backendCookieFile"])
+        if target.parent != COOKIE_DIRECTORY:
+            raise ValueError("Invalid backend settings")
+        return [(UNIT, backend_origin(config["backendOrigin"]), target)]
+    if not isinstance(people, dict) or not people:
+        raise ValueError("Invalid backend settings")
+    rows = []
+    for handle, person in sorted(people.items()):
+        if not HANDLE.fullmatch(handle) or not isinstance(person, dict):
+            raise ValueError("Invalid backend settings")
+        target = Path(person["backendCookieFile"])
+        if target != PERSON_COOKIE_DIRECTORY / handle:
+            raise ValueError("Invalid backend settings")
+        rows.append((f"muse-person@{handle}.service", backend_origin(person["backendOrigin"], True), target))
+    return rows
+
+
+def refresh(unit, origin, target):
+    """Exchange the current launch token of ``unit`` and publish its cookie."""
+    invocation = active_invocation(unit)
+    cookie = exchange_cookie(origin, bootstrap_path(origin, invocation, unit))
+    if invocation != active_invocation(unit):
+        raise ValueError("Native web restarted during authorization")
+    write_cookie(target, cookie)
+
+
+FAILURES = (KeyError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError)
+
+
 def main():
-    """Read deployment settings and publish the native cookie."""
+    """Read deployment settings and publish every native cookie; one host failing does not stop the others."""
     config_path = Path(os.environ["MUSE_CENTRAL_CONFIG"])
     metadata = config_path.stat()
     if metadata.st_uid != 0 or metadata.st_mode & 0o022:
         raise ValueError("Unsafe deployment settings")
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    target = Path(config["backendCookieFile"])
-    origin = urlsplit(config["backendOrigin"])
-    if (
-        target.parent != COOKIE_DIRECTORY or origin.scheme != "http"
-        or not origin.hostname or not origin.port or origin.username is not None
-        or origin.password is not None or origin.path not in ("", "/")
-        or origin.query or origin.fragment
-    ):
-        raise ValueError("Invalid backend settings")
-    invocation = active_invocation()
-    cookie = exchange_cookie(origin, bootstrap_path(origin, invocation))
-    if invocation != active_invocation():
-        raise ValueError("Native web restarted during authorization")
-    write_cookie(target, cookie)
+    failed = []
+    for unit, origin, target in targets(config):
+        try:
+            refresh(unit, origin, target)
+        except FAILURES:
+            failed.append(unit)
+    if failed:
+        raise ValueError("Refresh failed for " + " ".join(failed))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (KeyError, OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
-        sys.exit("Central Web backend authorization refresh failed")
+    except FAILURES as error:
+        # The unit names are not secret; tokens and cookies never reach an exception message.
+        sys.exit("Central Web backend authorization refresh failed" + (
+            ": " + str(error) if str(error).startswith("Refresh failed for ") else ""))

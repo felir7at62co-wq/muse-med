@@ -1,7 +1,9 @@
-/** Account-authenticated web search; official credentials remain server-owned. */
+/** Account-authenticated web search through the Jubian gateway (OpenAI Responses first, Claude Messages as fallback); the credential remains server-owned. */
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 
-const ENDPOINT='https://api.deepseek.com/v1/tools/search';
+const ORIGIN='https://gw.jubianai.net';
+const RESPONSES_ENDPOINT=ORIGIN+'/v1/responses',MESSAGES_ENDPOINT=ORIGIN+'/v1/messages';
+const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const CLIENT_RESPONSE_BYTES=1048576;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 class WebSearchError extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}}
@@ -13,24 +15,29 @@ const failure=(status,code)=>new WebSearchError(status,code);
  */
 export function resolveWebSearchPolicy(env=process.env){
  const number=(name,fallback,min,max)=>{const raw=env[name],value=raw===undefined?fallback:Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw Error('Invalid Muse web search policy: '+name);return value;};
+ const model=(name,fallback)=>{const value=env[name]===undefined?fallback:env[name];if(typeof value!=='string'||!modelPattern.test(value))throw Error('Invalid Muse web search policy: '+name);return value;};
+ const order=(name,fallback)=>{const raw=env[name]===undefined?fallback:env[name];const list=Array.isArray(raw)?raw:typeof raw==='string'?raw.split(','):[];if(!list.length||list.length>2||new Set(list).size!==list.length||list.some(item=>!['gpt','claude'].includes(item)))throw Error('Invalid Muse web search policy: '+name);return list;};
  const enabled=env.MUSE_WEB_SEARCH_ENABLED;if(enabled!==undefined&&!['true','false'].includes(enabled))throw Error('Invalid Muse web search policy: MUSE_WEB_SEARCH_ENABLED');
- return {enabled:enabled!=='false',timeoutMs:number('MUSE_WEB_SEARCH_TIMEOUT_MS',30000,1,60000),
+ return {enabled:enabled!=='false',timeoutMs:number('MUSE_WEB_SEARCH_TIMEOUT_MS',45000,1,55000),
   requestRatePerMinute:number('MUSE_WEB_SEARCH_REQUESTS_PER_MINUTE',30,1,10000),
   maxConcurrentPerUser:number('MUSE_WEB_SEARCH_MAX_CONCURRENT_PER_USER',4,1,100),
   maxTrackedUsers:number('MUSE_WEB_SEARCH_MAX_TRACKED_USERS',10000,1,100000),
   maxRequestBytes:number('MUSE_WEB_SEARCH_MAX_REQUEST_BYTES',8192,256,65536),
   maxResponseBytes:number('MUSE_WEB_SEARCH_MAX_RESPONSE_BYTES',1048576,256,4194304),
-  maxResults:number('MUSE_WEB_SEARCH_MAX_RESULTS',50,1,50)};
+  maxResults:number('MUSE_WEB_SEARCH_MAX_RESULTS',50,1,50),
+  attemptTimeoutMs:number('MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS',20000,1,60000),
+  gptModel:model('MUSE_WEB_SEARCH_GPT_MODEL','gpt-5-mini'),claudeModel:model('MUSE_WEB_SEARCH_CLAUDE_MODEL','claude-haiku-5-5'),
+  order:order('MUSE_WEB_SEARCH_ORDER','gpt,claude')};
 }
 
-/** Resolve only a configured official DeepSeek credential, never an Ark namesake.
+/** Resolve the Jubian credential the model directory holds, only for the verified Jubian origin.
  * @param {object} globalModels Existing private model directory service.
- * @returns {string|undefined} Server-only credential, or absence of a trusted official route.
+ * @returns {string|undefined} Server-only credential, or absence of a trusted Jubian route.
  */
-export function resolveOfficialSearchKey(globalModels){
- const config=globalModels?.searchCredential?.();if(config?.credentialClass!=='deepseekOfficial')return undefined;
+export function resolveSearchKey(globalModels){
+ const config=globalModels?.jubianSearchCredential?.();if(config?.credentialClass!=='jubian')return undefined;
  let url;try{url=new URL(config.baseURL);}catch{return undefined;}
- if(url.protocol!=='https:'||url.hostname!=='api.deepseek.com'||url.port||url.username||url.password||url.search||url.hash||!['/','/v1','/v1/'].includes(url.pathname))return undefined;
+ if(url.protocol!=='https:'||url.hostname!=='gw.jubianai.net'||url.port||url.username||url.password||url.search||url.hash||!['/','/v1','/v1/'].includes(url.pathname))return undefined;
  return typeof config.apiKey==='string'&&config.apiKey.length>0&&config.apiKey.length<=4096&&!/[^\x21-\x7e]/.test(config.apiKey)?config.apiKey:undefined;
 }
 
@@ -74,21 +81,67 @@ async function readResponse(response,limit,signal){
  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw failure(502,'web_search_invalid_response');}
 }
 
-function normalizedResults(value,count,key){
- if(!plain(value)||!Array.isArray(value.results))throw failure(502,'web_search_invalid_response');
- const safe=(text,max)=>typeof text==='string'&&!text.includes(key)&&!text.includes(encodeURIComponent(key))?text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'').slice(0,max):undefined;
- const results=[];
- for(const row of value.results){
-  if(!plain(row))continue;const address=safe(row.url,4096);let url;
-  try{url=new URL(address);}catch{continue;}
-  if(!['http:','https:'].includes(url.protocol)||url.username||url.password)continue;
-  const result={url:url.href};
-  for(const [name,max] of [['title',512],['snippet',2048],['summary',8192]]){const text=safe(row[name],max);if(text!==undefined)result[name]=text;}
-  const date=safe(row.date,80);if(date!==undefined&&Number.isFinite(Date.parse(date)))result.date=date;
+const clean=(text,max,key)=>typeof text==='string'&&!text.includes(key)&&!text.includes(encodeURIComponent(key))?text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'').slice(0,max):undefined;
+function publicUrl(address,key){
+ const text=clean(address,4096,key);let url;
+ try{url=new URL(text);}catch{return undefined;}
+ return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:undefined;
+}
+// Collect unique sources in order; `answer` rides on the first result so callers still get the synthesised text.
+function finish(rows,answer,count,key){
+ const results=[],seen=new Set();
+ for(const row of rows){
+  const url=publicUrl(row.url,key);if(!url||seen.has(url))continue;seen.add(url);
+  const result={url};
+  for(const [name,max] of [['title',512],['snippet',2048]]){const text=clean(row[name],max,key);if(text)result[name]=text;}
+  const date=clean(row.date,80,key);if(date&&Number.isFinite(Date.parse(date)))result.date=date;
   results.push(result);if(results.length===count)break;
  }
+ const summary=clean(answer,8192,key);if(summary&&results.length)results[0].summary=summary;
  return {results};
 }
+const prompt=query=>'Search the web for the query below and answer briefly in the query\'s language, citing your sources.\n\nQuery: '+query;
+// OpenAI Responses: url_citation annotations on the output message text.
+function gptResults(value,count,key){
+ if(!plain(value)||!Array.isArray(value.output))throw failure(502,'web_search_invalid_response');
+ const rows=[];let answer='';
+ for(const item of value.output){
+  if(!plain(item)||item.type!=='message'||!Array.isArray(item.content))continue;
+  for(const part of item.content){
+   if(!plain(part)||part.type!=='output_text'||typeof part.text!=='string')continue;
+   answer+=(answer?'\n':'')+part.text;
+   for(const note of Array.isArray(part.annotations)?part.annotations:[]){
+    if(!plain(note)||note.type!=='url_citation')continue;
+    const span=Number.isSafeInteger(note.start_index)&&Number.isSafeInteger(note.end_index)&&note.end_index>note.start_index?part.text.slice(note.start_index,note.end_index):undefined;
+    rows.push({url:note.url,title:note.title,snippet:span});
+   }
+  }
+ }
+ return finish(rows,answer,count,key);
+}
+// Claude Messages: web_search_tool_result blocks list the hits; text-block citations add the cited passages.
+function claudeResults(value,count,key){
+ if(!plain(value)||!Array.isArray(value.content))throw failure(502,'web_search_invalid_response');
+ const rows=[],cited=new Map();let answer='';
+ for(const block of value.content){
+  if(!plain(block))continue;
+  if(block.type==='text'&&typeof block.text==='string'){
+   answer+=block.text;
+   for(const note of Array.isArray(block.citations)?block.citations:[])if(plain(note)&&typeof note.url==='string'&&typeof note.cited_text==='string'&&!cited.has(note.url))cited.set(note.url,note.cited_text);
+  }else if(block.type==='web_search_tool_result'&&Array.isArray(block.content)){
+   for(const hit of block.content)if(plain(hit)&&hit.type==='web_search_result')rows.push({url:hit.url,title:hit.title,date:hit.page_age});
+  }
+ }
+ return finish(rows.map(row=>({...row,snippet:cited.get(row.url)})),answer,count,key);
+}
+const attempts={
+ gpt:{url:RESPONSES_ENDPOINT,parse:gptResults,
+  headers:key=>({authorization:'Bearer '+key}),
+  body:(query,policy)=>({model:policy.gptModel,input:prompt(query),tools:[{type:'web_search'}],reasoning:{effort:'low'},max_output_tokens:1500})},
+ claude:{url:MESSAGES_ENDPOINT,parse:claudeResults,
+  headers:key=>({authorization:'Bearer '+key,'x-api-key':key,'anthropic-version':'2023-06-01'}),
+  body:(query,policy)=>({model:policy.claudeModel,max_tokens:1500,messages:[{role:'user',content:prompt(query)}],tools:[{type:'web_search_20250305',name:'web_search',max_uses:2}]})},
+};
 
 /** Own search admission, cancellation and bounded official requests for valid Muse sessions.
  * @param {object} options Private model directory, validated policy, transport and session verifier.
@@ -100,7 +153,24 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
   MUSE_WEB_SEARCH_REQUESTS_PER_MINUTE:policy.requestRatePerMinute,MUSE_WEB_SEARCH_MAX_CONCURRENT_PER_USER:policy.maxConcurrentPerUser,
   MUSE_WEB_SEARCH_MAX_TRACKED_USERS:policy.maxTrackedUsers,MUSE_WEB_SEARCH_MAX_REQUEST_BYTES:policy.maxRequestBytes,
   MUSE_WEB_SEARCH_MAX_RESPONSE_BYTES:policy.maxResponseBytes,MUSE_WEB_SEARCH_MAX_RESULTS:policy.maxResults,
+  MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS:policy.attemptTimeoutMs,MUSE_WEB_SEARCH_GPT_MODEL:policy.gptModel,
+  MUSE_WEB_SEARCH_CLAUDE_MODEL:policy.claudeModel,MUSE_WEB_SEARCH_ORDER:policy.order,
  });
+ async function attempt(kind,query,count,key,parent){
+  // Each upstream try has its own deadline inside the request deadline; a client abort, revocation or shutdown is never retried.
+  const spec=attempts[kind],child=new AbortController();let late=false;
+  const forward=()=>child.abort(parent.reason),timer=setTimeout(()=>{late=true;child.abort();},expected.attemptTimeoutMs);timer.unref?.();
+  parent.addEventListener('abort',forward,{once:true});
+  try{
+   const response=await fetchResponse(fetcher(spec.url,{method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json',...spec.headers(key)},body:JSON.stringify(spec.body(query,expected)),signal:child.signal}),child.signal);
+   if(response.status!==200){cancelBody(response.body);throw failure(response.status===429?429:502,response.status===429?'web_search_rate_limited':'web_search_upstream_failed');}
+   if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')){cancelBody(response.body);throw failure(502,'web_search_invalid_response');}
+   return spec.parse(await readResponse(response,expected.maxResponseBytes,child.signal),count,key);
+  }catch(error){
+   if(parent.aborted)throw error;
+   throw error instanceof WebSearchError?error:failure(late?504:502,late?'web_search_timeout':'web_search_upstream_failed');
+  }finally{clearTimeout(timer);parent.removeEventListener('abort',forward);}
+ }
  const users=new Map(),active=new Map(),pending=new Set();let closed=false;
  function answer(res,status,value){if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...status===429?{'retry-after':'60'}:{}});res.end(JSON.stringify(value));}
  const deny=(res,status,code)=>answer(res,status,{error:'Muse web search request failed',error_code:code});
@@ -125,12 +195,17 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    if(!plain(input)||Object.keys(input).some(name=>!['query','maxResults'].includes(name))||typeof input.query!=='string'||!input.query.trim()||Array.from(input.query).length>128)throw failure(400,'web_search_invalid_request');
    const count=input.maxResults===undefined?Math.min(10,expected.maxResults):input.maxResults;
    if(!Number.isSafeInteger(count)||count<1||count>expected.maxResults)throw failure(400,'web_search_invalid_request');
-   const key=resolveOfficialSearchKey(globalModels);if(!key)throw failure(503,'web_search_unavailable');
+   const key=resolveSearchKey(globalModels);if(!key)throw failure(503,'web_search_unavailable');
    if(!validSession(session))throw failure(401,'account_session_expired');
-   const response=await fetchResponse(fetcher(ENDPOINT,{method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({query:input.query,count}),signal:controller.signal}),controller.signal);
-   if(response.status!==200){cancelBody(response.body);throw failure(response.status===429?429:502,response.status===429?'web_search_rate_limited':'web_search_upstream_failed');}
-   if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')){cancelBody(response.body);throw failure(502,'web_search_invalid_response');}
-   const result=normalizedResults(await readResponse(response,expected.maxResponseBytes,controller.signal),count,key);
+   let result,last;
+   for(const kind of expected.order){
+    controller.signal.throwIfAborted();
+    try{const found=await attempt(kind,input.query,count,key,controller.signal);last=undefined;if(found.results.length){result=found;break;}result??=found;}
+    catch(error){if(controller.signal.aborted)throw error;last=error;}
+   }
+   // A route that answered without citations, even only once, makes the outcome an empty valid result; only all-error attempts fail.
+   if(last&&!result)throw last;
+   result??={results:[]};
    if(Buffer.byteLength(JSON.stringify(result))>CLIENT_RESPONSE_BYTES)throw failure(502,'web_search_invalid_response');
    controller.signal.throwIfAborted();if(!validSession(session))throw failure(401,'account_session_expired');
    answer(res,200,result);

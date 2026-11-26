@@ -25,22 +25,49 @@ const FAILURES = {
   unavailable: 'The company console cannot be reached from this Muse right now.',
 }
 
-// The source of the message the turn answers. An answer to a question card continues the turn that asked,
-// so the message before it decides.
-export function askingSource(messages) {
+// A message the owner typed in Muse carries the id the Muse page gave it, a bare UUID. A chat app's message
+// (`im:`), a connected IM account's (`feishu-`, `office-`, ...) and a data station notice (`station:`) carry the
+// prefix of where they came from, and a message nobody typed has none, so none of them can pass for the owner.
+const MUSE_PROMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+// Whether one asking message is the owner's own, typed in Muse: not from a chat app, not from another person
+// using this Muse (`principal`), and with the Muse page's own id.
+export const typedInMuse = source => source?.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
+  && typeof source.rpcId === 'string' && MUSE_PROMPT_ID.test(source.rpcId)
+
+const endsTurn = message => message?.role === 'assistant' && !(Array.isArray(message.content) && message.content.some(block => block?.type === 'tool-call'))
+
+// Whether the turn answers messages that `accepts` takes. The turn is what follows the last assistant message
+// that made no tool call, and every message in it that asks (the owner's, another Bot's, a schedule's, a chat
+// app's) must be accepted: a request that came through another Bot does not become the owner's by their typing
+// while it runs, because the answer still goes back to that Bot. An answer to a question card continues the turn
+// that asked, so a turn holding only such answers is decided by the message before it.
+export function askedBy(messages, accepts) {
+  let start = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const { role, source } = messages[index] ?? {}
-    if (role === 'user' && ASKING.has(source?.kind) && source.kind !== REPLY_KIND) return source
+    if (endsTurn(messages[index])) {
+      start = index + 1
+      break
+    }
   }
-  return undefined
+  let asked = false
+  for (let index = start; index < messages.length; index += 1) {
+    const { role, source } = messages[index] ?? {}
+    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
+    if (!accepts(source)) return false
+    asked = true
+  }
+  if (asked) return true
+  for (let index = start - 1; index >= 0; index -= 1) {
+    const { role, source } = messages[index] ?? {}
+    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
+    return accepts(source)
+  }
+  return false
 }
 
-// Whether the turn answers a message the owner typed in Muse: not one from a chat app, and not one from
-// another person using this Muse (`principal`).
-export function askedInMuse(messages) {
-  const source = askingSource(messages)
-  return source?.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
-}
+// Whether the turn answers messages the owner typed in Muse.
+export const askedInMuse = messages => askedBy(messages, typedInMuse)
 
 // A name in the call that fits nobody, or more than one.
 class NameError extends Error {}
@@ -57,6 +84,16 @@ export function companyRefusal(rt, exec, what) {
   if (rt.imSharesChat?.(botId) === true) {
     return `Chats in a chat app also answer through this Bot, so the people there could ask it about ${what}. Tell the user to give those chats a Bot of their own under Settings → IM, or to use Settings → Company.`
   }
+  return undefined
+}
+
+// Why a question for the owner cannot be put in this call, or undefined: only a Bot's own chat in Muse has an
+// owner at a window, and only a turn the owner typed there is one they are watching. Where nobody is, a
+// question would wait unseen, so the caller refuses instead.
+export function ownerChatRefusal(rt, exec) {
+  const sessionId = exec.agent?.id
+  if (sessionId === undefined || rt.chatOwners?.get(sessionId) === undefined || rt.groupOwners?.has(sessionId)) return '这不是 Bot 自己的对话（子任务、小组或隐藏对话）'
+  if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) return '这一轮不是你在 Muse 里亲手打的字（来自飞书等聊天、定时、别的 Bot 或数据站）'
   return undefined
 }
 

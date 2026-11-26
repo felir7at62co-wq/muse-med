@@ -271,6 +271,11 @@ const WHO = [['paired', 'Approved people'], ['everyone', 'Everyone']]
 const COMMANDS = [['all', 'Everyone who can talk'], ['owner', 'Only me']]
 // Who answers a chat seen for the first time.
 const NEW_CHATS = [['own', 'A Bot each'], ['default', 'To the default Bot']]
+// Days a Bot made for a chat may stay unused before it is deleted; 0 keeps them. A
+// value set by the Muse tool that is not one of these gets its own button.
+const IDLE_DAYS = [['0', 'Off'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days']]
+const idleOptions = days => (IDLE_DAYS.some(([id]) => id === String(days)) ? IDLE_DAYS
+  : [...IDLE_DAYS, [String(days), t('30 days').replace('30', String(days))]].sort((a, b) => Number(a[0]) - Number(b[0])))
 
 function Choice({ label, options, value, disabled, onPick }) {
   return h(Row, { label: t(label) },
@@ -324,7 +329,8 @@ function DetailView({ conn, status, roster, actions, onBack, renderFeishuSetting
           state === 'error' ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy, onClick: () => run(actions.imRetry(conn.id)) }, t('Try again')) : null,
           h(Switch, { on: conn.enabled, label: t('Enabled'), disabled: busy, onChange: on => run(actions.imUpdate(conn.id, { enabled: on })) }))),
       h(Row, { label: t('Default Bot') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Default Bot'), disabled: busy, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      h(Choice, { label: 'New chats', options: NEW_CHATS, value: conn.chatBots === false ? 'default' : 'own', disabled: busy, onPick: choice => run(actions.imUpdate(conn.id, { chatBots: choice === 'own' })) })),
+      h(Choice, { label: 'New chats', options: NEW_CHATS, value: conn.chatBots === false ? 'default' : 'own', disabled: busy, onPick: choice => run(actions.imUpdate(conn.id, { chatBots: choice === 'own' })) }),
+      h(Choice, { label: 'Unused Bots', options: idleOptions(conn.idleBotDays ?? 30), value: String(conn.idleBotDays ?? 30), disabled: busy, onPick: choice => run(actions.imUpdate(conn.id, { idleBotDays: Number(choice) })) })),
     h(Access, { conn, busy, run, actions }),
     conn.requests.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),

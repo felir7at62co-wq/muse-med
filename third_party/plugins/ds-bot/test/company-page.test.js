@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 
 // The company page bundled once and drawn with a stand-in React that keeps no state between renders.
 const { outputFiles } = await build({
-  stdin: { contents: "export { CompanyPage, creditRows, systemsView } from './src/client/company-page.js'; export { CompanyButton } from './src/client/sidebar.js'", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  stdin: { contents: "export { CompanyPage, creditRows, roleChangeable, systemsView } from './src/client/company-page.js'; export { CompanyButton } from './src/client/sidebar.js'", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent', external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
 const react = {
@@ -19,7 +19,7 @@ const module = { exports: {} }
 runInNewContext(outputFiles[0].text, { module, exports: module.exports, Intl, window: { innerWidth: 1280, matchMedia: () => ({ matches: false }), addEventListener() {} }, document: {}, navigator: {},
   requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise, Proxy,
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })) })
-const { CompanyPage, CompanyButton, creditRows, systemsView } = module.exports
+const { CompanyPage, CompanyButton, creditRows, roleChangeable, systemsView } = module.exports
 const plain = value => JSON.parse(JSON.stringify(value))
 const textOf = node => (typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(textOf).join('|') : node?.props ? textOf(node.props.children) : '')
 
@@ -62,4 +62,15 @@ test('credit rows match a name, role or group and keep the studio order', () => 
   assert.deepEqual(plain(creditRows(people, ' 周砚 ')).map(person => person.name), ['周砚', '吴桐'])
   assert.deepEqual(plain(creditRows(people, '生成师')).map(person => person.name), ['吴桐'])
   assert.equal(creditRows(people, '').length, 3)
+})
+
+test('an administrator changes the role of other enabled people, never their own or the owner, and only where the gateway allows it', () => {
+  const roles = { available: true, self: 'me', ownerId: 'owner', administrators: [] }
+  const person = { id: 'li', disabled: false }
+  assert.equal(roleChangeable(person, roles), true)
+  assert.equal(roleChangeable({ id: 'me', disabled: false }, roles), false)
+  assert.equal(roleChangeable({ id: 'owner', disabled: false }, roles), false)
+  assert.equal(roleChangeable({ id: 'li', disabled: true }, roles), false)
+  assert.equal(roleChangeable(person, { ...roles, available: false }), false)
+  assert.equal(roleChangeable(person, null), false)
 })

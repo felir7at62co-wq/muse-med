@@ -24,3 +24,5 @@ The [workbench login adapters](muse-workbenches/README.md) sign Script workshop 
 [`workshop`](workshop/README.md) holds the source of Script Workshop, the cloud script studio where Muse stores finalized scripts: its FastAPI backend and its Next.js frontend.
 
 [`data-station`](data-station/README.md) holds the source of the data station at `/data/`: the work-data site with platform rankings, Douyin search and downloads, and the 储备看板 that feeds daily hit transcription.
+
+[`muse-ledger`](muse-ledger/README.md) holds the append-only cost ledger for supplier calls and the monitor that reports refused and silent supplier lines. No live writer sends it rows yet, and the Desktop build does not launch it.

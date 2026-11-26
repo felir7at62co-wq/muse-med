@@ -228,6 +228,7 @@ def gateway(db, monkeypatch):
         monkeypatch.setattr(s, name, "")
     monkeypatch.setattr(s, "image_retries", 3)               # 与线上一致：受理后的失败不许被它放大
     monkeypatch.setattr(image, "_COOLDOWN", {})
+    monkeypatch.setattr(image, "_NAME_COOLDOWN", {})
 
     async def no_backoff(attempt, base=2.0):
         return None
@@ -266,6 +267,7 @@ def gateway(db, monkeypatch):
     def script(behaviours: dict | None = None, base: str = JUBIAN) -> FakeGateway:
         monkeypatch.setattr(s, "gateway_base_url", base)
         image._COOLDOWN.clear()
+        image._NAME_COOLDOWN.clear()
         fake = FakeGateway(behaviours or {})
 
         @asynccontextmanager
@@ -322,6 +324,69 @@ def test_gpt_image_2_takes_the_high_name_only_when_the_others_were_not_accepted(
     assert len(_gen("gpt-image-2")) == 1
     assert fake.calls == [("images", "gpt-image-2-c"), ("images", "gpt-image-2"), ("images", "gpt-image-2-high")]
     assert fake.billed == 1
+
+
+# ---------------------------------------------------------------- 没受理的名字先排到后面
+
+_C, _PLAIN, _HIGH = ("images", "gpt-image-2-c"), ("images", "gpt-image-2"), ("images", "gpt-image-2-high")
+
+
+def test_a_refused_name_is_tried_last_until_its_cooldown_ends(gateway):
+    import app.providers.image as image
+    from app.config import get_settings
+    fake = gateway({"gpt-image-2-c": status(503, _MISSING)})
+    assert len(_gen("gpt-image-2")) == 1
+    assert fake.calls == [_C, _PLAIN]               # 第一次先撞一次
+    fake.calls.clear()
+    assert len(_gen("gpt-image-2")) == 1
+    assert fake.calls == [_PLAIN]                   # 冷却期内直接用能用的
+    fake.calls.clear()
+    image.time.t += get_settings().image_name_cooldown + 1
+    assert len(_gen("gpt-image-2")) == 1
+    assert fake.calls == [_C, _PLAIN]               # 到期再试一次原来的第一个
+    assert fake.billed == 3
+
+
+def test_a_name_that_works_again_goes_back_to_first(gateway):
+    import app.providers.image as image
+    from app.config import get_settings
+    fake = gateway({"gpt-image-2-c": status(503, _MISSING)})
+    assert len(_gen("gpt-image-2")) == 1
+    image.time.t += get_settings().image_name_cooldown + 1
+    fake.script.clear()                             # 上游恢复
+    fake.calls.clear()
+    assert len(_gen("gpt-image-2")) == 1
+    assert fake.calls == [_C]
+    fake.calls.clear()
+    assert len(_gen("gpt-image-2")) == 1
+    assert fake.calls == [_C]
+
+
+def test_when_every_name_is_refused_the_order_does_not_change(gateway):
+    fake = gateway({n: status(503, _MISSING) for n in ("gpt-image-2-c", "gpt-image-2", "gpt-image-2-high")})
+    for _ in range(2):
+        fake.calls.clear()
+        with pytest.raises(RuntimeError):
+            _gen("gpt-image-2")
+        assert fake.calls == [_C, _PLAIN, _HIGH]
+
+
+@pytest.mark.parametrize("answer", [status(504, "gateway timeout"), status(500, "upstream error"),
+                                    raises(httpx.ReadTimeout("slow")), status(429, "rate limited")])
+def test_only_a_request_the_upstream_did_not_take_marks_the_name(gateway, answer):
+    import app.providers.image as image
+    fake = gateway({"gpt-image-2-c": answer})
+    with pytest.raises(Exception):
+        _gen("gpt-image-2")
+    assert image._NAME_COOLDOWN == {}
+
+
+def test_another_key_on_the_same_gateway_is_not_affected(gateway):
+    import app.providers.image as image
+    fake = gateway({"gpt-image-2-c": status(503, _MISSING)})
+    assert len(_gen("gpt-image-2")) == 1
+    names = ["gpt-image-2-c", "gpt-image-2"]
+    assert image._order_names("https://gw.jubianai.net/v1", "sk-other", names) == names
 
 
 _SIGNED_429 = "https://cdn.example/out.png?Expires=1795290429&Signature=abc"

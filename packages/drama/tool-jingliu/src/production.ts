@@ -6,6 +6,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isFields } from './catalog.ts'
 import type { Dependencies } from './index.ts'
+import { confirmPaid, quotedFen } from './pay.ts'
 import { existingSubmission, submitOnce } from './submit-once.ts'
 
 const output = { schema: { type: 'object', additionalProperties: true },
@@ -90,8 +91,12 @@ export function imageTool(deps: Dependencies): ToolDefinition {
       const quote = await session.request('/desktop-agent/tool', { method: 'POST', signal: exec.signal,
         body: { name: 'cost_estimate', project_id: pid, args: { project_id: pid, kind: 'image' }, call_id: call.join(':') + ':quote' } })
       if (!isFields(quote) || quote.ok !== true || quote.kind !== 'image' || typeof quote.estimate_fen !== 'number' || !Number.isSafeInteger(quote.estimate_fen) || quote.estimate_fen < 0) throw new HarnessError('未取得镜流生图报价。', 'JINGLIU_INVALID_QUOTE')
-      const price = quote.estimate_fen > 0 ? '预计 ¥' + (quote.estimate_fen * count / 100).toFixed(2) : '镜流未给出金额，费用以实际结算为准'
-      if (!await deps.approve(exec, '镜流生图 · ' + model + ' · ' + count + ' 张 · ' + size + '\n' + price + '\n' + payload.prompt)) throw new HarnessError('本次生图未获确认。', 'JINGLIU_APPROVAL_REQUIRED')
+      // The quote is the price of one image.
+      const unit = quotedFen(quote)
+      const total = unit === undefined ? undefined : unit * count
+      const price = total === undefined ? '镜流未给出金额，费用以实际结算为准' : '预计 ¥' + (total / 100).toFixed(2)
+      await confirmPaid(deps, exec, '镜流生图 · ' + model + ' · ' + count + ' 张 · ' + size + '\n' + price + '\n' + payload.prompt,
+        total, '本次生图未获确认。')
       return submitOnce(dir, call, key, () => session.request('/jobs', { method: 'POST', body: { kind: 'image', payload }, signal: exec.signal }))
     },
   })

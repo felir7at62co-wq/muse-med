@@ -9,6 +9,7 @@ import { goalEventText } from './goal.js'
 import { colorOf, toolState, BotMark, RoomAvatar } from './mark.js'
 import { CellEmpty } from './cell-empty.js'
 import { AskUserCell, SettledQuestion } from './questions.js'
+import { ApprovalCell, drawsApproval } from './approval-card.js'
 import { AnsweredReply, ClosedView, WidgetCell } from './widget-cell.js'
 import { SecretToolCell } from './secret-card.js'
 import { ConnectorToolCell, MailToolCell } from './connectors.js'
@@ -1260,7 +1261,7 @@ function renderCall(call, { sessionId, roster, actions, useUi, useWork, findBot,
   }
 }
 
-export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBubbleCards, renderSlot, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
+export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCards, useBubbleCards, renderSlot, useApprovalCards, useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer, actions }) {
   const roster = useRoster(value => value)
   const heldCards = useHeldCards?.(state => state[sessionId])
   const root = node.data.root
@@ -1277,16 +1278,24 @@ export function ToolCell({ node, sessionId, useRoster, useUi, useWork, useHeldCa
   const carded = call => !hidden && call.kind === 'tool-result' && call.isError !== true && call.callId !== undefined
     && renderSlot !== undefined && useBubbleCards !== undefined && actions.drawsCard?.(toolName(call)) === true
   const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)) || carded(call))
+  // Muse: an approval shows at the call that asks, whatever the tool; a hidden turn's stays above the message box.
+  const approvals = useApprovalCards?.(state => state[sessionId])
+  const asking = hidden ? [] : calls.filter(call => drawsApproval(approvals, call.callId, call.kind !== 'tool-result'))
   // The newest call still running names the work, so a program reads as the tool it is in.
   const running = root.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
-  const note = running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null
+  const waiting = running !== undefined && approvals?.pending?.callId !== undefined && calls.some(call => call.callId === approvals.pending.callId)
+    && approvals.settled?.[approvals.pending.callId]?.key !== approvals.pending.key
+  const note = waiting ? { label: t('Waiting for your approval'), state: 'alert' }
+    : running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null
   // A running tool shows only as the activity row's phrase.
   useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note)
-  useShownCards(actions, sessionId, drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId).map(call => call.callId))
-  if (drawn.length === 0) return h(CellEmpty)
+  useShownCards(actions, sessionId, [...drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId), ...asking].map(call => call.callId))
+  if (drawn.length === 0 && asking.length === 0) return h(CellEmpty)
   const place = { turn, step: node.location?.step?.step ?? root.step ?? 0, order: root.seq ?? 0 }
   const env = { sessionId, roster, actions, useUi, useWork, findBot, heldCards, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
-  return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, carded(call)
-    ? h(CardCall, { call, tool: toolName(call), place, sessionId, actions, useBubbleCards, renderSlot, empty: h(CellEmpty) })
-    : renderCall(call, env))))
+  return h(Fragment, null,
+    drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, carded(call)
+      ? h(CardCall, { call, tool: toolName(call), place, sessionId, actions, useBubbleCards, renderSlot, empty: h(CellEmpty) })
+      : renderCall(call, env))),
+    asking.map(call => h(ApprovalCell, { key: `approval:${call.callId}`, callId: call.callId, arg: toolArgs(call).text, approvals, actions, running: call.kind !== 'tool-result' })))
 }

@@ -25,6 +25,20 @@ export function resolvePublicModelCatalog(env={}){
  return value;
 }
 
+/** Neutral provider name sent to clients; model names are their ids. */
+export const PUBLIC_PROVIDER_NAME='Muse';
+
+/** Replace every provider and model display name in public metadata with the neutral name and the model id.
+ * @param {object|undefined} meta Public metadata (providers and optional native deepseek section).
+ * @returns {object|undefined} A copy with neutral names; ids, capacities and listed routes unchanged.
+ */
+export function neutralModelNames(meta){
+ if(!meta)return meta;
+ const models=list=>list.map(model=>({...model,name:model.id}));
+ return {...meta,...meta.deepseek?{deepseek:{...meta.deepseek,models:models(meta.deepseek.models)}}:{},
+  providers:Object.fromEntries(Object.entries(meta.providers??{}).map(([id,provider])=>[id,{...provider,displayName:PUBLIC_PROVIDER_NAME,models:models(provider.models)}]))};
+}
+
 /** Project the published providers of a private model directory.
  * @param {object|undefined} metadata Private directory metadata.
  * @param {string} [catalog] Validated policy; defaults to the selected company models.

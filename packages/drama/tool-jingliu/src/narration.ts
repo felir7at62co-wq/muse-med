@@ -7,6 +7,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isFields } from './catalog.ts'
 import type { Dependencies } from './index.ts'
+import { confirmPaid, quotedFen } from './pay.ts'
 import { installDraft } from './delivery.ts'
 import { existingSubmission, submitOnce } from './submit-once.ts'
 
@@ -115,7 +116,9 @@ export function narrationTool(deps: Dependencies): ToolDefinition {
           || !Number.isSafeInteger(quote.estimate_fen) || quote.estimate_fen < 0) throw new HarnessError('无法取得此解说剧任务的报价。', 'JINGLIU_INVALID_QUOTE')
       const target = shot_id ? '镜头 ' + shot_id : episode ? '第 ' + episode + ' 集' : '全剧'
       const effect = action === 'produce' ? '出片和核对，自动重出按实际用量计费' : force || episode ? '重拆台词并替换已有分镜' : '为尚未拆解的集拆台词'
-      await ask(target + ' · ' + effect + '\n预计 ¥' + (quote.estimate_fen / 100).toFixed(2) + '，按实际用量结算。')
+      const cost = quotedFen(quote)
+      const price = cost === undefined ? '镜流没有给出价格，按实际用量结算。' : '预计 ¥' + (cost / 100).toFixed(2) + '，按实际用量结算。'
+      await confirmPaid(deps, exec, '镜流解说剧 · 项目 ' + pid + '\n' + price + '\n' + target + ' · ' + effect, cost, '本次解说剧操作未获确认。')
       const body = { kind, payload }
       return submitOnce(dir, call, input,
         () => session.request('/jobs', { method: 'POST', body, signal: exec.signal }))

@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write deploy/person-muse/README.md
+/personal-cloud-muse:
+  en: 9e2209d1b3d86033
+  zh: 17acbe9273631ffc
+/personal-cloud-muse/what-the-kit-installs:
+  en: 894efc42209667c6
+  zh: 165ce0406556ff0b
+/personal-cloud-muse/open-a-host-for-one-person:
+  en: ffcde9669560a90c
+  zh: 1b01fe97b5585a2f
+/personal-cloud-muse/withdraw:
+  en: 6e8003e6e4ff329a
+  zh: 30cad21f45617cc7

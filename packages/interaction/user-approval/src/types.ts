@@ -71,6 +71,12 @@ export interface ApprovalRequestEvent {
   readonly reason?: string
   /** Localized presentation only; never persisted in approval audit events. */
   readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
+  /**
+   * Present only on a request made through `ApprovalService.requestMoney`: it spends money and is asked under
+   * every policy. Answerers that serve people other than the account owner must not answer it. Callers of
+   * `request` cannot set it.
+   */
+  readonly money?: true
   /** Cancellation lifetime of the pending request. */
   readonly signal?: AbortSignal
 }

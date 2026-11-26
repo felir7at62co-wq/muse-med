@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-回环网关在 `/central/` 下提供现有的 Muse Web。网关在每个新请求到达时验证已有 Muse 账号的登录会话，并将访问限制在配置中的生产账号 ID。公开账号网关负责登录、选择设备和撤销账号访问。原生 Web Host 保留私有监听地址和浏览器鉴权。
+回环网关在 `/central/` 下提供现有的 Muse Web。网关在每个新请求到达时验证已有 Muse 账号的登录会话，并将访问限制在配置中的生产账号 ID。公开账号网关负责登录、选择设备和撤销账号访问。原生 Web Host 保留私有监听地址和浏览器鉴权。响应均为 `private, no-store`，按内容版本命名的静态文件除外：带哈希的 `assets/*` 包，以及带 `rev=` 且由 Host 标记为不可变的 `plugins/*` 代码，浏览器可以保留一年。打开的流或 WebSocket 每五秒重新核验会话。`401` 或 `403` 立即关闭；超时或 `503` 记为一次失败，连续 `authorizationFailureLimit`（默认 6）次才关闭，因此繁忙的账号网关不会让所有在线页面掉线。网关完全没有响应期间，已被停用账号的连接最多再保持约 45 秒（六次检查，每次为五秒间隔加 2.5 秒等待）。
 
 ## 安装私有服务
 
@@ -36,6 +36,10 @@ systemctl start muse-central-web.service
 设置 `allowedAccountIds` 时，列表必须包含 `ownerAccountId` 和所有获准进入中央 Muse 的账号 ID。每个请求都需要有效且启用的生产账号会话。省略列表时，拥有者还必须保有管理员角色。
 
 可选的 `backendResponseTimeoutMs` 默认是 15000 毫秒。网关分别限制连接等待时间和完整转发请求后的响应头等待时间，任一环节超时即返回 HTTP 504。连接建立后的上传和收到响应头后的流式传输沿用原有行为。
+
+## 为每个人提供自己的主机
+
+同一网关提供用于[个人云端 Muse](../../../../deploy/person-muse/README.zh.md) 的个人模式。其配置以 `people` 取代 `backendOrigin`、`backendCookieFile` 和 `allowedAccountIds`，`people` 将每个人的代号映射到该用户的 `backendOrigin`（`127.0.0.1` 源）、`backendCookieFile`（`/run/muse-person-web-auth/<代号>`），以及 `accountId` 或 `claim` 二者之一，并设置 `mount`（`/me`）、`title`、`ownerPath`（`/central/`），使用 `claim` 时还要设置 `bindingsFile`。`claim` 包含飞书 `name` 和可选的 `department`：第一个登录的账号，若其网关资料（同一会话的 `/api/muse/profile`）中有名字完全一致的飞书身份、属于公司通讯录，且在给定部门时属于该部门，就会在 `bindingsFile` 中把主机锁定为自己；此前此后其他账号都进不去。每个请求只会到达已登录账号自己的主机。拥有者不能列入映射，会被重定向到 `ownerPath`；其他账号一律拒绝。Cookie 刷新程序根据映射推出每台主机的单元 `muse-person@<代号>.service`，某台主机失败时继续刷新其余主机。
 
 ## 启用 HTTPS 访问
 

@@ -1312,7 +1312,7 @@ forEachSessionApi('a question cancelled with its turn', async (sessionApi) => {
   assert.equal(answer, 'turn unwound');
 });
 
-function competitiveApprovalFixture({ native = new Promise(() => {}), deliver, toolName = 'bash' } = {}) {
+function competitiveApprovalFixture({ native = new Promise(() => {}), deliver, toolName = 'bash', money } = {}) {
   const fixture = fakeContext({ invoke() {}, stream() {} });
   let offered;
   let nativeSignal;
@@ -1332,7 +1332,7 @@ function competitiveApprovalFixture({ native = new Promise(() => {}), deliver, t
     { type: 'tool/code-dispatch-start', data: { subCallId: 'call', name: toolName, arguments: { command: 'printf safe' } } },
     { type: 'approval/asked', data: { id: 'approval', callId: 'call', toolName } },
   );
-  const request = { agent: { session }, toolName, callId: 'call', signal: turn.signal };
+  const request = { agent: { session }, toolName, callId: 'call', signal: turn.signal, ...(money === undefined ? {} : { money }) };
   const result = fixture.waterfall('approval/request', request, () => {
     nativeSignal = request.signal;
     return native;
@@ -1345,6 +1345,19 @@ test('an owner-only confirmation goes to Web alone, even with a chat synced with
   assert.equal(await f.result, 'allowed-once');
   assert.equal(f.offered(), undefined);
   assert.equal(f.nativeSignal(), f.turn.signal);
+});
+
+test('a request that spends money goes to Web alone, whatever tool it names', async () => {
+  const f = competitiveApprovalFixture({ native: Promise.resolve('allowed-once'), toolName: 'jingliu_run', money: true });
+  assert.equal(await f.result, 'allowed-once');
+  assert.equal(f.offered(), undefined);
+  assert.equal(f.nativeSignal(), f.turn.signal);
+});
+
+test('only `money: true` itself keeps a request from the chats', async () => {
+  const f = competitiveApprovalFixture({ native: new Promise(() => {}), toolName: 'jingliu_run', money: false });
+  const offered = await f.completion;
+  assert.equal(offered.sessionId, 'session');
 });
 
 for (const winner of ['web', 'im']) {

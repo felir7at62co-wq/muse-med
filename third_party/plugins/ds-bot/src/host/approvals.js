@@ -25,7 +25,7 @@ export function install(rt) {
 
   // Ahead of DSH's own answerer, which would hold a hidden Session's request unseen.
   ctx.on('approval/request', (request, next) => {
-    if (OWNER_ONLY_TOOLS.has(request.toolName)) return next()
+    if (OWNER_ONLY_TOOLS.has(request.toolName) || request.money === true) return next()
     const sessionId = request.agent?.session?.id ?? request.agent?.id
     const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
     const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
@@ -38,7 +38,7 @@ export function install(rt) {
       ...(owner ? { roomId: owner.roomId } : {}),
       tool: String(request.toolName ?? ''),
       reason: String(request.reason ?? '').slice(0, 500),
-      detail: rt.callDetail?.(sessionId, request.callId) ?? {},
+      detail: rt.callDetail?.(sessionId, request.callId, request.toolName) ?? {},
       at: Date.now(),
     }
     pending.set(id, entry)

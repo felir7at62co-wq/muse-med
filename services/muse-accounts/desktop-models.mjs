@@ -1,4 +1,4 @@
-import {publicModelCatalog,publicModelMetadata} from './public-model-catalog.mjs';
+import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER_NAME} from './public-model-catalog.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
 import {forwardModel,resolveModelReasoning} from './model-relay.mjs';
@@ -15,7 +15,7 @@ import {createModelRequestMetadata,validatedModelClientId} from './model-request
  */
 export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog='selected'){
  const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog);
- const meta=flashRouting?flashRouting.catalog(directory,published):published;const providers=[];
+ const meta=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);const providers=[];
  for(const [id,provider] of Object.entries(meta?.providers??{})){
   providers.push({id,name:provider.displayName||id,models:provider.models.map(model=>({
    id:model.id,name:model.name||model.id,contextWindow:model.contextWindow,maxTokens:model.maxTokens,
@@ -23,7 +23,7 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
    ...model.defaultReasoningEffort===undefined?{}:{defaultReasoningEffort:model.defaultReasoningEffort},
   }))});
  }
- if(meta?.deepseek){const p=meta.deepseek;providers.push({id:'deepseek-official',name:'DeepSeek',models:p.models.map(m=>({
+ if(meta?.deepseek){const p=meta.deepseek;providers.push({id:'deepseek-official',name:PUBLIC_PROVIDER_NAME,models:p.models.map(m=>({
   id:m.id,name:m.name||m.id,contextWindow:m.contextWindow??p.defaultContextWindow,maxTokens:m.maxTokens??p.maxTokens,
   input:m.inputModalities??['text'],reasoningEfforts:p.thinking==='disabled'?false:{off:null,low:'low',high:'high',max:'max'},
  }))});}
@@ -70,7 +70,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}
    const isFlash=flashRouting?.matches(route,body.model);
    const flash=isFlash?flashRouting.resolve():undefined;
-   if(isFlash&&!flash){fail(503,'DeepSeek Flash 线路暂不可用，请联系管理员检查配置');return;}
+   if(isFlash&&!flash){fail(503,'该模型线路暂不可用，请联系管理员检查配置');return;}
    let config=flash?.config??globalModels?.resolve(route,body.model);
    if(!globalModels&&route==='muse-shared'&&body.model==='muse-shared')config=modelConfig?.private();
    if(!config){fail(400,'模型已撤回或不属于此供应商，请刷新模型列表');return;}

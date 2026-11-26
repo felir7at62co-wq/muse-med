@@ -9,8 +9,11 @@
   en: 0b3f452a462e7733
   zh: 902fa9d68e538605
 /cloud-muse-release-from-one-main-commit/prepare-switch-and-verify:
-  en: 13ac1ea1de09d928
-  zh: f5b4484bee73c8fe
+  en: 41c99fd4d700b354
+  zh: 4ee70bf9c678d550
+/cloud-muse-release-from-one-main-commit/keep-the-service-up-between-releases:
+  en: c10f64951be61405
+  zh: ca39cb498528c568
 /cloud-muse-release-from-one-main-commit/roll-back-and-clean-up:
   en: ff3208c262903b0a
   zh: 1ec7037774252249

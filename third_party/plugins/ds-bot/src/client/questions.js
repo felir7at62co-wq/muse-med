@@ -141,7 +141,7 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, busy = false,
 }
 
 // How a card closed without an answer on it reads on its badge.
-export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : 'Dismissed')
+export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : closed === 'elsewhere' ? 'Answered elsewhere or withdrawn' : 'Dismissed')
 
 // Carries the pending card's height across unmount when an inline answer lands on a
 // separate reply node, so a freshly answered card shrinks smoothly into its folded form

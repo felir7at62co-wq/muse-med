@@ -545,7 +545,7 @@ test('the avatar shows its conversation’s tasks and opens the exact stop contr
   assert.deepEqual(Array.from(props.rows, row => [row.label, row.state]), [
     ['render episode 3', 'running'], ['on its way out', 'stopping'], ['ffmpeg -i ep05.mp4', 'running'], ['Terminal', 'running'],
   ])
-  assert.deepEqual(buttonsOf(shown).filter(button => button.props.className === 'bt-thoughts-chip').map(textOf), ['render episode 3', 'and 3 more tasks'])
+  assert.deepEqual(buttonsOf(shown).filter(button => button.props.className === 'bt-thoughts-chip').map(textOf), ['render episode 3', 'on its way out', 'ffmpeg -i ep05.mp4', 'Terminal'])
   const render = props.renderPanel(null)
   const text = textOf(render)
   assert.match(text, /Tasks.*render episode 3.*Commands.*ffmpeg -i ep05.mp4.*Services.*Terminal/)
@@ -646,7 +646,9 @@ test('a thought bubble opens over the details view, closes back to its trigger, 
     assert.equal(chips().length, 0)
     paint([first, second])
     const [left, right] = chips()
-    assert.deepEqual([left.dataset.side, right.dataset.side], ['left', 'right'])
+    const sideOf = chip => chip.closest('.bt-thoughts-thought').dataset.side
+    const sides = [sideOf(left), sideOf(right)]
+    assert.deepEqual([...sides].sort(), ['left', 'right'])
     const shell = left.closest('.bt-thoughts-slot')
     const rightShell = right.closest('.bt-thoughts-slot')
     assert.ok(shell && rightShell)
@@ -692,14 +694,14 @@ test('a thought bubble opens over the details view, closes back to its trigger, 
     paint([second])
     const leaving = chips().find(chip => chip.hasAttribute('data-leaving'))
     assert.equal(leaving?.textContent, 'First task')
-    assert.equal(leaving.dataset.side, 'left')
+    assert.equal(sideOf(leaving), sides[0])
     assert.equal(leaving.disabled, true)
     assert.equal(leaving.getAttribute('aria-hidden'), 'true')
     assert.equal(leaving.hasAttribute('aria-controls'), false)
     assert.equal(detailsOf(left), null)
     assert.equal(container.querySelector('.bt-thoughts-panel:not([aria-hidden])'), null)
     assert.deepEqual(chips().filter(chip => !chip.hasAttribute('data-leaving')), [right])
-    assert.equal(right.dataset.side, 'right')
+    assert.equal(sideOf(right), sides[1])
 
     act(() => t.mock.timers.tick(450))
     assert.equal(chips().length, 2)
@@ -713,7 +715,6 @@ test('a thought bubble opens over the details view, closes back to its trigger, 
     assert.equal(chips().length, 2)
     act(() => t.mock.timers.tick(1))
     assert.deepEqual(chips(), [right])
-    assert.equal(right.dataset.side, 'right')
 
     paint([])
     assert.equal(chips().length, 1)
@@ -721,6 +722,22 @@ test('a thought bubble opens over the details view, closes back to its trigger, 
     assert.equal(chips().length, 0)
     act(() => t.mock.timers.tick(900))
     assert.equal(chips().length, 0)
+
+    // Up to eight tasks each have a pill; past that, the last one stands for the rest and opens the list.
+    const many = Array.from({ length: 10 }, (_, index) => ({ key: `job:${index}`, label: `Task ${index}`, state: 'running' }))
+    paint(many.slice(0, 8), 'owner-c')
+    assert.deepEqual(chips().map(chip => chip.textContent), many.slice(0, 8).map(task => task.label))
+    paint(many, 'owner-c')
+    assert.deepEqual(chips().map(chip => chip.textContent), [...many.slice(0, 7).map(task => task.label), 'and 3 more tasks'])
+    act(() => chips()[7].click())
+    assert.equal(globals.document.activeElement, detailsOf(chips()[7]))
+    assert.equal(globals.document.activeElement.hasAttribute('data-overflow'), true)
+
+    // With less motion a task that ends is gone at once.
+    globals.document.body.dataset.btEffects = 'reduced'
+    paint([first, second], 'owner-d')
+    paint([second], 'owner-d')
+    assert.deepEqual(chips().map(chip => chip.textContent), ['Second task'])
   } finally {
     act(() => root.unmount())
   }

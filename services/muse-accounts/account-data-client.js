@@ -105,7 +105,6 @@ export function mountAccountData(root,{fetcher=window.fetch.bind(window),now=()=
   const body=root.querySelector('[data-usage-items]');body.replaceChildren();
   for(const item of data.items){const row=element('tr');cell(row,stamp(item.startedAt));if(admin){const account=cell(row,names.get(item.accountId)??item.accountId??'未记录');if(typeof item.accountId==='string')account.dataset.accountId=item.accountId;}
    const model=cell(row,item.responseModel??item.forwardedModel??item.requestedModel??'未回报模型');
-   model.append(element('small',`${item.channel??'未记录通道'}${item.route?' · '+item.route:''}`));
    cell(row,states[item.state]);cell(row,usageTokens(item.usage,['input_tokens','prompt_tokens']));cell(row,usageTokens(item.usage,['output_tokens','completion_tokens']));cell(row,usageTokens(item.usage,['total_tokens']));
    cell(row,usageStates[item.usageStatus]);cell(row,`${item.upstreamStatus??item.clientStatus??'未记录'}${item.errorKind?' · '+(errors[item.errorKind]??'请求失败'):''}`);body.append(row);
   }

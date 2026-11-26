@@ -197,7 +197,7 @@ export function BackgroundAvatar({ avatar, children, sources, botId, room, bots,
           : null),
       group.items.map(row => renderRow(row))))
   }
-  return h(BackgroundThoughtBubbles, { avatar, rows: summaries, renderPanel, group: room !== undefined }, children)
+  return h(BackgroundThoughtBubbles, { avatar, rows: summaries, renderPanel }, children)
 }
 
 export const BACKGROUND_CSS = BACKGROUND_THOUGHT_CSS + `

@@ -78,22 +78,45 @@ test('CSV export neutralizes spreadsheet formulas and filters by department',asy
  }finally{await app.close();}
 });
 
-test('gateway reader maps profile and organization answers to viewer states',async()=>{
+test('gateway reader maps identity and organization answers to viewer states',async()=>{
  assert.equal(cookieValue('a=1; __Host-muse=tok_1','__Host-muse'),'tok_1');
  assert.equal(cookieValue('__Host-muse=bad value','__Host-muse'),null);
  const calls=[];
  const answer=(status,body)=>new Response(body===undefined?null:JSON.stringify(body),{status});
- const make=routes=>createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async url=>{calls.push(url);return routes[new URL(url).pathname]();}});
- const profile={account:{id:'u1',username:'a',feishuIdentities:[{name:'甲'}]}};
+ const make=(routes,options={})=>createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async url=>{calls.push(url);return routes[new URL(url).pathname]();},...options});
+ const identity=admin=>()=>answer(200,{version:1,accountId:'u1',username:'a',admin});
  assert.deepEqual(await make({}).viewer(undefined),{state:'anonymous'});
- assert.equal((await make({'/api/muse/profile':()=>answer(401)}).viewer('__Host-muse=x')).state,'anonymous');
- assert.equal((await make({'/api/muse/profile':()=>answer(200,profile),'/api/workbench':()=>answer(403)}).viewer('__Host-muse=x')).state,'member');
- const admin=make({'/api/muse/profile':()=>answer(200,profile),'/api/workbench':()=>answer(200,{administrator:true,members:[]})});
- const first=await admin.viewer('__Host-muse=y');
+ for(const status of [401,403])assert.equal((await make({'/api/muse/identity':()=>answer(status)}).viewer('__Host-muse=x')).state,'anonymous');
+ const before=calls.length;
+ assert.deepEqual(await make({'/api/muse/identity':identity(false)}).viewer('__Host-muse=x'),{state:'member',account:{id:'u1',name:'a'}});
+ assert.equal(calls.slice(before).some(url=>url.includes('/api/workbench')),false);
+ const workbench=()=>answer(200,{administrator:true,members:[{id:'u1',name:'甲'}]});
+ const admin=await make({'/api/muse/identity':identity(true),'/api/workbench':workbench}).viewer('__Host-muse=y');
  assert.match(calls.at(-1),/\/api\/workbench\?scope=organization&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
- assert.equal(first.state,'admin');assert.equal(first.account.name,'甲');
- const before=calls.length;await admin.viewer('__Host-muse=y');assert.equal(calls.length,before);
- await assert.rejects(make({'/api/muse/profile':()=>answer(500)}).viewer('__Host-muse=z'),/gateway_profile_unavailable/);
- const slow=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',timeoutMs:10,fetch:(url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)))});
+ assert.deepEqual([admin.state,admin.account.name,admin.organization.members.length],['admin','甲',1]);
+ const light=await make({'/api/muse/identity':identity(true)}).viewer('__Host-muse=y',{organization:false});
+ assert.deepEqual([light.state,light.organization],['admin',null]);
+ await assert.rejects(make({'/api/muse/identity':()=>answer(500)}).viewer('__Host-muse=z'),/gateway_identity_unavailable/);
+ await assert.rejects(make({'/api/muse/identity':()=>answer(200,{})}).viewer('__Host-muse=z'),/gateway_identity_invalid/);
+ await assert.rejects(make({'/api/muse/identity':identity(true),'/api/workbench':()=>answer(403)}).viewer('__Host-muse=z'),/gateway_workbench_unavailable/);
+ const slow=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',timeoutMs:10,fetch:(url,{signal})=>new Promise((resolve,reject)=>{const hold=setTimeout(resolve,5000);signal.addEventListener('abort',()=>{clearTimeout(hold);reject(signal.reason);});})});
  await assert.rejects(slow.viewer('__Host-muse=w'),error=>error.message==='gateway_timeout'&&error.status===502);
+});
+
+test('the organization view is read once for everybody and only ever shown to administrators',async()=>{
+ let time=0,heavy=0,admins={a:true,b:true,c:false};
+ const reader=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',cacheMs:30_000,organizationMs:300_000,now:()=>time,fetch:async(url,{headers})=>{
+  const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
+  if(path==='/api/workbench'){heavy++;await new Promise(resolve=>setTimeout(resolve,5));return new Response(JSON.stringify({administrator:true,members:[]}),{status:200});}
+  return new Response(JSON.stringify({accountId:who,username:who,admin:admins[who]}),{status:200});
+ }});
+ const states=await Promise.all(['a','b','a','c'].map(who=>reader.viewer('__Host-muse='+who)));
+ assert.deepEqual(states.map(item=>[item.state,Boolean(item.organization)]),[['admin',true],['admin',true],['admin',true],['member',false]]);
+ assert.equal(heavy,1);
+ for(time=0;time<299_000;time+=30_000)await reader.viewer('__Host-muse=a');
+ assert.equal(heavy,1);
+ time=301_000;await reader.viewer('__Host-muse=a');assert.equal(heavy,2);
+ // A demoted administrator is refused as soon as the short identity check expires, whatever copy is held.
+ admins={...admins,a:false};time+=31_000;
+ assert.deepEqual(await reader.viewer('__Host-muse=a'),{state:'member',account:{id:'a',name:'a'}});
 });

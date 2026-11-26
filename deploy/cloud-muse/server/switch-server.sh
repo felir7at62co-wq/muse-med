@@ -13,6 +13,7 @@ while [ $# -gt 0 ]; do case $1 in
   --wait-minutes) WAIT=$2; shift;; --allow-desk-turns) ALLOW=(--allow-desk-turns);; --no-auto-rollback) AUTO=0;; --check-only) CHECK_ONLY=1;; --restart-busy) BUSY=1;;
   *) echo "unknown option $1" >&2; exit 64;; esac; shift; done
 source "$(dirname "$0")/env.sh"
+source "$(dirname "$0")/live-profile.sh"
 GATE=(python3 "$OPS/server/gate.py")
 RECEIPT=$OPS/prepared.json
 r() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RECEIPT" "$1"; }
@@ -37,7 +38,8 @@ preconditions() {
   [ -f "$DROPIN_DIR/central-members.conf" ] || die "drop-in central-members.conf missing"
   # The station webhook drop-in stays until a round retires it (retire-station-events in $OPS).
   [ -f "$DROPIN_DIR/station-events-bot.conf" ] || [ -f "$DROPIN_DIR/$RETIRED_DROPIN" ] || die "drop-in station-events-bot.conf missing"
-  echo "preconditions hold: receipt, drop-in $(basename "$old"), config, next profile, service active"
+  live_unchanged
+  echo "preconditions hold: receipt, drop-in $(basename "$old"), config, next profile, service active, live profile unchanged"
 }
 
 if [ "$CHECK_ONLY" = 1 ]; then
@@ -79,6 +81,8 @@ fi
 PHASE=quiet
 "${GATE[@]}" snapshot "$OPS/before.json"; PHASE=snapshot
 if [ "$BUSY" != 1 ]; then "${GATE[@]}" check-only "${ALLOW[@]}" > "$OPS/logs/final-gate.txt" || { cat "$OPS/logs/final-gate.txt"; die "Muse became busy after the snapshot"; }; fi
+# The wait can be long and not every hand takes the lock: look again before the service goes down.
+live_unchanged
 PRIOR=$(systemctl show $UNIT -p MainPID --value)
 
 say "stop $UNIT (pid $PRIOR)"
@@ -133,4 +137,8 @@ systemctl start $UNIT
 "${GATE[@]}" ready --expected "$(r nextClientSHA)" --prior-pid "$PRIOR" --timeout 240
 echo "$S pid=$PRIOR->$(systemctl show $UNIT -p MainPID --value) $(date -Is)" > "$OPS/switched.ok"
 PHASE=done
+# Nobody who takes the lock can have changed the old profile after the last look. If someone did, it is kept there.
+if ! cmp -s "$OPS/live-profile.txt" <(LIVE=$BEFORE live_print); then
+  say "ATTENTION: the profile that was live changed while the service stopped; that change is now only in $BEFORE"
+fi
 say "switched. Transcription stays paused until check.sh passes. Old profile: $BEFORE"

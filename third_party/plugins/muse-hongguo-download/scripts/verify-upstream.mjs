@@ -9,3 +9,8 @@ if (hash(source.sourceArchive) !== source.sourceArchiveSha256) throw new Error('
 for (const patch of source.localPatches) {
   if (!/^patches\/[a-z0-9-]+\.patch$/.test(patch.file) || hash(patch.file) !== patch.sha256) throw new Error('Hongguo local patch checksum mismatch');
 }
+
+if (hash(source.openhongguo.sourceArchive) !== source.openhongguo.sourceArchiveSha256) throw new Error('openhongguo source checksum mismatch');
+for (const [file, sha256] of Object.entries(source.openhongguo.runtimeFiles)) {
+  if (hash(file) !== sha256) throw new Error('openhongguo runtime checksum mismatch');
+}

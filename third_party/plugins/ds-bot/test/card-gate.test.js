@@ -13,6 +13,7 @@ import { fakeContext } from './fake-ctx.js'
 const PAGE = '0f8b4d3e-6c1a-4f5e-9b7d-2a1c3e4f5a6b'
 const said = source => ({ role: 'user', source })
 const TYPED = said({ kind: 'user', rpcId: PAGE })
+const ANSWERED = { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }
 const FEISHU = said({ kind: 'user', rpcId: `im:feishu:${PAGE}` })
 const OWNERS = ['spending', 'jingliu_project', 'jingliu_shots']
 const TEAM = ['transcription_board', 'script_library']
@@ -100,8 +101,10 @@ test('a Bot a chat app shares has none, whoever asks, when the card is made and 
 test('a Bot only the owner\'s private chat reaches has them for what the owner types in Muse', async (t) => {
   const { call, later, stop } = await start({ im: chats({ p: { kind: 'direct', personId: 'owner', target: { botId: 'b' } } }) })
   t.after(stop)
-  assert.deepEqual(await call('b', FEISHU, TYPED), ALL)
+  // The owner typing while a chat app's message is being answered does not make it theirs, as for company data.
+  assert.deepEqual(await call('b', FEISHU, TYPED), [])
   assert.deepEqual(await call('b', TYPED, FEISHU), [])
+  assert.deepEqual(await call('b', FEISHU, ANSWERED, TYPED), ALL)
   assert.deepEqual(await later('b'), ALL)
 })
 

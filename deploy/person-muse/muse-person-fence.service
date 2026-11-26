@@ -1,0 +1,13 @@
+# Outbound fence for every person's Muse (system users with uid 61000-61999): loaded before any of them starts.
+[Unit]
+Description=Muse person hosts: outbound network fence
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/muse-person/fence.nft
+ExecStop=/usr/sbin/nft delete table inet muse_person_fence
+
+[Install]
+WantedBy=multi-user.target

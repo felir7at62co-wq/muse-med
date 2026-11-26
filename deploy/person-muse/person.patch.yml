@@ -1,0 +1,12 @@
+# One person's own Muse on the cloud server. Applied after cloud.patch.yml (the Central composition, which holds no
+# secrets); /opt/muse/person/people/<account id>.patch.yml follows with the loopback port.
+# Removed from Central's composition: the Feishu channel and Central's Feishu chat mapping. Patches replace a row's
+# whole `config`, so the bot row restates every key it keeps.
+- id: feishu-channel
+  disabled: true
+- id: bot
+  config:
+    agentPreset: short-drama-v2
+    updateCheck: false
+    mainName: Muse
+    mainRole: 主理人

@@ -1153,6 +1153,29 @@ describe('directory invalidation events', () => {
     expect(source.matchSpace!(proj('s1'), '/goal')).toBeUndefined()
   })
 
+  it('a burst of commands/change repulls at once and then once more after the window, not once per notice', async () => {
+    let pulls = 0
+    const { warm, remote } = await bench({
+      commands: () => {
+        pulls += 1
+        return Promise.resolve({ commands: S1_CMDS })
+      },
+    })
+    await warm(proj('s1'))
+    const warmed = pulls
+    for (let i = 0; i < 50; i += 1) remote.emit('commands/change', [])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(pulls - warmed).toBe(1)
+    await new Promise(resolve => setTimeout(resolve, 1300))
+    expect(pulls - warmed).toBe(2)
+    // A quiet window repulls nothing further, and the next notice is served at once again.
+    await new Promise(resolve => setTimeout(resolve, 1300))
+    expect(pulls - warmed).toBe(2)
+    remote.emit('commands/change', [])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(pulls - warmed).toBe(3)
+  })
+
   it('agent-preset/selected drops and repulls the recomposed session while leaving others served', async () => {
     const rounds = new Map<SessionId, number>()
     const { source, warm, remote } = await bench({

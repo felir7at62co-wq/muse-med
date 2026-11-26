@@ -6,9 +6,10 @@ import { harnessPeer } from './harness-peer.mjs';
 import { sameWorkspacePath } from '../../src/channels/shared/default-workspace.mjs';
 
 const modernApis = new WeakMap();
-// Muse: confirmations the owner gives only in Muse itself (ds-bot `OWNER_ONLY_TOOLS`). No chat is offered them,
-// neither one bound to the Session nor one synced with it.
-const OWNER_ONLY_TOOLS = new Set(['company_credit']);
+// Muse: confirmations the owner gives only in Muse itself (ds-bot `OWNER_ONLY_TOOLS`), and every request that
+// spends money (`money: true`, set by `approval.requestMoney`). No chat is offered them, neither one bound to
+// the Session nor one synced with it.
+export const OWNER_ONLY_TOOLS = new Set(['company_credit', 'spend_limit']);
 
 function failureOf(error) {
   const failure = error?.failure ?? (error?.isDSHRemoteError === true ? error : undefined);
@@ -688,7 +689,7 @@ class ModernHarnessApi {
   }
 
   #requestApproval(request, next) {
-    if (OWNER_ONLY_TOOLS.has(request?.toolName)) return next();
+    if (OWNER_ONLY_TOOLS.has(request?.toolName) || request?.money === true) return next();
     const session = request?.agent?.session;
     const sessionId = session?.id ?? request?.agent?.id;
     const events = sessionEvents(session);

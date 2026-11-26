@@ -1,14 +1,11 @@
 // Who may have the services a generated card reads. A card is drawn by a Bot, and its sources answer as the Muse
 // account signed in here, so a source asks who is behind the call: the bridge asks when a card is made, and again
 // at every later read of it, about the conversation the Host recorded the card in.
-import { askingSource } from './company.js'
+import { askedBy, typedInMuse } from './company.js'
 import { viaOf } from '../shared/im-platforms.js'
 
-// Muse's own pages name a message with a bare UUID. A chat app, the data station and other plugins put their own
-// name before theirs, a message from a process carries none, and one from another person carries a principal.
-const PAGE_MESSAGE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u
-export const typedInMuse = source => source?.kind === 'user' && source.principal === undefined
-  && typeof source.rpcId === 'string' && PAGE_MESSAGE.test(source.rpcId)
+// What a message of the owner's own, typed in Muse, looks like is decided where company data is, once.
+export { typedInMuse }
 
 // A message somebody else wrote here: another person, or a chat app DS Bot does not run. Chats it does run are
 // judged by their binding (`imSharesChat`), because the owner's private chat may be one of them.
@@ -32,9 +29,9 @@ async function ownersAlone(rt, sessionId) {
 }
 
 // A later read has no messages: the turn was asked about when it made the card.
-const gate = (rt, rule, asked) => ({
+const gate = (rt, rule, accepts) => ({
   rule,
-  admits: async ({ sessionId, messages }) => (messages === undefined || asked(askingSource(messages()))) && await ownersAlone(rt, sessionId),
+  admits: async ({ sessionId, messages }) => (messages === undefined || askedBy(messages(), accepts)) && await ownersAlone(rt, sessionId),
 })
 
 // Money and productions: only what the owner typed in Muse.

@@ -1,5 +1,10 @@
-/* GPL-3.0: https://github.com/jackotom/hongguo-drama ea5a852f65acdc4c5b11265ca13b03d115096dc7; corresponding source: source.tar.gz */
+/* GPL-3.0: https://github.com/jackotom/hongguo-drama f31d87437a77e9b1b3fa8dfd81c9cecee52296eb; corresponding source: source.tar.gz */
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJS = (cb, mod) => function __require() {
   try {
     return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
@@ -7,6 +12,22 @@ var __commonJS = (cb, mod) => function __require() {
     throw mod = 0, e;
   }
 };
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
 
 // dependencies/delayed-stream/lib/delayed_stream.js
 var require_delayed_stream = __commonJS({
@@ -8964,17 +8985,17 @@ var require_iterate = __commonJS({
     module2.exports = iterate;
     function iterate(list, iterator, state, callback) {
       var key = state["keyedList"] ? state["keyedList"][state.index] : state.index;
-      state.jobs[key] = runJob(iterator, key, list[key], function(error, output) {
+      state.jobs[key] = runJob(iterator, key, list[key], function(error2, output) {
         if (!(key in state.jobs)) {
           return;
         }
         delete state.jobs[key];
-        if (error) {
+        if (error2) {
           abort(state);
         } else {
           state.results[key] = output;
         }
-        callback(error, state.results);
+        callback(error2, state.results);
       });
     }
     function runJob(iterator, key, item, callback) {
@@ -9038,9 +9059,9 @@ var require_parallel = __commonJS({
     function parallel(list, iterator, callback) {
       var state = initState(list);
       while (state.index < (state["keyedList"] || list).length) {
-        iterate(list, iterator, state, function(error, result) {
-          if (error) {
-            callback(error, result);
+        iterate(list, iterator, state, function(error2, result) {
+          if (error2) {
+            callback(error2, result);
             return;
           }
           if (Object.keys(state.jobs).length === 0) {
@@ -9066,9 +9087,9 @@ var require_serialOrdered = __commonJS({
     module2.exports.descending = descending;
     function serialOrdered(list, iterator, sortMethod, callback) {
       var state = initState(list, sortMethod);
-      iterate(list, iterator, state, function iteratorHandler(error, result) {
-        if (error) {
-          callback(error, result);
+      iterate(list, iterator, state, function iteratorHandler(error2, result) {
+        if (error2) {
+          callback(error2, result);
           return;
         }
         state.index++;
@@ -10265,10 +10286,10 @@ var require_form_data = __commonJS({
         this.pipe(request);
         if (cb) {
           var onResponse;
-          var callback = function(error, responce) {
+          var callback = function(error2, responce) {
             request.removeListener("error", callback);
             request.removeListener("response", onResponse);
-            return cb.call(this, error, responce);
+            return cb.call(this, error2, responce);
           };
           onResponse = callback.bind(this, null);
           request.on("error", callback);
@@ -10723,14 +10744,14 @@ var require_browser = __commonJS({
         } else {
           exports2.storage.removeItem("debug");
         }
-      } catch (error) {
+      } catch (error2) {
       }
     }
     function load() {
       let r;
       try {
         r = exports2.storage.getItem("debug") || exports2.storage.getItem("DEBUG");
-      } catch (error) {
+      } catch (error2) {
       }
       if (!r && typeof process !== "undefined" && "env" in process) {
         r = process.env.DEBUG;
@@ -10740,7 +10761,7 @@ var require_browser = __commonJS({
     function localstorage() {
       try {
         return localStorage;
-      } catch (error) {
+      } catch (error2) {
       }
     }
     module2.exports = require_common()(exports2);
@@ -10748,8 +10769,8 @@ var require_browser = __commonJS({
     formatters.j = function(v) {
       try {
         return JSON.stringify(v);
-      } catch (error) {
-        return "[UnexpectedJSONParseError]: " + error.message;
+      } catch (error2) {
+        return "[UnexpectedJSONParseError]: " + error2.message;
       }
     };
   }
@@ -10854,7 +10875,7 @@ var require_node = __commonJS({
           221
         ];
       }
-    } catch (error) {
+    } catch (error2) {
     }
     exports2.inspectOpts = Object.keys(process.env).filter((key) => {
       return /^debug_/i.test(key);
@@ -11398,7 +11419,7 @@ var require_debug = __commonJS({
       if (!debug) {
         try {
           debug = require_src()("follow-redirects");
-        } catch (error) {
+        } catch (error2) {
         }
         if (typeof debug !== "function") {
           debug = function() {
@@ -11431,8 +11452,8 @@ var require_follow_redirects = __commonJS({
     var useNativeURL = false;
     try {
       assert(new URL3(""));
-    } catch (error) {
-      useNativeURL = error.code === "ERR_INVALID_URL";
+    } catch (error2) {
+      useNativeURL = error2.code === "ERR_INVALID_URL";
     }
     var sensitiveHeaders = [
       "Authorization",
@@ -11512,9 +11533,9 @@ var require_follow_redirects = __commonJS({
       this._currentRequest.abort();
       this.emit("abort");
     };
-    RedirectableRequest.prototype.destroy = function(error) {
-      destroyRequest(this._currentRequest, error);
-      destroy.call(this, error);
+    RedirectableRequest.prototype.destroy = function(error2) {
+      destroyRequest(this._currentRequest, error2);
+      destroy.call(this, error2);
       return this;
     };
     RedirectableRequest.prototype.write = function(data, encoding, callback) {
@@ -11690,10 +11711,10 @@ var require_follow_redirects = __commonJS({
         var i = 0;
         var self2 = this;
         var buffers = this._requestBodyBuffers;
-        (function writeNext(error) {
+        (function writeNext(error2) {
           if (request === self2._currentRequest) {
-            if (error) {
-              self2.emit("error", error);
+            if (error2) {
+              self2.emit("error", error2);
             } else if (i < buffers.length) {
               var buffer = buffers[i++];
               if (!request.finished) {
@@ -11892,12 +11913,12 @@ var require_follow_redirects = __commonJS({
       });
       return CustomError;
     }
-    function destroyRequest(request, error) {
+    function destroyRequest(request, error2) {
       for (var event of events) {
         request.removeListener(event, eventHandlers[event]);
       }
       request.on("error", noop);
-      request.destroy(error);
+      request.destroy(error2);
     }
     function isSubdomain(subdomain, domain) {
       assert(isString(subdomain) && isString(domain));
@@ -12951,33 +12972,33 @@ var require_axios = __commonJS({
         return "";
       }
     }
-    function aggregateErrorMessage(error) {
-      const message = error.errors.map((entry) => {
+    function aggregateErrorMessage(error2) {
+      const message = error2.errors.map((entry) => {
         try {
           return entry && entry.message ? stringifySafely$1(entry.message) : stringifySafely$1(entry);
         } catch (err) {
           return "";
         }
       }).filter(Boolean).join("; ");
-      return message || error.name || "AggregateError";
+      return message || error2.name || "AggregateError";
     }
     var AxiosError = class _AxiosError extends Error {
-      static from(error, code, config, request, response, customProps) {
-        let message = error.message;
-        if (!message && utils$1.isArray(error.errors) && error.errors.length) {
-          message = aggregateErrorMessage(error);
+      static from(error2, code, config, request, response, customProps) {
+        let message = error2.message;
+        if (!message && utils$1.isArray(error2.errors) && error2.errors.length) {
+          message = aggregateErrorMessage(error2);
         }
-        const axiosError = new _AxiosError(message, code || error.code, config, request, response);
+        const axiosError = new _AxiosError(message, code || error2.code, config, request, response);
         Object.defineProperty(axiosError, "cause", {
           __proto__: null,
-          value: error,
+          value: error2,
           writable: true,
           enumerable: false,
           configurable: true
         });
-        axiosError.name = error.name;
-        if (error.status != null && axiosError.status == null) {
-          axiosError.status = error.status;
+        axiosError.name = error2.name;
+        if (error2.status != null && axiosError.status == null) {
+          axiosError.status = error2.status;
         }
         customProps && Object.assign(axiosError, customProps);
         return axiosError;
@@ -14786,7 +14807,7 @@ var require_axios = __commonJS({
       }
       try {
         return decodeURIComponent(value);
-      } catch (error) {
+      } catch (error2) {
         return value;
       }
     };
@@ -14979,8 +15000,8 @@ var require_axios = __commonJS({
           let addresses;
           try {
             addresses = utils$1.isArray(arg0) ? arg0.map((addr) => buildAddressEntry(addr)) : [buildAddressEntry(arg0, arg1)];
-          } catch (error) {
-            return cb(error);
+          } catch (error2) {
+            return cb(error2);
           }
           opt.all ? cb(err, addresses) : cb(err, addresses[0].address, addresses[0].family);
         });
@@ -16122,7 +16143,7 @@ var require_axios = __commonJS({
       }
       try {
         return decodeURIComponent(value);
-      } catch (error) {
+      } catch (error2) {
         return value;
       }
     };
@@ -16798,13 +16819,13 @@ var require_axios = __commonJS({
           const onRejected = requestInterceptorChain[i++];
           try {
             newConfig = onFulfilled ? onFulfilled(newConfig) : newConfig;
-          } catch (error) {
+          } catch (error2) {
             if (!onRejected) {
-              promise = Promise.reject(error);
+              promise = Promise.reject(error2);
               break;
             }
             try {
-              const rejectedResult = onRejected.call(this, error);
+              const rejectedResult = onRejected.call(this, error2);
               if (utils$1.isThenable(rejectedResult)) {
                 promise = Promise.resolve(rejectedResult).then(() => dispatchRequest.call(this, newConfig));
               }
@@ -16817,8 +16838,8 @@ var require_axios = __commonJS({
         if (!promise) {
           try {
             promise = dispatchRequest.call(this, newConfig);
-          } catch (error) {
-            promise = Promise.reject(error);
+          } catch (error2) {
+            promise = Promise.reject(error2);
           }
         }
         i = 0;
@@ -17216,8 +17237,8 @@ var require_web_media_guard = __commonJS({
         publicDnsCache.set(key, result);
         while (publicDnsCache.size > PUBLIC_DNS_CACHE_LIMIT) publicDnsCache.delete(publicDnsCache.keys().next().value);
         return result.addresses;
-      }).catch((error) => {
-        throw error.errors?.find((item) => item.code === "ERR_WEB_MEDIA_ADDRESS") || error.errors?.[0] || error;
+      }).catch((error2) => {
+        throw error2.errors?.find((item) => item.code === "ERR_WEB_MEDIA_ADDRESS") || error2.errors?.[0] || error2;
       }).finally(() => {
         requests.forEach((request) => request.destroy());
         publicDnsPending.delete(key);
@@ -17250,8 +17271,8 @@ var require_web_media_guard = __commonJS({
             resolvePublicAddresses(hostname).then(finish, callback);
             return;
           }
-          dns.lookup(hostname, { ...settings, all: true }, (error, addresses) => {
-            if (error) return callback(error);
+          dns.lookup(hostname, { ...settings, all: true }, (error2, addresses) => {
+            if (error2) return callback(error2);
             if (target && (!addresses.length || addresses.some((item) => !isPublicAddress(item.address)))) {
               const fakeOnly = addresses.length > 0 && addresses.every((item) => isFakeAddress(item.address));
               if (fakeOnly && target.protocol === "https:" && settings.family !== 6) {
@@ -17325,6 +17346,32 @@ var require_request_signal = __commonJS({
       return void 0;
     }
     module2.exports = { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal, networkFailure };
+  }
+});
+
+// src/native/source-order.js
+var require_source_order = __commonJS({
+  "src/native/source-order.js"(exports2, module2) {
+    "use strict";
+    var SOURCE_IDS = Object.freeze(["openhongguo", "sdk", "app", "web"]);
+    var activeOrder = [...SOURCE_IDS];
+    function normalizeSourceOrder(input) {
+      const requested = Array.isArray(input) ? input.map(String) : [];
+      const order = [];
+      for (const id of requested) {
+        if (SOURCE_IDS.includes(id) && !order.includes(id)) order.push(id);
+      }
+      for (const id of SOURCE_IDS) if (!order.includes(id)) order.push(id);
+      return order;
+    }
+    function setSourceOrder(value) {
+      activeOrder = normalizeSourceOrder(value);
+      return [...activeOrder];
+    }
+    function getSourceOrder() {
+      return [...activeOrder];
+    }
+    module2.exports = { SOURCE_IDS, normalizeSourceOrder, setSourceOrder, getSourceOrder };
   }
 });
 
@@ -17501,12 +17548,12 @@ var require_catalog = __commonJS({
       return new Promise((resolve, reject) => {
         const request = net.request({ url, useSessionCookies: false, headers: { "Cache-Control": "no-cache" } });
         let settled = false;
-        const finish = (error, html) => {
+        const finish = (error2, html) => {
           if (settled) return;
           settled = true;
           signal.removeEventListener("abort", abort);
-          if (error) {
-            reject(error);
+          if (error2) {
+            reject(error2);
             request.abort();
           } else resolve(html);
         };
@@ -17567,7 +17614,7 @@ var require_catalog = __commonJS({
           fetchCatalogPageWithTrustedDns(url, controller.signal).then(parse)
         ]);
       } catch (aggregate) {
-        throw aggregate.errors?.find((error) => /HTTP \d+|超时/.test(error.message)) || aggregate.errors?.[0] || aggregate;
+        throw aggregate.errors?.find((error2) => /HTTP \d+|超时/.test(error2.message)) || aggregate.errors?.[0] || aggregate;
       } finally {
         signal.removeEventListener("abort", abort);
         controller.abort();
@@ -17601,8 +17648,8 @@ var require_catalog = __commonJS({
           cache.set(url, { expires: Date.now() + CACHE_MS, data });
           if (cache.size > 32) cache.delete(cache.keys().next().value);
           return data;
-        } catch (error) {
-          const message = controller.signal.aborted || error.code === "ECONNABORTED" ? "\u76EE\u5F55\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : /ECONNRESET|ERR_CONNECTION_RESET/.test(`${error.code} ${error.message}`) ? "\u7EA2\u679C\u8FDE\u63A5\u88AB\u4E2D\u65AD\uFF0C\u8BF7\u91CD\u8BD5\u6216\u5207\u6362\u6765\u6E90\uFF08ECONNRESET\uFF09" : error.message;
+        } catch (error2) {
+          const message = controller.signal.aborted || error2.code === "ECONNABORTED" ? "\u76EE\u5F55\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : /ECONNRESET|ERR_CONNECTION_RESET/.test(`${error2.code} ${error2.message}`) ? "\u7EA2\u679C\u8FDE\u63A5\u88AB\u4E2D\u65AD\uFF0C\u8BF7\u91CD\u8BD5\u6216\u5207\u6362\u6765\u6E90\uFF08ECONNRESET\uFF09" : error2.message;
           return { success: false, error: message, sourceUrl: url };
         } finally {
           clearTimeout(timer);
@@ -17674,12 +17721,12 @@ var require_reelshort = __commonJS({
         }
         if (!data?.props?.pageProps || typeof data.props.pageProps !== "object") throw new Error("ReelShort \u5B98\u7F51\u6570\u636E\u683C\u5F0F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
         return data.props.pageProps;
-      } catch (error) {
-        const status = error.response?.status;
+      } catch (error2) {
+        const status = error2.response?.status;
         if (status === 403 || status === 451) throw new Error(`ReelShort \u5F53\u524D\u5730\u533A\u6216\u7F51\u7EDC\u6682\u4E0D\u53EF\u7528\uFF08HTTP ${status}\uFF09`);
         if (status === 429) throw new Error("ReelShort \u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-        if (error.message?.startsWith("ReelShort ")) throw error;
-        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? "ReelShort \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "ReelShort \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5");
+        if (error2.message?.startsWith("ReelShort ")) throw error2;
+        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error2.code) ? "ReelShort \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "ReelShort \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u7A0D\u540E\u91CD\u8BD5");
       } finally {
         clearTimeout(timer);
       }
@@ -17751,8 +17798,8 @@ var require_reelshort = __commonJS({
           if (books.length >= 12) break;
         }
         return pageResult(books, page, genres);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function search(keyword, page = 1, options = {}) {
@@ -17763,8 +17810,8 @@ var require_reelshort = __commonJS({
         const data = await request("/search", { keywords }, options);
         if (!Array.isArray(data.books)) throw new Error("ReelShort \u5B98\u7F51\u641C\u7D22\u683C\u5F0F\u5DF2\u53D8\u5316\uFF0C\u8BF7\u7B49\u5F85\u9002\u914D");
         return pageResult(data.books, page);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function detail(seriesId) {
@@ -17818,8 +17865,8 @@ var require_reelshort = __commonJS({
           userAgent: UA2,
           referer: ORIGIN + "/"
         };
-      } catch (error) {
-        return { url: null, source: "reelshort", spadeA: null, codec: null, error: error.message };
+      } catch (error2) {
+        return { url: null, source: "reelshort", spadeA: null, codec: null, error: error2.message };
       }
     }
     module2.exports = { resolveSeriesId: resolveSeriesId2, browseList, search, fetchEpisodeList: fetchEpisodeList2, fetchPlayUrlSingle: fetchPlayUrlSingle2 };
@@ -17877,12 +17924,12 @@ var require_dramabox = __commonJS({
         const props = data?.props?.pageProps;
         if (!props || typeof props !== "object" || (props.locale ?? data.locale) !== "en") throw new Error("DramaBox \u5B98\u7F51\u6570\u636E\u6216\u8BED\u8A00\u4E0D\u5339\u914D");
         return props;
-      } catch (error) {
-        const status = error.response?.status;
+      } catch (error2) {
+        const status = error2.response?.status;
         if ([403, 451].includes(status)) throw new Error(`DramaBox \u5F53\u524D\u7F51\u7EDC\u6216\u5730\u533A\u53D7\u9650\uFF08HTTP ${status}\uFF09\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5206\u6D41`);
         if (status === 429) throw new Error("DramaBox \u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-        if (error.message?.startsWith("DramaBox ")) throw error;
-        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? "DramaBox \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "DramaBox \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5206\u6D41\u6216\u7A0D\u540E\u91CD\u8BD5");
+        if (error2.message?.startsWith("DramaBox ")) throw error2;
+        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error2.code) ? "DramaBox \u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "DramaBox \u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5206\u6D41\u6216\u7A0D\u540E\u91CD\u8BD5");
       } finally {
         clearTimeout(timer);
       }
@@ -17926,8 +17973,8 @@ var require_dramabox = __commonJS({
       try {
         if (!Number.isSafeInteger(page) || page < 1 || page > 1e4 || genre) throw new Error("DramaBox \u9875\u7801\u6216\u5206\u7C7B\u65E0\u6548");
         return pageResult(await request(page === 1 ? "/browse" : `/browse/0/${page}`), page, "pages");
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function search(keyword, page = 1, options = {}) {
@@ -17935,8 +17982,8 @@ var require_dramabox = __commonJS({
         const searchValue = String(keyword || "").trim();
         if (!searchValue || searchValue.length > 200 || !Number.isSafeInteger(page) || page < 1 || page > 50) throw new Error("DramaBox \u641C\u7D22\u8BCD\u6216\u9875\u7801\u65E0\u6548");
         return pageResult(await request("/search", { searchValue, page }, options), page, "totalPage");
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function detail(seriesId, options = {}) {
@@ -18001,8 +18048,8 @@ var require_dramabox = __commonJS({
           userAgent: UA2,
           referer: ORIGIN + "/"
         };
-      } catch (error) {
-        return { url: null, source: "dramabox", spadeA: null, codec: null, error: error.message };
+      } catch (error2) {
+        return { url: null, source: "dramabox", spadeA: null, codec: null, error: error2.message };
       }
     }
     module2.exports = { resolveSeriesId: resolveSeriesId2, browseList, search, fetchEpisodeList: fetchEpisodeList2, fetchPlayUrlSingle: fetchPlayUrlSingle2, mediaRequestOptions };
@@ -18020,8 +18067,8 @@ var require_atomic_json = __commonJS({
       try {
         fd = fs2.openSync(directory, "r");
         fs2.fsyncSync(fd);
-      } catch (error) {
-        if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error.code)) throw error;
+      } catch (error2) {
+        if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error2.code)) throw error2;
       } finally {
         if (fd !== void 0) fs2.closeSync(fd);
       }
@@ -18047,10 +18094,10 @@ var require_atomic_json = __commonJS({
       try {
         try {
           fd = fs2.openSync(temporary, "wx", mode);
-        } catch (error) {
-          if (error.code !== "EEXIST") throw error;
+        } catch (error2) {
+          if (error2.code !== "EEXIST") throw error2;
           const stat = fs2.lstatSync(temporary);
-          if (!stat.isFile() || stat.isSymbolicLink()) throw error;
+          if (!stat.isFile() || stat.isSymbolicLink()) throw error2;
           fs2.unlinkSync(temporary);
           fd = fs2.openSync(temporary, "wx", mode);
         }
@@ -18067,7 +18114,7 @@ var require_atomic_json = __commonJS({
         } catch {
         }
         return serialized;
-      } catch (error) {
+      } catch (error2) {
         if (fd !== void 0) try {
           fs2.closeSync(fd);
         } catch {
@@ -18076,7 +18123,7 @@ var require_atomic_json = __commonJS({
           fs2.unlinkSync(temporary);
         } catch {
         }
-        throw error;
+        throw error2;
       }
     }
     module2.exports = { writeJsonAtomic, syncDirectory };
@@ -18277,9 +18324,9 @@ var require_store = __commonJS({
       return path2.join(path2.dirname(filePath), `${path2.basename(filePath, extension)}.playback${extension || ".json"}`);
     }
     function playbackReadFailure(cause) {
-      const error = new Error(PLAYBACK_READ_ERROR_MESSAGE, { cause });
-      error.code = "PLAYBACK_READ_FAILED";
-      return error;
+      const error2 = new Error(PLAYBACK_READ_ERROR_MESSAGE, { cause });
+      error2.code = "PLAYBACK_READ_FAILED";
+      return error2;
     }
     function loadPlaybackCache() {
       if (playbackCache) return playbackCache;
@@ -18322,12 +18369,12 @@ var require_store = __commonJS({
           }
         }
         return playbackCache;
-      } catch (error) {
-        if (error.code === "ENOENT") {
+      } catch (error2) {
+        if (error2.code === "ENOENT") {
           playbackCache = legacy || {};
           return playbackCache;
         }
-        playbackReadError = playbackReadFailure(error);
+        playbackReadError = playbackReadFailure(error2);
         reportReadError(PLAYBACK_READ_ERROR_MESSAGE);
         throw playbackReadError;
       }
@@ -18405,11 +18452,11 @@ var require_store = __commonJS({
       proxyPasswordWarning = nextWarning;
       try {
         flush();
-      } catch (error) {
+      } catch (error2) {
         cache = previousCache;
         runtimeProxyPassword = previousPassword;
         proxyPasswordWarning = previousWarning;
-        throw error;
+        throw error2;
       }
     }
     function getAnnouncementState() {
@@ -18463,14 +18510,14 @@ var require_store = __commonJS({
           } catch {
           }
         }
-      } catch (error) {
+      } catch (error2) {
         writeError = true;
-        const message = error.code === "STORE_TOO_LARGE" ? error.message : "\u64AD\u653E\u8FDB\u5EA6\u4FDD\u5B58\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u4E0A\u6B21\u6210\u529F\u8BB0\u5F55\uFF1B\u8BF7\u68C0\u67E5\u78C1\u76D8\u7A7A\u95F4\u6216\u76EE\u5F55\u6743\u9650\u3002";
+        const message = error2.code === "STORE_TOO_LARGE" ? error2.message : "\u64AD\u653E\u8FDB\u5EA6\u4FDD\u5B58\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u4E0A\u6B21\u6210\u529F\u8BB0\u5F55\uFF1B\u8BF7\u68C0\u67E5\u78C1\u76D8\u7A7A\u95F4\u6216\u76EE\u5F55\u6743\u9650\u3002";
         try {
           errorHandler?.({ error: message });
         } catch {
         }
-        throw error;
+        throw error2;
       }
     }
     function updatePlayback(updater) {
@@ -18599,13 +18646,13 @@ var require_custom_source = __commonJS({
           lookup(hostname, options, callback) {
             try {
               check();
-            } catch (error) {
-              callback(error);
+            } catch (error2) {
+              callback(error2);
               return;
             }
-            guard.lookup(hostname, options, (error, ...result) => {
-              if (error) {
-                callback(error);
+            guard.lookup(hostname, options, (error2, ...result) => {
+              if (error2) {
+                callback(error2);
                 return;
               }
               try {
@@ -18633,9 +18680,9 @@ var require_custom_source = __commonJS({
           throw new Error("\u81EA\u5B9A\u4E49\u6E90\u8FD4\u56DE\u7684\u82F9\u679C CMS \u6570\u636E\u65E0\u6548");
         }
         return data;
-      } catch (error) {
-        if (/^(自定义源|该自定义源|来源配置)/.test(error.message)) throw error;
-        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? "\u81EA\u5B9A\u4E49\u6E90\u8BF7\u6C42\u5DF2\u53D6\u6D88\u6216\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "\u81EA\u5B9A\u4E49\u6E90\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u516C\u7F51\u63A5\u53E3\u4E0E\u7F51\u7EDC");
+      } catch (error2) {
+        if (/^(自定义源|该自定义源|来源配置)/.test(error2.message)) throw error2;
+        throw new Error(controller.signal.aborted || ["ECONNABORTED", "ETIMEDOUT"].includes(error2.code) ? "\u81EA\u5B9A\u4E49\u6E90\u8BF7\u6C42\u5DF2\u53D6\u6D88\u6216\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "\u81EA\u5B9A\u4E49\u6E90\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u516C\u7F51\u63A5\u53E3\u4E0E\u7F51\u7EDC");
       } finally {
         clearTimeout(timer);
         requests.delete(controller);
@@ -18687,8 +18734,8 @@ var require_custom_source = __commonJS({
         if (!Number.isSafeInteger(pg) || pg < 1 || pg > 1e5 || genre && !ID.test(String(genre))) throw new Error("\u81EA\u5B9A\u4E49\u6E90\u5206\u7C7B\u6216\u9875\u7801\u65E0\u6548");
         const data = await request(config, { pg, ...genre ? { t: genre } : {} });
         return pageResult(data, config, pg);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function searchSeries(keyword, { source, page = 1 } = {}) {
@@ -18696,8 +18743,8 @@ var require_custom_source = __commonJS({
         const config = assertEnabled(source), pg = Number(page), wd = String(keyword || "").trim();
         if (!wd || wd.length > 200 || !Number.isSafeInteger(pg) || pg < 1 || pg > 1e5) throw new Error("\u81EA\u5B9A\u4E49\u6E90\u641C\u7D22\u8BCD\u6216\u9875\u7801\u65E0\u6548");
         return pageResult(await request(config, { wd, pg }), config, pg);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function detail(seriesId) {
@@ -18769,8 +18816,8 @@ var require_custom_source = __commonJS({
           referer: new URL(source.url).origin + "/"
         }));
         return { ...candidates[0], candidates };
-      } catch (error) {
-        return { url: null, source: "custom", spadeA: null, codec: null, error: error.message };
+      } catch (error2) {
+        return { url: null, source: "custom", spadeA: null, codec: null, error: error2.message };
       }
     }
     async function testCustomSource(draft) {
@@ -18778,8 +18825,8 @@ var require_custom_source = __commonJS({
         const source = validateSource(draft);
         const data = await request(source, { pg: 1 }, true);
         return { success: true, count: data.list.length, genres: pageResult(data, source, 1).genres };
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     module2.exports = {
@@ -18847,8 +18894,8 @@ var require_hema = __commonJS({
       try {
         const response = body ? await axios2.post(ORIGIN + apiPath, body, requestOptions) : await axios2.get(ORIGIN + apiPath, requestOptions);
         return response.data;
-      } catch (error) {
-        throw new Error(controller.signal.aborted || error.code === "ECONNABORTED" || error.code === "ETIMEDOUT" ? "\u6CB3\u9A6C\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "\u6CB3\u9A6C\u6765\u6E90\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      } catch (error2) {
+        throw new Error(controller.signal.aborted || error2.code === "ECONNABORTED" || error2.code === "ETIMEDOUT" ? "\u6CB3\u9A6C\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : "\u6CB3\u9A6C\u6765\u6E90\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       } finally {
         clearTimeout(timer);
       }
@@ -18923,8 +18970,8 @@ var require_hema = __commonJS({
           pageTitle: "\u6CB3\u9A6C\u77ED\u5267",
           sourceUrl: ORIGIN + apiPath
         };
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function search(keyword, page = 1, options = {}) {
@@ -18949,8 +18996,8 @@ var require_hema = __commonJS({
           pageTitle: "\u6CB3\u9A6C\u77ED\u5267",
           sourceUrl: ORIGIN
         };
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function detail(seriesId) {
@@ -19011,8 +19058,8 @@ var require_hema = __commonJS({
         const url = httpsUrl(episode.chapterVideoVo?.mp4720p) || httpsUrl(episode.chapterVideoVo?.mp4);
         if (!url) throw new Error("\u6CB3\u9A6C\u672A\u63D0\u4F9B\u6709\u6548 HTTPS \u64AD\u653E\u5730\u5740");
         return { url, spadeA: null, codec: "", source: "hema" };
-      } catch (error) {
-        return { url: null, spadeA: null, codec: null, source: "hema", error: error.message };
+      } catch (error2) {
+        return { url: null, spadeA: null, codec: null, source: "hema", error: error2.message };
       }
     }
     module2.exports = { browseList, search, fetchEpisodeList: fetchEpisodeList2, fetchPlayUrlSingle: fetchPlayUrlSingle2 };
@@ -19136,8 +19183,8 @@ var require_xifan = __commonJS({
           categoryVersion: selected.version
         });
         return normalizeList(result, pg, items);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function search(keyword, page = 1, options = {}) {
@@ -19146,8 +19193,8 @@ var require_xifan = __commonJS({
         if (!kw) throw new Error("\u8BF7\u8F93\u5165\u641C\u7D22\u5173\u952E\u8BCD");
         const pg = Math.max(1, Number.parseInt(page, 10) || 1);
         return normalizeList(await request("/xifan/search/getSearchList", { keyword: kw, pageIndex: pg }, options), pg);
-      } catch (error) {
-        return { success: false, error: error.message };
+      } catch (error2) {
+        return { success: false, error: error2.message };
       }
     }
     async function detail(seriesId) {
@@ -19200,8 +19247,8 @@ var require_xifan = __commonJS({
         const url = httpsUrl(episode.playUrl);
         if (!url) throw new Error("\u897F\u996D\u672A\u63D0\u4F9B\u6709\u6548 HTTPS \u64AD\u653E\u5730\u5740");
         return { url, spadeA: null, codec: "", source: "xifan" };
-      } catch (error) {
-        return { url: null, spadeA: null, codec: null, source: "xifan", error: error.message };
+      } catch (error2) {
+        return { url: null, spadeA: null, codec: null, source: "xifan", error: error2.message };
       }
     }
     module2.exports = { browseList, search, fetchEpisodeList: fetchEpisodeList2, fetchPlayUrlSingle: fetchPlayUrlSingle2, episodeDisplayTitle };
@@ -19325,12 +19372,12 @@ var require_playback_device = __commonJS({
         if (!device_id || !iid) throw Object.assign(new Error("Invalid registration"), { code: "INVALID_RESPONSE" });
         registrationRetryAfter = 0;
         return Object.freeze({ device_id, iid, cdid });
-      } catch (error) {
-        if (request.signal.aborted) error = abortError2(request.signal);
-        if (error?.code === "ERR_CANCELED") throw abortError2();
-        const status = Number(error?.status);
-        const detail = networkFailure(error?.code);
-        const registrationFailure = Number.isInteger(status) && status >= 300 && status <= 599 ? `HTTP_${status}` : ["ECONNABORTED", "ETIMEDOUT"].includes(error?.code) ? "TIMEOUT" : detail || error?.code === "ERR_NETWORK" ? "NETWORK_ERROR" : ["EMPTY_RESPONSE", "INVALID_RESPONSE", "BUSINESS_REJECTED", "SECURITY_BLOCKED"].includes(error?.code) ? error.code : "UNKNOWN";
+      } catch (error2) {
+        if (request.signal.aborted) error2 = abortError2(request.signal);
+        if (error2?.code === "ERR_CANCELED") throw abortError2();
+        const status = Number(error2?.status);
+        const detail = networkFailure(error2?.code);
+        const registrationFailure = Number.isInteger(status) && status >= 300 && status <= 599 ? `HTTP_${status}` : ["ECONNABORTED", "ETIMEDOUT"].includes(error2?.code) ? "TIMEOUT" : detail || error2?.code === "ERR_NETWORK" ? "NETWORK_ERROR" : ["EMPTY_RESPONSE", "INVALID_RESPONSE", "BUSINESS_REJECTED", "SECURITY_BLOCKED"].includes(error2?.code) ? error2.code : "UNKNOWN";
         registrationRetryAfter = Date.now() + 1e4;
         lastRegistrationFailure = registrationFailure;
         lastNetworkFailure = registrationFailure === "NETWORK_ERROR" ? detail : void 0;
@@ -19348,10 +19395,10 @@ var require_playback_device = __commonJS({
         registration = void 0;
         retryAfter = 0;
       }
-      registration ||= Promise.resolve().then(() => registerPlaybackDevice(requestJson, { signal })).catch((error) => {
-        if (error.code === "ERR_CANCELED") registration = void 0;
+      registration ||= Promise.resolve().then(() => registerPlaybackDevice(requestJson, { signal })).catch((error2) => {
+        if (error2.code === "ERR_CANCELED") registration = void 0;
         else retryAfter = Date.now() + 1e4;
-        throw error;
+        throw error2;
       });
       return registration;
     }
@@ -19363,6 +19410,118 @@ var require_playback_device = __commonJS({
       lastNetworkFailure = void 0;
     }
     module2.exports = { getPlaybackDevice, registerPlaybackDevice, resetPlaybackDevice };
+  }
+});
+
+// src/native/source-policy.js
+var require_source_policy = __commonJS({
+  "src/native/source-policy.js"(exports2, module2) {
+    "use strict";
+    var ROUTE_IDS = /* @__PURE__ */ new Set([
+      "preload_current",
+      "video_tab",
+      "player_b",
+      "player_a",
+      "model_0",
+      "model_1",
+      "legacy"
+    ]);
+    var SAFE_HOSTS = ["fqnovel.com", "snssdk.com"];
+    var AUTH_MODES = /* @__PURE__ */ new Set(["v5", "player", "none"]);
+    var HEADER_NAMES = /* @__PURE__ */ new Set(["user-agent", "accept"]);
+    var PROTECTED_QUERY_FIELDS = /* @__PURE__ */ new Set(["iid", "cdid", "device_id", "ts", "_rticket"]);
+    var MAX_VALUE_LENGTH = 256;
+    var activePolicy = Object.freeze({ revision: 0, routes: Object.freeze([]) });
+    function safeUrl(value) {
+      const url = new URL(String(value || ""));
+      if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || !SAFE_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+        throw new Error("\u52A8\u6001\u53D6\u6E90\u5730\u5740\u4E0D\u662F\u53D7\u652F\u6301\u7684\u7EA2\u679C\u5B98\u65B9 HTTPS \u57DF\u540D");
+      }
+      url.hash = "";
+      return url.href;
+    }
+    function safeMap(value, label) {
+      if (value == null) return {};
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}\u5FC5\u987B\u4E3A\u5BF9\u8C61`);
+      const entries = Object.entries(value);
+      if (entries.length > 40) throw new Error(`${label}\u5B57\u6BB5\u8FC7\u591A`);
+      const result = {};
+      for (const [key, raw] of entries) {
+        if (!/^[A-Za-z0-9_.-]{1,80}$/.test(key)) throw new Error(`${label}\u5B57\u6BB5\u540D\u65E0\u6548`);
+        if (key.split(".").some((part) => ["__proto__", "prototype", "constructor"].includes(part))) {
+          throw new Error(`${label}\u5B57\u6BB5\u540D\u65E0\u6548`);
+        }
+        if (label === "\u67E5\u8BE2\u5B57\u6BB5" && PROTECTED_QUERY_FIELDS.has(key)) throw new Error(`\u4E0D\u5141\u8BB8\u52A8\u6001\u8986\u76D6\u8EAB\u4EFD\u6216\u65F6\u95F4\u5B57\u6BB5 ${key}`);
+        if (!["string", "number", "boolean"].includes(typeof raw)) throw new Error(`${label}\u5B57\u6BB5\u503C\u7C7B\u578B\u65E0\u6548`);
+        const text = String(raw);
+        if (text.length > MAX_VALUE_LENGTH) throw new Error(`${label}\u5B57\u6BB5\u503C\u8FC7\u957F`);
+        result[key] = raw;
+      }
+      return result;
+    }
+    function safeHeaders(value) {
+      const map = safeMap(value, "\u8BF7\u6C42\u5934");
+      const result = {};
+      for (const [key, raw] of Object.entries(map)) {
+        const name = key.toLowerCase();
+        if (!HEADER_NAMES.has(name)) throw new Error(`\u4E0D\u5141\u8BB8\u52A8\u6001\u4FEE\u6539\u8BF7\u6C42\u5934 ${key}`);
+        result[name] = String(raw);
+      }
+      return result;
+    }
+    function normalizePolicy(input = {}) {
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("\u52A8\u6001\u53D6\u6E90\u7B56\u7565\u683C\u5F0F\u65E0\u6548");
+      const revision = Number(input.revision);
+      if (!Number.isSafeInteger(revision) || revision < 1 || revision > 1e9) throw new Error("\u52A8\u6001\u53D6\u6E90\u7B56\u7565\u7248\u672C\u65E0\u6548");
+      const routes = Array.isArray(input.routes) ? input.routes : [];
+      if (routes.length > ROUTE_IDS.size) throw new Error("\u52A8\u6001\u53D6\u6E90\u5165\u53E3\u6570\u91CF\u8FC7\u591A");
+      const seen = /* @__PURE__ */ new Set();
+      const normalized = routes.map((route2) => {
+        if (!route2 || typeof route2 !== "object" || !ROUTE_IDS.has(route2.id)) throw new Error("\u52A8\u6001\u53D6\u6E90\u5165\u53E3\u4E0D\u652F\u6301");
+        if (seen.has(route2.id)) throw new Error("\u52A8\u6001\u53D6\u6E90\u5165\u53E3\u91CD\u590D");
+        seen.add(route2.id);
+        const order = Number(route2.order ?? 100);
+        if (!Number.isSafeInteger(order) || order < 0 || order > 1e3) throw new Error("\u52A8\u6001\u53D6\u6E90\u5165\u53E3\u987A\u5E8F\u65E0\u6548");
+        const auth = String(route2.auth || "v5");
+        if (!AUTH_MODES.has(auth)) throw new Error("\u52A8\u6001\u53D6\u6E90\u7B7E\u540D\u65B9\u5F0F\u4E0D\u652F\u6301");
+        return {
+          id: route2.id,
+          enabled: route2.enabled !== false,
+          order,
+          auth,
+          ...route2.url ? { url: safeUrl(route2.url) } : {},
+          ...route2.values ? { values: safeMap(route2.values, "\u67E5\u8BE2\u5B57\u6BB5") } : {},
+          ...route2.body ? { body: safeMap(route2.body, "\u8BF7\u6C42\u6B63\u6587\u5B57\u6BB5") } : {},
+          ...route2.headers ? { headers: safeHeaders(route2.headers) } : {},
+          ...route2.field21 != null ? { field21: Math.max(0, Math.min(1e6, Number(route2.field21) || 0)) } : {}
+        };
+      });
+      return Object.freeze({ revision, routes: Object.freeze(normalized) });
+    }
+    function setPolicy(policy) {
+      activePolicy = policy ? normalizePolicy(policy) : Object.freeze({ revision: 0, routes: Object.freeze([]) });
+      return activePolicy;
+    }
+    function getPolicy() {
+      return activePolicy;
+    }
+    function route(id) {
+      return activePolicy.routes.find((item) => item.id === id) || null;
+    }
+    function applyRoutes(defaults) {
+      if (!Array.isArray(defaults)) throw new Error("\u9ED8\u8BA4\u53D6\u6E90\u5165\u53E3\u65E0\u6548");
+      const defaultsById = new Map(defaults.map((item) => [item.id, item]));
+      for (const item of activePolicy.routes) {
+        if (defaultsById.has(item.id)) defaultsById.set(item.id, { ...defaultsById.get(item.id), ...item });
+      }
+      const seen = /* @__PURE__ */ new Set();
+      return [...defaultsById.values()].filter((item) => item.enabled !== false).sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100)).filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+    }
+    module2.exports = { normalizePolicy, setPolicy, getPolicy, route, applyRoutes, ROUTE_IDS };
   }
 });
 
@@ -19952,6 +20111,7 @@ var require_app_source = __commonJS({
     var { gzipSync } = require("node:zlib");
     var { setTimeout: delay } = require("node:timers/promises");
     var playbackDevice = require_playback_device();
+    var sourcePolicy = require_source_policy();
     var { signPlayer } = require_playback_signature();
     var { signPlaybackV5 } = require_playback_v5();
     var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal, networkFailure } = require_request_signal();
@@ -19966,6 +20126,10 @@ var require_app_source = __commonJS({
     var playbackEmptyRounds = 0;
     var playbackIdentityResetAt = 0;
     var preferredPlaybackRoute = "";
+    var preferredPlaybackPolicyRevision = 0;
+    var playbackV8CooldownUntil = 0;
+    var playbackV8Probe = null;
+    var V8_EMPTY_COOLDOWN_MS = 60 * 1e3;
     var VIDEO_API = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/";
     var VIDEO_TAB_API = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/";
     var PLAYER_API = "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1";
@@ -20013,6 +20177,42 @@ var require_app_source = __commonJS({
       pv_player: "74332"
     };
     var PLAYBACK_UA = VIDEO_UA.replace(DEVICE.version_code, PLAYBACK_DEVICE.version_code);
+    function beginPlaybackV8Probe() {
+      if (Date.now() < playbackV8CooldownUntil) return { skip: true };
+      if (playbackV8Probe) return { waiting: playbackV8Probe };
+      let resolve;
+      const promise = new Promise((done) => {
+        resolve = done;
+      });
+      playbackV8Probe = promise;
+      return {
+        leader: true,
+        settle(state) {
+          if (playbackV8Probe === promise) playbackV8Probe = null;
+          resolve(state);
+        }
+      };
+    }
+    function waitForPlaybackV8Probe(promise, signal) {
+      if (!signal) return promise;
+      throwIfAborted2(signal);
+      return new Promise((resolve, reject) => {
+        const abort = () => {
+          cleanup();
+          reject(abortError2(signal));
+        };
+        const cleanup = () => signal.removeEventListener("abort", abort);
+        signal.addEventListener("abort", abort, { once: true });
+        promise.then((value) => {
+          cleanup();
+          resolve(value);
+        }, (error2) => {
+          cleanup();
+          reject(error2);
+        });
+        if (signal.aborted) abort();
+      });
+    }
     function str(value, fallback = "") {
       return String(value == null ? fallback : value).trim();
     }
@@ -20031,6 +20231,86 @@ var require_app_source = __commonJS({
         const encode = (item) => encodeURIComponent(String(item == null ? "" : item)).replace(/[!'()]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
         return `${encode(key)}=${encode(value)}`;
       }).join("&");
+    }
+    function mergeObject(base, extra) {
+      return { ...base || {}, ...extra || {} };
+    }
+    function applyBodyOverrides(base, extra) {
+      const result = JSON.parse(JSON.stringify(base || {}));
+      for (const [path2, value] of Object.entries(extra || {})) {
+        const parts = path2.split(".");
+        let target = result;
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          if (!target[parts[i]] || typeof target[parts[i]] !== "object" || Array.isArray(target[parts[i]])) {
+            target[parts[i]] = {};
+          }
+          target = target[parts[i]];
+        }
+        target[parts.at(-1)] = value;
+      }
+      return result;
+    }
+    function signedRoute(base, values, body, route = {}, { field21, method = "POST" } = {}) {
+      const profile = mergeObject(values, route.values);
+      const headers = mergeObject({}, route.headers);
+      if ((route.auth || "v5") === "player") {
+        const requestTicket = Date.now(), khronos = Math.floor(requestTicket / 1e3);
+        const query = pythonUrlEncode({ ...profile, ts: String(khronos), _rticket: String(requestTicket) });
+        const signature = signPlayer({ query, body, ts: khronos });
+        return {
+          url: `${route.url || base}?${query}`,
+          body,
+          method,
+          headers: {
+            "User-Agent": headers["user-agent"] || VIDEO_UA,
+            Accept: headers.accept || "application/json; charset=utf-8,application/x-protobuf",
+            "x-ss-req-ticket": signature["x-ss-req-ticket"],
+            "sdk-version": "2",
+            "x-xs-from-web": "0",
+            "passport-sdk-version": "5051452",
+            "x-ss-dp": String(profile.aid || "8662"),
+            "x-khronos": signature["x-khronos"],
+            "x-ladon": signature["x-ladon"],
+            "x-argus": signature["x-argus"],
+            "x-ss-stub": signature["x-ss-stub"],
+            "Content-Type": "application/json; charset=UTF-8",
+            ...body ? { "Content-Encoding": "gzip" } : {}
+          }
+        };
+      }
+      if (route.auth === "none") {
+        const requestTicket = Date.now(), khronos = Math.floor(requestTicket / 1e3);
+        const query = pythonUrlEncode({ ...profile, ts: String(khronos), _rticket: String(requestTicket) });
+        return {
+          url: `${route.url || base}${query ? `?${query}` : ""}`,
+          body,
+          method,
+          headers: {
+            "User-Agent": headers["user-agent"] || VIDEO_UA,
+            Accept: headers.accept || "application/json",
+            ...body ? { "Content-Type": "application/json; charset=UTF-8", "Content-Encoding": "gzip" } : {}
+          }
+        };
+      }
+      const signed = signPlaybackV5({
+        base: route.url || base,
+        values: profile,
+        body,
+        now: Date.now(),
+        ...field21 != null ? { field21 } : {},
+        ...route.field21 != null ? { field21: route.field21 } : {}
+      });
+      return {
+        ...signed,
+        body,
+        method,
+        headers: {
+          ...signed.headers,
+          "User-Agent": headers["user-agent"] || "okhttp/4.12.0",
+          Accept: headers.accept || "application/json",
+          ...body ? { "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" } : {}
+        }
+      };
     }
     function md5(value) {
       return crypto2.createHash("md5").update(value).digest("hex").toUpperCase();
@@ -20504,67 +20784,29 @@ var require_app_source = __commonJS({
       const low = iv & 15;
       return low - (low * 171 >> 9) * 3;
     }
-    function playbackRequest(payload, identity, videoId = "", alternate = false) {
-      if (videoId) {
-        const body2 = gzipSync(Buffer.from(payload));
-        const signed = signPlaybackV5({
-          base: alternate ? PLAYER_API.replace("sinfonlineb.", "sinfonlinea.") : PLAYER_API,
-          values: {
-            aid: "8662",
-            app_name: "novelread",
-            version_code: "74332",
-            version_name: "7.4.3.32",
-            channel: "vivo_8662_64",
-            device_platform: "android",
-            device_type: "PGT-AN10",
-            os_version: "12",
-            update_version_code: "74332",
-            iid: identity.iid,
-            cdid: identity.cdid,
-            device_id: identity.device_id
-          },
-          body: body2,
-          now: Date.now()
-        });
-        return { ...signed, body: body2, method: "POST", headers: {
-          ...signed.headers,
-          "User-Agent": "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)",
-          Accept: "application/json",
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Encoding": "gzip"
-        } };
-      }
+    function playbackRequest(payload, identity, videoId = "", routeId = "legacy") {
+      const route = { ...routeId === "legacy" ? { auth: "player" } : {}, ...sourcePolicy.route(routeId) || {} };
       const body = gzipSync(Buffer.from(payload));
-      const requestTicket = Date.now(), khronos = Math.floor(requestTicket / 1e3);
-      const device = { ...PLAYBACK_DEVICE, ...identity };
-      const query = pythonUrlEncode({ ...device, ts: String(khronos), _rticket: String(requestTicket) });
-      const api = VIDEO_API;
-      const url = `${api}?${query}`;
-      const signature = signPlayer({ query, body, ts: khronos });
-      const headers = {
-        "User-Agent": VIDEO_UA.replace(DEVICE.version_code, device.version_code),
-        Accept: "application/json; charset=utf-8,application/x-protobuf",
-        "x-ss-req-ticket": signature["x-ss-req-ticket"],
-        "sdk-version": "2",
-        "x-xs-from-web": "0",
-        "passport-sdk-version": "5051452",
-        "x-ss-dp": String(device.aid),
-        "x-khronos": signature["x-khronos"],
-        "x-ladon": signature["x-ladon"],
-        "x-argus": signature["x-argus"],
-        "x-tt-dt": "",
-        "x-tt-store-region": "cn",
-        "x-tt-store-region-src": "did"
-      };
-      Object.assign(headers, {
-        "Content-Type": "application/json; charset=UTF-8",
-        "Content-Encoding": "gzip",
-        "x-ss-stub": signature["x-ss-stub"]
-      });
-      return { url, body, headers, method: "POST" };
+      const values = videoId ? {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74332",
+        version_name: "7.4.3.32",
+        channel: "vivo_8662_64",
+        device_platform: "android",
+        device_type: "PGT-AN10",
+        os_version: "12",
+        update_version_code: "74332",
+        iid: identity.iid,
+        cdid: identity.cdid,
+        device_id: identity.device_id
+      } : { ...PLAYBACK_DEVICE, ...identity };
+      const base = videoId ? routeId === "player_a" ? PLAYER_API.replace("sinfonlineb.", "sinfonlinea.") : PLAYER_API : VIDEO_API;
+      return signedRoute(base, values, body, route);
     }
-    function playbackModelRequest(identity, videoId, base, contentType = "1004") {
-      const payload = JSON.stringify({
+    function playbackModelRequest(identity, videoId, base, contentType = "1004", routeId = "model_0") {
+      const route = sourcePolicy.route(routeId) || {};
+      const payload = JSON.stringify(applyBodyOverrides({
         biz_param: {
           detail_page_version: 0,
           device_level: 3,
@@ -20579,37 +20821,26 @@ var require_app_source = __commonJS({
         },
         content_type: Number(contentType),
         video_id: String(videoId)
-      });
+      }, route.body));
       const body = gzipSync(Buffer.from(payload));
-      const signed = signPlaybackV5({
-        base,
-        values: {
-          aid: "8662",
-          app_name: "novelread",
-          version_code: "74332",
-          version_name: "7.4.3.32",
-          channel: "vivo_8662_64",
-          device_platform: "android",
-          device_type: "PGT-AN10",
-          os_version: "12",
-          update_version_code: "74332",
-          iid: identity.iid,
-          cdid: identity.cdid,
-          device_id: identity.device_id
-        },
-        body,
-        now: Date.now()
-      });
-      return { ...signed, body, method: "POST", headers: {
-        ...signed.headers,
-        "User-Agent": "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)",
-        Accept: "application/json",
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Encoding": "gzip"
-      } };
+      return signedRoute(base, {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74332",
+        version_name: "7.4.3.32",
+        channel: "vivo_8662_64",
+        device_platform: "android",
+        device_type: "PGT-AN10",
+        os_version: "12",
+        update_version_code: "74332",
+        iid: identity.iid,
+        cdid: identity.cdid,
+        device_id: identity.device_id
+      }, body, route);
     }
-    function preloadRequest(identity, videoId, contentType = "1004") {
-      const payload = JSON.stringify({
+    function preloadRequest(identity, videoId, contentType = "1004", routeId = "preload_current") {
+      const route = sourcePolicy.route(routeId) || {};
+      const payload = JSON.stringify(applyBodyOverrides({
         biz_param: {
           detail_page_version: 0,
           device_level: 2,
@@ -20623,79 +20854,57 @@ var require_app_source = __commonJS({
         },
         mixed_video_id_map: { [contentType]: [String(videoId)] },
         dr_scene: "preload"
-      });
+      }, route.body));
       const body = gzipSync(Buffer.from(payload));
-      const signed = signPlaybackV5({
-        base: PRELOAD_API,
-        values: {
-          aid: "8662",
-          app_name: "novelread",
-          version_code: "74532",
-          version_name: "7.4.5.32",
-          update_version_code: "74532",
-          manifest_version_code: "74532",
-          os: "android",
-          ssmix: "a",
-          channel: "update_64",
-          device_platform: "android",
-          device_type: "25053RT47C",
-          device_brand: "Redmi",
-          os_version: "16",
-          os_api: "36",
-          ac: "wifi",
-          language: "zh",
-          host_abi: "arm64-v8a",
-          iid: identity.iid,
-          cdid: identity.cdid,
-          device_id: identity.device_id
-        },
-        body,
-        now: Date.now(),
-        field21: 312
-      });
-      return { ...signed, body, method: "POST", headers: {
-        ...signed.headers,
-        "User-Agent": "okhttp/4.12.0",
-        Accept: "application/json",
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Encoding": "gzip"
-      } };
+      return signedRoute(PRELOAD_API, {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74532",
+        version_name: "7.4.5.32",
+        update_version_code: "74532",
+        manifest_version_code: "74532",
+        os: "android",
+        ssmix: "a",
+        channel: "update_64",
+        device_platform: "android",
+        device_type: "25053RT47C",
+        device_brand: "Redmi",
+        os_version: "16",
+        os_api: "36",
+        ac: "wifi",
+        language: "zh",
+        host_abi: "arm64-v8a",
+        iid: identity.iid,
+        cdid: identity.cdid,
+        device_id: identity.device_id
+      }, body, route, { field21: 312 });
     }
-    function videoTabRequest(identity, videoId) {
-      const signed = signPlaybackV5({
-        base: VIDEO_TAB_API,
-        values: {
-          aid: "8662",
-          app_name: "novelread",
-          version_code: "74332",
-          version_name: "7.4.3.32",
-          channel: "vivo_8662_64",
-          device_platform: "android",
-          device_type: "PGT-AN10",
-          os_version: "12",
-          update_version_code: "74332",
-          iid: identity.iid,
-          cdid: identity.cdid,
-          device_id: identity.device_id,
-          video_id: String(videoId),
-          video_id_type: "0",
-          device_level: "1",
-          need_all_video_definition: "1",
-          need_mp4_align: "0",
-          use_os_player: "0",
-          video_platform: "1024",
-          source: "0",
-          from_video_id: ""
-        },
-        body: null,
-        now: Date.now()
-      });
-      return {
-        url: signed.url,
-        body: null,
-        method: "GET",
-        headers: { ...signed.headers, "User-Agent": VIDEO_UA.replace(DEVICE.version_code, "73932"), Accept: "application/json" }
-      };
+    function videoTabRequest(identity, videoId, routeId = "video_tab") {
+      const route = sourcePolicy.route(routeId) || {};
+      const signed = signedRoute(VIDEO_TAB_API, {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74332",
+        version_name: "7.4.3.32",
+        channel: "vivo_8662_64",
+        device_platform: "android",
+        device_type: "PGT-AN10",
+        os_version: "12",
+        update_version_code: "74332",
+        iid: identity.iid,
+        cdid: identity.cdid,
+        device_id: identity.device_id,
+        video_id: String(videoId),
+        video_id_type: "0",
+        device_level: "1",
+        need_all_video_definition: "1",
+        need_mp4_align: "0",
+        use_os_player: "0",
+        video_platform: "1024",
+        source: "0",
+        from_video_id: ""
+      }, null, route, { method: "GET" });
+      return { ...signed, body: null, method: "GET" };
     }
     function parseSearchInteger(value) {
       if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
@@ -20814,7 +21023,13 @@ var require_app_source = __commonJS({
       return { url, headers, body };
     }
     function signedAccountRequest(apiPath, values = {}, identity) {
-      if (!["/reading/user/info/v1/", "/reading/bookapi/read_history/list/v1/", "/reading/bookapi/read_progress/list/v1/", "/reading/bookapi/multi-detail/v1/"].includes(apiPath)) {
+      if (![
+        "/reading/user/info/v1/",
+        "/reading/bookapi/read_history/list/v1/",
+        "/reading/bookapi/read_progress/list/v1/",
+        "/reading/bookapi/multi-detail/v1/",
+        "/reading/bookapi/bookshelf/video/info/v1/"
+      ].includes(apiPath)) {
         throw new Error("\u4E0D\u652F\u6301\u7684\u8D26\u53F7\u63A5\u53E3");
       }
       if (![identity?.device_id, identity?.iid].every((value) => typeof value === "string" && /^\d{1,30}$/.test(value) && /[1-9]/.test(value)) || typeof identity?.cdid !== "string" || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
@@ -20944,11 +21159,11 @@ var require_app_source = __commonJS({
             maxBodyLength: 1024 * 1024,
             validateStatus: () => true
           });
-        } catch (error) {
+        } catch (error2) {
           if (signal?.aborted) throw abortError2(signal);
-          if (error?.code === "ERR_CANCELED") throw abortError2();
-          const detail = networkFailure(error?.code);
-          const code = detail || ["ECONNABORTED", "ETIMEDOUT"].includes(error?.code) ? error.code : "ERR_NETWORK";
+          if (error2?.code === "ERR_CANCELED") throw abortError2();
+          const detail = networkFailure(error2?.code);
+          const code = detail || ["ECONNABORTED", "ETIMEDOUT"].includes(error2?.code) ? error2.code : "ERR_NETWORK";
           throw Object.assign(new Error(["ECONNABORTED", "ETIMEDOUT"].includes(code) ? "App \u7247\u6E90\u8BF7\u6C42\u8D85\u65F6" : "App \u7247\u6E90\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"), {
             code,
             ...detail && code !== "ECONNABORTED" ? { networkFailure: detail } : {}
@@ -20982,16 +21197,38 @@ var require_app_source = __commonJS({
       vid = String(vid || "");
       if (!/^\d{1,30}$/.test(vid)) throw new Error("\u5206\u96C6\u7F16\u53F7\u65E0\u6548");
       options = { ...options, contentType: ["1001", "1004"].includes(String(options.contentType)) ? String(options.contentType) : "1004" };
+      const allowV8 = options.allowV8 !== false;
+      const allowSdk = options.allowSdk !== false;
       let sdkFailure = null;
-      const trySdk = async () => resolveSdkAppPlayUrl(vid, options, (error) => {
-        sdkFailure = error;
-      });
-      const parallelSdk = options.preferSdk && options.parallelSdk === true;
+      const trySdk = async () => allowSdk ? resolveSdkAppPlayUrl(vid, options, (error2) => {
+        sdkFailure = error2;
+      }) : null;
+      if (!allowV8) {
+        const preferred = await trySdk();
+        if (preferred) return preferred;
+        throw sdkFailure || Object.assign(new Error("SDK \u53D6\u6E90\u4E0D\u53EF\u7528"), { code: "SDK_UNAVAILABLE" });
+      }
+      const parallelSdk = allowSdk && options.preferSdk && options.parallelSdk === true;
       if (parallelSdk) {
         const preferred = await trySdk();
         if (preferred) return preferred;
       }
       const previousRejection = playbackRejection;
+      const v8Probe = options.preferSdk ? null : beginPlaybackV8Probe();
+      let v8ProbeSettled = false;
+      const settleV8Probe = (state) => {
+        if (v8ProbeSettled || !v8Probe?.settle) return;
+        v8ProbeSettled = true;
+        v8Probe.settle(state);
+      };
+      let skipV8 = v8Probe?.skip === true;
+      if (v8Probe?.waiting) {
+        skipV8 = await waitForPlaybackV8Probe(v8Probe.waiting, options.signal) === "skip";
+      }
+      if (skipV8) {
+        const preferred = await trySdk();
+        if (preferred) return preferred;
+      }
       const pending = playbackQueue.then(async () => {
         throwIfAborted2(options.signal);
         if (playbackRejection !== previousRejection) throw playbackRejection;
@@ -20999,9 +21236,9 @@ var require_app_source = __commonJS({
         if (wait > 0) {
           try {
             await delay(wait, void 0, { signal: options.signal });
-          } catch (error) {
+          } catch (error2) {
             throwIfAborted2(options.signal);
-            throw error;
+            throw error2;
           }
         }
         throwIfAborted2(options.signal);
@@ -21016,41 +21253,51 @@ var require_app_source = __commonJS({
               const result = await fetchAppPlayUrlFresh(vid, options);
               if (sdkFailure) result.sdkFailure = sdkFailure;
               return result;
-            } catch (error) {
+            } catch (error2) {
               throwIfAborted2(options.signal);
-              const empty = error.code === "EMPTY_RESPONSE";
-              const rejected = error.code === "BUSINESS_REJECTED" && Number(error.businessCode) === 110001;
-              if (identityRotated || !empty && !rejected) throw error;
-              if (empty && Date.now() - playbackIdentityResetAt < 3e4) throw error;
+              const empty = error2.code === "EMPTY_RESPONSE";
+              const rejected = error2.code === "BUSINESS_REJECTED" && Number(error2.businessCode) === 110001;
+              if (error2.v8CircuitBreak) {
+                settleV8Probe("skip");
+                throw error2;
+              }
+              if (identityRotated || !empty && !rejected) throw error2;
+              if (empty && Date.now() - playbackIdentityResetAt < 3e4) throw error2;
               playbackDevice.resetPlaybackDevice?.();
               playbackIdentityResetAt = Date.now();
               playbackEmptyRounds = 0;
               identityRotated = true;
             }
           }
-        } catch (error) {
+        } catch (error2) {
           throwIfAborted2(options.signal);
-          const retryIdentity = ["EMPTY_RESPONSE", "ETIMEDOUT", "ECONNABORTED"].includes(error.code) || error.code === "BUSINESS_REJECTED" && Number(error.businessCode) === 110001;
+          const retryIdentity = ["EMPTY_RESPONSE", "ETIMEDOUT", "ECONNABORTED"].includes(error2.code) || error2.code === "BUSINESS_REJECTED" && Number(error2.businessCode) === 110001;
           if (retryIdentity) {
             playbackEmptyRounds++;
             const now = Date.now();
-            if (error.code === "BUSINESS_REJECTED" && Number(error.businessCode) === 110001 || playbackEmptyRounds >= 2 && now - playbackIdentityResetAt >= 3e4) {
+            if (error2.code === "BUSINESS_REJECTED" && Number(error2.businessCode) === 110001 || playbackEmptyRounds >= 2 && now - playbackIdentityResetAt >= 3e4) {
               playbackDevice.resetPlaybackDevice?.();
               playbackIdentityResetAt = now;
               playbackEmptyRounds = 0;
             }
           }
-          if (!options.preferSdk) {
+          if (!options.preferSdk && allowSdk) {
             const preferred = await trySdk();
             if (preferred) return preferred;
           }
-          if (sdkFailure) error.sdkFailure = sdkFailure;
-          if ([403, 429].includes(error.status) || error.code === "BUSINESS_REJECTED" && Number(error.businessCode) !== 110001 || error.code === "DEVICE_REGISTRATION_FAILED" && ["BUSINESS_REJECTED", "HTTP_403", "HTTP_429"].includes(error.registrationFailure)) playbackRejection = error;
-          throw error;
+          const sdkCannotRun = !sdkFailure || ["SDK_UNAVAILABLE", "SDK_INIT_FAILED", "SDK_SPAWN_FAILED"].includes(sdkFailure.code);
+          if (error2.v8CircuitBreak && !options.v8Fallback && sdkCannotRun && allowV8) {
+            const result = await fetchAppPlayUrlFresh(vid, { ...options, v8Fallback: true });
+            if (sdkFailure) result.sdkFailure = sdkFailure;
+            return result;
+          }
+          if (sdkFailure) error2.sdkFailure = sdkFailure;
+          if ([403, 429].includes(error2.status) || error2.code === "BUSINESS_REJECTED" && Number(error2.businessCode) !== 110001 || error2.code === "DEVICE_REGISTRATION_FAILED" && ["BUSINESS_REJECTED", "HTTP_403", "HTTP_429"].includes(error2.registrationFailure)) playbackRejection = error2;
+          throw error2;
         } finally {
           playbackReadyAt = Math.max(playbackReadyAt, Date.now() + 1e3);
         }
-      });
+      }).finally(() => settleV8Probe("ok"));
       playbackQueue = pending.catch(() => {
       });
       if (!options.signal) return pending;
@@ -21079,21 +21326,28 @@ var require_app_source = __commonJS({
       const request = boundedSignal(options.signal, 12e3);
       const { signal } = request;
       try {
-        const candidates = [
-          { id: "preload_current", create: () => preloadRequest(identity, vid, contentType) },
-          { id: "video_tab", create: () => videoTabRequest(identity, vid) },
-          { id: "player_b", create: () => playbackRequest(payload, identity, vid) },
-          { id: "player_a", create: () => playbackRequest(payload, identity, vid, true) },
+        const policyRevision = sourcePolicy.getPolicy().revision;
+        if (policyRevision !== preferredPlaybackPolicyRevision) {
+          preferredPlaybackRoute = "";
+          preferredPlaybackPolicyRevision = policyRevision;
+        }
+        const candidates = sourcePolicy.applyRoutes([
+          { id: "preload_current", order: 10, auth: "v5", create: () => preloadRequest(identity, vid, contentType, "preload_current") },
+          { id: "video_tab", order: 20, auth: "v5", create: () => videoTabRequest(identity, vid, "video_tab") },
+          { id: "player_b", order: 30, auth: "v5", create: () => playbackRequest(payload, identity, vid, "player_b") },
+          { id: "player_a", order: 40, auth: "v5", create: () => playbackRequest(payload, identity, vid, "player_a") },
           ...MODEL_APIS.map((base, index) => ({
             id: `model_${index}`,
-            create: () => playbackModelRequest(identity, vid, base, contentType)
+            order: 50 + index * 10,
+            auth: "v5",
+            create: () => playbackModelRequest(identity, vid, base, contentType, `model_${index}`)
           })),
-          { id: "legacy", create: () => {
-            const legacy = playbackRequest(payload, identity, "");
+          { id: "legacy", order: 70, auth: "player", create: () => {
+            const legacy = playbackRequest(payload, identity, "", "legacy");
             legacy.headers.Connection = "close";
             return legacy;
           } }
-        ];
+        ]);
         const preferred = candidates.find((route) => route.id === preferredPlaybackRoute);
         const routes = preferred ? [preferred, ...candidates.filter((route) => route !== preferred)] : candidates;
         let response, lastError, successfulRoute = "";
@@ -21108,10 +21362,15 @@ var require_app_source = __commonJS({
               response = await requestJson(route.url, { method: route.method, headers: route.headers, data: route.body }, deadline, signal);
               lastError = void 0;
               break;
-            } catch (error) {
+            } catch (error2) {
               throwIfAborted2(signal);
-              lastError = error;
-              if (error.code !== "EMPTY_RESPONSE") throw error;
+              lastError = error2;
+              if (error2.code !== "EMPTY_RESPONSE") throw error2;
+              if (!options.v8Fallback) {
+                playbackV8CooldownUntil = Date.now() + V8_EMPTY_COOLDOWN_MS;
+                error2.v8CircuitBreak = true;
+                throw error2;
+              }
               if (attempt || deadline - Date.now() < 1e3) break;
               try {
                 await delay(250, void 0, { signal });
@@ -21148,6 +21407,7 @@ var require_app_source = __commonJS({
             emptyResponse: true
           });
         }
+        playbackV8CooldownUntil = 0;
         playbackEmptyRounds = 0;
         const businessCode = Number(response.Code || response.code || 0);
         if (businessCode !== 0) throw Object.assign(new Error("App \u63A5\u53E3\u6682\u672A\u63D0\u4F9B\u672C\u96C6\u64AD\u653E\u4FE1\u606F"), {
@@ -21186,10 +21446,10 @@ var require_app_source = __commonJS({
           const parsed = parseAppPlayModel(model, vid, options, true);
           rememberPreferredRoute();
           return parsed;
-        } catch (error) {
+        } catch (error2) {
           const duration = Number(model.video_duration);
-          const codecFallback = ["NO_COMPATIBLE_SOURCE", "QUALITY_UNAVAILABLE"].includes(error.code);
-          if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback) || typeof model.video_id !== "string" || !model.video_id.trim() || !Number.isFinite(duration) || duration <= 0 || !model.fallback_api) throw error;
+          const codecFallback = ["NO_COMPATIBLE_SOURCE", "QUALITY_UNAVAILABLE"].includes(error2.code);
+          if ((error2.incompleteEncryptionMetadata ? !error2.minimumPixels : !codecFallback) || typeof model.video_id !== "string" || !model.video_id.trim() || !Number.isFinite(duration) || duration <= 0 || !model.fallback_api) throw error2;
           const validateFallback = (info) => {
             const fallbackDuration = Number(info?.video_duration);
             if (info?.video_id !== model.video_id || !Number.isFinite(fallbackDuration) || fallbackDuration <= 0 || Math.abs(fallbackDuration - duration) > 0.5) {
@@ -21197,14 +21457,14 @@ var require_app_source = __commonJS({
             }
             return info;
           };
-          if (error.incompleteEncryptionMetadata) {
+          if (error2.incompleteEncryptionMetadata) {
             const info = validateFallback(await readFallback());
             throwIfAborted2(signal);
-            const parsed = parseAppPlayModel(info, vid, options, false, true, error.minimumPixels);
+            const parsed = parseAppPlayModel(info, vid, options, false, true, error2.minimumPixels);
             rememberPreferredRoute();
             return parsed;
           }
-          let lastError2 = error;
+          let lastError2 = error2;
           for (const attempt of [{ codec: "1" }, { codec: "0", forceCodec: "h264" }]) {
             try {
               const info = validateFallback(await readFallback(attempt));
@@ -21298,12 +21558,12 @@ var require_app_source = __commonJS({
                 height: selected.height,
                 duration: Number(info.video_duration)
               });
-            } catch (error) {
-              lastError = error;
+            } catch (error2) {
+              lastError = error2;
             }
           }
-        } catch (error) {
-          lastError = error;
+        } catch (error2) {
+          lastError = error2;
         }
       }
       if (variants.length) return { ...variants[0], variants };
@@ -21406,14 +21666,242 @@ var require_hongguo_creator_album = __commonJS({
             preserveLargeIntegerFields: ["album_id", "album_id_str", "series_id", "series_id_str"]
           }, budget, signal);
           return parseCreatorAlbum(payload, albumId);
-        } catch (error) {
-          lastError = error;
-          if (error?.code !== "EMPTY_RESPONSE") throw error;
+        } catch (error2) {
+          lastError = error2;
+          if (error2?.code !== "EMPTY_RESPONSE") throw error2;
         }
       }
       throw lastError || albumError("\u5408\u96C6\u8BE6\u60C5\u8BF7\u6C42\u8D85\u65F6", "ALBUM_TIMEOUT");
     }
     module2.exports = { fetchCreatorAlbum, parseCreatorAlbum, ALBUM_API };
+  }
+});
+
+// src/native/openhongguo-source.js
+var require_openhongguo_source = __commonJS({
+  "src/native/openhongguo-source.js"(exports2, module2) {
+    "use strict";
+    var path2 = require("node:path");
+    var axios2 = require_axios();
+    var { abortError: abortError2, throwIfAborted: throwIfAborted2 } = require_request_signal();
+    var { normalizeDownloadQuality: normalizeDownloadQuality2 } = require_download_quality();
+    var { isPublicMediaUrl: isPublicMediaUrl2 } = require_web_media_guard();
+    var ANONYMOUS_LIMIT_COOLDOWN_MS = 6e4;
+    var activeSignal;
+    var pending = Promise.resolve();
+    function profilePath() {
+      try {
+        const { app } = require("electron");
+        return path2.join(app.getPath("userData"), "openhongguo", "anonymous.json");
+      } catch {
+        const base = process.platform === "darwin" ? path2.join(process.env.HOME || "", "Library", "Application Support") : process.env.XDG_CONFIG_HOME || path2.join(process.env.HOME || "", ".config");
+        return path2.join(base, "openhongguo", "anonymous.json");
+      }
+    }
+    function createLazyClient({
+      loadSdk = () => import("./openhongguo/index.js"),
+      createTransport = axiosTransport,
+      getProfilePath = profilePath
+    } = {}) {
+      let pending2 = null;
+      return async () => {
+        if (!pending2) {
+          pending2 = Promise.resolve().then(loadSdk).then(({ createClient, memoryProfileStore }) => createClient({
+            profile: memoryProfileStore(),
+            transport: createTransport(),
+            retryAttempts: 1,
+            deviceResets: 0,
+            timeoutMs: 15e3
+          })).catch((error2) => {
+            pending2 = null;
+            throw error2;
+          });
+        }
+        return pending2;
+      };
+    }
+    var defaultClient = createLazyClient();
+    function axiosTransport({ request = axios2, timeout = 15e3 } = {}) {
+      return async (req) => {
+        const response = await request({
+          signal: activeSignal,
+          method: req.method || "GET",
+          url: req.url,
+          headers: req.headers,
+          ...req.body?.length ? { data: Buffer.from(req.body) } : {},
+          responseType: "arraybuffer",
+          responseEncoding: null,
+          transformResponse: [(data) => data],
+          decompress: false,
+          maxContentLength: 8 * 1024 * 1024,
+          maxRedirects: 5,
+          timeout,
+          validateStatus: () => true
+        });
+        const headers = {};
+        const cookies = {};
+        for (const [name, raw] of Object.entries(response.headers || {})) {
+          if (name === "set-cookie") {
+            for (const line of Array.isArray(raw) ? raw : [raw]) {
+              const pair = String(line || "").split(";", 1)[0];
+              const index = pair.indexOf("=");
+              if (index > 0) cookies[pair.slice(0, index).trim()] = pair.slice(index + 1).trim();
+            }
+          } else if (name !== "cookie" && raw !== void 0) {
+            headers[name] = Array.isArray(raw) ? String(raw[0]) : String(raw);
+          }
+        }
+        return {
+          status: Number(response.status) || 0,
+          headers,
+          cookies,
+          body: new Uint8Array(Buffer.from(response.data || []))
+        };
+      };
+    }
+    async function withAbort(promise, signal) {
+      try {
+        const result = await promise;
+        throwIfAborted2(signal);
+        return result;
+      } catch (error2) {
+        throwIfAborted2(signal);
+        throw error2;
+      }
+    }
+    function streamPixels(stream) {
+      const pair = [stream?.width, stream?.height].map(Number);
+      return pair.every((value) => Number.isFinite(value) && value > 0) ? Math.min(...pair) : 0;
+    }
+    function selectStreams(playback, quality, allowLowerQuality) {
+      const requested = normalizeDownloadQuality2(quality);
+      const target = requested === "auto" ? 0 : Number(String(requested).replace(/\D/g, "")) || 0;
+      const rows = (Array.isArray(playback?.streams) ? playback.streams : []).filter((stream) => stream && (stream.url || stream.backup_url) && !stream.dash).map((stream) => {
+        const codec = String(stream.codec || "").toLowerCase();
+        return {
+          stream,
+          pixels: streamPixels(stream),
+          codec,
+          safeUrls: [stream.url, stream.backup_url].filter((url) => isPublicMediaUrl2(url)),
+          codecRank: ["h264", "avc", "avc1"].includes(codec) ? 0 : ["bytevc1", "hvc1", "hev1", "hevc", "h265"].includes(codec) ? 1 : 9
+        };
+      }).filter((row) => row.codecRank < 9 && row.safeUrls.length > 0).filter((row) => requested === "auto" || allowLowerQuality || !target || row.pixels >= target).sort((a, b) => {
+        if (requested === "auto") {
+          return a.codecRank - b.codecRank || b.pixels - a.pixels || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
+        }
+        const aMeets = !target || a.pixels >= target;
+        const bMeets = !target || b.pixels >= target;
+        if (aMeets !== bMeets) return Number(bMeets) - Number(aMeets);
+        return (aMeets ? a.pixels - b.pixels : b.pixels - a.pixels) || a.codecRank - b.codecRank || (a.stream.hls ? 1 : 0) - (b.stream.hls ? 1 : 0);
+      });
+      if (!rows.length && requested !== "auto" && !allowLowerQuality) {
+        throw Object.assign(new Error(`\u672C\u96C6\u6682\u65E0\u6EE1\u8DB3 ${requested} \u7684 openhongguo \u7247\u6E90\uFF0C\u672A\u964D\u7EA7`), {
+          code: "QUALITY_UNAVAILABLE",
+          quality: requested
+        });
+      }
+      if (requested === "auto" && !allowLowerQuality) {
+        const best = rows[0]?.pixels || 0;
+        return rows.filter((row) => row.pixels === best);
+      }
+      return rows;
+    }
+    function candidateFrom(stream, playback, contentKey, vid) {
+      const urls = [stream.url, stream.backup_url].filter((url) => isPublicMediaUrl2(url));
+      const codec = String(stream.codec || "").toLowerCase();
+      return urls.map((url) => ({
+        url,
+        source: "openhongguo",
+        sourceProvider: "openhongguo",
+        vid: String(playback.episode_id || vid),
+        codec: ["bytevc1", "hvc1", "hev1", "hevc", "h265"].includes(codec) ? "hevc" : codec === "bytevc2" ? "bytevc2" : codec || "",
+        format: stream.hls ? "hls" : "mp4",
+        quality: stream.definition || stream.quality || "",
+        width: Number(stream.width) || void 0,
+        height: Number(stream.height) || void 0,
+        duration: Number(playback.duration_seconds) || 0,
+        contentKey,
+        userAgent: "okhttp/4.12.0"
+      }));
+    }
+    function createOpenhongguoSource({
+      getClient = defaultClient,
+      now = Date.now,
+      anonymousLimitCooldownMs = ANONYMOUS_LIMIT_COOLDOWN_MS
+    } = {}) {
+      let anonymousLimitedUntil = 0;
+      const noteFailure = (error2) => {
+        if (error2?.code === "ANONYMOUS_LIMITED") anonymousLimitedUntil = now() + anonymousLimitCooldownMs;
+        return error2;
+      };
+      async function resolveOne(vid, options = {}) {
+        throwIfAborted2(options.signal);
+        if (now() < anonymousLimitedUntil) {
+          throw Object.assign(new Error("openhongguo \u533F\u540D\u8BBE\u5907\u6682\u65F6\u53D7\u9650\uFF0C\u5DF2\u8DF3\u8FC7\u672C\u6B21\u8BF7\u6C42"), {
+            code: "ANONYMOUS_LIMITED",
+            cooldown: true
+          });
+        }
+        const client = await withAbort(getClient(), options.signal);
+        let result;
+        try {
+          result = await withAbort(client.resolvePlayback(String(vid)), options.signal);
+        } catch (error2) {
+          throwIfAborted2(options.signal);
+          noteFailure(error2);
+          throw error2;
+        }
+        const playback = result?.playback;
+        if (!playback || !Array.isArray(playback.streams) || !playback.streams.length) {
+          throw Object.assign(new Error("openhongguo \u672A\u8FD4\u56DE\u53EF\u64AD\u653E\u7247\u6E90"), { code: "MISSING_MODEL" });
+        }
+        const contentKey = result.contentKey?.key || "";
+        if (playback.protected && !/^[a-f0-9]{32}$/i.test(contentKey)) {
+          throw Object.assign(new Error("openhongguo \u672A\u8FD4\u56DE\u6709\u6548\u5185\u5BB9\u5BC6\u94A5"), { code: "INVALID_RESPONSE" });
+        }
+        const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true);
+        const candidates = rows.flatMap((row) => candidateFrom(row.stream, playback, contentKey || null, vid));
+        if (!candidates.length) throw Object.assign(new Error("openhongguo \u672A\u8FD4\u56DE\u6709\u6548\u89C6\u9891\u5730\u5740"), { code: "MISSING_MODEL" });
+        return { ...candidates[0], candidates };
+      }
+      function resolve(vid, options = {}) {
+        let started = false;
+        let rejectWaiting;
+        const cancelled = new Promise((resolve2, reject) => {
+          rejectWaiting = reject;
+        });
+        const cancelWaiting = () => {
+          if (!started) rejectWaiting(abortError2(options.signal));
+        };
+        options.signal?.addEventListener("abort", cancelWaiting, { once: true });
+        const task = pending.then(async () => {
+          started = true;
+          options.signal?.removeEventListener("abort", cancelWaiting);
+          throwIfAborted2(options.signal);
+          activeSignal = options.signal;
+          try {
+            return await resolveOne(vid, options);
+          } finally {
+            activeSignal = void 0;
+          }
+        });
+        pending = task.catch(() => {
+        });
+        if (options.signal?.aborted) cancelWaiting();
+        return Promise.race([task, cancelled]);
+      }
+      return { resolve };
+    }
+    var provider = createOpenhongguoSource();
+    module2.exports = {
+      profilePath,
+      axiosTransport,
+      createLazyClient,
+      selectStreams,
+      candidateFrom,
+      createOpenhongguoSource,
+      fetchPlayUrlSingle: (...args) => provider.resolve(...args)
+    };
   }
 });
 
@@ -21426,6 +21914,7 @@ var { URL: URL2 } = require("node:url");
 var { normalizeDownloadQuality } = require_download_quality();
 var { isPublicMediaUrl, webMediaRequestOptions } = require_web_media_guard();
 var { abortError, throwIfAborted } = require_request_signal();
+var playbackSourceOrder = require_source_order();
 var API = "https://api5-normal-sinfonlineb.fqnovel.com";
 var UA = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)";
 var VIDEO_REFERER = "https://novelquickapp.com/";
@@ -21671,11 +22160,11 @@ async function fetchPublicFallbackPlayUrl(vid, signal) {
   throwIfAborted(signal);
   const payload = response?.data;
   if (response?.status !== 200 || !payload || typeof payload !== "object" || Number(payload.base_resp?.StatusCode ?? payload.code ?? 0) !== 0) {
-    const error = new Error("\u5B98\u7F51\u516C\u5F00\u515C\u5E95\u63A5\u53E3\u672A\u8FD4\u56DE\u6709\u6548\u7247\u6E90");
+    const error2 = new Error("\u5B98\u7F51\u516C\u5F00\u515C\u5E95\u63A5\u53E3\u672A\u8FD4\u56DE\u6709\u6548\u7247\u6E90");
     const upstreamCode = String(payload?.error || "").trim().slice(0, 80);
-    error.code = upstreamCode === "public_fallback_unavailable" ? "PUBLIC_ACCESS_LIMITED" : response?.status >= 400 ? `HTTP_${response.status}` : "NO_PLAYABLE_SOURCE";
-    if (upstreamCode) error.upstreamCode = upstreamCode;
-    throw error;
+    error2.code = upstreamCode === "public_fallback_unavailable" ? "PUBLIC_ACCESS_LIMITED" : response?.status >= 400 ? `HTTP_${response.status}` : "NO_PLAYABLE_SOURCE";
+    if (upstreamCode) error2.upstreamCode = upstreamCode;
+    throw error2;
   }
   let media;
   try {
@@ -21743,13 +22232,13 @@ async function fetchPlayUrlFromWeb(vid, sid, onFailure, signal) {
   try {
     const publicFallback = await fetchPublicFallbackPlayUrl(vid, signal);
     if (publicFallback) return publicFallback;
-  } catch (error) {
+  } catch (error2) {
     throwIfAborted(signal);
-    if (error.code === "PUBLIC_ACCESS_LIMITED") {
-      onFailure?.(error);
+    if (error2.code === "PUBLIC_ACCESS_LIMITED") {
+      onFailure?.(error2);
       return null;
     }
-    lastErr = error;
+    lastErr = error2;
   }
   for (const url of candidates) {
     throwIfAborted(signal);
@@ -21894,8 +22383,8 @@ async function resolveSeriesId(shareUrl) {
       bodyText = typeof res.data === "string" ? res.data : "";
       break;
     }
-  } catch (error) {
-    const reason = controller.signal.aborted ? "\u5206\u4EAB\u94FE\u63A5\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : `\u5206\u4EAB\u94FE\u63A5\u52A0\u8F7D\u5931\u8D25\uFF1A${error.message || "\u8BF7\u68C0\u67E5\u94FE\u63A5\u540E\u91CD\u8BD5"}`;
+  } catch (error2) {
+    const reason = controller.signal.aborted ? "\u5206\u4EAB\u94FE\u63A5\u52A0\u8F7D\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5" : `\u5206\u4EAB\u94FE\u63A5\u52A0\u8F7D\u5931\u8D25\uFF1A${error2.message || "\u8BF7\u68C0\u67E5\u94FE\u63A5\u540E\u91CD\u8BD5"}`;
     throw new Error(reason);
   } finally {
     clearTimeout(timer);
@@ -21921,21 +22410,21 @@ async function fetchEpisodeList(seriesId, options = {}) {
     async () => {
       try {
         return await fetchEpisodeListFresh(seriesId, { deadline: Number(options.deadline) || 0 });
-      } catch (error) {
-        if (!/^\d{1,30}$/.test(String(seriesId))) throw error;
+      } catch (error2) {
+        if (!/^\d{1,30}$/.test(String(seriesId))) throw error2;
         try {
           return await require_hongguo_creator_album().fetchCreatorAlbum(seriesId, { deadline: Date.now() + 5e3 });
         } catch {
-          throw error;
+          throw error2;
         }
       }
     },
     { force: options.force === true }
   );
 }
-function describeWebLoadError(error) {
-  const message = String(error?.message || "");
-  if (error?.code === "ERR_CANCELED" || /aborted|canceled|timeout|ECONNABORTED|ETIMEDOUT/i.test(message)) {
+function describeWebLoadError(error2) {
+  const message = String(error2?.message || "");
+  if (error2?.code === "ERR_CANCELED" || /aborted|canceled|timeout|ECONNABORTED|ETIMEDOUT/i.test(message)) {
     return "\u52A0\u8F7D\u8D85\u65F6\u6216\u8FDE\u63A5\u4E2D\u65AD";
   }
   return message || "\u52A0\u8F7D\u5931\u8D25";
@@ -21965,9 +22454,9 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
   const first = race(1500, true).then((value) => {
     firstValue = value;
     return value;
-  }, (error) => {
-    firstError = error;
-    throw error;
+  }, (error2) => {
+    firstError = error2;
+    throw error2;
   });
   const hedge = (async () => {
     const wait = deadline ? Math.min(600, Math.max(0, deadline - Date.now())) : 600;
@@ -21979,8 +22468,8 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
   try {
     return await Promise.any([first, hedge]);
   } catch (aggregate) {
-    const nested = (aggregate.errors || [aggregate]).flatMap((error) => error?.errors || [error]);
-    const second = nested.find((error) => error !== firstError) || nested[0] || aggregate;
+    const nested = (aggregate.errors || [aggregate]).flatMap((error2) => error2?.errors || [error2]);
+    const second = nested.find((error2) => error2 !== firstError) || nested[0] || aggregate;
     throw new Error(`${describeWebLoadError(firstError)}\uFF1B\u91CD\u8BD5\u5931\u8D25\uFF1A${describeWebLoadError(second)}`);
   }
 }
@@ -21988,8 +22477,8 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0 } = {}) {
   let webError;
   try {
     return await fetchEpisodeListFromWeb(seriesId, deadline);
-  } catch (error) {
-    webError = error;
+  } catch (error2) {
+    webError = error2;
   }
   const body = {
     biz_param: DETAIL_BIZ_PARAM,
@@ -22113,75 +22602,52 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const contentType = ["1001", "1004"].includes(String(options.content_type || options.contentType)) ? String(options.content_type || options.contentType) : "1004";
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : void 0;
     const sdkFresh = options.sdkFresh === true;
-    const cacheKey = `play:${sid || ""}:${vid}${quality === "auto" ? "" : `:${quality}`}${contentType === "1004" ? "" : `:type-${contentType}`}${skipWeb ? ":fallback" : ""}${allowLowerQuality ? ":lower-quality" : ""}${options.preferSdk ? ":sdk-first" : ""}${options.parallelSdk ? ":parallel-sdk" : ""}`;
-    const result = await cachedRequest(cacheKey, 3e4, (signal) => quality === "auto" ? fetchPlayUrlFresh(
+    const sourceOrder = playbackSourceOrder.getSourceOrder();
+    const cacheKey = `play:${sid || ""}:${vid}${quality === "auto" ? "" : `:${quality}`}${contentType === "1004" ? "" : `:type-${contentType}`}${skipWeb ? ":fallback" : ""}${allowLowerQuality ? ":lower-quality" : ""}:order-${sourceOrder.join("-")}`;
+    const result = await cachedRequest(cacheKey, 3e4, (signal) => fetchPlayUrlFresh(
       vid,
       sid,
       skipWeb,
       signal,
-      options.preferSdk === true,
-      options.parallelSdk === true,
+      quality,
+      allowLowerQuality,
       contentType,
       options.sdkPriority === true,
       sdkBatchVids,
       sdkFresh
-    ) : require_app_source().fetchAppPlayUrl(String(vid), {
-      quality,
-      allowLowerQuality,
-      preferSdk: options.preferSdk === true,
-      parallelSdk: options.parallelSdk === true,
-      sdkPriority: options.sdkPriority === true,
-      contentType,
-      sdkBatchVids,
-      sdkFresh,
-      signal
-    }).catch(async (error) => {
-      throwIfAborted(signal);
-      if (error.code === "ERR_CANCELED") throw error;
-      const sources = [sourceFailure("app", error)];
-      if (allowLowerQuality && !skipWeb) {
-        let webError;
-        const web = await fetchPlayUrlFromWeb(vid, sid, (failure) => {
-          webError = failure;
-        }, signal);
-        throwIfAborted(signal);
-        if (web?.url) return web;
-        if (webError) sources.push(sourceFailure("web", webError));
-      }
-      throw unavailableSources(sources, allowLowerQuality ? "auto" : quality);
-    }), options);
+    ), options);
     throwIfAborted(options.signal);
     if (skipWeb && result.source === "web" && responseCache.get(cacheKey)?.value === result) responseCache.delete(cacheKey);
     return result;
-  } catch (error) {
-    if (options.signal?.aborted) error = abortError(options.signal);
-    if (error.code === "ERR_CANCELED") return { url: null, spadeA: null, codec: null, error: "\u5DF2\u53D6\u6D88 App \u7247\u6E90\u8BF7\u6C42", code: "ERR_CANCELED" };
+  } catch (error2) {
+    if (options.signal?.aborted) error2 = abortError(options.signal);
+    if (error2.code === "ERR_CANCELED") return { url: null, spadeA: null, codec: null, error: "\u5DF2\u53D6\u6D88 App \u7247\u6E90\u8BF7\u6C42", code: "ERR_CANCELED" };
     return {
       url: null,
       spadeA: null,
       codec: null,
-      error: error.message,
-      ...error.code === "ETIMEDOUT" ? { code: error.code } : {},
-      ...error.code === "SOURCE_UNAVAILABLE" ? { code: error.code, sources: error.sources } : {}
+      error: error2.message,
+      ...error2.code === "ETIMEDOUT" ? { code: error2.code } : {},
+      ...error2.code === "SOURCE_UNAVAILABLE" ? { code: error2.code, sources: error2.sources } : {}
     };
   }
 }
-function sourceFailure(source, error) {
-  const failure = classifySourceFailure(source, error);
-  if (!error?.sdkFailure || failure.code === "ERR_CANCELED") return failure;
-  return { ...failure, sdkFailure: true, message: `${failure.message}\uFF1B${error.sdkFailure.message}` };
+function sourceFailure(source, error2) {
+  const failure = classifySourceFailure(source, error2);
+  if (!error2?.sdkFailure || failure.code === "ERR_CANCELED") return failure;
+  return { ...failure, sdkFailure: true, message: `${failure.message}\uFF1B${error2.sdkFailure.message}` };
 }
-function classifySourceFailure(source, error) {
-  const message = String(error?.message || "");
-  const code = String(error?.code || "");
+function classifySourceFailure(source, error2) {
+  const message = String(error2?.message || "");
+  const code = String(error2?.code || "");
   if (code === "ERR_CANCELED") return { source, code, message: "\u5DF2\u53D6\u6D88 App \u7247\u6E90\u8BF7\u6C42" };
   if (code === "PUBLIC_ACCESS_LIMITED" || code === "public_fallback_unavailable" || code === "protected_playback_unavailable") {
     return { source, code: "PUBLIC_ACCESS_LIMITED", message: "\u5B98\u7F51\u516C\u5F00\u7247\u6E90\u4E0D\u63D0\u4F9B\u672C\u96C6\uFF0C\u9700\u5728\u5B98\u65B9 App \u89C2\u770B" };
   }
   const networkDetails = { DNS: "DNS \u89E3\u6790\u5931\u8D25", CONNECTION: "\u8FDE\u63A5\u5931\u8D25", TLS: "TLS \u8BC1\u4E66\u6216\u63E1\u624B\u5931\u8D25" };
-  const network = typeof error?.networkFailure === "string" && Object.hasOwn(networkDetails, error.networkFailure) ? { networkFailure: error.networkFailure } : {};
+  const network = typeof error2?.networkFailure === "string" && Object.hasOwn(networkDetails, error2.networkFailure) ? { networkFailure: error2.networkFailure } : {};
   if (code === "DEVICE_REGISTRATION_FAILED") {
-    const reason = String(error.registrationFailure || "");
+    const reason = String(error2.registrationFailure || "");
     const safeReason = /^(?:TIMEOUT|NETWORK_ERROR|EMPTY_RESPONSE|INVALID_RESPONSE|BUSINESS_REJECTED|SECURITY_BLOCKED|HTTP_[3-5]\d{2})$/.test(reason) ? reason : "INVALID_RESPONSE";
     const descriptions = {
       TIMEOUT: "\u8BF7\u6C42\u8D85\u65F6",
@@ -22201,10 +22667,10 @@ function classifySourceFailure(source, error) {
       message: `\u533F\u540D\u64AD\u653E\u8BBE\u5907\u6CE8\u518C\u5931\u8D25${detail ? `\uFF08${detail}\uFF09` : ""}${transient ? "\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\uFF0C10 \u79D2\u540E\u91CD\u8BD5" : "\uFF1B\u672C\u673A\u51B7\u5374 10 \u79D2\u540E\u53EF\u624B\u52A8\u91CD\u8BD5\uFF0C\u4E0A\u6E38\u4F55\u65F6\u6062\u590D\u6682\u65E0\u6CD5\u786E\u8BA4"}`
     };
   }
-  const status = Number(error?.status || error?.response?.status || message.match(/HTTP\s+(\d{3})/)?.[1]);
+  const status = Number(error2?.status || error2?.response?.status || message.match(/HTTP\s+(\d{3})/)?.[1]);
   if (status >= 300 && status <= 599) return { source, code: `HTTP_${status}`, message: `\u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${status}\uFF09` };
   if (code === "SECURITY_BLOCKED" || code.startsWith("ERR_WEB_MEDIA_")) return { source, code: "SECURITY_BLOCKED", message: "\u7247\u6E90\u5730\u5740\u88AB\u5B89\u5168\u6821\u9A8C\u963B\u6B62" };
-  if (code === "EMPTY_RESPONSE" || error?.emptyResponse || /接口返回空响应/.test(message)) {
+  if (code === "EMPTY_RESPONSE" || error2?.emptyResponse || /接口返回空响应/.test(message)) {
     return { source, code: "EMPTY_RESPONSE", message: "\u64AD\u653E\u63A5\u53E3\u8FD4\u56DE\u7A7A\u54CD\u5E94\uFF0C\u539F\u56E0\u5C1A\u672A\u786E\u8BA4" };
   }
   if (["ECONNABORTED", "ETIMEDOUT", "TIMEOUT"].includes(code) || /超时|timeout/i.test(message)) return { source, code: "TIMEOUT", message: "\u8BF7\u6C42\u8D85\u65F6" };
@@ -22215,7 +22681,8 @@ function classifySourceFailure(source, error) {
     message: network.networkFailure ? `${networkDetails[network.networkFailure]}\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5` : "\u7F51\u7EDC\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
   };
   if (code === "PREVIEW_ONLY") return { source, code, message: "\u7F51\u9875\u4EC5\u63D0\u4F9B\u9884\u89C8\uFF0C\u672A\u4F5C\u4E3A\u5B8C\u6574\u7247\u6E90" };
-  if (code === "QUALITY_UNAVAILABLE") return { source, code, message: ["720p", "1080p"].includes(error?.quality) ? `\u672C\u96C6\u6682\u65E0\u5C3A\u5BF8\u53EF\u786E\u8BA4\u4E14\u6EE1\u8DB3 ${error.quality} \u7684 H.264/HEVC \u7247\u6E90\uFF0C\u672A\u964D\u7EA7` : "\u672A\u53D6\u5F97\u6EE1\u8DB3\u6240\u9009\u6E05\u6670\u5EA6\u7684\u7247\u6E90\uFF0C\u672A\u964D\u7EA7" };
+  if (code === "ANONYMOUS_LIMITED") return { source, code, message: "\u533F\u540D\u8BBE\u5907\u6682\u65F6\u53D7\u9650\uFF0C\u5DF2\u77ED\u6682\u8DF3\u8FC7\u8BE5\u6765\u6E90" };
+  if (code === "QUALITY_UNAVAILABLE") return { source, code, message: ["720p", "1080p"].includes(error2?.quality) ? `\u672C\u96C6\u6682\u65E0\u5C3A\u5BF8\u53EF\u786E\u8BA4\u4E14\u6EE1\u8DB3 ${error2.quality} \u7684 H.264/HEVC \u7247\u6E90\uFF0C\u672A\u964D\u7EA7` : "\u672A\u53D6\u5F97\u6EE1\u8DB3\u6240\u9009\u6E05\u6670\u5EA6\u7684\u7247\u6E90\uFF0C\u672A\u964D\u7EA7" };
   if (code === "NO_COMPATIBLE_SOURCE") return { source, code, message: "\u672C\u96C6\u6682\u672A\u63D0\u4F9B\u517C\u5BB9\u7684 H.264/HEVC \u7247\u6E90" };
   if (code === "BUSINESS_REJECTED") return { source, code, message: "\u63A5\u53E3\u6682\u65F6\u62D2\u7EDD\u672C\u6B21\u8BF7\u6C42" };
   if (code === "MISSING_MODEL" || /未返回目录数据/.test(message)) return { source, code: "MISSING_MODEL", message: "\u63A5\u53E3\u672A\u8FD4\u56DE\u672C\u96C6\u7247\u6E90\u6A21\u578B" };
@@ -22223,61 +22690,112 @@ function classifySourceFailure(source, error) {
   return { source, code: "NO_PLAYABLE_SOURCE", message: "\u6682\u672A\u53D6\u5F97\u6709\u6548\u7247\u6E90" };
 }
 function unavailableSources(sources, quality = "auto") {
-  const names = { web: "\u7F51\u9875", app: "App", api: "\u65E7\u63A5\u53E3" };
+  const names = { web: "\u7F51\u9875", app: "App", sdk: "SDK", openhongguo: "openhongguo", api: "\u65E7\u63A5\u53E3" };
   const publicLimited = sources.some((item) => item.code === "PUBLIC_ACCESS_LIMITED");
   const sdkFailure = sources.find((item) => item.sdkFailure);
   const message = sdkFailure ? `\u672C\u96C6\u53D6\u6E90\u5931\u8D25${quality === "auto" ? "" : `\uFF08\u6240\u9009\u6E05\u6670\u5EA6 ${quality}\uFF0C\u672A\u964D\u7EA7\uFF09`}\uFF1A${sdkFailure.message}${publicLimited ? "\uFF1B\u5B98\u7F51\u516C\u5F00\u7247\u6E90\u4E5F\u4E0D\u63D0\u4F9B\u672C\u96C6" : ""}\u3002\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u5728\u5B98\u65B9 App \u786E\u8BA4\u53EF\u64AD\u60C5\u51B5\u3002` : publicLimited ? `\u5B98\u7F51\u516C\u5F00\u7247\u6E90\u4E0D\u63D0\u4F9B\u672C\u96C6\uFF0C\u5F53\u524D App \u53D6\u6E90\u4E5F\u672A\u8FD4\u56DE\u5B8C\u6574\u5730\u5740\u3002\u8BF7\u7A0D\u540E\u91CD\u8BD5\uFF1B\u82E5\u8BE5\u96C6\u53EA\u5BF9\u5B98\u65B9 App \u5F00\u653E\uFF0C\u8BF7\u5728\u5B98\u65B9 App \u89C2\u770B\u3002` : `\u672C\u96C6\u53D6\u6E90\u5931\u8D25${quality === "auto" ? "" : `\uFF08\u6240\u9009\u6E05\u6670\u5EA6 ${quality}\uFF0C\u672A\u964D\u7EA7\uFF09`}\uFF1A${sources.map((item) => `${names[item.source]}\uFF1A${item.message}`).join("\uFF1B")}\u3002\u8BF7\u91CD\u8BD5\u6216\u5728\u5B98\u65B9 App \u786E\u8BA4\u53EF\u64AD\u60C5\u51B5\u3002`;
-  const error = new Error(message);
-  error.code = "SOURCE_UNAVAILABLE";
-  error.sources = sources;
-  return error;
+  const error2 = new Error(message);
+  error2.code = "SOURCE_UNAVAILABLE";
+  error2.sources = sources;
+  return error2;
 }
-async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, preferSdk = false, parallelSdk = false, contentType = "1004", sdkPriority = false, sdkBatchVids = void 0, sdkFresh = false) {
+async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = "auto", allowLowerQuality = false, contentType = "1004", sdkPriority = false, sdkBatchVids = void 0, sdkFresh = false) {
   throwIfAborted(signal);
   const sources = [];
-  try {
-    const result = await require_app_source().fetchAppPlayUrl(String(vid), {
-      preferSdk,
-      parallelSdk,
-      sdkPriority,
-      contentType,
-      sdkBatchVids,
-      sdkFresh,
-      signal
-    });
-    throwIfAborted(signal);
-    return result;
-  } catch (error) {
-    throwIfAborted(signal);
-    if (error.code === "ERR_CANCELED") throw error;
-    sources.push(sourceFailure("app", error));
+  const requestedOrder = playbackSourceOrder.getSourceOrder();
+  let order = skipWeb ? [...requestedOrder.filter((item) => item !== "web"), "web"] : requestedOrder;
+  if (quality !== "auto" && allowLowerQuality && order.includes("web")) {
+    order = [...order.filter((item) => item !== "web"), "web"];
   }
-  const web = !skipWeb && await fetchPlayUrlFromWeb(vid, sid, (error) => sources.push(sourceFailure("web", error)), signal);
-  throwIfAborted(signal);
-  if (web && web.url) return web;
-  const body = {
-    biz_param: MODEL_BIZ_PARAM,
-    dr_scene: "preload",
-    mixed_video_id_map: { "1004": [vid] }
+  const fetchApp = async () => {
+    try {
+      return await require_app_source().fetchAppPlayUrl(String(vid), {
+        quality,
+        allowLowerQuality,
+        allowV8: true,
+        allowSdk: false,
+        sdkPriority,
+        contentType,
+        signal
+      });
+    } catch (error2) {
+      throwIfAborted(signal);
+      if (error2.code === "ERR_CANCELED") throw error2;
+      sources.push(sourceFailure("app", error2));
+    }
+    const body = {
+      biz_param: MODEL_BIZ_PARAM,
+      dr_scene: "preload",
+      mixed_video_id_map: { "1004": [vid] }
+    };
+    try {
+      const j = await apiCall("/novel/player/multi_video_model/preload/v1", body, 1, 6e3, 0, signal);
+      throwIfAborted(signal);
+      const item = j?.data?.[vid] || {};
+      const [url, spadeA, codec] = parseModelVideo(item.video_model);
+      if (url) return { url, spadeA, codec, source: "api", vid: String(vid), userAgent: UA };
+      sources.push(sourceFailure("api"));
+    } catch (e) {
+      throwIfAborted(signal);
+      if (e.code === "ERR_CANCELED") throw e;
+      sources.push(sourceFailure("api", e));
+    }
+    return null;
   };
-  try {
-    const j = await apiCall("/novel/player/multi_video_model/preload/v1", body, 1, 6e3, 0, signal);
+  for (const provider of order) {
     throwIfAborted(signal);
-    const item = j?.data?.[vid] || {};
-    const [url, spadeA, codec] = parseModelVideo(item.video_model);
-    if (url) return { url, spadeA, codec, source: "api", vid: String(vid), userAgent: UA };
-    sources.push(sourceFailure("api"));
-  } catch (e) {
-    throwIfAborted(signal);
-    if (e.code === "ERR_CANCELED") throw e;
-    sources.push(sourceFailure("api", e));
+    if (provider === "app") {
+      const result = await fetchApp();
+      if (result?.url) return result;
+    } else if (provider === "sdk") {
+      try {
+        const result = await require_app_source().fetchAppPlayUrl(String(vid), {
+          quality,
+          allowLowerQuality,
+          allowV8: false,
+          allowSdk: true,
+          preferSdk: true,
+          parallelSdk: true,
+          sdkPriority: sdkPriority === true,
+          contentType,
+          sdkBatchVids,
+          sdkFresh,
+          signal
+        });
+        throwIfAborted(signal);
+        if (result?.url) return result;
+      } catch (error2) {
+        throwIfAborted(signal);
+        if (error2.code === "ERR_CANCELED") throw error2;
+        sources.push(sourceFailure("sdk", error2));
+      }
+    } else if (provider === "web") {
+      if (quality !== "auto" && !allowLowerQuality) {
+        sources.push({ source: "web", code: "QUALITY_UNAVAILABLE", message: `\u672A\u9009\u62E9\u5141\u8BB8\u964D\u7EA7\u5230\u5B98\u7F51\u516C\u5F00\u7247\u6E90\uFF08${quality}\uFF09` });
+        continue;
+      }
+      const web = await fetchPlayUrlFromWeb(vid, sid, (error2) => sources.push(sourceFailure("web", error2)), signal);
+      throwIfAborted(signal);
+      if (web?.url) return web;
+    } else if (provider === "openhongguo") {
+      try {
+        const result = await require_openhongguo_source().fetchPlayUrlSingle(String(vid), {
+          quality,
+          allowLowerQuality,
+          signal
+        });
+        throwIfAborted(signal);
+        if (result?.url) return result;
+        sources.push(sourceFailure("openhongguo"));
+      } catch (error2) {
+        throwIfAborted(signal);
+        if (error2.code === "ERR_CANCELED") throw error2;
+        sources.push(sourceFailure("openhongguo", error2));
+      }
+      if (error.code === "DEVICE_REJECTED") throw unavailableSources([{ source: "openhongguo", code: "DEVICE_REJECTED", message: "\u8BBE\u5907\u88AB\u62D2\u7EDD" }], quality);
+    }
   }
-  if (skipWeb) {
-    const lastWeb = await fetchPlayUrlFromWeb(vid, sid, (error) => sources.push(sourceFailure("web", error)), signal);
-    throwIfAborted(signal);
-    if (lastWeb?.url) return lastWeb;
-  }
-  throw unavailableSources(sources);
+  throw unavailableSources(sources, allowLowerQuality ? "auto" : quality);
 }
 function avBase64Decode(s) {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

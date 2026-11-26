@@ -3,10 +3,13 @@
 // The platform adapters (im/platforms/) own the wire; this module owns pairing,
 // routing, cards and the send queues. Only the dsh holding the team lock connects.
 import { randomBytes, randomUUID } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../files.js'
 import { viewCardText } from '../parts.js'
+import { openSessions } from '../threads.js'
+import { cleanIdleDays, IDLE_BOT_PASS_LIMIT, idleDaysOf, judge } from './idle-bots.js'
 import { imPlatform, IM_PLATFORMS } from '../../shared/im-platforms.js'
 import { REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { adapters } from './platforms/index.js'
@@ -17,6 +20,10 @@ import { checkWorkFile, readWorkFile } from './work-files.js'
 import { nameProblem } from '../../shared/mentions.js'
 
 const RECONCILE_MS = 15_000
+// Unused chat Bots are looked for this long after the host starts (the schedule service
+// and the Session list are up by then) and then this often.
+const IDLE_BOTS_FIRST_MS = 10 * 60_000
+const IDLE_BOTS_EVERY_MS = 6 * 60 * 60_000
 // How often Settings → IM re-reads the unlinked dsh-im accounts; describing a Feishu
 // account asks Feishu, so it is not repeated on every reconcile.
 const AVAILABLE_MS = 60_000
@@ -875,6 +882,8 @@ export function install(rt) {
     const raw = String((chat.kind === 'group' ? chat.title : chat.title || senderName) ?? '').replace(/[@`\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
     return raw === '' ? `${label} ${chatKey.slice(-4)}` : nameProblem(raw) === undefined ? raw : `${label} ${raw}`
   }
+  // idle-bots.js recognises a Bot nobody edited by this exact text (`MADE_INSTRUCTIONS`): change one, change both,
+  // or unused chat Bots quietly stop being cleaned up.
   const chatBotInstructions = (conn, chat) => `You answer one ${platformLabel(conn)} ${chat.kind === 'group' ? 'group chat' : 'private chat'}; its messages come from the people in it, so reply in their language. When the work needs the rest of the team, pass it on with message_bot and tell the chat what you passed on.`
   // Feishu chat and open ids, which chat Bots were named after before names were read.
   const ID_NAME = /^o[cnu]_[0-9a-z]+$/i
@@ -926,6 +935,186 @@ export function install(rt) {
       // The chat then gets the unbound reply and can still be bound by hand.
       rt.warn('ds-bot: no Bot made for the %s chat %s: %s', conn.platform, chatKey, error?.message ?? error)
     }
+  }
+
+  // ----------------------------------------------------------- unused chat Bots
+  // A Bot made for a chat that never held a conversation is deleted once its chat has been
+  // quiet for the connection's `idleBotDays` (idle-bots.js decides, per Bot). The Bot's
+  // Sessions and memory are archived by `deleteBot`; the chat stays registered with no
+  // binding, so the next message that reaches it makes a new Bot as for any new chat.
+  // Bots that were used are only listed, never deleted.
+  const idleLogFile = join(rt.home, 'im-idle-bots.log')
+  const botUsedElsewhere = (botId, conn, chatKey) => state.mainBotIds.includes(botId)
+    || Object.values(connections()).some(other => other.botId === botId
+      || Object.entries(other.chats ?? {}).some(([key, chat]) => chat.target?.botId === botId && !(other.id === conn.id && key === chatKey)))
+    || Object.values(state.rooms ?? {}).some(room => room.members?.includes(botId))
+  const sessionsOfBot = (bot) => [...new Set([bot.id, rt.chatOf(bot.id), ...(bot.segments ?? []).map(segment => segment.sessionId), ...openSessions(bot)].filter(Boolean))]
+  // What the Session list, the schedule list and the connections say right now.
+  const idleFacts = async () => {
+    const listed = new Map()
+    let rows
+    try {
+      rows = (await ctx.sessionController.list({}, AbortSignal.timeout(60_000))).items ?? []
+    } catch (error) {
+      return { problem: `the Session list could not be read: ${error?.message ?? error}` }
+    }
+    for (const row of rows) listed.set(row.sessionId, row)
+    let tasks = []
+    let available = false
+    try {
+      const view = await rt.scheduleEndpoint('schedules', {})
+      available = view.available === true
+      tasks = view.tasks ?? []
+    } catch (error) {
+      rt.warn('ds-bot: scheduled tasks could not be read for the unused chat Bot check: %s', error?.message ?? error)
+    }
+    return { listed, tasks, available }
+  }
+  const judgeChat = (conn, chatKey, now, facts) => {
+    const chat = conn.chats?.[chatKey]
+    const bot = chat?.target?.botId === undefined ? undefined : rt.botOf(chat.target.botId)
+    if (chat === undefined || bot === undefined) return undefined
+    const ids = sessionsOfBot(bot)
+    const verdict = judge({
+      conn,
+      chat,
+      bot,
+      now,
+      ready: statuses.get(conn.id)?.state === 'ready' && conn.enabled !== false,
+      main: rt.isMain(bot.id),
+      shared: botUsedElsewhere(bot.id, conn, chatKey),
+      busy: busyOf({ botId: bot.id }),
+      sessions: ids.map(id => facts.listed.get(id)),
+      sessionCount: ids.length,
+      parts: (bot.segments ?? []).length > 0 || (bot.openParts ?? []).length > 0,
+      schedules: { available: facts.available, tasks: facts.tasks.filter(task => task.botId === bot.id) },
+    })
+    return { ...verdict, conn, chatKey, chat, bot }
+  }
+  // What the cleanup would do now, without doing it. `delete`: the Bots it would remove.
+  // `history`: Bots made for a chat that has been quiet past the limit but did hold a
+  // conversation, which it never deletes. `waiting`: quiet past the limit, but something
+  // could not be confirmed yet (a task, a running turn, the connection, the Session list).
+  const WAITING = new Set(['unknown-session', 'busy', 'scheduled', 'schedule-unknown', 'connection-not-ready'])
+  const idleBotReport = async (now = Date.now()) => {
+    const facts = await idleFacts()
+    if (facts.problem !== undefined) return { problem: facts.problem, delete: [], history: [], waiting: [] }
+    const out = { delete: [], history: [], waiting: [], scheduleKnown: facts.available }
+    for (const conn of Object.values(connections())) {
+      for (const chatKey of Object.keys(conn.chats ?? {})) {
+        const entry = judgeChat(conn, chatKey, now, facts)
+        if (entry === undefined) continue
+        const group = entry.verdict === 'delete' ? out.delete : entry.reason === 'has-conversation' ? out.history : WAITING.has(entry.reason) ? out.waiting : undefined
+        group?.push({ connection: conn.id, platform: conn.platform, chatKey, chat: entry.chat.title ?? chatKey, botId: entry.bot.id, bot: entry.bot.name, idleDays: entry.idleDays, reason: entry.reason })
+      }
+    }
+    return out
+  }
+  // Written before the Bot goes and without waiting, so no await separates the log from the deletion.
+  const writeIdleLog = (line) => {
+    try {
+      appendFileSync(idleLogFile, `${JSON.stringify(line)}\n`)
+    } catch (error) {
+      rt.warn('ds-bot: the unused chat Bot log could not be written: %s', error?.message ?? error)
+    }
+  }
+  let cleaning
+  // One pass: at most IDLE_BOT_PASS_LIMIT Bots, each judged again from fresh state right before it goes.
+  const cleanIdleChatBots = (now = Date.now()) => {
+    cleaning ??= (async () => {
+      if (stopped || rt.readOnly() !== undefined) return { deleted: [] }
+      await rt.load()
+      const facts = await idleFacts()
+      if (facts.problem !== undefined) {
+        rt.warn('ds-bot: unused chat Bots not cleaned up: %s', facts.problem)
+        return { deleted: [], problem: facts.problem }
+      }
+      if (!facts.available && Object.values(connections()).some(conn => idleDaysOf(conn) > 0 && Object.values(conn.chats ?? {}).some(chat => chat.auto === true))) {
+        rt.warn('ds-bot: unused chat Bots not cleaned up: the scheduled tasks cannot be listed, so a Bot with a task could not be told apart')
+      }
+      const deleted = []
+      for (const conn of Object.values(connections())) {
+        for (const chatKey of Object.keys(conn.chats ?? {})) {
+          if (deleted.length >= IDLE_BOT_PASS_LIMIT || stopped) break
+          const first = judgeChat(conn, chatKey, now, facts)
+          if (first?.verdict !== 'delete') continue
+          // A pass can run for minutes, and a Bot used meanwhile (from the Web, by message_bot, through a group
+          // chat) must stay: the Session list and the schedules are read again for this Bot, and nothing awaits
+          // between that last look and the moment the Bot is taken out of its chat.
+          const again = await idleFacts()
+          if (again.problem !== undefined) {
+            rt.warn('ds-bot: unused chat Bots not cleaned up any further: %s', again.problem)
+            return { deleted, problem: again.problem }
+          }
+          const entry = judgeChat(fresh(conn.id) ?? conn, chatKey, Date.now(), again)
+          if (entry?.verdict !== 'delete' || entry.bot.id !== first.bot.id) continue
+          const line = { at: new Date().toISOString(), connection: conn.id, platform: conn.platform, chat: entry.chat.title ?? chatKey, chatKey, botId: entry.bot.id, bot: entry.bot.name, idleDays: entry.idleDays, reason: entry.reason }
+          rt.warn('ds-bot: deleting the unused chat Bot "%s" of the %s chat "%s": %s', line.bot, line.platform, line.chat, line.reason)
+          writeIdleLog(line)
+          // The chat lets go of its Bot first: a message that comes while the Bot is on its way out makes a new one
+          // instead of landing in a Session that is being archived.
+          const { target, botName, auto } = entry.chat
+          delete entry.chat.target
+          delete entry.chat.botName
+          delete entry.chat.auto
+          try {
+            await rt.deleteBot(entry.bot.id)
+          } catch (error) {
+            rt.warn('ds-bot: the unused chat Bot "%s" was not deleted: %s', line.bot, error?.message ?? error)
+            writeIdleLog({ at: new Date().toISOString(), botId: line.botId, bot: line.bot, failed: String(error?.message ?? error).slice(0, 300) })
+            // The Bot stays, so its chat gets it back, unless a new Bot was made for the chat meanwhile.
+            const kept = fresh(conn.id)?.chats?.[chatKey]
+            if (kept !== undefined && kept.target === undefined && rt.botOf(entry.bot.id) !== undefined) Object.assign(kept, { target, botName, auto })
+            continue
+          }
+          // A state adopted from another host may still carry the binding.
+          const chat = fresh(conn.id)?.chats?.[chatKey]
+          if (chat?.target?.botId === entry.bot.id) {
+            delete chat.target
+            delete chat.botName
+            delete chat.auto
+          }
+          await rt.save().catch(error => rt.warn('ds-bot: the chat of the deleted chat Bot "%s" was not saved: %s', line.bot, error?.message ?? error))
+          deleted.push(line)
+        }
+      }
+      return { deleted }
+    })().finally(() => { cleaning = undefined })
+    return cleaning
+  }
+  // The last deletions, newest first, from the log written before each one.
+  const idleBotLog = async (limit = 5) => {
+    let raw
+    try {
+      raw = await readFile(idleLogFile, 'utf8')
+    } catch (error) {
+      // No log: nothing was ever deleted.
+      return []
+    }
+    const rows = []
+    // A `failed` line follows the line of the deletion it undoes, so it comes first when reading backwards.
+    const failed = new Set()
+    for (const line of raw.split('\n').reverse()) {
+      if (rows.length >= limit) break
+      try {
+        if (line.trim() === '') continue
+        const row = JSON.parse(line)
+        if (row.failed !== undefined) failed.add(row.botId)
+        else if (!failed.has(row.botId)) rows.push(row)
+      } catch (error) {
+        // A line cut short by a crash is skipped; the others stand.
+      }
+    }
+    return rows
+  }
+  // The days every connection waits, 0 for never; the connections of one platform when it is named.
+  const setIdleDays = async (days, platform) => {
+    const value = cleanIdleDays(days)
+    const picked = Object.values(connections()).filter(conn => platform === undefined || conn.platform === platform)
+    if (picked.length === 0) throw new Error(platform === undefined ? 'There is no chat app connection yet' : `There is no ${platform} connection`)
+    for (const conn of picked) conn.idleBotDays = value
+    await rt.save()
+    return picked.map(conn => ({ connection: conn.id, platform: conn.platform, idleBotDays: value }))
   }
 
   // Where the adapter can list the chats its bot is in (`chats()` on its handle), each
@@ -1052,6 +1241,8 @@ export function install(rt) {
     msg.signal?.throwIfAborted()
     if (!mayTalk(conn, msg.chat.kind, msg.sender.id)) {
       if (msg.chat.kind === 'group' && !msg.mentioned) return
+      // Someone tried to use the chat's Bot: its chat is not idle (see idle-bots.js).
+      if (conn.chats?.[msg.chat.key] !== undefined) conn.chats[msg.chat.key].seenAt = Date.now()
       if (!requested(conn, msg)) return
       await rt.save()
       await sendText(conn, msg.chat, text('requested'))
@@ -1066,6 +1257,9 @@ export function install(rt) {
     }
     let body = String(msg.text ?? '').trim()
     const chat = conn.chats[msg.chat.key]
+    // Kept in memory and written with the next save; a message that starts a turn also
+    // leaves a Session behind, which keeps the chat's Bot from being cleaned up.
+    chat.seenAt = Date.now()
     // Where a dsh-im chat can be written to unprompted, for im_send and cards.
     if (msg.chat.route !== undefined && JSON.stringify(chat.route) !== JSON.stringify(msg.chat.route)) {
       chat.route = msg.chat.route
@@ -1694,6 +1888,7 @@ export function install(rt) {
     paired: conn.paired ?? [],
     requests: conn.requests ?? [],
     chatBots: conn.chatBots !== false,
+    idleBotDays: idleDaysOf(conn),
     access: { direct: sceneOf(conn, 'direct'), group: sceneOf(conn, 'group') },
     chats: Object.fromEntries(Object.entries(conn.chats ?? {}).map(([key, chat]) => [key, { ...chat }])),
     createdAt: conn.createdAt,
@@ -1784,6 +1979,7 @@ export function install(rt) {
         }
         conn.chatBots = body.chatBots === true
       }
+      if (body.idleBotDays !== undefined) conn.idleBotDays = cleanIdleDays(body.idleBotDays)
       if (body.access !== undefined) {
         const next = { direct: sceneOf(conn, 'direct'), group: sceneOf(conn, 'group') }
         for (const scene of ['direct', 'group']) {
@@ -2137,8 +2333,18 @@ export function install(rt) {
     }, RECONCILE_MS)
     interval.unref?.()
     void rt.load().then(() => sync()).catch(() => {})
+    let idleTimer
+    const sweep = () => { void cleanIdleChatBots().catch(error => rt.warn('ds-bot: unused chat Bots not cleaned up: %s', error?.message ?? error)) }
+    const firstSweep = setTimeout(() => {
+      sweep()
+      idleTimer = setInterval(sweep, IDLE_BOTS_EVERY_MS)
+      idleTimer.unref?.()
+    }, IDLE_BOTS_FIRST_MS)
+    firstSweep.unref?.()
     return () => {
       stopped = true
+      clearTimeout(firstSweep)
+      clearInterval(idleTimer)
       clearInterval(interval)
       resumedOrigins.clear()
       return Promise.all([...runners.keys()].map(stop)).then(async () => {
@@ -2293,5 +2499,5 @@ export function install(rt) {
     }
   }
 
-  Object.assign(rt, { imView, imStatusView, imAvailableView, imViaView, imEndpoint, holdImOrigin, peekImOrigin, dropImOrigin, imChatsOf, imSend, imHistory })
+  Object.assign(rt, { imView, imStatusView, imAvailableView, imViaView, imEndpoint, holdImOrigin, peekImOrigin, dropImOrigin, imChatsOf, imSend, imHistory, imIdleBotReport: idleBotReport, imIdleBotLog: idleBotLog, imCleanIdleBots: cleanIdleChatBots, imSetIdleDays: setIdleDays })
 }
