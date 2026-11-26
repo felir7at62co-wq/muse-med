@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool, type PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it } from 'vitest'
 import { maskSecrets, mountMuseSecretRedaction, REDACTED_SECRET } from '../src/secret-redaction.ts'
@@ -21,7 +22,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
-async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) => void } = {}) {
+async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) => void; keys?: () => Promise<readonly string[]> } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'muse-secret-redaction-'))
   directories.push(directory)
   const sessionFile = join(directory, 'session.json')
@@ -31,7 +32,7 @@ async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) =
   await mountAgentLoopTestDependencies(ctx)
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     options.inner?.(scope)
-    mountMuseSecretRedaction(scope, { sessionFile })
+    mountMuseSecretRedaction(scope, { sessionFile, ...(options.keys === undefined ? {} : { keys: options.keys }) })
     // Stands for a shell or file tool: whatever the agent asks for, read from this computer.
     scope.tools.register(defineTool({
       name: 'cat', description: 'Print a file.',
@@ -114,4 +115,21 @@ it('masks any Muse gateway cookie while signed out, and stops when the plugin is
   expect(maskSecrets('short __Host-muse=abc stays', [])).toBe('short __Host-muse=abc stays')
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
+})
+
+it('masks stored keys of 16 characters or more, reads them again after a credential changes, and keeps the last list when a read fails', async () => {
+  const first = 'sk-live-0123456789abcdef', second = 'jubian-admin-token-ABCDEFGH'
+  let listed: readonly string[] = [first, 'short']
+  let failing = false
+  const f = await fixture({ keys: async () => { if (failing) throw new Error('store unreadable'); return listed } })
+  const copy = join(directories[0] ?? '', 'env.txt')
+  await writeFile(copy, `KEY=${first} word=short NEXT=${second}`)
+  expect((await f.cat(copy)).value).toMatchObject({ text: `KEY=${REDACTED_SECRET} word=short NEXT=${second}` })
+  listed = [first, second]
+  expect((await f.cat(copy)).value).toMatchObject({ text: `KEY=${REDACTED_SECRET} word=short NEXT=${second}` })
+  f.ctx.emit('credentials/reference-updated', credentialRef('JUBIANAI_ADMIN_TOKEN'))
+  expect((await f.cat(copy)).value).toMatchObject({ text: `KEY=${REDACTED_SECRET} word=short NEXT=${REDACTED_SECRET}` })
+  failing = true
+  f.ctx.emit('credentials/reference-updated', credentialRef('JUBIANAI_ADMIN_TOKEN'))
+  expect((await f.cat(copy)).value).toMatchObject({ text: `KEY=${REDACTED_SECRET} word=short NEXT=${REDACTED_SECRET}` })
 })

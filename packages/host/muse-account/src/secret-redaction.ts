@@ -1,12 +1,15 @@
-/** Keeps this Muse's sign-in token out of tool results before they are logged, shown or sent to a model. */
+/** Keeps this Muse's sign-in token and stored keys out of tool results before they are logged, shown or sent to a model. */
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type {} from '@deepseek-ai/dsh-credentials'
 
 /** What stands where a sign-in token was. */
 export const REDACTED_SECRET = '[redacted secret]'
+// A stored key shorter than this is left alone: masking a short common string would damage ordinary output.
+const MIN_KEY_LENGTH = 16
 // The gateway cookie as the session file stores it and as a command prints it; the captured part is the token.
 const MUSE_COOKIE = /__Host-muse=([A-Za-z0-9_-]{16,})/gu
 
@@ -53,10 +56,14 @@ function maskContent(content: ContentBlock[], tokens: readonly string[]): Conten
  * result that holds the token has its canonical value replaced, which the tool renders again; a replacement of the
  * content alone by another listener is then dropped. It does not stop the read itself, and a token an agent encodes
  * before printing it is not recognized.
+ * Stored keys are masked the same way: `keys` lists their values, is read again after any credential changes, and
+ * keeps its last answer when a read fails.
  * @param ctx - Host context with the tool service.
- * @param options - The session file whose token is masked.
+ * @param options - The session file whose token is masked, and the reader of every stored key value.
  */
-export function mountMuseSecretRedaction(ctx: Context, options: { readonly sessionFile: string }): void {
+export function mountMuseSecretRedaction(
+  ctx: Context, options: { readonly sessionFile: string; readonly keys?: () => Promise<readonly string[]> },
+): void {
   // Every token read since this Host started: one replaced by a new sign-in stays masked.
   const seen = new Set<string>()
   const stored = async (): Promise<readonly string[]> => {
@@ -70,11 +77,28 @@ export function mountMuseSecretRedaction(ctx: Context, options: { readonly sessi
     for (const match of text.matchAll(MUSE_COOKIE)) {
       if (match[1] !== undefined) seen.add(match[1])
     }
-    return [...seen].sort((a, b) => b.length - a.length)
+    return [...seen]
+  }
+  let keys: readonly string[] = []
+  let stale = options.keys !== undefined
+  const changed = (): void => { stale = options.keys !== undefined }
+  ctx.on('credentials/record-updated', changed)
+  ctx.on('credentials/reference-updated', changed)
+  const storedKeys = async (): Promise<readonly string[]> => {
+    if (!stale || options.keys === undefined) return keys
+    stale = false
+    try {
+      keys = [...new Set((await options.keys()).filter(key => key.length >= MIN_KEY_LENGTH))]
+    } catch (_error) {
+      // The values could not be listed: keep masking the last list and read again at the next result.
+      stale = true
+      ctx.logger.warn('Muse stored keys could not be listed to mask them in tool results.')
+    }
+    return keys
   }
   ctx.on('tools/post-execute', async (_exec, result, next): Promise<PostToolDecision> => {
     const decision = await next()
-    const tokens = await stored()
+    const tokens = [...await stored(), ...await storedKeys()].sort((a, b) => b.length - a.length)
     const contexts = decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }
     if (decision.kind === 'block') {
       const feedback = maskContent(decision.feedback, tokens)

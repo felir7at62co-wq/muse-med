@@ -133,7 +133,7 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 包主入口导出的 `readMuseSession(file, baseUrl)` 读取显式指定的私有会话文件，并核对配置中的规范化网关 origin。文件不存在或会话属于其他 origin 时返回 null；存储数据格式错误时明确拒绝。Host 集成可复用该读取器，无需挂载账号的模型 provider。返回的 cookie 属于 Host 私有数据，不得进入 Remote 结果、模型消息或发往其他 origin 的请求。[`muse-market/cloud`](../muse-market/README.zh.md#account-bound-cloud) 通过独立的 `sessionFile` 配置使用该读取器。
 
-启用 `maskSignInToken` 后，Host 会在每个工具结果被记录、显示或发送给模型之前，把保存的登录令牌替换成 `[redacted secret]`。这个监听器包在其他所有 `tools/post-execute` 监听器之外，并在每次调用后读取会话文件。它遮掉单独出现的令牌和 `__Host-muse=` cookie 里的令牌、其他长度不少于 16 个字符的 Muse 网关 cookie 值，以及这个 Host 本次运行中保存过的旧令牌。成功结果里含有令牌时，替换其规范值并由工具重新渲染，所以程序化调用方、内容和展示元数据都拿不到它；这种情况下其他监听器只替换内容的结果会被丢弃。失败结果只遮掉文字内容。读取本身不会被阻止：见[已知限制](#known-limitations-and-deferred-work)。
+启用 `maskSignInToken` 后，Host 会在每个工具结果被记录、显示或发送给模型之前，把保存的登录令牌和保存的密钥替换成 `[redacted secret]`。保存的密钥指：API-key 凭据记录的值、模型供应商密钥、名称表明是令牌、密钥、密码或 cookie 的环境变量值，以及 `maskCredentialRefs` 列出的引用；只遮长度不少于 16 个字符的值，凭据有任何变化后会重新读取这份清单。这个监听器包在其他所有 `tools/post-execute` 监听器之外，并在每次调用后读取会话文件。它遮掉单独出现的令牌和 `__Host-muse=` cookie 里的令牌、其他长度不少于 16 个字符的 Muse 网关 cookie 值，以及这个 Host 本次运行中保存过的旧令牌。成功结果里含有令牌时，替换其规范值并由工具重新渲染，所以程序化调用方、内容和展示元数据都拿不到它；这种情况下其他监听器只替换内容的结果会被丢弃。失败结果只遮掉文字内容。读取本身不会被阻止：见[已知限制](#known-limitations-and-deferred-work)。
 
 本地登录、登出和浏览器登录完成后会发送普通 `muse-account/session-changed`；观察到账号状态变化时也会发送。该通知不携带凭据或身份 payload。消费者撤销缓存的私有能力，并重新查询真实当前身份；外部会话文件替换由账号绑定的传输在每次请求时校验。
 
@@ -219,6 +219,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |
 | `generationRecords` | `true` | 提供 `generationJobs`：从管理台副本读已登录账号的生成记录，时限为 `adminRequestTimeoutMs`。 |
 | `maskSignInToken` | `true` | 在每个工具结果被记录或发送给模型之前，替换保存的 Muse 登录令牌。 |
+| `maskSignInToken` | `true` | 在每个工具结果被记录或发送给模型之前，替换保存的 Muse 登录令牌和保存的密钥。 |
+| `maskCredentialRefs` | `[]` | 其保存值也要遮掉的凭据引用。为某个产品功能保存的引用，由挂载该功能的 profile 在这里列出。 |
 | `feedbackExcerptChars` | 1,000 | 每条可选相关请求或回答摘录的可见字数，可设为 100 至 1,200。 |
 | `activityReportIntervalMs` | 30,000 | 同一登录两次使用情况上报的最短间隔，范围 1,000–3,600,000 毫秒。 |
 | `activityRequestTimeoutMs` | 5,000 | 尽力上报使用情况的请求时限，范围 100–30,000 毫秒。 |
