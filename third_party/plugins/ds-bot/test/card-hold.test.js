@@ -312,6 +312,36 @@ test('secret edits stay local and an in-flight save preserves value and scope fo
   assert.equal(count('chief', 'secret', 'request'), 0)
 })
 
+// Muse: a connection's key goes to the connection's own plugin, then the Host is told; the Bot's key store is never sent it.
+test('a connection card saves to the connection first, then says so, and keeps the value for a retry when either fails', async () => {
+  const { actions } = lease()
+  const calls = []
+  let refuse = new Error('The connection refused the key')
+  actions.secretSet = (payload) => { calls.push(['store', payload]) }
+  actions.connectionKeySet = async (connection, value) => { calls.push(['connection', connection, value]); if (refuse) throw refuse }
+  actions.secretConnectionSaved = async (id) => { calls.push(['saved', id]) }
+  const request = { id: 'request', kind: 'connection', connection: 'jubian', name: 'connection:jubian', purpose: 'To draw the poster' }
+  const card = mount(SecretCard, { actions, sessionId: 'chief', bot: { id: 'chief', name: 'Chief' }, request, roster: { secrets: [] } })
+  let out = card.render()
+  // The key is the connection's: there is no choice of which Bots may use it, and no environment variable to name.
+  assert.equal(find(out, node => node.type?.name === 'ScopeSwitch'), undefined)
+  assert.equal(find(out, node => node.type === 'code' && String(node.props.children).startsWith('$DSH_SECRET_')), undefined)
+  find(out, node => node.type.name === 'MaskedInput').props.onChange('  synthetic-test-value ')
+  out = card.render()
+  find(out, node => node.props.className === 'bt-q-submit').props.onClick()
+  await tick()
+  out = card.render()
+  assert.deepEqual(plain(calls), [['connection', 'jubian', 'synthetic-test-value']])
+  assert.deepEqual(plain(find(out, node => node.props.className === 'bt-secret-error').props.children), ['The connection refused the key'])
+  assert.equal(find(out, node => node.type.name === 'MaskedInput').props.value, '  synthetic-test-value ')
+  refuse = null
+  find(out, node => node.props.className === 'bt-q-submit').props.onClick()
+  await tick()
+  assert.deepEqual(plain(calls.slice(1)), [['connection', 'jubian', 'synthetic-test-value'], ['saved', 'request']])
+  assert.equal(find(card.render(), node => node.type.name === 'MaskedInput').props.value, '')
+  card.unmount()
+})
+
 const pendingView = () => ({ id: 'view-1', callId: 'call-1', title: 'Pick', view: { type: 'options', id: 'pick', options: [{ label: 'A' }, { label: 'B' }] } })
 
 test('a pending view stays visible and busy while its request is in flight', async () => {

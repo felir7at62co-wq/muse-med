@@ -15,6 +15,13 @@ import { CellEmpty } from './cell-empty.js'
 const MIN_VALUE = 4
 const NONE = {}
 
+// Muse: connections whose own key a card takes (host: KEY_CONNECTIONS in secrets.js). The value goes
+// to the connection's plugin; the Bot's key store never gets it.
+const CONNECTIONS = {
+  jubian: { title: () => t('Jubian'), key: () => t('Jubian token') },
+}
+const connectionOf = request => (typeof request.connection === 'string' && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : undefined)
+
 export const KeyIcon = () => h('svg', { width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
   h('path', { d: 'M7 9.5a3.5 3.5 0 1 1 0 .01z' }), h('path', { d: 'M10.4 10.6L17 10.6M14.5 10.6v2.4M16.6 10.6v1.8' }))
 const LockIcon = () => h('svg', { width: 14, height: 14, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -90,6 +97,7 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
   const busyRef = useRef(false)
   const hold = useDockHold(sessionId, 'secret', request.id, actions, inline)
   const noteId = useId()
+  const connection = connectionOf(request)
   const secret = (roster.secrets ?? []).find(entry => entry.name === request.name)
   const run = (make) => {
     if (busyRef.current) return undefined
@@ -104,24 +112,32 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
   }
   const cancel = () => run(() => actions.secretCancel(request.id))
   const long = value.trim().length >= MIN_VALUE
-  const save = () => { if (long && !busy) void run(() => actions.secretSet({ requestId: request.id, value, scope })) }
+  // A connection's key goes to the connection first; only then is the Host told that the card is done.
+  const saveToConnection = async () => {
+    await actions.connectionKeySet(request.connection, value.trim())
+    await actions.secretConnectionSaved(request.id)
+  }
+  const save = () => { if (long && !busy) void run(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope })) }
   const allow = () => { if (!busy) void run(() => actions.secretAllow(request.id)) }
-  const filling = request.kind === 'fill' || replacing
+  const filling = request.kind !== 'allow' || replacing
   const warn = insecure() ? h('div', { className: 'bt-secret-warn', role: 'note' }, h(WarnIcon), t('This page is not on HTTPS: the key crosses the network unencrypted.')) : null
   return h('div', { className: 'bt-q bt-secret', role: 'group', 'aria-describedby': noteId, 'data-kind': request.kind, onFocusCapture: hold, onPointerDownCapture: hold },
     h(SecretHead, {
       bot,
-      title: request.kind === 'allow' ? t('Let {bot} use {name}?', { bot: bot.name, name: request.name }) : t('{name} needs a key', { name: bot.name }),
+      title: connection ? t('{name} needs the {key}', { name: bot.name, key: connection.key() })
+        : request.kind === 'allow' ? t('Let {bot} use {name}?', { bot: bot.name, name: request.name }) : t('{name} needs a key', { name: bot.name }),
       detail: request.purpose,
-      name: request.name,
+      name: connection ? connection.title() : request.name,
       onClose: busy ? undefined : cancel,
     }),
     request.kind === 'allow' ? h('div', { className: 'bt-secret-saved' }, h(KeyIcon), t('Saved for {scope}', { scope: scopeLabel(secret?.scope, roster) })) : null,
     filling ? h('div', { className: 'bt-secret-body' },
-      h('label', { className: 'bt-q-field bt-secret-field' }, h(MaskedInput, { value, onChange: next => { hold(); setValue(next) }, onEnter: save, label: t('Value of {name}', { name: request.name }), autoFocus: replacing })),
+      h('label', { className: 'bt-q-field bt-secret-field' }, h(MaskedInput, { value, onChange: next => { hold(); setValue(next) }, onEnter: save, label: t('Value of {name}', { name: connection ? connection.key() : request.name }), autoFocus: replacing })),
       request.kind === 'fill' ? h(ScopeSwitch, { value: scope, onChange: next => { hold(); setScope(next) }, bot }) : null) : null,
     h('div', { className: 'bt-secret-note', id: noteId },
-      t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), h('code', null, `$DSH_SECRET_${request.name}`), '.',
+      connection
+        ? t('{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.', { bot: bot.name, connection: connection.title() })
+        : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), h('code', { key: 'env' }, `$DSH_SECRET_${request.name}`), '.'],
       filling && value !== '' && !long ? t(' At least {count} characters.', { count: MIN_VALUE }) : ''),
     warn,
     error ? h('div', { className: 'bt-secret-error', role: 'alert' }, error) : null,
@@ -135,14 +151,16 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
 
 function SettledSecret({ bot, request, roster }) {
   const canceled = request.status === 'canceled'
-  const text = canceled ? t('{bot} asked for {name}', { bot: bot.name, name: request.name })
-    : request.status === 'allowed' ? t('Allowed {bot} to use {name}', { bot: bot.name, name: request.name })
-      : t('Saved {name}', { name: request.name })
+  const connection = connectionOf(request)
+  const name = connection ? connection.key() : request.name
+  const text = canceled ? t('{bot} asked for {name}', { bot: bot.name, name })
+    : request.status === 'allowed' ? t('Allowed {bot} to use {name}', { bot: bot.name, name })
+      : t('Saved {name}', { name })
   return h('div', { className: 'bt-q bt-q-settled bt-secret bt-secret-done', role: 'group', 'aria-label': text, 'data-status': request.status },
     h('div', { className: 'bt-q-head' },
       h('span', { className: 'bt-secret-who' }, h(BotMark, { bot, size: 22 })),
       h('div', { className: 'bt-q-text' }, h('p', { className: 'bt-q-title' }, text,
-        canceled ? null : h('span', { className: 'bt-secret-scope-tag' }, ` · ${scopeLabel(request.scope, roster)}`))),
+        canceled || connection ? null : h('span', { className: 'bt-secret-scope-tag' }, ` · ${scopeLabel(request.scope, roster)}`))),
       canceled ? h('span', { className: 'bt-q-badge' }, t('Canceled')) : h('span', { className: 'bt-q-check bt-secret-check', title: t('Done') }, h(CheckIcon))))
 }
 
@@ -160,6 +178,10 @@ export function SecretToolCell({ sessionId, callId, name, done, content, roster,
   const request = (roster.secretRequests?.[bot.id] ?? []).find(entry => entry.callId === callId && (entry.sessionId ?? sessionId) === sessionId)
   if (request?.status === 'pending' && heldCards[heldCardKey('secret', request.id)] > 0) return h(CellEmpty)
   if (request) return h('div', { className: 'bt-q-inline' }, h(RequestView, { sessionId, bot, request, roster, actions }))
+  // Muse: a connection that has its key already gets one line as well.
+  if (done && /connection already holds/.test(contentText(content))) {
+    return h('div', { className: 'bt-event' }, h('span', { className: 'bt-secret-event' }, h(KeyIcon), t('The connection already has its key')))
+  }
   if (done && /already saved/.test(contentText(content))) {
     return h('div', { className: 'bt-event' }, h('span', { className: 'bt-secret-event' }, h(KeyIcon), t('{bot} is using {name}', { bot: bot.name, name: name ?? t('a saved key') })))
   }

@@ -20,7 +20,8 @@ export type JubianErrorCode =
   | 'BUDGET_EXCEEDED'
 
 const MESSAGES: Record<JubianErrorCode, string> = {
-  AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired',
+  AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired. The user saves a token under Settings → Connectors → Jubian, '
+    + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"',
   PERMISSION_DENIED: 'Jubian account cannot access this resource',
   RATE_LIMITED: 'Jubian rate limit reached',
   CONTRACT_CHANGED: 'Jubian response did not match the expected envelope',

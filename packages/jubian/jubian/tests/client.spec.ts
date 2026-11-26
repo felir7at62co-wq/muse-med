@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { JubianClient } from '../src/client.ts'
 import { JubianError } from '../src/error.ts'
 
+// What a caller is told when no usable token is there: where the user saves one.
+const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under Settings → Connectors → Jubian, '
+  + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"'
+
 const TOKEN = 'eyJhbGci.payload.sig'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -97,8 +101,8 @@ describe('JubianClient.request', () => {
   })
 
   it.each([
-    [401, 'AUTHENTICATION_REQUIRED', 'Jubian login is unavailable or expired'],
-    [403, 'AUTHENTICATION_REQUIRED', 'Jubian login is unavailable or expired'],
+    [401, 'AUTHENTICATION_REQUIRED', SIGN_IN],
+    [403, 'AUTHENTICATION_REQUIRED', SIGN_IN],
     [429, 'RATE_LIMITED', 'Jubian rate limit reached'],
     [502, 'NETWORK_ERROR', 'Jubian request failed'],
   ])('reports HTTP %i without response text or another attempt', async (status, code, message) => {
@@ -234,7 +238,7 @@ describe('JubianClient.request', () => {
     const transport = vi.fn<typeof fetch>(async () => jsonResponse({ code: 200, data: null }))
     const subject = client(transport, async () => { throw new Error(TOKEN) })
     await expect(subject.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: 'Jubian login is unavailable or expired',
+      code: 'AUTHENTICATION_REQUIRED', message: SIGN_IN,
     })
     expect(transport).not.toHaveBeenCalled()
   })

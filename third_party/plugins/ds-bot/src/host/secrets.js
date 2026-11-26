@@ -27,6 +27,15 @@ export const envName = name => `${ENV_PREFIX}${name}`
 export const canUse = (secret, botId) => secret !== undefined && botId !== undefined
   && (secret.scope === 'all' || (Array.isArray(secret.scope) && secret.scope.includes(botId)))
 
+// Muse: connections whose own key a card can take. The connection's plugin keeps the value and says
+// whether one is there (`service`, a Host service with `describe()`); the page hands the value to that
+// plugin itself, so this module never holds it and has nothing of it to save or to redact.
+export const KEY_CONNECTIONS = {
+  jubian: { title: 'Jubian', key: 'the Jubian token', service: 'jubianToken' },
+}
+// A card's request is found by `name`; a connection's is one no key can have.
+export const connectionRequestName = id => `connection:${id}`
+
 export function normalizeName(raw) {
   return String(raw ?? '').trim().replace(/^\$(env:)?/i, '').replace(/^DSH_SECRET_/i, '').replace(/[\s-]+/g, '_').toUpperCase()
 }
@@ -395,7 +404,7 @@ export function install(rt) {
   function settle(botId, request, status) {
     request.status = status
     request.settledAt = Date.now()
-    if (status === 'saved' || status === 'allowed') request.scope = secrets.get(request.name)?.scope ?? 'all'
+    if (request.connection === undefined && (status === 'saved' || status === 'allowed')) request.scope = secrets.get(request.name)?.scope ?? 'all'
   }
 
   // After any change to `name`, every pending card for it either resolves (its Bot can
@@ -404,7 +413,7 @@ export function install(rt) {
     const secret = secrets.get(name)
     for (const [botId, list] of Object.entries(state.secretRequests ?? {})) {
       for (const request of list) {
-        if (request.status !== 'pending' || request.name !== name || request === except) continue
+        if (request.status !== 'pending' || request.name !== name || request === except || request.connection !== undefined) continue
         if (canUse(secret, botId)) {
           settle(botId, request, 'saved')
           notes.push([botId, savedNote(name, `The user saved ${name}, and you may use it now.`)])
@@ -440,6 +449,21 @@ export function install(rt) {
     if (found.request.status !== 'pending') throw new Error('This request was already answered')
     return found
   }
+
+  // A card for a connection's key: its value goes to the connection, never into this store.
+  const pendingKeyRequest = (id) => {
+    const found = pendingRequest(id)
+    if (found.request.connection !== undefined) throw new Error('This card saves its key to the connection')
+    return found
+  }
+  // The connection as this Host has it now, or undefined where its plugin does not run.
+  const connectionOf = (id) => {
+    const entry = Object.hasOwn(KEY_CONNECTIONS, id) ? KEY_CONNECTIONS[id] : undefined
+    const service = entry === undefined ? undefined : ctx.get?.(entry.service)
+    if (typeof service?.describe !== 'function') return undefined
+    return { ...entry, id, configured: async () => (await service.describe())?.configured === true }
+  }
+  const connectionList = () => Object.entries(KEY_CONNECTIONS).map(([id, entry]) => `${id} (${entry.key})`).join(', ')
 
   const secretView = secret => ({
     name: secret.name,
@@ -542,7 +566,7 @@ export function install(rt) {
       const now = Date.now()
       const notes = []
       if (body.requestId !== undefined) {
-        const { botId, request } = pendingRequest(body.requestId)
+        const { botId, request } = pendingKeyRequest(body.requestId)
         const existing = secrets.get(request.name)
         let scope
         if (existing === undefined || request.kind === 'fill') scope = body.scope === 'bot' ? [botId] : 'all'
@@ -581,7 +605,7 @@ export function install(rt) {
       return secretView(secrets.get(name))
     },
     async 'secret-allow'(body) {
-      const { botId, request } = pendingRequest(body.requestId)
+      const { botId, request } = pendingKeyRequest(body.requestId)
       const secret = secrets.get(request.name)
       if (secret === undefined) throw new Error(`${request.name} is not saved yet`)
       if (!canUse(secret, botId)) secret.scope = [...new Set([...secret.scope, botId])]
@@ -592,11 +616,24 @@ export function install(rt) {
       await commit(notes)
       return secretView(secret)
     },
+    // The page saved a connection's key with the connection's own plugin and says so. The Bot is told
+    // only after the connection itself says that it holds one: the page's word is not taken for it.
+    async 'secret-connection-saved'(body) {
+      const { botId, request } = pendingRequest(body.requestId)
+      const connection = request.connection === undefined ? undefined : connectionOf(request.connection)
+      if (connection === undefined) throw new Error('This card is not for a connection of this Muse')
+      if (!await connection.configured()) throw new Error(`${connection.title} holds no key yet`)
+      settle(botId, request, 'saved')
+      await rt.save()
+      await tell(botId, `The user saved ${connection.key} in the card, and the ${connection.title} connection holds it now. You cannot see the value; never ask the user to paste it into the chat. Carry on with what you needed it for.`)
+      return true
+    },
     async 'secret-cancel'(body) {
       const { botId, request } = pendingRequest(body.requestId)
       settle(botId, request, 'canceled')
       await rt.save()
-      await tell(botId, `The user canceled your request for ${request.name}. Do not ask for it again unless the user brings it up; carry on without it, or tell the user what you cannot do without it.`)
+      const what = request.connection === undefined ? request.name : KEY_CONNECTIONS[request.connection]?.key ?? request.name
+      await tell(botId, `The user canceled your request for ${what}. Do not ask for it again unless the user brings it up; carry on without it, or tell the user what you cannot do without it.`)
       return true
     },
     async 'secret-update'(body) {
@@ -660,33 +697,79 @@ export function install(rt) {
   }
   const callerOf = exec => resolveBotId(exec)
 
+  // Where a Bot may show a card now, or the line that tells it why not.
+  const noCardHere = (id) => {
+    if (rt.groupOwners.has(id)) return 'Secret cards only work in your own chat. Tell the group you will ask the user in your own chat, and call request_secret there.'
+    if (!rt.chatOwners.has(id)) return 'Secret cards only work in your current own chat.'
+    const readOnly = rt.readOnly()
+    return readOnly === undefined ? undefined : `No card can be shown now. ${readOnly}`
+  }
+
+  // Muse: the card for a connection's own key. Nothing of the key store is needed, so a locked one does not stand in the way.
+  async function askForConnection(connectionId, args, exec, bot) {
+    const id = exec.agent?.id
+    const connection = connectionOf(connectionId)
+    if (!Object.hasOwn(KEY_CONNECTIONS, connectionId)) return `No connection "${connectionId}" takes a key through a card. Connections: ${connectionList()}.`
+    if (connection === undefined) return `The ${KEY_CONNECTIONS[connectionId].title} connection is not part of this Muse, so there is nothing to save its key to.`
+    if (await connection.configured()) return `The ${connection.title} connection already holds ${connection.key}. You cannot see the value. If its tools still refuse it, tell the user that the saved one is not accepted, and that Settings → Connectors replaces it.`
+    const refusal = noCardHere(id)
+    if (refusal !== undefined) return refusal
+    const list = requestsOf(bot.id)
+    const now = Date.now()
+    for (const request of list) {
+      if (request.status === 'pending' && request.connection === connectionId) {
+        request.status = 'canceled'
+        request.settledAt = now
+      }
+    }
+    list.push({
+      id: randomUUID(),
+      ...(exec.callId ? { callId: exec.callId } : {}),
+      sessionId: id,
+      name: connectionRequestName(connectionId),
+      connection: connectionId,
+      purpose: String(args.purpose ?? '').trim().slice(0, 300),
+      kind: 'connection',
+      status: 'pending',
+      askedAt: now,
+    })
+    trimRequests(list)
+    await rt.save()
+    exec.concludeTurn?.()
+    return `The card asking the user for ${connection.key} is on screen. A note arrives when the user saves or cancels; you will not see the value.`
+  }
+
   rt.teamTools.push(defineTool({
     name: 'request_secret',
-    description: 'Ask the user for a key, token, or password through a secure card in your own chat. The user types it into the card; you never see the value. It reaches your shell as an environment variable. When the key is already saved for you, this only tells you its variable. Showing a card ends your turn; a note arrives when the user saves or cancels.',
+    description: 'Ask the user for a key, token, or password through a secure card in your own chat. The user types it into the card; you never see the value. '
+      + 'With `name`, the key is yours to use: it reaches your shell as an environment variable, and when it is already saved for you, this only tells you its variable. '
+      + `With \`connection\` instead, the key is the one a connection of this Muse works with, and it goes to that connection, not to your shell: use it when the connection's own tools say that its key is missing or no longer accepted. Connections: ${Object.entries(KEY_CONNECTIONS).map(([id, entry]) => `${id} (${entry.key})`).join(', ')}. `
+      + 'Showing a card ends your turn; a note arrives when the user saves or cancels.',
     parameters: {
-      name: { type: 'string', required: true, description: 'Key name in capitals, digits, and underscores, e.g. GITHUB_TOKEN' },
+      name: { type: 'string', description: 'Key name in capitals, digits, and underscores, e.g. GITHUB_TOKEN. Leave out with `connection`.' },
+      connection: { type: 'string', enum: Object.keys(KEY_CONNECTIONS), description: 'A connection of this Muse whose own key the card asks for, in place of `name`.' },
       purpose: { type: 'string', required: true, description: 'One short line for the user: what you need it for' },
     },
     output,
     async execute(args, exec) {
       await rt.load()
       await loadSecrets()
-      if (store.locked) return LOCKED
       const id = exec.agent?.id
       const bot = rt.botOf(callerOf(exec))
       if (bot === undefined) return 'Only Bots on the team can use request_secret.'
+      if (args.connection !== undefined && args.connection !== null && args.connection !== '') return askForConnection(String(args.connection), args, exec, bot)
+      if (store.locked) return LOCKED
+      if (args.name === undefined || args.name === null || args.name === '') return `Give the key a \`name\`, or name a \`connection\` whose key you need (${connectionList()}).`
       const name = normalizeName(args.name)
       if (!SECRET_NAME.test(name)) return 'Name the key with capitals, digits, and underscores, starting with a letter (for example GITHUB_TOKEN).'
       const secret = secrets.get(name)
       if (canUse(secret, bot.id)) return `${name} is already saved and you may use it: ${usage(name)}. You cannot see the value; never print it.`
-      if (rt.groupOwners.has(id)) return 'Secret cards only work in your own chat. Tell the group you will ask the user in your own chat, and call request_secret there.'
-      if (!rt.chatOwners.has(id)) return 'Secret cards only work in your current own chat.'
-      const readOnly = rt.readOnly()
-      if (readOnly !== undefined) return `No card can be shown now. ${readOnly}`
+      const refusal = noCardHere(id)
+      if (refusal !== undefined) return refusal
       const list = requestsOf(bot.id)
       const now = Date.now()
       for (const request of list) {
-        if (request.status === 'pending' && request.name === name) {
+        if (request.status === 'pending' && request.name === name && request.connection === undefined) {
           request.status = 'canceled'
           request.settledAt = now
         }

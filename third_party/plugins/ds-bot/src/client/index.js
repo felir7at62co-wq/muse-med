@@ -1214,6 +1214,15 @@ export function apply(ctx) {
     const result = await remote.describe()
     return result.ok ? result.value : null
   }
+  // Muse: a card for a connection's own key hands the value to the connection's plugin, over the
+  // namespace its Settings form writes through. Nothing here keeps the value, and no method reads one back.
+  const KEY_NAMESPACES = { jubian: 'remote.jubianToken' }
+  actions.connectionKeySet = async (connection, value) => {
+    const remote = Object.hasOwn(KEY_NAMESPACES, connection) ? ctx.get(KEY_NAMESPACES[connection]) : undefined
+    if (remote === undefined) throw new Error(t('This connection is not part of this Muse.'))
+    const result = await remote.set(value)
+    if (!result.ok) throw new Error(result.error?.message ?? t('The key could not be saved.'))
+  }
   // Muse: the drawer's export button downloads the conversation's Session log through DSH's own
   // export (a ZIP of the Session, its sub-sessions and attachments), where that plugin runs.
   actions.canDownloadLog = () => ctx.get('sessionLogDownload') !== undefined

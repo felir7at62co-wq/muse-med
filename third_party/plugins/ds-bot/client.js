@@ -1177,6 +1177,12 @@ var JA = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "このページは HTTPS ではありません。シークレットは暗号化されずにネットワークを流れます。",
   "Let {bot} use {name}?": "{bot} に {name} の使用を許可しますか？",
   "{name} needs a key": "{name} にはシークレットが必要です",
+  "{name} needs the {key}": "{name} には{key}が必要です",
+  "Jubian token": "Jubian トークン",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} がこの値を見ることはありません。{connection} の接続に保存され、設定 → コネクタで入力したものと同じ場所です。",
+  "The connection already has its key": "この接続にはすでにキーがあります",
+  "This connection is not part of this Muse.": "この接続はこの Muse にはありません。",
+  "The key could not be saved.": "キーを保存できませんでした。",
   "Saved for {scope}": "保存しました（対象: {scope}）",
   "Value of {name}": "{name} の値",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot} がこの値を直接見ることはありません。{bot} のシェルには次の環境変数として渡されます: ",
@@ -3785,6 +3791,12 @@ var KO = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "이 페이지는 HTTPS가 아니므로 시크릿이 암호화되지 않은 채 네트워크로 전송됩니다.",
   "Let {bot} use {name}?": "{bot}이(가) {name}을(를) 사용하도록 허용하시겠습니까?",
   "{name} needs a key": "{name}에 시크릿이 필요합니다",
+  "{name} needs the {key}": "{name}에 {key}이(가) 필요합니다",
+  "Jubian token": "Jubian 토큰",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot}은(는) 이 값을 볼 수 없습니다. {connection} 연결에 저장되며, 설정 → 커넥터에서 입력한 것과 같은 곳입니다.",
+  "The connection already has its key": "이 연결에는 이미 키가 있습니다",
+  "This connection is not part of this Muse.": "이 연결은 이 Muse에 없습니다.",
+  "The key could not be saved.": "키를 저장하지 못했습니다.",
   "Saved for {scope}": "저장됨 · 사용 범위: {scope}",
   "Value of {name}": "{name}의 값",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot}은(는) 실제 값을 볼 수 없으며, {bot}의 셸에 다음 환경 변수로 전달됩니다: ",
@@ -6405,6 +6417,12 @@ var ES = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "Esta página no usa HTTPS: la clave viaja por la red sin cifrar.",
   "Let {bot} use {name}?": "¿Permitir que {bot} use {name}?",
   "{name} needs a key": "{name} necesita una clave",
+  "{name} needs the {key}": "{name} necesita el {key}",
+  "Jubian token": "Token de Jubian",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} nunca ve el valor. Se guarda en la conexión {connection}, donde también lo guarda Ajustes → Conectores.",
+  "The connection already has its key": "La conexión ya tiene su clave",
+  "This connection is not part of this Muse.": "Esta conexión no forma parte de este Muse.",
+  "The key could not be saved.": "No se pudo guardar la clave.",
   "Saved for {scope}": "Guardado para {scope}",
   "Value of {name}": "Valor de {name}",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot} nunca ve el valor. Llega al terminal de {bot} como ",
@@ -8992,6 +9010,12 @@ var FR = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "Cette page n’utilise pas HTTPS : la clé transite sur le réseau sans chiffrement.",
   "Let {bot} use {name}?": "Autoriser {bot} à utiliser {name} ?",
   "{name} needs a key": "{name} a besoin d’une clé",
+  "{name} needs the {key}": "{name} a besoin du {key}",
+  "Jubian token": "Jeton Jubian",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} ne voit jamais la valeur. Elle est enregistrée dans la connexion {connection}, là où Réglages → Connecteurs la garde.",
+  "The connection already has its key": "La connexion a déjà sa clé",
+  "This connection is not part of this Muse.": "Cette connexion ne fait pas partie de ce Muse.",
+  "The key could not be saved.": "La clé n’a pas pu être enregistrée.",
   "Saved for {scope}": "Enregistré pour {scope}",
   "Value of {name}": "Valeur de {name}",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot} ne voit jamais la valeur. Elle est transmise au shell de {bot} sous la forme ",
@@ -11600,6 +11624,12 @@ var DE = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "Diese Seite nutzt kein HTTPS: Der Schlüssel wird unverschlüsselt über das Netzwerk übertragen.",
   "Let {bot} use {name}?": "{bot} erlauben, {name} zu nutzen?",
   "{name} needs a key": "{name} benötigt einen Schlüssel",
+  "{name} needs the {key}": "{name} benötigt das {key}",
+  "Jubian token": "Jubian-Token",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} sieht den Wert nie. Er wird in der Verbindung {connection} gespeichert, wo ihn auch Einstellungen → Konnektoren ablegt.",
+  "The connection already has its key": "Die Verbindung hat ihren Schlüssel schon",
+  "This connection is not part of this Muse.": "Diese Verbindung gehört nicht zu diesem Muse.",
+  "The key could not be saved.": "Der Schlüssel konnte nicht gespeichert werden.",
   "Saved for {scope}": "Gespeichert für {scope}",
   "Value of {name}": "Wert von {name}",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot} sieht den Wert nie im Klartext. Er wird in der Shell von {bot} bereitgestellt als ",
@@ -14305,6 +14335,12 @@ var ZH = {
   "This page is not on HTTPS: the key crosses the network unencrypted.": "这个页面不是 HTTPS：密钥会以明文经过网络。",
   "Let {bot} use {name}?": "允许 {bot} 使用 {name}？",
   "{name} needs a key": "{name} 需要一个密钥",
+  "{name} needs the {key}": "{name} 需要{key}",
+  "Jubian token": "剧变 token",
+  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} 永远看不到这个值。它会存进{connection}这个连接，和「设置 → 连接器」里填的是同一处。",
+  "The connection already has its key": "这个连接已经有密钥了",
+  "This connection is not part of this Muse.": "这个 Muse 里没有这个连接。",
+  "The key could not be saved.": "密钥没能保存。",
   "Saved for {scope}": "已保存，可用范围：{scope}",
   "Value of {name}": "{name} 的值",
   "{bot} never sees the value. It reaches {bot}'s shell as ": "{bot} 永远看不到这个值。它会作为下面的环境变量进入 {bot} 的 shell：",
@@ -15961,6 +15997,8 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     secretSet: (payload) => after(call2("secret-set", payload)),
     secretAllow: (requestId) => after(call2("secret-allow", { requestId })),
     secretCancel: (requestId) => after(call2("secret-cancel", { requestId })),
+    // Muse: the page saved a connection's key with the connection's own plugin; the Host checks that before it tells the Bot.
+    secretConnectionSaved: (requestId) => after(call2("secret-connection-saved", { requestId })),
     secretUpdate: (name, { scope, purpose } = {}) => after(call2("secret-update", { name, scope, purpose })),
     secretDelete: (name) => after(call2("secret-delete", { name })),
     secretUnlock: (passphrase) => after(call2("secret-unlock", { passphrase })),
@@ -25687,6 +25725,10 @@ function CellEmpty({ className }) {
 var import_react17 = require("react");
 var MIN_VALUE = 4;
 var NONE = {};
+var CONNECTIONS = {
+  jubian: { title: () => t("Jubian"), key: () => t("Jubian token") }
+};
+var connectionOf = (request) => typeof request.connection === "string" && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : void 0;
 var KeyIcon = () => (0, import_react17.createElement)(
   "svg",
   { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
@@ -25778,6 +25820,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
   const busyRef = (0, import_react17.useRef)(false);
   const hold = useDockHold(sessionId, "secret", request.id, actions, inline);
   const noteId = (0, import_react17.useId)();
+  const connection = connectionOf(request);
   const secret = (roster.secrets ?? []).find((entry) => entry.name === request.name);
   const run2 = (make) => {
     if (busyRef.current) return void 0;
@@ -25792,22 +25835,26 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
   };
   const cancel = () => run2(() => actions.secretCancel(request.id));
   const long = value.trim().length >= MIN_VALUE;
+  const saveToConnection = async () => {
+    await actions.connectionKeySet(request.connection, value.trim());
+    await actions.secretConnectionSaved(request.id);
+  };
   const save = () => {
-    if (long && !busy) void run2(() => actions.secretSet({ requestId: request.id, value, scope }));
+    if (long && !busy) void run2(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }));
   };
   const allow = () => {
     if (!busy) void run2(() => actions.secretAllow(request.id));
   };
-  const filling = request.kind === "fill" || replacing;
+  const filling = request.kind !== "allow" || replacing;
   const warn = insecure() ? (0, import_react17.createElement)("div", { className: "bt-secret-warn", role: "note" }, (0, import_react17.createElement)(WarnIcon), t("This page is not on HTTPS: the key crosses the network unencrypted.")) : null;
   return (0, import_react17.createElement)(
     "div",
     { className: "bt-q bt-secret", role: "group", "aria-describedby": noteId, "data-kind": request.kind, onFocusCapture: hold, onPointerDownCapture: hold },
     (0, import_react17.createElement)(SecretHead, {
       bot,
-      title: request.kind === "allow" ? t("Let {bot} use {name}?", { bot: bot.name, name: request.name }) : t("{name} needs a key", { name: bot.name }),
+      title: connection ? t("{name} needs the {key}", { name: bot.name, key: connection.key() }) : request.kind === "allow" ? t("Let {bot} use {name}?", { bot: bot.name, name: request.name }) : t("{name} needs a key", { name: bot.name }),
       detail: request.purpose,
-      name: request.name,
+      name: connection ? connection.title() : request.name,
       onClose: busy ? void 0 : cancel
     }),
     request.kind === "allow" ? (0, import_react17.createElement)("div", { className: "bt-secret-saved" }, (0, import_react17.createElement)(KeyIcon), t("Saved for {scope}", { scope: scopeLabel(secret?.scope, roster) })) : null,
@@ -25817,7 +25864,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
       (0, import_react17.createElement)("label", { className: "bt-q-field bt-secret-field" }, (0, import_react17.createElement)(MaskedInput, { value, onChange: (next) => {
         hold();
         setValue(next);
-      }, onEnter: save, label: t("Value of {name}", { name: request.name }), autoFocus: replacing })),
+      }, onEnter: save, label: t("Value of {name}", { name: connection ? connection.key() : request.name }), autoFocus: replacing })),
       request.kind === "fill" ? (0, import_react17.createElement)(ScopeSwitch, { value: scope, onChange: (next) => {
         hold();
         setScope(next);
@@ -25826,9 +25873,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
     (0, import_react17.createElement)(
       "div",
       { className: "bt-secret-note", id: noteId },
-      t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }),
-      (0, import_react17.createElement)("code", null, `$DSH_SECRET_${request.name}`),
-      ".",
+      connection ? t("{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.", { bot: bot.name, connection: connection.title() }) : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), (0, import_react17.createElement)("code", { key: "env" }, `$DSH_SECRET_${request.name}`), "."],
       filling && value !== "" && !long ? t(" At least {count} characters.", { count: MIN_VALUE }) : ""
     ),
     warn,
@@ -25847,7 +25892,9 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
 }
 function SettledSecret({ bot, request, roster }) {
   const canceled = request.status === "canceled";
-  const text = canceled ? t("{bot} asked for {name}", { bot: bot.name, name: request.name }) : request.status === "allowed" ? t("Allowed {bot} to use {name}", { bot: bot.name, name: request.name }) : t("Saved {name}", { name: request.name });
+  const connection = connectionOf(request);
+  const name = connection ? connection.key() : request.name;
+  const text = canceled ? t("{bot} asked for {name}", { bot: bot.name, name }) : request.status === "allowed" ? t("Allowed {bot} to use {name}", { bot: bot.name, name }) : t("Saved {name}", { name });
   return (0, import_react17.createElement)(
     "div",
     { className: "bt-q bt-q-settled bt-secret bt-secret-done", role: "group", "aria-label": text, "data-status": request.status },
@@ -25859,7 +25906,7 @@ function SettledSecret({ bot, request, roster }) {
         "p",
         { className: "bt-q-title" },
         text,
-        canceled ? null : (0, import_react17.createElement)("span", { className: "bt-secret-scope-tag" }, ` · ${scopeLabel(request.scope, roster)}`)
+        canceled || connection ? null : (0, import_react17.createElement)("span", { className: "bt-secret-scope-tag" }, ` · ${scopeLabel(request.scope, roster)}`)
       )),
       canceled ? (0, import_react17.createElement)("span", { className: "bt-q-badge" }, t("Canceled")) : (0, import_react17.createElement)("span", { className: "bt-q-check bt-secret-check", title: t("Done") }, (0, import_react17.createElement)(CheckIcon))
     )
@@ -25874,6 +25921,9 @@ function SecretToolCell({ sessionId, callId, name, done, content, roster, action
   const request = (roster.secretRequests?.[bot.id] ?? []).find((entry) => entry.callId === callId && (entry.sessionId ?? sessionId) === sessionId);
   if (request?.status === "pending" && heldCards[heldCardKey("secret", request.id)] > 0) return (0, import_react17.createElement)(CellEmpty);
   if (request) return (0, import_react17.createElement)("div", { className: "bt-q-inline" }, (0, import_react17.createElement)(RequestView, { sessionId, bot, request, roster, actions }));
+  if (done && /connection already holds/.test(contentText(content))) {
+    return (0, import_react17.createElement)("div", { className: "bt-event" }, (0, import_react17.createElement)("span", { className: "bt-secret-event" }, (0, import_react17.createElement)(KeyIcon), t("The connection already has its key")));
+  }
   if (done && /already saved/.test(contentText(content))) {
     return (0, import_react17.createElement)("div", { className: "bt-event" }, (0, import_react17.createElement)("span", { className: "bt-secret-event" }, (0, import_react17.createElement)(KeyIcon), t("{bot} is using {name}", { bot: bot.name, name: name ?? t("a saved key") })));
   }
@@ -54795,6 +54845,13 @@ function apply2(ctx) {
     if (remote === void 0) return null;
     const result = await remote.describe();
     return result.ok ? result.value : null;
+  };
+  const KEY_NAMESPACES = { jubian: "remote.jubianToken" };
+  actions.connectionKeySet = async (connection, value) => {
+    const remote = Object.hasOwn(KEY_NAMESPACES, connection) ? ctx.get(KEY_NAMESPACES[connection]) : void 0;
+    if (remote === void 0) throw new Error(t("This connection is not part of this Muse."));
+    const result = await remote.set(value);
+    if (!result.ok) throw new Error(result.error?.message ?? t("The key could not be saved."));
   };
   actions.canDownloadLog = () => ctx.get("sessionLogDownload") !== void 0;
   actions.downloadLog = (id) => ctx.get("sessionLogDownload").download(partFor(id));

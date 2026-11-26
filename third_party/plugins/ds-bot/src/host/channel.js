@@ -642,6 +642,7 @@ export function install(rt) {
         case 'secret-set':
         case 'secret-allow':
         case 'secret-cancel':
+        case 'secret-connection-saved':
         case 'secret-update':
         case 'secret-delete':
         case 'secret-store':

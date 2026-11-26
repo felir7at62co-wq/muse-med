@@ -262,6 +262,8 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     secretSet: payload => after(call('secret-set', payload)),
     secretAllow: requestId => after(call('secret-allow', { requestId })),
     secretCancel: requestId => after(call('secret-cancel', { requestId })),
+    // Muse: the page saved a connection's key with the connection's own plugin; the Host checks that before it tells the Bot.
+    secretConnectionSaved: requestId => after(call('secret-connection-saved', { requestId })),
     secretUpdate: (name, { scope, purpose } = {}) => after(call('secret-update', { name, scope, purpose })),
     secretDelete: name => after(call('secret-delete', { name })),
     secretUnlock: passphrase => after(call('secret-unlock', { passphrase })),
