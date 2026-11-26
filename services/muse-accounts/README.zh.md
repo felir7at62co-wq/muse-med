@@ -48,8 +48,8 @@ kind: "package-reference"
 | `MUSE_FEISHU_ORGANIZATION_SYNC` | 由飞书登录配置里的 `organizationSync` 决定 | `off`：登录时不申请通讯录权限，和以前的正式环境一样；`on`：强制申请；其他值会阻止启动。后台组织同步不受影响 |
 | `MUSE_QUOTA_BLOCKED_FILE` | 开启：聊天请求和生成提交都查 `/var/lib/muse-console/quota/blocked.json`，名单上的账号回 402 `quota_exhausted`；文件不存在时谁也不拦；`MUSE_QUOTA_STALE_OPEN` 为 `on`（默认）时，超过 10 分钟没更新的名单不生效 | 改成其他路径；`MUSE_QUOTA_STALE_OPEN=off` 时过期名单照样生效 |
 | （无） | 开启：供应商回 402，或回 401/403 且说明余额用尽（`insufficient_user_quota`、余额不足、额度不足）时，聊天回 503 `upstream_unavailable`，不再原样转出供应商的状态码 | 不能配置 |
-| `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | 设为 `0` 分别关闭 |
-| `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储和 MediaKit 的变量配好之前，生成接口回 503 `gen_not_configured` | 改成其他数据库路径 |
+| `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | `MUSE_MODEL_CONNECT_RETRIES=0` 关闭重试，`MUSE_MODEL_DNS_CACHE_MS=0` 关闭缓存；`MUSE_MODEL_CONNECT_RETRY_DELAY_MS` 设等待时间（0 表示立刻重试） |
+| `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储的变量配好之前，出图和出视频接口回 503 `gen_not_configured`（它们还用模型目录里的剧变钥匙）；画质提升和擦字幕还需要 MediaKit 的变量 | 改成其他数据库路径 |
 | 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
 
 `deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。
