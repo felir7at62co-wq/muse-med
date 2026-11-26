@@ -19,6 +19,7 @@
     "src/index.ts",
     "src/service.ts",
     "src/session.ts",
+    "src/secret-redaction.ts",
     "src/types.ts",
     "src/models.ts",
     "src/model-access.ts",

@@ -133,6 +133,8 @@ With `generationRecords`, the `museAccount` remote method `generationJobs` reads
 
 The package's main export `readMuseSession(file, baseUrl)` reads the explicitly selected private session file for one configured canonical gateway origin. An absent file or a session for another origin returns null; malformed stored data refuses. Host integrations can reuse this reader without mounting the account's model providers. The returned cookie is private Host data and must never enter Remote results, model messages or another origin's requests. [`muse-market/cloud`](../muse-market/README.md#account-bound-cloud) uses this reader with its independent `sessionFile` setting.
 
+With `maskSignInToken`, the Host replaces the stored sign-in token with `[redacted secret]` in every tool result before the result is logged, shown or sent to a model. The listener wraps every other `tools/post-execute` listener and reads the session file after each call. It masks the token alone and inside a `__Host-muse=` cookie, any other Muse gateway cookie value of 16 or more characters, and tokens this Host stored earlier in the same run. A successful result that holds the token has its canonical value replaced and rendered again by its tool, so programmatic callers, content and presentation metadata all lose it; a content-only replacement by another listener is dropped in that case. A failed result has its text content masked. The read itself is not stopped: see [Known Limitations](#known-limitations-and-deferred-work).
+
 Successful local sign-in, sign-out and browser-login completion emit ordinary `muse-account/session-changed`; changed observed account status also emits it. The notification carries no credential or identity payload. Consumers revoke cached private capabilities and query the actual current identity again; external session-file replacements are verified by the account-bound transport on each request.
 
 ### Cloud transcription
@@ -216,6 +218,7 @@ The Desktop Host mounts this row from [`desktop.cordis.patch.yml`](../../../apps
 | `adminRequestTimeoutMs` | 30,000 | Deadline for one console read and its complete reply, from 1,000 to 120,000 milliseconds; also bounds each administrator change request. |
 | `administrators` | `true` | Serve full-administrator grants and removals, each confirmed with the gateway administrator password. |
 | `generationRecords` | `true` | Serve `generationJobs`, the signed-in account's generation records from the console's copy, within `adminRequestTimeoutMs`. |
+| `maskSignInToken` | `true` | Replace the stored Muse sign-in token in every tool result before it is logged or sent to a model. |
 | `feedbackExcerptChars` | 1,000 | Visible characters per optional related request or answer excerpt, from 100 to 1,200. |
 | `activityReportIntervalMs` | 30,000 | Minimum interval between activity reports for one login, from 1,000 to 3,600,000 milliseconds. |
 | `activityRequestTimeoutMs` | 5,000 | Best-effort activity request deadline, from 100 to 30,000 milliseconds. |
@@ -299,7 +302,7 @@ Account settings and status remain Host and Client data. The official account ro
 
 These limits apply to the bundled Desktop account flow.
 
-- **Same-user file access** — the saved cookie is outside the model conversation, but an agent process running as the same OS user may be able to read the session file through file tools. UI and Remote routing do not provide complete isolation; stronger separation requires OS credential storage, a separate account, or narrower sandbox read permissions.
+- **Same-user file access** — the saved cookie is outside the model conversation, but an agent process running as the same OS user may be able to read the session file through file tools. UI and Remote routing do not provide complete isolation; stronger separation requires OS credential storage, a separate account, or narrower sandbox read permissions. `maskSignInToken` keeps a token that was read this way out of tool results, but a token the agent encodes or transforms before printing is not recognized, and the agent's own commands can still send requests with it.
 - **Gateway dependency** — account-authorized models, web search and speech require matching deployed gateway services. Source packaging alone does not enable them.
 - **Usage coverage** — account history may still contain direct-route counts that older clients reported; those are client reports, not supplier billing records. Historical calls before tracking are not reconstructed.
 - **Saved generation results** — `generation_job` save writes outputs into the working folder but does not import them into the asset library or write a source receipt as company-media import does; cards preview outputs through the gateway's signed links. The Host writes saved files with its own filesystem calls after checking the Session's file policy, not through a confined helper process like company-media import, so saving supports only a working folder on the Host's local filesystem; FFprobe and FFmpeg run confined.

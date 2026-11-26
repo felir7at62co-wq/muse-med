@@ -30,6 +30,7 @@ import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
+import { mountMuseSecretRedaction } from './secret-redaction.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -215,6 +216,8 @@ export interface Config {
   readonly generationRecords: boolean
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
+  /** Replace the stored Muse sign-in token in every tool result before it is logged or sent to a model. */
+  readonly maskSignInToken: boolean
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
@@ -304,6 +307,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   generationRecords: Schema.boolean().default(true),
   administrators: Schema.boolean().default(true),
+  maskSignInToken: Schema.boolean().default(true),
   activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
   remoteAccess: Schema.boolean().default(false),
@@ -322,6 +326,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const baseUrl = museGatewayOrigin(config.baseUrl)
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
+  if (config.maskSignInToken) mountMuseSecretRedaction(ctx, { sessionFile: join(accountHome, 'session.json') })
   // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
   if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
   const controller = new MuseAccountController({
