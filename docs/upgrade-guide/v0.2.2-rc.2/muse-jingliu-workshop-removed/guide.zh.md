@@ -15,4 +15,4 @@ Muse 不再连接镜流和剧本工坊。`jingliu_*`、`muse_billing`、`script_
 
 1. 本地项目文件夹、会话历史和已下载的媒体保留在原处。镜流项目和剧本工坊里的剧本留在各自的服务器上；仍需要的内容请在服务停止前从那里导出。
 2. 从桌面环境中删除 `MUSE_JINGLIU_ORIGIN`、`MUSE_JINGLIU_MEDIA_HOSTS`、`MUSE_JINGLIU_LOCAL_PREVIEW` 和 `MUSE_SCRIPT_WORKSHOP_ORIGIN`，Muse 不再读取它们。profile 补丁中如仍配置 `jingliu-connection`、`tool-jingliu`、`workshop-connection` 或 `ui-jingliu` 行，这些包已不再随附，请删除这些行。
-3. 字幕和剪映草稿按本地项目文件夹生成。要用剧变制作时，在请求里点名「剧变」，并在「设置 → 连接器」里连接剧变。
+3. 字幕和剪映草稿按本地项目文件夹生成。要用剧变制作，见[剧变改为可选的制作渠道](../huanchang-video-default/guide.zh.md)。

@@ -38,6 +38,8 @@ REPAIRS = (
     ("did not complete", "上一轮没有正常结束：从中断处继续，完成剩余步骤。"),
     ("额度已用完", "上一轮因额度用完停在中途，现已划拨：沿用已完成的结果，从中断处继续完成本集。"),
     ("额度暂时查不到", "上一轮因额度服务暂时不可用停在中途：沿用已完成的结果，从中断处继续完成本集。"),
+    # Failure text recorded before 11-26, when the gateway still named Jingliu credit.
+    ("镜流积分暂时查不到", "上一轮因额度服务暂时不可用停在中途：沿用已完成的结果，从中断处继续完成本集。"),
     ("episode record qa/", "本集 QA 记录缺失或格式不对：把来源、秒位和待核点存成 JSON 对象 qa/<四位集号>.json，再登记交付。"),
     ("episode record characters.json", '本集人物表缺失或格式不对：存成 characters.json，内容为 {"characters": [{"name": ...}]} 或这些条目的数组；'
                                        "transcript_coverage 的 characters_path 指向它重跑，再登记交付。"),

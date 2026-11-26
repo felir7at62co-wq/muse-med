@@ -530,6 +530,8 @@ def static_checks(release, results):
     config = pathlib.Path('/opt/muse/cloud/config/cloud.patch.yml').read_text()
     record('cloud.patch.yml keeps muse-desktop-office, feishu-channel and feishuDshIm',
            'id: muse-desktop-office' in config and re.search(r'id: feishu-channel\n\s+disabled: false', config) and 'feishuDshIm:' in config)
+    retired = ('jingliu-connection', 'tool-jingliu', 'ui-jingliu', 'workshop-connection', 'workbench-connection', 'tool-workshop')
+    record('cloud.patch.yml names no removed Jingliu or Script Workshop package', not any(name in config for name in retired))
     hongguo = PROFILE / 'node_modules/muse-hongguo-download/patches/0002-electron-main-only.patch'
     results.append(('WARN hongguo Node-only catalog patch (0002) present', hongguo.exists(),
                     '' if hongguo.exists() else 'missing: rebuild the Hongguo download bundle with patches/0002-electron-main-only.patch for Node catalog support'))

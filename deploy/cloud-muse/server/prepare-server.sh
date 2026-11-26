@@ -204,6 +204,8 @@ PY
 fi
 
 # ---------- config and drop-in ----------
+# Packages removed with Jingliu and Script Workshop (11-26); the next config must not name them.
+RETIRED_ROWS='jingliu-connection|tool-jingliu|ui-jingliu|workshop-connection|workbench-connection|tool-workshop'
 if ! done_stage config; then
   say "stage cloud.patch.yml.next and $NEW_DROPIN_NAME"
   # A queued config change waits in staging/next (staging/README.md); otherwise the live file is carried unchanged.
@@ -215,6 +217,9 @@ if ! done_stage config; then
   else
     cp -p "$CONFIG" "$OPS/cloud.patch.yml.next"
   fi
+  # Jingliu and Script Workshop no longer ship: a row naming one of their packages fails the load. Only line numbers and names are printed.
+  retired=$(grep -noE "$RETIRED_ROWS" "$OPS/cloud.patch.yml.next" || true)
+  [ -z "$retired" ] || { echo "$retired"; die "cloud.patch.yml.next still names removed Jingliu/Script Workshop packages; stage a copy at $STAGED_CONFIG without those rows and rerun"; }
   # muse-cloud must read the staged config for dump-config and the rehearsal; $OPS is root-only.
   install -m "$(stat -c %a "$CONFIG")" -o root -g "$(stat -c %G "$CONFIG")" "$OPS/cloud.patch.yml.next" "$(dirname "$CONFIG")/cloud.patch.yml.next-$SHORT"
   sha "$CONFIG" > "$OPS/config.prepare.sha"
@@ -250,7 +255,7 @@ if ! done_stage dump; then
   live_release=$(unit_env | sed -n 's/^MUSE_CLOUD_RELEASE=//p')
   run_dump muse-cloud "$live_release" "$CONFIG" "$OPS/dump/live.txt" || die "live dump-config failed (see $OPS/dump/live.txt.err)"
   run_dump muse-cloud-next "$RELEASE" "$(dirname "$CONFIG")/cloud.patch.yml.next-$SHORT" "$OPS/dump/next.txt" || { sed -E 's/(token|key|secret)[^ ]*/\1<masked>/I' "$OPS/dump/next.txt.err" | tail -20; die "next dump-config failed"; }
-  if ! python3 - "$OPS/dump/live.txt" "$OPS/dump/next.txt" > "$OPS/dump/compare.txt" <<'PY'
+  if ! python3 - "$OPS/dump/live.txt" "$OPS/dump/next.txt" "$RETIRED_ROWS" > "$OPS/dump/compare.txt" <<'PY'
 import re, sys
 live, nxt = (open(p, encoding='utf-8').read() for p in sys.argv[1:3])
 ids = lambda t: sorted(set(re.findall(r'\bid: ([A-Za-z0-9@/_.:-]+)', t)))
@@ -265,10 +270,11 @@ bad = [k for k, v in need.items() if v not in nxt]
 m = re.search(r'id: feishu-channel\n((?:\s{2,}.*\n){0,3})', nxt)
 print('feishu-channel row:', (m.group(1) if m else 'not found').strip().replace('\n', ' | '))
 if m and 'disabled: true' in m.group(1): bad.append('feishu-channel disabled')
-print('MISSING:', bad) if bad else print('next composition has every required row')
+bad += [f'{n} row still present: the package was removed, delete it from cloud.patch.yml' for n in sys.argv[3].split('|') if n in nxt]
+print('PROBLEMS:', bad) if bad else print('next composition has every required row and no removed one')
 sys.exit(1 if bad else 0)
 PY
-  then cat "$OPS/dump/compare.txt"; die "next composition misses required rows"; fi
+  then cat "$OPS/dump/compare.txt"; die "next composition misses required rows or keeps removed ones"; fi
   cat "$OPS/dump/compare.txt"
   mark dump
 fi

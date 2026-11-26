@@ -15,4 +15,4 @@ Muse no longer connects to the Jingliu studio or to Script Workshop. The `jingli
 
 1. Local project folders, Session history and downloaded media stay where they are. A Jingliu project or a Workshop script stays on its own server; export what you still need from there before that service stops.
 2. Remove `MUSE_JINGLIU_ORIGIN`, `MUSE_JINGLIU_MEDIA_HOSTS`, `MUSE_JINGLIU_LOCAL_PREVIEW` and `MUSE_SCRIPT_WORKSHOP_ORIGIN` from Desktop environments; Muse no longer reads them. A profile patch that still configures `jingliu-connection`, `tool-jingliu`, `workshop-connection` or `ui-jingliu` rows names packages that no longer ship; delete those rows.
-3. Build subtitles and Jianying drafts from local project folders. For production through Jubian, name 剧变 in the request and connect it under Settings → Connectors.
+3. Build subtitles and Jianying drafts from local project folders. For production through Jubian, follow [Jubian becomes an optional production channel](../huanchang-video-default/guide.md).
