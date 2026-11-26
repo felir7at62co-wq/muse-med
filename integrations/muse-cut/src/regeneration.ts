@@ -1,9 +1,9 @@
 /**
  * Following the jobs that make new versions of shots.
  *
- * The agent submits a job through the studio's own tool, which quotes the price, asks the person and holds the credit on
- * the studio's ledger. This module never submits and never spends: it follows a job the agent names, reads what the
- * provider reports, and turns a finished job into versions the cut can adopt.
+ * The agent submits each job through `video_generate`, which quotes the price, asks the owner on the 1000 yuan card and
+ * charges through the company gateway. This module never submits and never spends: it follows a job id the agent names,
+ * reads that job from the gateway, and turns a finished job into versions the cut can adopt.
  *
  * @module
  */
@@ -20,27 +20,41 @@ export type Cost =
 /** How far a job has come. `ready`, `failed` and `cancelled` are final. */
 export type JobState = 'queued' | 'running' | 'ready' | 'failed' | 'cancelled'
 
-/** What a provider reports about one job. */
-export interface JobStatus {
-  readonly state: JobState
-  /** From 0 to 1. */
-  readonly progress: number
-  readonly error?: string
-}
-
 /** The video a finished job made for one shot. */
 export interface ShotVersion {
   readonly source: string
-  readonly durationMs: number
+  /** Absent when the supplier did not report a length; the take then covers the stretch that was asked for. */
+  readonly durationMs?: number
 }
 
-/** The service that runs the jobs. */
+/** One output of a gateway job. `ref` is an opaque result id, not a URL. */
+export interface GenerationOutput {
+  readonly ref: string
+  readonly type: 'image' | 'video'
+  readonly w?: number
+  readonly h?: number
+  /** Length in seconds, when the supplier reports it. */
+  readonly sec?: number
+}
+
+/** A job as the company gateway reports it. */
+export interface GenerationJob {
+  readonly job_id: string
+  /** Identifies the submission; it is what settles whether a job in `uncertain` state was accepted. */
+  readonly request_id: string
+  readonly kind: 'image' | 'video' | 'upscale' | 'erase'
+  readonly state: 'queued' | 'running' | 'done' | 'failed' | 'canceled' | 'uncertain'
+  /** From 0 to 1; present only when the supplier reports it. */
+  readonly progress?: number
+  readonly error?: { readonly kind: string; readonly text: string }
+  readonly outputs: readonly GenerationOutput[]
+  readonly cost: { readonly fen: number | null; readonly state: 'exact' | 'estimated' | 'unpriced' }
+}
+
+/** The gateway the jobs run on. */
 export interface Provider {
-  status(jobId: string): Promise<JobStatus>
-  /** The current video of a shot, or undefined when the shot has none. */
-  version(shotId: string): Promise<ShotVersion | undefined>
-  /** What the job cost so far. */
-  cost(jobId: string): Promise<Cost>
+  /** Read one job: its state, progress, outputs and price. */
+  read(jobId: string): Promise<GenerationJob>
 }
 
 /** A shot of the cut that a job makes a new version for, with the stretch that was asked for. */
@@ -73,6 +87,14 @@ export interface Spent {
   readonly unknownJobs: number
   /** Every job is final and every price is settled or refunded. */
   readonly complete: boolean
+}
+
+const STATES = { queued: 'queued', running: 'running', done: 'ready', failed: 'failed', canceled: 'cancelled' } as const
+
+/** `unpriced` and a missing amount are `unknown`, never 0. An exact 0 on a failed or cancelled job stays `settled` 0. */
+function costOf(cost: GenerationJob['cost']): Cost {
+  if (cost.state === 'unpriced' || cost.fen === null) return { state: 'unknown' }
+  return { state: cost.state === 'exact' ? 'settled' : 'estimated', fen: cost.fen }
 }
 
 const FINAL: readonly JobState[] = ['ready', 'failed', 'cancelled']
@@ -122,8 +144,8 @@ export class Regenerations {
   }
 
   /**
-   * Ask the provider how every job stands. A final job is only asked what it cost, and only until that is settled or
-   * refunded, since the studio settles after the job ends. A job whose read fails keeps its state and says why in
+   * Read every job from the gateway. A final job is only read for its price, and only until that is settled or
+   * refunded, since the gateway settles after the job ends. A job whose read fails keeps its state and says why in
    * `problem`; the others still refresh.
    * @returns The jobs.
    */
@@ -134,32 +156,27 @@ export class Regenerations {
 
   async #refreshOne(job: Job): Promise<void> {
     try {
+      const read = await this.#provider.read(job.jobId)
+      const cost = costOf(read.cost)
+      const { problem, ...rest } = job
+      void problem
       if (FINAL.includes(job.state)) {
-        const { problem, ...rest } = job
-        void problem
-        this.#jobs.set(job.jobId, { ...rest, cost: await this.#provider.cost(job.jobId) })
+        this.#jobs.set(job.jobId, { ...rest, cost })
         return
       }
-      const status = await this.#provider.status(job.jobId)
-      let next: Job = {
-        jobId: job.jobId, shots: job.shots, state: status.state, progress: status.progress, cost: job.cost, versions: job.versions,
-        ...(status.error === undefined ? {} : { error: status.error }),
+      if (read.state === 'uncertain') {
+        this.#jobs.set(job.jobId, { ...rest, cost, problem: `The outcome of the submission is unknown; check it by request id ${read.request_id}.` })
+        return
       }
-      if (status.state === 'ready') next = await this.#withVersions(next)
-      this.#jobs.set(job.jobId, { ...next, cost: await this.#provider.cost(job.jobId) })
+      const state = STATES[read.state]
+      const next: Job = {
+        ...rest, state, cost, progress: read.progress ?? (state === 'ready' ? 1 : 0),
+        ...(read.error === undefined ? {} : { error: read.error.text }),
+      }
+      this.#jobs.set(job.jobId, state === 'ready' ? withVersions(next, read.outputs) : next)
     } catch (error) {
       this.#jobs.set(job.jobId, { ...job, problem: error instanceof Error ? error.message : String(error) })
     }
-  }
-
-  async #withVersions(job: Job): Promise<Job> {
-    const versions: Record<string, ShotVersion> = {}
-    for (const { shotId } of job.shots) {
-      const version = await this.#provider.version(shotId)
-      if (version !== undefined) versions[shotId] = version
-    }
-    const missing = job.shots.filter(({ shotId }) => versions[shotId] === undefined).map(({ shotId }) => shotId)
-    return { ...job, versions, ...(missing.length === 0 ? {} : { error: `no video for ${missing.join(', ')}` }) }
   }
 
   /**
@@ -172,7 +189,7 @@ export class Regenerations {
     if (job === undefined || job.state !== 'ready') return []
     return job.shots.flatMap(({ shotId, span }) => {
       const version = job.versions[shotId]
-      return version === undefined ? [] : [{ key: jobId, video: span.video, from: span.from, to: span.to, source: version.source, lo: 0, hi: version.durationMs }]
+      return version === undefined ? [] : [{ key: jobId, video: span.video, from: span.from, to: span.to, source: version.source, lo: 0, hi: version.durationMs ?? span.to - span.from }]
     })
   }
 
@@ -192,4 +209,16 @@ export class Regenerations {
     }
     return { settledFen, estimatedFen, refundedFen, unknownJobs, complete: allFinal && estimatedFen === 0 && unknownJobs === 0 }
   }
+}
+
+/** The first video output is the version of the first shot, the second of the second, and so on. */
+function withVersions(job: Job, outputs: readonly GenerationOutput[]): Job {
+  const videos = outputs.filter(output => output.type === 'video')
+  const versions: Record<string, ShotVersion> = {}
+  job.shots.forEach(({ shotId }, index) => {
+    const output = videos[index]
+    if (output !== undefined) versions[shotId] = { source: output.ref, ...(output.sec === undefined ? {} : { durationMs: Math.round(output.sec * 1000) }) }
+  })
+  const missing = job.shots.filter(({ shotId }) => versions[shotId] === undefined).map(({ shotId }) => shotId)
+  return { ...job, versions, ...(missing.length === 0 ? {} : { error: `no video for ${missing.join(', ')}` }) }
 }

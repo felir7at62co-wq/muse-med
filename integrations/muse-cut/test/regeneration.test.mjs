@@ -7,25 +7,26 @@ import { Regenerations } from '../src/regeneration.ts'
 const span = (video, from, to) => ({ video, from, to })
 const A0 = { key: 'A0', video: 'A', from: 0, to: 13900, source: 'a0', lo: 0, hi: 13900 }
 
-/** A provider whose answers the test sets, and that counts what it was asked. */
-class Studio {
-  statuses = new Map()
-  versions = new Map()
-  costs = new Map()
+/** A gateway whose jobs the test sets, and that counts the reads. */
+class Gateway {
+  jobs = new Map()
   broken = new Set()
-  asked = { status: 0, version: 0 }
-  async status(id) {
-    this.asked.status += 1
-    if (this.broken.has(id)) throw new Error('the studio did not answer')
-    return this.statuses.get(id) ?? { state: 'queued', progress: 0 }
+  reads = 0
+  async read(id) {
+    this.reads += 1
+    if (this.broken.has(id)) throw new Error('the gateway did not answer')
+    return this.jobs.get(id) ?? job(id, {})
   }
-  async version(shot) { this.asked.version += 1; return this.versions.get(shot) }
-  async cost(id) { return this.costs.get(id) ?? { state: 'unknown' } }
+  set(id, fields) { this.jobs.set(id, job(id, fields)) }
 }
+const job = (id, fields) => ({ job_id: id, request_id: `req-${id}`, kind: 'video', state: 'queued', outputs: [], cost: { fen: null, state: 'unpriced' }, ...fields })
+const video = (ref, sec) => ({ ref, type: 'video', ...(sec === undefined ? {} : { sec }) })
+const exact = fen => ({ fen, state: 'exact' })
 const SHOTS = [{ clipId: 'a2', shotId: 's2', span: span('A', 4100, 8667) }]
+const SHOT3 = { clipId: 'a3', shotId: 's3', span: span('A', 8667, 13900) }
 
 test('following a job twice follows it once', () => {
-  const regen = new Regenerations(new Studio())
+  const regen = new Regenerations(new Gateway())
   const first = regen.follow('j1', SHOTS)
   assert.deepEqual([first.state, first.progress, first.cost.state], ['queued', 0, 'unknown'])
   assert.equal(regen.follow('j1', []), first)
@@ -33,115 +34,168 @@ test('following a job twice follows it once', () => {
 })
 
 test('progress is followed, and a finished job gives its versions once', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   regen.follow('j1', SHOTS)
-  studio.statuses.set('j1', { state: 'running', progress: 0.4 })
+  gateway.set('j1', { state: 'running', progress: 0.4 })
   await regen.refresh()
   assert.deepEqual([regen.job('j1').state, regen.job('j1').progress], ['running', 0.4])
   assert.deepEqual(regen.takes('j1'), [], 'nothing to adopt yet')
-  studio.statuses.set('j1', { state: 'ready', progress: 1 })
-  studio.versions.set('s2', { source: '/fw/media/generated/s2.mp4', durationMs: 4400 })
-  studio.costs.set('j1', { state: 'settled', fen: 860 })
+  gateway.set('j1', { state: 'done', outputs: [video('ref-s2', 4.4)], cost: exact(860) })
   await regen.refresh()
-  assert.deepEqual(regen.takes('j1'), [{ key: 'j1', video: 'A', from: 4100, to: 8667, source: '/fw/media/generated/s2.mp4', lo: 0, hi: 4400 }])
+  assert.deepEqual(regen.takes('j1'), [{ key: 'j1', video: 'A', from: 4100, to: 8667, source: 'ref-s2', lo: 0, hi: 4400 }])
   assert.equal(regen.job('j1').cost.fen, 860)
-  const asked = { ...studio.asked }
+  const reads = gateway.reads
   await regen.refresh()
-  assert.deepEqual(studio.asked, asked, 'a final job with a settled price is not asked about again')
+  assert.equal(gateway.reads, reads, 'a final job with a settled price is not read again')
+})
+
+test('progress is only what the supplier reports: 0 until ready, 1 when ready', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  regen.follow('j1', SHOTS)
+  gateway.set('j1', { state: 'running' })
+  await regen.refresh()
+  assert.equal(regen.job('j1').progress, 0)
+  gateway.set('j1', { state: 'done', outputs: [video('r', 4)] })
+  await regen.refresh()
+  assert.equal(regen.job('j1').progress, 1)
 })
 
 test('a shot split while its version is made takes it in both halves', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   const cut = new Cut([{ id: 'a2', span: span('A', 4100, 8667), take: A0, shot: 's2' }])
-  regen.follow('j1', [{ clipId: 'a2', shotId: 's2', span: span('A', 4100, 8667) }])
+  regen.follow('j1', SHOTS)
   cut.splitAt(2000)
-  studio.statuses.set('j1', { state: 'ready', progress: 1 })
-  studio.versions.set('s2', { source: 'new.mp4', durationMs: 4567 })
+  gateway.set('j1', { state: 'done', outputs: [video('new.mp4', 4.567)] })
   await regen.refresh()
   const [take] = regen.takes('j1')
   assert.deepEqual(cut.clips().map(clip => cut.adopt(clip.id, take)), [true, true])
   assert.deepEqual(cut.clips().map(clip => [clip.id, clip.source, clip.take, clip.inMs, clip.outMs]), [['a2', 'new.mp4', 'j1', 0, 2000], ['a2~2', 'new.mp4', 'j1', 2000, 4567]])
 })
 
-test('a failed job gives no versions and says why', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
+test('a failed job gives no versions and says why; an exact 0 price stays settled 0', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   regen.follow('j1', SHOTS)
-  studio.statuses.set('j1', { state: 'failed', progress: 0.3, error: '参考图 2 被判违规' })
-  studio.costs.set('j1', { state: 'refunded', fen: 860 })
+  gateway.set('j1', { state: 'failed', progress: 0.3, error: { kind: 'policy', text: 'reference image 2 was rejected' }, cost: exact(0) })
   await regen.refresh()
-  const job = regen.job('j1')
-  assert.deepEqual([job.state, job.error, job.cost.state, studio.asked.version], ['failed', '参考图 2 被判违规', 'refunded', 0])
+  const j = regen.job('j1')
+  assert.deepEqual([j.state, j.error, j.cost, j.versions], ['failed', 'reference image 2 was rejected', { state: 'settled', fen: 0 }, {}])
   assert.deepEqual(regen.takes('j1'), [])
+  assert.deepEqual(regen.spent(), { settledFen: 0, estimatedFen: 0, refundedFen: 0, unknownJobs: 0, complete: true })
+})
+
+test('a canceled job is cancelled and final', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  regen.follow('j1', SHOTS)
+  gateway.set('j1', { state: 'canceled', cost: exact(0) })
+  await regen.refresh()
+  assert.equal(regen.job('j1').state, 'cancelled')
+  assert.equal(regen.spent().complete, true)
+})
+
+test('an uncertain job stays non-final and names its request id; it is never failed or ready', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  regen.follow('j1', SHOTS)
+  gateway.set('j1', { state: 'uncertain', outputs: [video('x', 4)] })
+  await regen.refresh()
+  const j = regen.job('j1')
+  assert.deepEqual([j.state, j.versions], ['queued', {}])
+  assert.match(j.problem, /unknown/u)
+  assert.match(j.problem, /req-j1/u)
+  assert.deepEqual(regen.takes('j1'), [])
+  assert.equal(regen.spent().complete, false)
+  gateway.set('j1', { state: 'done', outputs: [video('v', 4)] })
+  await regen.refresh()
+  assert.deepEqual([regen.job('j1').state, regen.job('j1').problem], ['ready', undefined], 'the next read settles it')
 })
 
 test('a read that fails keeps the job as it was, and the next read clears the problem', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   regen.follow('j1', SHOTS)
-  regen.follow('j2', [{ clipId: 'a3', shotId: 's3', span: span('A', 8667, 13900) }])
-  studio.statuses.set('j1', { state: 'running', progress: 0.2 })
-  studio.statuses.set('j2', { state: 'running', progress: 0.5 })
+  regen.follow('j2', [SHOT3])
+  gateway.set('j1', { state: 'running', progress: 0.2 })
+  gateway.set('j2', { state: 'running', progress: 0.5 })
   await regen.refresh()
-  studio.broken.add('j1')
-  studio.statuses.set('j2', { state: 'running', progress: 0.7 })
+  gateway.broken.add('j1')
+  gateway.set('j2', { state: 'running', progress: 0.7 })
   await regen.refresh()
-  assert.deepEqual([regen.job('j1').progress, regen.job('j1').problem], [0.2, 'the studio did not answer'])
+  assert.deepEqual([regen.job('j1').progress, regen.job('j1').problem], [0.2, 'the gateway did not answer'])
   assert.deepEqual([regen.job('j2').progress, regen.job('j2').problem], [0.7, undefined], 'the other job still refreshed')
-  studio.broken.delete('j1')
+  gateway.broken.delete('j1')
   await regen.refresh()
   assert.equal(regen.job('j1').problem, undefined)
 })
 
-test('a finished job whose shot has no video is flagged, and only the shots with a video give takes', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
-  regen.follow('j1', [...SHOTS, { clipId: 'a3', shotId: 's3', span: span('A', 8667, 13900) }])
-  studio.statuses.set('j1', { state: 'ready', progress: 1 })
-  studio.versions.set('s3', { source: 's3.mp4', durationMs: 5233 })
+test('video outputs go to the shots in order; images are skipped; a missing one is flagged', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  regen.follow('j1', [...SHOTS, SHOT3])
+  gateway.set('j1', { state: 'done', outputs: [{ ref: 'cover', type: 'image' }, video('first', 4.4), video('second', 5.2335)] })
   await regen.refresh()
-  assert.match(regen.job('j1').error, /s2/u)
-  assert.deepEqual(regen.takes('j1').map(take => take.source), ['s3.mp4'])
+  assert.deepEqual(regen.job('j1').versions, { s2: { source: 'first', durationMs: 4400 }, s3: { source: 'second', durationMs: 5234 } })
+  assert.equal(regen.job('j1').error, undefined)
+  regen.follow('j2', [...SHOTS, SHOT3])
+  gateway.set('j2', { state: 'done', outputs: [video('only', 4)] })
+  await regen.refresh()
+  assert.match(regen.job('j2').error, /s3/u)
+  assert.deepEqual(regen.takes('j2').map(take => take.source), ['only'])
 })
 
-test('a final job is asked what it cost until the price is settled, but its state is not read again', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
+test('an output without a length covers the stretch that was asked for', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   regen.follow('j1', SHOTS)
-  studio.statuses.set('j1', { state: 'ready', progress: 1 })
-  studio.versions.set('s2', { source: 's2.mp4', durationMs: 4400 })
-  studio.costs.set('j1', { state: 'estimated', fen: 900 })
+  gateway.set('j1', { state: 'done', outputs: [video('r')] })
   await regen.refresh()
-  assert.equal(regen.job('j1').cost.state, 'estimated')
-  const asked = { ...studio.asked }
-  studio.costs.set('j1', { state: 'settled', fen: 860 })
-  await regen.refresh()
-  assert.deepEqual([regen.job('j1').cost, studio.asked], [{ state: 'settled', fen: 860 }, asked], 'the price moved on; state and versions were not read again')
-  assert.equal(regen.takes('j1').length, 1)
+  assert.deepEqual(regen.takes('j1').map(take => [take.lo, take.hi]), [[0, 4567]])
 })
 
-test('what the jobs cost is at least, until every job is final and every price settled or refunded', async () => {
-  const studio = new Studio()
-  const regen = new Regenerations(studio)
-  assert.deepEqual(regen.spent(), { settledFen: 0, estimatedFen: 0, refundedFen: 0, unknownJobs: 0, complete: true })
+test('a final job is read for its price until it is settled', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  regen.follow('j1', SHOTS)
+  gateway.set('j1', { state: 'done', outputs: [video('s2.mp4', 4.4)], cost: { fen: 900, state: 'estimated' } })
+  await regen.refresh()
+  assert.deepEqual(regen.job('j1').cost, { state: 'estimated', fen: 900 })
+  gateway.set('j1', { state: 'running', outputs: [], cost: exact(860) })
+  await regen.refresh()
+  assert.deepEqual([regen.job('j1').cost, regen.job('j1').state, regen.takes('j1').length], [{ state: 'settled', fen: 860 }, 'ready', 1], 'only the price moved on')
+  const reads = gateway.reads
+  await regen.refresh()
+  assert.equal(gateway.reads, reads)
+})
+
+test('an unpriced job, or one with no amount, is unknown and not 0', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
   regen.follow('j1', SHOTS)
   regen.follow('j2', SHOTS)
-  regen.follow('j3', SHOTS)
-  regen.follow('j4', SHOTS)
-  studio.statuses.set('j1', { state: 'ready', progress: 1 })
-  studio.statuses.set('j2', { state: 'failed', progress: 0, error: 'x' })
-  studio.statuses.set('j3', { state: 'running', progress: 0.5 })
-  studio.statuses.set('j4', { state: 'ready', progress: 1 })
-  studio.costs.set('j1', { state: 'settled', fen: 800 })
-  studio.costs.set('j2', { state: 'refunded', fen: 500 })
-  studio.costs.set('j3', { state: 'estimated', fen: 400 })
+  gateway.set('j1', { state: 'done', outputs: [video('a', 4)], cost: { fen: 0, state: 'unpriced' } })
+  gateway.set('j2', { state: 'done', outputs: [video('b', 4)], cost: { fen: null, state: 'exact' } })
   await regen.refresh()
-  assert.deepEqual(regen.spent(), { settledFen: 800, estimatedFen: 400, refundedFen: 500, unknownJobs: 1, complete: false }, 'j4 has no price: unknown, not 0')
-  studio.statuses.set('j3', { state: 'ready', progress: 1 })
-  studio.costs.set('j3', { state: 'settled', fen: 390 })
-  studio.costs.set('j4', { state: 'settled', fen: 100 })
+  assert.deepEqual([regen.job('j1').cost, regen.job('j2').cost], [{ state: 'unknown' }, { state: 'unknown' }])
+  assert.deepEqual(regen.spent(), { settledFen: 0, estimatedFen: 0, refundedFen: 0, unknownJobs: 2, complete: false })
+})
+
+test('what the jobs cost is at least, until every job is final and every price settled', async () => {
+  const gateway = new Gateway()
+  const regen = new Regenerations(gateway)
+  assert.deepEqual(regen.spent(), { settledFen: 0, estimatedFen: 0, refundedFen: 0, unknownJobs: 0, complete: true })
+  for (const id of ['j1', 'j2', 'j3', 'j4']) regen.follow(id, SHOTS)
+  gateway.set('j1', { state: 'done', outputs: [video('a', 4)], cost: exact(800) })
+  gateway.set('j2', { state: 'failed', error: { kind: 'x', text: 'x' }, cost: exact(0) })
+  gateway.set('j3', { state: 'running', progress: 0.5, cost: { fen: 400, state: 'estimated' } })
+  gateway.set('j4', { state: 'done', outputs: [video('d', 4)] })
   await regen.refresh()
-  assert.deepEqual(regen.spent(), { settledFen: 1290, estimatedFen: 0, refundedFen: 500, unknownJobs: 0, complete: true })
+  assert.deepEqual(regen.spent(), { settledFen: 800, estimatedFen: 400, refundedFen: 0, unknownJobs: 1, complete: false }, 'j4 has no price: unknown, not 0')
+  gateway.set('j3', { state: 'done', outputs: [video('c', 4)], cost: exact(390) })
+  gateway.set('j4', { state: 'done', outputs: [video('d', 4)], cost: exact(100) })
+  await regen.refresh()
+  assert.deepEqual(regen.spent(), { settledFen: 1290, estimatedFen: 0, refundedFen: 0, unknownJobs: 0, complete: true })
 })
