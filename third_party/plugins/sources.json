@@ -432,10 +432,6 @@
           "upstreamSha256": null,
           "sha256": "d4a89fb0034c18e8ccc53880d42ee5d9da972aabf2e803330084364259ba5175"
         },
-        "tests/run-frame.ts": {
-          "upstreamSha256": "7a5a8d5a190e34fb584965d66f96be1482729f7668efcc398d4b0ee09ea1e759",
-          "sha256": "9ce80581871e70a915e94a6db4e9b35e851a9f04fb6e2993786ebbf2402aff8c"
-        },
         "assets/references/charts.md": {
           "upstreamSha256": "78a08d01f574596caeb2f1e84b0e376465da55f99867b33a3431fde63f52b2aa",
           "sha256": "09def65b939d57534a1cd2d5c6e6a6e15c275b38852a0eab96a26663472f669f"
