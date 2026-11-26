@@ -1541,6 +1541,14 @@ div:has(> nav [class*="_marks"]){display:none!important}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is([data-composer-card],[class*="_toBottomSlot"]>button){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 body[data-bt-effects=off] :is([data-composer-card],[data-chat-flow-kind=user] [class*="_actions"],[class*="_toBottomSlot"]>button,.bt-news){transition:none!important}
 body[data-bt-effects=off] :is([data-bt-enter="new"],[data-bt-enter="after-collapse"],[class*="_toBottomSlot"]>button,.bt-news,.bt-typing,.bt-typing-text,.bt-typing-label){animation:none!important}
+/* Muse: the plan strip above the input (dsh's todo dock) opens its list over the
+   conversation. The strip keeps its closed height in the layout and its card grows upward
+   from there, so the chat neither moves nor shrinks; the open card is opaque, since chat
+   text lies under it. */
+[data-testid=todo-panel]{position:relative;z-index:2;height:36px;overflow:visible;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+[data-testid=todo-panel]>div{position:absolute;inset:auto 0 0;box-sizing:border-box;min-height:36px;padding:6px 12px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);overflow:hidden}
+[data-testid=todo-panel]>div>button{min-height:24px}
+[data-testid=todo-panel]>div:has(>button[aria-expanded=true]){background:var(--bt-card);-webkit-backdrop-filter:none;backdrop-filter:none}
 `
 
 // -------------------------------------------------------------------------

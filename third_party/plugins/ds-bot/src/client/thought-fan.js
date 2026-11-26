@@ -104,6 +104,27 @@ export function ringPills(width, avatar, places, widths) {
   })
 }
 
+/**
+ * The most room any ring takes over and under an avatar of this size, whatever the count
+ * of pills and their labels. The stage keeps this room at all times, so pills that come and
+ * go move nothing around the avatar.
+ * @param {{width: number, height: number}} avatar
+ * @returns {{lift: number, drop: number}}
+ */
+export function ringRoom(avatar) {
+  let lift = 0
+  let drop = 0
+  for (const rings of Object.values(RINGS)) {
+    for (const places of rings) {
+      for (const box of ringPills(0, avatar, places, places.map(() => 0))) {
+        lift = Math.max(lift, -box.top)
+        drop = Math.max(drop, box.top + box.height - avatar.height)
+      }
+    }
+  }
+  return { lift: Math.ceil(lift), drop: Math.ceil(drop) }
+}
+
 // The unit direction from the avatar's middle to a pill's.
 function outward(width, avatar, box) {
   const x = box.left + box.width / 2 - width / 2
@@ -238,7 +259,8 @@ const edges = node => (parseFloat(styleOf(node).borderLeftWidth) || 0) + (parseF
  * `.bt-thoughts-slot` whose `.bt-thoughts-chip` is measured. This file writes each pill's
  * `left`/`top`, the offset it glides by and which pill lies in front (`--bt-thought-z`, the
  * nearest to the avatar first), the stage's `--bt-thought-lift` and
- * `--bt-thought-drop` (the room over and under the avatar),
+ * `--bt-thought-drop` (the room over and under the avatar: always what the fullest ring
+ * takes, see `ringRoom`, so the page around the stage never moves with the tasks),
  * and on each thought `data-place`, `data-side` and `data-depth`, with its size
  * (`--bt-thought-scale`) and its direction from the avatar (`--bt-thought-dx`/`-dy`). A slot has the pill's full size; the pill is scaled about its middle.
  *
@@ -249,15 +271,13 @@ const edges = node => (parseFloat(styleOf(node).borderLeftWidth) || 0) + (parseF
  *   still?: () => boolean,
  *   frame?: ((run: (now: number) => void) => unknown) | null, unframe?: (id: unknown) => void, now?: () => number,
  *   observe?: (run: () => void) => {observe: (node: Element) => void, unobserve: (node: Element) => void, disconnect: () => void} | null}} env
- *   `shape` moves pills and the avatar; `still` answers whether motion is off; the rest are the browser's clock and size observer, swapped in tests.
+ *   `shape` moves the pills; `still` answers whether motion is off; the rest are the browser's clock and size observer, swapped in tests.
  */
 export function createFanMotion(env) {
   const { shape, still = () => false, now = () => performance.now() } = env
   const frame = env.frame === undefined ? (typeof requestAnimationFrame === 'function' ? run => requestAnimationFrame(run) : null) : env.frame
   const unframe = env.unframe ?? (id => cancelAnimationFrame(id))
   const observe = env.observe ?? (run => (typeof ResizeObserver === 'function' ? new ResizeObserver(run) : null))
-  const lift = createSpring(shape)
-  const drop = createSpring(shape)
   const pills = new Map()
   let stage = null
   let observer = null
@@ -270,10 +290,6 @@ export function createFanMotion(env) {
   let last = 0
 
   function paint() {
-    for (const [name, room] of [['--bt-thought-lift', lift], ['--bt-thought-drop', drop]]) {
-      if (room.value === 0 && drawn.length === 0) stage.style.removeProperty(name)
-      else stage.style.setProperty(name, px(room.value))
-    }
     for (const { key, slot } of drawn) {
       const { x, y } = pills.get(key)
       slot.style.transform = x.moving || y.moving ? `translate(${round(x.value)}px,${round(y.value)}px)` : ''
@@ -285,7 +301,7 @@ export function createFanMotion(env) {
     if (!stage) return
     const seconds = Math.min(0.5, Math.max(0.001, (time - last) / 1000))
     last = time
-    let moving = [lift.step(seconds), drop.step(seconds)].some(Boolean)
+    let moving = false
     for (const pill of pills.values()) moving = [pill.x.step(seconds), pill.y.step(seconds)].some(Boolean) || moving
     paint()
     if (moving) tick = frame(step)
@@ -310,6 +326,11 @@ export function createFanMotion(env) {
       label: node.querySelector('.bt-thoughts-label'),
     }))
     world = { width: stage.clientWidth, avatar: { width: face?.offsetWidth ?? 0, height: face?.offsetHeight ?? 0 } }
+    if (world.avatar.height > 0) {
+      const room = ringRoom(world.avatar)
+      stage.style.setProperty('--bt-thought-lift', px(room.lift))
+      stage.style.setProperty('--bt-thought-drop', px(room.drop))
+    }
     const keys = drawn.map(entry => entry.key)
     // An open pill's chip spans its card: the pill keeps the width it had closed.
     const widths = new Map(drawn.map(({ key, slot, chip, label }) => {
@@ -365,15 +386,6 @@ export function createFanMotion(env) {
       entry.slot.style.setProperty('--bt-thought-card-w', px(card))
       entry.slot.style.setProperty('--bt-thought-card-x', px(clamp(box.x + box.full / 2 - card / 2, 0, world.width - card) - box.x))
     })
-    const rooms = [
-      [lift, boxes.reduce((most, box) => Math.max(most, -box.top), 0)],
-      [drop, boxes.reduce((most, box) => Math.max(most, box.top + box.height - world.avatar.height), 0)],
-    ]
-    for (const [side, room] of rooms) {
-      if (moving) side.target = room
-      else if (!laid || quiet) side.jump(room)
-      else Object.assign(side, { value: side.value + room - side.target, target: room })
-    }
     laid = true
     paint()
     entering.forEach((index, order) => enter(drawn[index], boxes[index], order))
@@ -381,7 +393,7 @@ export function createFanMotion(env) {
     for (const node of watched) if (!sized.has(node)) observer?.unobserve(node)
     for (const node of sized) if (!watched.has(node)) observer?.observe(node)
     watched = sized
-    const going = lift.moving || drop.moving || [...pills.values()].some(pill => pill.x.moving || pill.y.moving)
+    const going = [...pills.values()].some(pill => pill.x.moving || pill.y.moving)
     if (going && !quiet && tick === null) {
       last = now()
       tick = frame(step)
@@ -405,8 +417,6 @@ export function createFanMotion(env) {
       seating = null
       drawn = []
       pills.clear()
-      lift.jump(0)
-      drop.jump(0)
     },
     sync,
   }

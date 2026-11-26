@@ -217,3 +217,21 @@ test('an active message toolbar stacks above the next message', () => {
   // so without a z-index they paint over a toolbar that hangs below this message.
   assert.match(css, /\.bt-msg:hover,\.bt-msg:focus-within,\.bt-msg:has\(>\.bt-msg-line>\.bt-tools\[data-open\]\)\{z-index:2\}/)
 })
+
+// The plan strip above the input (dsh's todo dock) grew taller when its list opened, and the
+// conversation moved up by as much. Its box keeps the closed height and the card grows upward
+// over the chat from the strip's bottom edge.
+test('the plan strip opens its list over the conversation without growing', () => {
+  const css = readFileSync(new URL('../src/client/styles.js', import.meta.url), 'utf8')
+  const strip = /\[data-testid=todo-panel\]\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(strip, /(^|;)position:relative(;|$)/)
+  assert.match(strip, /(^|;)height:36px(;|$)/)
+  assert.match(strip, /(^|;)overflow:visible(;|$)/)
+  const card = /\[data-testid=todo-panel\]>div\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  assert.match(card, /(^|;)position:absolute(;|$)/)
+  assert.match(card, /(^|;)inset:auto 0 0(;|$)/)
+  // The closed card is exactly the strip's height: 6px padding around a 24px header.
+  assert.match(card, /(^|;)min-height:36px(;|$)/)
+  assert.match(card, /(^|;)padding:6px 12px(;|$)/)
+  assert.match(css, /\[data-testid=todo-panel\]>div>button\{min-height:24px\}/)
+})

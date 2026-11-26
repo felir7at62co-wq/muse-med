@@ -221,4 +221,9 @@ export const QUEUE_CSS = `
 .bt-queue-action:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink-2)}
 .bt-queue-action:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-queue-action:disabled{cursor:default;opacity:.45}
+/* Muse: the dock keeps one row's height in the layout; a list opened to several rows, or a
+   row being edited, grows the panel upward over the conversation instead of pushing it up. */
+.bt-queue-dock{position:relative;z-index:2;height:40px}
+.bt-queue-panel{position:absolute;inset:auto var(--dsh-composer-dock-inset,0px) 0;width:auto}
+.bt-queue-panel:has(.bt-queue-head[aria-expanded=true],.bt-queue-edit):before{background:var(--bt-card);-webkit-backdrop-filter:none;backdrop-filter:none}
 `

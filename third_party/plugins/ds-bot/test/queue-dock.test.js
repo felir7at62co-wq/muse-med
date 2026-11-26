@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
@@ -88,4 +89,19 @@ test('a user send still in flight shows as sending', () => {
   const { rows, texts } = collect(tree)
   assert.equal(rows.length, 1)
   assert.ok(texts.includes('Sending…'))
+})
+
+// Opening a list of queued messages made the dock taller and moved the conversation up.
+// The dock keeps one row's height; the panel is placed from its bottom edge and grows upward.
+test('an opened queue grows upward over the conversation, keeping one row in the layout', () => {
+  const css = readFileSync(new URL('../src/client/queue-dock.js', import.meta.url), 'utf8')
+  const rules = selector => [...css.matchAll(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]]/g, '\\$&')}\\{([^}]*)\\}`, 'g'))].map(match => match[1]).join(';')
+  assert.match(rules('.bt-queue-dock'), /(^|;)position:relative(;|$)/)
+  assert.match(rules('.bt-queue-dock'), /(^|;)height:40px(;|$)/)
+  assert.match(rules('.bt-queue-panel'), /(^|;)position:absolute(;|$)/)
+  assert.match(rules('.bt-queue-panel'), /(^|;)inset:auto var\(--dsh-composer-dock-inset,0px\) 0(;|$)/)
+  // One row: 2px of padding over and under a 36px head or row.
+  assert.match(rules('.bt-queue-head'), /(^|;)height:36px(;|$)/)
+  assert.match(rules('.bt-queue-row'), /(^|;)min-height:36px(;|$)/)
+  assert.match(rules('.bt-queue-panel'), /(^|;)padding:2px 0(;|$)/)
 })

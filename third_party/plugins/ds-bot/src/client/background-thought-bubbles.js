@@ -3,9 +3,11 @@ import { t } from './i18n.js'
 import { ChevronUpIcon } from './icons.js'
 import { SPRING_SHAPE, reducedEffects, spring, useLinger } from './motion.js'
 import { useEscape } from './overlay-hooks.js'
-import { FAN_MAX, createFanMotion, placeThoughts } from './thought-fan.js'
+import { FAN_MAX, createFanMotion, placeThoughts, ringRoom } from './thought-fan.js'
 
 const EXIT_MS = 900
+// The room the stage keeps until the avatar is measured: the details avatar is 64px.
+const ROOM = ringRoom({ width: 64, height: 64 })
 
 function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
   const { row, overflow, leaving } = item
@@ -54,7 +56,8 @@ function ThoughtEscape({ close }) {
 
 /**
  * Stand the current background work around the details avatar, one pill per task, and expand
- * one task or the full list in place.
+ * one task or the full list in place. The stage always keeps the room of the fullest ring, so
+ * the page below stays where it is when tasks start and end.
  */
 export function BackgroundThoughtBubbles({ avatar, children, rows, renderPanel }) {
   const panelId = useId()
@@ -139,13 +142,13 @@ const LESS_EFFECTS = 'body:is([data-bt-effects=reduced],[data-bt-effects=off])'
 export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,0px) var(--bt-thought-drop,0px);margin-bottom:16px}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px 6px}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{
   --bt-thought-fill:color-mix(in srgb,var(--bt-accent) 5%,var(--bt-hover));
   --bt-thought-edge:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-line));
-  position:absolute;left:0;right:0;top:var(--bt-thought-lift,0px);height:0;z-index:1;pointer-events:none
+  position:absolute;left:0;right:0;top:var(--bt-thought-lift,${ROOM.lift}px);height:0;z-index:1;pointer-events:none
 }
 .bt-thoughts-thought{display:contents}
 .bt-thoughts-thought[data-place="0"]{--bt-thought-period:2.9s;--bt-thought-phase:-1.3s}

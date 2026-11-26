@@ -22864,6 +22864,14 @@ div:has(> nav [class*="_marks"]){display:none!important}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is([data-composer-card],[class*="_toBottomSlot"]>button){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 body[data-bt-effects=off] :is([data-composer-card],[data-chat-flow-kind=user] [class*="_actions"],[class*="_toBottomSlot"]>button,.bt-news){transition:none!important}
 body[data-bt-effects=off] :is([data-bt-enter="new"],[data-bt-enter="after-collapse"],[class*="_toBottomSlot"]>button,.bt-news,.bt-typing,.bt-typing-text,.bt-typing-label){animation:none!important}
+/* Muse: the plan strip above the input (dsh's todo dock) opens its list over the
+   conversation. The strip keeps its closed height in the layout and its card grows upward
+   from there, so the chat neither moves nor shrinks; the open card is opaque, since chat
+   text lies under it. */
+[data-testid=todo-panel]{position:relative;z-index:2;height:36px;overflow:visible;background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+[data-testid=todo-panel]>div{position:absolute;inset:auto 0 0;box-sizing:border-box;min-height:36px;padding:6px 12px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);overflow:hidden}
+[data-testid=todo-panel]>div>button{min-height:24px}
+[data-testid=todo-panel]>div:has(>button[aria-expanded=true]){background:var(--bt-card);-webkit-backdrop-filter:none;backdrop-filter:none}
 `;
 var PLUGIN_ID = "ds-bot";
 var ROOT_SELECTOR = /^(?:html\s+)?(?:body|:root)(?:\[[^\]]*\])*$/;
@@ -38111,6 +38119,19 @@ function ringPills(width, avatar, places, widths) {
     return { left, top: avatar.height / 2 + y - height / 2, width: own2, height, scale, full: full2, depth: depths[index] };
   });
 }
+function ringRoom(avatar) {
+  let lift = 0;
+  let drop = 0;
+  for (const rings of Object.values(RINGS)) {
+    for (const places of rings) {
+      for (const box of ringPills(0, avatar, places, places.map(() => 0))) {
+        lift = Math.max(lift, -box.top);
+        drop = Math.max(drop, box.top + box.height - avatar.height);
+      }
+    }
+  }
+  return { lift: Math.ceil(lift), drop: Math.ceil(drop) };
+}
 function outward(width, avatar, box) {
   const x = box.left + box.width / 2 - width / 2;
   const y = box.top + box.height / 2 - avatar.height / 2;
@@ -38210,8 +38231,6 @@ function createFanMotion(env) {
   const frame2 = env.frame === void 0 ? typeof requestAnimationFrame === "function" ? (run2) => requestAnimationFrame(run2) : null : env.frame;
   const unframe = env.unframe ?? ((id) => cancelAnimationFrame(id));
   const observe = env.observe ?? ((run2) => typeof ResizeObserver === "function" ? new ResizeObserver(run2) : null);
-  const lift = createSpring(shape);
-  const drop = createSpring(shape);
   const pills = /* @__PURE__ */ new Map();
   let stage = null;
   let observer = null;
@@ -38223,10 +38242,6 @@ function createFanMotion(env) {
   let tick2 = null;
   let last = 0;
   function paint() {
-    for (const [name, room2] of [["--bt-thought-lift", lift], ["--bt-thought-drop", drop]]) {
-      if (room2.value === 0 && drawn2.length === 0) stage.style.removeProperty(name);
-      else stage.style.setProperty(name, px(room2.value));
-    }
     for (const { key, slot } of drawn2) {
       const { x, y } = pills.get(key);
       slot.style.transform = x.moving || y.moving ? `translate(${round2(x.value)}px,${round2(y.value)}px)` : "";
@@ -38237,7 +38252,7 @@ function createFanMotion(env) {
     if (!stage) return;
     const seconds = Math.min(0.5, Math.max(1e-3, (time - last) / 1e3));
     last = time;
-    let moving = [lift.step(seconds), drop.step(seconds)].some(Boolean);
+    let moving = false;
     for (const pill2 of pills.values()) moving = [pill2.x.step(seconds), pill2.y.step(seconds)].some(Boolean) || moving;
     paint();
     if (moving) tick2 = frame2(step);
@@ -38261,6 +38276,11 @@ function createFanMotion(env) {
       label: node.querySelector(".bt-thoughts-label")
     }));
     world = { width: stage.clientWidth, avatar: { width: face?.offsetWidth ?? 0, height: face?.offsetHeight ?? 0 } };
+    if (world.avatar.height > 0) {
+      const room2 = ringRoom(world.avatar);
+      stage.style.setProperty("--bt-thought-lift", px(room2.lift));
+      stage.style.setProperty("--bt-thought-drop", px(room2.drop));
+    }
     const keys2 = drawn2.map((entry) => entry.key);
     const widths = new Map(drawn2.map(({ key, slot, chip, label }) => {
       const open = slot.dataset.overlay !== void 0 && pills.has(key);
@@ -38313,15 +38333,6 @@ function createFanMotion(env) {
       entry.slot.style.setProperty("--bt-thought-card-w", px(card));
       entry.slot.style.setProperty("--bt-thought-card-x", px(clamp6(box.x + box.full / 2 - card / 2, 0, world.width - card) - box.x));
     });
-    const rooms = [
-      [lift, boxes.reduce((most, box) => Math.max(most, -box.top), 0)],
-      [drop, boxes.reduce((most, box) => Math.max(most, box.top + box.height - world.avatar.height), 0)]
-    ];
-    for (const [side, room2] of rooms) {
-      if (moving) side.target = room2;
-      else if (!laid || quiet) side.jump(room2);
-      else Object.assign(side, { value: side.value + room2 - side.target, target: room2 });
-    }
     laid = true;
     paint();
     entering.forEach((index, order2) => enter(drawn2[index], boxes[index], order2));
@@ -38329,7 +38340,7 @@ function createFanMotion(env) {
     for (const node of watched) if (!sized2.has(node)) observer?.unobserve(node);
     for (const node of sized2) if (!watched.has(node)) observer?.observe(node);
     watched = sized2;
-    const going = lift.moving || drop.moving || [...pills.values()].some((pill2) => pill2.x.moving || pill2.y.moving);
+    const going = [...pills.values()].some((pill2) => pill2.x.moving || pill2.y.moving);
     if (going && !quiet && tick2 === null) {
       last = now();
       tick2 = frame2(step);
@@ -38352,8 +38363,6 @@ function createFanMotion(env) {
       seating = null;
       drawn2 = [];
       pills.clear();
-      lift.jump(0);
-      drop.jump(0);
     },
     sync
   };
@@ -38362,6 +38371,7 @@ function createFanMotion(env) {
 // src/client/background-thought-bubbles.js
 var import_react48 = require("react");
 var EXIT_MS = 900;
+var ROOM = ringRoom({ width: 64, height: 64 });
 function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
   const { row, overflow, leaving } = item;
   const label = row?.label ?? t("and {count} more tasks", { count: overflow });
@@ -38511,13 +38521,13 @@ var LESS_EFFECTS = "body:is([data-bt-effects=reduced],[data-bt-effects=off])";
 var BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,0px) var(--bt-thought-drop,0px);margin-bottom:16px}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px 6px}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{
   --bt-thought-fill:color-mix(in srgb,var(--bt-accent) 5%,var(--bt-hover));
   --bt-thought-edge:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-line));
-  position:absolute;left:0;right:0;top:var(--bt-thought-lift,0px);height:0;z-index:1;pointer-events:none
+  position:absolute;left:0;right:0;top:var(--bt-thought-lift,${ROOM.lift}px);height:0;z-index:1;pointer-events:none
 }
 .bt-thoughts-thought{display:contents}
 .bt-thoughts-thought[data-place="0"]{--bt-thought-period:2.9s;--bt-thought-phase:-1.3s}
@@ -53363,6 +53373,11 @@ var QUEUE_CSS = `
 .bt-queue-action:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink-2)}
 .bt-queue-action:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-queue-action:disabled{cursor:default;opacity:.45}
+/* Muse: the dock keeps one row's height in the layout; a list opened to several rows, or a
+   row being edited, grows the panel upward over the conversation instead of pushing it up. */
+.bt-queue-dock{position:relative;z-index:2;height:40px}
+.bt-queue-panel{position:absolute;inset:auto var(--dsh-composer-dock-inset,0px) 0;width:auto}
+.bt-queue-panel:has(.bt-queue-head[aria-expanded=true],.bt-queue-edit):before{background:var(--bt-card);-webkit-backdrop-filter:none;backdrop-filter:none}
 `;
 
 // src/client/approval-notices.js

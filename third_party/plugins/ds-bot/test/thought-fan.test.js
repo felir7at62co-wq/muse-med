@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEPTH_SCALE, FAN_MAX, PILL_HEIGHT, RING, RINGS, RING_BLEED, depthsOf, placeThoughts, ringPills, seatFan, sideOf } from '../src/client/thought-fan.js'
+import { DEPTH_SCALE, FAN_MAX, PILL_HEIGHT, RING, RINGS, RING_BLEED, createFanMotion, depthsOf, placeThoughts, ringPills, ringRoom, seatFan, sideOf } from '../src/client/thought-fan.js'
 
 // The background tasks stand around the details avatar. These pin that the avatar stays the
 // ring's middle, that no pill leaves the drawer or covers another, and which place a task keeps.
@@ -154,4 +154,39 @@ test('a task that ended keeps its place in the order until its exit has played, 
   const keys = 'abcdefgh'.split('')
   const eight = placeThoughts([], rows(...keys), true)
   assert.deepEqual(drawn(placeThoughts(eight, rows(...keys, 'i'), true)), [...keys.slice(0, 7).map(key => [key, null, false]), [null, 2, false]])
+})
+
+// The stage reserves the same room over and under the avatar whether it has eight tasks or
+// none: tasks that start and end used to grow and shrink it, which moved the whole page below.
+test('the room around the avatar holds every ring, so it is the same with any tasks or none', () => {
+  for (const avatar of [AVATAR, { width: 96, height: 56 }]) {
+    const room = ringRoom(avatar)
+    for (let count = 1; count <= FAN_MAX; count += 1) {
+      for (const places of RINGS[count]) {
+        for (const box of ringPills(288, avatar, places, LABELS.long.slice(0, count))) {
+          assert.ok(-box.top <= room.lift, `${places.join(' ')} rises ${-box.top} over ${room.lift}`)
+          assert.ok(box.top + box.height - avatar.height <= room.drop, `${places.join(' ')} drops past ${room.drop}`)
+        }
+      }
+    }
+    // No more than the fullest ring needs.
+    assert.ok(room.lift < PILL_HEIGHT * 2 && room.drop < PILL_HEIGHT * 2)
+  }
+})
+
+test('the stage is given that room before any task arrives, and keeps it when one does', () => {
+  const written = new Map()
+  const face = { offsetWidth: 64, offsetHeight: 64 }
+  const stage = {
+    clientWidth: 288, querySelector: selector => (selector === '.bt-thoughts-avatar' ? face : null), querySelectorAll: () => [],
+    style: { setProperty: (name, value) => written.set(name, value), removeProperty: name => written.delete(name) },
+  }
+  const fan = createFanMotion({ shape: { stiffness: 300, damping: 30, duration: 300, easing: 'linear' }, frame: null, observe: () => null })
+  fan.attach(stage)
+  fan.sync(true)
+  const room = ringRoom(AVATAR)
+  assert.deepEqual([written.get('--bt-thought-lift'), written.get('--bt-thought-drop')], [`${room.lift}px`, `${room.drop}px`])
+  fan.sync(false)
+  assert.deepEqual([written.get('--bt-thought-lift'), written.get('--bt-thought-drop')], [`${room.lift}px`, `${room.drop}px`])
+  fan.detach()
 })
