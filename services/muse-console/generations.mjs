@@ -7,12 +7,14 @@
  * millisecond. Prompts are kept only as the gateway stores them: `prompt_preview` (first 120 characters, returned)
  * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway, and the
  * storage path (`key`) is never passed on. `carded` is 1 when the person confirmed an approval card for the job.
+ * `attempts_json` lists the channels the gateway tried in order (`model`, `error_kind`, `at`, `possible_double_charge`); it is
+ * kept for administrators and not part of the generation answers. `model` and the cost belong to the channel that delivered.
  * `cost_fen` is the gateway's quote (`estimated`) until settled (`exact`); a refunded failure is 0 `exact`; null is unpriced.
  */
 import {createHash} from 'node:crypto';
 
 const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_state',
- 'carded','outputs_json','error_kind','error_text','started_at','finished_at','updated_at'];
+ 'carded','outputs_json','error_kind','error_text','attempts_json','started_at','finished_at','updated_at'];
 /** Kinds of generation jobs. */
 export const KINDS=['image','video','upscale','erase'];
 /** Job states. */
@@ -26,7 +28,7 @@ const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
  */
 export function generationsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
-   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,
    started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
   CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);

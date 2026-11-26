@@ -23,14 +23,14 @@ const tokens={'tok-own':'u0','tok-lead':'u2','tok-c':'u3','tok-d':'u4'};
 function gatewayTable(path){
  const db=new DatabaseSync(path);
  db.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,
-  cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+  cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
  return db;
 }
 
 async function serve(){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
- const now=Date.now(),add=source.prepare('INSERT INTO generations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
  for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
   JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,kind:'image',key:'store/path-'+n,mime:'image/png',bytes:10}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
  add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
