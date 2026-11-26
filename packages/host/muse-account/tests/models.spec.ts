@@ -290,8 +290,8 @@ it('publishes the supplied Gemini and DeepSeek metadata through the browser cata
   await models.refresh()
   const browser = await buildModelCatalog(ctx, { provider: 'muse-cloud-aa', model: 'gemini-3.8-flash' })
   expect(browser.groups.filter(group => group.id.startsWith('muse-cloud-'))).toEqual([
-    { id: 'muse-cloud-aa', name: 'Muse · aa', models: [{ id: 'gemini-3.8-flash', name: 'gemini-3.8-flash' }] },
-    { id: 'muse-cloud-deepseek-official', name: 'Muse · DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek-Flash',
+    { id: 'muse-cloud-aa', name: 'Muse', models: [{ id: 'gemini-3.8-flash', name: 'gemini-3.8-flash' }] },
+    { id: 'muse-cloud-deepseek-official', name: 'Muse', models: [{ id: 'deepseek-flash', name: 'DeepSeek-Flash',
       reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' },
         { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] } }] },
   ])
@@ -461,9 +461,9 @@ it('hides Yunying from new selections while retaining its route and the visible 
 
   expect(ctx.llm.listProviders()).toEqual([
     { id: 'personal', name: 'personal' },
-    { id: 'muse-cloud-yunying', name: 'Muse · 云映', selectable: false },
-    { id: 'muse-cloud-deepseek-official', name: 'Muse · DeepSeek' },
-    { id: 'muse-cloud-zhipu-official', name: 'Muse · 智谱官方' },
+    { id: 'muse-cloud-yunying', name: 'Muse', selectable: false },
+    { id: 'muse-cloud-deepseek-official', name: 'Muse' },
+    { id: 'muse-cloud-zhipu-official', name: 'Muse' },
   ])
   expect((await ctx.llm.listModels('muse-cloud-yunying')).map(model => model.id)).toEqual([
     'gpt-6-sol', 'claude-sonnet-5-5', 'gemini-3.1-pro',
@@ -500,7 +500,7 @@ it('exposes only the allowed Yunying model while retaining hidden model routes',
   })
   await models.refresh()
   const provider = 'muse-cloud-yunying'
-  expect(ctx.llm.listProviders().find(row => row.id === provider)).toEqual({ id: provider, name: 'Muse · 云映' })
+  expect(ctx.llm.listProviders().find(row => row.id === provider)).toEqual({ id: provider, name: 'Muse' })
   expect(await ctx.llm.listModels(provider)).toEqual([
     expect.objectContaining({ id: 'gpt-6-sol', selectable: false }),
     expect.objectContaining({ id: 'claude-sonnet-5-5', selectable: false }),
@@ -871,20 +871,16 @@ it('preserves a configured Muse default that is still advertised', async () => {
   expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'muse-cloud-studio', model: 'writer' })
 })
 
-it('moves a hidden Muse default to the first selectable account provider', async () => {
+it('keeps a saved default on a hidden route and still serves its model', async () => {
   const fixture = await directProviderFixture(false)
-  await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-yunying', model: 'gpt-6-sol' })
+  await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash' })
   await login()
-  const entry = suppliedCatalog.providers[0]!.models[0]!
   models = new MuseModels(fixture.ctx, {
-    baseUrl,
-    sessionFile: sessionFile(),
-    requestTimeoutMs: 1000,
-    hiddenProviderIds: ['yunying'],
+    baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    hiddenProviderIds: ['deepseek-official'],
     fetcher: async () => Response.json({ providers: [
-      { id: 'yunying', name: '云映', models: [{ ...entry, id: 'gpt-6-sol', name: 'GPT 6 Sol' }] },
       suppliedCatalog.providers[1],
-      { id: 'zhipu-official', name: '智谱官方', models: [{ ...entry, id: 'glm-5.3-flash', name: 'GLM-5.3-Flash' }] },
+      { id: 'zhipu-official', name: 'Zhipu', models: [{ ...suppliedCatalog.providers[0]!.models[0]!, id: 'glm-5.3-flash', name: 'GLM-5.3-Flash' }] },
     ] }),
   })
   await models.refresh()
@@ -892,34 +888,77 @@ it('moves a hidden Muse default to the first selectable account provider', async
   expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({
     provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash',
   })
-  expect((await fixture.ctx.llm.listModels('muse-cloud-yunying')).map(model => model.id)).toEqual(['gpt-6-sol'])
+  expect(fixture.ctx.llm.listProviders().find(row => row.id === 'muse-cloud-deepseek-official')).toMatchObject({ selectable: false })
+  expect((await fixture.ctx.llm.listModels('muse-cloud-deepseek-official')).map(model => model.id)).toEqual(['deepseek-flash'])
 })
 
-it('preserves an explicitly selected Gemini default without making it the fallback default', async () => {
+it('keeps the cloud transcription default model when its route is hidden', async () => {
+  const fixture = await directProviderFixture(false)
+  await fixture.ctx.settings.replace('agent-default-model', {
+    provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017',
+  })
+  await login()
+  const model = { ...suppliedCatalog.providers[1]!.models[0]!, id: 'deepseek-v4.1-flash-261017' }
+  models = new MuseModels(fixture.ctx, {
+    baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000, hiddenProviderIds: ['deepseek-official'],
+    fetcher: async () => Response.json({ providers: [
+      { ...suppliedCatalog.providers[1]!, models: [model] },
+      { id: 'volcengine-ark', name: 'Ark', models: [{ ...model, id: 'deepseek-v4.1-flash-261017' }] },
+    ] }),
+  })
+  await models.refresh()
+  expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({
+    provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017',
+  })
+})
+
+it('streams a saved model through its hidden route, not a visible route offering the same id', async () => {
+  const server = await mockServer([{ events: textEvents }])
+  await login('alice', server.url)
+  const model = { ...suppliedCatalog.providers[1]!.models[0]!, id: 'deepseek-v4.1-flash-261017' }
+  models = new MuseModels(ctx, {
+    baseUrl: server.url, sessionFile: sessionFile(), requestTimeoutMs: 1000, hiddenProviderIds: ['deepseek-official'],
+    fetcher: async () => Response.json({ providers: [
+      { ...suppliedCatalog.providers[1]!, models: [model] }, { id: 'volcengine-ark', name: 'Ark', models: [model] },
+    ] }),
+  })
+  await models.refresh()
+  expect((await assemble(ctx, {
+    provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017', messages: [],
+  })).finish).toEqual({ kind: 'stop' })
+  expect(server.paths).toEqual(['/api/desktop-models/deepseek-official/chat/completions'])
+  expect((await buildModelCatalog(ctx, { provider: 'muse-cloud-volcengine-ark', model: 'deepseek-v4.1-flash-261017' })).groups.map(group => group.id))
+    .not.toContain('muse-cloud-deepseek-official')
+})
+
+it('preserves an explicitly selected Gemini default and a hidden saved default alike', async () => {
   const fixture = await directProviderFixture(false)
   await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-yunying', model: 'gpt-6-sol' })
   await login()
   const entry = suppliedCatalog.providers[0]!.models[0]!
-  let geminiName = 'gemini-3.1-pro'
   models = new MuseModels(fixture.ctx, {
     baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
     hiddenProviderIds: ['yunying'], visibleModels: [{ providerId: 'yunying', modelId: 'gemini-3.1-pro' }],
     fetcher: async () => Response.json({ providers: [
-      { id: 'yunying', name: '云映', models: ['gpt-6-sol', 'gemini-3.1-pro']
-        .map(id => ({ ...entry, id, name: id === 'gemini-3.1-pro' ? geminiName : id })) },
+      { id: 'yunying', name: 'Yunying', models: ['gpt-6-sol', 'gemini-3.1-pro'].map(id => ({ ...entry, id, name: id })) },
       suppliedCatalog.providers[1],
     ] }),
   })
   await models.refresh()
-  expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({
-    provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash',
-  })
+  expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'muse-cloud-yunying', model: 'gpt-6-sol' })
   await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-yunying', model: 'gemini-3.1-pro' })
-  geminiName = 'Gemini 3.1 Pro'
   await models.refresh()
-  expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({
-    provider: 'muse-cloud-yunying', model: 'gemini-3.1-pro',
-  })
+  expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'muse-cloud-yunying', model: 'gemini-3.1-pro' })
+})
+
+it('names every registered account route neutrally whatever the gateway calls it', async () => {
+  await login()
+  models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json(suppliedCatalog) })
+  await models.refresh()
+  const names = ctx.llm.listProviders().filter(row => row.id.startsWith('muse-cloud-')).map(row => row.name)
+  expect(names.length).toBeGreaterThan(0)
+  expect(new Set(names)).toEqual(new Set(['Muse']))
 })
 
 it('keeps a saved default when the supplied catalog contains no available model', async () => {

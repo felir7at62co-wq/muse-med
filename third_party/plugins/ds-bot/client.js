@@ -26603,6 +26603,8 @@ var badgeOf = (engine) => {
   return cliOf(engine) === void 0 ? void 0 : AGENT_BADGES[cliOf(engine)];
 };
 var isLocalRoute = (ref) => badgeOf(String(ref ?? "").split("/")[0]) !== void 0;
+var isManagedRoute = (provider) => String(provider ?? "").startsWith("muse-cloud-");
+var modelIdOfRef = (ref) => String(ref ?? "").split("/").slice(1).join("/");
 var routeOf = (ref) => String(ref ?? "").split("/")[0];
 function modelsFor(models, ref) {
   const list = models ?? [];
@@ -26650,9 +26652,20 @@ function displayGroupOf(model) {
   const provider = providerOf(model);
   return { id: provider, name: model.providerName ?? provider, managed: false };
 }
-function groupModels(models) {
+function offeredModels(models, { current: current2, defaultModel } = {}) {
+  const list = (models ?? []).filter((model) => !isManagedModel(model) || model.selectable !== false);
+  const rank = (model) => model.ref === current2 ? 0 : model.ref === defaultModel ? 1 : 2;
+  const best = /* @__PURE__ */ new Map();
+  for (const model of list) {
+    if (!isManagedModel(model)) continue;
+    const held = best.get(modelIdOf(model));
+    if (held === void 0 || rank(model) < rank(held)) best.set(modelIdOf(model), model);
+  }
+  return list.filter((model) => !isManagedModel(model) || best.get(modelIdOf(model)) === model);
+}
+function groupModels(models, preference) {
   const groups = /* @__PURE__ */ new Map();
-  for (const model of models ?? []) {
+  for (const model of offeredModels(models, preference)) {
     const group = displayGroupOf(model);
     if (!groups.has(group.id)) groups.set(group.id, { ...group, list: [] });
     groups.get(group.id).list.push(model);
@@ -26661,6 +26674,7 @@ function groupModels(models) {
   for (const { name } of groups.values()) names.set(name, (names.get(name) ?? 0) + 1);
   return [...groups.values()].map(({ id, name, managed, list }) => [!managed && names.get(name) > 1 ? `${name} (${id})` : name, list]);
 }
+var keyLabel = (model) => model.providerName ?? (isManagedRoute(model.provider) ? modelIdOf(model) : model.provider);
 var servedOf = (roster, ref) => (roster.models ?? []).find((model) => model.ref === ref);
 function modelOf(bot, roster) {
   const ref = bot.model ?? bot.appliedModel;
@@ -26949,7 +26963,7 @@ function ModelGroupList({ groups, current: current2, currentId, defaultModel, on
 var NO_MANUAL = {};
 var manualFor = (state, opening) => state.opening === opening ? state.manual : NO_MANUAL;
 function ModelRows({ roster, current: current2, onPick, filtering = false, opening = 0 }) {
-  const groups = groupModels(roster.models);
+  const groups = groupModels(roster.models, { current: current2, defaultModel: roster.defaultModel });
   const [state, setState] = (0, import_react18.useState)({ opening, manual: NO_MANUAL });
   const manual = manualFor(state, opening);
   return (0, import_react18.createElement)(ModelGroupList, {
@@ -27274,9 +27288,9 @@ function ModelChoiceDock({ sessionId, useRoster, actions }) {
       void actions.refreshModels?.();
     }).finally(() => setBusy(""));
   };
-  const text = lost ? t("{model} is not available anymore. Pick another model for me.", { model: bot.model.split("/").slice(1).join("/") }) : keyFor ? t("Hi, I'm {name}. I need a {provider} API key before I can start.", { name: bot.name, provider: keyFor.providerName ?? keyFor.provider }) : usable.length === 0 ? t("Hi, I'm {name}. I don't have a model yet. How do you want to set one up?", { name: bot.name }) : t("Hi, I'm {name}. Pick a model for me first. You can change it later in my details.", { name: bot.name });
+  const text = lost ? t("{model} is not available anymore. Pick another model for me.", { model: bot.model.split("/").slice(1).join("/") }) : keyFor ? t("Hi, I'm {name}. I need a {provider} API key before I can start.", { name: bot.name, provider: keyLabel(keyFor) }) : usable.length === 0 ? t("Hi, I'm {name}. I don't have a model yet. How do you want to set one up?", { name: bot.name }) : t("Hi, I'm {name}. Pick a model for me first. You can change it later in my details.", { name: bot.name });
   const choices = usable.length === 0 ? setupChoices(actions, museSignIn).map(([label, run2]) => (0, import_react18.createElement)("button", { key: label, type: "button", className: "bt-model-chip", onClick: run2 }, label)) : [
-    ...groupModels(usable).map(([name, list]) => (0, import_react18.createElement)(
+    ...groupModels(usable, { defaultModel: roster.defaultModel }).map(([name, list]) => (0, import_react18.createElement)(
       "div",
       { key: groupIdOf(list), className: "bt-model-choice-group", role: "group", "aria-label": name },
       (0, import_react18.createElement)("div", { className: "bt-model-choice-provider", "aria-hidden": true }, name),
@@ -27319,7 +27333,7 @@ function ModelKeyCard({ model, actions, onSaved }) {
   const [value, setValue] = (0, import_react18.useState)("");
   const [busy, setBusy] = (0, import_react18.useState)(false);
   const [error, setError] = (0, import_react18.useState)("");
-  const label = t("{provider} API key", { provider: model.providerName ?? model.provider });
+  const label = t("{provider} API key", { provider: keyLabel(model) });
   const ready = value.trim() !== "" && !busy;
   const save = () => {
     if (!ready) return;
@@ -42881,7 +42895,7 @@ function UsagePage({ roster, actions, focusId }) {
     const models2 = view.models.map((model, at) => {
       const name = model.name || model.model || t("Unknown model");
       const paint = modelPaint.get(at) ?? "var(--bt-us-rest)";
-      return { kind: "model", name, sub: model.providerName ?? model.provider, paint, glyph: (size) => (0, import_react58.createElement)(ModelGlyph, { name, paint, size }) };
+      return { kind: "model", name, sub: isManagedRoute(model.provider) ? "" : model.providerName ?? model.provider, paint, glyph: (size) => (0, import_react58.createElement)(ModelGlyph, { name, paint, size }) };
     });
     const ownerAt2 = focus?.kind === "owner" ? view.owners.findIndex((owner) => owner.key === focus.key) : -1;
     const modelAt = focus?.kind === "model" ? view.models.findIndex((model) => model.key === focus.key) : -1;
@@ -50255,7 +50269,7 @@ var providerOf2 = (bot, roster) => {
   return (roster.models ?? []).find((model) => model.ref === ref)?.provider ?? ref.split("/")[0];
 };
 var KNOWN_PROVIDERS = { "deepseek-official": "DeepSeek", "deepseek-account": "DeepSeek account" };
-var providerName = (roster, provider) => provider === void 0 ? t("The model service") : (roster.models ?? []).find((model) => model.provider === provider)?.providerName ?? (KNOWN_PROVIDERS[provider] ? t(KNOWN_PROVIDERS[provider]) : provider);
+var providerName = (roster, provider, ref) => provider === void 0 ? t("The model service") : isManagedRoute(provider) ? routeOf(ref) === provider && modelIdOfRef(ref) !== "" ? modelIdOfRef(ref) : t("The model service") : (roster.models ?? []).find((model) => model.provider === provider)?.providerName ?? (KNOWN_PROVIDERS[provider] ? t(KNOWN_PROVIDERS[provider]) : provider);
 function failureFacts(data, blocked) {
   const facts = [];
   if (data.code) facts.push(["Code", t("Code"), data.code]);
@@ -50301,7 +50315,7 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const [joining, setJoining] = (0, import_react76.useState)(null);
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : void 0;
   const provider = blocked?.provider ?? host?.provider ?? providerOf2(bot, roster);
-  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider), status: data.status ?? blocked?.status });
+  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status });
   const facts = failureFacts(data, blocked);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
   const moveToAccount = () => {
@@ -50389,7 +50403,7 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
     { className: "bt-fail", role: "status" },
     (0, import_react76.createElement)("div", { className: "bt-fail-head" }, (0, import_react76.createElement)("span", { className: "bt-fail-dot", "aria-hidden": true }), (0, import_react76.createElement)("span", { className: "bt-fail-text" }, text)),
     (0, import_react76.createElement)("div", { className: "bt-fail-actions" }, row),
-    keying && keyHere ? (0, import_react76.createElement)(ModelKeyCard, { model: { provider, providerName: providerName(roster, provider) }, actions, onSaved: () => setKeying(false) }) : null,
+    keying && keyHere ? (0, import_react76.createElement)(ModelKeyCard, { model: { provider, providerName: providerName(roster, provider, bot?.model ?? bot?.appliedModel) }, actions, onSaved: () => setKeying(false) }) : null,
     error ? (0, import_react76.createElement)("div", { className: "bt-fail-error", role: "alert" }, error) : null,
     (0, import_react76.createElement)(TechnicalDetails, { facts })
   );

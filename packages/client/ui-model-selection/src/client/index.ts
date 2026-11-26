@@ -51,7 +51,7 @@ function rowId(providerId: string, modelId: string): string {
 /** Flatten the directory into popup rows; failure rows are listed for visibility but never selectable. */
 function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): SelectOption[] {
   const rows: SelectOption[] = []
-  for (const group of groupModelChoices(directory.groups, t('provider.account'), t('provider.otherModels'))) {
+  for (const group of groupModelChoices(directory.groups, t('provider.account'), t('provider.otherModels'), directory.current)) {
     for (const { model, provider } of group.models) {
       rows.push({
         id: rowId(provider.id, model.id),

@@ -16,6 +16,13 @@ it.each([
   expect(deriveKeyRef(provider)).toBe(ref)
 })
 
+it('lists no account route: registered Muse routes have nothing to configure and must not name a supplier', () => {
+  expect(joinProviderDirectory([
+    { id: 'muse-cloud-volcengine-ark', name: 'Muse' }, { id: 'muse-cloud-deepseek-official', name: 'Muse', selectable: false },
+    { id: 'unmanaged', name: 'Unmanaged' },
+  ], []).map(row => row.provider)).toEqual(['unmanaged'])
+})
+
 it('carries the endpoint and native authentication the adapter reports onto the row', () => {
   const nativeAuth = { env: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'], oauth: true }
   expect(joinProviderDirectory([], [{

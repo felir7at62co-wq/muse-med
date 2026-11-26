@@ -1243,7 +1243,8 @@ def account(user_id: int) -> dict:
         "role": canon_role(target.org_role) or target.org_role,
         "manager_id": target.manager_id, **_balances(pool, user_id),
         "ledger": [{"ts": r.ts, "entry": r.entry, "amount_fen": r.amount,
-                    "amount_yuan": _yuan(r.amount), "note": r.note} for r in rows],
+                    "amount_yuan": _yuan(r.amount), "note": r.note,
+                    "job_id": r.job_id} for r in rows],
     }
 
 

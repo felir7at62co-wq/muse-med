@@ -438,7 +438,7 @@ export function install(rt) {
     const ref = await rt.desiredModel(member)
     if (ref !== undefined) {
       const effort = await rt.desiredEffort(member, ref)
-      await rt.selectSessionModel(id, { ...splitRef(ref), ...(effort === undefined ? {} : { reasoningEffort: effort }) })
+      await rt.selectSessionModel(id, { ...splitRef(ref), ...(effort === undefined ? {} : { reasoningEffort: effort }) }, { saved: ref === member.model || ref === member.appliedModel })
         .catch(error => rt.warn('ds-bot: model for %s in %s not applied: %s', member.name, room.name, error))
     }
     await rt.applyPermission(member, id, room)

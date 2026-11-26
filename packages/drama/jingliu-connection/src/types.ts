@@ -88,6 +88,8 @@ export interface StudioBillingEntry {
   kind: 'adjust' | 'allot' | 'grant' | 'hold' | 'other' | 'reclaim' | 'refund' | 'revoke' | 'settle' | 'spend'
   /** Balance movement in fen. A settlement entry records only the adjustment after the hold. */
   amountFen: number
+  /** The generation job that a hold or settlement belongs to; absent for a grant or a charge without a job. */
+  jobId?: string
 }
 
 /** The signed-in account's credit and most recent ledger entries. */

@@ -34,16 +34,27 @@ interface PickerGroup {
  * @param catalog - Provider groups from the Host catalog.
  * @param accountName - Localized DeepSeek account grouping label.
  * @param otherModelsName - Localized grouping label for managed models with unknown makers.
- * @returns Display groups with each model's exact selection identity.
+ * @param current - The selection in use; a managed model id offered by several routes is listed on this route when it offers the id.
+ * @returns Display groups with each model's exact selection identity. A managed model id appears once, on the current
+ * route, else on the first route in catalog order; route names are never shown.
  */
 export function groupModelChoices(
   catalog: readonly ModelProviderGroup[], accountName: string, otherModelsName: string,
+  current?: { readonly provider: string; readonly model: string } | null,
 ): PickerGroup[] {
   const groups = new Map<string, PickerGroup>()
+  const listedManaged = new Set<string>()
   for (const provider of orderModelProviders(catalog)) {
     const managed = provider.id.startsWith('muse-cloud-')
     const providerName = provider.id === 'deepseek-account' ? accountName : provider.name
     for (const model of provider.models) {
+      if (managed) {
+        const ownsCurrent = current?.provider === provider.id && current.model === model.id
+        const currentElsewhere = current?.model === model.id && current.provider !== provider.id
+          && catalog.some(other => other.id === current.provider && other.models.some(item => item.id === model.id))
+        if (listedManaged.has(model.id) || (currentElsewhere && !ownsCurrent)) continue
+        listedManaged.add(model.id)
+      }
       const idPart = model.id.slice(model.id.lastIndexOf('/') + 1).toLowerCase()
       const maker = managed ? makers.find(([, prefix]) => prefix.test(idPart))?.[0] : undefined
       const id = managed ? `maker/${maker ?? 'other'}` : provider.id

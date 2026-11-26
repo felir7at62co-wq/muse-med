@@ -36,7 +36,7 @@ Host 以当前 Muse 账号访问同站镜流接口和媒体文件。右侧栏与
 
 Host 插件通过 `ctx.jingliuConnection.connection()` 取得已核验的 `JingliuSession`。其中的 `identity` 标识提交回执所属的镜流用户和服务器。Host 在发出请求前和返回结果前都会核对当前 Muse 登录身份。`request(path, options)` 访问相对于 V2 接口的受支持路由并返回解析后的 JSON。工作流工具选择向模型展示哪些结果。登录、账号变化检查和有界 JSON 请求来自共用的[工作台连接](../workbench-connection/README.zh.md)核心。
 
-`billingDetails(signal)` 通过镜流 V2 接口读取当前用户的余额和最近 50 笔流水，并以镜流返回的本人资料确定查询账号。结果包含流水类型、时间和带正负号的余额变动金额，单位为分。结算流水表示预扣之后的余额调整。结果会区分无可查流水与已查到的空账本。Muse 账号所有者可以在界面或通过聊天工具查看这些数据。
+`billingDetails(signal)` 通过镜流 V2 接口读取当前用户的余额和最近 50 笔流水，并以镜流返回的本人资料确定查询账号。结果包含流水类型、时间和带正负号的余额变动金额（单位为分），预扣和结算流水还带有所属任务编号。结算流水表示预扣之后的余额调整。结果会区分无可查流水与已查到的空账本。Muse 账号所有者可以在界面或通过聊天工具查看这些数据。
 
 `credit(signal)` 读取当前管理员或组长能管理的人，带角色、所在组和余额；只有本 Muse 的所有者可以调用，没有该角色的账号得到 `JINGLIU_CREDIT_NOT_MANAGER`。`creditDesk()` 只供 Host 代码使用，不是 Remote 方法：它另有 `find(requestId)` 和 `send(request)`，镜流对同一个请求编号最多划拨一次。它不重试，也不询问任何人：调用方必须先取得所有者确认才能 `send`。`creditRefusal(error)` 区分镜流明确拒绝的划拨和结果未知的划拨；结果未知时用 `find` 查询，不能换编号再发。没有带编号划拨的镜流返回 `JINGLIU_CREDIT_UNSUPPORTED`。
 

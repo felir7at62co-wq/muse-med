@@ -263,7 +263,7 @@ export function install(rt) {
       // saved ref is one the catalog served at save time; a create still re-checks it.
       if (body.defaultBotModel === null || body.defaultBotModel === '') delete state.prefs.defaultBotModel
       else if (rt.isLocalAgentRef?.(body.defaultBotModel) === true) throw invalid('A local agent cannot be the default model: a new Bot chooses to run on one when it is created')
-      else state.prefs.defaultBotModel = await rt.resolveModel(body.defaultBotModel)
+      else state.prefs.defaultBotModel = await rt.resolveModel(body.defaultBotModel, [state.prefs.defaultBotModel])
     }
     if (body.thinking !== undefined) {
       // A value this version does not know is ignored, not refused: the toggle

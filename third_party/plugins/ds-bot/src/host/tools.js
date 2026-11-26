@@ -764,7 +764,7 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'list_bot_models',
-    description: 'List the models a Bot can run on, as provider/model refs for create_bot and update_bot. A model in use also lists the thinking levels it serves.',
+    description: 'List the models a Bot can run on, as model ids or provider/model refs for create_bot and update_bot. A model in use also lists the thinking levels it serves.',
     parameters: {},
     output,
     async execute() {
@@ -773,11 +773,16 @@ export function install(rt) {
       const fallback = rt.defaultRef()
       // Only catalog entries that already carry `reasoning` (models a Bot runs on)
       // show levels; asking every model for its levels would take a call each.
-      return models.map((entry) => {
+      // A model id offered by several managed routes is listed once, by its id: create_bot and
+      // update_bot resolve a bare id to the first offered route.
+      const managed = entry => entry.provider.startsWith('muse-cloud-')
+      const listed = models.filter((entry, at) => !managed(entry) || (entry.selectable !== false
+        && models.findIndex(other => managed(other) && other.selectable !== false && other.id === entry.id) === at))
+      return listed.map((entry) => {
         const levels = entry.reasoning?.efforts?.map(effort => effort.id) ?? []
         const thinking = levels.length > 0 ? `, thinking: ${levels.join(', ')}${entry.reasoning.defaultEffort === undefined ? '' : ` (default: ${entry.reasoning.defaultEffort})`}` : ''
         const local = rt.isLocalAgentRef?.(entry.ref) === true ? `, runs on the local agent ${entry.providerName}` : ''
-        return `- ${entry.ref}${entry.name !== entry.id ? ` (${entry.name})` : ''}${local}${entry.input?.includes('image') ? ', reads images' : ''}${entry.ref === fallback ? ', default' : ''}${thinking}`
+        return `- ${managed(entry) ? entry.id : entry.ref}${entry.name !== entry.id ? ` (${entry.name})` : ''}${local}${entry.input?.includes('image') ? ', reads images' : ''}${entry.ref === fallback ? ', default' : ''}${thinking}`
       }).join('\n')
     },
   }))

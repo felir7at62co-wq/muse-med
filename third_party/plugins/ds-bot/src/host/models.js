@@ -194,7 +194,8 @@ export function install(rt) {
         entries.push({
           ref: `${provider.id}/${model.id}`,
           provider: provider.id,
-          providerName: provider.name ?? provider.id,
+          // A managed route has no display name: the model id is all that is shown.
+          ...(provider.id.startsWith('muse-cloud-') ? {} : { providerName: provider.name ?? provider.id }),
           id: model.id,
           name: model.name ?? model.id,
           ...(model.selectable === false ? { selectable: false } : {}),
@@ -242,7 +243,8 @@ export function install(rt) {
     const ref = defaultRef()
     // Neither a refused route nor one that fails for a missing key is picked.
     const list = answerable(usable)
-    return list.find(entry => entry.ref === ref)?.ref ?? list[0]?.ref
+    // The saved default stays even on a hidden route; a fresh pick never lands on one.
+    return list.find(entry => entry.ref === ref)?.ref ?? list.find(entry => entry.selectable !== false)?.ref ?? list[0]?.ref
   }
   const defaultModel = async () => pickDefault(await catalog())
 
@@ -268,16 +270,24 @@ export function install(rt) {
   }
 
   // A full `provider/model` ref, or a model id or name that only one provider serves.
-  async function resolveModel(text) {
+  async function resolveModel(text, stored = []) {
     const wanted = String(text ?? '').trim()
     if (isLocal(wanted)) return resolveLocalModel(wanted)
     const entries = (await catalog({ fresh: true })).filter(entry => !isLocal(entry.ref))
     const exact = entries.find(entry => entry.ref === wanted)
-    if (exact) return exact.ref
+    // A model hidden from new selections stays with whatever already stored it; it is never newly chosen.
+    if (exact && (exact.selectable !== false || stored.includes(exact.ref))) return exact.ref
     const key = normalize(wanted)
-    const named = entries.filter(entry => normalize(entry.id) === key || normalize(entry.name) === key)
+    const matching = entries.filter(entry => normalize(entry.id) === key || normalize(entry.name) === key)
+    // What a Bot already stored keeps its route; otherwise a bare id reaches only routes open to new picks,
+    // and a model id offered by several of them is one model, served by the first.
+    const kept = matching.find(entry => stored.includes(entry.ref))
+    if (kept) return kept.ref
+    const offered = matching.filter(entry => entry.selectable !== false)
+    const named = offered.filter((entry, at, list) =>
+      !entry.provider.startsWith('muse-cloud-') || list.findIndex(other => other.provider.startsWith('muse-cloud-') && other.id === entry.id) === at)
     if (named.length === 1) return named[0].ref
-    const known = entries.map(entry => entry.ref).join(', ') || 'none'
+    const known = entries.filter(entry => entry.selectable !== false || stored.includes(entry.ref)).map(entry => entry.ref).join(', ') || 'none'
     throw new Error(named.length > 1
       ? `Model ${wanted} is served by more than one provider; use one of ${named.map(entry => entry.ref).join(', ')}`
       : `Model ${wanted} is not available. Available models: ${known}`)
@@ -334,18 +344,22 @@ export function install(rt) {
   // Recheck group Sessions after every restart: Bot-level applied fields cannot
   // prove that an older group Session received the member's thinking level.
   const sessionSelections = new Map()
-  function selectSessionModel(sessionId, { provider, model, reasoningEffort }) {
+  function selectSessionModel(sessionId, { provider, model, reasoningEffort }, { saved = false } = {}) {
     const run = selecting.then(async () => {
       if (llm() === undefined) return
       const defaults = ctx.get?.('agentDefaultModel')
       const before = defaults?.currentSelection?.()
-      const result = await ctx.sessionController.selectModel({
+      // Re-applying a stored model: a route hidden from new selections still serves it. Only
+      // the Host-only method accepts that; a new pick always goes through the checked one.
+      const select = saved && ctx.sessionController.selectSavedModel !== undefined
+        ? request => ctx.sessionController.selectSavedModel(request) : request => ctx.sessionController.selectModel(request)
+      const result = await select({
         sessionId, provider, model,
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       })
-      const saved = result?.selected ?? { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+      const applied = result?.selected ?? { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
       if (llm() === undefined) return result
-      if (before?.provider && before?.model && !sameSelection(before, saved)) {
+      if (before?.provider && before?.model && !sameSelection(before, applied)) {
         await defaults.saveSelection(before).catch(error => rt.warn('ds-bot: the default model was not restored: %s', error))
       }
       sessionSelections.set(sessionId, { provider, model, reasoningEffort })
@@ -369,13 +383,15 @@ export function install(rt) {
     const route = { ...splitRef(ref), ...(effort === undefined ? {} : { reasoningEffort: effort }) }
     // Default model changes reach the Bot's ordinary chats, including background
     // parts. Delegated task threads keep their own selection.
+    // The ref is the Bot's stored one (or the model it last ran on), never a new pick.
+    const stored = ref === bot.model || ref === bot.appliedModel
     if (ownChanged) for (const sessionId of ownChatSessions(bot)) {
-      if (taskModelOf(bot, sessionId) === undefined) await selectSessionModel(sessionId, route)
+      if (taskModelOf(bot, sessionId) === undefined) await selectSessionModel(sessionId, route, { saved: stored })
     }
     for (const sessionId of rt.groupSessionsOf(bot.id)) {
       const applied = sessionSelections.get(sessionId)
       if (!force && applied !== undefined && sameSelection(applied, route)) continue
-      await selectSessionModel(sessionId, route)
+      await selectSessionModel(sessionId, route, { saved: stored })
         .catch(error => rt.warn('ds-bot: model for %s in a group not applied: %s', bot.name, error))
     }
     if (llm() === undefined || !ownChanged) return ref

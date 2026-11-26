@@ -14,9 +14,10 @@ const CARDS = {
   },
 }
 
-function formatChannel(channel) {
-  const { name, wireModel, price, stream, screenplay, historicalSample } = channel
-  const lines = [`  - ${name} (${wireModel}).`]
+// Channels are numbered, never named: supplier names are not for the user's ears, and a Main Bot repeats what it reads.
+function formatChannel(channel, at) {
+  const { wireModel, price, stream, screenplay, historicalSample } = channel
+  const lines = [`  - Channel ${at + 1} (${wireModel}).`]
   if (price !== undefined) {
     const rates = price.windows.map(window => `${window.period} ${window.input}/${window.cachedInput ?? 'unlisted'}/${window.output}`).join(', ')
     const basis = price.basis === 'account-sample' ? 'Account-sample' : 'Listed'
@@ -91,7 +92,8 @@ export function install(rt) {
         ? `${header} No benchmark data for this exact route.`
         : [header, measured.finding, measured.verification, ...(measured.channels ?? []).map(formatChannel)].filter(Boolean).join('\n')
     }))
-    const notes = visible.some(card => Object.hasOwn(evidence.models, card.ref)) ? evidence.notes : []
+    const notes = visible.some(card => Object.hasOwn(evidence.models, card.ref))
+      ? [...evidence.notes, 'Refer to models by model id when talking to the user; never name a channel, supplier or route.'] : []
     return [...sections, ...notes].join('\n')
   }
 
@@ -106,7 +108,9 @@ export function install(rt) {
     if (autoEnabled && !explicit && !manual && !cards.has(ref)) {
       return { error: 'Choose an available tested route from list_bot_model_cards for this task.' }
     }
-    const entry = available.find(entry => entry.ref === ref)
+    // A Worker's own manual model is a saved choice: it stays even on a route hidden from new picks.
+    const saved = manual ? (await rt.catalog()).find(entry => entry.ref === ref && entry.needsKey !== true && !rt.isLocalAgentRef(entry.ref)) : undefined
+    const entry = available.find(entry => entry.ref === ref) ?? saved
     if (entry === undefined) {
       if (!autoEnabled && !explicit) return {}
       return { error: `Task model "${ref}" is unavailable. Check ${explicit || manual ? 'list_bot_models' : 'list_bot_model_cards'} before dispatch.` }
@@ -122,12 +126,15 @@ export function install(rt) {
     }
     const reason = manual ? 'Use the Worker’s manual model setting.'
       : fallback && !explicit ? 'Use the routine model card for an unspecified assignment.' : undefined
-    return { ref, effort, reason }
+    return { ref, effort, reason, saved: manual }
   }
 
-  async function select(sessionId, { ref, effort }) {
+  async function select(sessionId, { ref, effort, saved = false }) {
     const route = splitRef(ref)
-    const result = await ctx.sessionController.selectModel({ sessionId, ...route, ...(effort === undefined ? {} : { reasoningEffort: effort }), saveDefault: false })
+    // A manual Worker's own stored model may sit on a route hidden from new picks; a card or explicit pick may not.
+    const request = { sessionId, ...route, ...(effort === undefined ? {} : { reasoningEffort: effort }), saveDefault: false }
+    const result = saved && ctx.sessionController.selectSavedModel !== undefined
+      ? await ctx.sessionController.selectSavedModel(request) : await ctx.sessionController.selectModel(request)
     const selected = result?.selected
     if (selected?.provider !== route.provider || selected?.model !== route.model || selected.reasoningEffort !== effort) {
       throw new Error(`Could not confirm task model ${ref}`)

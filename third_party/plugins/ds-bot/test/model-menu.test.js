@@ -88,6 +88,24 @@ test('providers with the same display name stay distinct, and unnamed providers 
   ])
 })
 
+test('a managed model id offered by several routes is one row, hidden routes are not offered, and no route name shows', () => {
+  const row = (route, id, extra = {}) => ({ ref: `muse-cloud-${route}/${id}`, provider: `muse-cloud-${route}`, id, name: id, ...extra })
+  const ark = row('ark', 'deepseek-v4.1-flash-261017')
+  const official = row('deepseek-official', 'deepseek-v4.1-flash-261017')
+  const hidden = row('yunying', 'gpt-6-sol', { selectable: false })
+  const glm = row('ark', 'glm-5.3-flash')
+  const entries = [official, ark, hidden, glm]
+  const refsOf = groups => Array.from(groups, ([name, list]) => [name, Array.from(list, model => model.ref)])
+  assert.deepEqual(refsOf(groupModels(entries)), [['DeepSeek', [official.ref]], ['Zhipu', [glm.ref]]])
+  assert.deepEqual(refsOf(groupModels(entries, { defaultModel: ark.ref })), [['DeepSeek', [ark.ref]], ['Zhipu', [glm.ref]]])
+  // The route the Bot runs on wins over the default's.
+  assert.deepEqual(refsOf(groupModels(entries, { current: official.ref, defaultModel: ark.ref })), [['DeepSeek', [official.ref]], ['Zhipu', [glm.ref]]])
+  const list = ModelRows({ roster: { models: entries, defaultModel: ark.ref }, current: official.ref, onPick: () => {} })
+  assert.deepEqual(modelNames(list), ['deepseek-v4.1-flash-261017'])
+  // What the Bot runs on is still named, though its route is not offered.
+  assert.equal(modelOf({ model: hidden.ref }, { models: entries }).name, 'gpt-6-sol')
+})
+
 test('Muse models use maker headings and retain each exact route in the picker', () => {
   const flash = { ref: 'muse-cloud-deepseek-flash-auto/deepseek-v4.1-flash', provider: 'muse-cloud-deepseek-flash-auto', providerName: 'Bailian', id: 'deepseek-v4.1-flash', name: 'DeepSeek Flash' }
   const pro = { ref: 'muse-cloud-jubian-pro/deepseek-v4-pro', providerName: 'Jubian', name: 'DeepSeek Pro' }

@@ -84,10 +84,11 @@ it('shows the actual relay summary and request fields with explicit unavailable 
   expect(summary.textContent).toContain('总 Token1,218,000')
   expect(summary.textContent).toContain('未回报用量请求数3')
   const rows = within(screen.getByRole('table', { name: zh.usageRequests })).getAllByRole('row')
-  expect(rows[1]?.textContent).toContain('deepseek-flashdeepseek-official已完成请求HTTP 200供应方已回报桌面中转')
+  expect(rows[1]?.textContent).toContain('deepseek-flash已完成请求HTTP 200供应方已回报桌面中转')
+  expect(rows[1]?.textContent).not.toContain('deepseek-official')
   expect(rows[1]?.textContent).toContain('2026-11-16 08:30:03.036')
   expect(rows[1]?.textContent).toContain('12,0343,83815,8723841,457')
-  expect(within(rows[2]!).getAllByRole('cell').filter(cell => cell.textContent === zh.notReported)).toHaveLength(8)
+  expect(within(rows[2]!).getAllByRole('cell').filter(cell => cell.textContent === zh.notReported)).toHaveLength(7)
   expect(screen.getByText('第 1–2 条，共 101 条')).toBeDefined()
   const snapshot = {
     availability: [zh.profileNotProvided, zh.departmentsNotProvided, zh.groupsNotProvided].map(text => screen.getByText(text).textContent),
@@ -416,12 +417,12 @@ it('preserves supplier zeroes and missing totals while showing alternative model
   const table = await screen.findByRole('table', { name: en.usageRequests })
   const rows = within(table).getAllByRole('row')
   const cells = within(rows[1]!).getAllByRole('cell').map(cell => cell.textContent)
-  expect(cells.slice(2, 8)).toEqual(['resolved-model', 'deepseek-official', en.pendingRequests, en.partialUsage, en.sourceDesktopRelay, '0'])
-  expect(cells.slice(8)).toEqual(['5', en.notReported, '0', '0'])
-  expect(within(rows[2]!).getAllByRole('cell').map(cell => cell.textContent).slice(7))
+  expect(cells.slice(2, 7)).toEqual(['resolved-model', en.pendingRequests, en.partialUsage, en.sourceDesktopRelay, '0'])
+  expect(cells.slice(7)).toEqual(['5', en.notReported, '0', '0'])
+  expect(within(rows[2]!).getAllByRole('cell').map(cell => cell.textContent).slice(6))
     .toEqual(['10', '11', en.notReported, '3', '4'])
   expect(screen.getByText('requested-model')).toBeDefined()
-  expect(within(rows[2]!).getAllByRole('cell')[4]?.textContent).toContain(en.unknownRequests)
+  expect(within(rows[2]!).getAllByRole('cell')[3]?.textContent).toContain(en.unknownRequests)
 })
 
 it('discards a pending relay page after unmount', async () => {

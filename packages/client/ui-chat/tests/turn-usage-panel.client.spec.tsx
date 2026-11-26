@@ -50,6 +50,21 @@ describe('TurnUsagePanel', () => {
     expect(details.textContent).not.toContain('Total')
   })
 
+  it('shows each managed model id once, never the account route that served it', () => {
+    const usage: TurnTokenUsage = {
+      uncachedInputTokens: 10, outputTokens: 5, totalTokens: 15,
+      routes: [
+        { provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017' },
+        { provider: 'muse-cloud-volcengine-ark', model: 'deepseek-v4.1-flash-261017' },
+      ],
+    }
+    const view = render(<TurnUsagePanel usage={usage} t={t} />)
+    fireEvent.click(view.getByRole('button'))
+    const details = view.getByRole('dialog').querySelector('[data-turn-usage-details]') as HTMLElement
+    expect(details.textContent).toContain('Provider / modeldeepseek-v4.1-flash-261017Uncached')
+    expect(details.textContent).not.toMatch(/muse-cloud|volcengine|official/u)
+  })
+
   it('omits unavailable optional facts instead of inventing values', () => {
     const usage: TurnTokenUsage = {
       uncachedInputTokens: 120,

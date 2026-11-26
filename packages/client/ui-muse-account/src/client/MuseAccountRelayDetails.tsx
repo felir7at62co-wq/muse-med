@@ -88,7 +88,7 @@ export function MuseAccountRelayDetails({ t, value, period, offset, busy, failed
       <h4 className={css.heading}>{t('usageRequests')}</h4>
       {usage.items.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
         <table className={css.table} aria-label={t('usageRequests')}><thead><tr>
-          <th>{t('requestId')}</th><th>{t('dateUtc')}</th><th>{t('model')}</th><th>{t('relayRoute')}</th>
+          <th>{t('requestId')}</th><th>{t('dateUtc')}</th><th>{t('model')}</th>
           <th>{t('requestStatus')}</th><th>{t('usageReport')}</th><th>{t('usageSource')}</th>
           {tokenColumns.map(label => <th key={label}>{t(label)}</th>)}
         </tr></thead><tbody>{usage.items.map((row) => {
@@ -104,7 +104,6 @@ export function MuseAccountRelayDetails({ t, value, period, offset, busy, failed
             <td className={css.requestId}>{row.requestId}</td>
             <td>{new Date(row.startedAt).toISOString().replace('T', ' ').replace('Z', '')}</td>
             <td>{row.responseModel ?? row.forwardedModel ?? row.requestedModel ?? t('notReported')}</td>
-            <td>{row.route ?? t('notReported')}</td>
             <td>{t(states[row.state])}{status === null ? null : <span className={css.detail}>{t('httpStatus', { status })}</span>}
               {row.errorKind === null ? null : <span className={css.detail}>{t(errors[row.errorKind])}</span>}</td>
             <td>{t(reports[row.usageStatus])}</td>

@@ -181,8 +181,10 @@ export class ModelDirectory {
       return
     }
     const selection = projected.next ?? catalog.value.default
+    // A model hidden from new selections still runs for the Session that saved it.
     const routable = catalog.value.groups.some(group => group.id === selection.provider
       && group.models.some(model => model.id === selection.model))
+      || catalog.value.retained?.some(row => row.provider === selection.provider && row.model === selection.model) === true
     const lastUsed = projected.lastUsed
     const recentRequest = lastUsed !== null
       && (lastUsed.provider !== selection.provider || lastUsed.model !== selection.model) ? lastUsed : null

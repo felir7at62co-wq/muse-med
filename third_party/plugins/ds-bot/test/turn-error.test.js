@@ -212,6 +212,15 @@ test('AUTH names the provider and status from the host, and never shows the raw 
   assert.equal(JSON.stringify(tree).includes('Authentication Fails'), false)
 })
 
+test('a failure on a managed Muse route names the Bot\'s model id, never the route', () => {
+  const ref = 'muse-cloud-deepseek-official/deepseek-v4.1-flash-261017'
+  const side = cell({ code: 'QUOTA', model: ref, catalog: [{ ref, provider: 'muse-cloud-deepseek-official', name: 'Flash' }],
+    blocked: { code: 'QUOTA', status: 402, provider: 'muse-cloud-deepseek-official', at: 1 } })
+  const text = textOf(walk(side.render(), node => node.props?.className === 'bt-fail-text')[0])
+  assert.equal(text, 'deepseek-v4.1-flash-261017 is out of balance or quota (402).')
+  assert.doesNotMatch(text, /muse-cloud|official/)
+})
+
 test('QUOTA takes its provider and status from the failure, and tops up only the official route', () => {
   const router = cell({ code: 'QUOTA', model: models[1].ref, blocked: { code: 'QUOTA', provider: 'router', at: 1 } })
   let tree = router.render()

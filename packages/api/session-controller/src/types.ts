@@ -138,6 +138,11 @@ export interface ModelCatalog {
   readonly routableProviders: readonly string[]
   readonly groups: readonly ModelProviderGroup[]
   readonly failures: readonly ModelCatalogFailure[]
+  /**
+   * Registered models hidden from new selections that saved Sessions and Bots may still run on.
+   * They are absent from `groups`; a client treats a saved selection listed here as usable, not lost.
+   */
+  readonly retained?: readonly { readonly provider: string; readonly model: string }[]
 }
 
 /** One client-requested mutation of a still-pending queue item. */
