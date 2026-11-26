@@ -93,6 +93,9 @@ test('quota forms need the site origin and the session token; a used-up quota la
   assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.234'})).status,400);
   const done=await app.post('own','/console/quota/person',{account:'u3',yuan:'1'});
   assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota');
+  assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[],'nobody is listed while the gateway does not enforce');
+  app.config.quotaEnforced=true;
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
   assert.deepEqual(blocked.blocked.map(item=>item.account),['u3']);assert.equal(blocked.blocked[0].quota_fen,100);
   assert.equal(changes(app.state,{kinds:['quota']})[0].actor,'u0');

@@ -38,7 +38,7 @@ A person's Muse or another agent reads the same data as JSON under `/console/api
 
 The console writes two small files atomically for the gateway:
 
-- **Stop list** (`MUSE_CONSOLE_STOP_LIST_FILE`): people whose quota is used up this month, rewritten every minute. The gateway refuses their model, image and video requests with 402 `quota_exhausted` and lets everyone through when the file is more than 10 minutes old.
+- **Stop list** (`MUSE_CONSOLE_STOP_LIST_FILE`): people whose quota is used up this month, rewritten every minute. It lists nobody while `MUSE_CONSOLE_QUOTA_ENFORCED` is false, so the gateway stops no one while the reminders say they only remind; set it to true together with the gateway release that enforces the list. The gateway refuses their model, image and video requests with 402 `quota_exhausted` and lets everyone through when the file is more than 10 minutes old.
 - **Viewers file** (`MUSE_CONSOLE_VIEWERS_FILE`): `{version, generated_at, all, sees}`, rewritten after every role or organization change and at least every 10 minutes. The gateway uses it for generation lookups and media links and falls back to "own only" when it is more than 60 minutes old.
 
 Reminders at 80 %, 95 % and 100 % of a quota, and the owner's reminder for more than ¥4,000 a day without an approval card, are queued in the state database. They are not sent until a Feishu outlet is connected.

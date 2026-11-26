@@ -43,7 +43,7 @@ export function monthQuotas({org,state,records,prices,now}){
 }
 
 /**
- * One quota tick: compute states, write the stop list, queue reminders.
+ * One quota tick: compute states, write the stop list (empty while `enforced` is false), queue reminders.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,enforced:boolean,now:number}} deps Configuration, stores, data, whether the gateway enforces the stop list, and time.
  * @returns {{stopped:number,queued:number}} People stopped and reminders queued.
  */
@@ -63,7 +63,8 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
   queued+=queueNoCardNotices(state,{daily,nameOf:names.nameOf,owner:config.roles.owner,link:config.publicOrigin+config.basePath+'/usage',now});
   state.exec('COMMIT');
  }catch(error){state.exec('ROLLBACK');throw error;}
- if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(document));
+ // Without gateway enforcement the file lists nobody, so the gateway never stops anyone while reminders say it only reminds.
+ if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(enforced?document:{...document,blocked:[]}));
  return {stopped:document.blocked.length,queued};
 }
 
