@@ -16,14 +16,30 @@ export function createSource(initial) {
   }
 }
 
-export const EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], exchangeTurns: {}, questions: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, secretRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false }
-// Any Main Bot holds the Main Bot powers; `mainBotId`, the first one, is the sidebar tile.
+export const EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false }
+// Any Main Bot holds the Main Bot powers. Muse: every Main Bot is a sidebar tile, in
+// `mainBotIds` order; `mainBotId`, the first one, is where the app lands.
 export const isMainOf = (roster, id) => id !== undefined && (roster.mainBotIds ?? []).includes(id)
+export const mainBotsOf = roster => (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean)
 
-/** Display the source chat title while preserving a name the user chose. */
-export const botDisplayName = bot => bot.nameSource === 'session'
-  ? bot.channelName || bot.sessionTitle || bot.name
-  : bot.nameSource === 'channel' && bot.channelName ? bot.channelName : bot.name
+// Muse: the chat app each Bot answers in, by Bot id, from the roster's IM view: the Bot of
+// an enabled IM connection and the Bot each of that connection's chats is bound to. `lark`
+// is Feishu's international edition. Feishu and Lark take precedence on multi-channel Bots.
+export function imLinksOf(im) {
+  const links = new Map()
+  for (const conn of im?.connections ?? []) {
+    if (!conn.enabled) continue
+    const app = conn.platform === 'feishu' && conn.settings?.domain === 'lark' ? 'lark' : conn.platform
+    for (const botId of [conn.botId, ...Object.values(conn.chats ?? {}).map(chat => chat.target?.botId)]) {
+      if (typeof botId !== 'string') continue
+      const previous = links.get(botId)
+      if (previous === undefined || (conn.platform === 'feishu' && previous !== 'feishu' && previous !== 'lark')) {
+        links.set(botId, app)
+      }
+    }
+  }
+  return links
+}
 
 // A Bot's chat is a chain of Sessions ("parts"): the Bot id is its first part's id
 // and `sessionId` its current one. Every part id finds the Bot; Session state
@@ -31,10 +47,17 @@ export const botDisplayName = bot => bot.nameSource === 'session'
 export function indexRoster(value) {
   const byId = {}
   for (const bot of value.bots) {
-    for (const id of [...(bot.parts ?? []), bot.sessionId ?? bot.id, bot.id]) byId[id] = bot
+    // A part opened while the Bot was busy is still its own chat: the panel opened on
+    // it keeps working after another part becomes current.
+    const open = (bot.openParts ?? []).flatMap(part => [part.sessionId, ...(part.parts ?? [])])
+    for (const id of [...(bot.parts ?? []), ...open, bot.sessionId ?? bot.id, bot.id]) byId[id] = bot
   }
   const roomsById = {}
-  for (const room of value.rooms) roomsById[room.id] = room
+  // A group's own Session is a chain of parts like a Bot's chat: `room.id` is its
+  // first part's id and `sessionId` its current one; every part id finds the room.
+  for (const room of value.rooms) {
+    for (const id of [room.id, room.sessionId, ...(room.ownParts ?? [])]) roomsById[id] = room
+  }
   // The DSH Agent is not a Bot: it indexes by its own id and by each Session it owns.
   const agentsById = {}
   const agentOf = {}
@@ -42,7 +65,7 @@ export function indexRoster(value) {
     agentsById[agent.id] = agent
     for (const sessionId of agent.sessions ?? []) agentOf[sessionId] = agent.id
   }
-  return { ...value, agents: value.agents ?? [], byId, roomsById, agentsById, agentOf, ready: true }
+  return { ...value, agents: value.agents ?? [], sections: value.sections ?? [], byId, roomsById, agentsById, agentOf, ready: true }
 }
 
 // Whether a main-view Session id belongs to the team's DSH Agent: the conversation

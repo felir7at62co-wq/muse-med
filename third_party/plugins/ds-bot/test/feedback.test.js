@@ -9,10 +9,11 @@ const bundle = await build({
   bundle: true, format: 'cjs', platform: 'node', write: false,
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
-// Settings → Feedback delegates to the existing Muse draft for the visible conversation.
-function page(window, { visible = true, available = true } = {}) {
+const ISSUES = 'https://github.com/Fei2411/DS-Bot/issues/new'
+
+// Settings → Feedback in a window whose `open` is `open`, with every state change kept.
+function page(window, globals = {}) {
   const notes = []
-  const events = []
   const react = {
   createContext: (initial) => { const ctx = { value: initial }; ctx.Provider = ({ value, children }) => { ctx.value = value; return children }; return ctx },
   useContext: ctx => ctx.value,
@@ -29,7 +30,7 @@ function page(window, { visible = true, available = true } = {}) {
   }
   const module = { exports: {} }
   runInNewContext(bundle.outputFiles[0].text, {
-    module, exports: module.exports, window, URL, URLSearchParams, setTimeout, clearTimeout,
+    module, exports: module.exports, window, URL, URLSearchParams, setTimeout, clearTimeout, ...globals,
     navigator: { clipboard: { writeText: () => Promise.resolve() } },
     require: (name) => {
       if (name === 'react') return react
@@ -37,68 +38,41 @@ function page(window, { visible = true, available = true } = {}) {
       throw new Error(`no platform module ${name}`)
     },
   })
-  const ctx = {
-    sessions: { list: { getSnapshot: () => ({ byId: {
-      background: { id: 'background', retainedBy: { mainView: 0 } },
-      current: { id: 'current', retainedBy: { mainView: visible ? 1 : 0 } },
-    } }) } },
-    get: name => name === 'feedbackUi' && available
-      ? { openSession: id => events.push(['draft', id]) }
-      : undefined,
-  }
-  const actions = {
-    diagnostics: async () => ({ markdown: '| Muse Bot | 0.2.2 |', entries: [], total: 0 }),
-    openFeedback: () => module.exports.openMuseFeedback(ctx, () => events.push(['close-settings'])),
-  }
+  const actions = { diagnostics: async () => ({ markdown: '| DS Bot | 0.1.6 |', issuesUrl: ISSUES, entries: [], total: 0 }) }
   let pending
   const run = (promise) => { pending = promise; return promise }
   const tree = module.exports.FeedbackPage({ actions, run, Section: 'section', Row: 'row' })
-  const find = node => (Array.isArray(node) ? node.flatMap(find) : node && typeof node === 'object'
-    ? [...(node.type === 'button' && node.children.includes('Open feedback form') ? [node] : []), ...find(node.children)] : [])
+  const find = node => (Array.isArray(node) ? node.flatMap(find) : node && typeof node === 'object' ? [...(node.props?.className === 'bt-fb-primary' ? [node] : []), ...find(node.children)] : [])
   return {
     notes,
-    events,
+    tree,
     report: async () => {
-      const buttons = find(tree)
-      assert.equal(buttons.length, 1)
-      buttons[0].props.onClick()
+      find(tree)[0].props.onClick()
       await pending
     },
   }
 }
 
-test('on the Desktop, one feedback click opens one native draft for the visible conversation', async () => {
-  const opened = []
-  const window = { dshDesktop: { protocolVersion: 1 }, open: (url = '') => { opened.push(String(url)); return null } }
-  const { notes, events, report } = page(window)
-  await report()
-  assert.deepEqual(events, [['close-settings'], ['draft', 'current']])
-  assert.deepEqual(opened, [])
-  assert.deepEqual(notes, [])
+// Muse: problems go to the product's own suggestion box, whose address the account plugin
+// publishes on the page; the page has no GitHub issue button.
+const nodes = (node, pick) => (Array.isArray(node) ? node.flatMap(one => nodes(one, pick))
+  : node && typeof node === 'object' ? [...(pick(node) ? [node] : []), ...nodes(node.children, pick)] : [])
+
+test('the suggestion box opens the published feedback address, and nothing reports on GitHub', () => {
+  const address = 'https://feedback.test/box'
+  const { tree } = page({ open: () => null }, { __MUSE_FEEDBACK_CONFIG__: { feedbackUrl: address } })
+  const [row] = nodes(tree, node => node.props?.label === 'Suggestion box')
+  const [link] = nodes(row?.children ?? [], node => node.type === 'a')
+  assert.equal(link.props.href, address)
+  assert.equal(link.props.rel, 'noopener noreferrer')
+  assert.equal(nodes(tree, node => node.type === 'button' && /GitHub/.test(String(node.children[0]))).length, 0)
 })
 
-test('in a browser, feedback uses the same Muse draft without reserving or navigating a window', async () => {
-  const reserved = { location: { href: '' } }
-  let opened = 0
-  const window = { open: () => { opened += 1; return reserved } }
-  const { events, report } = page(window)
-  await report()
-  assert.deepEqual(events, [['close-settings'], ['draft', 'current']])
-  assert.equal(opened, 0)
-  assert.equal(reserved.location.href, '')
-  assert.equal(reserved.opener, undefined)
-})
-
-test('an unavailable draft service or missing visible conversation reports failure without a fallback submission', async () => {
-  for (const [options, message] of [
-    [{ available: false }, /Feedback is unavailable/],
-    [{ visible: false }, /Open a conversation/],
-  ]) {
-    let opened = 0
-    const { events, notes, report } = page({ open: () => { opened += 1; return null } }, options)
-    await assert.rejects(report(), message)
-    assert.deepEqual(events, [])
-    assert.deepEqual(notes, [])
-    assert.equal(opened, 0)
+test('without a published https or loopback address there is no suggestion box', () => {
+  for (const globals of [{}, { __MUSE_FEEDBACK_CONFIG__: { feedbackUrl: 'http://feedback.test/box' } }, { __MUSE_FEEDBACK_CONFIG__: { feedbackUrl: 'javascript:alert(1)' } }]) {
+    const { tree } = page({ open: () => null }, globals)
+    assert.equal(nodes(tree, node => node.props?.label === 'Suggestion box').length, 0)
   }
+  const { tree } = page({ open: () => null }, { __MUSE_FEEDBACK_CONFIG__: { feedbackUrl: 'http://127.0.0.1:8080/feedback' } })
+  assert.equal(nodes(tree, node => node.props?.label === 'Suggestion box').length, 1)
 })

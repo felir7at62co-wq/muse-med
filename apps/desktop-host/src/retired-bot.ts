@@ -1,8 +1,8 @@
-/** Disabled legacy rows may remain in profile backups; the ordinary-session Host never activates Bot modules. */
+/** The Desktop Host reserves the legacy muse-bot specifier for its retired plugin guard. */
 export const name = 'muse-retired-bot'
 
 /**
  * Reject an explicit attempt to reactivate archived Bot composition through the shared plugin manager.
- * @returns Never; restoration uses the separately retained application and private profile backup.
+ * @returns Never; the Desktop workspace uses the bundled ds-bot package.
  */
-export function apply(): never { throw new Error('Muse: archived Bot packages cannot be activated in the ordinary-session Desktop profile') }
+export function apply(): never { throw new Error('Muse: archived Bot packages cannot be activated. Configure the built-in ds-bot bundle.') }

@@ -3,23 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/ds-bot/README.md
 /muse-bot:
-  en: f9eb74f0e5b657ac
-  zh: 745355e39822c5a3
-/muse-bot/desktop-use:
-  en: e5e75925c3679ec2
-  zh: 6b2dce63174f1826
-/muse-bot/phone-browser-access:
-  en: 4a56ee984715750b
-  zh: eb75810fb302b54e
-/muse-bot/browser-message-receipts:
-  en: 0c00a643c153b775
-  zh: 0ae9c512378e4482
-/muse-bot/native-configuration:
-  en: 6291751015220ddb
-  zh: 2194465ccbf5bea2
-/muse-bot/source-packaging-and-checks:
-  en: 913b2a58155b1e35
-  zh: 21bf2dca31dd113e
-/muse-bot/license-and-attribution:
-  en: c96e15896ea84a61
-  zh: 2e99a2576dc8b686
+  en: 12b6a9b0dacfad26
+  zh: e9755cf570e88b46
+/muse-bot/summary:
+  en: cc68c4851aea4f03
+  zh: 44f4fb6b5608eac6
+/muse-bot/use-bots:
+  en: 923bfd4ef765a7e9
+  zh: 852eeaa68673308d
+/muse-bot/build-and-verify:
+  en: c198e9038c482d71
+  zh: bfc8a7364230d8be

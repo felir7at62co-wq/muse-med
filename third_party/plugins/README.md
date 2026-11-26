@@ -95,11 +95,11 @@ The independent [Skill evolution plugin](muse-skill-evolution/README.md) reviews
 
 The retained [Visualize](dsh-visualize/README.md) plugin renders interactive HTML cards and standalone pages. Desktop expands page views in the conversation because its shell rejects Blob popups; Web can open a separate tab. `visualize`, `show_view` and native `ask_user_question` remain resident and are omitted from Tool Search. The bundled authoring Skill is available in Muse's creative catalogs. Card buttons may fill the owning conversation's composer; the user sends the draft. Existing drafts and attachments are retained. Card updates stay within the owning Session. Store paths below the OS home use a portable `~/` alias. Windows atomic saves retry only `EPERM` or `EBUSY` renames, at most five attempts, and retain the original failure when exhausted. If saving stops after a file commit, the error receipt distinguishes the fragment and image manifest; inspect the reported path before another correction rather than repeating an old replacement blindly.
 
-### Archived Muse Bot
+### Muse Bot
 
-[DS Bot source](ds-bot/README.md), its pinned license and the compatibility overlay remain available for archive restoration. Default builds skip it even though its upstream pin is retained; only explicit `--only ds-bot` selection enters its legacy build path. Use a separate output directory for recovery artifacts. Default builds do not delete older archives already present in an output directory.
+[DS Bot source](ds-bot/README.md) supplies the native Bot workspace in Muse Desktop. Default builds pack the reviewed version with the [desktop compatibility overlay](compatibility/muse-bot-desktop.mjs). Use `--only ds-bot` to build that artifact by itself.
 
-The archived path retains its browser/Office build and `test:bot` checks; these do not activate Bot features in the ordinary-session product. Existing private Bot state and Session files remain untouched. The [ordinary-session upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) covers reserved-profile backups and restoring an archived application.
+The `test:bot` checks exercise source pinning, bundle composition, the rebuilt browser and Office artifacts, and package attribution.
 
 ### Hongguo public metadata
 

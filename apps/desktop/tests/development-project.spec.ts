@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 describe('desktop development project', () => {
-  it.each([false, true])('excludes archived Bot pins and tarballs from the ordinary project, archive present=%s', (archivePresent) => {
+  it('projects the pinned Bot tarball into the development profile and excludes its retired alias', () => {
     const root = temporaryRoot()
     const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
     const cliDir = join(root, 'cli'), hostDir = join(root, 'host'), dependencyDir = join(root, 'dependencies')
@@ -55,25 +55,32 @@ describe('desktop development project', () => {
     writeFileSync(join(hostDir, 'package.json'), '{"name":"@deepseek-ai/dsh-desktop-host","version":"1.2.3"}\n')
     writeFileSync(join(hostDir, 'lib/index.js'), '')
     const sources = join(repositoryRoot, 'third_party/plugins')
-    writeFileSync(join(sources, 'sources.json'), JSON.stringify({ 'ds-bot': { version: '0.2.4' } }))
-    const archived = join(root, 'archived/package')
-    mkdirSync(join(archived, 'lib'), { recursive: true })
-    writeFileSync(join(archived, 'package.json'), '{"name":"ds-bot","version":"0.2.4","main":"lib/index.js"}')
-    writeFileSync(join(archived, 'lib/index.js'), 'throw new Error("Archived Bot must not load")\n')
-    writeFileSync(join(archived, 'SOURCE.json'), '{"hostVersion":"old-core"}')
-    if (archivePresent) c({ sync: true, gzip: true, cwd: join(root, 'archived'),
-      file: join(communityArtifactsDir, 'ds-bot-0.2.4.tgz') }, ['package'])
-    const project = prepareDevelopmentProject({ repositoryRoot, communityArtifactsDir,
-      projectDir: join(root, 'project'), cliDir, hostDir, dependencyDir, release: release(), target: 'mac-arm64' })
-    const manifest = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')) as {
+    writeFileSync(join(sources, 'sources.json'), JSON.stringify({ 'ds-bot': { version: '0.3.8' }, 'muse-bot': { version: '0.2.4' } }))
+    const botManifest = { name: 'ds-bot', version: '0.3.8', main: 'index.js' }
+    mkdirSync(join(sources, 'ds-bot'))
+    writeFileSync(join(sources, 'ds-bot', 'package.json'), JSON.stringify(botManifest))
+    const options = { repositoryRoot, communityArtifactsDir, projectDir: join(root, 'project'), cliDir, hostDir, dependencyDir,
+      release: release(), target: 'mac-arm64' } as const
+    expect(() => prepareDevelopmentProject(options)).toThrow('ds-bot-0.3.8.tgz')
+
+    const build = join(root, 'bot-build')
+    const packed = join(build, 'package')
+    mkdirSync(packed, { recursive: true })
+    writeFileSync(join(packed, 'package.json'), JSON.stringify(botManifest))
+    writeFileSync(join(packed, 'index.js'), 'module.exports = "Built Bot"\n')
+    writeFileSync(join(packed, 'SOURCE.json'), '{"hostVersion":"1.2.3"}\n')
+    c({ sync: true, gzip: true, cwd: build, file: join(communityArtifactsDir, 'ds-bot-0.3.8.tgz') }, ['package'])
+
+    const project = prepareDevelopmentProject(options)
+    const manifestPath = join(project, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
       dependencies: Record<string, string>
       dsh: { profile: { bundles: string[] } }
     }
-    expect(manifest.dsh.profile.bundles).toEqual(expect.arrayContaining(['deep-view', '@nagi-ovo/dsh-visualize']))
-    expect(manifest.dependencies).not.toHaveProperty('ds-bot')
-    expect(manifest.dsh.profile.bundles.filter(bundle => bundle === 'muse-skill-evolution')).toHaveLength(1)
-    expect(existsSync(join(project, 'node_modules/ds-bot'))).toBe(false)
-    expect(readFileSync(join(archived, 'lib/index.js'), 'utf8')).toContain('Archived Bot must not load')
+    expect(manifest.dsh.profile.bundles.at(-1)).toBe('ds-bot')
+    expect(manifest.dependencies).toHaveProperty('ds-bot', '0.3.8')
+    expect(createRequire(manifestPath)('ds-bot')).toBe('Built Bot')
+    expect(existsSync(join(project, 'node_modules/muse-bot'))).toBe(false)
   })
 
   it.each([

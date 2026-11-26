@@ -3,21 +3,23 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isAlias, isMap, isSeq, parseDocument, type YAMLSeq } from 'yaml'
+import { DESKTOP_MUSE_BOT_PACKAGE } from './core-package-set.ts'
 
-const BOT_NAMES = ['ds-bot', 'muse-bot'] as const
+const LEGACY_BOT_NAMES = ['muse-bot', DESKTOP_MUSE_BOT_PACKAGE] as const
 
 /** @param name Stored package/bundle name. @returns Whether it is a retired built-in Bot bundle. */
-export function isRetiredBotBundle(name: string): boolean { return BOT_NAMES.some(bot => name === bot) }
+export function isRetiredBotBundle(name: string): boolean { return name === LEGACY_BOT_NAMES[0] }
 
 /**
- * Preserve all row configuration while forcing retired Bot rows inactive, including inserted rows.
+ * Disable legacy Bot activations while preserving their configuration.
+ * An old insertion with the built-in `bot` id receives a separate id, along with its subsequent overrides.
  * Disabled tombstones keep old id-only overrides addressable without importing an archived package.
  * No expression is evaluated; comments and !!js scalars remain in the YAML document.
  * @param text Existing profile patch text.
- * @returns Rewritten text only when a Bot row needs disabling or a missing tombstone is required.
+ * @returns Rewritten text when a legacy row needs a new id, disabling or a missing tombstone.
  */
 export function retiredBotProfilePatch(text: string): string | undefined {
-  return retiredPluginProfilePatch(text, BOT_NAMES, BOT_NAMES, 'Bot')
+  return retiredPluginProfilePatch(text, LEGACY_BOT_NAMES, LEGACY_BOT_NAMES, 'Bot', 'bot')
 }
 
 function retiredPluginProfilePatch(
@@ -25,8 +27,9 @@ function retiredPluginProfilePatch(
   names: readonly [string, ...string[]],
   knownIds: readonly string[],
   subject: string,
+  activeId?: string,
 ): string | undefined {
-  const moduleName = (value: unknown): value is string => typeof value === 'string'
+  const retiredModule = (value: unknown): value is string => typeof value === 'string'
     && names.some(name => value === name || value.startsWith(`${name}/`))
   const document = parseDocument(text, { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }] })
   if (document.errors.length > 0) throw new Error(`desktop project: invalid profile patch while retiring ${subject} rows`)
@@ -43,13 +46,14 @@ function retiredPluginProfilePatch(
       const row = isAlias(value) ? value.resolve(document) : value
       if (!isMap(row)) continue
       const id = row.get('id'), name = row.get('name')
-      if (typeof id === 'string' && moduleName(name)) retiredIds.add(id)
+      if (typeof id === 'string' && id !== activeId && retiredModule(name)) retiredIds.add(id)
       const inserted = row.get('insert', true), children = row.get('config', true)
       if (isSeq(inserted)) collect(inserted)
       if (row.get('group') === true && isSeq(children)) collect(children)
     }
   }
   collect(rows)
+  let renamedInsert: { id: string; name: string } | undefined
   const visit = (rows: YAMLSeq, patches: boolean): void => {
     if (visited.has(rows)) return
     visited.add(rows)
@@ -58,11 +62,24 @@ function retiredPluginProfilePatch(
       if (!isMap(row)) continue
       const inserted = row.get('insert', true)
       if (isSeq(inserted)) visit(inserted, false)
-      const id = row.get('id'), name = row.get('name')
+      let id = row.get('id')
+      const name = row.get('name')
+      if (activeId !== undefined && id === activeId && !row.has('insert')) {
+        if (!patches && retiredModule(name)) {
+          renamedInsert = { id: `retired-bot-${randomUUID()}`, name }
+          retiredIds.add(renamedInsert.id)
+        }
+        if (renamedInsert !== undefined && (name === renamedInsert.name || patches && name === undefined)) {
+          row.set('id', renamedInsert.id)
+          id = renamedInsert.id
+          changed = true
+        }
+      }
       if (!patches && typeof id === 'string') insertedIds.add(id)
-      if (!row.has('insert') && (moduleName(name) || typeof id === 'string' && retiredIds.has(id) && name === undefined)) {
+      if (!row.has('insert') && (activeId === undefined || id !== activeId)
+        && (retiredModule(name) || typeof id === 'string' && retiredIds.has(id) && name === undefined)) {
         if (row.get('disabled') !== true) { row.set('disabled', document.createNode(true)); changed = true }
-        if (patches && typeof id === 'string') overrides.set(id, moduleName(name) ? name : names[0])
+        if (patches && typeof id === 'string') overrides.set(id, retiredModule(name) ? name : names[0])
       }
       const children = row.get('config', true)
       if (row.get('group') === true && isSeq(children)) visit(children, false)

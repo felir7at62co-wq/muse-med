@@ -13,5 +13,5 @@ export function productModuleOverrides(runtimeDir: string): Readonly<Record<stri
   const productModule = (file: string): string => new URL(file, import.meta.url).href
   return { ...bundledBridgeModules(runtimeDir),
     'muse-workspace-owned-storage': productModule('./workspace-owned-storage.js'),
-    'ds-bot': productModule('./retired-bot.js'), 'muse-bot': productModule('./retired-bot.js') }
+    'muse-bot': productModule('./retired-bot.js') }
 }

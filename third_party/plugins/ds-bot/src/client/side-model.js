@@ -10,7 +10,7 @@ export const SIDE_TOKEN = '/side '
 const GROUP_REFUSAL = "Side chat is only available in a Bot's private chat."
 const ATTACHMENT_REFUSAL = '/side does not take attachments.'
 const EMPTY_REFUSAL = 'Write a question after /side.'
-const LOADING_REFUSAL = 'DS Bot is still loading this chat.'
+const LOADING_REFUSAL = 'Muse is still loading this chat.'
 
 export function sideSurface(roster, sessionId) {
   if (!roster?.ready) return 'unknown'
@@ -168,4 +168,41 @@ export function drawerMenuKeys({ bot, room, canBrowse, canTerminal, canFiles }) 
   }
   if (keys.length > 0 && tail.length > 0) keys.push('sep')
   return [...keys, ...tail]
+}
+
+// The drawer lists details, the browser, and the asset library.
+export function drawerTabs({ bot, room, canBrowse, canAssets }) {
+  // Muse: a group's drawer opens the same libraries as a Bot's; the browser is a Bot's own.
+  if (bot !== true && room !== true) return []
+  const keys = ['details']
+  if (bot === true && canBrowse === true) keys.push('browser')
+  if (canAssets === true) keys.push('assets')
+  return keys
+}
+// Muse: the tool buttons in the capsule beside the gear of a Bot's drawer, in order; Terminal
+// only where it can open and Computer only where the desktop offers it.
+export function drawerTools({ bot, canTerminal, computer }) {
+  if (bot !== true) return []
+  const keys = ['side']
+  if (canTerminal === true) keys.push('terminal')
+  keys.push('files')
+  if (computer === true) keys.push('computer')
+  return keys
+}
+export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', assets: 'Asset library', computer: 'Computer' }
+// A saved tab without a destination opens the details pane.
+export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:')) ? tab : 'details')
+// The open terminal a drawer tab key names, or null; `terminal` alone is the list of them.
+export const terminalOfTab = tab => (typeof tab === 'string' && tab.startsWith('terminal:') ? tab.slice('terminal:'.length) : null)
+// The Bot tab returns an open terminal to the terminal list.
+export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : drawerTabOf(tab))
+// The cards of a Bot's Terminal tab: every terminal the Host lists for the conversation, then
+// the open tabs whose terminal it has not listed yet. `terminalOf(tab)` is a tab's terminal id.
+export function terminalCards(listed, tabs, terminalOf) {
+  const tabOf = new Map(tabs.map(tab => [terminalOf(tab), tab.key]))
+  const known = new Set(listed.map(info => info.id))
+  return [
+    ...listed.map(info => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === 'agent', tab: tabOf.get(info.id) ?? null })),
+    ...tabs.filter(tab => !known.has(terminalOf(tab))).map(tab => ({ id: terminalOf(tab) ?? null, title: '', cwd: '', state: 'starting', agent: false, tab: tab.key })),
+  ]
 }

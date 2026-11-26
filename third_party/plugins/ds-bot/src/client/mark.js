@@ -1,6 +1,9 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { fnv1a, lookOf, shapeId, shapeOf, MASK_ID, nextMarkSerial, characterMarkup } from './characters.js'
+import { reducedEffects, reducedMotion } from './motion.js'
+import { FeishuMark, MARKS } from './connector-marks.js'
 import { t } from './i18n.js'
+import { AnimatedAvatar, DONE_MS, animatedDefinition } from './animated-avatar.js'
 
 export { colorOf, lookOf } from './characters.js'
 
@@ -22,23 +25,54 @@ function useGaze(ref, enabled) {
     if (!enabled) return undefined
     let frame = 0
     let point = null
+    let active = false
+    const clear = () => {
+      point = null
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      ref.current?.style.removeProperty('--bt-gx')
+      ref.current?.style.removeProperty('--bt-gy')
+    }
     const place = () => {
       frame = 0
       const node = ref.current
-      if (!node || !point) return
+      if (!node || !point || reducedEffects()) return
       const box = node.getBoundingClientRect()
       const clamp = value => Math.max(-1, Math.min(1, value))
       node.style.setProperty('--bt-gx', clamp((point.x - box.left - box.width / 2) / 160).toFixed(2))
       node.style.setProperty('--bt-gy', clamp((point.y - box.top - box.height / 2) / 160).toFixed(2))
     }
-    const onMove = (event) => { point = { x: event.clientX, y: event.clientY }; if (!frame) frame = requestAnimationFrame(place) }
+    const onMove = (event) => {
+      if (reducedEffects() || document.body?.dataset.btMotion === 'quiet') return
+      point = { x: event.clientX, y: event.clientY }
+      if (!frame) frame = requestAnimationFrame(place)
+    }
     const onLeave = () => { point = null; ref.current?.style.setProperty('--bt-gx', '0'); ref.current?.style.setProperty('--bt-gy', '0') }
-    window.addEventListener('pointermove', onMove, { passive: true })
-    document.documentElement.addEventListener('pointerleave', onLeave)
-    return () => {
-      cancelAnimationFrame(frame)
+    const attach = () => {
+      if (active) return
+      active = true
+      window.addEventListener('pointermove', onMove, { passive: true })
+      document.documentElement.addEventListener('pointerleave', onLeave)
+    }
+    const detach = () => {
+      if (!active) return
+      active = false
       window.removeEventListener('pointermove', onMove)
       document.documentElement.removeEventListener('pointerleave', onLeave)
+      clear()
+    }
+    const sync = () => { if (reducedEffects()) detach(); else attach() }
+    sync()
+    const observer = typeof MutationObserver === 'function' && document.body ? new MutationObserver(sync) : null
+    observer?.observe(document.body, { attributes: true, attributeFilter: ['data-bt-effects'] })
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    media?.addEventListener?.('change', sync)
+    return () => {
+      observer?.disconnect()
+      media?.removeEventListener?.('change', sync)
+      detach()
     }
   }, [enabled])
 }
@@ -48,7 +82,7 @@ function useGaze(ref, enabled) {
 // fidget and moment); transcript marks stay still so a long chat does not run dozens
 // of animations.
 const FIDGETS = ['hop', 'sway', 'stretch', 'look']
-export function BotMark({ bot, look: given, size = 36, state = 'idle', live = false, gaze = false, pokeable = false, label }) {
+export function BotMark({ bot, look: given, size = 36, state = 'idle', live = false, gaze = false, pokeable = false, label, rig = false }) {
   const look = given ?? lookOf(bot)
   const ref = useRef(null)
   const maskId = useRef('')
@@ -58,6 +92,7 @@ export function BotMark({ bot, look: given, size = 36, state = 'idle', live = fa
   const [broken, setBroken] = useState('')
   const image = look.image && look.image !== broken ? look.image : undefined
   useGaze(ref, gaze)
+  const rigged = rig && !image && shapeOf(look.shape).rig !== undefined
   const common = {
     ref,
     className: poked ? 'bt-mark bt-mark-poke' : 'bt-mark',
@@ -67,16 +102,18 @@ export function BotMark({ bot, look: given, size = 36, state = 'idle', live = fa
     'data-fidget': live ? FIDGETS[fnv1a(`${bot?.id ?? ''}:fidget`) % FIDGETS.length] : undefined,
     'data-gaze': gaze ? '' : undefined,
     'data-poke': pokeable ? '' : undefined,
+    // Muse: a character drawn in parts (the spider's rig), so its legs can move.
+    'data-rig': rigged ? '' : undefined,
     style: { width: size, height: size, ...(live ? { '--bt-delay': `${-(fnv1a(String(bot?.id ?? '')) % 5000) / 1000}s`, '--bt-fidget-delay': `${-(fnv1a(`${bot?.id ?? ''}:when`) % 9000) / 1000}s` } : {}) },
     role: label ? 'img' : undefined,
     'aria-label': label,
     'aria-hidden': label ? undefined : true,
-    onClick: pokeable ? () => setPoked(true) : undefined,
+    onClick: pokeable ? () => { if (!reducedMotion() && document.body?.dataset.btMotion !== 'quiet') setPoked(true) } : undefined,
     onAnimationEnd: poked ? (event) => { if (/^bt-poke/.test(event.animationName)) setPoked(false) } : undefined,
   }
   if (image) return h('span', common, h('img', { className: 'bt-mark-img', src: image, alt: '', draggable: false, onError: () => setBroken(image) }))
   const box = shapeOf(look.shape).size
-  return h('span', common, h('svg', { viewBox: `0 0 ${box} ${box}`, dangerouslySetInnerHTML: { __html: characterMarkup(look.shape, look.color).replaceAll(MASK_ID, maskId.current) } }))
+  return h('span', common, h('svg', { viewBox: `0 0 ${box} ${box}`, dangerouslySetInnerHTML: { __html: characterMarkup(look.shape, look.color, rigged).replaceAll(MASK_ID, maskId.current) } }))
 }
 
 function StarIcon({ size = 8 }) {
@@ -92,8 +129,9 @@ function MainStar() {
   return h('svg', { viewBox: '0 0 20 20', 'aria-hidden': true },
     h('path', { d: 'M10 2.4l2.29 5.04 5.51.63-4.09 3.74 1.11 5.42L10 14.5l-4.82 2.73 1.11-5.42L2.2 8.07l5.51-.63z' }))
 }
-// Marks settle with a short squash when a run finishes.
-function useSettled(state) {
+
+// Marks settle with a short squash when a run finishes; `ms` is how long that shows.
+function useSettled(state, ms = 1800) {
   const prev = useRef(state)
   const [settled, setSettled] = useState(false)
   useEffect(() => {
@@ -102,30 +140,42 @@ function useSettled(state) {
     if (state !== 'idle') { setSettled(false); return undefined }
     if (was === 'idle' || was === 'alert') return undefined
     setSettled(true)
-    const timer = setTimeout(() => setSettled(false), 1800)
+    const timer = setTimeout(() => setSettled(false), ms)
     return () => clearTimeout(timer)
   }, [state])
   return settled
 }
 
-function FeishuMark() {
-  return h('g', null,
-    h('path', { fill: '#00D6B9', d: 'M7.2 4.5h7.6c1.2 0 2.1.55 2.7 1.58 1.05 1.8 1.55 3.45 1.58 4.95-2.04-.62-4.2-.15-6.22 1.45C11.3 9.7 9.42 7.04 7.2 4.5Z' }),
-    h('path', { fill: '#1456B8', d: 'M10.8 13.55c3.3-2.93 5.72-4.24 9.47-2.52-1.2 1.45-2.27 4.18-3.86 5.43-1.67 1.31-3.9.5-5.61-.64v-2.27Z' }),
-    h('path', { fill: '#3370FF', d: 'M4.4 8.35c3.47 3.61 7.25 6.1 10.33 5.7 1.06-.14 2.2-.72 3.4-1.72-1.04 2.65-2.6 4.8-5.06 6-2.46 1.2-5.56.52-7.42-.72A2.76 2.76 0 0 1 4.4 15.3V8.35Z' }))
+// Muse: the chat app a Bot is linked to (`imLinksOf` in sources.js), by the app's own mark
+// where connector-marks.js draws one. DingTalk and WeCom have none, so they show nothing.
+const IM_MARKS = {
+  feishu: ['Feishu', FeishuMark], lark: ['Lark', FeishuMark], telegram: ['Telegram', MARKS.telegram], weixin: ['WeChat', MARKS.wechat],
+  qq: ['QQ', MARKS.qq], discord: ['Discord', MARKS.discord], slack: ['Slack', MARKS.slack],
 }
+// What the mark says, for the mark and for the row that wears it; '' where there is none.
+export const imLabel = im => (IM_MARKS[im] ? t('Linked to {name}', { name: t(IM_MARKS[im][0]) }) : '')
 
-export function BotAvatar({ bot, size, state = 'idle', main, admin, feishu = false, badge = true, live = true, gaze = false, pokeable = false }) {
-  const settled = useSettled(state)
+// `im` names the chat app the Bot is linked to; its mark sits above the state, Main and
+// admin badge, so both show.
+// Muse: `animated` ('live', or 'still' for one picture) draws the character with
+// animated-avatar.js in the same box, under the same badges; a picture, the Muse spider and a
+// character with no definition keep the drawn mark. `surface` names what the avatar stands on.
+export function BotAvatar({ bot, size, state = 'idle', main, admin, im, badge = true, live = true, gaze = false, pokeable = false, animated, surface, rig = false }) {
+  const look = animated && bot !== undefined ? lookOf(bot) : undefined
+  const definition = look && animatedDefinition(look)
+  const settled = useSettled(state, definition ? DONE_MS : undefined)
   if (bot === undefined) return h(BotMark, { size })
   const badgeKind = !badge ? null : state === 'alert' ? 'alert' : state !== 'idle' && state !== 'waiting' ? 'working' : admin ? 'admin' : main ? 'main' : null
+  const ImMark = badge ? IM_MARKS[im]?.[1] : undefined
   return h('span', { className: 'bt-mark', style: { width: size, height: size, '--bt-size': `${size}px` } },
-    h(BotMark, { bot, size, state: settled ? 'done' : state, live, gaze, pokeable }),
+    definition
+      ? h(AnimatedAvatar, { definition, color: look.color, size, state: settled ? 'done' : state, label: bot.name, gaze, still: animated === 'still', surface })
+      : h(BotMark, { bot, size, state: settled ? 'done' : state, live, gaze, pokeable, rig }),
     badgeKind === 'working' ? h('span', { className: 'bt-badge bt-badge-working', 'aria-label': t('Working'), role: 'img' }) : null,
     badgeKind === 'alert' ? h('span', { className: 'bt-badge bt-badge-alert', 'aria-label': t('Waiting for your answer'), role: 'img' }, '?') : null,
     badgeKind === 'admin' ? h('span', { className: 'bt-badge bt-badge-admin', 'aria-label': t('Admin'), role: 'img' }, h(StarIcon)) : null,
     badgeKind === 'main' ? h('span', { className: 'bt-badge bt-badge-main', 'aria-label': t('Main Bot'), role: 'img' }, h(MainStar)) : null,
-    feishu ? h('span', { className: `bt-badge bt-badge-feishu${badgeKind === 'main' ? ' bt-badge-feishu-main' : ''}`, role: 'img', 'aria-label': t('Feishu linked'), title: t('Feishu linked') }, h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true, focusable: 'false' }, h(FeishuMark))) : null)
+    ImMark ? h('span', { className: `bt-badge bt-badge-im${badgeKind === 'main' ? ' bt-badge-im-main' : ''}`, 'data-im': im, 'aria-label': imLabel(im), role: 'img' }, h(ImMark)) : null)
 }
 
 // A group avatar seats its members' characters in the frame: two on a

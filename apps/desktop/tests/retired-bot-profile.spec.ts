@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 import { boot, loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { disableRetiredBotProfilePatch, disableRetiredSubscriptionProfilePatch, retiredBotProfilePatch } from '../src/retired-bot-profile.ts'
@@ -45,7 +45,7 @@ it('retains configuration and expressions while disabling all retired Bot insert
   const entries = applyEntryPatches([], loadOptionalPatches('dsh', path), (message: string) => warnings.push(message))
   expect(warnings).toEqual([])
   expect(entries.find(entry => entry.id === 'named-bot')).toMatchObject({ name: 'ds-bot', disabled: true, config: { retained: true } })
-  expect(entries.find(entry => entry.id === 'muse-bot')).toMatchObject({ name: 'ds-bot', disabled: true, config: { source: 'preserved' } })
+  expect(entries.find(entry => entry.id === 'muse-bot')).toMatchObject({ name: 'muse-bot', disabled: true, config: { source: 'preserved' } })
   expect(entries.find(entry => entry.id === 'ordinary')?.config).toMatchObject({ id: 'muse-bot', disabled: false })
   expect(disableRetiredBotProfilePatch(root)).toBeUndefined()
   expect(readFileSync(path, 'utf8')).toBe(text)
@@ -71,6 +71,71 @@ it('disables Bot entries referenced through a YAML alias', () => {
 
 it('leaves ordinary, empty and already disabled profile files byte-for-byte unchanged', () => {
   for (const text of ['# retained\n', '[]\n', '- id: user-plugin\n  disabled: false\n', '- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n']) expect(retiredBotProfilePatch(text)).toBeUndefined()
+})
+
+it('keeps explicit overrides for the built-in Bot while disabling older Bot insertions', () => {
+  const text = `- insert:
+    - id: legacy-team
+      name: ds-bot
+      config:
+        mainName: Old Team
+- id: bot
+  name: ds-bot
+  config:
+    agentPreset: short-drama
+  disabled: false
+`
+  const root = profile(), path = join(root, 'cordis.patch.yml')
+  writeFileSync(path, text)
+  disableRetiredBotProfilePatch(root)
+  const warnings: string[] = []
+  const entries = applyEntryPatches([{ id: 'bot', name: 'ds-bot' }], loadOptionalPatches('dsh', path), (message: string) => warnings.push(message))
+  expect(warnings).toEqual([])
+  expect(entries.find(row => row.id === 'bot')).toMatchObject({ disabled: false, config: { agentPreset: 'short-drama' } })
+  expect(entries.find(row => row.id === 'legacy-team')).toMatchObject({ disabled: true, config: { mainName: 'Old Team' } })
+  expect(disableRetiredBotProfilePatch(root)).toBeUndefined()
+})
+
+it.each(['ds-bot', 'muse-bot'])('separates an old %s insertion from the built-in Bot id', (packageName) => {
+  const root = profile(), path = join(root, 'cordis.patch.yml')
+  const original = `- id: bot
+  name: ds-bot
+  config:
+    mainName: Current Team
+- insert:
+    - id: bot
+      name: ${packageName}
+      disabled: true
+- id: bot
+  config:
+    mainName: Old Team
+  disabled: false
+`
+  writeFileSync(path, original)
+  const backup = disableRetiredBotProfilePatch(root)
+  expect(readFileSync(backup!, 'utf8')).toBe(original)
+  const warnings: string[] = []
+  const entries = applyEntryPatches([{ id: 'bot', name: 'ds-bot' }], loadOptionalPatches('dsh', path), message => warnings.push(message))
+  expect(warnings).toEqual([])
+  expect(entries).toEqual([
+    { id: 'bot', name: 'ds-bot', config: { mainName: 'Current Team' } },
+    { id: expect.stringMatching(/^retired-bot-[a-f0-9-]+$/u), name: packageName, disabled: true, config: { mainName: 'Old Team' } },
+  ])
+  expect(disableRetiredBotProfilePatch(root)).toBeUndefined()
+})
+
+it('skips a retired alias override and honors an explicit built-in Bot disable', () => {
+  const root = profile(), path = join(root, 'cordis.patch.yml')
+  const current = [{ id: 'bot', name: 'ds-bot', disabled: false }]
+  const alias = '- id: bot\n  name: muse-bot\n  disabled: true\n'
+  writeFileSync(path, alias)
+  expect(disableRetiredBotProfilePatch(root)).toBeUndefined()
+  const warn = vi.fn()
+  expect(applyEntryPatches(current, loadOptionalPatches('dsh', path), warn)).toEqual(current)
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('name mismatch'), 'bot', 'ds-bot', 'muse-bot')
+  writeFileSync(path, '- id: bot\n  disabled: true\n')
+  expect(disableRetiredBotProfilePatch(root)).toBeUndefined()
+  expect(applyEntryPatches(current, loadOptionalPatches('dsh', path), warn)).toEqual([{ ...current[0], disabled: true }])
 })
 
 it('rejects malformed YAML before writing a backup or changing the original', () => {

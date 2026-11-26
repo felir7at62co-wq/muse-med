@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DESKTOP_PROFILE_BUNDLES, migrateDesktopProductProfile } from '../src/desktop-profile-upgrade.ts'
 import { apply as rejectArchivedBot } from '../../desktop-host/src/retired-bot.ts'
-import { DESKTOP_CODEX_PACKAGE } from '../src/core-package-set.ts'
+import { DESKTOP_CODEX_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE } from '../src/core-package-set.ts'
 import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 
@@ -64,7 +64,8 @@ it.each(['missing', 'installed', 'reversed'] as const)('mounts card bundles once
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it.each(['ds-bot', 'muse-bot'])('retires %s while retaining full state, source package specs, unrelated plugins and exact private backups', (bot) => {
+it('retires muse-bot while retaining state, source package specs, unrelated plugins and exact private backups', () => {
+  const bot = 'muse-bot'
   const root = mkdtempSync(join(tmpdir(), 'muse-profile-upgrade-')); roots.push(root)
   const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0', dependencies: { [bot]: '0.2.4', custom: 'file:../custom' },
     dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, bot, 'custom'] } } }
@@ -86,6 +87,28 @@ it.each(['ds-bot', 'muse-bot'])('retires %s while retaining full state, source p
   if (process.platform !== 'win32') for (const file of backups) expect(statSync(join(root, file)).mode & 0o777).toBe(0o600)
   migrateDesktopProductProfile(root)
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
+})
+
+it.each(['missing', 'installed'] as const)('restores the current Bot to a profile where its bundle is %s', (mode) => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-profile-upgrade-')); roots.push(root)
+  const legacyBundles = DESKTOP_PROFILE_BUNDLES.filter(bundle => bundle !== DESKTOP_MUSE_BOT_PACKAGE)
+  const bundles = [...legacyBundles, 'custom', ...(mode === 'installed' ? [DESKTOP_MUSE_BOT_PACKAGE] : [])]
+  const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0',
+    dependencies: { custom: 'file:../custom', 'ds-bot': '0.2.4' }, dsh: { profile: { bundles } } }
+  const original = JSON.stringify(manifest)
+  const patch = '- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n- id: bot\n  config:\n    agentPreset: short-drama\n'
+  writeFileSync(join(root, 'package.json'), original)
+  writeFileSync(join(root, 'cordis.patch.yml'), patch)
+  migrateDesktopProductProfile(root)
+  const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest
+  expect(parsed.dependencies).toEqual(manifest.dependencies)
+  expect(parsed.dsh.profile.bundles).toEqual([...DESKTOP_PROFILE_BUNDLES, 'custom'])
+  expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+  const backup = readdirSync(root).filter(file => file.endsWith('.bak'))
+  expect(backup).toHaveLength(1)
+  expect(readFileSync(join(root, backup[0]!), 'utf8')).toBe(original)
+  migrateDesktopProductProfile(root)
+  expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backup)
 })
 
 it('rejects reactivation through the new shared Host manager without importing archived code', () => {

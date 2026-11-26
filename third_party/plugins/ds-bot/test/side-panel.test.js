@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
-import { drawerMenuKeys, panelHasStrip, stripMenuKeys } from '../src/client/side-model.js'
+import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
 
 // The strip shows whenever the Bot has a browser tab or a side chat; side chats
 // need no browser bridge, so DSH Web gets them too.
@@ -13,6 +13,56 @@ test('the strip shows with only side chats and no browser', () => {
   assert.equal(panelHasStrip(true, 0, 0), false)
   assert.equal(panelHasStrip(true, 1, 0), true)
   assert.equal(panelHasStrip(true, 0, 2), true)
+})
+
+// Muse: the tab row under a Bot's name, and the round tools beside its gear.
+test('the row holds the details and the browser, then what the plugins and the desktop offer', () => {
+  const all = { bot: true, canBrowse: true, canAssets: true }
+  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'assets'])
+  assert.deepEqual(drawerTabs({ bot: true }), ['details'])
+  assert.deepEqual(drawerTabs({ ...all, bot: false }), [])
+  // A group opens the libraries; the browser stays a Bot's own.
+  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'assets'])
+  assert.deepEqual(drawerTabs({ room: true }), ['details'])
+})
+
+test('side chat, terminal, files and the computer are tools beside the gear, each only where it can open', () => {
+  assert.deepEqual(drawerTools({ bot: true, canTerminal: true }), ['side', 'terminal', 'files'])
+  assert.deepEqual(drawerTools({ bot: true }), ['side', 'files'])
+  assert.deepEqual(drawerTools({ bot: true, canTerminal: true, computer: true }), ['side', 'terminal', 'files', 'computer'])
+  assert.deepEqual(drawerTools({ bot: false, canTerminal: true, computer: true }), [])
+})
+
+test('a drawer tab is the details unless the state names a known drawer tab', () => {
+  assert.equal(drawerTabOf(undefined), 'details')
+  assert.equal(drawerTabOf('settings'), 'details')
+  assert.equal(drawerTabOf('nope'), 'details')
+  assert.equal(drawerTabOf('assets'), 'assets')
+  assert.equal(drawerTabOf('script:42'), 'details')
+  assert.equal(drawerTabOf('project:p1'), 'details')
+})
+
+test('a terminal tab key names its open terminal, and the Bot tab goes back to the list it came from', () => {
+  assert.equal(drawerTabOf('terminal:t1'), 'terminal:t1')
+  assert.equal(terminalOfTab('terminal:t1'), 't1')
+  assert.equal(terminalOfTab('terminal'), null)
+  assert.equal(listTabOf('terminal:t1'), 'terminal')
+  assert.equal(listTabOf('files'), 'files')
+  assert.equal(listTabOf(undefined), 'details')
+})
+
+test('the terminal cards list what the Host lists, then the open tabs it has not listed yet', () => {
+  const listed = [
+    { id: 'h1', title: 'zsh', cwd: '/work/show', state: 'running', control: 'user' },
+    { id: 'h2', title: 'bash', cwd: '/work/show', state: 'exited', control: 'agent' },
+  ]
+  const tabs = [{ key: 't1', session: 's', terminalId: 'h1' }, { key: 't2', session: 's' }]
+  assert.deepEqual(terminalCards(listed, tabs, tab => tab.terminalId), [
+    { id: 'h1', title: 'zsh', cwd: '/work/show', state: 'running', agent: false, tab: 't1' },
+    { id: 'h2', title: 'bash', cwd: '/work/show', state: 'exited', agent: true, tab: null },
+    { id: null, title: '', cwd: '', state: 'starting', agent: false, tab: 't2' },
+  ])
+  assert.deepEqual(terminalCards([], [], () => undefined), [])
 })
 
 test('the strip `···` offers a browser tab only where the browser works', () => {

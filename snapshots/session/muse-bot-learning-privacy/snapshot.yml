@@ -3,6 +3,7 @@ scenario: muse-bot-learning-privacy
 profile: headless
 composition: muse-bot-learning-privacy
 recording: authored
+writerOutput: true
 header:
   class: muse-bot-learning-privacy
   pin: true

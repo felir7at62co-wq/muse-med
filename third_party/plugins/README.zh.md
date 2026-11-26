@@ -95,11 +95,11 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 保留的 [Visualize](dsh-visualize/README.md) 插件展示交互式 HTML 卡片及独立页面。桌面外壳拒绝 Blob 弹窗，因此页面视图在对话内展开；Web 可另开标签页。`visualize`、`show_view` 和原生 `ask_user_question` 保持常驻，并从 Tool Search 中排除。内置编写技能在 Muse 创作目录中可用。卡片按钮可以填入所属会话的输入框，由用户发送草稿；已有草稿和附件会保留。卡片更新限制在所属 Session 内。操作系统主目录下的存储路径使用可跨平台解析的 `~/` 别名。Windows 原子保存仅对 `EPERM` 或 `EBUSY` 重命名错误重试，最多尝试五次，耗尽次数后保留原始错误。若文件提交后保存中断，错误回执分别说明片段和图片清单的状态；再次修改前应读取回执路径，不盲目重复旧替换。
 
-### 已归档的 Muse Bot
+### Muse Bot
 
-[DS Bot 源码](ds-bot/README.zh.md)、固定版本的许可证及兼容覆盖均保留，用于恢复归档。即使上游固定版本仍在清单中，默认构建也会跳过；只有显式 `--only ds-bot` 选择才进入旧构建路径。恢复产物应使用独立输出目录；默认构建不会删除输出目录内已有的旧归档。
+[DS Bot 源码](ds-bot/README.zh.md)提供 Muse 桌面版的原生 Bot 工作区。默认构建使用[桌面兼容覆盖](compatibility/muse-bot-desktop.mjs)打包已审查的版本。用 `--only ds-bot` 单独构建此产物。
 
-归档路径保留浏览器与 Office 构建和 `test:bot` 检查；这些检查不会在普通会话产品中启用 Bot 功能。已有私有 Bot 状态和 Session 文件保持不变。[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)说明保留 profile 的备份和归档应用恢复。
+`test:bot` 检查源码固定版本、bundle 配置、重新构建的浏览器与 Office 产物，以及软件包署名。
 
 ### 红果公开数据
 
