@@ -10,7 +10,8 @@ TimeoutStartSec=15min
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-# Add `--gen-source <gateway generations database>` once the gateway records generation jobs.
+# Once the gateway records generation jobs, add `--gen-source /var/lib/muse/accounts/generations/generations.sqlite`
+# and that directory to ReadWritePaths (WAL: a read-only open still updates the shared-memory file).
 # The source is in WAL mode: even a read-only open updates its shared-memory file, owned by this same user.
 ReadWritePaths=/var/lib/muse-console/export /var/lib/muse/accounts/model-usage
 ProtectHome=yes

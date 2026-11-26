@@ -5,12 +5,14 @@
  * Source: the gateway's generation table (step 3a), one row per job, `updated_at` in milliseconds on every insert and
  * change, indexed. The exporter re-reads 2 extra minutes and overwrites by job id because several rows can share a
  * millisecond. Prompts are kept only as the gateway stores them: `prompt_preview` (first 120 characters, returned)
- * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway.
+ * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway, and the
+ * storage path (`key`) is never passed on. `carded` is 1 when the person confirmed an approval card for the job.
+ * `cost_fen` is the gateway's quote (`estimated`) until settled (`exact`); a refunded failure is 0 `exact`; null is unpriced.
  */
 import {createHash} from 'node:crypto';
 
 const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_state',
- 'approval_id','outputs_json','error_kind','error_text','started_at','finished_at','updated_at'];
+ 'carded','outputs_json','error_kind','error_text','started_at','finished_at','updated_at'];
 /** Kinds of generation jobs. */
 export const KINDS=['image','video','upscale','erase'];
 /** Job states. */
@@ -24,7 +26,7 @@ const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
  */
 export function generationsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
-   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,approval_id TEXT,outputs_json TEXT,error_kind TEXT,error_text TEXT,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,
    started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
   CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);
@@ -116,7 +118,7 @@ export function mediaByModel(db,{from,to,accountIds=null}){
  */
 export function mediaWithoutCard(db,range){
  if(!generationsConnected(db))return new Map();
- return new Map(db.prepare('SELECT account_id,sum(coalesce(cost_fen,0)) fen FROM generations WHERE started_at>=? AND started_at<? AND approval_id IS NULL GROUP BY account_id').all(range.from,range.to)
+ return new Map(db.prepare('SELECT account_id,sum(coalesce(cost_fen,0)) fen FROM generations WHERE started_at>=? AND started_at<? AND coalesce(carded,0)=0 GROUP BY account_id').all(range.from,range.to)
   .map(row=>[row.account_id,Number(row.fen)]));
 }
 
@@ -163,7 +165,7 @@ function row(item,nameOf){
  return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,model:item.model,
   prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
   cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1},
-  outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
+  outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.kind??output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
   moreOutputs:Math.max(0,list.length-12),error:item.error_kind?{kind:item.error_kind,text:String(item.error_text??'').slice(0,160)}:null};
 }
 

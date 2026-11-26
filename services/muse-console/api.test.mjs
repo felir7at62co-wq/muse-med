@@ -23,7 +23,7 @@ const tokens={'tok-own':'u0','tok-lead':'u2','tok-c':'u3','tok-d':'u4'};
 function gatewayTable(path){
  const db=new DatabaseSync(path);
  db.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,
-  cost_fen INTEGER,cost_state TEXT,approval_id TEXT,outputs_json TEXT,error_kind TEXT,error_text TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+  cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
  return db;
 }
 
@@ -32,7 +32,7 @@ async function serve(){
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
  const now=Date.now(),add=source.prepare('INSERT INTO generations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
  for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
-  JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,type:'image'}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
+  JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,kind:'image',key:'store/path-'+n,mime:'image/png',bytes:10}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
  add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
  exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();target.close();
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
@@ -73,7 +73,7 @@ test('generations follow the agreed contract: own by default, scope-checked who,
   const row=first.items[0];
   assert.deepEqual(Object.keys(row),['id','kind','status','who','project','model','prompt_preview','startedAt','finishedAt','cost','outputs','moreOutputs','error']);
   assert.equal(row.outputs.length,12);assert.equal(row.moreOutputs,2);assert.deepEqual(row.cost,{fen:100,state:'estimated',records:1});
-  assert.equal(row.prompt_head,undefined);
+  assert.equal(row.prompt_head,undefined);assert.equal(row.outputs[0].type,'image');assert.equal(row.outputs[0].key,undefined);
   const second=await (await app.api('tok-c','generations?limit=10&cursor='+first.next)).json();
   assert.notEqual(second.items[0].id,first.items[0].id);
   assert.equal((await app.api('tok-c','generations?limit=10&kind=video&cursor='+first.next)).status,400);
