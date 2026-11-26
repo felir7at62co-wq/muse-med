@@ -15,6 +15,8 @@ export const FEISHU_ORGANIZATION_SCOPES='contact:contact.base:readonly contact:u
  * Synchronize verified identities in one explicitly selected enterprise. Provider credentials and tokens remain in memory.
  * @param {object} options Feishu custom app credentials, verified tenant key, account store, optional fetch and clock, and concurrency limit.
  * @returns {object} Single-flight refresh, isolated snapshot accessor, and async close that cancels provider requests.
+ * A ready account may carry `jobTitle`, `managerName`, `managerOpenId` (the manager's open_id in this application) and `managerAccountId`
+ * (the one account whose identity in this application and tenant has that open_id, resolved against the store on every read).
  */
 export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fetch,now=Date.now,concurrency=4}={}){
  if(!config||config.appType!=='custom'||!id(config.appId)||typeof config.appSecret!=='string'||config.appSecret.length<16||!id(expectedTenantKey))throw Error('Feishu organization requires custom app credentials and a verified tenant key');
@@ -25,6 +27,16 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
  const identityKey=identity=>JSON.stringify([identity.appId,identity.tenantKey,identity.openId]);
  const eligible=account=>(account.feishuIdentities??[]).filter(identity=>identity.appId===config.appId&&identity.tenantKey===expectedTenantKey&&id(identity.openId));
  const publish=(result,nextProofs=new Map())=>{if(!closed){current=result;proofs=nextProofs;}return structuredClone(current);};
+ // Link each manager open_id to the single current account bound to it; an unbound, rebound or ambiguous open_id has no account.
+ function linkManagers(memberships,accounts){
+  const owners=new Map();
+  for(const account of accounts)for(const identity of eligible(account))owners.set(identity.openId,owners.has(identity.openId)&&owners.get(identity.openId)!==account.id?null:account.id);
+  for(const membership of Object.values(memberships)){
+   const owner=typeof membership.managerOpenId==='string'?owners.get(membership.managerOpenId):undefined;
+   if(owner)membership.managerAccountId=owner;else delete membership.managerAccountId;
+  }
+  return memberships;
+ }
  function snapshot(){
   if(closed)return {...structuredClone(current),syncing:Boolean(pending)};
   let latest;try{latest=new Map(store.list().map(account=>[account.id,account]));}catch{current=empty();proofs.clear();return {...structuredClone(current),syncing:Boolean(pending)};}
@@ -46,7 +58,8 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
    }
    current.departments=current.departments.filter(department=>visible.has(department.id));
   }
-  return {...structuredClone(current),syncing:Boolean(pending)};
+  const view=structuredClone(current);linkManagers(view.accounts,latest.values());
+  return {...view,syncing:Boolean(pending)};
  }
  async function request(url,options={}){
   controller.signal.throwIfAborted();const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(timeout)]);
@@ -118,7 +131,7 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
     }
     const managerName=leaderId===undefined?undefined:await loadLeader(leaderId);
     row.resolved=[...resolved.values()];
-    result.accounts[row.id]={status:'ready',departmentIds:[...direct],...jobTitle===undefined?{}:{jobTitle},...managerName===undefined?{}:{managerName}};
+    result.accounts[row.id]={status:'ready',departmentIds:[...direct],...jobTitle===undefined?{}:{jobTitle},...managerName===undefined?{}:{managerName},...leaderId===undefined?{}:{managerOpenId:leaderId}};
    }catch{result.status='partial';}
   }
   let index=0;
@@ -126,6 +139,7 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
   await Promise.all(workers);
   // Do not expose identities removed or rebound while the provider calls were in flight.
   const latest=new Map(store.list().map(account=>[account.id,account]));
+  linkManagers(result.accounts,latest.values());
   for(const row of rows){
    const account=latest.get(row.id),keys=new Set(account?eligible(account).map(identityKey):[]);
    if(!account||keys.size!==row.identities.length||row.identities.some(identity=>!keys.has(identityKey(identity)))){delete result.accounts[row.id];delete row.resolved;result.status='partial';}

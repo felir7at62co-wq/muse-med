@@ -26,9 +26,11 @@ test('profile returns one account and copies only safe profile and group fields'
  assert.deepEqual(source.feishuIdentities[0].organization.departments[0].pathIds,['0','od_writer']);assert.equal(source.groups[0].description,'负责长剧');
 });
 
-test('snapshot adds the synchronized job title and manager name of the current account only',()=>{
- const source=snapshot();Object.assign(source.accounts[owner],{jobTitle:'主编剧',managerName:'制片人'});Object.assign(source.accounts[other],{jobTitle:'另一职位',managerName:'另一上级'});
- assert.deepEqual(accountProfile(account(),{organizationSnapshot:source}).organization,{status:'available',updatedAt:at,departments:[department],jobTitle:'主编剧',managerName:'制片人'});
+test('snapshot adds the synchronized job title and manager of the current account only',()=>{
+ const source=snapshot();Object.assign(source.accounts[owner],{jobTitle:'主编剧',managerName:'制片人',managerOpenId:'ou_lead',managerAccountId:other});Object.assign(source.accounts[other],{jobTitle:'另一职位',managerName:'另一上级',managerOpenId:'ou_other_lead'});
+ assert.deepEqual(accountProfile(account(),{organizationSnapshot:source}).organization,{status:'available',updatedAt:at,departments:[department],jobTitle:'主编剧',managerName:'制片人',managerOpenId:'ou_lead',managerAccountId:other});
+ delete source.accounts[owner].managerName;delete source.accounts[owner].managerAccountId;
+ assert.deepEqual(accountProfile(account(),{organizationSnapshot:source}).organization,{status:'available',updatedAt:at,departments:[department],jobTitle:'主编剧',managerOpenId:'ou_lead'});
  source.accounts[owner].status='unknown';
  assert.deepEqual(accountProfile(account(),{organizationSnapshot:source}).organization,missing);
 });

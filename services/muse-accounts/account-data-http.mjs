@@ -3,7 +3,7 @@
 const API='/api/muse/session-archives';
 const replyJson=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(value));};
 const fail=(code,status)=>Object.assign(new Error(code),{code,status});
-const allowedErrors=new Set(['invalid_usage_query','usage_unavailable','usage_corrupt','invalid_archive','archive_conflict','archive_not_found','archive_too_large','archive_unavailable','archive_busy','archive_quota_exceeded']);
+const allowedErrors=new Set(['invalid_usage_query','usage_unavailable','usage_corrupt','usage_busy','usage_range_too_long','invalid_archive','archive_conflict','archive_not_found','archive_too_large','archive_unavailable','archive_busy','archive_quota_exceeded']);
 
 /** Limit concurrent buffered archive uploads before reading their bodies.
  * @param {object} options Per-account and shared upload admission bounds.
@@ -47,6 +47,7 @@ export async function accountDataRoute(req,res,{path,publicOrigin,session,curren
  if(!own)return false;
  const authorized=()=>{const value=currentSession();return value?.token===session.token&&value.id===session.id?value:null;};
  let release;
+ const gone=new AbortController(),left=()=>{if(!res.writableFinished)gone.abort();};res.once('close',left);if(res.destroyed)left();
  try{
   const url=new URL(req.url,publicOrigin),query=Object.fromEntries(url.searchParams);
   if(path==='/api/muse/identity'){
@@ -62,7 +63,7 @@ export async function accountDataRoute(req,res,{path,publicOrigin,session,curren
    if(admin&&!session.account.admin)throw fail('forbidden',403);
    if(Object.keys(query).some(key=>!['from','to','limit','cursor',...admin?['accountId']:[]].includes(key)))throw fail('invalid_usage_query',400);
    if(!usageLedger)throw fail('usage_unavailable',503);
-   const value=await usageLedger.query({...query,...admin?{}:{accountId:session.id}});
+   const value=await usageLedger.query({...query,...admin?{}:{accountId:session.id}},{signal:gone.signal,owner:session.id});
    const current=authorized();if(!current)throw fail('account_session_expired',401);if(admin&&!current.account.admin)throw fail('forbidden',403);
    if(!admin)value.items=value.items.map(({accountId,...item})=>item);
    replyJson(res,200,value);return true;
@@ -113,10 +114,13 @@ export async function accountDataRoute(req,res,{path,publicOrigin,session,curren
   }
   throw fail('invalid_archive',400);
  }catch(error){
+  // The client left; there is no reply to send and no storage failure to report.
+  if(error.code==='usage_cancelled'){res.destroy();return true;}
   const known=allowedErrors.has(error.code)||['method_not_allowed','forbidden','account_session_expired','unsupported_media_type'].includes(error.code);
   if(!known)console.error('[muse-account-data] Storage operation failed; no cloud acknowledgement was returned.');
   if(error.code==='archive_busy')res.setHeader('retry-after','1');
-  if(!res.headersSent)replyJson(res,known?error.status:503,{error:{code:known?error.code:path.includes('usage')?'usage_unavailable':'archive_unavailable'}});
+  if(error.code==='usage_busy')res.setHeader('retry-after','10');
+  if(!res.headersSent)replyJson(res,known?error.status:503,{error:{code:known?error.code:path.includes('usage')?'usage_unavailable':'archive_unavailable',...known&&Number.isSafeInteger(error.maxDays)?{maxDays:error.maxDays}:{}}});
   else res.destroy();return true;
- }finally{release?.();}
+ }finally{res.off('close',left);release?.();}
 }

@@ -86,10 +86,12 @@ export function mountAccountData(root,{fetcher=window.fetch.bind(window),now=()=
   for(const button of root.querySelectorAll('button'))button.disabled=true;
   usageNext.hidden=true;if(archiveNext)archiveNext.hidden=true;message(root.querySelector('[data-usage-period]'),'');root.querySelector('[data-usage-health]').hidden=true;};
  const failure=(error,label)=>error.message==='expired'?'登录已失效，请重新登录后查看。':error.message==='forbidden'?'当前账号没有查看权限。'
+  :error.message==='range_too_long'?`当前最多查 ${error.maxDays} 天，数据搬到数据库后恢复 30 天。`
+  :error.message==='busy'?`已有${label}在进行，请稍后再试。`
   :error.message==='unavailable'?`${label}服务尚未提供或暂时不可用，请稍后重试。`:`无法更新${label}，请重试；如有旧结果，仍显示上次已读取的数据。`;
  async function get(path,signal){
   const response=await fetcher(path,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal});
-  if(!response.ok){let details;if([400,404,503].includes(response.status)){try{details=await response.json();}catch(error){void error;}}if(['studio_usage_not_configured','studio_usage_account_not_found','studio_usage_invalid_query','studio_usage_account_required'].includes(details?.error?.code))throw Error(details.error.code);throw Error(response.status===401?'expired':response.status===403?'forbidden':[404,503].includes(response.status)?'unavailable':'request_failed');}
+  if(!response.ok){let details;if([400,404,503].includes(response.status)){try{details=await response.json();}catch(error){void error;}}if(['studio_usage_not_configured','studio_usage_account_not_found','studio_usage_invalid_query','studio_usage_account_required'].includes(details?.error?.code))throw Error(details.error.code);if(details?.error?.code==='usage_range_too_long'&&Number.isSafeInteger(details.error.maxDays))throw Object.assign(Error('range_too_long'),{maxDays:details.error.maxDays});throw Error(response.status===401?'expired':response.status===403?'forbidden':[404,503].includes(response.status)?'unavailable':response.status===429?'busy':'request_failed');}
   return await response.json();
  }
  function usageTokens(usage,names){for(const name of names)if(count(usage?.[name]))return number(usage[name]);return '未回报';}
@@ -161,7 +163,7 @@ export function mountAccountData(root,{fetcher=window.fetch.bind(window),now=()=
   }catch(error){if(closed||generation!==archiveGeneration)return;message(archiveNotice,failure(error,'云存档'));if(error.message==='expired'||error.message==='forbidden')clearPrivate();}
   finally{if(!closed&&generation===archiveGeneration)archiveNext.disabled=false;}
  }
- const to=now(),from=new Date(to);from.setUTCDate(from.getUTCDate()-29);form.elements.namedItem('to').value=to.toISOString().slice(0,10);form.elements.namedItem('from').value=from.toISOString().slice(0,10);
+ const to=now(),from=new Date(to);if(!admin)from.setUTCDate(from.getUTCDate()-29);form.elements.namedItem('to').value=to.toISOString().slice(0,10);form.elements.namedItem('from').value=from.toISOString().slice(0,10);
  const accountsController=new AbortController();
  let accountsLoading=false;
  async function loadAccounts(){if(!admin||accountsLoading||closed||locked)return;accountsLoading=true;const notice=root.querySelector('[data-accounts-notice]'),button=root.querySelector('[data-accounts-refresh]');button.disabled=true;
@@ -179,7 +181,9 @@ export function mountAccountData(root,{fetcher=window.fetch.bind(window),now=()=
  listen(form,'change',event=>{usageGeneration++;usageController?.abort();clearUsage();message(usageNotice,'筛选已变化，请重新查询用量。');form.querySelector('button[type="submit"]').disabled=false;usageNext.disabled=false;studioGeneration++;studioController?.abort();clearStudio();studioRefresh.disabled=false;studioNext.disabled=false;message(studioNotice,admin&&!form.elements.namedItem('accountId').value?'请选择具体账号后查看制作平台用量。':'筛选已变化，请重新查询制作平台用量。');if(event.target===form.elements.namedItem('accountId'))void loadStudio(null);});listen(root.querySelector('[data-accounts-refresh]'),'click',()=>{void loadAccounts();});
  listen(studioRefresh,'click',()=>{void loadStudio(null);});listen(studioNext,'click',()=>{void loadStudio(studioCursor);});
  listen(root.querySelector('[data-archives-refresh]'),'click',()=>{void loadArchives(null);});listen(archiveNext,'click',()=>{void loadArchives(archiveCursor);});
- void loadUsage(null);void loadArchives(null);void loadStudio(null);
+ // Every administrator action reloads this page, so totals of all accounts are read only on request.
+ if(admin)message(usageNotice,'选择日期后点击“查询用量”。');else void loadUsage(null);
+ void loadArchives(null);void loadStudio(null);
  return ()=>{closed=true;usageGeneration++;archiveGeneration++;studioGeneration++;usageController?.abort();archiveController?.abort();studioController?.abort();accountsController.abort();for(const remove of listeners)remove();};
 }
 

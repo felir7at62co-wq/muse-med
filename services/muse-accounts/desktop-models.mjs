@@ -6,6 +6,29 @@ import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
 
+/** Client text for a supplier that refuses for lack of money: the company's supplier balance, never the person's quota. */
+export const UPSTREAM_UNAVAILABLE_MESSAGE='供应商暂时不可用，请稍后再试';
+// Hold a 4xx head until its body is known so a supplier's 402 or insufficient-quota refusal leaves as 503 `upstream_unavailable`; every other answer passes unchanged.
+function holdSupplierRefusals(res){
+ const writeHead=res.writeHead,write=res.write,end=res.end,own={writeHead:Object.hasOwn(res,'writeHead'),write:Object.hasOwn(res,'write'),end:Object.hasOwn(res,'end')};let held;
+ res.writeHead=function(status,...rest){if(!held&&status>=400&&status<500){held={status,rest};return this;}return writeHead.call(this,status,...rest);};
+ res.write=function(...args){if(held){const {status,rest}=held;held=undefined;writeHead.call(this,status,...rest);}return write.apply(this,args);};
+ res.end=function(chunk,...rest){
+  if(held){
+   const {status,rest:head}=held;held=undefined;let code;
+   try{code=JSON.parse(Buffer.isBuffer(chunk)?chunk.toString('utf8'):String(chunk??'')).error?.code;}catch(error){void error;/* A non-JSON refusal keeps its own status. */}
+   if(status===402||code==='insufficient_quota'){
+    const headers=Object.fromEntries(Object.entries(head.find(value=>value&&typeof value==='object')??{}).filter(([name])=>name.toLowerCase()!=='retry-after'));
+    writeHead.call(this,503,{...headers,'content-type':'application/json','cache-control':'no-store'});
+    return end.call(this,JSON.stringify({error:{code:'upstream_unavailable',message:UPSTREAM_UNAVAILABLE_MESSAGE}}),...rest.filter(value=>typeof value==='function'));
+   }
+   writeHead.call(this,status,...head);
+  }
+  return end.call(this,chunk,...rest);
+ };
+ return ()=>{held=undefined;for(const [name,original] of [['writeHead',writeHead],['write',write],['end',end]])if(own[name])res[name]=original;else delete res[name];};
+}
+
 /** Project only public model metadata; upstream endpoints and keys stay on the server.
  * @param {object|undefined} globalModels Current private model directory.
  * @param {object|undefined} modelConfig Legacy shared model configuration.
@@ -34,11 +57,11 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
 }
 
 /** Own model requests by login session so logout, account revocation and expiry cancel them.
- * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock and optional synchronous metadata sink.
+ * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock, optional synchronous metadata sink and optional quota stop list (`check(accountId)` resolving `{reason}` for a stopped account).
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,quotaStop}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -47,7 +70,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
  const revoke=token=>{for(const item of active.get(token)??[])item.controller.abort();};
  return {revoke,close(){for(const token of active.keys())revoke(token);if(!keyPool)pool.close();},async handle(req,res,session,path){
   let metadata;
-  const fail=(status,message,headers={})=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:{message}}));};
+  const fail=(status,message,headers={},code)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:code?{code,message}:{message}}));};
   if(path==='/api/desktop-models/providers'&&req.method==='GET'){
    const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
@@ -64,6 +87,9 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
   try{
    if(usageLedger)try{usageTicket=await usageLedger.begin({accountId:session.id,requestId:metadata.serverRequestId,clientRequestId:validatedModelClientId(req.headers?.['x-muse-client-request-id']),channel:'desktop-relay',route});}
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
+   // The person's quota stop is checked before the body is read and before any supplier call; a failing list never blocks.
+   let stopped=null;try{stopped=await quotaStop?.check(session.id)??null;}catch(error){void error;stopped=null;}
+   if(stopped){fail(402,stopped.reason,{},'quota_exhausted');return;}
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>24*1024*1024){fail(413,'上下文过大');return;}chunks.push(chunk);}
    metadata.ingress(size,true);
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
@@ -89,9 +115,12 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined)body[key]=Math.min(body[key],config.maxTokens);
    if(body.max_tokens===undefined&&body.max_completion_tokens===undefined)body.max_tokens=config.maxTokens;
    if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效');return;}
-   await forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider:route,model:config.model,entry:'desktop',
-    forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):forward,
-    request:{config,body,res,signal:controller.signal,queueMs,metadata}});
+   const release=holdSupplierRefusals(res);
+   try{
+    await forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider:route,model:config.model,entry:'desktop',
+     forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):forward,
+     request:{config,body,res,signal:controller.signal,queueMs,metadata}});
+   }finally{release();}
   }catch(error){metadata.failed(controller.signal.aborted?'cancelled':'transport',error);if(error instanceof ModelKeyPoolError&&!controller.signal.aborted)fail(503,'模型请求正在排队，请稍后重试',{'retry-after':'1'});else fail(controller.signal.aborted?401:502,controller.signal.aborted?'Muse 登录已失效或请求已取消':'模型服务暂不可用，请稍后重试');}
   finally{
    const record=metadata.finish(res.statusCode);lease?.release();cancelExpiry();req.off('aborted',abort);res.off('close',abort);items.delete(item);if(!items.size)active.delete(session.token);

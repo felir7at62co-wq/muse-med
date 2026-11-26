@@ -23,3 +23,12 @@ test('the native DeepSeek section is named Muse and its models by id',()=>{
  assert.deepEqual(result.providers.map(p=>[p.id,p.name,p.models[0].name]),[['deepseek-official','Muse','deepseek-test']]);
  assert.equal(neutralModelNames(undefined),undefined);
 });
+
+test('the native DeepSeek route publishes only deepseek-flash, right after the official route',()=>{
+ const withNative={'deepseek-native':{displayName:'DeepSeek 原生',models:[model('deepseek-v4-pro'),model('deepseek-flash','DeepSeek Flash')]},...providers};
+ const catalog=desktopModelCatalog({metadata:()=>({providers:withNative})});
+ assert.deepEqual(catalog.providers.slice(0,2).map(p=>[p.id,p.name,p.models.map(m=>[m.id,m.name])]),
+  [['deepseek-official','Muse',[['deepseek-v4.1-flash-261017','deepseek-v4.1-flash-261017']]],['deepseek-native','Muse',[['deepseek-flash','deepseek-flash']]]]);
+ const other={'deepseek-native':{models:[model('deepseek-v4-pro')]},jubian:providers.jubian};
+ assert.deepEqual(desktopModelCatalog({metadata:()=>({providers:other})}).providers.map(p=>p.id),['jubian']);
+});

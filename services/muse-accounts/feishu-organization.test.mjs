@@ -21,7 +21,7 @@ function feishu(users){
  return {fetchImpl,calls};
 }
 
-test('job title and manager name are kept per account, and a shared manager is read once',async()=>{
+test('job title, manager name and manager open_id are kept per account, and a shared manager is read once',async()=>{
  const {fetchImpl,calls}=feishu({
   ou_a:{department_ids:['od_writer'],job_title:' 主编剧 ',leader_user_id:'ou_lead'},
   ou_b:{department_ids:['od_writer'],job_title:'编剧',leader_user_id:'ou_lead'},
@@ -30,13 +30,13 @@ test('job title and manager name are kept per account, and a shared manager is r
  const sync=createFeishuOrgSync({config,expectedTenantKey:tenantKey,store:store([person('a','ou_a'),person('b','ou_b')]),fetchImpl,concurrency:1});
  const result=await sync.refresh();
  assert.equal(result.status,'ready');
- assert.deepEqual(result.accounts.a,{status:'ready',departmentIds:['od_writer'],jobTitle:'主编剧',managerName:'制片人'});
- assert.deepEqual(result.accounts.b,{status:'ready',departmentIds:['od_writer'],jobTitle:'编剧',managerName:'制片人'});
+ assert.deepEqual(result.accounts.a,{status:'ready',departmentIds:['od_writer'],jobTitle:'主编剧',managerName:'制片人',managerOpenId:'ou_lead'});
+ assert.deepEqual(result.accounts.b,{status:'ready',departmentIds:['od_writer'],jobTitle:'编剧',managerName:'制片人',managerOpenId:'ou_lead'});
  assert.equal(calls.filter(path=>path.endsWith('/users/ou_lead')).length,1);
  await sync.close();
 });
 
-test('fields Feishu does not return, or a refused manager lookup, leave only the departments',async()=>{
+test('fields Feishu does not return leave only the departments, and a refused manager lookup keeps the manager open_id without a name',async()=>{
  const {fetchImpl}=feishu({
   ou_a:{department_ids:['od_writer']},
   ou_b:{department_ids:['od_writer'],job_title:'',leader_user_id:'ou_hidden'},
@@ -46,8 +46,32 @@ test('fields Feishu does not return, or a refused manager lookup, leave only the
  const result=await sync.refresh();
  assert.equal(result.status,'ready');
  assert.deepEqual(result.accounts.a,{status:'ready',departmentIds:['od_writer']});
- assert.deepEqual(result.accounts.b,{status:'ready',departmentIds:['od_writer']});
+ assert.deepEqual(result.accounts.b,{status:'ready',departmentIds:['od_writer'],managerOpenId:'ou_hidden'});
  assert.deepEqual(result.departments.map(department=>department.id).sort(),['0','od_writer']);
+ await sync.close();
+});
+
+test('the manager account is the one account bound to the manager open_id in the same application and tenant, as the store is now',async()=>{
+ const {fetchImpl}=feishu({
+  ou_a:{department_ids:['od_writer'],leader_user_id:'ou_lead'},
+  ou_b:{department_ids:['od_writer'],leader_user_id:'ou_other_app'},
+  ou_lead:{department_ids:['od_writer'],name:'制片人'},
+  ou_other_app:{name:'别的应用'},
+ });
+ const accounts=[person('a','ou_a'),person('b','ou_b'),person('lead','ou_lead'),{id:'foreign',feishuIdentities:[{appId:'cli_other',tenantKey,openId:'ou_other_app'}]}];
+ const sync=createFeishuOrgSync({config,expectedTenantKey:tenantKey,store:{list:()=>structuredClone(accounts)},fetchImpl});
+ const result=await sync.refresh();
+ assert.equal(result.accounts.a.managerAccountId,'lead');assert.equal(result.accounts.a.managerOpenId,'ou_lead');
+ assert.equal('managerAccountId' in result.accounts.b,false);assert.equal(result.accounts.b.managerOpenId,'ou_other_app');
+ assert.equal(sync.getSnapshot().accounts.a.managerAccountId,'lead');
+ // A second account claiming the same open_id makes the link ambiguous; the manager unbinding removes it.
+ accounts.push({id:'twin',feishuIdentities:[{appId:config.appId,tenantKey,openId:'ou_lead'}]});
+ assert.equal('managerAccountId' in sync.getSnapshot().accounts.a,false);
+ accounts.pop();accounts[2]={id:'lead',feishuIdentities:[]};
+ assert.equal('managerAccountId' in sync.getSnapshot().accounts.a,false);assert.equal(sync.getSnapshot().accounts.a.managerOpenId,'ou_lead');
+ // An account binding the open_id later is linked on the next read without another synchronization.
+ accounts.push({id:'late',feishuIdentities:[{appId:config.appId,tenantKey,openId:'ou_lead'}]});
+ assert.equal(sync.getSnapshot().accounts.a.managerAccountId,'late');
  await sync.close();
 });
 

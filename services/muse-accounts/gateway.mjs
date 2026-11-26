@@ -42,6 +42,10 @@ import {createDesktopModels} from './desktop-models.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
 import {resolvePublicModelCatalog} from './public-model-catalog.mjs';
 import {createWebSearch} from './web-search.mjs';
+import {openGenRelay} from './gen-relay.mjs';
+import {createStopList,createViewers,resolveGenAccessOptions} from './gen-access.mjs';
+import {createTosClient,loadTosConfig} from './tos-client.mjs';
+import {createMediaKit,loadMediaKitConfig} from './volc-mediakit.mjs';
 import {openModelUsage,modelUsageQuery} from './model-usage.mjs';
 import {renderModelUsage} from './model-usage-pages.mjs';
 import {resolveModelKeyPoolPolicy,createModelKeyPool} from './model-key-pool.mjs';
@@ -73,6 +77,19 @@ export async function loadKnowledgeBase(environment = process.env) {
  return {vaultRoot:environment.MUSE_KB_VAULT,personalRoot:environment.MUSE_KB_USER_ROOT,secret,documentGrants,portfolioReaders};
 }
 
+/** Apply the deployment's sign-in organization-scope switch to a loaded Feishu login configuration.
+ * Off keeps sign-in asking Feishu for no contact scopes, as production did before; the background organization sync is unaffected.
+ * @param {object|undefined} config Loaded Feishu login configuration, or undefined when Feishu login is off.
+ * @param {string|undefined} value `on`, `off`, or unset/empty to keep the configuration file's choice.
+ * @returns {object|undefined} The configuration with `organizationSync` set when the switch is given.
+ * @throws {Error} Any other switch value.
+ */
+export function applyFeishuOrganizationSync(config,value){
+ if(value===undefined||value==='')return config;
+ if(value!=='on'&&value!=='off')throw Error('MUSE_FEISHU_ORGANIZATION_SYNC must be on or off');
+ return config&&{...config,organizationSync:value==='on'};
+}
+
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function page(title,body,auth=false,context={}){
  const active=context.active??(title==='模型用量'?'usage':title.includes('管理员')||title.includes('模型配置')?'users':title==='选择电脑'?'computers':'account');
@@ -91,7 +108,7 @@ function loginPage(register=false,desktopLogin,feishuEnabled=false,feishuAppType
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,feedbackAutomation,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,voiceSlots,market,webSearchOptions={},now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,feedbackAutomation,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,voiceSlots,market,webSearchOptions={},genRelay,quotaStop,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -112,7 +129,7 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
  function workspaceMutation(path){return /^\/api\/workspace[./](create|delete|rename|update|change|insertBefore)(?:\/|$)/.test(decodeURIComponent(path));}
  const validWebSearchSession=s=>{const current=sessionStore.get(s.token),account=current&&store.get(current.id);return !!current&&current.id===s.id&&current.expiry>now()&&!!account&&!account.disabled&&account.revision===current.revision;};
  const webSearch=createWebSearch({...webSearchOptions,globalModels,now,validSession:validWebSearchSession});
- const desktopModels=createDesktopModels({globalModels,flashRouting,modelCatalog,modelConfig,forward:modelForward,now,keyPoolPolicy:modelKeyPoolPolicy,keyPool:modelKeyPool,modelUsage,usageLedger});
+ const desktopModels=createDesktopModels({globalModels,flashRouting,modelCatalog,modelConfig,forward:modelForward,now,keyPoolPolicy:modelKeyPoolPolicy,keyPool:modelKeyPool,modelUsage,usageLedger,quotaStop});
  const archiveAdmission=createAccountDataAdmission(archiveAdmissionOptions);
 
  publicOrigin=new URL(publicOrigin).origin;const rates=new Map(),connections=new Map(),cookies=new Map(),httpStreams=new Map(),kbAccessTokens=new Map(),activeTokens=new Map(),accountRevocations=new Map();
@@ -192,7 +209,11 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
-  const s=session(req);if(!s){if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/'))reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json'});else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
+  const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/'))reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json'});else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
+  if(!mount&&path.startsWith('/api/muse/gen/')){
+   if(!genRelay){reply(res,503,JSON.stringify({code:'gen_not_configured',reason:'生成服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
+   await genRelay.handle(req,res,{path,session:s,currentSession:()=>session(req)});return;
+  }
   if(!mount&&(path==='/api/muse/native-jubian'||path.startsWith('/api/muse/native-jubian/'))){
    if(admissionStopped){reply(res,503,JSON.stringify({code:'native_jubian_draining'}),{'content-type':'application/json; charset=utf-8'});return;}
    if(await nativeJubianHttp.route(req,res,{path,session:s,currentSession:()=>session(req),publicOrigin,rate:()=>rate(req,'native-jubian:'+s.id,nativeJubianRequestRatePerMinute)}))return;
@@ -498,7 +519,7 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
  server.closeProductionBoard=()=>productionBoard?.close();
  server.closeBotCoordination=()=>{if(!botClosed){botClosed=true;botCoordination?.close();}};
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);void Promise.resolve(server.closeProductionBoard()).catch(()=>console.error('MUSE production board shutdown failed'));server.closeBotCoordination();});
- server.stopAdmission=()=>{admissionStopped=true;};server.closeFeishuLogin=()=>feishuLogin.close();server.closeWebSearch=()=>webSearch.close();server.closeFeishuOrganization=()=>feishuOrgSync?.close();server.closeNativeJubian=()=>nativeJubianHttp.close();return server;
+ server.stopAdmission=()=>{admissionStopped=true;genRelay?.stopAdmission();};server.closeFeishuLogin=()=>feishuLogin.close();server.closeWebSearch=()=>webSearch.close();server.closeFeishuOrganization=()=>feishuOrgSync?.close();server.closeNativeJubian=()=>nativeJubianHttp.close();return server;
 }
 
 /**
@@ -506,7 +527,7 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
  * @param options Listening gateway, feedback worker, provider service, and owned model resources.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,feedbackAutomation,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,feedbackAutomation,genRelay,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const sockets=new Set();let completion;
  const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
@@ -529,7 +550,7 @@ export function installGatewayShutdown({accountServer,asr,market,modelRelay,mode
    const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
@@ -554,7 +575,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const sessionStore=await openSessionStore(resolveSessionFile(accountFile,process.env.MUSE_SESSIONS_FILE));
  const sessionTtlMs=resolveSessionTtlMs();
  const activityRequestRatePerMinute=process.env.MUSE_ACTIVITY_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_ACTIVITY_RATE_PER_MINUTE);
- const feishuConfig=await loadFeishuLoginConfig(process.env.MUSE_FEISHU_LOGIN_CONFIG,{publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn',environment:process.env.MUSE_ENVIRONMENT||(process.env.MUSE_DEV_ONLY_ADMIN==='true'?'development':'production')});
+ const feishuConfig=applyFeishuOrganizationSync(await loadFeishuLoginConfig(process.env.MUSE_FEISHU_LOGIN_CONFIG,{publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn',environment:process.env.MUSE_ENVIRONMENT||(process.env.MUSE_DEV_ONLY_ADMIN==='true'?'development':'production')}),process.env.MUSE_FEISHU_ORGANIZATION_SYNC);
  const feishuOnlyLogin=resolveFeishuOnlyLogin(process.env.MUSE_FEISHU_ONLY_LOGIN,!!feishuConfig);
  const workbenchClients=await loadWorkbenchClients(process.env.MUSE_WORKBENCH_LOGIN_CONFIG);
  const {createRuntime}=await import('./runtime.mjs');const ownerId=resolveOwnerId(process.env.MUSE_OWNER_ACCOUNT_ID);const store=await openStore(accountFile,ownerId===undefined?{}:{ownerId});const runtime=await createRuntime();
@@ -562,7 +583,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  let nativeJubianAdmission;
  try{nativeJubianAdmission=await loadNativeJubianAdmission(process.env.MUSE_NATIVE_JUBIAN_ADMISSION_CONFIG,{accounts:store,nativeApprovals:productionFees?{verify:productionFees.verifyNativeJubian.bind(productionFees),verifyObservation:productionFees.verifyNativeJubianObservation.bind(productionFees),verifyBudget:productionFees.verifyNativeJubianBudget.bind(productionFees),verifySourceConsent:productionFees.verifyNativeJubianSourceConsent.bind(productionFees),verifySourceManaged:productionFees.verifyNativeJubianSourceManaged.bind(productionFees)}:undefined});}
  catch(error){productionFees?.close();throw error;}
- const usageLedger=await openUsageLedger(process.env.MUSE_USAGE_ROOT||join(dirname(accountFile),'usage'),{maxQueryDays:process.env.MUSE_USAGE_QUERY_DAYS===undefined?366:Number(process.env.MUSE_USAGE_QUERY_DAYS)});
+ const usageLedger=await openUsageLedger(process.env.MUSE_USAGE_ROOT||join(dirname(accountFile),'usage'),{maxQueryDays:process.env.MUSE_USAGE_QUERY_DAYS===undefined?366:Number(process.env.MUSE_USAGE_QUERY_DAYS),...process.env.MUSE_USAGE_ALL_ACCOUNTS_DAYS===undefined?{}:{maxAllAccountsDays:Number(process.env.MUSE_USAGE_ALL_ACCOUNTS_DAYS)}});
  const sessionArchives=await openSessionArchives(process.env.MUSE_SESSION_ARCHIVES_ROOT||join(dirname(accountFile),'session-archives'),{
   ...process.env.MUSE_ARCHIVE_REVISION_BYTES===undefined?{}:{maxRevisionBytes:Number(process.env.MUSE_ARCHIVE_REVISION_BYTES)},
   ...process.env.MUSE_ARCHIVE_ATTACHMENT_BYTES===undefined?{}:{maxAttachmentBytes:Number(process.env.MUSE_ARCHIVE_ATTACHMENT_BYTES)},
@@ -589,6 +610,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const flashRouting=await openDeepSeekFlashRouting({configFile:process.env.MUSE_DEEPSEEK_FLASH_ROUTING,
   affinityFile:join(dirname(accountFile),'deepseek-flash-affinity.json'),globalModels});
  const modelUsage=await openModelUsage(process.env.MUSE_MODEL_USAGE_FILE??join(dirname(accountFile),'model-usage','requests.sqlite'));
+ // Generation relay and quota stop: the stop list also guards the Desktop model relay; any generation failure at startup leaves the gateway running with `/api/muse/gen/*` answering 503.
+ const genAccess=resolveGenAccessOptions(process.env);
+ const quotaStop=createStopList({file:genAccess.blockedFile,staleOpen:genAccess.staleOpen}),genViewers=createViewers({file:genAccess.viewersFile});
+ let genRelay;
+ try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,viewers:genViewers,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
+ catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);
  const modelKeyPool=createModelKeyPool({keys:()=>globalModels?.credentialPool?.('zhipu-official')??[],...modelKeyPoolPolicy});
  const feedbackRoot=join(dirname(accountFile),'feedback');
@@ -631,7 +658,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   asrSweepIntervalSeconds=config.sweepIntervalSeconds;asrRequestRatePerMinute=config.requestRatePerMinute;
  }
  const companyCli=await loadCompanyCliService(process.env.MUSE_COMPANY_CLI_CONFIG,{accounts:store,studioRuntime,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn'});
- const accountServer=createAccountServer({store,runtime,workspaceMode,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},botTeamOptions:botTeamDb?{file:botTeamDb,...process.env.MUSE_BOT_STATUS_TTL_MS?{statusTtlMs:Number(process.env.MUSE_BOT_STATUS_TTL_MS)}:{}}:undefined,feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,feedbackAutomation,adminAccess,adminHosts,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,voiceSlots,market,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ const accountServer=createAccountServer({store,runtime,workspaceMode,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},botTeamOptions:botTeamDb?{file:botTeamDb,...process.env.MUSE_BOT_STATUS_TTL_MS?{statusTtlMs:Number(process.env.MUSE_BOT_STATUS_TTL_MS)}:{}}:undefined,feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,modelUsage,usageLedger,genRelay,quotaStop,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,feedbackAutomation,adminAccess,adminHosts,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,voiceSlots,market,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,globalModels,flashRouting,modelCatalog,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger}).listen(Number(process.env.MUSE_MODEL_PORT),process.env.MUSE_MODEL_HOST);
  let sweepInterval,orgTimer,productionTimer;
  if(process.env.MUSE_PRODUCTION_BOARD_CONFIG||process.env.MUSE_PRODUCTION_BOARD_DB){
@@ -644,7 +671,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,feedbackAutomation,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
+ installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,feedbackAutomation,genRelay,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   void feedbackAutomation.start().catch(()=>console.error('MUSE feedback automation startup failed'));

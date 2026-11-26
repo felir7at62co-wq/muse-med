@@ -25,3 +25,10 @@ test('oversized provider diagnostics remain bounded and cannot change classifica
  const ordinary=Readable.from([Buffer.from('{"error":{"code":"insufficient_quota"}}')]);ordinary.statusCode=429;
  assert.equal((await readModelFailure(ordinary)).error.code,'insufficient_quota');
 });
+
+test('a 403 that reports an exhausted upstream balance is a quota failure, not a credential failure',()=>{
+ assert.equal(modelFailure(403,'{"error":{"message":"用户额度不足, 剩余额度: ＄-11.896806","type":"new_api_error","code":"insufficient_user_quota"}}').error.code,'insufficient_quota');
+ assert.equal(modelFailure(403,'{"error":{"message":"余额不足"}}').error.code,'insufficient_quota');
+ assert.equal(modelFailure(403,'{"error":{"code":"invalid_api_key"}}').error.code,'authentication_error');
+ assert.equal(modelFailure(401,'').error.code,'authentication_error');
+});

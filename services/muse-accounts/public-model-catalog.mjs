@@ -53,6 +53,9 @@ export function publicModelMetadata(metadata,catalog='selected'){
  }
  const providers={};
  if(metadata.providers?.['deepseek-official'])providers['deepseek-official']=metadata.providers['deepseek-official'];
+ // Saved `deepseek-native/deepseek-flash` selections stay listed (production since release r36); the route's other models stay private.
+ const native=metadata.providers?.['deepseek-native'];
+ if(native){const models=native.models.filter(model=>model.id==='deepseek-flash');if(models.length)providers['deepseek-native']={...native,models};}
  const ark=metadata.providers?.['volcengine-ark'];
  if(ark){const models=ark.models.filter(model=>['glm-5.3-flash-260828','deepseek-v4-1-flash-261017'].includes(model.id));if(models.length)providers['volcengine-ark']={...ark,models};}
  const yunying=metadata.providers?.yunying;

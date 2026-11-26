@@ -1,0 +1,72 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openStore} from './store.mjs';
+import {createAccountServer} from './gateway.mjs';
+
+const origin='https://muse.test';
+const globalModels={metadata:()=>({providers:{studio:{displayName:'工作室',models:[{id:'writer',name:'编剧',contextWindow:128000,maxTokens:8192,input:['text'],reasoningEfforts:false}]}}}),
+ resolve:(route,id)=>route==='studio'&&id==='writer'?{model:id,apiKey:'server-only-key',baseURL:'https://provider.example/v1',maxTokens:8192,reasoningEfforts:false}:undefined};
+
+async function start(t,options){
+ const dir=await mkdtemp(join(tmpdir(),'muse-gen-gateway-'));
+ const store=await openStore(join(dir,'accounts.json'));await store.create('editor','pw');await store.create('blocked','pw');
+ const server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},globalModels,modelCatalog:'all',publicOrigin:origin,...options});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const login=async username=>{const response=await fetch(base+'/login',{method:'POST',redirect:'manual',headers:{origin},body:`username=${username}&password=pw`});const cookie=response.headers.get('set-cookie').split(';')[0];return cookie.slice(cookie.indexOf('=')+1);};
+ return {base,store,login};
+}
+const chat=(base,token)=>fetch(base+'/api/desktop-models/studio/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,origin,'content-type':'application/json'},body:JSON.stringify({model:'writer',messages:[{role:'user',content:'hi'}]})});
+
+test('the Desktop relay refuses a stopped account with 402 quota_exhausted before calling the supplier',async t=>{
+ let forwarded=0;
+ const quotaStop={check:async id=>{const account=stopped.get(id);return account?{reason:'你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度'}:null;}},stopped=new Map();
+ const {base,store,login}=await start(t,{quotaStop,modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
+ const blocked=await login('blocked'),editor=await login('editor');
+ stopped.set(store.list().find(account=>account.username==='blocked').id,true);
+ const refused=await chat(base,blocked);
+ assert.equal(refused.status,402);
+ assert.deepEqual(await refused.json(),{error:{code:'quota_exhausted',message:'你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度'}});
+ assert.equal(forwarded,0);
+ assert.equal((await chat(base,editor)).status,200);assert.equal(forwarded,1);
+ const providers=await fetch(base+'/api/desktop-models/providers',{headers:{authorization:'Bearer '+blocked}});
+ assert.equal(providers.status,200,'reading the catalog is not a paid request');
+});
+
+test('a supplier that is out of money answers 503 upstream_unavailable, never a personal quota; other refusals pass unchanged',async t=>{
+ let answer;
+ const {base,login}=await start(t,{modelForward:async({res})=>{const [status,body,headers={}]=answer;res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify(body));}});
+ const token=await login('editor');
+ answer=[402,{error:{code:'insufficient_quota',message:'Upstream insufficient_quota. 请联系管理员检查模型余额或套餐。'}}];
+ let response=await chat(base,token);
+ assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:{code:'upstream_unavailable',message:'供应商暂时不可用，请稍后再试'}});
+ answer=[400,{error:{code:'insufficient_quota',message:'x'}}];
+ assert.equal((await chat(base,token)).status,503);
+ answer=[429,{error:{code:'rate_limit_exceeded',message:'slow'}},{'retry-after':'7'}];
+ response=await chat(base,token);
+ assert.equal(response.status,429);assert.equal(response.headers.get('retry-after'),'7');assert.equal((await response.json()).error.code,'rate_limit_exceeded');
+ answer=[400,{error:{code:'invalid_request_error',message:'bad'}}];
+ assert.equal((await chat(base,token)).status,400);
+ answer=[200,{choices:[]}];
+ assert.equal((await chat(base,token)).status,200);
+});
+
+test('/api/muse/gen/* sits behind the session gate and answers in its own error format',async t=>{
+ const seen=[];
+ const genRelay={handle:async(req,res,{path,session,currentSession})=>{seen.push({path,account:session.id,live:currentSession()?.token===session.token});res.writeHead(200,{'content-type':'application/json'});res.end('{"ok":true}');},stopAdmission(){}};
+ const withRelay=await start(t,{genRelay});
+ const unauthenticated=await fetch(withRelay.base+'/api/muse/gen/jobs');
+ assert.equal(unauthenticated.status,401);assert.deepEqual(await unauthenticated.json(),{code:'account_session_expired',reason:'登录已失效，请重新登录'});
+ const token=await withRelay.login('editor');
+ const listed=await fetch(withRelay.base+'/api/muse/gen/jobs?limit=5',{headers:{authorization:'Bearer '+token}});
+ assert.equal(listed.status,200);assert.deepEqual(seen,[{path:'/api/muse/gen/jobs',account:seen[0].account,live:true}]);
+ assert.equal((await fetch(withRelay.base+'/api/muse/gen/image',{method:'POST',headers:{authorization:'Bearer '+token,origin:'https://evil.test','content-type':'application/json'},body:'{}'})).status,403,'cross-origin writes stop at the gateway');
+ const without=await start(t,{});
+ const other=await without.login('editor');
+ const missing=await fetch(without.base+'/api/muse/gen/models',{headers:{authorization:'Bearer '+other}});
+ assert.equal(missing.status,503);assert.deepEqual(await missing.json(),{code:'gen_not_configured',reason:'生成服务还没配置好'});
+});

@@ -1,11 +1,14 @@
 /** Account-scoped, read-only workbench projections; device presence never implies Bot activity. */
 import {desktopPrefix,validDeviceId} from './desktop-route.mjs';
 import {modelUsageQuery} from './model-usage.mjs';
+import {PERSON_FIELDS} from './account-profile.mjs';
 
 const tokenFields=['inputTokens','outputTokens','totalTokens'];
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const displayName=account=>[...new Set((account.feishuIdentities??[]).map(identity=>identity.name).filter(Boolean))].join(' / ')||account.username;
 const text=(value,label)=>{if(typeof value!=='string'||value.length>200||/[\x00-\x1f\x7f]/.test(value))throw fail(400,'Invalid workbench '+label);return value.trim();};
+// Job title and manager of one synchronized account; every field is null when Feishu did not supply it or the account is not synchronized.
+const person=membership=>Object.fromEntries(PERSON_FIELDS.map(field=>[field,membership?.status==='ready'&&typeof membership[field]==='string'?membership[field]:null]));
 
 function organizationView(snapshot,accounts){
  const available=['ready','partial'].includes(snapshot?.status),nodes=new Map((available?snapshot.departments:[]).map(node=>[node.id,node]));
@@ -25,7 +28,8 @@ function organizationView(snapshot,accounts){
   const ids=[...new Set(membership.departmentIds)];
   return [account.id,ids.some(id=>!paths.has(id))?null:ids.map(id=>paths.get(id))];
  }));
- return {available,paths,memberships};
+ const people=new Map(accounts.map(account=>[account.id,person(available&&Object.hasOwn(snapshot.accounts??{},account.id)?snapshot.accounts[account.id]:undefined)]));
+ return {available,paths,memberships,people};
 }
 
 function metrics(row){
@@ -82,7 +86,7 @@ export function createWorkbench({store,desktopRelay,orgSnapshot=()=>undefined,bo
    };});
    const row=usageRows.get(account.id)??null;
    return {id:account.id,name:displayName(account),username:account.username,admin:account.admin===true,disabled:account.disabled===true,
-    current:account.id===session.id,departmentPaths:org.memberships.get(account.id)??null,devices,
+    current:account.id===session.id,departmentPaths:org.memberships.get(account.id)??null,...org.people.get(account.id),devices,
     usage:{status:!summary?'unavailable':row?'recorded':summary.limited?'unknown':'no-requests',metrics:row}};
   });
   const visibleDepartments=scope==='organization'?[...org.paths].map(([id,path])=>({id,name:path.map(node=>node.name).join(' / ')})):[];

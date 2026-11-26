@@ -211,6 +211,18 @@ test('only failed connections before dispatch move a session to the other suppli
   [{supplier:'jubian',upstream_status:null,failover:'connect'},{supplier:'bailian',upstream_status:200}]);
 });
 
+test('a first-supplier lookup failure fails over without its own retry and the second supplier retries once before connecting',{timeout:10000},async t=>{
+ const config=await fixture(t),{post,records,waitForRecords}=await relay(t,config);
+ let bailianCalls=0;
+ const calls=mockUpstream(t,call=>call.supplier==='jubian'?{error:'EAI_AGAIN'}:++bailianCalls===1?{error:'ECONNREFUSED'}:{status:200});
+ assert.equal(await (await post({key:sessionFor('jubian'),body:{stream:true}})).text(),'data: [DONE]\n\n');
+ assert.deepEqual(calls.map(call=>call.supplier),['jubian','bailian','bailian']);
+ await waitForRecords(1);
+ assert.deepEqual(records[0].supplier_attempts,
+  [{supplier:'jubian',upstream_status:null,failover:'connect'},{supplier:'bailian',upstream_status:200}]);
+ assert.equal(records[0].connect_retries,1);assert.equal(records[0].connect_retry_error_code,'ECONNREFUSED');assert.equal(records[0].error_kind,null);
+});
+
 test('request errors, malformed successes and a stream truncated after data never replay',{timeout:10000},async t=>{
  const config=await fixture(t),{post}=await relay(t,config);
  let answer={status:400};

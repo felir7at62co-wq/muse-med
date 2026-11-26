@@ -4,6 +4,8 @@ import {accountGroups} from './account-groups.mjs';
 const unavailable=()=>({status:'unavailable',updatedAt:null,departments:[]});
 const copyDepartment=({id,name,path,pathIds})=>({id,name,path,pathIds:[...pathIds]});
 const copyOrganization=({status,syncedAt,departments})=>({status,syncedAt,departments:departments.map(copyDepartment)});
+/** Synchronized person fields of an organization membership: job title, manager name, the manager's open_id in the same Feishu application, and the manager's Muse account id when one account is bound to that open_id. */
+export const PERSON_FIELDS=Object.freeze(['jobTitle','managerName','managerOpenId','managerAccountId']);
 
 function snapshotOrganization(accountId,snapshot){
  if(!['ready','partial'].includes(snapshot?.status)||!Object.hasOwn(snapshot.accounts??{},accountId))return unavailable();
@@ -19,7 +21,7 @@ function snapshotOrganization(accountId,snapshot){
   }
   departments.push({id,name:path.at(-1).name,path:path.map(node=>node.name).join(' / '),pathIds:path.map(node=>node.id)});
  }
- const person={...typeof membership.jobTitle==='string'?{jobTitle:membership.jobTitle}:{},...typeof membership.managerName==='string'?{managerName:membership.managerName}:{}};
+ const person=Object.fromEntries(PERSON_FIELDS.filter(field=>typeof membership[field]==='string').map(field=>[field,membership[field]]));
  return {status:'available',updatedAt:snapshot.updatedAt??null,departments,...person};
 }
 
@@ -41,7 +43,7 @@ function identityOrganization(identities){
  * Project one validated account without credentials, other accounts, or usage assumptions.
  * @param {object} account Current public account record from the account store.
  * @param {object} options Optional account-indexed organization snapshot; an unavailable supplied snapshot takes precedence over identity caches.
- * @returns {object} Versioned safe profile, informational Muse groups, and complete current-account department paths with the synchronized job title and manager name when Feishu provides them; unavailable paths are never partial lists.
+ * @returns {object} Versioned safe profile, informational Muse groups, and complete current-account department paths with the synchronized job title, manager name, manager open_id and manager account id when known; unavailable paths are never partial lists.
  */
 export function accountProfile(account,{organizationSnapshot}={}){
  const identities=account.feishuIdentities??[];

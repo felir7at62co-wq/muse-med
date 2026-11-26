@@ -14,7 +14,10 @@ const DETAILS={prompt_tokens_details:['cached_tokens','audio_tokens'],
  completion_tokens_details:['reasoning_tokens','audio_tokens','accepted_prediction_tokens','rejected_prediction_tokens'],
  input_tokens_details:['cached_tokens','audio_tokens'],output_tokens_details:['reasoning_tokens','audio_tokens']};
 const ERROR_CODES=new Set(['ABORT_ERR','ECONNRESET','ECONNREFUSED','ETIMEDOUT','EPIPE','EAI_AGAIN','ENOTFOUND',
- 'ERR_STREAM_PREMATURE_CLOSE','ERR_STREAM_DESTROYED','ERR_SOCKET_CLOSED']);
+ 'ERR_STREAM_PREMATURE_CLOSE','ERR_STREAM_DESTROYED','ERR_SOCKET_CLOSED',
+ 'EAI_FAIL','ERR_MUSE_NO_PUBLIC_IPV4','EHOSTUNREACH','ENETUNREACH','ENETDOWN','EHOSTDOWN','ECONNABORTED','ERR_SOCKET_CONNECTION_TIMEOUT',
+ 'EPROTO','ERR_SSL_WRONG_VERSION_NUMBER','ERR_TLS_CERT_ALTNAME_INVALID','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+ 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY','SELF_SIGNED_CERT_IN_CHAIN','DEPTH_ZERO_SELF_SIGNED_CERT']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const count=value=>Number.isSafeInteger(value)&&value>=0;
 const status=value=>Number.isInteger(value)&&value>=100&&value<=599?value:null;
@@ -69,6 +72,8 @@ function metadataParser({stream,accept,done,truncated}){
 }
 
 /** Create one metadata record for an actual incoming model HTTP request.
+ * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
+ * `connect_retries` and `connect_retry_error_code` after a pre-connection retry.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
  */
@@ -138,6 +143,10 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
+  connectRetry(error){
+   record.connect_retries=(record.connect_retries??0)+1;
+   const code=object(error)?error.code:undefined;record.connect_retry_error_code=ERROR_CODES.has(code)?code:null;
+  },
   bytes(chunk){
    record.response_bytes+=typeof chunk==='string'?Buffer.byteLength(chunk):chunk.byteLength;
    try{parser?.push(chunk);}catch(error){record.observation_truncated=true;parser=undefined;}

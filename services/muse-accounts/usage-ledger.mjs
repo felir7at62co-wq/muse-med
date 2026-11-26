@@ -1,17 +1,16 @@
 /** Private, immutable request reservations and provider-reported token usage. */
 import {randomUUID} from 'node:crypto';
-import {mkdir,open,link,readFile,readdir,rm,lstat,realpath} from 'node:fs/promises';
+import {mkdir,open,link,readFile,rm,lstat,realpath} from 'node:fs/promises';
 import {isAbsolute,join,dirname,resolve} from 'node:path';
 import {validId} from './store.mjs';
+import {DAY,UUID,addSummary,canonical,count,createUsageReader,emptySummary,newestPage,publicSummary} from './usage-ledger-reader.mjs';
 
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DAY=/^\d{4}-\d{2}-\d{2}$/;
 const COUNT_KEYS=['prompt_tokens','completion_tokens','total_tokens','input_tokens','output_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens','reasoning_tokens'];
 const DETAILS={prompt_tokens_details:['cached_tokens','audio_tokens'],completion_tokens_details:['reasoning_tokens','audio_tokens','accepted_prediction_tokens','rejected_prediction_tokens'],input_tokens_details:['cached_tokens','audio_tokens'],output_tokens_details:['reasoning_tokens','audio_tokens']};
-const count=value=>Number.isSafeInteger(value)&&value>=0;
+// About a year of 270 accounts; one entry holds a stamp and eleven numbers.
+const MAX_SETTLED_DAYS=100000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const safeId=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9._:/@+-]{0,255}$/i.test(value)?value:null;
-const canonical=value=>JSON.stringify(value);
 const same=(a,b)=>canonical(a)===canonical(b);
 
 /** Expected ledger failure with a fixed public error code. */
@@ -36,10 +35,12 @@ function usageFields(value){
  return Object.keys(result).length?result:null;
 }
 function day(value){if(typeof value!=='string'||!DAY.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)invalid();return value;}
-function queryOptions(options,now,maxQueryDays){
+function queryOptions(options,now,maxQueryDays,maxAllAccountsDays){
+ const longest=options.accountId===undefined?Math.min(maxQueryDays,maxAllAccountsDays):maxQueryDays;
  const to=options.to===undefined?new Date(now()).toISOString().slice(0,10):day(options.to);
- const from=options.from===undefined?new Date(Date.parse(to)-(Math.min(30,maxQueryDays)-1)*86400000).toISOString().slice(0,10):day(options.from);
+ const from=options.from===undefined?new Date(Date.parse(to)-(Math.min(30,longest)-1)*86400000).toISOString().slice(0,10):day(options.from);
  if(from>to||(Date.parse(to)-Date.parse(from))/86400000>=maxQueryDays)invalid();
+ if((Date.parse(to)-Date.parse(from))/86400000>=longest)throw Object.assign(new UsageLedgerError('usage_range_too_long',400),{maxDays:longest});
  const limit=options.limit===undefined?50:Number(options.limit);if(!Number.isSafeInteger(limit)||limit<1||limit>100)invalid();
  if(options.accountId!==undefined&&!validId(options.accountId))invalid();
  let cursor=null;
@@ -47,31 +48,99 @@ function queryOptions(options,now,maxQueryDays){
   if(!Array.isArray(cursor)||cursor.length!==3||typeof cursor[0]!=='string'||!validId(cursor[1])||!UUID.test(cursor[2]))invalid();}
  return {from,to,limit,cursor,accountId:options.accountId};
 }
-function key(record){return [record.startedAt,record.accountId,record.requestId];}
-function compare(a,b){return canonical(a).localeCompare(canonical(b));}
-function sumReported(items,names){let total=null;for(const item of items){let value;for(const name of names)if(count(item.usage?.[name])){value=item.usage[name];break;}if(value!==undefined){const next=(total??0)+value;if(!Number.isSafeInteger(next))return null;total=next;}}return total;}
 
 /** Open a single gateway's durable usage root; HTTP retries remain separate reservations.
  * @param {string} root Absolute private directory outside the release tree.
- * @param {object} options Clock, maximum query days and default-visible failure reporter.
+ * @param {object} options Clock, maximum query days, default-visible failure reporter, record reader and scan limits:
+ * concurrent distinct scans, concurrent heavy scans, the records still to read that make a scan heavy, and the days one query
+ * over all accounts may cover; a single account may cover maxQueryDays.
  * @returns {Promise<object>} Reservation, settlement, query and flush operations.
  */
-export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onError=()=>console.error('[muse-usage] Persistence failed; requests remain unconfirmed. Inspect the usage ledger before retrying.')}={}){
- if(!isAbsolute(root)||!Number.isSafeInteger(maxQueryDays)||maxQueryDays<1||maxQueryDays>3660)throw new Error('Invalid usage ledger configuration');
+export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onError=()=>console.error('[muse-usage] Persistence failed; requests remain unconfirmed. Inspect the usage ledger before retrying.'),reader=createUsageReader(),maxScans=16,maxHeavyScans=4,heavyRecords=100000,maxAllAccountsDays=7}={}){
+ if(!isAbsolute(root)||!Number.isSafeInteger(maxQueryDays)||maxQueryDays<1||maxQueryDays>3660||[maxScans,maxHeavyScans,heavyRecords,maxAllAccountsDays].some(value=>!Number.isSafeInteger(value)||value<1))throw new Error('Invalid usage ledger configuration');
  root=resolve(root);await mkdir(root,{recursive:true,mode:0o700});const info=await lstat(root),actual=await realpath(root);
  if(!info.isDirectory()||info.isSymbolicLink()||(process.platform==='win32'?actual.toLowerCase()!==root.toLowerCase():actual!==root)||(process.platform!=='win32'&&(info.mode&0o077)!==0))throw new Error('Usage ledger root must be private');
- const manifest=join(root,'schema.json'),expected={version:1};await publish(manifest,expected);const active=new Set(),waiters=new Set();let failure=false,tail=Promise.resolve();
+ const manifest=join(root,'schema.json'),expected={version:1};await publish(manifest,expected);const active=new Map(),waiters=new Set();let failure=false,tail=Promise.resolve();
  const failed=error=>{failure=true;try{onError();}catch(reportError){void reportError;console.error('[muse-usage] Persistence failure reporting failed; inspect the usage ledger.');}return error instanceof UsageLedgerError?error:new UsageLedgerError('usage_unavailable');};
- function write(fn){const run=tail.then(fn);tail=run.catch(error=>{void error;});return run.catch(error=>{throw failed(error);});}
+ function write(fn){reader.writing(1);const run=tail.then(fn).finally(()=>reader.writing(-1));tail=run.catch(error=>{void error;});return run.catch(error=>{throw failed(error);});}
  const folder=ticket=>join(root,ticket.startedAt.slice(0,10),ticket.accountId,ticket.requestId);
+ const today=()=>new Date(now()).toISOString().slice(0,10),accountDay=(day,accountId)=>day+'/'+accountId;
+ // Unsettled reservations per day and account; a past day without any can no longer change.
+ const unsettled=new Map(),reading=new Set();
+ function reserve(ticket){
+  const place=accountDay(ticket.startedAt.slice(0,10),ticket.accountId);active.set(ticket.requestId,place);unsettled.set(place,(unsettled.get(place)??0)+1);
+  for(const watch of reading)if(watch.place===place)watch.pending.add(ticket.requestId);
+ }
+ function settle(requestId){
+  const place=active.get(requestId);if(place!==undefined){active.delete(requestId);const left=unsettled.get(place)-1;if(left)unsettled.set(place,left);else unsettled.delete(place);}
+  for(const wake of waiters)wake();waiters.clear();
+ }
+ // Summaries of unchangeable account days, oldest dropped first. The stamp changes when a record directory is added or removed.
+ const settledDays=new Map(),running=new Map();
+ function remember(place,entry){settledDays.delete(place);settledDays.set(place,entry);if(settledDays.size>MAX_SETTLED_DAYS)settledDays.delete(settledDays.keys().next().value);}
+ function claimHeavy(scan){
+  const heavy=[...running.values()].filter(other=>other!==scan&&other.heavy),owners=new Set([...scan.waiters].map(waiter=>waiter.owner).filter(owner=>owner!==null));
+  if(heavy.length>=maxHeavyScans||heavy.some(other=>[...other.waiters].some(waiter=>owners.has(waiter.owner))))throw new UsageLedgerError('usage_busy',429);
+  scan.heavy=true;
+ }
+ /** Read one account day; a record without a result is pending if its request was active at any time during the read. */
+ async function readAccountDay(job,place){
+  const watch={place,pending:new Set([...active].filter(([,at])=>at===place).map(([requestId])=>requestId))};reading.add(watch);
+  let part;try{part=await reader.read(job);}finally{reading.delete(watch);}
+  if(part.cancelled)throw new UsageLedgerError('usage_cancelled',499);
+  const pending=new Set(part.open.filter(requestId=>watch.pending.has(requestId)));
+  for(const item of part.items)if(pending.has(item.requestId))item.state='pending';
+  if(part.summary!==null){part.summary.unknownRequests-=pending.size;part.summary.pendingRequests+=pending.size;}
+  return part;
+ }
+ async function scanUsage(q,scan,earlier){
+  const {signal,cancelled}=scan,summary=emptySummary(),page=newestPage(q.limit,q.cursor);
+  try{
+   const {rows}=await reader.list({root,from:q.from,to:q.to,accountId:q.accountId});signal.throwIfAborted();
+   for(const row of rows){const cached=settledDays.get(accountDay(row.day,row.accountId));row.known=cached?.stamp===row.stamp?cached.summary:null;}
+   const unread=rows.reduce((total,row)=>row.known===null?total+(row.records??heavyRecords+1):total,0);
+   // Arrival order decides between heavy scans, not the order in which their directories finish listing.
+   if(unread>heavyRecords){await Promise.all(earlier);signal.throwIfAborted();claimHeavy(scan);}
+   scan.planned.resolve();
+   for(const {day,accountId,stamp,known}of rows){
+    signal.throwIfAborted();
+    const place=accountDay(day,accountId),wanted=page.wants(day);
+    if(known!==null)addSummary(summary,known);
+    if(known!==null&&!wanted)continue;
+    const unchangeable=day<today()&&!unsettled.has(place);
+    const part=await readAccountDay({root,day,accountId,totals:known===null,page:wanted?{limit:q.limit,cursor:q.cursor}:null,cancelled},place);
+    for(const item of part.items)if(page.accepts(item))page.insert(day,item);
+    if(known===null){addSummary(summary,part.summary);if(unchangeable)remember(place,{stamp,summary:part.summary});}
+   }
+  }catch(error){
+   if(signal.aborted)throw new UsageLedgerError('usage_cancelled',499);
+   if(error.code==='usage_busy')throw error;
+   throw failed(error.code==='usage_corrupt'?new UsageLedgerError('usage_corrupt'):error);
+  }finally{scan.planned.resolve();}
+  return {version:1,coverage:{transport:'relay-only',direct:'unobserved'},from:q.from,to:q.to,summary:publicSummary(summary),...page.result(),health:{state:failure?'degraded':'ok'}};
+ }
+ /** Wait for a shared scan; the scan stops when its last waiter leaves. */
+ function follow(scan,{signal,owner}){
+  const waiter={owner};scan.waiters.add(waiter);
+  return new Promise((resolve,reject)=>{
+   const leave=()=>{signal?.removeEventListener('abort',abandon);scan.waiters.delete(waiter);};
+   const abandon=()=>{
+    leave();reject(new UsageLedgerError('usage_cancelled',499));
+    if(!scan.waiters.size){if(running.get(scan.id)===scan)running.delete(scan.id);Atomics.store(scan.cancelled,0,1);scan.controller.abort();}
+   };
+   signal?.addEventListener('abort',abandon,{once:true});
+   // Each caller owns its copy; callers strip fields from the reply.
+   scan.result.then(value=>{leave();resolve(structuredClone(value));},error=>{leave();reject(error);});
+  });
+ }
  return {
   async begin({accountId,requestId,clientRequestId=null,channel,route=null}){
    if(!validId(accountId)||!UUID.test(requestId)||clientRequestId!==null&&!UUID.test(clientRequestId)||!['cloud-relay','desktop-relay'].includes(channel)||route!==null&&!/^[a-z][a-z0-9-]{0,63}$/.test(route))throw new UsageLedgerError('invalid_usage_reservation',400);
    // Correlation and route fields are stored only after provider-secret scrubbing at settlement.
    const ticket={version:1,accountId,requestId,clientRequestId:null,channel,route:null,startedAt:new Date(now()).toISOString()};
-   active.add(requestId);
+   reserve(ticket);
    try{await write(async()=>{await publish(join(folder(ticket),'request.json'),ticket);await syncDirectory(dirname(folder(ticket)));await syncDirectory(dirname(dirname(folder(ticket))));await syncDirectory(root);});return ticket;}
-   catch(error){active.delete(requestId);for(const wake of waiters)wake();waiters.clear();throw error;}
+   catch(error){settle(requestId);throw error;}
   },
   async finish(ticket,metadata){
    if(!validId(ticket?.accountId)||!UUID.test(ticket?.requestId)||metadata?.server_request_id!==ticket.requestId)throw new UsageLedgerError('invalid_usage_reservation',400);
@@ -86,31 +155,24 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
     observationTruncated:metadata.observation_truncated===true};
    try{await write(async()=>{const file=join(folder(ticket),'result.json'),previous=await readJson(file);if(previous){if(!same({...previous,finishedAt:null},{...result,finishedAt:null}))throw new UsageLedgerError('usage_record_conflict',409);return;}
      if(!same(await readJson(join(folder(ticket),'request.json')),ticket))throw new UsageLedgerError('usage_reservation_missing');await publish(file,result);});}
-   finally{active.delete(ticket.requestId);for(const wake of waiters)wake();waiters.clear();}
+   finally{settle(ticket.requestId);}
   },
-  async query(options={}){
-   const q=queryOptions(options,now,maxQueryDays);const items=[];
-   try{
-    const days=(await readdir(root,{withFileTypes:true})).filter(entry=>entry.isDirectory()&&DAY.test(entry.name)&&entry.name>=q.from&&entry.name<=q.to);
-    for(const entry of days){const dateRoot=join(root,entry.name);const accounts=q.accountId?[q.accountId]:(await readdir(dateRoot,{withFileTypes:true})).filter(row=>row.isDirectory()&&validId(row.name)).map(row=>row.name);
-     for(const accountId of accounts){let requests;try{requests=await readdir(join(dateRoot,accountId),{withFileTypes:true});}catch(error){if(error.code==='ENOENT')continue;throw error;}
-      for(const request of requests){if(!request.isDirectory()||!UUID.test(request.name))continue;const dir=join(dateRoot,accountId,request.name),start=await readJson(join(dir,'request.json'));
-       if(start===null){const names=await readdir(dir);if(names.every(name=>/^request\.json\.[a-f0-9-]+\.tmp$/.test(name)))continue;throw new UsageLedgerError('usage_corrupt');}
-       if(!start||start.version!==1||start.accountId!==accountId||start.requestId!==request.name||start.startedAt.slice(0,10)!==entry.name)throw new UsageLedgerError('usage_corrupt');
-       const result=await readJson(join(dir,'result.json'));if(result&&(result.version!==1||result.requestId!==start.requestId))throw new UsageLedgerError('usage_corrupt');
-       items.push({...start,...result??{state:active.has(start.requestId)?'pending':'unknown',finishedAt:null,usage:null,usageStatus:'unreported'}});
-      }
-     }
-    }
-   }catch(error){throw failed(error);}
-   items.sort((a,b)=>compare(key(b),key(a)));
-   const summary={requests:items.length,completedRequests:items.filter(item=>item.state==='completed').length,failedRequests:items.filter(item=>item.state==='failed').length,
-    pendingRequests:items.filter(item=>item.state==='pending').length,unknownRequests:items.filter(item=>item.state==='unknown').length,
-    reportedUsageRequests:items.filter(item=>item.usageStatus==='reported').length,partialUsageRequests:items.filter(item=>item.usageStatus==='partial').length,unreportedUsageRequests:items.filter(item=>item.usage===null).length,
-    inputTokens:sumReported(items,['input_tokens','prompt_tokens']),outputTokens:sumReported(items,['output_tokens','completion_tokens']),totalTokens:sumReported(items,['total_tokens'])};
-   const remaining=q.cursor?items.filter(item=>compare(key(item),q.cursor)<0):items,page=remaining.slice(0,q.limit);
-   return {version:1,coverage:{transport:'relay-only',direct:'unobserved'},from:q.from,to:q.to,summary,items:page,
-    nextCursor:remaining.length>page.length?Buffer.from(canonical(key(page.at(-1)))).toString('base64url'):null,health:{state:failure?'degraded':'ok'}};
+  /** Read one page and the totals of a range. Identical concurrent queries share one scan.
+   * @param {object} options Range, page and optional account filter.
+   * @param {object} caller Cancellation, and the signed-in account that may run one heavy scan at a time.
+   * @returns {Promise<object>} Page, totals and ledger health; rejects with usage_busy instead of queueing.
+   */
+  async query(options={},{signal,owner=null}={}){
+   const q=queryOptions(options,now,maxQueryDays,maxAllAccountsDays);if(signal?.aborted)throw new UsageLedgerError('usage_cancelled',499);
+   const id=canonical([q.from,q.to,q.limit,q.cursor,q.accountId??null]);let scan=running.get(id);
+   if(scan===undefined){
+    if(running.size>=maxScans)throw new UsageLedgerError('usage_busy',429);
+    const earlier=[...running.values()].map(other=>other.planned.promise);
+    const controller=new AbortController();
+    scan={id,controller,signal:controller.signal,cancelled:new Int32Array(new SharedArrayBuffer(4)),waiters:new Set(),heavy:false,planned:Promise.withResolvers()};running.set(id,scan);
+    scan.result=scanUsage(q,scan,earlier).finally(()=>{if(running.get(id)===scan)running.delete(id);});
+   }
+   return await follow(scan,{signal,owner});
   },
   async flush(){await tail;while(active.size)await new Promise(resolve=>waiters.add(resolve));await tail;if(failure)throw new UsageLedgerError('usage_unavailable');},
  };

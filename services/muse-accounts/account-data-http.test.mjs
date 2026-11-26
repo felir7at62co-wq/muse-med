@@ -14,6 +14,7 @@ import {pipeline} from 'node:stream/promises';
 import {openStore} from './store.mjs';
 import {createAccountServer} from './gateway.mjs';
 import {openUsageLedger} from './usage-ledger.mjs';
+import {createUsageReader} from './usage-ledger-reader.mjs';
 import {openSessionArchives} from './session-archives.mjs';
 import {accountToken,createModelRelay} from './model-relay.mjs';
 import {createAccountDataAdmission} from './account-data-http.mjs';
@@ -152,4 +153,34 @@ test('buffered upload admission is independent per account, globally bounded and
  const admission=createAccountDataAdmission({maxUploadsPerAccount:1,maxUploadsTotal:2}),alice=admission.acquire('alice');
  assert.throws(()=>admission.acquire('alice'),{code:'archive_busy'});const bob=admission.acquire('bob');assert.throws(()=>admission.acquire('carol'),{code:'archive_busy'});
  alice();alice();const carol=admission.acquire('carol');bob();carol();assert.doesNotThrow(()=>admission.acquire('alice')());
+});
+
+test('87 administrator page loads share one usage scan; a different heavy range is refused until it ends',async t=>{
+ const inner=createUsageReader(),gate=Promise.withResolvers();let records=0;
+ const reader={list:job=>inner.list(job),writing:change=>inner.writing(change),read:async job=>{await gate.promise;const part=await inner.read(job);records+=part.records??0;return part;}};
+ const root=await mkdtemp(join(tmpdir(),'muse-usage-storm-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const usageLedger=await openUsageLedger(root,{now,reader,heavyRecords:10});
+ const tickets=await Promise.all(Array.from({length:25},(_,n)=>usageLedger.begin({accountId:(n%2?'a':'b').repeat(16),requestId:randomUUID(),channel:'desktop-relay'})));
+ await Promise.all(tickets.map(ticket=>usageLedger.finish(ticket,{server_request_id:ticket.requestId,client_status:200,eof:true,usage:{total_tokens:2}})));
+ const f=await fixture(t,{usageLedger}),page='/api/admin/usage?from=2026-11-06&to=2026-11-12&limit=50';
+ let queries=0;const query=usageLedger.query;usageLedger.query=(...args)=>{queries++;return query(...args);};
+ const loads=Array.from({length:87},()=>f.call(page,'admin').then(async response=>({status:response.status,body:await response.text()})));
+ while(queries<87)await new Promise(resolve=>setTimeout(resolve,5));
+ const other=await f.call('/api/admin/usage?from=2026-11-07&to=2026-11-12','admin');
+ assert.equal(other.status,429);assert.equal(other.headers.get('retry-after'),'10');assert.deepEqual(await other.json(),{error:{code:'usage_busy'}});
+ gate.resolve();const replies=await Promise.all(loads);
+ assert.deepEqual(new Set(replies.map(reply=>reply.status)),new Set([200]));assert.equal(new Set(replies.map(reply=>reply.body)).size,1);
+ assert.equal(JSON.parse(replies[0].body).summary.totalTokens,50);assert.equal(records,25);
+ assert.equal((await f.call('/api/admin/usage?from=2026-11-07&to=2026-11-12','admin')).status,200);
+ const long=await f.call('/api/admin/usage?from=2026-11-05&to=2026-11-12','admin');assert.equal(long.status,400);assert.deepEqual(await long.json(),{error:{code:'usage_range_too_long',maxDays:7}});
+ assert.equal((await f.call('/api/admin/usage?from=2026-10-14&to=2026-11-12&accountId='+'a'.repeat(16),'admin')).status,200,'one account still covers 30 days');
+ assert.equal((await f.call('/api/muse/usage?from=2026-10-14&to=2026-11-12','admin')).status,200);
+});
+
+test('a client that leaves cancels its usage query and reports no storage failure',async t=>{
+ const cancelled=Promise.withResolvers(),started=Promise.withResolvers(),errors=[];t.mock.method(console,'error',(...args)=>errors.push(args.join(' ')));
+ const f=await fixture(t,{usageLedger:{query:(options,{signal,owner})=>{started.resolve(owner);return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{cancelled.resolve();reject(Object.assign(Error('usage_cancelled'),{code:'usage_cancelled',status:499}));}));},flush:async()=>{}}});
+ const leave=new AbortController(),request=f.call('/api/muse/usage','alice',{signal:leave.signal});
+ assert.equal(await started.promise,f.alice.id);leave.abort();await assert.rejects(request,{name:'AbortError'});await cancelled.promise;
+ await new Promise(resolve=>setTimeout(resolve,20));assert.deepEqual(errors.filter(text=>text.includes('muse-account-data')),[]);
 });

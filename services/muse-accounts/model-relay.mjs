@@ -10,6 +10,7 @@ import {createHmac,timingSafeEqual,randomBytes} from 'node:crypto';
 import {readFile,writeFile,rename,mkdir,chmod} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {Readable} from 'node:stream';
 import {readModelFailure,modelFailure} from './model-errors.mjs';
 import {createModelKeyPool,resolveModelKeyPoolPolicy,ModelKeyPoolError} from './model-key-pool.mjs';
@@ -53,13 +54,54 @@ export async function openModelConfig(file){
   await mkdir(dirname(file),{recursive:true,mode:0o700});const tmp=file+'.'+randomBytes(8).toString('hex')+'.tmp';await writeFile(tmp,JSON.stringify(next),{mode:0o600});await chmod(tmp,0o600);await rename(tmp,file);current=next;
  });queue=task.catch(()=>{});return task;}};
 }
-export function publicLookup(host,options,callback){
- lookup(host,{family:4,all:true},(error,records)=>{
-  if(error||!records?.length||records.some(row=>!publicIPv4(row.address))){callback(Error('模型地址必须解析到公网 IPv4'));return;}
-  // Pin the actual socket to the validated answer, including all:true consumers.
-  if(options?.all)callback(null,[records[0]]);else callback(null,records[0].address,4);
- });
+/** Resolve model connection retry and DNS answer reuse from deployment settings.
+ * @param {object} env Deployment environment; this module resolves `process.env` once when it loads.
+ * @returns {{dnsCacheMs:number,connectRetries:number,connectRetryDelayMs:number}} Validated transport policy.
+ * @throws {Error} A setting is not a decimal integer within its range.
+ */
+export function resolveModelTransportPolicy(env=process.env){
+ const number=(name,fallback,max)=>{
+  const raw=env[name];if(raw===undefined)return fallback;
+  if(typeof raw!=='string'||!/^\d{1,7}$/.test(raw)||Number(raw)>max)throw Error('Invalid Muse model transport policy: '+name);
+  return Number(raw);
+ };
+ return {dnsCacheMs:number('MUSE_MODEL_DNS_CACHE_MS',30000,300000),
+  connectRetries:number('MUSE_MODEL_CONNECT_RETRIES',1,1),
+  connectRetryDelayMs:number('MUSE_MODEL_CONNECT_RETRY_DELAY_MS',250,5000)};
 }
+const transportPolicy=resolveModelTransportPolicy();
+/** Error code of a lookup whose answer contains no usable public IPv4 address. */
+export const NON_PUBLIC_ADDRESS_CODE='ERR_MUSE_NO_PUBLIC_IPV4';
+const MAX_CACHED_HOSTS=256;
+/** Create a DNS lookup that admits only public IPv4 answers and reuses a validated answer per host.
+ * Resolver failures keep their own error and code and are never cached; a non-public answer fails with `NON_PUBLIC_ADDRESS_CODE`.
+ * @param {object} options `cacheMs` answer reuse time (0 disables reuse), optional `resolve` with the `dns.lookup` signature and monotonic millisecond `now`.
+ * @returns {((host:string,options:object,callback:Function)=>void)&{forget:(host:string)=>void}} `net.connect` lookup that pins each socket to one validated address; `forget` drops a host's reused answer.
+ */
+export function createPublicLookup({cacheMs,resolve=lookup,now=()=>performance.now()}){
+ if(!Number.isSafeInteger(cacheMs)||cacheMs<0)throw Error('Invalid model DNS cache time');
+ const answers=new Map();
+ const pinnedLookup=(host,options,callback)=>{
+  // Pin the actual socket to the validated answer, including all:true consumers.
+  const pin=address=>{if(options?.all)callback(null,[{address,family:4}]);else callback(null,address,4);};
+  const cached=answers.get(host);
+  if(cached&&cached.expires>now()){process.nextTick(pin,cached.address);return;}
+  if(cached)answers.delete(host);
+  resolve(host,{family:4,all:true},(error,records)=>{
+   if(error){callback(error);return;}
+   if(!records?.length||records.some(row=>!publicIPv4(row.address))){callback(Object.assign(Error('模型地址必须解析到公网 IPv4'),{code:NON_PUBLIC_ADDRESS_CODE}));return;}
+   if(cacheMs>0){
+    answers.delete(host);answers.set(host,{address:records[0].address,expires:now()+cacheMs});
+    if(answers.size>MAX_CACHED_HOSTS)answers.delete(answers.keys().next().value);
+   }
+   pin(records[0].address);
+  });
+ };
+ pinnedLookup.forget=host=>{answers.delete(host);};
+ return pinnedLookup;
+}
+/** Model upstream lookup with the deployment's `MUSE_MODEL_DNS_CACHE_MS` answer reuse; see `createPublicLookup`. */
+export const publicLookup=createPublicLookup({cacheMs:transportPolicy.dnsCacheMs});
 /** Read a public HTTPS model listing with pinned DNS and without redirecting credentials.
  * @param {string} url The validated API listing URL.
  * @param {object} init Parser-owned headers and cancellation signal.
@@ -79,27 +121,45 @@ export async function fetchPublicModelListing(url,init){
 }
 const failoverStatus=new Set([402,429,500,502,503,504]);
 const failoverConnectError=new Set(['ECONNREFUSED','ECONNRESET','EAI_AGAIN','ENOTFOUND','ETIMEDOUT']);
+// Lookup and TCP/TLS connect failures that are retried only while no request byte can have left this process.
+const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH','ENETUNREACH','ENETDOWN','EHOSTDOWN']);
 
-/** Forward one request without retries, ending SSE on [DONE] rather than transport EOF.
- * @param {object} options Private settings, body, client response, cancellation, optional admission wait, bounded metadata and usage observers, and supplier failover callbacks.
+/** Forward one request, ending SSE on [DONE] rather than transport EOF.
+ * A lookup or TCP/TLS connect failure on a new socket is retried at most `transport.connectRetries` times after `transport.connectRetryDelayMs`,
+ * only before the socket's TLS `secureConnect` (no request byte sent) and never after cancellation, on a reused socket, or after any upstream status.
+ * Attempts that request supplier failover leave pre-connection failures to that failover.
+ * @param {object} options Private settings, body, client response, cancellation, optional admission wait, bounded metadata and usage observers, supplier failover callbacks, and optional transport policy (the deployment policy by default).
  * @returns {Promise<void|object>} Resolves after forwarding and upstream teardown. When requested, returns a retryable refusal before writing any client response.
  */
-export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted}){
+export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy}){
  const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(body);
  metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey});
  let upstream,response,connected=false;const eof=()=>metadata?.eof();
  try{
   const started=performance.now();
-  response=await new Promise((resolve,reject)=>{
-   upstream=https.request(target,{method:'POST',lookup:publicLookup,signal,headers:{'content-type':'application/json',authorization:'Bearer '+config.apiKey,accept:body.stream?'text/event-stream':'application/json'}},resolve);
-   if(allowSupplierFailover)upstream.once('socket',socket=>{
-    // A connection that could already carry a POST must never be replayed after a transport error.
-    connected=upstream.reusedSocket||!socket.connecting;
-    if(!connected)socket.once('secureConnect',()=>{connected=true;});
-   });
-   upstream.setTimeout(300000,()=>upstream.destroy(Error('Upstream idle timeout')));
-   upstream.on('error',reject);upstream.end(serialized);
-  });
+  for(let retries=0;;retries++){
+   connected=false;
+   try{
+    response=await new Promise((resolve,reject)=>{
+     upstream=https.request(target,{method:'POST',lookup:publicLookup,signal,headers:{'content-type':'application/json',authorization:'Bearer '+config.apiKey,accept:body.stream?'text/event-stream':'application/json'}},resolve);
+     upstream.once('socket',socket=>{
+      // A connection that could already carry a POST must never be replayed after a transport error.
+      connected=upstream.reusedSocket||!socket.connecting;
+      if(!connected)socket.once(socket.encrypted?'secureConnect':'connect',()=>{connected=true;});
+     });
+     upstream.setTimeout(300000,()=>upstream.destroy(Error('Upstream idle timeout')));
+     upstream.on('error',reject);upstream.end(serialized);
+    });
+    break;
+   }catch(error){
+    if(allowSupplierFailover||connected||signal?.aborted||retries>=transport.connectRetries||!connectRetryError.has(error?.code))throw error;
+    metadata?.connectRetry(error);
+    // The retry resolves again instead of reusing an address that just failed.
+    publicLookup.forget(target.hostname);
+    await closeModelUpstream(upstream);upstream=undefined;
+    await delay(transport.connectRetryDelayMs,undefined,{signal});
+   }
+  }
   metadata?.upstream(response.statusCode);
   // A refused first supplier attempt is not the request's usage outcome; the next attempt reports its own status.
   if(allowSupplierFailover&&failoverStatus.has(response.statusCode))return {retryable:'upstream_http'};

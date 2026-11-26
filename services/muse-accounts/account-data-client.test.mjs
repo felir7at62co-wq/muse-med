@@ -62,7 +62,11 @@ test('personal usage distinguishes missing tokens and shows only the caller arch
 
 test('administrator queries account and UTC date filters without loading anyone’s archive',async t=>{
  const f=fixture(t,true)
- await f.until(()=>f.root.querySelector('select').options.length===2&&f.root.querySelector('[data-usage-items] tr'))
+ await f.until(()=>f.root.querySelector('select').options.length===2)
+ assert.equal(f.requests.length,1,'opening the page reads no totals');assert.match(f.root.querySelector('[data-usage-notice]').textContent,/点击“查询用量”/)
+ f.submit();await f.until(()=>f.root.querySelector('[data-usage-items] tr'))
+ const opened=new URL(f.requests.find(({path})=>path.startsWith('/api/admin/usage')).path,'https://muse.fixture.test').searchParams
+ assert.deepEqual([opened.get('from'),opened.get('to'),opened.get('accountId')],['2026-11-12','2026-11-12',null])
  assert.equal(f.root.querySelector('[data-archives-items]'),null)
  assert.ok(!f.requests.some(({path})=>path.includes('session-archives')))
  const form=f.root.querySelector('form');form.elements.namedItem('accountId').value=accountId;form.elements.namedItem('from').value='2026-11-01'
@@ -90,11 +94,26 @@ test('malformed or unavailable statistics remain unavailable rather than becomin
 test('escaped account labels cannot create markup and failed account loading has its own retry notice',async t=>{
  let failed=true
  const f=fixture(t,true,path=>path.startsWith('/api/admin/accounts')?failed?new Response(null,{status:503}):Response.json({version:1,items:[{id:accountId,username:'<img src=x onerror=alert(1)>'}]}):Response.json(usage))
+ f.submit()
  await f.until(()=>f.root.querySelector('[data-accounts-notice]').textContent.includes('暂时不可用')&&f.root.querySelector('[data-usage-notice]').textContent.includes('用量已更新'))
  assert.match(f.root.querySelector('[data-usage-notice]').textContent,/用量已更新/)
  failed=false;f.root.querySelector('[data-accounts-refresh]').click();await f.until(()=>f.root.querySelector('select').options.length===2)
  assert.equal(f.root.querySelector('select').options[1].textContent,'<img src=x onerror=alert(1)>')
  assert.equal(f.root.querySelector('img'),null)
+})
+
+test('a range over all accounts that is too long names the longest allowed range',async t=>{
+ const f=fixture(t,true,path=>path.startsWith('/api/admin/accounts')?Response.json({version:1,items:[{id:accountId,username:'writer'}]}):Response.json({error:{code:'usage_range_too_long',maxDays:7}},{status:400}))
+ await f.until(()=>f.root.querySelector('select').options.length===2);f.submit()
+ await f.until(()=>f.root.querySelector('[data-usage-notice]').textContent==='当前最多查 7 天，数据搬到数据库后恢复 30 天。')
+})
+
+test('a refused second query says so and keeps the results already shown',async t=>{
+ let busy=false
+ const f=fixture(t,false,path=>path.includes('session-archives')?Response.json(archives):path.includes('studio-usage')?studioResponse(path):busy?Response.json({error:{code:'usage_busy'}},{status:429}):Response.json(usage))
+ await f.until(()=>f.root.querySelector('[data-usage-items] tr'))
+ busy=true;f.submit();await f.until(()=>f.root.querySelector('[data-usage-notice]').textContent==='已有用量统计在进行，请稍后再试。')
+ assert.equal(f.root.querySelectorAll('[data-usage-items] tr').length,2)
 })
 
 test('expired login clears private metadata and ignores an archive reply already in flight',async t=>{
