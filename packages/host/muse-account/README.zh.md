@@ -82,9 +82,15 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 <a id="paid-generation"></a>
 ### 付费生成
 
-启用 `generationTools: true` 后，`image_generate`、`video_generate`、`video_upscale`、`subtitle_erase` 四个付费工具和只读的 `generation_job` 以延迟加载方式注册，使用当前私密 Muse 登录调用网关的 `/api/muse/gen/*` 路由。供应商和存储凭据只在网关；网关把每个任务记到登录者名下，本人额度用完时以 `quota-exhausted` 拒绝。供应商不可用报告为 `upstream-unavailable`，不算作本人额度。桌面默认启用。
+启用 `generationTools: true` 后，`image_generate`、`video_generate`、`video_upscale`、`subtitle_erase` 四个付费工具和读取任务、保存结果的 `generation_job` 以延迟加载方式注册，使用当前私密 Muse 登录调用网关的 `/api/muse/gen/*` 路由。供应商和存储凭据只在网关；网关把每个任务记到登录者名下，本人额度用完时以 `quota-exhausted` 拒绝。供应商不可用报告为 `upstream-unavailable`，不算作本人额度。桌面默认启用。该设置要求 `subprocess` 和 `sandboxPolicy` 提供者。
 
 一次调用先通过网关签名的存储地址上传指定的工作目录文件，再向网关逐项询价，然后把整次调用的价格交给 Host 的 `museSpend` 规则（DS Bot）判断一次：低于主人门槛直接进行，达到门槛或价格未知时在主人的花钱卡上询问；四个付费工具通过 `approval.allowMoneyAsks` 登记，在任何权限模式下都会出卡。没有 `museSpend` 时，每次付费调用走普通审批。随后每一项以 `<request_id>-<n>` 提交（只有一项时沿用 `request_id`），并带上 `carded` 标记，供网关记录每日未弹卡花费提醒。提交发出后遇到传输失败、超时、5xx 或无法解析的回复，一律报告为 `uncertain` 而非失败：工具提示模型用同一编号和相同参数重试，网关会返回原回执。结果是产出编号；签名的上传和下载地址不进入工具结果、日志或模型。`generation_job` 读取单个任务，或用标量筛选分页读取某人的任务。
+
+模型由智能体选择。`image_generate` 不传 `model` 时发送 `generationImageModel`（`muse-image`），这是网关的逻辑模型，从上次成功的渠道开始尝试；点名的生图模型照名使用，其供应商出错时，结果带回网关的原话和指向逻辑模型的 `hint`。视频没有逻辑模型：`video_generate` 不传 `model` 时不生成、不扣费，返回各视频模型及其价格和状态，由用户选择；点名的视频模型出错时返回网关给的 `alternatives` 及价格，不会自动换模型。每个提交项带上它的报价（`yuan`、`basis`、先尝试的模型）；`generation_job` 的 get 报告实际出结果的模型、此前尝试过的渠道和实际花费，`models` 列出各操作的模型、价格和最近状态。
+
+`generation_job` 的 `action: save` 把 `done` 任务的全部产出下载到发起会话工作目录内的 `<dir>/<job_id>/<n>.<ext>`，任务编号中的 `:` 写成 `_`。`dir` 默认取 `generationDirectory`，解析后（包括经过符号链接）必须仍在工作目录内。其他任务状态以 `not-ready` 失败；会话文件策略为只读时，在请求网关之前以 `read-only` 失败。Host 通过 `/api/muse/gen/media` 签发链接，再以不带 Muse cookie、不跟随重定向的方式流式下载每个产出，受 `generationMaxDownloadBytes` 和 `generationDownloadTimeoutMs` 限制；扩展名取签名的 MIME 类型，否则取产出类型。每个产出先写入同一目录的临时文件，完整后才硬链接到正式文件名，因此不会覆盖已有文件，该项以 `exists` 失败。签名拒绝（`gone`、`forbidden`、`not-found`）和下载失败逐项报告，只有一个文件都没保存时整次调用才失败。结果列出相对工作目录的路径，供现有 `present` 工具使用，且不含任何链接。卸载会中止进行中的保存并删除其临时文件。
+
+`audio_from` 指定工作目录里的一个视频，把它的声音配回只有一个视频产出的任务，例如没有声音的 `video_upscale` 结果。先用 FFprobe（`mediaFfprobePath`）检查声源是否有音频流，再用 FFmpeg（`mediaFfmpegPath`）以 `-shortest` 合并下载的画面和声源的第一条音频流：音频先直接复制，复制失败才编码为 AAC。两者都经托管子进程服务运行，受会话文件策略约束，并受 `mediaVerifyTimeoutMs`、`mediaCommandGraceMs` 和 `mediaCommandMaxOutputBytes` 限制；`workspace-write` 下没有沙箱提供者时以 `sandbox-unavailable` 失败。声源没有声音时保留无声视频，报告 `audio: source-has-no-audio`；两次合并都失败时保存无声视频并标记 `audio: failed`。
 
 <a id="data-station-douyin-downloads"></a>
 ### 数据站抖音下载
@@ -144,14 +150,18 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `modelRequestImageMaxBytes` | 适配器默认值（`20 MiB`） | 每次模型请求累计 base64 图片字节上限，可设为正安全整数。挂载 `compaction-image-offload` 后记录最早图片的卸载并重试，来源附件仍可读取；不限制正文输出。 |
 | `modelRetryPolicy` | 适配器默认值（normal，重试 5 次，0.5–10 秒） | 每条账号模型路由的可选提供方 `retryPolicy`，加载时校验。`dsh-llm-retry` 将其用于失败的步骤，`compaction-basic` 将其用于摘要请求。 |
 | `feedbackTools` | `false` | 注册明确的用户反馈提交及本人收据查询工具；Muse 桌面启用。 |
-| `generationTools` | `false` | 注册四个延迟加载的付费生成工具和 `generation_job`；桌面默认启用。 |
+| `generationTools` | `false` | 注册四个延迟加载的付费生成工具和 `generation_job`；需要 `subprocess` 和 `sandboxPolicy`。桌面默认启用。 |
 | `generationRequestTimeoutMs` | 60,000 | 询价、提交、查询和签名请求时限，范围 1,000–300,000 毫秒。 |
 | `generationUploadTimeoutMs` | 1,800,000 | 直传存储的上传时限，范围 10,000–3,600,000 毫秒。 |
 | `generationMaxReplyBytes` | 1,048,576 | 接受的生成接口 JSON 回复上限，范围 1,024–16,777,216 字节。 |
 | `generationMaxImageBytes` | 20,971,520 | 上传参考图的大小上限。 |
 | `generationMaxVideoBytes` | 2,147,483,648 | 画质提升或字幕擦除上传源视频的大小上限。 |
+| `generationImageModel` | `muse-image` | 调用未指定模型时发送的生图模型。 |
 | `generationMaxItems` | 24 | 一次生图或生视频调用最多提交的条数，范围 1–100。 |
-| `generationConcurrency` | 3 | 单次调用同时进行的上传、询价和提交数，范围 1–8。 |
+| `generationConcurrency` | 3 | 单次调用同时进行的上传、询价、提交和保存下载数，范围 1–8。 |
+| `generationDirectory` | `source/media/generated` | 会话工作目录内的默认保存目录，以斜杠分隔的路径段仅含字母、数字、下划线或连字符。 |
+| `generationMaxDownloadBytes` | 2,147,483,648 | 一次保存下载单个产出的大小上限，正安全整数。 |
+| `generationDownloadTimeoutMs` | 1,800,000 | 保存时下载单个产出的时限，范围 10,000–3,600,000 毫秒。 |
 | `mediaTools` | `false` | 注册四个延迟加载的公司媒体工具；桌面默认启用。 |
 | `mediaRequestTimeoutMs` | 60,000 | 元数据与收据请求时限，范围 1,000–120,000 毫秒。 |
 | `mediaFileTimeoutMs` | 1,800,000 | 文件传输及消费全过程时限，范围 10,000–3,600,000 毫秒。 |
@@ -254,7 +264,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### Token effect
 
-启用 `feedbackTools` 时，模型请求增加两个反馈工具 schema，收据结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册五个延迟加载 schema；每次调用只返回逐项任务编号和产出编号，`generation_job` 列表每页最多 50 行，提示词预览最多 120 字。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。
+启用 `feedbackTools` 时，模型请求增加两个反馈工具 schema，收据结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册五个延迟加载 schema；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 行，提示词预览最多 120 字。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。
 
 #### KV Cache effect
 
@@ -269,7 +279,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 - **同一系统用户的文件访问** — 保存的 cookie 不在模型会话中，但以同一系统用户身份运行的智能体进程，仍可能通过文件工具读取会话文件。设置页和 Remote 路由不提供完整隔离；更强的隔离需要系统凭据库、独立账号或更严格的沙箱读取权限。
 - **依赖网关** — 账号授权的模型、网页搜索和语音需要已部署的匹配网关服务。只发布源码不会启用这些能力。
 - **用量覆盖范围** — 账号历史中可能仍有旧版客户端上报的直连计数，这些是客户端上报，并非供应商账单。接入统计前的历史调用不会重建。
-- **生成结果留在云端** — 工具只返回产出编号。把产出保存到工作目录、以及 `video_upscale` 之后配回原声，尚未实现；卡片通过网关签名链接预览产出。
+- **已保存的生成结果** — `generation_job` 保存会把产出写入工作目录，但不会导入素材库，也不像公司媒体导入那样写来源回执；卡片通过网关签名链接预览产出。Host 在检查会话文件策略后用自身的文件系统调用写入保存的文件，而不是像公司媒体导入那样通过受限辅助进程写入，因此保存只支持 Host 本地文件系统上的工作目录；FFprobe 和 FFmpeg 在受限环境中运行。
 - **依赖数据站** — `douyin_download` 需要数据站在 `douyinStationPath` 下的账号令牌路由及其成员名单。缺少时每个操作都报告 `unavailable` 或 `team-access-required`，不会改用本地下载器。
 
 <a id="dev-note"></a>

@@ -121,15 +121,26 @@ export interface Config {
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
+  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
+  readonly generationImageModel: string
   /** Most items one image or video call may submit. */
   readonly generationMaxItems: number
-  /** Uploads, quotes and submissions in flight at once for one call. */
+  /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
   readonly generationConcurrency: number
+  /**
+   * Slash-separated folder inside the initiating Session's working directory under which `generation_job` save writes
+   * `<job_id>/<n>.<ext>` when the call names no `dir`.
+   */
+  readonly generationDirectory: string
+  /** Largest generated output one save downloads. */
+  readonly generationMaxDownloadBytes: number
+  /** Deadline for downloading one generated output. */
+  readonly generationDownloadTimeoutMs: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
   readonly mediaFileTimeoutMs: number
-  /** Deadline for local import, including complete media decoding. */
+  /** Deadline for local import, including complete media decoding, and for each FFprobe or FFmpeg run of a generation save. */
   readonly mediaVerifyTimeoutMs: number
   /** Maximum complete JSON reply accepted from the company media service. */
   readonly mediaMaxReplyBytes: number
@@ -139,11 +150,11 @@ export interface Config {
   readonly mediaDirectory: string
   /** Node executable used only for the confined private binary-file helper. */
   readonly mediaNodePath: string
-  /** FFmpeg executable used for complete local media decoding. */
+  /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
   readonly mediaFfmpegPath: string
-  /** FFprobe executable used to verify local media dimensions and duration. */
+  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
   readonly mediaFfprobePath: string
-  /** Grace period for termination of the import helper and its descendants. */
+  /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
   readonly mediaCommandGraceMs: number
   /** Maximum complete helper report and child diagnostics, in bytes. */
   readonly mediaCommandMaxOutputBytes: number
@@ -235,8 +246,12 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
   generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
   generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationImageModel: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('muse-image'),
   generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
   generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
+  generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
+  generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -316,11 +331,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }).await()
   }
   if (config.generationTools) {
+    // Saving results checks the Session's file policy, and putting sound back runs FFmpeg through the subprocess service.
+    if (ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
+      throw Error('muse-account: generationTools requires subprocess and sandboxPolicy providers')
+    }
     const generation = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
       maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
       maxVideoBytes: config.generationMaxVideoBytes })
-    mountMuseGenerationTools(ctx, generation, { maxItems: config.generationMaxItems, concurrency: config.generationConcurrency })
+    const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
+    if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
+    await ctx.inject(generationDependencies, (scope) => {
+      mountMuseGenerationTools(scope, generation, { imageModel: config.generationImageModel,
+        maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
+        directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
+        downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
+        commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
+        maxOutputBytes: config.mediaCommandMaxOutputBytes })
+    }).await()
   }
   if (config.douyinDownloadTool) {
     const station = new MuseDouyinStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.douyinStationPath,

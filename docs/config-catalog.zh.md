@@ -3084,15 +3084,26 @@ export interface Config {
   readonly generationMaxImageBytes: number
   /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
   readonly generationMaxVideoBytes: number
+  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
+  readonly generationImageModel: string
   /** Most items one image or video call may submit. */
   readonly generationMaxItems: number
-  /** Uploads, quotes and submissions in flight at once for one call. */
+  /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
   readonly generationConcurrency: number
+  /**
+   * Slash-separated folder inside the initiating Session's working directory under which `generation_job` save writes
+   * `<job_id>/<n>.<ext>` when the call names no `dir`.
+   */
+  readonly generationDirectory: string
+  /** Largest generated output one save downloads. */
+  readonly generationMaxDownloadBytes: number
+  /** Deadline for downloading one generated output. */
+  readonly generationDownloadTimeoutMs: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
   readonly mediaFileTimeoutMs: number
-  /** Deadline for local import, including complete media decoding. */
+  /** Deadline for local import, including complete media decoding, and for each FFprobe or FFmpeg run of a generation save. */
   readonly mediaVerifyTimeoutMs: number
   /** Maximum complete JSON reply accepted from the company media service. */
   readonly mediaMaxReplyBytes: number
@@ -3102,11 +3113,11 @@ export interface Config {
   readonly mediaDirectory: string
   /** Node executable used only for the confined private binary-file helper. */
   readonly mediaNodePath: string
-  /** FFmpeg executable used for complete local media decoding. */
+  /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
   readonly mediaFfmpegPath: string
-  /** FFprobe executable used to verify local media dimensions and duration. */
+  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
   readonly mediaFfprobePath: string
-  /** Grace period for termination of the import helper and its descendants. */
+  /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
   readonly mediaCommandGraceMs: number
   /** Maximum complete helper report and child diagnostics, in bytes. */
   readonly mediaCommandMaxOutputBytes: number

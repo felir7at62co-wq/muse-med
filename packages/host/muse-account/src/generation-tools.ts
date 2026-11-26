@@ -1,16 +1,20 @@
 /** Paid generation tools relayed by the Muse gateway, with the owner's spending rule and fixed failure guidance. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, openAsBlob } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { basename, extname, isAbsolute, relative, resolve } from 'node:path'
+import { link as hardLink, lstat, mkdir, open, realpath, stat, unlink } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery, MuseGenerationMediaType, MuseGenerationQuote,
-  MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
+  MuseGenerationFailure, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery, MuseGenerationMediaLink,
+  MuseGenerationMediaType, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef,
+  MuseGenerationRequestId, MuseGenerationRequests,
 } from './generation-types.ts'
 
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
@@ -25,6 +29,9 @@ const MIME: Readonly<Record<string, { kind: MuseGenerationMediaType; mime: strin
   '.webm': { kind: 'video', mime: 'video/webm' },
 }
 const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
+/** Saved-file extension by MIME type; the first extension listed for a type wins. */
+const EXTENSIONS: ReadonlyMap<string, string> = new Map(Object.entries(MIME).reverse().map(([extension, type]) => [type.mime, extension]))
+const TYPE_EXTENSIONS: Readonly<Record<MuseGenerationMediaType, string>> = { image: '.png', video: '.mp4' }
 
 /** The spending rule's answer: `asked` is true when the owner confirmed on the money card. */
 type SpendAnswer = { go: true; asked?: boolean } | { go: false; reason: string; state?: string }
@@ -34,27 +41,72 @@ interface SpendGate {
   confirm(request: { exec: ToolRunContext; kind: 'spend'; tool: string; reason: string; fen: number | undefined; nothing: string }): Promise<SpendAnswer>
 }
 
-/** Limits and defaults chosen by the product configuration. */
+/** Limits, defaults and executables chosen by the product configuration. */
 export interface MuseGenerationToolOptions {
+  /** Image model used when a call names none; the gateway's logical image model walks its own channel chain. */
+  readonly imageModel: string
   /** Most items one image or video call may submit. */
   readonly maxItems: number
-  /** Submissions, quotes and uploads in flight at once for one call. */
+  /** Submissions, quotes, uploads and saved downloads in flight at once for one call. */
   readonly concurrency: number
+  /** Slash-separated folder inside the Session working directory that `save` writes `<job_id>/<n>.<ext>` under by default. */
+  readonly directory: string
+  /** Largest generated output one save downloads. */
+  readonly maxDownloadBytes: number
+  /** Deadline for downloading one generated output. */
+  readonly downloadTimeoutMs: number
+  /** FFmpeg executable that puts sound back into a saved video, resolved by the subprocess service. */
+  readonly ffmpegPath: string
+  /** FFprobe executable that checks the sound source for an audio stream, resolved by the subprocess service. */
+  readonly ffprobePath: string
+  /** Deadline for one FFprobe or FFmpeg run. */
+  readonly commandTimeoutMs: number
+  /** Grace period for terminating an FFprobe or FFmpeg run. */
+  readonly graceMs: number
+  /** Most stdout and stderr bytes kept from one FFprobe or FFmpeg run. */
+  readonly maxOutputBytes: number
+}
+
+/** Save failures decided on this computer; gateway refusals keep their {@link MuseGenerationError} codes. */
+type SaveCode = 'gone' | 'forbidden' | 'not-found' | 'unavailable' | 'exists' | 'file-too-large' | 'download-failed' | 'write-failed'
+  | 'read-only' | 'sandbox-unavailable'
+
+/** A fixed save failure; it carries no link, child output or path outside the working folder. */
+class SaveError extends Error {
+  /** @param code - Fixed save failure. */
+  constructor(readonly code: SaveCode) {
+    super(`Muse generation save: ${code}`)
+  }
+}
+
+/** Signing refusals the gateway names for one output; other codes are not trusted. */
+const SIGNING_REFUSALS: Readonly<Record<string, SaveCode>> = { gone: 'gone', forbidden: 'forbidden', not_found: 'not-found' }
+
+const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string>>> = {
+  'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console.',
+  'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
+  uncertain: 'Acceptance is unknown. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work.',
+  'request-conflict': 'This request_id was already used with different arguments. Read the original job or choose a new request_id for new work.',
+  'sign-in-required': 'The Muse login is missing or expired. Ask the person to sign in again.',
+  'rate-limited': 'The gateway asked to wait before the next request.',
+  'not-ready': 'Only a done job can be saved. A queued or running job can be saved after get reports it done.',
+  'read-only': 'The conversation\'s file policy is read-only, so nothing was saved. Saving needs permission to change files in the working folder.',
+  'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
 }
 
 /** A tool's refusal or partial failure, without response bodies, links or credentials. */
 function failed(error: unknown) {
-  const code = error instanceof MuseGenerationError ? error.code : 'unavailable'
-  const reason = error instanceof MuseGenerationError ? error.reason : undefined
-  const guidance = code === 'quota-exhausted' ? 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console.'
-    : code === 'upstream-unavailable' ? 'The supplier is temporarily unavailable; this is not the person\'s quota. Nothing was submitted.'
-      : code === 'uncertain' ? 'Acceptance is unknown. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work.'
-        : code === 'request-conflict' ? 'This request_id was already used with different arguments. Read the original job or choose a new request_id for new work.'
-          : code === 'sign-in-required' ? 'The Muse login is missing or expired. Ask the person to sign in again.'
-            : code === 'rate-limited' ? 'The gateway asked to wait before the next request.'
-              : 'The operation did not complete. Report this code without inventing a result.'
-  return { state: 'failed' as const, code, ...(reason === undefined ? {} : { reason }),
-    ...(error instanceof MuseGenerationError && error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), guidance }
+  const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
+  const gateway = error instanceof MuseGenerationError ? error : undefined
+  // A named model that failed is never replaced here: the person or the agent decides from the hint or the alternatives.
+  const choice = gateway?.alternatives !== undefined
+    ? ' Nothing was switched. Show the person the reason and these other models with their prices, and let them choose.'
+    : gateway?.hint !== undefined ? ` ${gateway.hint} picks a working channel itself.` : ''
+  return { state: 'failed' as const, code, ...(gateway?.reason === undefined ? {} : { reason: gateway.reason }),
+    ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
+    ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
+    ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
+    guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
 }
 
 function json(value: object): JsonValue {
@@ -72,13 +124,24 @@ async function pool<T, R>(items: readonly T[], limit: number, task: (item: T, in
   return results
 }
 
+/** Whether `path` is `root` or below it. */
+function within(root: string, path: string): boolean {
+  const inside = relative(root, path)
+  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
+}
+
+/** Resolve a path the person or agent named; anything outside the Session's working directory, or the directory itself, is refused. */
+function workspacePath(cwd: string, path: string, refusal: string): string {
+  const full = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
+  if (full === resolve(cwd) || !within(cwd, full)) throw new MuseGenerationError('invalid-input', refusal)
+  return full
+}
+
 /** Resolve a workspace file the person or agent named; files outside the Session's working directory are refused. */
 async function workspaceFile(exec: ToolRunContext, path: string, expected: MuseGenerationMediaType) {
   const cwd = exec.agent?.session.header.cwd
   if (cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
-  const full = isAbsolute(path) ? resolve(path) : resolve(cwd, path)
-  const inside = relative(cwd, full)
-  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new MuseGenerationError('invalid-input', '只能使用当前工作目录里的文件。')
+  const full = workspacePath(cwd, path, '只能使用当前工作目录里的文件。')
   const type = MIME[extname(full).toLowerCase()]
   if (type === undefined || type.kind !== expected) throw new MuseGenerationError('invalid-input', `${basename(full)} 不是支持的${expected === 'image' ? '图片' : '视频'}格式。`)
   const info = await stat(full).catch(() => undefined)
@@ -115,13 +178,146 @@ interface Planned<K extends MuseGenerationKind> {
   readonly files: ReadonlyArray<{ readonly path: string; readonly field: 'refs' | 'first_frame' | 'source'; readonly kind: MuseGenerationMediaType }>
 }
 
-/** Register the paid generation tools and the read-only job query on the current scope.
- * @param ctx - Tool scope; `museSpend` and `approval` are read when present.
- * @param client - Current-login gateway transport.
- * @param options - Item and concurrency limits.
+/** Host services a save runs FFprobe and FFmpeg through. */
+interface CommandServices {
+  readonly subprocess: Context['subprocess']
+  readonly sandbox: Context['sandbox'] | undefined
+}
+
+/** Where and how one save runs its media commands. */
+interface CommandPlace {
+  readonly services: CommandServices
+  readonly policy: SandboxExecutionPolicy
+  /** Real path of the Session working directory, used as the child's working directory. */
+  readonly cwd: string
+  readonly options: MuseGenerationToolOptions
+}
+
+/** File extension for a saved output: from the signed MIME type when it is known, otherwise from the output type. */
+function extensionFor(mime: string | undefined, type: MuseGenerationMediaType): string {
+  const essence = mime?.split(';', 1)[0]?.trim().toLowerCase()
+  return (essence === undefined ? undefined : EXTENSIONS.get(essence)) ?? TYPE_EXTENSIONS[type]
+}
+
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && 'code' in error ? error.code : undefined
+}
+
+async function removeTemporary(path: string): Promise<void> {
+  try { await unlink(path) }
+  catch (_error) { /* The temporary file was never created or was already published and removed. */ }
+}
+
+/** Create `segments` below the real working directory one level at a time; a level resolving outside it is refused. */
+async function saveFolder(root: string, segments: readonly string[]): Promise<string> {
+  let current = root
+  for (const segment of segments) {
+    const next = join(current, segment)
+    try { await mkdir(next) }
+    catch (error) { if (errorCode(error) !== 'EEXIST') throw new SaveError('write-failed') }
+    current = await realpath(next)
+    if (!within(root, current)) throw new MuseGenerationError('invalid-input', '只能保存到当前工作目录里。')
+    if (!(await stat(current)).isDirectory()) throw new SaveError('write-failed')
+  }
+  return current
+}
+
+/**
+ * Stream one signed output into a new file within the byte cap. The storage host receives no Muse cookie; the
+ * signature in the link authorizes this one object, and the link never leaves this function.
+ * @returns Bytes written.
  */
-export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'upload'>,
+async function download(signed: MuseGenerationMediaLink, path: string, options: MuseGenerationToolOptions,
+  caller: AbortSignal): Promise<number> {
+  if (signed.bytes !== undefined && signed.bytes > options.maxDownloadBytes) throw new SaveError('file-too-large')
+  const signal = AbortSignal.any([caller, AbortSignal.timeout(options.downloadTimeoutMs)])
+  let response: Response
+  try { response = await fetch(signed.url, { redirect: 'error', signal }) }
+  catch (_error) { caller.throwIfAborted(); throw new SaveError('download-failed') }
+  const body = response.body
+  try {
+    if (!response.ok || body === null) throw new SaveError('download-failed')
+    if (Number(response.headers.get('content-length')) > options.maxDownloadBytes) throw new SaveError('file-too-large')
+    const file = await open(path, 'wx').catch((_error: unknown) => { throw new SaveError('write-failed') })
+    let bytes = 0
+    try {
+      const reader = body.getReader()
+      try {
+        for (;;) {
+          const chunk = await reader.read().catch((_error: unknown) => { caller.throwIfAborted(); throw new SaveError('download-failed') })
+          if (chunk.done) break
+          bytes += chunk.value.byteLength
+          if (bytes > options.maxDownloadBytes) throw new SaveError('file-too-large')
+          for (let offset = 0; offset < chunk.value.byteLength;) {
+            const written = await file.write(chunk.value, offset).catch((_error: unknown) => { throw new SaveError('write-failed') })
+            offset += written.bytesWritten
+          }
+        }
+      } finally {
+        try { await reader.cancel() } catch (_error) { /* A failed transfer can reject cancellation after the original error. */ }
+        reader.releaseLock()
+      }
+    } finally { await file.close() }
+    if (bytes === 0 || (signed.bytes !== undefined && bytes !== signed.bytes)) throw new SaveError('download-failed')
+    return bytes
+  } finally {
+    if (body !== null && !body.locked) {
+      try { await body.cancel() } catch (_error) { /* A consumed or failed body may reject cancellation. */ }
+    }
+  }
+}
+
+/**
+ * Run one FFprobe or FFmpeg command through the managed subprocess service, confined by the Session's file policy.
+ * @returns Collected stdout after a clean exit, or undefined when the command failed or ran out of time.
+ */
+async function mediaCommand(place: CommandPlace, argv: readonly string[], caller: AbortSignal): Promise<string | undefined> {
+  const signal = AbortSignal.any([caller, AbortSignal.timeout(place.options.commandTimeoutMs)])
+  let command = argv
+  if (place.policy.mode !== 'danger-full-access') {
+    if (place.services.sandbox === undefined) throw new SaveError('sandbox-unavailable')
+    command = (await place.services.sandbox.confine(argv, { ...place.policy, mode: place.policy.mode }, signal)).argv
+  }
+  const output = { maxBytes: place.options.maxOutputBytes }
+  const child = place.services.subprocess.spawn({ argv: command, cwd: place.cwd, signal, graceMs: place.options.graceMs,
+    stdio: { stdin: 'ignore', stdout: output, stderr: output } })
+  try {
+    const outcome = await child.done
+    caller.throwIfAborted()
+    const stdout = child.collected.stdout?.readFrom(0)
+    return outcome.exitCode === 0 && outcome.signal === null && stdout !== undefined && !stdout.lossy ? stdout.text : undefined
+  } finally { child.terminate(); await child.waitForExit() }
+}
+
+/** Mux the picture of `video` with the first audio stream of `audio` into `output`; audio is copied, or encoded as AAC if copying fails. */
+async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, audio: string, output: string,
+  signal: AbortSignal): Promise<boolean> {
+  for (const codec of ['copy', 'aac']) {
+    const done = await mediaCommand(place, [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-i', video,
+      '-protocol_whitelist', 'file', '-i', audio, '-map', '0:v:0', '-map', '1:a:0?', '-c:v', 'copy', '-c:a', codec, '-shortest', output], signal)
+    if (done !== undefined) return true
+    await removeTemporary(output)
+  }
+  return false
+}
+
+/** Saved file of one output: its path relative to the working directory, its size and what happened to its sound. */
+type SavedFile = { index: number; ref: MuseGenerationRef; path: string; bytes: number; audio?: 'restored' | 'source-has-no-audio' | 'failed' }
+  | { index: number; ref: MuseGenerationRef; code: SaveCode }
+
+/** Register the paid generation tools and the job query with its save action on the current scope.
+ * @param ctx - Tool scope; `museSpend`, `approval`, `subprocess`, `sandboxPolicy` and `sandbox` are read when a call needs them.
+ * @param client - Current-login gateway transport.
+ * @param options - Item, concurrency, download and media-command limits and the default save folder.
+ */
+export function mountMuseGenerationTools(ctx: Context,
+  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'upload' | 'media' | 'models'>,
   options: MuseGenerationToolOptions): void {
+  // Unload aborts active saves and waits until their downloads and child processes have settled.
+  const stop = new AbortController()
+  const saving = new Set<Promise<JsonValue>>()
+  ctx.effect(() => async () => { stop.abort(); await Promise.allSettled([...saving]) }, 'muse-account: settle generation saves')
+
   /** Ask the owner when the spending rule says so; returns whether a card was answered yes, or the refusal. */
   async function spend(exec: ToolRunContext, reason: string, fen: number | null): Promise<{ carded: boolean } | { refused: string }> {
     const gate = ctx.get('museSpend') as SpendGate | undefined
@@ -154,15 +350,20 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
     const quotes: MuseGenerationQuote[] = await pool(bodies, options.concurrency,
       async body => await client.quote(operation, body, exec.signal))
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
-    if (quoteOnly) return json({ state: 'quote', fen: total, items: quotes.map((item, index) => ({ index: index + 1, fen: item.fen, basis: item.basis })) })
-    const decision = await spend(exec, `${label}，共 ${planned.length} 条，报价 ${yuan(total)}。`, total)
+    const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
+      basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
+    if (quoteOnly) return json({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced })
+    const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
+    const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
+      total)
     if ('refused' in decision) return json({ state: 'not-confirmed', reason: decision.refused })
     exec.signal.throwIfAborted()
     const outcomes = await pool(bodies, options.concurrency, async (body, index) => {
       const key = brandString<MuseGenerationRequestId>(planned.length === 1 ? base : `${base}-${index + 1}`)
       try {
         const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal)
-        return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state }
+        const { index: _index, ...quoted } = priced[index] ?? { index }
+        return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
         exec.signal.throwIfAborted()
         const { guidance: _guidance, ...rest } = failed(error)
@@ -173,14 +374,97 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
     return json({
       state: accepted === outcomes.length ? 'submitted' : accepted === 0 ? 'failed' : 'partial',
       fen: total, carded: decision.carded, jobs: outcomes,
-      guidance: 'Follow each job_id with generation_job. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
+      guidance: 'Follow each job_id with generation_job; get reports the model that actually made the result and the actual cost. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
+    })
+  }
+
+  /**
+   * Download a done job's outputs into `<dir>/<job_id>/<n>.<ext>` inside the working directory. Each output is written to a
+   * temporary file in the same folder and hard-linked to its name only when complete, so an existing file is never replaced.
+   */
+  async function save(exec: ToolRunContext,
+    args: { job_id?: string | undefined; dir?: string | undefined; audio_from?: string | undefined }): Promise<JsonValue> {
+    if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'save 需要 job_id。')
+    const agent = exec.agent, cwd = agent?.session.header.cwd
+    if (agent === undefined || cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里保存文件。')
+    const target = resolve(cwd, args.dir ?? options.directory)
+    if (!within(cwd, target)) throw new MuseGenerationError('invalid-input', '只能保存到当前工作目录里。')
+    const source = args.audio_from === undefined ? undefined : workspacePath(cwd, args.audio_from, '只能使用当前工作目录里的文件。')
+    const subprocess = ctx.get('subprocess'), sandboxPolicy = ctx.get('sandboxPolicy')
+    if (subprocess === undefined || sandboxPolicy === undefined) throw new SaveError('unavailable')
+    const services: CommandServices = { subprocess, sandbox: ctx.get('sandbox') }
+    // The Host writes these files itself, so the Session's file policy is checked here; FFmpeg runs confined by it.
+    const policy = sandboxPolicy.resolve({ session: agent.session })
+    if (policy.mode === 'read-only') throw new SaveError('read-only')
+    if (source !== undefined && policy.mode !== 'danger-full-access' && services.sandbox === undefined) {
+      throw new SaveError('sandbox-unavailable')
+    }
+    const root = await realpath(cwd).catch((_error: unknown) => { throw new MuseGenerationError('invalid-input', '工作目录不存在。') })
+    let audio: string | undefined
+    if (source !== undefined) {
+      const real = await realpath(source).catch((_error: unknown) => undefined)
+      if (real === undefined || !within(root, real) || !(await stat(real)).isFile()) {
+        throw new MuseGenerationError('invalid-input', `找不到工作目录里的文件 ${basename(source)}。`)
+      }
+      audio = real
+    }
+    const signal = AbortSignal.any([exec.signal, stop.signal])
+    const job = await client.job(brandString<MuseGenerationJobId>(args.job_id), signal)
+    if (job.state !== 'done') throw new MuseGenerationError('not-ready', `任务状态是 ${job.state}。`)
+    if (audio !== undefined && (job.outputs.length !== 1 || job.outputs[0]?.type !== 'video')) {
+      throw new MuseGenerationError('invalid-input', 'audio_from 只能用于只有一个视频结果的任务。')
+    }
+    const place: CommandPlace = { services, policy, cwd: root, options }
+    let sound: { ffmpeg: string; audio: string } | 'source-has-no-audio' | undefined
+    if (audio !== undefined) {
+      const ffprobe = await subprocess.resolveExecutable(options.ffprobePath, undefined, signal)
+      const streams = await mediaCommand(place, [ffprobe, '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'a',
+        '-show_entries', 'stream=index', '-of', 'csv=p=0', audio], signal)
+      if (streams === undefined) throw new MuseGenerationError('invalid-input', `${basename(audio)} 不是能读取的视频。`)
+      sound = streams.trim() === '' ? 'source-has-no-audio'
+        : { ffmpeg: await subprocess.resolveExecutable(options.ffmpegPath, undefined, signal), audio }
+    }
+    // Windows file names cannot hold ':', which a job ID may contain.
+    const segments = relative(cwd, target).split(sep).filter(segment => segment !== '')
+    const folder = await saveFolder(root, [...segments, args.job_id.replaceAll(':', '_')])
+    const links = await client.media(job.outputs.map(output => output.ref), signal)
+    const files = await pool(job.outputs, options.concurrency, async (output, index): Promise<SavedFile> => {
+      const signed = links[index]
+      try {
+        if (signed === undefined) throw new SaveError('unavailable')
+        if (!('url' in signed)) throw new SaveError(SIGNING_REFUSALS[signed.code] ?? 'unavailable')
+        const name = `${index + 1}${extensionFor(signed.mime, output.type)}`
+        const final = join(folder, name)
+        if (await lstat(final).then(() => true, (_error: unknown) => false)) throw new SaveError('exists')
+        const nonce = randomUUID(), downloaded = join(folder, `.${name}.${nonce}.part`), muxed = join(folder, `.${nonce}.${name}`)
+        try {
+          let bytes = await download(signed, downloaded, options, signal), published = downloaded
+          let restored: 'restored' | 'failed' | undefined
+          if (typeof sound === 'object') {
+            restored = await restoreSound(place, sound.ffmpeg, downloaded, sound.audio, muxed, signal) ? 'restored' : 'failed'
+            if (restored === 'restored') { published = muxed; bytes = (await stat(muxed)).size }
+          }
+          try { await hardLink(published, final) }
+          catch (error) { throw new SaveError(errorCode(error) === 'EEXIST' ? 'exists' : 'write-failed') }
+          const state = restored ?? (sound === 'source-has-no-audio' ? sound : undefined)
+          return { index: index + 1, ref: output.ref, path: relative(root, final), bytes, ...(state === undefined ? {} : { audio: state }) }
+        } finally { await Promise.all([removeTemporary(downloaded), removeTemporary(muxed)]) }
+      } catch (error) {
+        exec.signal.throwIfAborted()
+        return { index: index + 1, ref: output.ref, code: error instanceof SaveError ? error.code : 'unavailable' }
+      }
+    })
+    const saved = files.filter(file => 'path' in file).length
+    return json({
+      state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files,
+      guidance: 'Paths are relative to the working folder; present shows a saved file to the person. An item with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. audio source-has-no-audio or failed means that saved video is silent.',
     })
   }
 
   const project = { type: 'string', description: 'Project folder name recorded with the job. Defaults to the conversation\'s working folder name.' } as const
   const requestId = { type: 'string', description: 'Stable submission key (letters, digits, . _ : -). Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
   const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them.' } as const
-  const model = { type: 'string', description: 'Model ID; omission uses the gateway default for this operation.' } as const
+  const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
   const ratio = { type: 'string', enum: [...RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
   const defaultProject = (exec: ToolRunContext, value: string | undefined) => {
     const cwd = exec.agent?.session.header.cwd
@@ -191,7 +475,7 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: 'Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Returns one job per item; results are refs that generation_job reads. quote:true prices the call without spending.',
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price; results are refs that generation_job reads. quote:true prices the call without spending.`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -211,19 +495,19 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
           return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
             ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
             ...(item.based_on === undefined ? {} : { based_on: ref(item.based_on) }),
-            ...(args.model === undefined ? {} : { model: args.model }), ...defaultProject(exec, args.project) },
+            model: args.model ?? options.imageModel, ...defaultProject(exec, args.project) },
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
-        return await run(exec, 'image', `生图（${args.model ?? '默认模型'}）`, args.request_id, planned, args.quote === true)
+        return await run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'video_generate', deferLoading: true,
-    description: 'Generate video clips through the company gateway, charged to the signed-in person. Each item is one clip: a prompt, optional reference images (result refs or image files in the working folder), an optional first frame, aspect ratio, duration and resolution. Returns one job per item; clips take minutes, follow them with generation_job. quote:true prices the call without spending.',
+    description: 'Generate video clips through the company gateway, charged to the signed-in person. Each item is one clip: a prompt, optional reference images (result refs or image files in the working folder), an optional first frame, aspect ratio, duration and resolution. model names the exact video model and is always the one used; a failed model is never replaced automatically. Without model, nothing is generated and the result lists the video models with prices and status so the person can choose. Returns one job per item with the quoted model and price; clips take minutes, follow them with generation_job. quote:true prices the call without spending.',
     parameters: {
-      request_id: requestId, quote, model, project,
+      request_id: requestId, quote, model: { type: 'string', description: 'Exact video model ID, used as named.' }, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
         prompt: { type: 'string', required: true },
         refs: { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' },
@@ -240,6 +524,12 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
     presentCall: args => ({ card: 'generic', title: `${args.items.length} video clip(s)`, kind: 'execute' }),
     async execute(args, exec) {
       try {
+        if (args.model === undefined) {
+          const offered = await client.models(exec.signal)
+          return json({ state: 'needs-settings', models: offered.video.models,
+            guidance: 'No video model was named, so nothing was generated or charged. Ask the person which model, resolution, aspect ratio, seconds per shot and sound to use, then call again with them.' })
+        }
+        const videoModel = args.model
         const planned = args.items.map((item) => {
           if (item.first_frame !== undefined && item.first_frame_file !== undefined) throw new MuseGenerationError('invalid-input', '首帧只能给编号或文件其中一个。')
           if (item.duration_sec !== undefined && !(item.duration_sec > 0 && item.duration_sec <= 60)) throw new MuseGenerationError('invalid-input', 'duration_sec 要在 0–60 秒之间。')
@@ -250,11 +540,11 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
             ...(item.resolution === undefined ? {} : { resolution: item.resolution }),
             ...(item.audio === undefined ? {} : { audio: item.audio }),
             ...(item.based_on === undefined ? {} : { based_on: ref(item.based_on) }),
-            ...(args.model === undefined ? {} : { model: args.model }), ...defaultProject(exec, args.project) },
+            model: videoModel, ...defaultProject(exec, args.project) },
           files: [...(item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })),
             ...(item.first_frame_file === undefined ? [] : [{ path: item.first_frame_file, field: 'first_frame' as const, kind: 'image' as const }])] }
         })
-        return await run(exec, 'video', `生视频（${args.model ?? '默认模型'}）`, args.request_id, planned, args.quote === true)
+        return await run(exec, 'video', '生视频', args.request_id, planned, args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
     },
   }))
@@ -317,10 +607,12 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: 'Read generation jobs. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head and cost. list pages one person\'s jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues. Reading never submits or spends.',
+    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
     parameters: {
-      action: { type: 'string', enum: ['get', 'list'], required: true },
-      job_id: { type: 'string', description: 'Required by get.' },
+      action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
+      job_id: { type: 'string', description: 'Required by get and save.' },
+      dir: { type: 'string', description: `Folder in the working folder that save writes under; default ${options.directory}.` },
+      audio_from: { type: 'string', description: 'Video file in the working folder whose sound save puts into the saved video.' },
       state: { type: 'string', enum: [...STATES] }, kind: { type: 'string', enum: [...KINDS] },
       from: { type: 'string', description: 'ISO 8601 start time with time zone.' }, to: { type: 'string', description: 'ISO 8601 end time with time zone.' },
       cursor: { type: 'string', description: 'next from the previous page, unchanged.' },
@@ -329,9 +621,17 @@ export function mountMuseGenerationTools(ctx: Context, client: Pick<MuseGenerati
       project: { type: 'string' }, limit: { type: 'integer', description: 'Rows per page, 1–50, default 20.' },
     },
     output: outputSpec,
-    presentCall: args => ({ card: 'generic', title: args.job_id ?? 'jobs', kind: 'read' }),
+    presentCall: args => args.action === 'save'
+      ? { card: 'generic', title: `Save ${args.job_id ?? 'job'}`, kind: 'edit' }
+      : { card: 'generic', title: args.job_id ?? 'jobs', kind: 'read' },
     async execute(args, exec) {
       try {
+        if (args.action === 'save') {
+          const operation = save(exec, args)
+          saving.add(operation)
+          try { return await operation } finally { saving.delete(operation) }
+        }
+        if (args.action === 'models') return json({ state: 'ok', ...await client.models(exec.signal) })
         if (args.action === 'get') {
           if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id。')
           return json({ state: 'ok', job: await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal) })

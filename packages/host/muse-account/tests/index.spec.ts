@@ -155,6 +155,25 @@ it('keeps company media opt-in and validates its destination and resource limits
     .rejects.toThrow('mediaTools requires fs, subprocess and sandboxPolicy providers')
 })
 
+it('validates the generation save folder and mounts generation tools only with their local providers', async () => {
+  expect(Config({ baseUrl })).toMatchObject({ generationTools: false, generationDirectory: 'source/media/generated',
+    generationMaxDownloadBytes: 2_147_483_648, generationDownloadTimeoutMs: 1_800_000 })
+  for (const generationDirectory of ['../outside', '/absolute', 'source//media', 'source/../media', 'source\\media']) {
+    expect(() => Config({ baseUrl, generationDirectory })).toThrow()
+  }
+  for (const generationMaxDownloadBytes of [0, -1, 1.5, Infinity]) expect(() => Config({ baseUrl, generationMaxDownloadBytes })).toThrow()
+  const missing = await fixture()
+  await expect(apply(missing.ctx, Config({ baseUrl, accountHome: missing.home, generationTools: true })))
+    .rejects.toThrow('generationTools requires subprocess and sandboxPolicy providers')
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, generationDirectory: 'media/made' }))
+  const job = ctx.tools.schemas().find(tool => tool.name === 'generation_job')
+  expect(JSON.stringify(job)).toContain('dir defaults to media/made')
+})
+
 it('removes media tools and settles an active helper before its subprocess provider unloads', async () => {
   const home = await mkdtemp(join(tmpdir(), 'muse-media-lifetime-')); homes.push(home)
   const ctx = new Context(); contexts.push(ctx)
