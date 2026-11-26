@@ -84,9 +84,10 @@ describe('desktop development project', () => {
   })
 
   it.each([
-    ['^5.1.0', 'links a forward community dependency to the verified batch instead of the toolchain'],
-    ['^6.0.0', 'rejects an incompatible batch dependency before replacing the existing project'],
-  ])('%s: %s', (nativeVersionRange) => {
+    ['^5.1.0', 'hoisted', 'links a forward community dependency to the verified batch instead of the toolchain'],
+    ['^5.1.0', 'direct', 'links an external dependency installed directly at the workspace root'],
+    ['^6.0.0', 'hoisted', 'rejects an incompatible batch dependency before replacing the existing project'],
+  ])('%s (%s): %s', (nativeVersionRange, layout) => {
     const root = temporaryRoot()
     const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
     const cliDir = join(root, 'cli')
@@ -95,13 +96,16 @@ describe('desktop development project', () => {
     const projectDir = join(root, 'development')
     mkdirSync(cliDir)
     mkdirSync(join(hostDir, 'lib'), { recursive: true })
-    mkdirSync(join(dependencyDir, 'plain-dependency'), { recursive: true })
+    mkdirSync(dependencyDir)
+    const externalModules = layout === 'direct' ? join(repositoryRoot, 'node_modules') : dependencyDir
+    const externalPackage = join(externalModules, 'plain-dependency')
+    mkdirSync(externalPackage, { recursive: true })
     mkdirSync(projectDir)
     writeFileSync(join(cliDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3' }))
     writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3' }))
     writeFileSync(join(hostDir, 'lib/index.js'), '')
-    writeFileSync(join(dependencyDir, 'plain-dependency/package.json'), JSON.stringify({ name: 'plain-dependency', version: '1.0.0', main: 'index.js' }))
-    writeFileSync(join(dependencyDir, 'plain-dependency/index.js'), 'module.exports = 1\n')
+    writeFileSync(join(externalPackage, 'package.json'), JSON.stringify({ name: 'plain-dependency', version: '1.0.0', main: 'index.js' }))
+    writeFileSync(join(externalPackage, 'index.js'), 'module.exports = 1\n')
     const source = join(repositoryRoot, 'third_party/plugins')
     const toolchainIm = join(source, 'toolchain/node_modules/@xmanrui/dsh-im')
     mkdirSync(toolchainIm, { recursive: true })

@@ -247,7 +247,7 @@ macOS 开发启动器会持久保存已准备的 primary runtime 路径和显式
 pnpm run dev:desktop
 ```
 
-社区插件之间的依赖必须匹配同批已校验 tarball 的版本。所有归档和依赖版本均在替换一次性项目之前检查。
+社区插件之间的依赖必须匹配同批已校验 tarball 的版本。启动器也接受直接安装在工作区根目录且版本匹配的外部依赖。所有归档和依赖版本均在替换一次性项目之前检查。
 
 开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。`MUSE_HOME` 默认使用该 Harness home；显式 `DSH_HOME`、`MUSE_HOME` 或 `DSH_DESKTOP_USER_DATA_DIR` 分别选择对应位置。macOS 启动的 `Muse Dev.app` 使用隔离的 bundle 标识，并在应用元数据中记录 Muse 产品版本。Renderer DevTools 默认自动打开，Main、Renderer 和 dsh Host 调试端口依次为 9229、9222 和 9230。`DSH_DESKTOP_MAIN_INSPECT_PORT`、`DSH_DESKTOP_RENDERER_DEBUG_PORT` 与 `DSH_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`DSH_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
 

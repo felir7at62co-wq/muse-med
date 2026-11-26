@@ -247,7 +247,7 @@ The development application menu offers Reload Page (Cmd+R on macOS, Ctrl+R else
 pnpm run dev:desktop
 ```
 
-Dependencies between community plugins must match versions in the validated tarball batch. All archives and dependency versions are checked before replacing the disposable project.
+Dependencies between community plugins must match versions in the validated tarball batch. The launcher also accepts version-matched external dependencies installed directly at the workspace root. It checks all archives and versions before replacing the disposable project.
 
 Development Harness state defaults to `apps/desktop/.desktop-build/development/home`, the disposable npm project lives at `apps/desktop/.desktop-build/development/project`, and Electron browser data lives at `apps/desktop/.desktop-build/development/electron-user-data`. `MUSE_HOME` defaults to that Harness home; an explicit `DSH_HOME`, `MUSE_HOME`, or `DSH_DESKTOP_USER_DATA_DIR` independently selects the corresponding location. macOS launches `Muse Dev.app` with an isolated bundle identifier and the Muse product version in its application metadata. Renderer DevTools opens automatically; Main, Renderer, and dsh Host debugging listen on ports 9229, 9222, and 9230. `DSH_DESKTOP_MAIN_INSPECT_PORT`, `DSH_DESKTOP_RENDERER_DEBUG_PORT`, and `DSH_DESKTOP_HOST_INSPECT_PORT` replace those ports, while `DSH_DESKTOP_OPEN_DEVTOOLS=0` keeps the detached Renderer tools closed.
 
