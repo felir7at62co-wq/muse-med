@@ -50,9 +50,15 @@ test('the stop list carries every quota for the quota view, and a bad quotas sec
   await writeFile(file,JSON.stringify({version:1,generated_at:clock,blocked:[],quotas}));clock+=30000;
   assert.equal((await list.quota('u2')).limitFen,50000,`a malformed quotas section keeps the last good list: ${JSON.stringify(quotas)}`);
  }
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,blocked:[{account:'u5',quota_fen:100,used_fen:120,reason:'这个月的额度用完了，找组长 王五 加',kind:'used_up',lead_name:'王五'},
+  {account:'u6',reason:'停用',kind:'other',lead_name:'x'.repeat(41)},{account:'u7',reason:'停用',lead_name:'名\u0007字'}],quotas:{u2:{quota_fen:50000,used_fen:1234}}}));clock+=30000;
+ assert.deepEqual(await list.check('u5'),{reason:'这个月的额度用完了，找组长 王五 加',limitFen:100,usedFen:120,kind:'used_up',leadName:'王五'});
+ assert.deepEqual(await list.check('u6'),{reason:'停用'},'an unknown kind and an overlong name are left out');
+ assert.deepEqual(await list.check('u7'),{reason:'停用'},'a name with a control character is left out');
+ const u5=await list.quota('u5');assert.deepEqual({kind:u5.kind,leadName:u5.leadName,blocked:u5.blocked},{kind:'used_up',leadName:'王五',blocked:true});
  clock+=600001;
- const old=await list.quota('u1');
- assert.deepEqual({stale:old.stale,blocked:old.blocked,limitFen:old.limitFen},{stale:true,blocked:false,limitFen:1000},'stale-open blocks nobody but still shows the last amounts');
+ const old=await list.quota('u5');
+ assert.deepEqual({stale:old.stale,blocked:old.blocked,limitFen:old.limitFen,kind:old.kind},{stale:true,blocked:false,limitFen:100,kind:undefined},'stale-open blocks nobody but still shows the last amounts');
 });
 
 test('stop list stays in force when stale-open is off',async t=>{

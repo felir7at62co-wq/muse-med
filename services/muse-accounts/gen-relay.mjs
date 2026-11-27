@@ -133,6 +133,7 @@ export function resolveGenConfig(env,{accountFile}){
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
 const invalid=reason=>new HttpError(400,'invalid_request',reason);
+const quotaLabels=stop=>({...stop.kind?{quota_kind:stop.kind}:{},...stop.leadName?{lead_name:stop.leadName}:{}});
 const notAvailable=(what,entry)=>new HttpError(400,'model_unavailable',`${what}模型 ${entry.id} 暂不可用：${entry.unavailable.reason}`);
 const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':plain(value)?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
 const sha256=text=>createHash('sha256').update(text).digest('hex');
@@ -604,7 +605,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   }
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,body,session,{quote:false});
-  const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{});
+  const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
   const id='gj_'+hex(),time=now();
@@ -728,7 +729,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   rate('quota',session.id,60);
   const q=stopList?await stopList.quota(session.id):{month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true};
   answer(200,{period:'month',month:q.month,limit_fen:q.limitFen,used_fen:q.usedFen,left_fen:q.limitFen===null?null:Math.max(0,q.limitFen-(q.usedFen??0)),
-   blocked:q.blocked,...q.blocked?{reason:q.reason}:{},as_of:iso(q.generatedAt),stale:q.stale});
+   blocked:q.blocked,...q.blocked?{reason:q.reason,...quotaLabels(q)}:{},as_of:iso(q.generatedAt),stale:q.stale});
  }
  async function modelList(session,answer){
   rate('models',session.id,60);

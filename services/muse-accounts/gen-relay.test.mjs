@@ -178,8 +178,8 @@ test('image timeouts move on with a possible double charge; refusals, explicit m
 test('the quota stop refuses submits with its reason and leaves reads alone',async t=>{
  const reason='你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度';
  const at=1_795_000_000_000;
- const s=await setup(t,{stopList:{check:async id=>id==='blocked'?{reason}:id==='counted'?{reason,limitFen:1000,usedFen:1200}:null,
-  quota:async id=>id==='counted'?{month:'2026-11',limitFen:1000,usedFen:1200,blocked:true,reason,generatedAt:at,stale:false}:{month:'2026-11',limitFen:id==='set'?50000:null,usedFen:id==='set'?1234:null,blocked:false,generatedAt:at,stale:false}}});
+ const s=await setup(t,{stopList:{check:async id=>id==='blocked'?{reason}:id==='counted'?{reason,limitFen:1000,usedFen:1200,kind:'used_up',leadName:'王五'}:null,
+  quota:async id=>id==='counted'?{month:'2026-11',limitFen:1000,usedFen:1200,blocked:true,reason,kind:'used_up',leadName:'王五',generatedAt:at,stale:false}:{month:'2026-11',limitFen:id==='set'?50000:null,usedFen:id==='set'?1234:null,blocked:false,generatedAt:at,stale:false}}});
  const refused=await s.call('POST','/api/muse/gen/image',{account:'blocked',body:{request_id:'q1',prompt:PROMPT,carded:false}});
  assert.equal(refused.status,402);assert.deepEqual(refused.body,{code:'quota_exhausted',reason});
  assert.equal(s.jubian.calls.length,0);
@@ -187,9 +187,9 @@ test('the quota stop refuses submits with its reason and leaves reads alone',asy
  assert.equal((await s.call('POST','/api/muse/gen/image/quote',{account:'blocked',body:{prompt:PROMPT}})).status,200);
  assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'q1',prompt:PROMPT,carded:false}})).status,202);
  const counted=await s.call('POST','/api/muse/gen/image',{account:'counted',body:{request_id:'q2',prompt:PROMPT,carded:false}});
- assert.equal(counted.status,402);assert.deepEqual(counted.body,{code:'quota_exhausted',reason,limit_fen:1000,left_fen:0});
+ assert.equal(counted.status,402);assert.deepEqual(counted.body,{code:'quota_exhausted',reason,limit_fen:1000,left_fen:0,quota_kind:'used_up',lead_name:'王五'});
  const view=async account=>(await s.call('GET','/api/muse/gen/quota',{account})).body;
- assert.deepEqual(await view('counted'),{period:'month',month:'2026-11',limit_fen:1000,used_fen:1200,left_fen:0,blocked:true,reason,as_of:new Date(at).toISOString(),stale:false});
+ assert.deepEqual(await view('counted'),{period:'month',month:'2026-11',limit_fen:1000,used_fen:1200,left_fen:0,blocked:true,reason,quota_kind:'used_up',lead_name:'王五',as_of:new Date(at).toISOString(),stale:false});
  assert.deepEqual(await view('set'),{period:'month',month:'2026-11',limit_fen:50000,used_fen:1234,left_fen:48766,blocked:false,as_of:new Date(at).toISOString(),stale:false});
  assert.deepEqual(await view('free'),{period:'month',month:'2026-11',limit_fen:null,used_fen:null,left_fen:null,blocked:false,as_of:new Date(at).toISOString(),stale:false});
  assert.equal((await s.call('POST','/api/muse/gen/quota',{account:'free',body:{}})).status,405);
