@@ -20,6 +20,7 @@ export const JA = {
   "Show a QR code": "QR コードを表示",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "スマートフォンとこのコンピューターの間で暗号化されたメッセージを中継するサーバーです。内容は読めません。",
   "The code works once. It stops working in {count} min.": "このコードは 1 回だけ使えます。{count} 分後に無効になります。",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "ブラウザの引き継ぎへの返答はすでに受け付けられている可能性がありますが、保存は確認できていません。新しいリクエストを送る前に会話を確認してください。",
   "Turn on phone access first": "先にスマートフォンからのアクセスをオンにしてください",
   "The Server address must start with ws:// or wss://": "サーバーのアドレスは ws:// または wss:// で始める必要があります",
   "Enter the Server address first": "先にサーバーのアドレスを入力してください",

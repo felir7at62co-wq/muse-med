@@ -20,6 +20,7 @@ export const KO = {
   "Show a QR code": "QR 코드 표시",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "휴대폰과 이 컴퓨터 사이에서 암호화된 메시지를 전달하는 중계 서버입니다. 내용은 읽을 수 없습니다.",
   "The code works once. It stops working in {count} min.": "이 코드는 한 번만 사용할 수 있으며 {count}분 후에 만료됩니다.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "브라우저 인계 답변이 이미 접수되었을 수 있지만 저장은 확인되지 않았습니다. 새 요청을 보내기 전에 대화를 확인하세요.",
   "Turn on phone access first": "먼저 휴대폰 접근을 켜세요",
   "The Server address must start with ws:// or wss://": "서버 주소는 ws:// 또는 wss://로 시작해야 합니다",
   "Enter the Server address first": "먼저 서버 주소를 입력하세요",

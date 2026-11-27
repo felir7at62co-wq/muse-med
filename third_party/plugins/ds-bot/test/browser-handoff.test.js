@@ -329,22 +329,58 @@ test('browser-give-back refuses a stale call, an unknown outcome, and an unknown
   assert.equal(sent.length, 0)
 })
 
-test('browser-give-back restores the hold when the Bot cannot be told', async (t) => {
+test('browser-give-back keeps the hold when the Bot cannot be prepared, so the answer can be sent again', async (t) => {
+  const { rt, call, sent, stop } = start()
+  t.after(stop)
+  await rt.load()
+
+  rt.browserChannel.setHold('b2', BOT_HOLD)
+  const resolve = rt.resolveAgent
+  rt.resolveAgent = async () => { throw new Error('The Bot is starting') }
+  const failed = await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })
+  assert.equal(failed.ok, false)
+  assert.deepEqual(rt.browserChannel.holdOf('b2'), BOT_HOLD)
+  assert.equal(sent.length, 0)
+
+  rt.resolveAgent = resolve
+  assert.equal((await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })).value, true)
+  assert.equal(rt.browserChannel.holdOf('b2'), null)
+  assert.equal(sent.length, 1)
+})
+
+test('browser-give-back turns away an answer whose handoff changed while the Bot was prepared', async (t) => {
+  const { rt, call, sent, stop } = start()
+  t.after(stop)
+  await rt.load()
+
+  const next = { ...BOT_HOLD, callId: 'call-2' }
+  rt.browserChannel.setHold('b2', BOT_HOLD)
+  rt.ensureCapabilities = async () => { rt.browserChannel.setHold('b2', next) }
+  const stale = await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })
+  assert.equal(stale.ok, false)
+  assert.equal(stale.error.code, 'bot/stale')
+  assert.deepEqual(rt.browserChannel.holdOf('b2'), next)
+  assert.equal(sent.length, 0)
+})
+
+test('browser-give-back whose answer may already be queued says so, and never lets a second answer through', async (t) => {
   const { rt, call, sent, failFlush, stop } = start()
   t.after(stop)
   await rt.load()
 
   rt.browserChannel.setHold('b2', BOT_HOLD)
-  failFlush(new Error('flush failed'))
+  failFlush(new Error('flush failed at /private/state'))
   const failed = await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })
   assert.equal(failed.ok, false)
-  assert.match(failed.error.message, /flush failed/)
-  assert.deepEqual(rt.browserChannel.holdOf('b2'), BOT_HOLD)
+  assert.equal(failed.error.code, 'bot/handoff-unconfirmed')
+  assert.match(failed.error.message, /may already be queued; saving is unconfirmed/)
+  assert.doesNotMatch(JSON.stringify(failed), /flush failed|private/)
+  assert.equal(rt.browserChannel.holdOf('b2'), null)
+  assert.equal(sent.length, 1)
 
   failFlush(undefined)
-  sent.length = 0
-  assert.equal((await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })).value, true)
-  assert.equal(rt.browserChannel.holdOf('b2'), null)
+  const again = await call('browser-give-back', { botId: 'b2', callId: 'call-1', outcome: 'done' })
+  assert.equal(again.error.code, 'bot/forbidden')
   assert.equal(sent.length, 1)
 })
 

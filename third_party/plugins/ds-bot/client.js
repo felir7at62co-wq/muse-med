@@ -144,6 +144,7 @@ var JA = {
   "Show a QR code": "QR コードを表示",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "スマートフォンとこのコンピューターの間で暗号化されたメッセージを中継するサーバーです。内容は読めません。",
   "The code works once. It stops working in {count} min.": "このコードは 1 回だけ使えます。{count} 分後に無効になります。",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "ブラウザの引き継ぎへの返答はすでに受け付けられている可能性がありますが、保存は確認できていません。新しいリクエストを送る前に会話を確認してください。",
   "Turn on phone access first": "先にスマートフォンからのアクセスをオンにしてください",
   "The Server address must start with ws:// or wss://": "サーバーのアドレスは ws:// または wss:// で始める必要があります",
   "Enter the Server address first": "先にサーバーのアドレスを入力してください",
@@ -2724,6 +2725,7 @@ var KO = {
   "Show a QR code": "QR 코드 표시",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "휴대폰과 이 컴퓨터 사이에서 암호화된 메시지를 전달하는 중계 서버입니다. 내용은 읽을 수 없습니다.",
   "The code works once. It stops working in {count} min.": "이 코드는 한 번만 사용할 수 있으며 {count}분 후에 만료됩니다.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "브라우저 인계 답변이 이미 접수되었을 수 있지만 저장은 확인되지 않았습니다. 새 요청을 보내기 전에 대화를 확인하세요.",
   "Turn on phone access first": "먼저 휴대폰 접근을 켜세요",
   "The Server address must start with ws:// or wss://": "서버 주소는 ws:// 또는 wss://로 시작해야 합니다",
   "Enter the Server address first": "먼저 서버 주소를 입력하세요",
@@ -5346,6 +5348,7 @@ var ES = {
   "Show a QR code": "Mostrar un código QR",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "El servidor de retransmisión que pasa los mensajes cifrados entre tu teléfono y este ordenador. No puede leerlos.",
   "The code works once. It stops working in {count} min.": "El código sirve una sola vez. Caduca en {count} min.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "Es posible que la respuesta a la entrega del navegador ya esté en cola, pero no se ha confirmado que se haya guardado. Revisa la conversación antes de enviar otra solicitud.",
   "Turn on phone access first": "Activa primero el acceso desde el teléfono",
   "The Server address must start with ws:// or wss://": "La dirección del servidor debe empezar por ws:// o wss://",
   "Enter the Server address first": "Introduce primero la dirección del servidor",
@@ -7968,6 +7971,7 @@ var FR = {
   "Show a QR code": "Afficher un code QR",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "Le serveur relais qui transmet les messages chiffrés entre votre téléphone et cet ordinateur. Il ne peut pas les lire.",
   "The code works once. It stops working in {count} min.": "Le code ne sert qu’une fois. Il expire dans {count} min.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "La réponse au transfert du navigateur est peut-être déjà en file d’attente, mais son enregistrement n’est pas confirmé. Vérifiez la conversation avant d’envoyer une autre demande.",
   "Turn on phone access first": "Activez d’abord l’accès depuis le téléphone",
   "The Server address must start with ws:// or wss://": "L’adresse du serveur doit commencer par ws:// ou wss://",
   "Enter the Server address first": "Saisissez d’abord l’adresse du serveur",
@@ -10548,6 +10552,7 @@ var DE = {
   "Show a QR code": "QR-Code anzeigen",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "Der Relay-Server, der verschlüsselte Nachrichten zwischen deinem Telefon und diesem Computer weiterleitet. Er kann sie nicht lesen.",
   "The code works once. It stops working in {count} min.": "Der Code funktioniert einmal. Er läuft in {count} Min. ab.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "Die Antwort auf die Browser-Übergabe ist möglicherweise schon eingereiht, das Speichern ist aber nicht bestätigt. Prüfe den Verlauf, bevor du eine weitere Anfrage sendest.",
   "Turn on phone access first": "Schalte zuerst den Telefonzugriff ein",
   "The Server address must start with ws:// or wss://": "Die Serveradresse muss mit ws:// oder wss:// beginnen",
   "Enter the Server address first": "Gib zuerst die Serveradresse ein",
@@ -15030,6 +15035,7 @@ var HOST_ERRORS = [
   [/^Memory cannot change now: [\s\S]*$/, "现在不能修改记忆：另一个 dsh 正在使用这个 Bot 团队"]
 ];
 var HOST_ZH = {
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "浏览器交接答复可能已被接收，但尚未确认保存成功。发送新请求前，请先检查会话",
   "The Server address must start with ws:// or wss://": "服务器地址必须以 ws:// 或 wss:// 开头",
   "Enter the Server address first": "请先填服务器地址",
   "Turn on phone access first": "请先打开手机访问",

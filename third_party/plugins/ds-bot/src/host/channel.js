@@ -32,6 +32,8 @@ const invalid = message => Object.assign(new Error(message), { code: 'bot/invali
 // any other error is a refusal whose message is meant for the user.
 const isInternal = error => error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError
   || error instanceof SyntaxError || (typeof error?.code === 'string' && /^E[A-Z_]+$/.test(error.code))
+// What the user reads when a handoff answer may already be queued but saving it failed.
+export const HANDOFF_UNCONFIRMED = 'The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.'
 const MEMORY_LIMIT_SCOPES = new Set(['group', 'bot', 'team'])
 const MEMORY_LIMIT_MIN = 1_000
 const MEMORY_LIMIT_MAX = 200_000
@@ -846,21 +848,29 @@ export function install(rt) {
           const hold = rt.browserChannel.holdOf(botId)
           if (hold === null) return fail('This browser is not held', 'bot/forbidden')
           if (body.callId !== undefined && body.callId !== hold.callId) return fail('This handoff is no longer open', 'bot/stale')
-          // Claim the hold before queueing so a second answer is refused.
+          if (hold.callId === undefined) {
+            rt.browserChannel.setHold(botId, null)
+            return ok(true)
+          }
+          // The answer goes back to the thread that raised the handoff: a background
+          // part the user was not reading must not be answered in the foreground chat.
+          const threadOf = () => threadCurrentOfPart(rt.botOf(botId), hold.sessionId) ?? rt.chatOf(botId)
+          const sessionId = threadOf()
+          const reply = handoffReply(hold, body.outcome)
+          // A failure while preparing leaves the hold, so the same answer can be sent again.
+          await rt.ensureCapabilities(sessionId)
+          const agent = await rt.resolveAgent(sessionId)
+          if (rt.browserChannel.holdOf(botId) !== hold || !rt.botOf(botId) || threadOf() !== sessionId) {
+            return fail('This handoff is no longer open', 'bot/stale')
+          }
+          // Claimed for good: dispatch can fail after the answer reached the inbox, so a
+          // second answer must never be let through.
           rt.browserChannel.setHold(botId, null)
-          if (hold.callId === undefined) return ok(true)
           try {
-            // The answer goes back to the thread that raised the handoff: a background
-            // part the user was not reading must not be answered in the foreground chat.
-            const sessionId = threadCurrentOfPart(rt.botOf(botId), hold.sessionId) ?? rt.chatOf(botId)
-            const reply = handoffReply(hold, body.outcome)
-            await rt.ensureCapabilities(sessionId)
-            const agent = await rt.resolveAgent(sessionId)
             agent.followup(createUserMessage({ content: [{ type: 'text', text: reply.text }], source: reply.source }))
             await ctx.sessions.flush(agent.session)
-          } catch (error) {
-            if (rt.browserChannel.holdOf(botId) === null) rt.browserChannel.setHold(botId, hold)
-            throw error
+          } catch (cause) {
+            throw Object.assign(new Error(HANDOFF_UNCONFIRMED, { cause }), { code: 'bot/handoff-unconfirmed' })
           }
           return ok(true)
         }
@@ -932,7 +942,11 @@ export function install(rt) {
     } catch (error) {
       const code = errorCode(error)
       const message = error?.message ?? String(error)
-      if (code === 'bot/internal') rt.noteFailure({ source: 'api', text: `${endpoint}: ${message}`, code: error?.code ?? error?.name, stack: error?.stack })
+      // An unconfirmed handoff shows the user only what to do next; its cause is logged.
+      if (code === 'bot/internal' || code === 'bot/handoff-unconfirmed') {
+        const detail = code === 'bot/handoff-unconfirmed' ? error.cause : error
+        rt.noteFailure({ source: 'api', text: `${endpoint}: ${detail?.message ?? String(detail)}`, code: detail?.code ?? detail?.name, stack: detail?.stack })
+      }
       return fail(message, code)
     }
   }

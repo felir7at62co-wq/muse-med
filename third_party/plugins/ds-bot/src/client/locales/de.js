@@ -20,6 +20,7 @@ export const DE = {
   "Show a QR code": "QR-Code anzeigen",
   "The Relay Server that passes encrypted messages between your phone and this computer. It cannot read them.": "Der Relay-Server, der verschlüsselte Nachrichten zwischen deinem Telefon und diesem Computer weiterleitet. Er kann sie nicht lesen.",
   "The code works once. It stops working in {count} min.": "Der Code funktioniert einmal. Er läuft in {count} Min. ab.",
+  "The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.": "Die Antwort auf die Browser-Übergabe ist möglicherweise schon eingereiht, das Speichern ist aber nicht bestätigt. Prüfe den Verlauf, bevor du eine weitere Anfrage sendest.",
   "Turn on phone access first": "Schalte zuerst den Telefonzugriff ein",
   "The Server address must start with ws:// or wss://": "Die Serveradresse muss mit ws:// oder wss:// beginnen",
   "Enter the Server address first": "Gib zuerst die Serveradresse ein",

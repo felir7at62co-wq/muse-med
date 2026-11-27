@@ -1885,6 +1885,7 @@ const HOST_ERRORS = [
   [/^Memory cannot change now: [\s\S]*$/, '现在不能修改记忆：另一个 dsh 正在使用这个 Bot 团队'],
 ]
 const HOST_ZH = {
+  'The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.': '浏览器交接答复可能已被接收，但尚未确认保存成功。发送新请求前，请先检查会话',
   'The Server address must start with ws:// or wss://': '服务器地址必须以 ws:// 或 wss:// 开头',
   'Enter the Server address first': '请先填服务器地址',
   'Turn on phone access first': '请先打开手机访问',

@@ -220,7 +220,9 @@
     "test/handoff-results.test.js",
     "test/list-bots.test.js",
     "test/questions.test.js",
-    "test/view-reply.test.js"
+    "test/view-reply.test.js",
+    "test/browser-handoff.test.js",
+    "test/i18n.test.js"
   ],
   "changes": [
     "The Muse spider in Bot details indicates thinking, work and pending user input. A successful turn plays a short animation in its own conversation. The avatar respects reduced-motion settings",
@@ -319,6 +321,7 @@
     "Bot waits for answers and child handbacks are visible in the sidebar and details. Unanswered cards remind once after the configured deadline and retain the original reply path. Child handbacks use the known run state and keep unresolved waits available for recovery.",
     "A Bot's details page has no Data tab: the client no longer declares the `bot.drawer.data` slot, so the data station's drawer view never mounts, and the data platforms' own panel tabs (`openDataPlatform`, `dataTabs`, the wide data panel) are gone; a drawer asked for `data` or `data:<platform>` opens on Details. Muse's data tools for Bots and the right sidebar's Workspace tab are unchanged",
     "The client has no 管理 (Company) page: Settings' page, the sidebar foot's grid button for an administrator, the administrator check against the account gateway (`museAdmin`) and `company-page.js` are gone. Systems, people and their roles, spend and generation records are managed in the web console; the account gateway's administrator endpoints are unchanged",
-    "DSH's turn rail shows again at the chat's right edge (one tick per turn, the turn in view longest; hover previews, a click glides there), its ticks in DS Bot's inks; DSH's edge handles set the chat's width again: the band holding them takes `--dsh-chat-user-width` (now inherited from the root DSH writes it on) or, unset, DSH's default from the column's own width (`clamp(680px,64%,920px)`), and the column's width variable stays non-inherited"
+    "DSH's turn rail shows again at the chat's right edge (one tick per turn, the turn in view longest; hover previews, a click glides there), its ticks in DS Bot's inks; DSH's edge handles set the chat's width again: the band holding them takes `--dsh-chat-user-width` (now inherited from the root DSH writes it on) or, unset, DSH's default from the column's own width (`clamp(680px,64%,920px)`), and the column's width variable stays non-inherited",
+    "Browser handoff answers claim the handoff only after owner-checked preparation and never restore a consumed hold after an uncertain dispatch or save; the user reads a translated recovery warning (bot/handoff-unconfirmed) instead of the underlying error"
   ]
 }
