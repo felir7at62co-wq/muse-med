@@ -81,6 +81,15 @@ function checkAdministrator(rows,find,{actorId,targetId,admin,expected,ownerId,f
  }
  return target;
 }
+// Whether `actorId` may change `target`'s access, groups or password: nobody but the owner changes the owner or an administrator.
+// A caller without an actor (setup and maintenance scripts) is not judged here.
+function checkManaged(rows,find,{actorId,target,ownerId}){
+ if(actorId===undefined)return;
+ const actor=find(rows,actorId);
+ if(!actor.admin||actor.disabled)reject('ADMINISTRATOR_REQUIRED','Only an enabled administrator can change accounts');
+ if(target.id===ownerId&&actorId!==ownerId)reject('ACCOUNT_PROTECTED','Only the owner changes the owner account');
+ if(target.admin&&actorId!==ownerId)reject('ADMINISTRATOR_PROTECTED','Only the owner changes an administrator account');
+}
 /** Open the account file.
  * @param {string} file Account file path.
  * @param {{ownerId?:string}} [options] `ownerId` is the company owner's account: it cannot be disabled, given a reset password or lose its administrator role, and other accounts can become administrators only when it is set.
@@ -150,9 +159,9 @@ export async function openStore(file,{ownerId}={}){
   if(!a.lastActivityAt||a.lastActivityAt<at)a.lastActivityAt=at;return publicRecord(a);
  }),
  /** Save informational group assignments without changing sign-in authority or revoking sessions. */
- setGroups:(id,groups,{validateAssignment}={})=>transaction(rows=>{if(validateAssignment!==undefined&&!validateAssignment())reject('ACCOUNT_REVISION_CHANGED','Group assignment authorization changed');const a=find(rows,id);a.groups=accountGroups(groups);return publicRecord(a);}),
+ setGroups:(id,groups,{validateAssignment,actorId}={})=>transaction(rows=>{if(validateAssignment!==undefined&&!validateAssignment())reject('ACCOUNT_REVISION_CHANGED','Group assignment authorization changed');const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});a.groups=accountGroups(groups);return publicRecord(a);}),
  ownerId,
- setDisabled:async(id,disabled)=>{const a=await transaction(rows=>{const a=find(rows,id);
+ setDisabled:async(id,disabled,{actorId}={})=>{const a=await transaction(rows=>{const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});
   if(disabled&&!a.disabled){if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account cannot be disabled');if(a.admin&&!rows.some(other=>other.id!==a.id&&other.admin&&!other.disabled))reject('LAST_ADMINISTRATOR','At least one enabled administrator must remain');}
   a.disabled=!!disabled;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
  /** Check a full administrator change without writing it; throws the coded refusal `setAdministrator` would. */
@@ -166,7 +175,7 @@ export async function openStore(file,{ownerId}={}){
   });
   if(!admin)events.emit('change',targetId);return a;
  },
- resetPassword:async(id,secret)=>{const a=await transaction(async rows=>{const a=find(rows,id);if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account password cannot be reset by another administrator');Object.assign(a,await hash(secret));if(a.passwordLogin===false)a.passwordLogin=true;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
+ resetPassword:async(id,secret,{actorId}={})=>{const a=await transaction(async rows=>{const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account password cannot be reset by another administrator');Object.assign(a,await hash(secret));if(a.passwordLogin===false)a.passwordLogin=true;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
  // Verification and replacement share the serialized transaction, so a stale
  // original password cannot win a race against another password change.
  changePassword:async(id,original,secret)=>{const a=await transaction(async rows=>{const a=find(rows,id);password(original);password(secret);const candidate=await scrypt(original,a.salt||'muse-invalid-user-constant-salt',64);if(a.disabled||!hasPassword(a)||!timingSafeEqual(candidate,Buffer.from(a.hash,'hex')))throw Error('原密码不正确');Object.assign(a,await hash(secret));a.revision++;return publicRecord(a);});events.emit('change',id);return a;},

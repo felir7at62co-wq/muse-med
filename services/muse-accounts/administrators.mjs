@@ -11,7 +11,7 @@ const REFUSALS={
  ADMINISTRATOR_INVALID:[400,'invalid_change'],ADMINISTRATOR_REQUIRED:[403,'administrator_required'],ADMINISTRATOR_SELF:[409,'own_role'],
  ADMINISTRATOR_CHANGED:[409,'role_changed'],OWNER_NOT_CONFIGURED:[409,'owner_not_configured'],ACCOUNT_DISABLED:[409,'account_disabled'],
  FEISHU_COMPANY_REQUIRED:[409,'feishu_company_required'],ACCOUNT_PROTECTED:[409,'owner_protected'],LAST_ADMINISTRATOR:[409,'last_administrator'],
- ACCOUNT_REVISION_CHANGED:[401,'account_session_expired'],
+ ACCOUNT_REVISION_CHANGED:[401,'account_session_expired'],ADMINISTRATOR_PROTECTED:[409,'administrator_protected'],
 };
 const fail=(status,code)=>Object.assign(new Error(code),{status,code});
 const displayName=account=>[...new Set((account.feishuIdentities??[]).map(identity=>identity.name).filter(Boolean))].join(' / ')||account.username;
