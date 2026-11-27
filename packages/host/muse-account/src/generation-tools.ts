@@ -408,10 +408,11 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
   return false
 }
 
-/** A job image_generate saw finish while it waited, and the result row it reports for that item. */
+/** A job image_generate saw finish while it waited, the result row it reports for that item, and that row's notes. */
 interface Settled {
   readonly job: MuseGenerationJob
   readonly result: object
+  readonly notes: readonly string[]
 }
 
 /** One item of a submitting call as run() reports it: accepted with a job ID, or failed with a code and its guidance. */
@@ -462,10 +463,12 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   const acceptedFen = sum(accepted.map(item => priced[item.index - 1]?.fen ?? null))
   // Each distinct failure is explained once; the items keep their code, the gateway's sentence and any hint or alternatives.
   const failures = new Map<string, string>()
+  // A note on several finished items, such as one channel change, is given once in shared_notes with their item numbers.
+  const noted = noteSharing(outcomes.map((_item, index) => finished?.get(index)?.notes ?? []))
   const jobs = outcomes.map(({ guidance, ...item }, index) => {
     if (item.code !== undefined && guidance !== undefined && !failures.has(item.code)) failures.set(item.code, guidance)
-    const settled = finished?.get(index)
-    return settled === undefined ? item : { ...item, result: settled.result }
+    const settled = finished?.get(index), notes = noted.own[index] ?? []
+    return settled === undefined ? item : { ...item, result: { ...settled.result, ...(notes.length === 0 ? {} : { notes }) } }
   })
   const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
@@ -475,13 +478,97 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
     accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
     ...(refused.length === 0 ? {} : { not_submitted: refused }), ...(uncertain.length === 0 ? {} : { uncertain }),
-    jobs, ...(failures.size === 0 ? {} : { failures: Object.fromEntries(failures) }),
+    jobs, ...(noted.shared.length === 0 ? {} : { shared_notes: noted.shared }),
+    ...(failures.size === 0 ? {} : { failures: Object.fromEntries(failures) }),
     guidance: guidance.filter(text => text !== '').join(' ') }
 }
 
 /** Saved file of one output: its path relative to the working directory, its size and what happened to its sound. */
-type SavedFile = { index: number; ref: MuseGenerationRef; path: string; bytes: number; audio?: 'restored' | 'source-has-no-audio' | 'failed' }
-  | { index: number; ref: MuseGenerationRef; code: SaveCode }
+export interface MuseGenerationSavedOutput {
+  readonly index: number
+  readonly ref: MuseGenerationRef
+  readonly path: string
+  readonly bytes: number
+  readonly audio?: 'restored' | 'source-has-no-audio' | 'failed' | undefined
+}
+
+/** One output that was not saved, with the code it failed with. */
+export interface MuseGenerationUnsavedOutput {
+  readonly index: number
+  readonly ref: MuseGenerationRef
+  readonly code: SaveCode
+}
+
+/** What became of one output of a saved job. */
+export type MuseGenerationSavedFile = MuseGenerationSavedOutput | MuseGenerationUnsavedOutput
+type SavedFile = MuseGenerationSavedFile
+
+/** One save: a done job, the folder in the working directory, and optionally the folders and file stem it is saved under. */
+export interface MuseGenerationSaveRequest {
+  readonly job_id: string
+  /** Folder in the working directory; the configured default when absent. */
+  readonly dir?: string | undefined
+  /** Video in the working directory whose sound goes into the job's single saved video. */
+  readonly audio_from?: string | undefined
+  /** Folder names below `dir` in place of `<job_id>`, one path segment each. */
+  readonly folder?: readonly string[] | undefined
+  /** File name stem in place of the output number; several outputs get `-<n>` appended. */
+  readonly stem?: string | undefined
+}
+
+/** What one save wrote: each output's path relative to the working directory, or the code it failed with. */
+export interface MuseGenerationSaved {
+  readonly state: 'saved' | 'partial' | 'failed'
+  readonly job_id: MuseGenerationJobId
+  readonly files: readonly MuseGenerationSavedFile[]
+}
+
+/** Saves a done job into the calling conversation's working directory; it throws when the job, folder or file policy refuses. */
+export type MuseGenerationSaver = (exec: ToolRunContext, request: MuseGenerationSaveRequest) => Promise<MuseGenerationSaved>
+
+const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent.'
+
+/** A job as a short row: identity, state, model, labels, result refs, cost and error. */
+function compactJob(job: MuseGenerationJob) {
+  const prompt = job.prompt === undefined ? '' : Array.from(job.prompt).slice(0, 40).join('')
+  const present = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined
+  return { job_id: job.job_id, kind: job.kind, state: job.state, ...(present(job.model) ? { model: job.model } : {}),
+    ...(present(job.project) ? { project: job.project } : {}), ...(present(job.episode) ? { episode: job.episode } : {}),
+    ...(prompt === '' ? {} : { prompt }), ...(job.outputs.length === 0 ? {} : { refs: job.outputs.map(output => output.ref) }),
+    ...(job.cost === undefined ? {} : { cost_fen: job.cost.fen }),
+    ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text,
+      ...(job.error.hint === undefined ? {} : { hint: job.error.hint }) } }),
+    ...(present(job.finished_at) ? { finished_at: job.finished_at } : {}) }
+}
+
+/** One Chinese line counting jobs by state; a job that could not be read counts apart. */
+function jobTally(rows: ReadonlyArray<{ readonly state?: string; readonly code?: string }>): string {
+  const groups: ReadonlyArray<readonly [string, (row: { readonly state?: string; readonly code?: string }) => boolean]> = [
+    ['完成', row => row.state === 'done'], ['还在出', row => row.state === 'queued' || row.state === 'running'],
+    ['失败', row => row.state === 'failed' || row.state === 'canceled'], ['不确定', row => row.state === 'uncertain'],
+    ['读不到', row => row.code !== undefined]]
+  const counts = groups.map(([label, test]) => `${label} ${rows.filter(test).length}`).filter(part => !part.endsWith(' 0'))
+  return `${rows.length} 个任务：${counts.join('，')}`
+}
+
+/**
+ * Notes that two or more rows share, given once with their 1-based row numbers, and each row's own remaining notes.
+ * @param notes - Each row's notes, in row order.
+ */
+function noteSharing(notes: ReadonlyArray<readonly string[]>): { shared: Array<{ note: string; rows: number[] }>; own: string[][] } {
+  const where = new Map<string, number[]>()
+  notes.forEach((list, index) => { for (const note of new Set(list)) where.set(note, [...(where.get(note) ?? []), index + 1]) })
+  const shared = [...where].filter(([, at]) => at.length > 1).map(([note, rows]) => ({ note, rows }))
+  const common = new Set(shared.map(entry => entry.note))
+  return { shared, own: notes.map(list => list.filter(note => !common.has(note))) }
+}
+
+/** Rows with their own notes attached, and the shared notes once. */
+function withNotes(rows: readonly object[], notes: ReadonlyArray<readonly string[]>) {
+  const { shared, own } = noteSharing(notes)
+  const items = rows.map((row, index) => { const mine = own[index] ?? []; return mine.length === 0 ? row : { ...row, notes: mine } })
+  return { items, ...(shared.length === 0 ? {} : { shared_notes: shared }) }
+}
 
 /**
  * Register the image, upscale and subtitle-erase tools and the job query with its save action on the current scope, and
@@ -490,13 +577,14 @@ type SavedFile = { index: number; ref: MuseGenerationRef; path: string; bytes: n
  * @param client - Current-login gateway transport.
  * @param uploads - The Host's working-folder uploads, shared with video batches.
  * @param options - Item, concurrency, download and media-command limits and the default save folder.
+ * @returns The save the video tools use for whole batches, guarded like the tools' own saves.
  */
 export function mountMuseGenerationTools(ctx: Context,
   client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models'>, uploads: MuseGenerationUploads,
-  options: MuseGenerationToolOptions): void {
+  options: MuseGenerationToolOptions): MuseGenerationSaver {
   // Unload aborts active saves and waits until their downloads and child processes have settled.
   const stop = new AbortController()
-  const saving = new Set<Promise<JsonValue>>()
+  const saving = new Set<Promise<undefined>>()
   ctx.effect(() => async () => { stop.abort(); await Promise.allSettled([...saving]) }, 'muse-account: settle generation saves')
 
   /** Ask the owner when the spending rule says so; returns whether a card was answered yes, or the refusal. */
@@ -585,22 +673,25 @@ export function mountMuseGenerationTools(ctx: Context,
         if (job.state === 'queued' || job.state === 'running') continue
         open.delete(index)
         const notes = jobNotes(job, options.imageModel, priced[index]?.fen)
-        finished.set(index, { job, result: { state: job.state,
+        finished.set(index, { job, notes, result: { state: job.state,
           ...(job.model === undefined || job.model === null ? {} : { model: job.model }), outputs: job.outputs,
-          ...(job.cost === undefined ? {} : { cost: job.cost }), ...(job.error === undefined ? {} : { error: job.error }),
-          ...(notes.length === 0 ? {} : { notes }) } })
+          ...(job.cost === undefined ? {} : { cost: job.cost }), ...(job.error === undefined ? {} : { error: job.error }) } })
       }
     }
     return finished
   }
 
   /**
-   * Download a done job's outputs into `<dir>/<job_id>/<n>.<ext>` inside the working directory. Each output is written to a
-   * temporary file in the same folder and hard-linked to its name only when complete, so an existing file is never replaced.
+   * Download a done job's outputs into `<dir>/<job_id>/<n>.<ext>` inside the working directory, or into `<dir>/<folder…>/<stem>.<ext>`
+   * (`<stem>-<n>.<ext>` for several outputs) when the caller names them. Each output is written to a temporary file in the same
+   * folder and hard-linked to its name only when complete, so an existing file is never replaced.
    */
-  async function save(exec: ToolRunContext,
-    args: { job_id?: string | undefined; dir?: string | undefined; audio_from?: string | undefined }): Promise<JsonValue> {
-    if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'save 需要 job_id。')
+  async function saveJob(exec: ToolRunContext, args: MuseGenerationSaveRequest): Promise<MuseGenerationSaved> {
+    if (!token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'save 需要 job_id。')
+    const segment = (name: string) => name !== '' && name !== '.' && name !== '..' && !/[\\/\0]/u.test(name)
+    if (!(args.folder ?? []).every(segment) || (args.stem !== undefined && !segment(args.stem))) {
+      throw new MuseGenerationError('invalid-input', '保存的文件夹名和文件名不能含路径。')
+    }
     const agent = exec.agent, cwd = agent?.session.header.cwd
     if (agent === undefined || cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里保存文件。')
     const target = resolve(cwd, args.dir ?? options.directory)
@@ -642,14 +733,15 @@ export function mountMuseGenerationTools(ctx: Context,
     }
     // Windows file names cannot hold ':', which a job ID may contain.
     const segments = relative(cwd, target).split(sep).filter(segment => segment !== '')
-    const folder = await saveFolder(root, [...segments, args.job_id.replaceAll(':', '_')])
+    const folder = await saveFolder(root, [...segments, ...(args.folder ?? [args.job_id.replaceAll(':', '_')])])
     const links = await client.media(job.outputs.map(output => output.ref), signal)
     const files = await pool(job.outputs, options.concurrency, async (output, index): Promise<SavedFile> => {
       const signed = links[index]
       try {
         if (signed === undefined) throw new SaveError('unavailable')
         if (!('url' in signed)) throw new SaveError(SIGNING_REFUSALS[signed.code] ?? 'unavailable')
-        const name = `${index + 1}${extensionFor(signed.mime, output.type)}`
+        const stem = args.stem === undefined ? `${index + 1}` : job.outputs.length === 1 ? args.stem : `${args.stem}-${index + 1}`
+        const name = `${stem}${extensionFor(signed.mime, output.type)}`
         const final = join(folder, name)
         if (await lstat(final).then(() => true, (_error: unknown) => false)) throw new SaveError('exists')
         const nonce = randomUUID(), downloaded = join(folder, `.${name}.${nonce}.part`), muxed = join(folder, `.${nonce}.${name}`)
@@ -671,10 +763,33 @@ export function mountMuseGenerationTools(ctx: Context,
       }
     })
     const saved = files.filter(file => 'path' in file).length
-    return generationResult({
-      state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files,
-      guidance: 'Paths are relative to the working folder; present shows a saved file to the person. An item with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. audio source-has-no-audio or failed means that saved video is silent.',
-    })
+    return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
+  }
+
+  /** Run one save under the unload guard, which aborts it and waits for it to settle. */
+  async function guarded<T>(operation: Promise<T>): Promise<T> {
+    const settled = operation.then(() => undefined, () => undefined)
+    saving.add(settled)
+    try { return await operation } finally { saving.delete(settled) }
+  }
+
+  /** Save several done jobs one after another; a job that cannot be saved is reported with its code and does not stop the rest. */
+  async function saveJobs(exec: ToolRunContext, ids: readonly string[], dir: string | undefined): Promise<JsonValue> {
+    const jobs: Array<MuseGenerationSaved | { job_id: string; state: 'failed'; code: string; reason?: string }> = []
+    for (const id of ids) {
+      try { jobs.push(await saveJob(exec, { job_id: id, ...(dir === undefined ? {} : { dir }) })) }
+      catch (error) {
+        exec.signal.throwIfAborted()
+        const { code, reason } = generationFailure(error)
+        jobs.push({ job_id: id, state: 'failed', code, ...(reason === undefined ? {} : { reason }) })
+      }
+    }
+    const files = jobs.flatMap(job => 'files' in job ? job.files : [])
+    const written = files.filter(file => 'path' in file).length
+    const whole = jobs.filter(job => job.state === 'saved').length
+    return generationResult({ state: whole === jobs.length ? 'saved' : written === 0 ? 'failed' : 'partial',
+      summary: `${jobs.length} 个任务：${whole} 个全部存好，共 ${written} 个文件${whole === jobs.length ? '' : `；${jobs.length - whole} 个没存全`}`,
+      jobs, guidance: SAVED })
   }
 
   const project = { type: 'string', description: 'Drama title recorded with the job, written the same way every time for one drama; people on the same project see each other\'s results by it. Omission records no project.' } as const
@@ -779,10 +894,12 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
-      job_id: { type: 'string', description: 'Required by get and save.' },
+      job_id: { type: 'string', description: 'One job for get or save.' },
+      job_ids: { type: 'array', items: { type: 'string' }, description: `Up to ${options.maxItems} jobs for get or save instead of job_id, such as every job of one image_generate call.` },
+      full: { type: 'boolean', description: 'list: return every field of each row instead of the short row.' },
       dir: { type: 'string', description: `Folder in the working folder that save writes under; default ${options.directory}.` },
       audio_from: { type: 'string', description: 'Video file in the working folder whose sound save puts into the saved video.' },
       state: { type: 'string', enum: [...STATES] }, kind: { type: 'string', enum: [...KINDS] },
@@ -794,14 +911,19 @@ export function mountMuseGenerationTools(ctx: Context,
     },
     output: outputSpec,
     presentCall: args => args.action === 'save'
-      ? { card: 'generic', title: `Save ${args.job_id ?? 'job'}`, kind: 'edit' }
+      ? { card: 'generic', title: `Save ${args.job_id ?? `${args.job_ids?.length ?? 0} jobs`}`, kind: 'edit' }
       : { card: 'generic', title: args.job_id ?? 'jobs', kind: 'read' },
     async execute(args, exec) {
       try {
         if (args.action === 'save') {
-          const operation = save(exec, args)
-          saving.add(operation)
-          try { return await operation } finally { saving.delete(operation) }
+          if (args.job_ids !== undefined) {
+            if (args.job_id !== undefined || args.audio_from !== undefined) throw new MuseGenerationError('invalid-input', 'job_ids 不能和 job_id、audio_from 一起用。')
+            return await guarded(saveJobs(exec, jobIds(args.job_ids), args.dir))
+          }
+          if (args.job_id === undefined) throw new MuseGenerationError('invalid-input', 'save 需要 job_id 或 job_ids。')
+          const saved = await guarded(saveJob(exec, { job_id: args.job_id, ...(args.dir === undefined ? {} : { dir: args.dir }),
+            ...(args.audio_from === undefined ? {} : { audio_from: args.audio_from }) }))
+          return generationResult({ ...saved, guidance: SAVED })
         }
         if (args.action === 'models') {
           const models = await client.models(exec.signal)
@@ -809,7 +931,22 @@ export function mountMuseGenerationTools(ctx: Context,
           return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models })
         }
         if (args.action === 'get') {
-          if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id。')
+          if (args.job_ids !== undefined) {
+            if (args.job_id !== undefined) throw new MuseGenerationError('invalid-input', 'job_ids 不能和 job_id 一起用。')
+            const ids = jobIds(args.job_ids)
+            const read = await pool(ids, options.concurrency, async (id) => {
+              try {
+                const job = await client.job(brandString<MuseGenerationJobId>(id), exec.signal)
+                return { row: compactJob(job), notes: jobNotes(job, options.imageModel) }
+              } catch (error) {
+                exec.signal.throwIfAborted()
+                return { row: { job_id: id, code: generationFailure(error).code }, notes: [] }
+              }
+            })
+            const { items, ...shared } = withNotes(read.map(entry => entry.row), read.map(entry => entry.notes))
+            return generationResult({ state: 'ok', summary: jobTally(read.map(entry => entry.row)), jobs: items, ...shared })
+          }
+          if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id 或 job_ids。')
           const job = await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal)
           const notes = jobNotes(job, options.imageModel)
           return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), job })
@@ -823,13 +960,20 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.who === undefined ? {} : { who: args.who }), ...generationProject(args.project),
           ...(args.limit === undefined ? {} : { limit: args.limit }) }
         const page = await client.list(query, exec.signal)
-        return generationResult({ state: 'ok', ...page, items: page.items.map((row) => {
-          const notes = jobNotes(row, options.imageModel)
-          return notes.length === 0 ? row : { notes, ...row }
-        }) })
+        const rows = page.items.map(row => args.full === true ? row : compactJob(row))
+        const { items, ...shared } = withNotes(rows, page.items.map(row => jobNotes(row, options.imageModel)))
+        return generationResult({ state: 'ok', ...page, items, ...shared })
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
+
+  /** Up to `maxItems` distinct job IDs the agent named. */
+  function jobIds(values: readonly string[]): string[] {
+    const ids = [...new Set(values)]
+    if (ids.length === 0 || ids.length > options.maxItems) throw new MuseGenerationError('invalid-input', `job_ids 要有 1–${options.maxItems} 个。`)
+    if (!ids.every(id => token.test(id))) throw new MuseGenerationError('invalid-input', 'job_ids 里有格式不对的编号。')
+    return ids
+  }
 
   // This plugin owns the paid tools, so it names them as the ones whose spending is asked under every permission mode.
   ctx.inject(['approval'], (scope) => {
@@ -839,4 +983,5 @@ export function mountMuseGenerationTools(ctx: Context,
       scope.effect(() => approval.allowMoneyAsks(name), `muse-account: ${name} asks spending under every policy`)
     }
   })
+  return async (exec, request) => await guarded(saveJob(exec, request))
 }

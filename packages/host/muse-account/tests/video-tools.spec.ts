@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
+import type { MuseGenerationSaver } from '../src/generation-tools.ts'
+import type { MuseGenerationJobId, MuseGenerationRef } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
@@ -28,6 +31,8 @@ interface Setup {
   readonly noSettings?: boolean
   readonly saved?: object
   readonly decide?: Parameters<typeof videoGateway>[0]
+  /** The generation tools' save, for saving whole batches. */
+  readonly save?: MuseGenerationSaver
 }
 
 async function fixture(setup: Setup = {}) {
@@ -46,7 +51,7 @@ async function fixture(setup: Setup = {}) {
     overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
   open.push(batches)
   await batches.load()
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, { maxEpisodes: 3, maxShots: 8 }) } })
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseVideoTools(scope, batches, { maxEpisodes: 3, maxShots: 8 }, setup.save) } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(`video-${randomUUID()}`), {}, { cwd })
@@ -266,4 +271,20 @@ it('says on the card and in the result that a batch without a price has no spend
   expect(started).toMatchObject({ state: 'started', view: { estimate: { fen: null, stop_at_fen: null, guard: 'off-unpriced' } } })
   expect(String(started.guidance)).toContain('spending never stops it')
   expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason).toContain('预计 价格未知，所以这一批没有超支保护线：只在镜头出错或叫停时停')
+})
+
+it('saves every done shot of a batch as project, episode and shot, and keeps results short', async () => {
+  const save = vi.fn<MuseGenerationSaver>(async (_exec, request) => ({ state: 'saved', job_id: brandString<MuseGenerationJobId>(request.job_id),
+    files: [{ index: 1, ref: brandString<MuseGenerationRef>(`out-${request.job_id}`), path: `source/media/generated/${(request.folder ?? []).join('/')}/${request.stem ?? '1'}.mp4`, bytes: 10 }] }))
+  const f = await fixture({ saved, save, decide: key => key.endsWith('-3') ? undefined : { state: 'done' } })
+  const started = await f.call('video_generate', { project: '《雨夜》/第一部', episodes: [shots('1', 2, 5), shots('番外', 1, 5)] })
+  await vi.waitFor(async () => { expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view).toMatchObject({ totals: { done: 2 } }) })
+  const view = (await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view
+  expect(view).toMatchObject({ done_episodes: ['1'], episodes: [{ episode: '番外', running: 1 }] })
+  expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, all_episodes: true })).view?.episodes).toHaveLength(2)
+  const result = await f.call('video_batch', { action: 'save', batch_id: started.batch_id })
+  expect(result).toMatchObject({ state: 'saved', summary: '存好 2 个文件；1 镜还没出完，没存',
+    episodes: [{ episode: '1', folder: 'source/media/generated/雨夜_第一部/第1集' }, { episode: '番外' }] })
+  expect(save.mock.calls.map(call => [call[1].folder, call[1].stem])).toEqual([[['雨夜_第一部', '第1集'], '001'], [['雨夜_第一部', '第1集'], '002']])
+  expect(await f.call('video_batch', { action: 'save', batch_id: started.batch_id, episode: '第9集' })).toMatchObject({ code: 'invalid-input' })
 })

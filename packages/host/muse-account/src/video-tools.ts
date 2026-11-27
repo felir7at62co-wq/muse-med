@@ -2,6 +2,7 @@
  * Video tools: each Bot's saved video parameters, batch production confirmed once on the owner's money card whatever it
  * costs, and the batch query. Batches run in the background and tell the confirming conversation when they end.
  */
+import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -11,8 +12,12 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { MuseGenerationError } from './generation.ts'
-import { GENERATION_RATIOS, generationFailure, generationProject, generationResult } from './generation-tools.ts'
-import type { MuseVideoBatchEdits, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings } from './generation-types.ts'
+import {
+  GENERATION_RATIOS, generationFailure, generationProject, generationResult, type MuseGenerationSaver,
+} from './generation-tools.ts'
+import type {
+  MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
+} from './generation-types.ts'
 import {
   parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, type MuseVideoBatchDraft, type MuseVideoBatches,
 } from './video-batch.ts'
@@ -157,6 +162,28 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
   return lines.join('\n')
 }
 
+/**
+ * A view for a tool result: episodes with every shot done, or none started, are named in `done_episodes` and
+ * `waiting_episodes` instead of a row each, unless every row is asked for.
+ */
+function brief(view: MuseVideoBatchView, all: boolean): object {
+  if (all) return view
+  const done = view.episodes.filter(row => row.done === row.shots), waiting = view.episodes.filter(row => row.queued === row.shots)
+  return { ...view, episodes: view.episodes.filter(row => row.done !== row.shots && row.queued !== row.shots),
+    ...(done.length === 0 ? {} : { done_episodes: done.map(row => row.episode) }),
+    ...(waiting.length === 0 ? {} : { waiting_episodes: waiting.map(row => row.episode) }) }
+}
+
+/** A label as one file or folder name: characters no file system takes become `_`, and at most 60 remain. */
+function fileName(label: string): string {
+  const name = Array.from(label.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_').trim().replace(/[. ]+$/u, '')).slice(0, 60).join('')
+  return name === '' || name === '.' || name === '..' ? '_' : name
+}
+const episodeFolder = (label: string): string => fileName(/^\d+$/u.test(label) ? `第${label}集` : label)
+const shotFile = (label: string): string => fileName(/^\d+$/u.test(label) ? label.padStart(3, '0') : label)
+/** Save failures that are about the folder, the file policy or the login, not one shot; they end a batch save. */
+const FATAL_SAVE = new Set(['read-only', 'sandbox-unavailable', 'invalid-input', 'sign-in-required'])
+
 /** Batch limits the video tools name to the model; the batch store enforces them. */
 export interface MuseVideoToolOptions {
   /** Most episodes in one batch. */
@@ -171,8 +198,10 @@ export interface MuseVideoToolOptions {
  * @param ctx - Tool scope; `museBotSettings`, `museSpend` and `approval` are read when a call needs them.
  * @param batches - The Host's video batches.
  * @param options - Tool limits.
+ * @param save - The generation tools' save, used to save a whole batch; without it `video_batch` save is refused.
  */
-export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, options: MuseVideoToolOptions): void {
+export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, options: MuseVideoToolOptions,
+  save: MuseGenerationSaver | undefined): void {
   const settingsService = () => ctx.get('museBotSettings') as BotSettings | undefined
 
   /** The Bot's saved video settings; unreadable saved values count as none. */
@@ -213,8 +242,49 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       exec.signal.throwIfAborted()
     }
     const view = await batches.start(draft, { sessionId: exec.agent?.session.id, cwd: exec.agent?.session.header.cwd })
-    return generationResult({ state: resume ? 'resumed' : 'started', batch_id: view.batch_id, view,
+    return generationResult({ state: resume ? 'resumed' : 'started', batch_id: view.batch_id, view: brief(view, false),
       ...guidance(view, view.estimate.guard === 'off-unpriced' ? `${STARTED} ${UNGUARDED}` : STARTED) })
+  }
+
+  /** Save every done shot of a batch, or of one episode, as `<dir>/<project>/<episode>/<shot>.<ext>`; shots not done are skipped. */
+  async function saveBatch(exec: ToolRunContext, batchId: MuseVideoBatchId, only: string | undefined,
+    dir: string | undefined): Promise<JsonValue> {
+    if (save === undefined) throw new MuseGenerationError('unavailable')
+    const view = batches.view(batchId)
+    const labels = only === undefined ? view.episodes.map(row => row.episode) : [only]
+    const top = fileName(view.project ?? view.batch_id)
+    let written = 0, already = 0, skipped = 0, failed = 0
+    const episodes: object[] = []
+    for (const label of labels) {
+      const shots = batches.view(batchId, label).shots ?? []
+      const folder = [top, episodeFolder(label)], problems: Array<{ shot: string; code: string }> = []
+      let where: string | undefined
+      for (const shot of shots) {
+        if (shot.state !== 'done' || shot.job_id === undefined) { skipped += 1; continue }
+        try {
+          const outcome = await save(exec, { job_id: shot.job_id, folder, stem: shotFile(shot.shot),
+            ...(dir === undefined ? {} : { dir }) })
+          for (const file of outcome.files) {
+            if ('path' in file) { written += 1; where ??= dirname(file.path) }
+            else if (file.code === 'exists') already += 1
+            else { failed += 1; problems.push({ shot: shot.shot, code: file.code }) }
+          }
+        } catch (error) {
+          exec.signal.throwIfAborted()
+          const { code } = generationFailure(error)
+          if (FATAL_SAVE.has(code)) throw error
+          failed += 1
+          problems.push({ shot: shot.shot, code })
+        }
+      }
+      episodes.push({ episode: label, ...(where === undefined ? {} : { folder: where }),
+        ...(problems.length === 0 ? {} : { failed: problems }) })
+    }
+    const parts = [`存好 ${written} 个文件`, already === 0 ? '' : `${already} 个之前已存过`, skipped === 0 ? '' : `${skipped} 镜还没出完，没存`,
+      failed === 0 ? '' : `${failed} 个没存成`].filter(part => part !== '')
+    return generationResult({ state: failed === 0 ? 'saved' : written === 0 && already === 0 ? 'failed' : 'partial', batch_id: batchId,
+      summary: parts.join('；'), episodes,
+      guidance: 'Each episode folder, relative to the working folder, holds one file per done shot, named after the shot. Shots not done yet were skipped: save again after they finish; files already there are never replaced and count as saved before. A failed shot can be saved again; gone means its stored result expired.' })
   }
 
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
@@ -344,31 +414,38 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
 
   ctx.tools.register(defineTool({
     name: 'video_batch', deferLoading: true,
-    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their prices); with episode it lists that episode\'s shots with job_id, result refs and cost. An uncertain shot is marked possibly_charged: it may already have been charged although its result is not known. list shows this computer\'s batches, newest first. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, and each uncertain shot is only read back by sending its original request unchanged under its original key, never resubmitted; model, resolution, ratio or audio change the remaining shots only when the person chose so. resume asks the person once on the money card. Results are refs; nothing here is a file.',
+    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their prices); with episode it lists that episode\'s shots with job_id, result refs and cost. An uncertain shot is marked possibly_charged: it may already have been charged although its result is not known. Results name episodes with every shot done or none started in done_episodes and waiting_episodes instead of a row each; all_episodes lists every row. list shows this computer\'s batches, newest first, with other models named by ID. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, and each uncertain shot is only read back by sending its original request unchanged under its original key, never resubmitted; model, resolution, ratio or audio change the remaining shots only when the person chose so. resume asks the person once on the money card. save downloads every done shot, or one episode\'s, into <dir>/<project>/<episode>/<shot>.<ext> in the working folder, skipping shots not done and never replacing a file; nothing else here is a file.',
     parameters: {
-      action: { type: 'string', enum: ['get', 'list', 'stop', 'resume'], required: true },
+      action: { type: 'string', enum: ['get', 'list', 'stop', 'resume', 'save'], required: true },
       batch_id: batchIdParam,
-      episode: { type: 'string', description: 'get: episode label whose shots are listed.' },
+      episode: { type: 'string', description: 'get: episode label whose shots are listed. save: the one episode to save.' },
+      all_episodes: { type: 'boolean', description: 'get: one row for every episode, done and waiting ones included.' },
+      dir: { type: 'string', description: 'save: folder in the working folder to save under; the generation default when omitted.' },
       model, resolution, ratio, audio,
     },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: args.batch_id ?? 'video batches',
-      kind: args.action === 'stop' || args.action === 'resume' ? 'execute' : 'read' }),
+      kind: args.action === 'stop' || args.action === 'resume' ? 'execute' : args.action === 'save' ? 'edit' : 'read' }),
     async execute(args, exec) {
       try {
-        if (args.action === 'list') return generationResult({ state: 'ok', batches: batches.list() })
+        if (args.action === 'list') {
+          // Other models offered at a stop are named by ID here; video_batch get gives their prices.
+          return generationResult({ state: 'ok', batches: batches.list().map(row => row.stop?.alternatives === undefined ? row
+            : { ...row, stop: { ...row.stop, alternatives: row.stop.alternatives.map(model => model.id) } }) })
+        }
         if (args.batch_id === undefined) throw new MuseGenerationError('invalid-input', `${args.action} 需要 batch_id。`)
         const id = parseVideoBatchId(args.batch_id)
         switch (args.action) {
           case 'get': {
             const view = batches.view(id, args.episode)
-            return generationResult({ state: 'ok', view, ...guidance(view) })
+            return generationResult({ state: 'ok', view: brief(view, args.all_episodes === true), ...guidance(view) })
           }
           case 'stop': {
             const stopped = await batches.stop(id)
             return generationResult(stopped === 'dropped' ? { state: 'dropped', batch_id: id }
-              : { state: 'ok', view: stopped, ...guidance(stopped, STOPPED) })
+              : { state: 'ok', view: brief(stopped, false), ...guidance(stopped, STOPPED) })
           }
+          case 'save': return await saveBatch(exec, id, args.episode, args.dir)
           case 'resume': return await confirmAndStart(exec, await batches.replan(id, edits(args), exec.signal), true)
         }
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }

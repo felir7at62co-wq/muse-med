@@ -366,8 +366,9 @@ it('says in one line when the gateway changed image channels, what that means fo
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes).toEqual(['本次花费 ¥0.40（按张）'])
   f.client.list.mockResolvedValue({ items: [switched, plain], next: null })
   const page = await f.call('generation_job', { action: 'list' })
-  expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] },
-    { notes: ['本次花费 ¥0.40（按张）'] }] })
+  expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] }, {}],
+    shared_notes: [{ note: '本次花费 ¥0.40（按张）', rows: [1, 2] }] })
+  expect((page.items as object[])[1]).not.toHaveProperty('notes')
 })
 
 it('says which channels a job that made nothing tried, keeps network breaks apart from timeouts, and how to redo it', async () => {
@@ -435,4 +436,29 @@ it('says with a quote whether submitting would ask on the money card and why', a
   bare.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
   expect(await bare.call('image_generate', { quote: true, items: [{ prompt: 'a' }] })).toMatchObject({ will_ask_card: true,
     card_reason: '这里没有主人的花钱规则，每次付费都要确认。' })
+})
+
+it('reads and saves several jobs at once, and lists short rows with notes shared by several rows given once', async () => {
+  const f = await fixture()
+  const made = (id: string, state: MuseGenerationJob['state']): MuseGenerationJob => ({ job_id: brandString<MuseGenerationJobId>(id), kind: 'image', state,
+    model: 'gpt-image-2.5-sunburst', prompt: '雨夜里的旧火车站，远处有一盏昏黄的灯，站台上积着水，一个穿风衣的人背对镜头站着，手里提着一只旧皮箱，雨一直下',
+    outputs: state === 'done' ? [{ ref: ref(`out-${id}`), type: 'image' }] : [], cost: { fen: 40, state: 'exact', basis: '按张' },
+    attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'upstream_quota' }] })
+  f.client.job.mockImplementation(async id => id === 'job-3' ? made(id, 'running') : made(id, 'done'))
+  const read = await f.call('generation_job', { action: 'get', job_ids: ['job-1', 'job-2', 'job-3'] })
+  expect(read).toMatchObject({ state: 'ok', summary: '3 个任务：完成 2，还在出 1', jobs: [
+    { job_id: 'job-1', state: 'done', model: 'gpt-image-2.5-sunburst', refs: ['out-job-1'], cost_fen: 40, prompt: expect.stringMatching(/^雨夜里的旧火车站/u) as string },
+    { job_id: 'job-2', refs: ['out-job-2'] }, { job_id: 'job-3', state: 'running', notes: ['正在用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）'] }] })
+  expect(read.shared_notes).toEqual(expect.arrayContaining([
+    { note: '实际用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）', rows: [1, 2] },
+    { note: '本次花费 ¥0.40（按张）', rows: [1, 2, 3] }]))
+  expect(Array.from(String((read.jobs as Array<{ prompt: string }>)[0]?.prompt))).toHaveLength(40)
+  expect(JSON.stringify(read)).not.toContain('attempts')
+  expect(await f.call('generation_job', { action: 'get', job_ids: ['job-1', 'job-2', 'job-3', 'job-4'] })).toMatchObject({ code: 'invalid-input' })
+  const host = await storage({ '/out/1': bytes(Buffer.from('png bytes')) })
+  f.client.media.mockResolvedValue([{ ref: ref('out-job-1'), url: host.link('/out/1'), expires_at: 1, kind: 'image', mime: 'image/png' }])
+  const saved = await f.save({ job_ids: ['job-1', 'job-3'] })
+  expect(saved).toMatchObject({ state: 'partial', summary: '2 个任务：1 个全部存好，共 1 个文件；1 个没存全', jobs: [
+    { job_id: 'job-1', state: 'saved', files: [{ path: 'source/media/generated/job-1/1.png' }] }, { job_id: 'job-3', state: 'failed', code: 'not-ready' }] })
+  expect(await f.save({ job_ids: ['job-1'], job_id: 'job-1' })).toMatchObject({ code: 'invalid-input' })
 })

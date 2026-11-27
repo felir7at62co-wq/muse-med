@@ -421,14 +421,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {
       await ctx.inject(generationDependencies, (scope) => {
-        mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+        const save = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
           imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs,
           maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
           downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
           commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
           maxOutputBytes: config.mediaCommandMaxOutputBytes })
-        mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots })
+        mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots }, save)
       }).await()
     } catch (error) {
       // Another plugin can own a tool name such as image_generate; sign-in, models and speech must not depend on these tools.
