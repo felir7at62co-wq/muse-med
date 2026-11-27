@@ -136,13 +136,14 @@ test('script answers follow the script departments',async()=>{
  }finally{await app.close();}
 });
 
-test('connector calls answer the person their own calls, and administrators everyone\'s',async()=>{
+test('connector calls follow the usage rule: own calls, a lead\'s members, administrators everyone\'s',async()=>{
  const app=await serve({connectors:true});
  try{
   const own=await (await app.api('tok-c','connector-calls')).json();
   assert.deepEqual(own.items.map(item=>[item.id,item.who.account,item.cached]),[['k1','u3',false]]);
   assert.equal((await app.api('tok-c','connector-calls?who=u4')).status,403);
-  assert.equal((await app.api('tok-lead','connector-calls?who=u3')).status,403,'a lead does not see members\' calls');
+  assert.deepEqual((await (await app.api('tok-lead','connector-calls')).json()).items.map(item=>item.id),['k1'],'a lead sees the members under them');
+  assert.equal((await app.api('tok-lead','connector-calls?who=u4')).status,403);
   const all=await (await app.api('tok-own','connector-calls')).json();
   assert.deepEqual(all.items.map(item=>item.id),['k2','k1']);
  }finally{await app.close();}

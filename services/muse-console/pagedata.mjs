@@ -139,16 +139,18 @@ function changeText(item,names,departmentName){
 }
 
 /**
- * The connector call record: the owner and full administrators see everyone's calls, everyone else only their own.
+ * The connector call record, by the same rule as usage (owner decision 11-27): the owner and full administrators see
+ * everyone's calls, a lead also sees the members under them, everyone else only their own.
  * @param {object} ctx Request context.
  * @param {URLSearchParams} params Query, see `callQuery`.
  * @returns {{items:object[],next:string|null,filters:object,connected:boolean,people:Array<[string,string]>|null}} One page, filters, whether calls were copied yet, and who the viewer may pick.
  */
 export function callsData(ctx,params){
  const filters=callQuery(params,ctx.now);
- if(!ctx.scope.all&&filters.who&&filters.who!==ctx.me.id)throw fail('forbidden',403);
- const db=ctx.records(),accounts=ctx.scope.all?(filters.who?[filters.who]:null):[ctx.me.id];
- const people=ctx.scope.all?ctx.names.members.filter(member=>!member.disabled).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')):null;
+ if(filters.who&&!canSee(ctx.scope,filters.who))throw fail('forbidden',403);
+ const db=ctx.records(),accounts=accountFilter(ctx.scope,filters.who);
+ // A person who sees only themself gets no picker.
+ const people=ctx.scope.role==='member'?null:ctx.names.members.filter(member=>!member.disabled&&canSee(ctx.scope,member.id)).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
  return {...listCalls(db,{...filters,accounts}),filters,connected:callsConnected(db),people};
 }
 

@@ -238,6 +238,8 @@ test('everyone keeps their own connector tokens through the gateway and sees onl
   const own=await (await app.get('c','/console/connectors/calls')).text();
   assert.match(own,/2026-11-27/);assert.doesNotMatch(own,/丁的剧/);assert.doesNotMatch(own,/<select name="who"/);
   assert.equal((await app.get('c','/console/connectors/calls?who=u4')).status,403);
+  const lead=await (await app.get('lead','/console/connectors/calls')).text();
+  assert.match(lead,/2026-11-27/);assert.doesNotMatch(lead,/丁的剧/);assert.match(lead,/<select name="who"/);
   const all=await (await app.get('own','/console/connectors/calls')).text();
   assert.match(all,/丁的剧/);assert.match(all,/<select name="who"/);
  }finally{await app.close();}
