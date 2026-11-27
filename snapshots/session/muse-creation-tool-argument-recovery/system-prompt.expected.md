@@ -384,6 +384,23 @@ interface ToolArgsMap {
     /** 默认false；true跳过短期内存缓存重新读取公开网页 */
     refresh?: boolean;
   };
+  /** View many local images at once as labelled grid pages, to check a batch of generated images without reading each one. Returns actual grid images and, per image, its index, label, path, size, page, cell and recognized text (ocr). A whole batch is visible at once, including wrong or garbled text, logos or brand marks, and unwanted faces. An unreadable file is reported on its own and does not fail the call. Thumbnails hide small detail: use read_image on a doubtful path for a full-size look. OCR can misread, so verify required text on the image. */
+  image_contact_sheet: {
+    /** Local image paths in the current Session filesystem; 1 to 48. */
+    file_paths: string[];
+    /** Cells per row; default 3. */
+    columns?: number;
+    /** Rows per page; default 3. More images form further pages. */
+    rows?: number;
+    /** Cell image width in pixels; default 320. Height follows the images' typical aspect ratio. */
+    tile_width?: number;
+    /** One short caption per path, same order and length. Default: the 1-based index and file name. */
+    labels?: string[];
+    /** Recognize text in each image locally; default true. */
+    ocr?: boolean;
+    /** OCR language; default auto. */
+    language?: "auto" | "zh-Hans-CN" | "zh-Hant-TW" | "en-US";
+  } & Record<string, JsonValue>;
   /** Request cancellation of a running background job. */
   job_kill: {
     /** Job id returned by the tool that started the background work. */
@@ -3107,6 +3124,42 @@ interface ToolOutputMap {
       failures?: Record<string, JsonValue>[];
     } & Record<string, JsonValue>;
   } & Record<string, JsonValue>;
+  image_contact_sheet: {
+    columns: number;
+    rows: number;
+    pages: ({
+      page: number;
+      image: {
+        attachmentId: string;
+        mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+        bytes: number;
+        width: number;
+        height: number;
+        name?: string;
+        originalDimensions?: {
+          width: number;
+          height: number;
+        };
+      };
+    })[];
+    items: {
+      index: number;
+      label: string;
+      path: string;
+      width?: number;
+      height?: number;
+      page?: number;
+      cell?: number;
+      ocr_text?: string[];
+      ocr_truncated?: boolean;
+      error?: string;
+    }[];
+    ocr: {
+      status: "off" | "ok" | "partial" | "unavailable";
+      failure_code?: string;
+      language_used?: string;
+    };
+  };
   job_kill: {
     outcome: "cancellation-requested" | "already-finished";
     job: {

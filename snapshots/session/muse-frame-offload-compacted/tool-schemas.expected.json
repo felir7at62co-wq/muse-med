@@ -196,6 +196,58 @@
       }
     },
     {
+      "name": "image_contact_sheet",
+      "description": "View many local images at once as labelled grid pages, to check a batch of generated images without reading each one. Returns actual grid images and, per image, its index, label, path, size, page, cell and recognized text (ocr). A whole batch is visible at once, including wrong or garbled text, logos or brand marks, and unwanted faces. An unreadable file is reported on its own and does not fail the call. Thumbnails hide small detail: use read_image on a doubtful path for a full-size look. OCR can misread, so verify required text on the image.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_paths": {
+            "type": "array",
+            "description": "Local image paths in the current Session filesystem; 1 to 48.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "columns": {
+            "type": "integer",
+            "description": "Cells per row; default 3."
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Rows per page; default 3. More images form further pages."
+          },
+          "tile_width": {
+            "type": "integer",
+            "description": "Cell image width in pixels; default 320. Height follows the images' typical aspect ratio."
+          },
+          "labels": {
+            "type": "array",
+            "description": "One short caption per path, same order and length. Default: the 1-based index and file name.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ocr": {
+            "type": "boolean",
+            "description": "Recognize text in each image locally; default true."
+          },
+          "language": {
+            "type": "string",
+            "description": "OCR language; default auto.",
+            "enum": [
+              "auto",
+              "zh-Hans-CN",
+              "zh-Hant-TW",
+              "en-US"
+            ]
+          }
+        },
+        "required": [
+          "file_paths"
+        ]
+      }
+    },
+    {
       "name": "job_kill",
       "description": "Request cancellation of a running background job.",
       "parameters": {
