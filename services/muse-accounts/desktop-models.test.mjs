@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {desktopModelCatalog} from './desktop-models.mjs';
-import {missingPublicModels} from './public-model-catalog.mjs';
+import {missingPublicModels,resolvePublicModelIds,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -201,9 +201,10 @@ for(const [name,value] of [['MUSE_DESKTOP_MODEL_TRANSPORT','direct'],['MUSE_ZHIP
  });
 }
 
-test('the public catalog lists only the five company models unless every provider is explicitly published',async()=>{
+test('the public catalog lists only the configured company models unless every provider is explicitly published',async()=>{
  const model=id=>({id,contextWindow:128000,maxTokens:8192,input:['text'],reasoningEfforts:false});
- const five=['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','claude-opus-5-5','claude-fable-5-2','gpt-6-astra'];
+ const five=['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','gpt-6-astra'];
+ assert.deepEqual([...PUBLIC_MODEL_IDS],five,'the built-in list (owner 11-28: Claude is out while 剧变 refuses it)');
  const providers={'deepseek-official':{models:[model('deepseek-v4.1-flash-261017')]},'volcengine-ark':{models:[model('glm-5.3-flash-260828'),model('ark-other')]},
   yunying:{models:[model('gpt-6.1-sol'),model('gemini-3.1-pro'),model('gpt-6-sol')]},'alibaba-bailian':{models:[model('deepseek-v4.1-flash-1017'),model('qwen-other')]},
   // Directory order differs from display order and carries ids the company no longer publishes.
@@ -220,8 +221,15 @@ test('the public catalog lists only the five company models unless every provide
  // A directory that lacks the public route publishes nothing; the missing ids are reported for the release check.
  assert.deepEqual(listed(desktopModelCatalog({metadata:()=>({providers:{'deepseek-official':providers['deepseek-official']}})})),[]);
  assert.deepEqual(missingPublicModels({providers}),[]);
- assert.deepEqual(missingPublicModels({providers:{jubian:{models:[model('claude-opus-5-5'),model('gpt-6-astra')]}}}),['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','claude-fable-5-2']);
+ assert.deepEqual(missingPublicModels({providers:{jubian:{models:[model('claude-opus-5-5'),model('gpt-6-astra')]}}}),['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated']);
  assert.deepEqual(missingPublicModels(undefined),five);
+ // MUSE_PUBLIC_MODEL_IDS replaces the list and its order; the first id is the default.
+ const chosen=resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:'gpt-6-astra, deepseek-v4.1-flash'});
+ assert.deepEqual([...chosen],['gpt-6-astra','deepseek-v4.1-flash']);
+ assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'selected',chosen)),[['jubian',['gpt-6-astra','deepseek-v4.1-flash']]]);
+ assert.deepEqual(missingPublicModels({providers},resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:'gpt-6-astra,glm-5.3'})),['glm-5.3']);
+ assert.equal(resolvePublicModelIds({}),PUBLIC_MODEL_IDS);
+ for(const value of ['','a,,b','a,a','bad id',Array(21).fill(0).map((_,i)=>'m'+i).join(',')])assert.throws(()=>resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:value}),/MUSE_PUBLIC_MODEL_IDS/,value);
  // Every configured provider except the internal GPT reroute target.
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'all')),Object.entries(providers).filter(([id])=>id!=='jubian-gpt').map(([id,provider])=>[id,provider.models.map(item=>item.id)]));
  for(const value of ['','ALL','everything',null])assert.throws(()=>desktopModelCatalog(globalModels,undefined,undefined,value),/selected or all/);

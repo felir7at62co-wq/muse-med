@@ -12,7 +12,7 @@ const providers={'deepseek-official':{displayName:'DeepSeek 官方',models:[mode
   model('deepseek-v4.1-flash-abliterated','DeepSeek V4.1 Flash 破甲'),model('claude-opus-5-5','Claude Opus 5.5'),model('claude-fable-5-2','Claude Fable 5.2'),
   model('gpt-6-astra','GPT-6 Astra')]},'jubian-gpt':{models:[model('gpt-6.1-sol')]},studio:{models:[model('writer')]}};
 
-test('only the five company models are published, in display order, with neutral names',()=>{
+test('only the configured company models are published, in display order, with neutral names',()=>{
  const catalog=desktopModelCatalog({metadata:()=>({providers})});
  assert.deepEqual(catalog.providers.map(p=>[p.id,p.models.map(m=>m.id)]),[['jubian',[...PUBLIC_MODEL_IDS]]]);
  for(const p of catalog.providers){assert.equal(p.name,'Muse');for(const m of p.models)assert.equal(m.name,m.id);}

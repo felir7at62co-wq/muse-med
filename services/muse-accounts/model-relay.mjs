@@ -1,4 +1,4 @@
-import {publicModelCatalog,publicModelMetadata,neutralModelNames} from './public-model-catalog.mjs';
+import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
@@ -219,7 +219,7 @@ export function resolveModelReasoning(config,body){
  * @returns {http.Server} HTTP relay; closing it releases only an internally created pool.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
+export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -237,7 +237,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    if(!/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(token||'')||!timingSafeEqual(Buffer.from(token),Buffer.from(accountToken(secret,id)))||!accounts.get(id)||accounts.get(id).disabled){fail(401,'工作间认证失效');return;}
    let current=config?.private()||{};
    if(req.url==='/v1/muse-config'&&req.method==='GET'){
-    const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog);
+    const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicModelIds);
     const catalog=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);
     res.setHeader('content-type','application/json');res.setHeader('cache-control','no-store');res.end(JSON.stringify({revision:current.revision,configured:!!current.apiKey,model:'muse-shared',name:current.name,contextWindow:current.contextWindow,maxTokens:current.maxTokens,...catalog}));return;
    }

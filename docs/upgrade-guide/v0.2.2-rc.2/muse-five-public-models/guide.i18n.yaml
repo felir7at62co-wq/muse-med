@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-five-public-models/guide.md
 /:
-  en: 36b89dfaba9d9093
-  zh: b4826893a7673f04
-/muse-publishes-five-models:
-  en: 7446f4e620addd38
-  zh: fe47670de681836d
-/muse-publishes-five-models/change:
-  en: f6a6a128006bd4bb
-  zh: f87227e41970350a
-/muse-publishes-five-models/migration:
-  en: ac48aef976da3297
-  zh: 07270f7593fedfc4
+  en: 2eec448e31a156b8
+  zh: 87060c7d7c1372f9
+/muse-publishes-a-configured-list-of-models:
+  en: f147a30b45df31af
+  zh: b0118de16300c0ed
+/muse-publishes-a-configured-list-of-models/change:
+  en: 8e50140d79a1f4aa
+  zh: 1816817b0f14a2bb
+/muse-publishes-a-configured-list-of-models/migration:
+  en: 6dc462355f867466
+  zh: a071c634bdf4ae40
