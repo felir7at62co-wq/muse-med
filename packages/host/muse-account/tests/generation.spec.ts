@@ -149,7 +149,7 @@ it('asks for small images where a card wants them, and keeps the output\'s size 
     { ref: 'out-1', url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
       width: 720, height: 1280, duration_sec: 5 },
     { ref: 'out-2', code: 'forbidden', reason: '你没有权限看这条生成记录' }])
-  expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ refs: ['out-1', 'out-2'], size: 'thumb' })
+  expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ refs: ['out-1', 'out-2'], size: 'thumb' })
 })
 
 it('signs links in the order asked and refuses a reply that does not match the references', async () => {

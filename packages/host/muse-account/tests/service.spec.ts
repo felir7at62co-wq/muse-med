@@ -571,15 +571,15 @@ it('reads generations through the clients it was given, and says what failed as 
   await context.plugin(MuseAccountService, { controller, generation: { job, media }, generationRecords: { records } })
   const service = context.get('museAccount') as MuseAccountService
   await expect(service.generationJobs({ cursor: 'c1' })).rejects.toMatchObject({ code: 'muse-gen/cursor-mismatch', details: {} })
-  await expect(service.generationJob('g1' as never)).rejects.toMatchObject({ code: 'muse-gen/forbidden', details: { reason: '你没有权限看这条生成记录' } })
-  expect(await service.generationMedia(['o1' as never], 'thumb')).toEqual([])
+  await expect(service.generationJob('g1')).rejects.toMatchObject({ code: 'muse-gen/forbidden', details: { reason: '你没有权限看这条生成记录' } })
+  expect(await service.generationMedia(['o1'], 'thumb')).toEqual([])
   expect(media).toHaveBeenCalledWith(['o1'], undefined, 'thumb')
   records.mockImplementationOnce(async () => page)
   expect(await service.generationJobs({})).toBe(page)
   const without = new Context()
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
-  await expect((without.get('museAccount') as MuseAccountService).generationJob('g1' as never)).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+  await expect((without.get('museAccount') as MuseAccountService).generationJob('g1')).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })
 
 it('reads video batches, their estimates and the video models through the batches it was given', async () => {

@@ -68,9 +68,9 @@ export interface MuseAccountServiceOptions {
 const VIDEO_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
 
 /** A gateway job id or output reference from a caller: a short opaque token, or a fixed refusal. */
-function generationToken<Brand extends MuseGenerationJobId | MuseGenerationRef>(value: string): Brand {
+function generationToken(value: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)) throw new MuseGenerationError('invalid-input')
-  return brandString<Brand>(value)
+  return value
 }
 
 /** MUSE account Remote namespace. The Connection carrier authenticates every call. */
@@ -299,7 +299,7 @@ export class MuseAccountService extends TypertRemoteService {
    */
   @Remote('generationJob')
   async generationJob(id: string): Promise<MuseGenerationJobView> {
-    return await this.withGenerations(this.generation, generation => generation.job(generationToken<MuseGenerationJobId>(id)))
+    return await this.withGenerations(this.generation, generation => generation.job(brandString<MuseGenerationJobId>(generationToken(id))))
   }
 
   /**
@@ -312,7 +312,7 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('generationMedia')
   async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]> {
     return await this.withGenerations(this.generation,
-      generation => generation.media(refs.map(ref => generationToken<MuseGenerationRef>(ref)), undefined, size))
+      generation => generation.media(refs.map(ref => brandString<MuseGenerationRef>(generationToken(ref))), undefined, size))
   }
 
   /**
@@ -350,7 +350,7 @@ export class MuseAccountService extends TypertRemoteService {
    */
   @Remote('videoBatch')
   async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
-    return await this.withGenerations(this.videoBatches, async batches => batches.view(parseVideoBatchId(batchId), episode))
+    return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.view(parseVideoBatchId(batchId), episode)))
   }
 
   private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {

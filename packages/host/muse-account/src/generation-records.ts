@@ -72,7 +72,7 @@ function failure(status: number): MuseGenerationRecordsFailure {
 // The server's sentence for the reader, never anything that holds the token.
 async function reasonOf(response: Response, token: string): Promise<{ code?: string; reason?: string }> {
   try {
-    const value = await readMuseAccountJson(response) as { code?: unknown; reason?: unknown }
+    const value = await readMuseAccountJson(response) as { code?: unknown; reason?: unknown } | null
     const said = typeof value?.reason === 'string' ? value.reason : undefined
     const reason = said !== undefined && said.length <= 200 && !said.includes(token) ? said : undefined
     return { ...(typeof value?.code === 'string' ? { code: value.code } : {}), ...(reason === undefined ? {} : { reason }) }
