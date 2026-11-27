@@ -249,24 +249,52 @@ test('a Main Bot tile\'s menu offers no pin and no section, and still gives the 
   for (const kept of ['飞书', 'Move to new section…', 'Make Main Bot', 'Delete']) assert.ok(labels.includes(kept), kept)
 })
 
-// Muse: a Bot has no settings page. Its menu sets it as Main Bot and deletes it after one
-// question; it is not edited, copied, pinned or hidden from here.
-test('a Bot\'s menu sets it as Main Bot and asks once before deleting; no edit, copy, pin or hide', () => {
+test('a Bot’s menu sets it as Main Bot and omits edit, copy, pin and hide', () => {
   const roster = team(['chief'])
-  const labels = botMenu('writer', roster).buttons.map(labelOf)
+  const { buttons, calls } = botMenu('writer', roster)
+  const labels = buttons.map(labelOf)
   for (const gone of ['Edit Bot', 'Duplicate', 'Pin', 'Unpin', 'Hide from sidebar']) assert.equal(labels.includes(gone), false, gone)
-  const make = botMenu('writer', roster).buttons.find(button => labelOf(button) === 'Make Main Bot')
-  const { calls } = botMenu('writer', roster)
-  make.props.onClick()
-  const calls2 = []
-  const actions = { closeMenu: () => calls2.push('close'), reportError() {}, deleteBot: id => calls2.push(['delete', id]), markUnread() {}, setMain() {} }
-  const tree = ContextMenu({ menu: { kind: 'bot', id: 'writer', x: 10, y: 10 }, roster, actions, useWork: pick => pick({ waiting: {} }) })
-  menuButtons(tree).find(button => labelOf(button) === 'Delete').props.onClick()
-  assert.deepEqual(calls2, [], 'the first press only asks')
-  // A private Bot cannot be a Main Bot, so its menu does not offer it.
+  buttons.find(button => labelOf(button) === 'Make Main Bot').props.onClick()
+  assert.deepEqual(calls, [['setMain', 'writer', true]])
   const privateTeam = { ...roster, byId: { ...roster.byId, writer: { ...roster.byId.writer, private: true } } }
   assert.equal(botMenu('writer', privateTeam).buttons.map(labelOf).includes('Make Main Bot'), false)
-  assert.deepEqual(calls, [])
+})
+
+test('the Delete item keeps its key during confirmation and asks again in a reopened menu', () => {
+  const roster = team(['chief'])
+  const first = { kind: 'bot', id: 'writer', x: 10, y: 10 }
+  const calls = []
+  const actions = { closeMenu: () => calls.push('close'), reportError() {}, deleteBot: id => calls.push(['delete', id]) }
+  const deletions = (menu, leaving = false) => menuButtons(ContextMenu({ menu, roster, actions, leaving }))
+    .filter(button => labelOf(button).startsWith('Delete'))
+  const useState = react.useState
+  let confirmation = null
+  react.useState = initial => initial === null ? [confirmation, value => { confirmation = value }] : useState(initial)
+  try {
+    const [initial] = deletions(first)
+    initial.props.onClick()
+    assert.deepEqual(calls, [])
+    const [confirmed] = deletions(first)
+    assert.equal(labelOf(confirmed), 'Delete Writer?')
+    assert.equal(confirmed.props.key, initial.props.key)
+    let blocked = false
+    const enter = repeat => confirmed.props.onKeyDown({ key: 'Enter', repeat, preventDefault: () => { blocked = true } })
+    enter(false)
+    assert.equal(blocked, false)
+    enter(true)
+    assert.equal(blocked, true)
+    const [closed] = deletions(first, true)
+    assert.equal(closed.props.disabled, true)
+
+    const reopened = { ...first }
+    const [fresh] = deletions(reopened)
+    assert.equal(labelOf(fresh), 'Delete')
+    fresh.props.onClick()
+    assert.deepEqual(calls, [])
+    const [ready] = deletions(reopened)
+    ready.props.onClick()
+    assert.deepEqual(calls, ['close', ['delete', 'writer']])
+  } finally { react.useState = useState }
 })
 
 test('a section\'s add list leaves every Main Bot out', () => {

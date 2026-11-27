@@ -42,13 +42,14 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
   }, [])
   const [place, setPlace] = useState({ left: menu.x, top: menu.y })
   // Muse: Delete on a Bot asks once: the first press turns the item into the question.
-  const [confirming, setConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState(null)
+  const confirming = confirmation === menu && !leaving
   const tick = useViewport()
   useLayoutEffect(() => {
     const box = ref.current?.getBoundingClientRect()
     if (!box) return
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) })
-  }, [menu.x, menu.y, tick])
+  }, [menu.x, menu.y, tick, confirming])
   if (menu.kind === 'section' || menu.kind === 'section-add') return h(SectionMenu, { menu, roster, actions, leaving })
   const bot = roster.byId[menu.id]
   const room = roster.roomsById[menu.id]
@@ -83,9 +84,8 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
       room ? [t('Hide from sidebar'), HideIcon, () => actions.setFlags(menu.id, { hidden: true })] : null,
       room ? [t('Delete group'), TrashIcon, () => actions.deleteRoom(menu.id), true] : null,
       bot && !isMainBot
-        ? (confirming
-            ? [t('Delete {name}?', { name: bot.name }), TrashIcon, () => actions.deleteBot(bot.id), true]
-            : [t('Delete'), TrashIcon, () => setConfirming(true), true, false, true])
+        ? [confirming ? t('Delete {name}?', { name: bot.name }) : t('Delete'), TrashIcon,
+            confirming ? () => actions.deleteBot(bot.id) : () => setConfirmation(menu), true, false, !confirming, 'delete-bot']
         : null,
     ],
   ].map(group => group.filter(Boolean)).filter(group => group.length > 0)
@@ -93,8 +93,9 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
     groups.map((group, index) => h(Fragment, { key: index },
       index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
       // `stay` keeps the menu open: the item asks its question in place.
-      group.map(([label, Icon, run, danger, checked, stay]) => h('button', {
-        key: label, type: 'button', role: 'menuitem', className: danger ? 'bt-danger' : undefined,
+      group.map(([label, Icon, run, danger, checked, stay, itemKey]) => h('button', {
+        key: itemKey ?? label, type: 'button', role: 'menuitem', disabled: leaving, className: danger ? 'bt-danger' : undefined,
+        onKeyDown: itemKey === 'delete-bot' ? (event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault() } : undefined,
         onClick: () => { if (!stay) actions.closeMenu(); void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) },
       }, h(Icon), h('span', { className: 'bt-menu-label' }, label), checked ? h('span', { className: 'bt-menu-check' }, h(CheckIcon)) : null)))))
 }

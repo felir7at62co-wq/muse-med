@@ -603,8 +603,9 @@ export function apply(ctx) {
       // Muse: a window too narrow for the rail floats the column as a drawer instead (switchColumn).
       const pref = sidebarPref.getSnapshot()
       const next = switchColumn({ viewport: frame.getSnapshot().viewport, pref, shown: sidebarSaved.shown, drawer: ui.getSnapshot().leftDrawer === true })
-      ui.set(state => (state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false }))
+      // Frame synchronization discards a drawer while the column preference is hidden.
       if (next.pref !== pref) actions.setSidebarPref(next.pref)
+      ui.set(state => (state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false }))
     },
     setSidebarWidth: (width) => {
       sidebarSaved = { ...sidebarSaved, width }

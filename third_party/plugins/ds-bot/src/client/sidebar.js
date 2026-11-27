@@ -15,7 +15,7 @@ import { hostText, t } from './i18n.js'
 import { clientErrors } from './diagnostics.js'
 import { showsDshRow } from './dsh-offer.js'
 import { quietly } from './diagnostics.js'
-import { frameLayout, dragColumn, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
+import { frameLayout, dragColumn, RAIL_MIN_WINDOW, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
 import { chatRoom, dshCollapsed } from './frame-watch.js'
 import { CentralMembers } from './central-members.js'
 
@@ -342,6 +342,8 @@ function useListGlide(listRef, layout, key) {
 // collapsed sidebar: the open column or the avatar rail push the conversation
 // over, the drawer floats above it. Its right edge drags the open width, and
 // down to the rail.
+const dragRoom = ({ left, width }, viewport) => left === 'open' ? width : viewport < RAIL_MIN_WINDOW ? 0 : RAIL_WIDTH
+
 function LeftColumn({ mode, width, onGrip, leaving, children }) {
   return createPortal(h('div', { className: 'bt-leftcol', 'data-left': mode, 'data-leaving': leaving || undefined, 'aria-hidden': leaving || undefined, style: { width: `${width}px` } },
     children,
@@ -460,11 +462,10 @@ export function TeamSidebar(props) {
   }
 
   // Our column pushes the conversation over by what it takes beyond the shell's
-  // collapsed track; a drawer floats over the rail's place, so it pushes as much
-  // as the rail and the chat stays put when it opens or closes.
+  // collapsed track. A drawer keeps the chat margin of the closed column.
   const openWidth = drag?.width ?? frameSnap.sidebarWidth
   const ourWidth = shown === 'rail' ? RAIL_WIDTH : openWidth
-  const pushed = mode === 'open' ? openWidth : mode === 'hidden' ? 0 : RAIL_WIDTH
+  const pushed = drag === null ? layout.column : dragRoom(drag, frameSnap.viewport)
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return
     chatRoom.setLeft(Math.max(0, pushed - (frameSnap.collapsedWidth ?? 0)))
@@ -503,7 +504,7 @@ export function TeamSidebar(props) {
       const width = at.left === 'rail' ? RAIL_WIDTH : at.width
       column.style.width = `${width}px`
       column.style.setProperty('--bt-lc-w', `${width}px`)
-      const occupied = at.left === 'open' ? width : RAIL_WIDTH
+      const occupied = dragRoom(at, window.innerWidth)
       const push = Math.max(0, occupied - offLeft)
       for (const col of columns) col.style.setProperty('margin-left', `${push}px`, 'important')
       for (const pane of panes) pane.style.left = `${occupied}px`
@@ -540,7 +541,7 @@ export function TeamSidebar(props) {
     // its CSS fallback (57px on the rail).
     const finish = () => {
       clearTimeout(springTimer.current)
-      if (column.isConnected && last !== null) chatRoom.setLeft(Math.max(0, (last.left === 'open' ? last.width : RAIL_WIDTH) - offLeft))
+      if (column.isConnected && last !== null) chatRoom.setLeft(Math.max(0, dragRoom(last, window.innerWidth) - offLeft))
       for (const col of columns) { col.style.removeProperty('margin-left'); col.style.removeProperty('transition') }
       column.style.removeProperty('--bt-lc-w')
       delete column.dataset.folding
@@ -650,6 +651,8 @@ export function TeamSidebar(props) {
   // Tiles side by side in the open column, avatar rows above the rail's rule.
   const mainRows = mains.map(bot => h(BotRow, { key: bot.id, ...rowProps, bot, marked: markedUnread[bot.id] === true }))
   const noMain = mains.length > 0 || roster.ready ? null : bootFailed ? h(BootFailed, { actions }) : h('div', { className: 'bt-hint' }, t('Setting up your Main Bot…'))
+  // A phone can show a startup failure before the user opens the sidebar drawer.
+  const failureInChat = frameSnap.viewport < RAIL_MIN_WINDOW && mode === 'hidden' && bootFailed && noMain !== null
   // Typing while the sidebar has focus starts a search.
   const typeToSearch = (event) => {
     if (event.defaultPrevented || event.key.length !== 1 || event.key === ' ' || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return
@@ -724,7 +727,7 @@ export function TeamSidebar(props) {
       onDragLeave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null) },
     },
       wideContent && mains.length > 0 ? h('div', { className: 'bt-tiles' }, mainRows) : null,
-      wideContent ? noMain : null,
+      wideContent && !failureInChat ? noMain : null,
       sections.length > 0 && wideContent
         ? h('div', {
             className: 'bt-sec-ungrouped',
@@ -750,6 +753,7 @@ export function TeamSidebar(props) {
     foot)
   return h(Fragment, null,
     h(TitleToggle, { hidden: mode === 'hidden', onToggle }),
+    failureInChat ? createPortal(h('div', { className: 'bt-boot-surface' }, noMain), document.body) : null,
     shown === 'hidden' ? null : h(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content))
 }
 

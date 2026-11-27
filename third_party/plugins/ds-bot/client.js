@@ -17460,7 +17460,8 @@ html[data-windows-titlebar] .bt-leftcol,html[data-platform=darwin] .bt-leftcol{b
 .bt-leftcol-grip{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:3;touch-action:none}
 .bt-leftcol-grip:hover,.bt-leftcol-grip:active{background:linear-gradient(to right,transparent 3px,var(--bt-line-2) 3px,var(--bt-line-2) 5px,transparent 5px)}
 html[data-bt-collapsing] [class*="_frame"]:has(>[class*="_sidebarCol"]){transition:none!important}
-.bt-leftcol[data-left=drawer]{background:var(--bt-sidebar);box-shadow:8px 0 24px rgba(0,0,0,.14)}
+.bt-leftcol[data-left=drawer]{max-width:100vw;background:var(--bt-sidebar);box-shadow:8px 0 24px rgba(0,0,0,.14)}
+.bt-leftcol[data-left=drawer]>.bt-leftcol-grip{right:0}
 .bt-leftcol>.bt-side{width:100%}
 .bt-leftcol-foot{display:flex;align-items:center;gap:9px;padding-top:8px;flex:none}
 .bt-rail{align-items:center;gap:6px;padding:0}
@@ -17672,6 +17673,8 @@ body[data-ds-dark-theme] .bt-q.bt-q-settled[data-expandable]:not([data-open]):ho
 .bt-option-icon{width:22px;height:22px;border-radius:50%;background:var(--bt-hover);color:var(--bt-ink-2);display:inline-flex;align-items:center;justify-content:center;flex:none}
 .bt-hint{padding:14px;text-align:center;font-size:13px;color:var(--bt-ink-2)}
 .bt-boot-failed{display:flex;flex-direction:column;align-items:center;gap:10px}
+.bt-boot-surface{position:fixed;inset:0;z-index:10;display:grid;place-items:center;pointer-events:none}
+.bt-boot-surface>.bt-boot-failed{max-width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto}
 .bt-nc-spacer{flex:1}
 .bt-nc-compose{padding:0 16px 14px;display:flex;justify-content:center}
 .bt-nc-card{display:flex;align-items:flex-end;gap:6px;width:100%;max-width:var(--dsh-chat-content-width,748px);min-height:44px;padding:4px 6px;border-radius:22px;border:1px solid var(--bt-line-2);background:var(--bt-main);box-shadow:0 2px 8px -2px rgba(0,0,0,.06);box-sizing:border-box}
@@ -35792,6 +35795,7 @@ function useListGlide(listRef, layout, key) {
     tops.current = { layout, map: next };
   }, [layout, key]);
 }
+var dragRoom = ({ left, width }, viewport) => left === "open" ? width : viewport < RAIL_MIN_WINDOW ? 0 : RAIL_WIDTH;
 function LeftColumn({ mode, width, onGrip, leaving, children }) {
   return (0, import_react_dom9.createPortal)((0, import_react51.createElement)(
     "div",
@@ -35910,7 +35914,7 @@ function TeamSidebar(props) {
   };
   const openWidth = drag?.width ?? frameSnap.sidebarWidth;
   const ourWidth = shown === "rail" ? RAIL_WIDTH : openWidth;
-  const pushed = mode === "open" ? openWidth : mode === "hidden" ? 0 : RAIL_WIDTH;
+  const pushed = drag === null ? layout.column : dragRoom(drag, frameSnap.viewport);
   (0, import_react51.useLayoutEffect)(() => {
     if (typeof document === "undefined") return;
     chatRoom.setLeft(Math.max(0, pushed - (frameSnap.collapsedWidth ?? 0)));
@@ -35941,7 +35945,7 @@ function TeamSidebar(props) {
       const width = at.left === "rail" ? RAIL_WIDTH : at.width;
       column.style.width = `${width}px`;
       column.style.setProperty("--bt-lc-w", `${width}px`);
-      const occupied = at.left === "open" ? width : RAIL_WIDTH;
+      const occupied = dragRoom(at, window.innerWidth);
       const push = Math.max(0, occupied - offLeft);
       for (const col of columns2) col.style.setProperty("margin-left", `${push}px`, "important");
       for (const pane of panes) pane.style.left = `${occupied}px`;
@@ -35971,7 +35975,7 @@ function TeamSidebar(props) {
     const onMove = (move) => track(move.clientX);
     const finish = () => {
       clearTimeout(springTimer.current);
-      if (column.isConnected && last !== null) chatRoom.setLeft(Math.max(0, (last.left === "open" ? last.width : RAIL_WIDTH) - offLeft));
+      if (column.isConnected && last !== null) chatRoom.setLeft(Math.max(0, dragRoom(last, window.innerWidth) - offLeft));
       for (const col of columns2) {
         col.style.removeProperty("margin-left");
         col.style.removeProperty("transition");
@@ -36085,6 +36089,7 @@ function TeamSidebar(props) {
   const rowProps = { roster, links, actions: rowActions, useSessions, useUi, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, wide: wideContent };
   const mainRows = mains.map((bot) => (0, import_react51.createElement)(BotRow, { key: bot.id, ...rowProps, bot, marked: markedUnread[bot.id] === true }));
   const noMain = mains.length > 0 || roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…"));
+  const failureInChat = frameSnap.viewport < RAIL_MIN_WINDOW && mode === "hidden" && bootFailed && noMain !== null;
   const typeToSearch = (event) => {
     if (event.defaultPrevented || event.key.length !== 1 || event.key === " " || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
     if (event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]")) return;
@@ -36165,7 +36170,7 @@ function TeamSidebar(props) {
         }
       },
       wideContent && mains.length > 0 ? (0, import_react51.createElement)("div", { className: "bt-tiles" }, mainRows) : null,
-      wideContent ? noMain : null,
+      wideContent && !failureInChat ? noMain : null,
       sections.length > 0 && wideContent ? (0, import_react51.createElement)("div", {
         className: "bt-sec-ungrouped",
         "data-dragging": dragId ? "true" : void 0,
@@ -36193,6 +36198,7 @@ function TeamSidebar(props) {
     import_react51.Fragment,
     null,
     (0, import_react51.createElement)(TitleToggle, { hidden: mode === "hidden", onToggle }),
+    failureInChat ? (0, import_react_dom9.createPortal)((0, import_react51.createElement)("div", { className: "bt-boot-surface" }, noMain), document.body) : null,
     shown === "hidden" ? null : (0, import_react51.createElement)(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content)
   );
 }
@@ -37547,23 +37553,23 @@ function UsagePage({ roster, actions, focusId, run: run2 = (promise) => promise 
   (0, import_react53.useEffect)(() => {
     root.current?.closest(".bt-settings-scroll")?.scrollTo?.({ top: 0 });
   }, [focusId]);
-  const limit = focusId ? null : (0, import_react53.createElement)(SpendLimit, { roster, actions, run: run2 });
-  if (!view) {
-    return error ? (0, import_react53.createElement)("div", { className: "bt-error", role: "alert", style: { padding: 0 } }, error) : (0, import_react53.createElement)(Skeleton2);
-  }
+  const limit = focusId ? null : (0, import_react53.createElement)(SpendLimit, { key: "spending-limit", roster, actions, run: run2 });
+  const render = (body2, ...toolbar) => (0, import_react53.createElement)(
+    "div",
+    { ref: root, className: "bt-us", key: focusId ?? "all" },
+    toolbar.length > 0 || limit ? (0, import_react53.createElement)("div", { className: "bt-us-top" }, ...toolbar, limit) : null,
+    error ? (0, import_react53.createElement)("div", { className: "bt-error", role: "alert", style: { padding: 0 } }, error) : null,
+    body2
+  );
+  if (!view) return render(error ? null : (0, import_react53.createElement)(Skeleton2));
   if (view.rows.length === 0) {
-    return (0, import_react53.createElement)(
+    return render((0, import_react53.createElement)(
       "div",
-      { className: "bt-us" },
-      limit ? (0, import_react53.createElement)("div", { className: "bt-us-top" }, limit) : null,
-      (0, import_react53.createElement)(
-        "div",
-        { className: "bt-us-empty" },
-        (0, import_react53.createElement)(BotMark, { look: MAIN_LOOK, size: 56, live: true }),
-        (0, import_react53.createElement)("b", null, view.scanning ? t("Reading your chats…") : t("No usage yet.")),
-        (0, import_react53.createElement)("span", null, t("Token usage shows up here after a model is called."))
-      )
-    );
+      { className: "bt-us-empty" },
+      (0, import_react53.createElement)(BotMark, { look: MAIN_LOOK, size: 56, live: true }),
+      (0, import_react53.createElement)("b", null, view.scanning ? t("Reading your chats…") : t("No usage yet.")),
+      (0, import_react53.createElement)("span", null, t("Token usage shows up here after a model is called."))
+    ));
   }
   const { faces, models, ownerAt, face, keep, all, part, series, tipSeries, fillOf, columns: columns2, ranked, isBot, activeDays, oldest } = shaped;
   const pick2 = (next) => actions.openSettings("usage", `${next.kind}:${next.key}`);
@@ -37664,19 +37670,11 @@ function UsagePage({ roster, actions, focusId, run: run2 = (promise) => promise 
       )
     ];
   }
-  return (0, import_react53.createElement)(
-    "div",
-    { ref: root, className: "bt-us", key: focusId ?? "all" },
-    (0, import_react53.createElement)(
-      "div",
-      { className: "bt-us-top" },
-      (0, import_react53.createElement)(Tabs, { label: t("Time range"), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
-      view.scanning ? (0, import_react53.createElement)("span", { className: "bt-us-note", role: "status" }, t("Still reading older chats; totals may grow.")) : null,
-      picking ? (0, import_react53.createElement)(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null,
-      limit
-    ),
-    error ? (0, import_react53.createElement)("div", { className: "bt-error", role: "alert", style: { padding: 0 } }, error) : null,
-    body
+  return render(
+    body,
+    (0, import_react53.createElement)(Tabs, { label: t("Time range"), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
+    view.scanning ? (0, import_react53.createElement)("span", { className: "bt-us-note", role: "status" }, t("Still reading older chats; totals may grow.")) : null,
+    picking ? (0, import_react53.createElement)(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null
   );
 }
 var USAGE_CSS = `
@@ -42718,7 +42716,8 @@ function MotionSection({ roster, actions, run: run2 }) {
 function MainBotsSection({ roster, actions, run: run2 }) {
   const mains = (roster.mainBotIds ?? []).map((id) => roster.byId[id]).filter(Boolean);
   const [first, ...others] = mains;
-  const candidates = roster.bots.filter((bot) => !isMainOf(roster, bot.id));
+  const eligible = roster.bots.filter((bot) => bot.private !== true);
+  const candidates = eligible.filter((bot) => !isMainOf(roster, bot.id));
   return (0, import_react65.createElement)(
     SetSection,
     { title: t("Main Bot") },
@@ -42733,7 +42732,7 @@ function MainBotsSection({ roster, actions, run: run2 }) {
         "aria-label": t("Main Bot"),
         value: first?.id ?? "",
         onChange: (event) => run2(actions.setMain(event.target.value, true, first ? { replace: first.id } : {}))
-      }, first ? null : (0, import_react65.createElement)("option", { value: "" }, t("Choose a Bot…")), roster.bots.map((bot) => (0, import_react65.createElement)("option", { key: bot.id, value: bot.id }, bot.name)))
+      }, first ? null : (0, import_react65.createElement)("option", { value: "" }, t("Choose a Bot…")), eligible.map((bot) => (0, import_react65.createElement)("option", { key: bot.id, value: bot.id }, bot.name)))
     ),
     others.map((bot) => (0, import_react65.createElement)(
       SetRow,
@@ -42755,10 +42754,28 @@ function MainBotsSection({ roster, actions, run: run2 }) {
     ) : null
   );
 }
-function BotsPage({ roster, actions, run: run2 }) {
-  const open = (bot) => {
+function BotsPage({ roster, actions, run: run2, leaving }) {
+  const [restoring, setRestoring] = (0, import_react65.useState)(null);
+  const pending = (0, import_react65.useRef)(null);
+  (0, import_react65.useEffect)(() => {
+    if (leaving) setRestoring(null);
+    return () => {
+      pending.current = null;
+    };
+  }, [leaving]);
+  const open = async (bot) => {
+    if (pending.current !== null || leaving) return;
+    if (bot.hidden) {
+      const request = {};
+      pending.current = request;
+      setRestoring(bot.id);
+      const restored = await run2(actions.setFlags(bot.id, { hidden: false }));
+      if (pending.current !== request) return;
+      pending.current = null;
+      setRestoring(null);
+      if (!restored) return;
+    }
     actions.closeSettings();
-    if (bot.hidden) void run2(actions.setFlags(bot.id, { hidden: false }));
     actions.openSession(bot.id);
     actions.showDetails(bot.id);
   };
@@ -42769,7 +42786,14 @@ function BotsPage({ roster, actions, run: run2 }) {
       { key: "bots", title: t("Bots · {count}", { count: roster.bots.length }) },
       roster.bots.map((bot) => (0, import_react65.createElement)(
         "button",
-        { key: bot.id, type: "button", className: "bt-set-row", onClick: () => open(bot) },
+        {
+          key: bot.id,
+          type: "button",
+          className: "bt-set-row",
+          onClick: () => open(bot),
+          disabled: restoring !== null,
+          "aria-busy": restoring === bot.id || void 0
+        },
         (0, import_react65.createElement)(
           "span",
           { className: "bt-set-bot" },
@@ -42922,7 +42946,7 @@ function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, leaving =
             section ? (0, import_react65.createElement)("div", { className: "bt-dsh-section" }, dsh.renderSlot("settings.section", { close }, { only: section.id })) : null,
             shown === "local-agents" ? (0, import_react65.createElement)(LocalAgentsPage, { run: run2, Section: SetSection, Row: SetRow }) : null,
             room2 ? (0, import_react65.createElement)("div", { className: "bt-settings-form" }, (0, import_react65.createElement)(GroupSettingsForm, { key: room2.id, room: room2, roster, actions, run: run2 })) : null,
-            shown === "bots" ? (0, import_react65.createElement)(BotsPage, { roster, actions, run: run2 }) : null,
+            shown === "bots" ? (0, import_react65.createElement)(BotsPage, { roster, actions, run: run2, leaving }) : null,
             shown === "groups" && !room2 ? (0, import_react65.createElement)(GroupsPage, { roster, actions, run: run2 }) : null,
             shown === "connectors" ? (0, import_react65.createElement)(ConnectorsPage, { roster, actions, dsh }) : null,
             shown === "im" ? (0, import_react65.createElement)(ImPage, {
@@ -46563,13 +46587,14 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     };
   }, []);
   const [place, setPlace] = (0, import_react79.useState)({ left: menu.x, top: menu.y });
-  const [confirming, setConfirming] = (0, import_react79.useState)(false);
+  const [confirmation, setConfirmation] = (0, import_react79.useState)(null);
+  const confirming = confirmation === menu && !leaving;
   const tick = useViewport();
   (0, import_react79.useLayoutEffect)(() => {
     const box = ref.current?.getBoundingClientRect();
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
-  }, [menu.x, menu.y, tick]);
+  }, [menu.x, menu.y, tick, confirming]);
   if (menu.kind === "section" || menu.kind === "section-add") return (0, import_react79.createElement)(SectionMenu, { menu, roster, actions, leaving });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
@@ -46599,7 +46624,15 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     [
       room2 ? [t("Hide from sidebar"), HideIcon, () => actions.setFlags(menu.id, { hidden: true })] : null,
       room2 ? [t("Delete group"), TrashIcon, () => actions.deleteRoom(menu.id), true] : null,
-      bot && !isMainBot ? confirming ? [t("Delete {name}?", { name: bot.name }), TrashIcon, () => actions.deleteBot(bot.id), true] : [t("Delete"), TrashIcon, () => setConfirming(true), true, false, true] : null
+      bot && !isMainBot ? [
+        confirming ? t("Delete {name}?", { name: bot.name }) : t("Delete"),
+        TrashIcon,
+        confirming ? () => actions.deleteBot(bot.id) : () => setConfirmation(menu),
+        true,
+        false,
+        !confirming,
+        "delete-bot"
+      ] : null
     ]
   ].map((group) => group.filter(Boolean)).filter((group) => group.length > 0);
   return (0, import_react79.createElement)(
@@ -46610,11 +46643,15 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
       { key: index },
       index > 0 ? (0, import_react79.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
       // `stay` keeps the menu open: the item asks its question in place.
-      group.map(([label, Icon, run2, danger, checked, stay]) => (0, import_react79.createElement)("button", {
-        key: label,
+      group.map(([label, Icon, run2, danger, checked, stay, itemKey]) => (0, import_react79.createElement)("button", {
+        key: itemKey ?? label,
         type: "button",
         role: "menuitem",
+        disabled: leaving,
         className: danger ? "bt-danger" : void 0,
+        onKeyDown: itemKey === "delete-bot" ? (event) => {
+          if (event.key === "Enter" && event.repeat) event.preventDefault();
+        } : void 0,
         onClick: () => {
           if (!stay) actions.closeMenu();
           void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
@@ -49547,8 +49584,8 @@ function apply(ctx) {
     toggleLeftHidden: () => {
       const pref = sidebarPref.getSnapshot();
       const next = switchColumn({ viewport: frame.getSnapshot().viewport, pref, shown: sidebarSaved.shown, drawer: ui2.getSnapshot().leftDrawer === true });
-      ui2.set((state) => state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false });
       if (next.pref !== pref) actions.setSidebarPref(next.pref);
+      ui2.set((state) => state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false });
     },
     setSidebarWidth: (width) => {
       sidebarSaved = { ...sidebarSaved, width };

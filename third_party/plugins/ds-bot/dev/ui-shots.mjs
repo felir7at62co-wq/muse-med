@@ -1,9 +1,9 @@
 // Screenshot the main Bot team screens, the same on both ends: the team as it stands, a
-// fresh Main Bot's model card and its greeting, the sidebar with Writer and Coder, a
+// fresh Main Bot's initial model choices and its greeting, the sidebar with Writer and Coder, a
 // private chat with the model picker in its details panel, the Bot's memory (saved from
 // the chat, its row in the details panel, and the memory dialog), a group chat and its settings
-// in the details panel, Bot settings, the Bots and Group chats pages with one group's
-// settings, and the Usage page by Bot, by model, over picked days, and for one Bot.
+// in the details panel, the Bot's inline details and avatar picker, the Bots and Group chats
+// pages with one group's settings, and the Usage page by Bot, by model, over picked days, and for one Bot.
 // Writer is pinned, so the sidebar shows its pin. Missing Bots and the group are created
 // through POST api/bot, and each chat gets one message for the mock model to answer.
 //
@@ -43,7 +43,7 @@ if (mode === 'desktop') {
 } else {
   const { chromium } = playwright(repo)
   browser = await chromium.launch({ executablePath: findChrome(), headless: true })
-  page = await browser.newPage({ viewport: { width: 1400, height: 860 } })
+  page = await browser.newPage({ locale: 'en-US', viewport: { width: 1400, height: 860 } })
   const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
   const log = readFileSync(join(root, `.dsh-test-${target}`, 'web.log'), 'utf8')
   const login = log.match(new RegExp(`http://127\\.0\\.0\\.1:${webPort}/\\?token=[^\\s]+`))?.[0]
@@ -83,20 +83,69 @@ const send = async (text) => {
   await page.keyboard.press('Enter')
 }
 const openRow = selector => page.locator(selector).first().click().then(() => page.waitForTimeout(1200))
+const waits = (locator, timeout = 30_000) => locator.waitFor({ timeout }).then(() => true, () => false)
+const settingsDialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+const openSettings = async () => {
+  await page.locator('.bt-leftcol .bt-account').click()
+  const account = page.locator('.bt-account-menu')
+  await settingsDialog.or(account).first().waitFor()
+  if (await account.isVisible()) await account.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+  await settingsDialog.waitFor()
+}
+const settingsPage = name => page.locator('.bt-settings-nav').getByRole('button', { name, exact: true })
+const closeDetails = () => page.getByRole('button', { name: 'Close details' }).first().click()
+
+if (mode === 'web') {
+  const previousViewport = page.viewportSize()
+  const drawer = page.locator('.bt-leftcol[data-left="drawer"]:not([data-leaving])')
+  const switchButton = page.locator('.bt-title-toggle')
+  await page.locator('.bt-side-collapse').click()
+  await switchButton.waitFor()
+  try {
+    await page.setViewportSize({ ...previousViewport, width: 390 })
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const chat = page.locator('[class*="_centerCol"]:visible').first()
+    await chat.waitFor()
+    // The desktop hide can still be animating when the phone viewport is ready.
+    await chat.evaluate(node => Promise.allSettled(node.getAnimations()
+      .filter(animation => animation.transitionProperty === 'margin-left')
+      .map(animation => animation.finished)))
+    const before = await chat.boundingBox()
+    await switchButton.click()
+    const opened = await waits(drawer, 5_000)
+    check(opened, 'at 390 px the first press opens a column hidden at desktop width')
+    if (opened) {
+      const after = await chat.boundingBox()
+      check(before !== null && after !== null && Math.abs(after.x - before.x) < 1 && Math.abs(after.width - before.width) < 1,
+        'the phone drawer does not push the chat')
+      check(await drawer.evaluate((node) => {
+        const original = node.style.width
+        node.style.width = '420px'
+        const fits = node.getBoundingClientRect().width <= window.innerWidth
+        node.style.width = original
+        return fits
+      }), 'a saved desktop drawer width fits the phone window')
+      await page.keyboard.press('Escape')
+      check(await drawer.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true, () => false), 'Escape closes the sidebar drawer')
+    }
+  } finally {
+    await page.setViewportSize(previousViewport)
+    await page.locator('.bt-leftcol[data-left="open"]:not([data-leaving])').waitFor()
+  }
+}
 
 await shot('team')
 
 let state = await api('state', {})
-// A fresh team's Main Bot opens on the model card and greets once a model is picked.
+// A fresh team's Main Bot offers models and greets once one is picked.
 const main = state.bots.find(bot => bot.id === state.mainBotId)
 if (main && !main.model) {
   await openRow(`.bt-tile[data-bot-id="${main.id}"]`)
-  const card = page.locator('.bt-model-card')
-  check(await card.waitFor({ timeout: 30_000 }).then(() => true, () => false), `${main.name} opens on a model card`)
-  await page.waitForTimeout(600)
+  const choices = page.locator('.bt-model-dock')
+  check(await waits(choices), `${main.name} offers models`)
   await shot('model-card')
-  await card.locator('.bt-model-opt').first().click()
-  check(await card.waitFor({ state: 'detached', timeout: 30_000 }).then(() => true, () => false), 'the model card goes once a model is picked')
+  await choices.locator('.bt-model-choice-group button.bt-model-chip').first().click()
+  check(await choices.waitFor({ state: 'detached', timeout: 30_000 }).then(() => true, () => false), 'the choices go once a model is picked')
   check(await page.getByText('先让团队帮你做哪块', { exact: false }).last().waitFor({ timeout: 60_000 }).then(() => true, () => false), `${main.name} greets and asks after the pick`)
   await page.waitForTimeout(1500)
   await shot('main-greets')
@@ -133,17 +182,21 @@ check(await page.locator('.bt-model-menu').waitFor({ timeout: 5_000 }).then(() =
 await page.waitForTimeout(400)
 await shot('details-model')
 await page.keyboard.press('Escape')
-await page.locator('.bt-panel [data-info-row="settings"]').click()
-check(await page.locator('.bt-panel .bt-bs').waitFor({ timeout: 5_000 }).then(() => true, () => false), 'the details panel opens Bot settings in place')
-await page.waitForTimeout(600)
+const botDetails = page.locator('.bt-panel .bt-dsec').first()
+check(await waits(botDetails, 5_000), 'the Bot details include inline settings')
 await shot('details-settings')
-await page.getByRole('button', { name: 'Close details' }).first().click()
+await page.getByRole('button', { name: 'Edit Bot avatar' }).click()
+const avatarEditor = page.getByRole('dialog', { name: 'Avatar editor' })
+check(await waits(avatarEditor, 5_000), 'the Bot avatar opens its editor in details')
+await shot('details-avatar')
+await page.getByRole('button', { name: 'Edit Bot avatar' }).click()
+await avatarEditor.waitFor({ state: 'detached' })
+await closeDetails()
 await page.waitForTimeout(600)
 
 // Memory: Writer saves one entry and may not write the team memory, which the Main Bot
 // does. Then the details panel's Memory row and the memory dialog with its summary, every
 // entry, and one change made through "Ask or update".
-const waits = (locator, timeout = 30_000) => locator.waitFor({ timeout }).then(() => true, () => false)
 await send('记住 我喜欢简短的回答，先给结论')
 check(await waits(page.locator('.bt-event button', { hasText: 'Memory updated' }).last()), 'remember shows a "Memory updated" line')
 await send('团队记住 周报在周五下午五点前交')
@@ -216,19 +269,22 @@ await page.getByRole('button', { name: 'Close details' }).first().click()
 await page.waitForTimeout(600)
 
 await page.locator(writerRow).first().click({ button: 'right' })
-await page.getByRole('menuitem', { name: 'Edit Bot' }).click()
-await page.locator('.bt-settings').waitFor({ timeout: 10_000 })
-await page.waitForTimeout(800)
-await shot('bot-settings')
-check(await page.locator('.bt-settings .bt-model-trigger').count() === 1, 'Bot settings show the model picker')
-await page.locator('.bt-settings-scroll').evaluate(node => { node.scrollTop = node.scrollHeight })
-await page.waitForTimeout(400)
-await shot('bot-settings-end')
-await page.locator('.bt-settings-nav .bt-settings-item', { hasText: /^Bots$/ }).click()
-await page.waitForTimeout(800)
-check(await page.locator('.bt-settings select[aria-label="Main Bot"]').count() === 1, 'the Bots page can change the Main Bot')
+check(await waits(page.getByRole('menuitem', { name: 'Make Main Bot' }), 5_000), 'the Bot menu can make it a Main Bot')
+await page.keyboard.press('Escape')
+
+await openSettings()
+await settingsPage('Bots').click()
+const botRows = settingsDialog.locator('.bt-settings-page button.bt-set-row')
+check(await botRows.count() === state.bots.length, 'the Bots settings page lists the full roster')
 await shot('bots-page')
-await page.locator('.bt-settings-nav .bt-settings-item', { hasText: /^Group chats$/ }).click()
+await botRows.filter({ hasText: writer.name }).click()
+check(await waits(botDetails, 5_000), 'a Bot row in Settings opens the inline Details')
+await settingsDialog.waitFor({ state: 'detached' })
+await closeDetails()
+await page.waitForTimeout(600)
+
+await openSettings()
+await settingsPage('Group chats').click()
 await page.waitForTimeout(800)
 await shot('groups-page')
 await page.locator('.bt-settings-scroll button.bt-set-row').first().click()
@@ -286,22 +342,14 @@ check(await page.locator('.bt-us-tip').count() === 1, 'hovering a bar shows its 
 await page.locator('.bt-us-chart').screenshot({ path: join(outDir, `${mode}-${String(++index).padStart(2, '0')}-usage-bot-tip.png`) })
 await page.locator('.bt-settings-head .bt-icon-btn').click()
 check(await page.locator('.bt-us-profile').waitFor({ state: 'detached', timeout: 5_000 }).then(() => true, () => false), 'the back button returns to all usage')
-// On the Desktop its account menu holds the shell's settings seat; the link goes through it.
-await page.locator('.bt-settings-nav .bt-settings-shell').click()
-const harness = page.locator('[data-shortcut-modal="settings"]')
-check(await harness.waitFor({ timeout: 10_000 }).then(() => true, () => false), 'Harness settings opens DeepSeek Harness settings')
-await page.waitForTimeout(800)
-await shot('harness-settings')
-await page.keyboard.press('Escape')
-await harness.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
-await page.waitForTimeout(400)
+await settingsDialog.getByRole('button', { name: 'Close settings' }).click()
+await settingsDialog.waitFor({ state: 'detached' })
 
 await openRow(writerRow)
 await page.getByRole('button', { name: 'View conversation details' }).first().click()
 await page.locator('.bt-panel .bt-model-trigger').click()
-await page.locator('.bt-model-menu').getByRole('menuitem', { name: 'Models and providers…' }).click()
-check(await harness.waitFor({ timeout: 10_000 }).then(() => true, () => false), 'Models and providers… opens DeepSeek Harness settings')
-await page.keyboard.press('Escape')
+await page.locator('.bt-model-menu').getByRole('menuitem', { name: 'Model settings…' }).click()
+check(await waits(settingsDialog, 10_000), 'Model settings… opens Settings')
 
 await browser.close()
 console.log(failures.length ? `ui shots (${mode}): ${failures.length} failed` : `ui shots (${mode}): all passed`)
