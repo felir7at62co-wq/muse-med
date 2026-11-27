@@ -800,6 +800,18 @@ describe('prepare_video', () => {
     expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
   })
 
+  it('reports the stale platform and the current option before preparing or sending a paid request', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, platformId: 'RETIRED' }) } }
+    const directory = await project()
+    await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED',
+        detail: expect.stringContaining('platformId does not match. Current platformId options ["YU_DIAN"]') })
+    expect(await readdir(directory)).toEqual(['project_config.json'])
+    expect(await ledger.records()).toEqual([])
+    expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('prepares repeated Prompt references without adding duplicate bound assets or sending PUT', async () => {
     const prompt = `${PROMPT}；再次出现 @[陆沉舟](lead) 和 @[苏晚](guest)`
     const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD,

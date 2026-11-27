@@ -410,6 +410,19 @@ export function taskStatusOf(...records: Record<string, unknown>[]): string {
   return ''
 }
 
+function videoCatalogueMismatch(field: 'modelId' | 'platformId' | 'genType' | 'ratio' | 'resolution',
+  alternatives: Iterable<unknown>): never {
+  const options = new Set<string | number>()
+  for (const value of alternatives) {
+    if (typeof value === 'string' && /^[a-z0-9][a-z0-9._:+-]{0,79}$/i.test(value)) options.add(value)
+    if (field === 'genType' && typeof value === 'number' && Number.isSafeInteger(value)) options.add(value)
+    if (options.size === 6) break
+  }
+  invalid(`No catalogue row matches video settings. ${field} does not match.`
+    + (options.size > 0 ? ` Current ${field} options ${JSON.stringify([...options])}.` : '')
+    + ' Review the current video catalogue to select compatible settings.')
+}
+
 /**
  * Resolve exact live intent without substituting a model, platform or specification.
  * Stale selector ids are ignored; ratio and resolution match case-insensitively.
@@ -419,7 +432,8 @@ export function taskStatusOf(...records: Record<string, unknown>[]): string {
  * @param intent - Live modelConfig with modelId, ratio, resolution, genType, duration and genNum;
  * platformId may be omitted only when the catalogue match is unambiguous.
  * @returns Fresh catalogue selectors with the requested duration and one generation.
- * @throws {JubianError} `CONTRACT_CHANGED` for unsupported, ambiguous or malformed settings.
+ * @throws {JubianError} `CONTRACT_CHANGED` for unsupported, ambiguous or malformed settings. An
+ * unsupported selector identifies the first mismatched field and up to six current options.
  */
 export function resolveVideoModel(catalogue: unknown, intent: unknown): SeedanceVideoModel {
   const config = object(intent)
@@ -431,15 +445,34 @@ export function resolveVideoModel(catalogue: unknown, intent: unknown): Seedance
   if (integer(config.genNum) !== 1) invalid()
   const duration = validateVideoDuration(modelId, integer(config.duration))
   const rows = Array.isArray(catalogue) ? catalogue.map(object) : invalid()
+  const modelRows = rows.filter(row => row.modelId === modelId)
+  if (modelRows.length === 0) videoCatalogueMismatch('modelId', rows.map(row => row.modelId))
+  const candidates = platformId === undefined ? modelRows : modelRows.filter(row => row.platformId === platformId)
+  if (candidates.length === 0) videoCatalogueMismatch('platformId', modelRows.map(row => row.platformId))
+
+  const generationOptions = new Set<number>()
+  const ratioOptions = new Set<string>()
+  const resolutionOptions = new Set<string>()
   const matches: SeedanceVideoModel[] = []
-  for (const selected of rows) {
-    if (selected.modelId !== modelId || (platformId !== undefined && selected.platformId !== platformId)) continue
+  for (const selected of candidates) {
     const genTypes = Array.isArray(selected.genTypes) ? selected.genTypes.map(object) : invalid()
     const standards = Array.isArray(selected.videoStandards) ? selected.videoStandards.map(object) : invalid()
-    for (const generation of genTypes.filter(item => integer(item.type) === genType)) {
-      for (const standard of standards.filter(item => text(item.ratio).toLowerCase() === ratio
-        && text(item.resolution).toLowerCase() === resolution
-        && integer(item.genNum ?? selected.genNum ?? 1) === 1)) {
+    const generations = genTypes.filter((item) => {
+      const type = integer(item.type)
+      generationOptions.add(type)
+      return type === genType
+    })
+    if (generations.length === 0) continue
+    const specifications = standards.filter((item) => {
+      const candidateRatio = text(item.ratio)
+      ratioOptions.add(candidateRatio)
+      if (candidateRatio.toLowerCase() !== ratio) return false
+      const candidateResolution = text(item.resolution)
+      resolutionOptions.add(candidateResolution)
+      return candidateResolution.toLowerCase() === resolution && integer(item.genNum ?? selected.genNum ?? 1) === 1
+    })
+    for (const generation of generations) {
+      for (const standard of specifications) {
         if ((generation.modelId !== undefined && generation.modelId !== modelId)
           || (standard.modelId !== undefined && standard.modelId !== modelId)) invalid()
         matches.push({ platformId: text(selected.platformId), modelId,
@@ -450,7 +483,15 @@ export function resolveVideoModel(catalogue: unknown, intent: unknown): Seedance
     }
   }
   const [match] = matches
-  if (match === undefined) throw new JubianError('CONTRACT_CHANGED', 'No catalogue row matches video settings')
+  if (match === undefined) {
+    if (!generationOptions.has(genType)) videoCatalogueMismatch('genType', generationOptions)
+    if (resolutionOptions.size === 0) videoCatalogueMismatch('ratio', ratioOptions)
+    if (![...resolutionOptions].some(option => option.toLowerCase() === resolution)) {
+      videoCatalogueMismatch('resolution', resolutionOptions)
+    }
+    invalid('No catalogue row matches video settings. The selected specification does not support genNum=1.'
+      + ' Select a specification that supports one generation.')
+  }
   if (matches.length !== 1) {
     throw new JubianError('CONTRACT_CHANGED', 'Video settings match multiple catalogue selectors; specify one platform and specification')
   }
