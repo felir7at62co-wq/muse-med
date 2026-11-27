@@ -55,6 +55,7 @@ import type {
   SubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
+  SubagentCapacity,
   SubagentInterruptAuthority,
   SubagentMemberNames,
   SubagentProvider,
@@ -126,7 +127,7 @@ export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.t
 export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
-export type { SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
+export type { SubagentCapacity, SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
 export type { SubagentCatalogEntry, SubagentIdentityProjection, SubagentTimingProjection } from './projection-types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -316,6 +317,16 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   rootOf(caller: Agent): Agent {
     return this.requireManager().rootOf(caller)
+  }
+
+  /**
+   * Observe the admission pool used by the caller's current subagent tree.
+   * @param caller - exact live Agent whose ancestry selects the tree.
+   * @returns current configured limit, occupied slots, and capacity available at observation time.
+   * @throws when the caller or its runtime owner is unavailable.
+   */
+  capacityOf(caller: Agent): SubagentCapacity {
+    return this.requireManager().capacityOf(caller)
   }
 
   /**

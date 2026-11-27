@@ -140,6 +140,18 @@ interface ResolvedSubagentStartRequest extends SubagentStartRequest {
 本地子代理拥有持久 Session，最多有一个在线 activation。Manager 预留身份和容量，通过后端准备子代理，并管理输入准入、冷恢复以及先子后父的释放顺序。activation 结果在资源释放和完成通知之后结算。释放操作单独报告清理失败，不会覆盖已捕获的结果。结构化结果提交会关闭该 activation 的输入；之后的冷恢复不会继承输出 schema。
 
 ```ts type-equiv
+/** Point-in-time admission counts for one live subagent tree. */
+interface SubagentCapacity {
+  /** The currently configured per-tree limit. */
+  readonly limit: number
+  /** Slots held by startup, resident children, or teardown. May exceed a recently lowered limit. */
+  readonly occupied: number
+  /** Open slots at observation time, without reserving one. */
+  readonly available: number
+}
+```
+
+```ts type-equiv
 /**
  * What the continuation manager asks a provider for while materializing one
  * continuable child's FIRST activation. The manager has already reserved the
@@ -473,6 +485,14 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
  * @throws when the caller or its runtime owner is unavailable.
  */
 rootOf(caller: Agent): Agent
+
+/**
+ * Observe the admission pool used by the caller's current subagent tree.
+ * @param caller - exact live Agent whose ancestry selects the tree.
+ * @returns current configured limit, occupied slots, and capacity available at observation time.
+ * @throws when the caller or its runtime owner is unavailable.
+ */
+capacityOf(caller: Agent): SubagentCapacity
 
 /**
  * Report the model-facing names of a live tree member and its direct creator.

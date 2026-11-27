@@ -81,7 +81,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0]) {
 }
 
 function text(result: { content: readonly { type: string; text?: string }[] }): string {
-  return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
+  return result.content.find(block => block.type === 'text')?.text ?? ''
 }
 
 let calls = 0
@@ -122,8 +122,9 @@ describe('list_agents', () => {
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
     expect(text(result)).toBe('lead [inactive] — root agent\nagent-1 [inactive] — workflow child')
+    expect(result.content[1]).toEqual({ type: 'text', text: 'Subagent slots: 0/8 occupied or reserved, 8 available.' })
     expect(result.isError ? undefined : result.value).toEqual([
-      { name: 'lead', status: 'inactive', description: 'root agent' },
+      { name: 'lead', status: 'inactive', description: 'root agent', capacity: { limit: 8, occupied: 0, available: 8 } },
       { name: 'agent-1', status: 'inactive', description: 'workflow child' },
     ])
   })
@@ -331,7 +332,9 @@ describe('list_agents', () => {
       + 'agent-1/agent-1 [running] — nested leaf',
     )
 
-    expect(text(await callTool(ctx, 'list_agents', {}, ctx.agents.get(grandchild.childId)))).toBe(text(result))
+    expect(result.content[1]).toEqual({ type: 'text', text: 'Subagent slots: 1/8 occupied or reserved, 7 available.' })
+    const fromGrandchild = await callTool(ctx, 'list_agents', {}, ctx.agents.get(grandchild.childId))
+    expect(fromGrandchild.content).toEqual(result.content)
 
     releaseGrandchild.resolve(undefined)
     await waitNoActivation(ctx, grandchild.childId)

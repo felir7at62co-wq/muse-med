@@ -73,6 +73,16 @@ export interface SubagentMemberNames {
   readonly parent?: string
 }
 
+/** Point-in-time admission counts for one live subagent tree. */
+export interface SubagentCapacity {
+  /** The currently configured per-tree limit. */
+  readonly limit: number
+  /** Slots held by startup, resident children, or teardown. May exceed a recently lowered limit. */
+  readonly occupied: number
+  /** Open slots at observation time, without reserving one. */
+  readonly available: number
+}
+
 /**
  * Authority under which one interrupt request is admitted. `user` is a trusted
  * host operation; Remote callers need permission on the target Session before
