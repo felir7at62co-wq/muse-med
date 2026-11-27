@@ -34,7 +34,7 @@ const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],du
 export const DEFAULT_GEN_MODELS=Object.freeze({
  quotaPerYuan:500000,
  image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
-  models:[{id:'gpt-image-2.6-sunburst',...GPT},{id:'gpt-image-2.5-sunburst',...GPT},{id:'gpt-image-2.5-flare',...GPT},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2'},
+  models:[{id:'gpt-image-2.6-sunburst',...GPT},{id:'gpt-image-2.5-sunburst',...GPT},{id:'gpt-image-2.5-flare',...GPT},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2'},{id:'gpt-image-2.6-flare',...GPT},
    {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18},
    {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:5}]},
  video:{models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p']},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p']},
