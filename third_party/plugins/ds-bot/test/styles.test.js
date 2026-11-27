@@ -235,3 +235,24 @@ test('the plan strip opens its list over the conversation without growing', () =
   assert.match(card, /(^|;)padding:6px 12px(;|$)/)
   assert.match(css, /\[data-testid=todo-panel\]>div>button\{min-height:24px\}/)
 })
+
+// Muse: DSH's turn rail stands at the chat's right edge again, its ticks in DS Bot's inks: the
+// line ink at rest, a softer ink while previewed, the ink itself for the turn in view.
+test('the turn rail shows, its ticks in DS Bot\'s inks', () => {
+  const css = readFileSync(new URL('../src/client/styles.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(css, /_marks"\]\)\{display:none/)
+  assert.match(css, /nav:has\(\[class\*="_marks"\]\) button::before\{background:var\(--bt-line-2\)\}/)
+  assert.match(css, /nav:has\(\[class\*="_marks"\]\) button\[class\*="Preview"\]::before\{background:var\(--bt-ink-3\)\}/)
+  assert.match(css, /nav:has\(\[class\*="_marks"\]\) button\[class\*="Active"\]::before\{background:var\(--bt-ink\)\}/)
+})
+
+// Muse: DSH's edge handles set the chat's width again. The band that holds them reads the dragged
+// width, which therefore inherits from the root DSH writes it on; unset, the width is DSH's default
+// taken from the column itself, so the column's width variable stays on the root alone.
+test('the chat width follows a drag of DSH\'s edge handles, with DSH\'s default when none', () => {
+  const css = readFileSync(new URL('../src/client/styles.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(css, /_widthHandle"\]\{display:none/)
+  assert.match(css, /\[class\*="_body"\]:has\(> \[class\*="_widthHandle"\]\)[^{]*\{--dsh-chat-content-width:var\(--dsh-chat-user-width,clamp\(680px,64%,920px\)\)\}/)
+  assert.doesNotMatch(css, /@property --dsh-chat-user-width/)
+  assert.match(css, /@property --dsh-conversation-column-width\{syntax:"\*";inherits:false\}/)
+})

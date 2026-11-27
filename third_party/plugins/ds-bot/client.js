@@ -18106,7 +18106,6 @@ html:not([data-windows-titlebar]) [class*="_footArea"],:not([class*="_collapsed"
 [class*="_footArea"]>[class*="_footerActions"]>div>*{grid-column:1/-1}
 [class*="_footArea"]>[class*="_settingsArea"]{grid-column:1;order:1;width:auto!important}
 [class*="_footArea"] button[aria-label="Settings"]{width:auto!important;padding:0!important;background:none!important;border-radius:50%!important;height:auto!important}
-[class*="_widthHandle"]{display:none!important}
 
 .bt-voice-pane{flex-direction:column;align-items:center;justify-content:center;animation:bt-fade .2s ease-out}
 .bt-voice-stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;max-width:560px;text-align:center}
@@ -18567,13 +18566,18 @@ header[class*="_header"] .bt-head{flex:1 1 auto;width:100%}
    keep no-drag. The data-slot anchor must not take no-drag, or the bar inherits it. */
 html[data-platform=darwin] header[class*="_header"]:has(.bt-head) .bt-head{pointer-events:auto;-webkit-app-region:drag}
 html[data-platform=darwin] header[class*="_header"]:has(.bt-head) :is(a,button,input,textarea,select,[role=button],[role=menuitem],[role=menu],[contenteditable=true]){-webkit-app-region:no-drag}
-[class*="_body"]:has(> [class*="_scrollBody"]){--dsh-chat-content-width:min(960px,100%)}
+/* Muse: the chat's width, on the band that holds the scroll body and DSH's edge handles. A drag of
+   a handle sets it (--dsh-chat-user-width, kept per user, from 640px to the column less 176px);
+   unset it is DSH's own default, 64% of the column from 680px to 920px, here taken from the
+   column's own width so the column's width variable need not reach it. A column too narrow for
+   the handles draws none. */
+[class*="_body"]:has(> [class*="_widthHandle"]),[class*="_body"]:has(> [class*="_scrollBody"]){--dsh-chat-content-width:var(--dsh-chat-user-width,clamp(680px,64%,920px))}
 /* The shell writes the column's width on the conversation root at every resize, only to
-   derive the content width that the rule above replaces. Inherited, each write restyled
-   the whole conversation: once a frame while the details panel glides, most in a long
-   group chat. Kept on the root alone, a write restyles one element. */
+   derive the default content width that the rule above takes from the column itself.
+   Inherited, each write restyled the whole conversation: once a frame while the details
+   panel glides, most in a long group chat. Kept on the root alone, a write restyles one
+   element. The dragged width inherits: the band below the root reads it. */
 @property --dsh-conversation-column-width{syntax:"*";inherits:false}
-@property --dsh-chat-user-width{syntax:"*";inherits:false}
 /* DSH's turn tail keeps what plugins put in it (delivered files, the Bot's separators),
    without its copy and branch row; a tail with nothing in it takes no room. */
 [data-turn-tail]>:not([data-slot="conversation.chat.turnTail"]){display:none!important}
@@ -18699,7 +18703,11 @@ body[data-bt-room] [data-composer-card]:has(button[class*="_primary"]:disabled) 
 .bt-mic-note{position:absolute;right:12px;bottom:calc(100% + 8px);padding:5px 10px;border-radius:8px;background:var(--bt-user);color:var(--bt-user-ink);font-size:12px;line-height:16px;white-space:nowrap;pointer-events:none;animation:bt-rise .16s ease-out}
 [data-chain-overlay-fallback="conversation.composer"]:has(~ .bt-q){display:block!important;order:2}
 .bt-q{order:1}
-div:has(> nav [class*="_marks"]){display:none!important}
+/* Muse: DSH's turn rail at the chat's right edge, one tick per turn: the current one longest
+   and darkest, a hovered one previewed beside it, a click glides the chat to it. In DS Bot's inks. */
+nav:has([class*="_marks"]) button::before{background:var(--bt-line-2)}
+nav:has([class*="_marks"]) button[class*="Preview"]::before{background:var(--bt-ink-3)}
+nav:has([class*="_marks"]) button[class*="Active"]::before{background:var(--bt-ink)}
 /* Every user-side bubble (sent, steering mid-turn, not yet admitted, question replies)
    takes its surface and its text from the one --bt-user pair: a skin that repaints
    the host's bubble surface alone would otherwise leave the text unreadable. The
