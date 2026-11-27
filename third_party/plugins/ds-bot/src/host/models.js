@@ -198,6 +198,8 @@ export function install(rt) {
           ...(provider.id.startsWith('muse-cloud-') ? {} : { providerName: provider.name ?? provider.id }),
           id: model.id,
           name: model.name ?? model.id,
+          // The account's one-line role for the model, when its catalog gives one.
+          ...(typeof model.description === 'string' && model.description ? { description: model.description } : {}),
           ...(model.selectable === false ? { selectable: false } : {}),
           ...(model.inputModalities ? { input: [...model.inputModalities] } : {}),
         })

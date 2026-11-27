@@ -141,6 +141,22 @@ it('cancels an account stream when its account logs out', async () => {
   await server.responseClosed
 })
 
+it('shows the account role line beside a model, never sends it to the route, and lists a catalog without roles as before', async () => {
+  const gateway = await mockServer([{ events: textEvents }])
+  await login('alice', gateway.url)
+  let roles = true
+  models = new MuseModels(ctx, { baseUrl: gateway.url, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json({ providers: catalog.providers.map(provider => ({ ...provider,
+      models: provider.models.map(model => (roles ? { ...model, description: '正常写作' } : model)) })) }) })
+  await models.refresh()
+  expect(await ctx.llm.listModels('muse-cloud-studio')).toMatchObject([{ id: 'writer', description: '正常写作' }])
+  expect((await assemble(ctx, { provider: 'muse-cloud-studio', model: 'writer', messages: [] })).finish).toEqual({ kind: 'stop' })
+  expect(JSON.stringify(gateway.requests)).not.toContain('正常写作')
+  roles = false
+  await models.refresh()
+  expect((await ctx.llm.listModels('muse-cloud-studio'))[0]).not.toHaveProperty('description')
+})
+
 it('adds Muse models beside a personal adapter and removes only Muse on logout', async () => {
   models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
     fetcher: async () => Response.json(catalog) })

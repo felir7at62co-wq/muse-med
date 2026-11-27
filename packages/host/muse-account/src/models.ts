@@ -34,6 +34,8 @@ const metadata = z.object({ providers: z.array(z.object({
     input: z.array(z.enum(['text', 'image'])).min(1),
     reasoningEfforts: z.union([z.literal(false), z.record(z.string(), z.string().nullable())]),
     defaultReasoningEffort: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
+    /** One-line role the company gives the model; gateways before the role list omit it. */
+    description: z.string().min(1).max(200).optional(),
   }).superRefine((model, context) => {
     const level = model.defaultReasoningEffort
     if (level !== undefined && (model.reasoningEfforts === false
@@ -68,6 +70,7 @@ class MusePiAiAdapter extends PiAiAdapter {
   constructor(
     options: PiAiAdapterOptions,
     private readonly defaultEffort: (provider: string, model: string) => ReasoningEffortId | undefined,
+    private readonly description: (provider: string, model: string) => string | undefined,
     private readonly authorizationSignal: () => AbortSignal,
     private readonly providerSelectable: (provider: string) => boolean,
     private readonly modelSelectable: (provider: string, model: string) => boolean,
@@ -83,8 +86,11 @@ class MusePiAiAdapter extends PiAiAdapter {
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    return (await super.listModels(provider)).map(model => this.modelSelectable(provider, model.id)
-      ? model : { ...model, selectable: false })
+    return (await super.listModels(provider)).map((model) => {
+      const description = this.description(provider, model.id)
+      const described = description === undefined ? model : { ...model, description }
+      return this.modelSelectable(provider, model.id) ? described : { ...described, selectable: false }
+    })
   }
 
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -143,6 +149,7 @@ export class MuseModels {
   private readonly revisions = new WeakMap<ResolvedPiAiProviderProfile, string>()
   private authorization = new AbortController()
   private defaultEfforts: ReadonlyMap<string, ReasoningEffortId> = new Map()
+  private descriptions: ReadonlyMap<string, string> = new Map()
   private registration: AdapterRegistrationHandle | undefined
   private revision: string | undefined
   private signature: string | undefined
@@ -198,7 +205,7 @@ export class MuseModels {
       },
     }
     this.adapter = new MusePiAiAdapter(adapterOptions, (provider, model) => this.defaultEfforts.get(`${provider}:${model}`),
-      () => this.authorization.signal, provider => this.providerSelectable(provider),
+      (provider, model) => this.descriptions.get(`${provider}:${model}`), () => this.authorization.signal, provider => this.providerSelectable(provider),
       (provider, model) => this.modelSelectable(provider, model), trace,
       ({ provider, model }, failure) => {
         ctx.logger.warn(
@@ -286,6 +293,7 @@ export class MuseModels {
     this.registration = undefined
     this.profiles = new Map()
     this.defaultEfforts = new Map()
+    this.descriptions = new Map()
     this.failoverRoutes = []
     await Promise.allSettled([this.queue, ...this.selectionRepairs])
   }
@@ -306,6 +314,7 @@ export class MuseModels {
     this.registration?.replace([])
     this.profiles = new Map()
     this.defaultEfforts = new Map()
+    this.descriptions = new Map()
     this.failoverRoutes = []
     this.revision = undefined
     this.signature = undefined
@@ -351,6 +360,7 @@ export class MuseModels {
     }
     const providers: Record<string, PiAiProviderProfile> = {}
     const defaults = new Map<string, ReasoningEffortId>()
+    const descriptions = new Map<string, string>()
     const failoverRoutes: FailoverRoute[] = []
     for (const provider of data.providers) {
       if (this.options.excludedProviderIds?.includes(provider.id)) continue
@@ -362,6 +372,7 @@ export class MuseModels {
       if (!allowedModels.length) continue
       for (const model of allowedModels) {
         if (model.defaultReasoningEffort !== undefined) defaults.set(`${id}:${model.id}`, ReasoningEffortId(model.defaultReasoningEffort))
+        if (model.description !== undefined) descriptions.set(`${id}:${model.id}`, model.description)
         failoverRoutes.push({ provider: id, model })
       }
       providers[id] = {
@@ -371,7 +382,8 @@ export class MuseModels {
         ...(this.options.modelRequestImageMaxBytes === undefined ? {}
           : { maxRequestImageBytes: this.options.modelRequestImageMaxBytes }),
         ...(this.options.modelRetryPolicy === undefined ? {} : { retryPolicy: this.options.modelRetryPolicy }),
-        models: allowedModels.map((model) => {
+        // The role line is shown beside the model, never sent to the route.
+        models: allowedModels.map(({ description: _role, ...model }) => {
           const arkDeepSeek = provider.id === 'volcengine-ark'
             && /^deepseek-v4(?:-1|\.1)-flash-(?:260910|261017)$/.test(modelName(model.id))
           const bailianDeepSeek = provider.id === 'alibaba-bailian' && model.id === 'deepseek-v4.1-flash-1017'
@@ -401,14 +413,20 @@ export class MuseModels {
     for (const profile of candidate.values()) this.revisions.set(profile, session.revision)
     const previous = this.profiles
     const previousDefaults = this.defaultEfforts
+    const previousDescriptions = this.descriptions
     const previousRoutes = this.failoverRoutes
     this.profiles = candidate
     this.defaultEfforts = defaults
+    this.descriptions = descriptions
     this.failoverRoutes = failoverRoutes
     try {
       if (this.registration) this.registration.replace([...candidate.keys()])
       else if (candidate.size) this.registration = this.ctx.llm.registerAdapter([...candidate.keys()], this.adapter)
-    } catch (error) { this.profiles = previous; this.defaultEfforts = previousDefaults; this.failoverRoutes = previousRoutes; throw error }
+    } catch (error) {
+      this.profiles = previous; this.defaultEfforts = previousDefaults; this.descriptions = previousDescriptions
+      this.failoverRoutes = previousRoutes
+      throw error
+    }
     this.revision = session.revision
     await this.selectInitialDefault(providers, session.revision)
     this.signature = signature

@@ -122,6 +122,10 @@ test('Muse models use maker headings and retain each exact route in the picker',
   const rows = modelRows(list)
   assert.equal(rows[1].props['aria-checked'], true)
   assert.equal(rows[0].props.title, 'deepseek-v4.1-flash')
+  // The account's role line rides in the tooltip only; the row keeps the name alone.
+  const described = ModelRows({ roster: { models: [{ ...flash, description: '默认模型，日常通用' }] }, current: pro.ref, onPick: () => {} })
+  assert.equal(modelRows(described)[0].props.title, 'deepseek-v4.1-flash — 默认模型，日常通用')
+  assert.deepEqual(modelNames(described), ['DeepSeek Flash'])
   rows[0].props.onClick()
   assert.deepEqual(picked, [flash.ref])
   assert.equal(modelOf({ model: pro.ref }, { models: entries }).groupName, 'DeepSeek')

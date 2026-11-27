@@ -22658,7 +22658,7 @@ var providerOf = (model) => model.provider ?? model.ref.split("/")[0];
 var isManagedModel = (model) => providerOf(model).startsWith("muse-cloud-");
 var modelIdOf = (model) => (model.id ?? model.ref).split("/").at(-1);
 var nameOf = (model) => model.id === "default" && isLocalRoute(model.ref) ? t("CLI default") : model.name;
-var titleOf = (model) => isManagedModel(model) ? modelIdOf(model) : model.ref;
+var titleOf = (model) => `${isManagedModel(model) ? modelIdOf(model) : model.ref}${model.description ? ` — ${model.description}` : ""}`;
 function displayGroupOf(model) {
   if (isManagedModel(model)) {
     const id = modelIdOf(model).toLowerCase();

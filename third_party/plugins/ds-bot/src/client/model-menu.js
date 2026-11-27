@@ -30,7 +30,8 @@ const providerOf = model => model.provider ?? model.ref.split('/')[0]
 const isManagedModel = model => providerOf(model).startsWith('muse-cloud-')
 const modelIdOf = model => (model.id ?? model.ref).split('/').at(-1)
 const nameOf = model => (model.id === 'default' && isLocalRoute(model.ref) ? t('CLI default') : model.name)
-const titleOf = model => isManagedModel(model) ? modelIdOf(model) : model.ref
+// The tooltip carries the account's role line for the model; the menu row stays the name alone.
+const titleOf = model => `${isManagedModel(model) ? modelIdOf(model) : model.ref}${model.description ? ` — ${model.description}` : ''}`
 
 function displayGroupOf(model) {
   if (isManagedModel(model)) {

@@ -52,7 +52,7 @@ function start(team, { models = [], reasoning = {}, archiveError, keys, selectio
   Object.assign(ctx, {
     llm: {
       listProviders: () => (models.length > 0 ? [{ id: 'deepseek', name: 'DeepSeek' }] : []),
-      listModels: async () => models.map(id => ({ id })),
+      listModels: async () => models.map(model => (typeof model === 'string' ? { id: model } : model)),
       resolveModelInfo: async (provider, model) => reasoning[`${provider}/${model}`] ?? {},
       ...(keys === undefined ? {} : { listConfigurableProviders: () => [{ provider: 'deepseek', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] }] }),
     },
@@ -1201,6 +1201,15 @@ test('list_bot_models names the thinking levels of the models a Bot runs on', as
   const result = await rt.teamTools.find(d => d.name === 'list_bot_models').execute({}, { agent: { id: chief } })
   assert.match(result, /deepseek\/deepseek-v4-flash.*thinking: low, high \(default: high\)/)
   assert.doesNotMatch(result.split('\n').find(line => line.includes('deepseek/plain')), /thinking/)
+})
+
+test('list_bot_models says what a model is for when its catalog gives a role, and nothing more without one', async (t) => {
+  const { call, stop } = start(undefined, { models: [{ id: 'deepseek-v4-flash', description: '默认模型，日常通用' }, 'plain'] })
+  t.after(stop)
+  const chief = (await call('state', {})).value.mainBotId
+  const result = await rt.teamTools.find(d => d.name === 'list_bot_models').execute({}, { agent: { id: chief } })
+  assert.match(result.split('\n').find(line => line.includes('deepseek/deepseek-v4-flash')), / — 默认模型，日常通用$/)
+  assert.doesNotMatch(result.split('\n').find(line => line.includes('deepseek/plain')), / — /)
 })
 
 // #320: create_bot and update_bot take a photo from a local path or a data URL, and
