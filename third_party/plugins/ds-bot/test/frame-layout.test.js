@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  RAIL_WIDTH, RAIL_SNAP, SIDEBAR_MIN, SIDEBAR_MAX, MIN_CHAT, FALLBACK_SIDEBAR_WIDTH,
+  RAIL_WIDTH, RAIL_SNAP, SIDEBAR_MIN, SIDEBAR_MAX, MIN_CHAT, OPEN_CHAT, RAIL_MIN_WINDOW, FALLBACK_SIDEBAR_WIDTH,
   frameLayout, dragColumn, toggledPref, trackRoom, nextCollapsedWidth, userSidebarToggle, readSidebar, writeSidebar,
 } from '../src/client/frame-layout.js'
 import { createSource } from '../src/client/sources.js'
@@ -41,7 +41,7 @@ test('a yielded browser panel shows beside the rail, and only covers the chat be
 })
 
 test('without a panel the column stays open while the chat fits, then folds to the rail', () => {
-  // 280 + 420 = 700 <= 800, > 690.
+  // 280 + 520 = 800 <= 800, > 690.
   assert.equal(at(800, 280).left, 'open')
   assert.equal(at(800, 280).room, 800 - 280)
   assert.equal(at(690, 280).left, 'rail')
@@ -49,6 +49,31 @@ test('without a panel the column stays open while the chat fits, then folds to t
   assert.equal(at(690, 280, { drawer: true }).left, 'drawer')
   // A drawer floats over the rail's place: the chat keeps the room it had beside the rail.
   assert.equal(at(690, 280, { drawer: true }).room, 690 - RAIL_WIDTH)
+})
+
+// Muse: a window of half a screen gives the chat the room: the open column folds to the rail
+// once the chat would have less than OPEN_CHAT beside it. Narrower than RAIL_MIN_WINDOW, the
+// rail goes too and the chat takes the whole width; the column comes back only as a drawer
+// over the chat, and a panel the user opens covers the chat beside nothing.
+test('half a screen folds the column to the rail, and a phone-width window shows no column at all', () => {
+  assert.equal(OPEN_CHAT, 520)
+  assert.equal(RAIL_MIN_WINDOW, 560)
+  for (const viewport of [720, 756, 640, RAIL_MIN_WINDOW]) {
+    const layout = at(viewport, 280)
+    assert.deepEqual({ left: layout.left, room: layout.room }, { left: 'rail', room: viewport - RAIL_WIDTH }, `${viewport}`)
+  }
+  for (const viewport of [RAIL_MIN_WINDOW - 1, 480, 390]) {
+    for (const pref of ['open', 'rail']) {
+      assert.deepEqual(at(viewport, 280, { pref }), { left: 'hidden', panel: 'none', column: 0, room: viewport }, `${viewport} ${pref}`)
+      // The switch floats the column over the chat, which keeps its whole width.
+      assert.deepEqual(at(viewport, 280, { pref, drawer: true }), { left: 'drawer', panel: 'none', column: 0, room: viewport }, `${viewport} ${pref} drawer`)
+    }
+    assert.equal(at(viewport, 280, { pref: 'hidden', drawer: true }).left, 'hidden')
+    // A panel the user opens covers the chat; one that only follows the chat stays folded.
+    assert.deepEqual(at(viewport, 280, { panel: details(true) }), { left: 'hidden', panel: 'overlay', column: 0, room: viewport })
+    assert.deepEqual(at(viewport, 280, { drawer: true, panel: details(true) }), { left: 'hidden', panel: 'overlay', column: 0, room: viewport })
+    assert.equal(at(viewport, 280, { panel: details() }).panel, 'folded')
+  }
 })
 
 test('a rail preference keeps the rail beside a shown panel', () => {
@@ -99,8 +124,8 @@ test('a drag past the snap point opens a column within its width range', () => {
   assert.deepEqual(dragColumn(RAIL_SNAP, 1400), { left: 'open', width: SIDEBAR_MIN })
   assert.deepEqual(dragColumn(333.4, 1400), { left: 'open', width: 333 })
   assert.deepEqual(dragColumn(900, 1400), { left: 'open', width: SIDEBAR_MAX })
-  // The chat keeps MIN_CHAT beside a docked column.
-  assert.deepEqual(dragColumn(400, 800), { left: 'open', width: 800 - MIN_CHAT })
+  // The chat keeps OPEN_CHAT beside a docked column.
+  assert.deepEqual(dragColumn(400, 800), { left: 'open', width: 800 - OPEN_CHAT })
 })
 
 test('a drag past the snap point on a window too narrow to dock floats a drawer', () => {

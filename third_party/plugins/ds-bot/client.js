@@ -19576,6 +19576,8 @@ function migrateStorage(storage = globalThis.localStorage) {
 // src/client/frame-layout.js
 var MIN_CHAT = 420;
 var RAIL_WIDTH = 88;
+var OPEN_CHAT = 520;
+var RAIL_MIN_WINDOW = 560;
 var PANEL_MIN = { details: 320, browser: 360, side: 320 };
 var DSH_NARROW = 1024;
 var trackRoom = ({ width, right }) => Math.max(0, Math.min(width, right));
@@ -19590,17 +19592,18 @@ var nextCollapsedWidth = ({ measured, collapsed, animating = false, last }) => {
   return last;
 };
 function frameLayout({ viewport, sidebarWidth, pref, drawer = false, panel = null }) {
-  const fits = pref === "open" && viewport >= sidebarWidth + MIN_CHAT;
-  let left = pref === "hidden" ? "hidden" : fits ? "open" : drawer && pref === "open" ? "drawer" : "rail";
-  let occupied = left === "open" ? sidebarWidth : left === "hidden" ? 0 : RAIL_WIDTH;
+  const fits = pref === "open" && viewport >= sidebarWidth + OPEN_CHAT;
+  const narrow = viewport < RAIL_MIN_WINDOW;
+  let left = pref === "hidden" ? "hidden" : fits ? "open" : drawer && (pref === "open" || narrow) ? "drawer" : narrow ? "hidden" : "rail";
+  let occupied = left === "open" ? sidebarWidth : left === "hidden" || narrow ? 0 : RAIL_WIDTH;
   let panelState = "none";
   if (panel !== null) {
     const need = (PANEL_MIN[panel.view] ?? PANEL_MIN.details) + MIN_CHAT;
     if (occupied + need <= viewport) panelState = "shown";
     else if (panel.yielded === true) {
       if (left !== "hidden") {
-        left = "rail";
-        occupied = RAIL_WIDTH;
+        left = narrow ? "hidden" : "rail";
+        occupied = narrow ? 0 : RAIL_WIDTH;
       }
       panelState = occupied + need <= viewport ? "shown" : "overlay";
     } else panelState = "folded";
@@ -19609,8 +19612,8 @@ function frameLayout({ viewport, sidebarWidth, pref, drawer = false, panel = nul
 }
 function dragColumn(x, viewport) {
   if (x < RAIL_SNAP) return { left: "rail", width: RAIL_WIDTH };
-  const docks = viewport >= SIDEBAR_MIN + MIN_CHAT;
-  const high = docks ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - MIN_CHAT)) : SIDEBAR_MAX;
+  const docks = viewport >= SIDEBAR_MIN + OPEN_CHAT;
+  const high = docks ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - OPEN_CHAT)) : SIDEBAR_MAX;
   return { left: docks ? "open" : "drawer", width: Math.round(Math.max(SIDEBAR_MIN, Math.min(x, high))) };
 }
 var toggledPref = (pref, shown) => pref === "hidden" ? shown : "hidden";
@@ -50472,6 +50475,10 @@ function apply(ctx) {
       sidebarPref.set(next);
     },
     toggleLeftHidden: () => {
+      if (frame.getSnapshot().viewport < RAIL_MIN_WINDOW && sidebarPref.getSnapshot() !== "hidden") {
+        ui2.set((state) => ({ ...state, leftDrawer: !state.leftDrawer, panelYield: false }));
+        return;
+      }
       ui2.set((state) => state.leftDrawer || state.panelYield ? { ...state, leftDrawer: false, panelYield: false } : state);
       actions.setSidebarPref(toggledPref(sidebarPref.getSnapshot(), sidebarSaved.shown));
     },

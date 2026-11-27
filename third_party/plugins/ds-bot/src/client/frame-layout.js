@@ -1,13 +1,20 @@
 // The Bot shell's frame geometry: the left column (open, avatar rail, drawer or
 // hidden), the Bot panel and the conversation share the window. The conversation
-// keeps at least MIN_CHAT px; the column folds to a rail of avatars before the
-// chat is squeezed, and an open panel that no longer fits folds away or covers
-// the chat. These rules are pure so tests can drive them; the DOM side lives in
+// keeps at least MIN_CHAT px beside a panel and OPEN_CHAT px beside the open column;
+// the column folds to a rail of avatars before the chat is squeezed, and in a window
+// narrower than RAIL_MIN_WINDOW the rail goes too; an open panel that no longer fits
+// folds away or covers the chat. These rules are pure so tests can drive them; the DOM side lives in
 // frame-watch.js.
 import { STORAGE } from './storage.js'
 
 export const MIN_CHAT = 420
 export const RAIL_WIDTH = 88
+// Muse: the open column stays open only while the chat keeps this much beside it, so a window
+// of half a screen folds the column to the rail and the conversation has the room.
+export const OPEN_CHAT = 520
+// Muse: below this window width the rail gives its room to the chat too; the top-left switch
+// then brings the column back as a drawer over the conversation.
+export const RAIL_MIN_WINDOW = 560
 export const PANEL_MIN = { details: 320, browser: 360, side: 320 }
 // The shell collapses its own sidebar below this width.
 export const DSH_NARROW = 1024
@@ -50,9 +57,11 @@ export const nextCollapsedWidth = ({ measured, collapsed, animating = false, las
  *   viewport minus `column`.
  */
 export function frameLayout({ viewport, sidebarWidth, pref, drawer = false, panel = null }) {
-  const fits = pref === 'open' && viewport >= sidebarWidth + MIN_CHAT
-  let left = pref === 'hidden' ? 'hidden' : fits ? 'open' : drawer && pref === 'open' ? 'drawer' : 'rail'
-  let occupied = left === 'open' ? sidebarWidth : left === 'hidden' ? 0 : RAIL_WIDTH
+  const fits = pref === 'open' && viewport >= sidebarWidth + OPEN_CHAT
+  const narrow = viewport < RAIL_MIN_WINDOW
+  let left = pref === 'hidden' ? 'hidden' : fits ? 'open' : drawer && (pref === 'open' || narrow) ? 'drawer' : narrow ? 'hidden' : 'rail'
+  // A drawer floats over the rail's place, or over nothing where there is no rail.
+  let occupied = left === 'open' ? sidebarWidth : left === 'hidden' || narrow ? 0 : RAIL_WIDTH
   let panelState = 'none'
   if (panel !== null) {
     const need = (PANEL_MIN[panel.view] ?? PANEL_MIN.details) + MIN_CHAT
@@ -60,7 +69,7 @@ export function frameLayout({ viewport, sidebarWidth, pref, drawer = false, pane
     else if (panel.yielded === true) {
       // A panel the user asks to see takes the column's room: it falls back to
       // the rail, and covers the conversation only when even that is not enough.
-      if (left !== 'hidden') { left = 'rail'; occupied = RAIL_WIDTH }
+      if (left !== 'hidden') { left = narrow ? 'hidden' : 'rail'; occupied = narrow ? 0 : RAIL_WIDTH }
       panelState = occupied + need <= viewport ? 'shown' : 'overlay'
     } else panelState = 'folded'
   }
@@ -69,14 +78,14 @@ export function frameLayout({ viewport, sidebarWidth, pref, drawer = false, pane
 
 /**
  * Where a drag of the column's edge to `x` lands: short of RAIL_SNAP the rail;
- * past it an open column of that width, docked while the chat keeps MIN_CHAT
+ * past it an open column of that width, docked while the chat keeps OPEN_CHAT
  * beside it, else floating as a drawer.
  * @returns {{left: 'rail'|'open'|'drawer', width: number}}
  */
 export function dragColumn(x, viewport) {
   if (x < RAIL_SNAP) return { left: 'rail', width: RAIL_WIDTH }
-  const docks = viewport >= SIDEBAR_MIN + MIN_CHAT
-  const high = docks ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - MIN_CHAT)) : SIDEBAR_MAX
+  const docks = viewport >= SIDEBAR_MIN + OPEN_CHAT
+  const high = docks ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - OPEN_CHAT)) : SIDEBAR_MAX
   return { left: docks ? 'open' : 'drawer', width: Math.round(Math.max(SIDEBAR_MIN, Math.min(x, high))) }
 }
 

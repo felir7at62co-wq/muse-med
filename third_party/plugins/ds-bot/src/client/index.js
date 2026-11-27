@@ -13,7 +13,7 @@ import { ACCOUNT_CSS } from './account-page.js'
 import { DRAWER_SLOTS } from './details-drawer.js'
 import { TeamSidebar, YouAvatar, AccountLauncher, FooterAccount, BrandMark, BrandName, BotReturn, SIDEBAR_CSS, RETURN_CSS, holdShellShortcuts } from './sidebar.js'
 import { installSettingsShell, SETTINGS_SHELL_CSS } from './settings-shell.js'
-import { frameLayout, readSidebar, writeSidebar, toggledPref, DSH_NARROW } from './frame-layout.js'
+import { frameLayout, readSidebar, writeSidebar, toggledPref, DSH_NARROW, RAIL_MIN_WINDOW } from './frame-layout.js'
 import { installFrameWatch } from './frame-watch.js'
 import { HeaderPill } from './header.js'
 import { ComposerPlus, ComposerVoice, menuIcons } from './composer.js'
@@ -765,6 +765,12 @@ export function apply(ctx) {
       sidebarPref.set(next)
     },
     toggleLeftHidden: () => {
+      // Muse: a window too narrow for the rail shows no column; its switch floats the column
+      // over the chat as a drawer and puts it away again, and the preference stays as it was.
+      if (frame.getSnapshot().viewport < RAIL_MIN_WINDOW && sidebarPref.getSnapshot() !== 'hidden') {
+        ui.set(state => ({ ...state, leftDrawer: !state.leftDrawer, panelYield: false }))
+        return
+      }
       ui.set(state => (state.leftDrawer || state.panelYield ? { ...state, leftDrawer: false, panelYield: false } : state))
       actions.setSidebarPref(toggledPref(sidebarPref.getSnapshot(), sidebarSaved.shown))
     },
