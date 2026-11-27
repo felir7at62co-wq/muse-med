@@ -161,7 +161,8 @@ export interface PressDrafting {
 /**
  * Every value of a press, one plain line each, as the reader will read it in
  * the draft: text as typed (quoted where it spans lines, so the lines stay the
- * draft's own), numbers, yes or no, and choices joined.
+ * draft's own), numbers, yes or no, and choices joined (a quoted list where a
+ * choice holds the joiner or a line break, so the reader can still count them).
  * @param args - the form's values.
  * @param t - the reader's language.
  * @returns the lines.
@@ -169,8 +170,11 @@ export interface PressDrafting {
 export function pressValues(args: ActionArgs, t: ReturnType<typeof translator>): string {
   const entries = Object.entries(args)
   if (entries.length === 0) return t('pressNone')
+  const joiner = t('pressListJoin')
+  const listed = (items: readonly string[]): string =>
+    items.some(item => item.includes(joiner.trim()) || /[\r\n]/u.test(item)) ? JSON.stringify(items) : items.join(joiner)
   const shown = (value: ActionValue): string => typeof value === 'boolean' ? t(value ? 'pressYes' : 'pressNo')
-    : Array.isArray(value) ? value.join(t('pressListJoin'))
+    : Array.isArray(value) ? listed(value)
       : typeof value === 'string' && /[\r\n]/u.test(value) ? JSON.stringify(value) : String(value)
   return entries.map(([name, value]) => t('pressLine', { name, value: shown(value) })).join('\n')
 }

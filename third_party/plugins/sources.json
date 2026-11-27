@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "e749a7464f7244270202e15b7af69e1bc017817180233875f58e81a253f603e3"
+          "sha256": "ea63d641f977c15d00fe3e0420456b042cca8f485118fe2ba2c3361bd497be4d"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -314,7 +314,7 @@
         },
         "src/client/data-bridge.ts": {
           "upstreamSha256": null,
-          "sha256": "8ddeba6cde64e525659d409066b510163db905d7a65fc41eea7a8c034ab2d64c"
+          "sha256": "6e4d881c5d5a1fd1f0d668815c86f3e404f902794666910e0711f01496c2c575"
         },
         "src/client/data-feed.ts": {
           "upstreamSha256": null,
@@ -354,7 +354,7 @@
         },
         "tests/data-bridge.spec.tsx": {
           "upstreamSha256": null,
-          "sha256": "eb5f69978c932515cedc1c3728f450006f878c02f64919b5bef447878f0b4c85"
+          "sha256": "b2d9ab12f7468f1f6389cfc4b8dc8d3ff49f7c7dd7bbe12da8a4facc9703741a"
         },
         "tests/data-feed.spec.ts": {
           "upstreamSha256": null,

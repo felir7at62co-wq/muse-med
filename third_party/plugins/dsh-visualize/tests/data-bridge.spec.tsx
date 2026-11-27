@@ -135,6 +135,7 @@ describe('around the frame', () => {
     expect(pressValues({ prompt: '雨夜街头\n女主回头', duration_sec: 5, audio: true, hd: false, refs: ['o1', 'o2'] }, translator('zh'))).toBe(
       '- prompt："雨夜街头\\n女主回头"\n- duration_sec：5\n- audio：是\n- hd：否\n- refs：o1、o2')
     expect(pressValues({}, translator('zh'))).toBe('（没有填值）')
+    expect(pressValues({ refs: ['甲、乙', '丙'] }, translator('zh'))).toBe('- refs：["甲、乙","丙"]')
     expect(pressValues({ ratio: '9:16' }, translator('en'))).toBe('- ratio: 9:16')
   })
 
