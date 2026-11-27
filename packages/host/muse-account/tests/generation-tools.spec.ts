@@ -367,3 +367,13 @@ it('records the drama title written one way and never a folder name in its place
   await f.call('generation_job', { action: 'list', project: '《盛夏芬德拉》' })
   expect(f.client.list.mock.calls[0]![0]).toEqual({ project: '盛夏芬德拉' })
 })
+
+it('records what an image is for and its episode, and refuses an episode outside 1–10000', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  f.client.quote.mockResolvedValue({ fen: 10, basis: '按张' })
+  f.client.submit.mockResolvedValue(receipt('job-9', 'tags'))
+  await f.call('image_generate', { request_id: 'tags', items: [{ prompt: '旧收音机', purpose: 'asset', episode: 3 }] })
+  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ purpose: 'asset', episode: 3 })
+  expect(await f.call('image_generate', { request_id: 'bad', items: [{ prompt: 'a', episode: 0 }] })).toMatchObject({ code: 'invalid-input' })
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+})

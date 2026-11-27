@@ -59,6 +59,8 @@ export interface MuseGenerationJob {
   readonly prompt?: string | undefined
   readonly model?: string | null | undefined
   readonly project?: string | null | undefined
+  readonly purpose?: MuseGenerationPurpose | null | undefined
+  readonly episode?: number | null | undefined
   readonly cost?: MuseGenerationCost | undefined
   /** Channels tried before the one that produced the result. */
   /** `possible_double_charge` marks an attempt whose supplier may have charged although it gave no result. */
@@ -99,10 +101,17 @@ export interface MuseGenerationRegion {
 }
 
 /** Inputs shared by every submission. */
+/** What a generated result is for, recorded with the job so the console can tell asset images from shots and posters. */
+export type MuseGenerationPurpose = 'asset' | 'shot' | 'poster' | 'other'
+
+/** Inputs shared by every submission. Every field is part of the request a key is bound to. */
 interface MuseGenerationCommon {
-  /** Project folder label recorded with the job; the gateway does not verify it. */
+  /** Drama title recorded with the job; the gateway does not verify it. */
   readonly project?: string
   readonly model?: string
+  readonly purpose?: MuseGenerationPurpose
+  /** Episode number, 1–10000. */
+  readonly episode?: number
 }
 
 /** One image prompt; `count` asks for several images from the same prompt. */

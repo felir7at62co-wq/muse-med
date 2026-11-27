@@ -40,6 +40,7 @@ const job = z.object({
     alternatives: z.array(alternative).max(32).optional() }).optional(),
   outputs: z.array(output).max(64).default([]),
   prompt: text(1000).nullish(), prompt_preview: text(240).nullish(), model: text(200).nullish(), project: text(200).nullish(),
+  purpose: z.enum(['asset', 'shot', 'poster', 'other']).nullish(), episode: z.number().int().min(1).max(10_000).nullish(),
   cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(1000).optional() }).optional(),
   attempts: z.array(z.object({ model: text(200), error_kind: text(64),
     possible_double_charge: z.boolean().optional() })).max(16).optional(),

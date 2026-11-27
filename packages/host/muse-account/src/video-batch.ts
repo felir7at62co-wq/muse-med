@@ -44,7 +44,8 @@ const stop = z.object({
 const sentBody = z.object({
   prompt: z.string().min(1), refs: z.array(ref).readonly().exactOptional(), first_frame: ref.exactOptional(),
   duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
-  audio: z.boolean().exactOptional(), project: z.string().exactOptional(),
+  audio: z.boolean().exactOptional(), project: z.string().exactOptional(), purpose: z.literal('shot').exactOptional(),
+  episode: z.number().int().min(1).max(10_000).exactOptional(),
 })
 const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
@@ -304,6 +305,12 @@ function batchView(record: MuseVideoBatchRecord, episode?: string): MuseVideoBat
     episodes: record.episodes.map(episodeRow), totals, estimate: rest.estimate, spent: rest.spent,
     ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, finished_at: rest.finished_at,
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
+}
+
+/** The episode number the gateway records, when the episode label is a whole number from 1 to 10000. */
+function episodeNumber(label: string): { episode?: number } {
+  const number = /^\d{1,5}$/u.test(label) ? Number(label) : 0
+  return number >= 1 && number <= 10_000 ? { episode: number } : {}
 }
 
 /** An uncertain shot without a job whose exact request is saved, so it can be read back under its original key. */
@@ -830,7 +837,8 @@ export class MuseVideoBatches {
     const body: ShotRequest = { prompt: shot.prompt, ...(refs.length === 0 ? {} : { refs }),
       ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
-      ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }) }
+      ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }),
+      purpose: 'shot', ...episodeNumber(episode.episode) }
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
     signal.throwIfAborted()
     shot.sent = { key, body, carded: true }

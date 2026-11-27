@@ -197,6 +197,18 @@ function refs(values: readonly string[] | undefined): MuseGenerationRef[] {
 }
 
 /**
+ * The episode tag recorded with a job.
+ * @param value - The episode number the agent named.
+ * @returns `{ episode }`, or nothing when none was named.
+ * @throws {MuseGenerationError} `invalid-input` outside 1–10000.
+ */
+function episodeTag(value: number | undefined): { episode?: number } {
+  if (value === undefined) return {}
+  if (!Number.isInteger(value) || value < 1 || value > 10_000) throw new MuseGenerationError('invalid-input', 'episode 要是 1–10000 的整数。')
+  return { episode: value }
+}
+
+/**
  * The project label recorded with a job: the drama title the agent named, written one way so that the gateway, which shares
  * a project's images by exact name, and the web console see one project per drama. Book-title marks 《》 and 〈〉 go,
  * full-width forms become half-width (NFKC), runs of white space become one space, ends are trimmed, and at most 100
@@ -591,6 +603,8 @@ export function mountMuseGenerationTools(ctx: Context,
         refs: { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' },
         ratio, count: { type: 'integer', description: 'Images from this prompt, 1–4.' },
+        purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the image is for, recorded with the job.' },
+        episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
         based_on: { type: 'string', description: 'Result ref of the earlier image this one revises.' },
       } } },
     },
@@ -603,6 +617,7 @@ export function mountMuseGenerationTools(ctx: Context,
           return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
             ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
             ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
+            ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
             model: args.model ?? options.imageModel, ...generationProject(args.project) },
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
@@ -627,7 +642,9 @@ export function mountMuseGenerationTools(ctx: Context,
     parameters: { request_id: requestId, quote, project,
       source: { type: 'string', description: 'Result ref of the video.' },
       file: { type: 'string', description: 'Video file in the working folder.' },
-      resolution: { type: 'string', description: 'Target resolution, for example 1080p.' } },
+      resolution: { type: 'string', description: 'Target resolution, for example 1080p.' },
+      purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
+      episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' } },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: args.source ?? args.file ?? 'video', kind: 'execute' }),
     async execute(args, exec) {
@@ -635,6 +652,7 @@ export function mountMuseGenerationTools(ctx: Context,
         const input = source(args)
         return await run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
           ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
+          ...(args.purpose === undefined ? {} : { purpose: args.purpose }), ...episodeTag(args.episode),
           ...generationProject(args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
@@ -648,7 +666,9 @@ export function mountMuseGenerationTools(ctx: Context,
       file: { type: 'string', description: 'Video file in the working folder.' },
       region: { type: 'object', additionalProperties: false, properties: {
         x: { type: 'number', required: true }, y: { type: 'number', required: true }, w: { type: 'number', required: true }, h: { type: 'number', required: true },
-      } } },
+      } },
+      purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
+      episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' } },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: args.source ?? args.file ?? 'video', kind: 'execute' }),
     async execute(args, exec) {
@@ -660,7 +680,8 @@ export function mountMuseGenerationTools(ctx: Context,
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
         return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...generationProject(args.project) } }], args.quote === true)
+          ...(region === undefined ? {} : { region }), ...(args.purpose === undefined ? {} : { purpose: args.purpose }),
+          ...episodeTag(args.episode), ...generationProject(args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))

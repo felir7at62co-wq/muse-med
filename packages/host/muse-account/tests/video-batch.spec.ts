@@ -106,7 +106,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-3', '-4', '-5'])
   expect(Math.max(...submitted.map(item => item.inFlight))).toBe(2)
   expect(submitted[0]!.body).toEqual({ prompt: '第1集第1镜', duration_sec: 5, model: 'seedance-2.0', resolution: '720p', ratio: '9:16',
-    audio: true, project: '雨夜' })
+    audio: true, project: '雨夜', purpose: 'shot', episode: 1 })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
     estimate: { fen: 2300 } })
