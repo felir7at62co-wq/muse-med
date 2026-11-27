@@ -29,6 +29,12 @@
 - id: feishu
   disabled: true
 
+# The bundled MCP panel (`skill-mcp-panel`) owns MCP connections and their Settings page and
+# provides the `mcpManager` service itself. The base manager provides the same service name and
+# could not start beside it, so it is not mounted.
+- id: mcp-manager
+  disabled: true
+
 - id: sandbox-policy
   config:
     mode: danger-full-access

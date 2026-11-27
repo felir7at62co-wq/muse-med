@@ -142,6 +142,10 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === 'dsh-skill-mcp-panel')).toEqual([
       { id: 'skill-mcp-panel', name: 'dsh-skill-mcp-panel' },
     ])
+    // The panel provides `mcpManager`; the base manager registers the same service name and must stay unmounted.
+    expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-manager')).toEqual([
+      { id: 'mcp-manager', name: '@deepseek-ai/dsh-mcp-manager', inject: ['credentials'], disabled: true },
+    ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-jubian')).toEqual([
       { id: 'tool-jubian', name: '@deepseek-ai/dsh-tool-jubian', config: {
         imagePlatformId: 'KU_AI', imageAllowedStandardIds: [76, 66, 86],

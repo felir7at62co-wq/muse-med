@@ -21,6 +21,8 @@ To move a Harness home whose migrated workspace store has a legacy `workspace.js
 
 The account plugin no longer starts a Muse knowledge-base MCP sidecar. User-configured MCP connections, Feishu and project files remain separate; the [knowledge-base removal guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.md) describes the retained account and cloud data.
 
+The bundled MCP panel owns MCP connections and their Settings page and provides the `mcpManager` service. The base `mcp-manager` row provides the same service name and is therefore not mounted.
+
 Desktop includes the [Lvpaopao download plugin](../../third_party/plugins/muse-lvpaopao/README.md). One Host-owned bridge serves the unified director’s scoped `lvpaopao` tool; native setup and connection start only when requested. Missing Python dependencies or a qualified logged-in WeChat runtime return a setup result without blocking Desktop startup. The plugin README owns platform qualification and isolated-Mac restrictions.
 
 Desktop includes the [Qimao public metadata tools](../../third_party/plugins/muse-qimao-data/README.md) in creative and historical recovery scopes. Tool search loads them on demand. The plugin documents its public ranking windows, filtered library pages, original metric names, and unavailable App-only fields; it does not fetch novel text.

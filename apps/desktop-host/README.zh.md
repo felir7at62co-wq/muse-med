@@ -21,6 +21,8 @@ Desktop 打开普通会话，保持归档的 Bot 状态不变。内置 Bot 界�
 
 账号插件不再启动 Muse 知识库 MCP 子进程。用户配置的 MCP 连接、飞书和项目文件保持独立；账号与云端数据的保留方式见[知识库移除指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.zh.md)。
 
+随附的 MCP 面板负责 MCP 连接及其设置页，并提供 `mcpManager` 服务。基础的 `mcp-manager` 行提供同名服务，因此不挂载。
+
 Desktop 包含[绿泡泡下载插件](../../third_party/plugins/muse-lvpaopao/README.zh.md)。统一编导的作用域内 `lvpaopao` 工具使用同一个 Host 共享连接，仅在请求时开始原生准备和连接。缺少 Python 依赖或已验证且已登录的微信运行时会返回准备结果，不阻止 Desktop 启动。平台验证范围及 Mac 隔离副本限制由插件 README 说明。
 
 Desktop 在创作与历史恢复作用域内置[七猫公开元数据工具](../../third_party/plugins/muse-qimao-data/README.zh.md)，按需通过工具搜索加载。插件说明公开榜单窗口、筛选后的书库页面、原始指标名称与不可获得的 App 专属字段，不抓取小说正文。
