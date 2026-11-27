@@ -803,7 +803,6 @@ const ZH = {
   Plugins: '插件',
   'Plain dsh session': '原版会话',
   'Muse sessions': 'Muse 会话',
-  'Asset library': '资产库',
   '{tool} needs your approval': '{tool} 需要你确认',
   'Administrator': '管理员',
   'Make administrator': '设为管理员',

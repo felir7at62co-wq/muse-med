@@ -1801,7 +1801,6 @@ export const DE = {
   "This session is still running. Wait for it to finish, or stop it.": "Diese Sitzung läuft noch. Warte, bis sie endet, oder stoppe sie.",
   // Muse
   'Muse sessions': 'Muse-Sitzungen',
-  'Asset library': 'Asset-Bibliothek',
   '{tool} needs your approval': '{tool} benötigt deine Freigabe',
   'Administrator': 'Administrator',
   'Make administrator': 'Zum Administrator machen',

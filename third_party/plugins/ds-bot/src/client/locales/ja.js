@@ -1766,7 +1766,6 @@ export const JA = {
   "This session is still running. Wait for it to finish, or stop it.": "このセッションはまだ実行中です。終了を待つか、停止してください。",
   // Muse
   'Muse sessions': 'Muse セッション',
-  'Asset library': 'アセットライブラリ',
   '{tool} needs your approval': '{tool} には承認が必要です',
   'Administrator': '管理者',
   'Make administrator': '管理者にする',

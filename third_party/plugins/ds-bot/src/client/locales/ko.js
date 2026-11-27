@@ -1801,7 +1801,6 @@ export const KO = {
   "This session is still running. Wait for it to finish, or stop it.": "이 세션은 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
   // Muse
   'Muse sessions': 'Muse 세션',
-  'Asset library': '에셋 라이브러리',
   '{tool} needs your approval': '{tool}에 승인이 필요합니다',
   'Administrator': '관리자',
   'Make administrator': '관리자로 지정',

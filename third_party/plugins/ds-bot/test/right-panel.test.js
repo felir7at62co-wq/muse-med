@@ -138,13 +138,13 @@ const find = (node, pick, out = []) => {
   return out
 }
 const identityOf = tree => find(tree, node => node.props?.className === 'bt-drawer-id')[0]
-const slots = { hasDrawerSlot: name => name === 'bot.drawer.assets' }
+const slots = { hasDrawerSlot: name => name === 'bot.drawer.data' }
 
-test('the row under the Bot\'s name lists the details, browser and the asset library; side chat, terminal and files are tools', () => {
+test('the row under the Bot\'s name lists the details, browser and data; side chat, terminal and files are tools', () => {
   const picks = { newSideChat: [], newTerminal: [] }
   const actions = { ...slots, ...Object.fromEntries(Object.keys(picks).map(name => [name, (...args) => { picks[name].push([...args]) }])), canOpenTerminal: () => true }
   const tree = drawer('a', actions, { ...roster, browser: true }, { renderSlot: () => null })
-  assert.deepEqual(tabKeys(tree), ['details', 'browser', 'assets'])
+  assert.deepEqual(tabKeys(tree), ['details', 'browser', 'data'])
   assert.deepEqual(toolKeys(tree), ['side', 'terminal', 'files'])
   // Side chat and Terminal open in their own places; Files shows under the row.
   for (const button of toolButtons(tree).filter(button => ['side', 'terminal'].includes(button.props['data-tool-key']))) button.props.onClick()
@@ -189,18 +189,18 @@ test('the computer is a tool beside the gear where the desktop offers it', () =>
   assert.ok(!toolKeys(drawer('a', slots, roster, { renderSlot: () => null })).includes('computer'))
 })
 
-// Muse: a group opens the same libraries as a Bot; the browser, the computer and the tools are a Bot's own.
-test('a group\'s drawer lists the libraries the plugins fill; a plain conversation shows no tab row', () => {
+// Muse: a group opens the same data station as a Bot; the browser, the computer and the tools are a Bot's own.
+test('a group\'s drawer lists the data station where a plugin fills it; a plain conversation shows no tab row', () => {
   const actions = { ...slots, canOpenTerminal: () => true }
   const drawn = []
   const renderSlot = (name, owner) => { drawn.push([name, owner.sessionId]); return null }
   const group = drawer('g', actions, roster, { renderSlot })
-  assert.deepEqual(tabKeys(group), ['details', ...['assets', 'data'].filter(key => slots.hasDrawerSlot(`bot.drawer.${key}`))])
+  assert.deepEqual(tabKeys(group), ['details', 'data'])
   assert.equal(find(group, node => node.props?.['data-tool-key'] !== undefined).length, 0, 'no Bot tools on a group')
-  assert.deepEqual(tabKeys(drawer('g', {})), [], 'without a library the group keeps its details alone')
-  // A library tab in a group hands what it picks to the group's own message box.
+  assert.deepEqual(tabKeys(drawer('g', {})), [], 'without the data station the group keeps its details alone')
+  // The data tab in a group hands what it picks to the group's own message box.
   const quoted = []
-  drawer('g', { ...actions, quote: (...args) => quoted.push(args) }, roster, { startTab: 'assets', renderSlot: (_name, owner) => { owner.compose('参考图'); return null } })
+  drawer('g', { ...actions, quote: (...args) => quoted.push(args) }, roster, { startTab: 'data', renderSlot: (_name, owner) => { owner.compose('参考图'); return null } })
   assert.deepEqual(JSON.parse(JSON.stringify(quoted)), [['g', '参考图', { plain: true }]])
   assert.deepEqual(tabKeys(drawer('plain', actions, roster, { renderSlot })), [])
 })
@@ -535,8 +535,8 @@ test('the idle avatar has no task bubbles, with or without the jobs plugin', () 
   }
 })
 
-test('the asset tab keeps the avatar without mounting background work', () => {
-  const tree = drawer('a', slots, roster, { startTab: 'assets', renderSlot: () => null })
+test('the data tab keeps the avatar without mounting background work', () => {
+  const tree = drawer('a', slots, roster, { startTab: 'data', renderSlot: () => null })
   const identity = identityOf(tree)
   assert.equal(keyed(identity, 'background:a'), undefined)
   assert.equal(named(identity, 'DetailsAvatar').length, 1)

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { inkFill } from './inks.js'
 import { imLinksOf, isMainOf, mainBotsOf } from './sources.js'
 import { currentPart, previewOf, relativeShort } from './text.js'
-import { ChatsIcon, PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, GridIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon, ImageIcon } from './icons.js'
+import { ChatsIcon, PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, GridIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon } from './icons.js'
 import { lookOf, MAIN_LOOK, youLook } from './characters.js'
 import { MuseGlyph } from './muse-brand.js'
 import { botState, BotMark, BotAvatar, RoomAvatar, imLabel } from './mark.js'
@@ -843,17 +843,16 @@ export function TeamSidebar(props) {
         h('span', { className: 'bt-rail-sep', 'aria-hidden': true }))
   // The foot stands in for the shell's hidden footer: the account avatar, and on
   // the rail the new-chat button above it.
-  // Muse: the user's own capsule (avatar and name, opening Settings at Account) and the
-  // asset library take the gear's and the Plugins button's places.
+  // Muse: the user's own capsule (avatar and name, opening Settings at Account) takes the
+  // gear's and the Plugins button's places.
   const user = useUi(value => value.museUser ?? '')
   const me = { actions, user, look: youLook(roster.prefs, user) }
   const foot = wideContent
-    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }), h(CompanyButton, { actions, useUi }), h(AssetsButton, { actions, useUi }))
+    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }), h(CompanyButton, { actions, useUi }))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
         h(UserCapsule, me),
-        h(CompanyButton, { actions, useUi }),
-        h(AssetsButton, { actions, useUi }))
+        h(CompanyButton, { actions, useUi }))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },
     top,
     wideContent && roster.readOnly ? h('div', { className: 'bt-hint bt-read-only', role: 'status' }, hostText(roster.readOnly)) : null,
@@ -1330,15 +1329,6 @@ export function CompanyButton({ actions, useUi }) {
   const label = t('Company')
   return h('button', { type: 'button', className: 'bt-account', 'aria-label': label, title: label, onClick: () => actions.openSettings('company') },
     h('span', { className: 'bt-you', 'aria-hidden': true }, h(GridIcon)))
-}
-
-// Muse: the asset library page, where a plugin registered it.
-export function AssetsButton({ actions, useUi }) {
-  const open = useUi(state => Boolean(state.details) && (state.view ?? 'details') === 'details' && state.drawerTab === 'assets')
-  if (!actions.canOpenAssets?.()) return null
-  const label = t('Asset library')
-  return h('button', { type: 'button', className: 'bt-account', 'aria-label': label, title: label, 'aria-pressed': open, onClick: () => actions.openAssets() },
-    h('span', { className: 'bt-you', 'aria-hidden': true }, h(ImageIcon)))
 }
 
 // With the whale holding the settings seat, the Bot row is just the account menu;

@@ -170,14 +170,12 @@ export function drawerMenuKeys({ bot, room, canBrowse, canTerminal, canFiles }) 
   return [...keys, ...tail]
 }
 
-// Muse: the tab row under a Bot's name, in order: its details, the browser, the asset library and the
-// data station. Side chat, Terminal, Files and Computer are the top bar's tools (`drawerTools`).
-export function drawerTabs({ bot, room, canBrowse, canAssets, canData }) {
-  // Muse: a group's drawer opens the same libraries as a Bot's; the browser is a Bot's own.
+// Muse: the tab row under a Bot's name, in order: its details, the browser and the data station. Side chat, Terminal, Files and Computer are the top bar's tools (`drawerTools`).
+export function drawerTabs({ bot, room, canBrowse, canData }) {
+  // Muse: a group's drawer opens the same data station as a Bot's; the browser is a Bot's own.
   if (bot !== true && room !== true) return []
   const keys = ['details']
   if (bot === true && canBrowse === true) keys.push('browser')
-  if (canAssets === true) keys.push('assets')
   if (canData === true) keys.push('data')
   return keys
 }
@@ -191,7 +189,7 @@ export function drawerTools({ bot, canTerminal, computer }) {
   if (computer === true) keys.push('computer')
   return keys
 }
-export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', assets: 'Asset library', data: 'Data', computer: 'Computer' }
+export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', data: 'Data', computer: 'Computer' }
 // The drawer tab a panel shows: its details unless the state names another row tab, an open
 // terminal (`terminal:<id>`) or data platform (`data:<id>`); a retired destination opens on Details.
 export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:') || tab.startsWith('data:')) ? tab : 'details')

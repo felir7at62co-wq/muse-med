@@ -960,9 +960,6 @@ export function apply(ctx) {
       return { ...state, [pending.sessionId]: { ...state[pending.sessionId], settled: rest } }
     })
   }
-  // Muse: pages and right-column tabs other plugins add, which the sidebar foot opens:
-  // the asset library.
-  const hasMainPanel = id => (ctx.slots.entries?.('main') ?? []).some(entry => entry.options.key === id)
   actions.canOpenRightTab = kind => ctx.get('sidebarRight') !== undefined && ctx.get('sidebarRightTabs')?.get(kind) !== undefined
   actions.openRightTab = (kind) => {
     actions.closePanel()
@@ -974,21 +971,6 @@ export function apply(ctx) {
   }
   actions.drawsCard = tool => (ctx.slots.entries?.(CARD_SLOT) ?? []).some(entry => entry.options.key === tool)
   actions.hasDrawerSlot = name => (ctx.slots.entries?.(name) ?? []).length > 0
-  actions.canOpenAssets = () => actions.hasDrawerSlot('bot.drawer.assets') || hasMainPanel('character-library')
-  // The sidebar's asset button opens the current Bot's drawer on its asset tab where the
-  // library sits in the drawer, else the library page.
-  actions.openAssets = () => {
-    const current = ctx.sessions.list.getSnapshot()
-    const shown = current.ids.find(id => (current.byId[id]?.retainedBy?.mainView ?? 0) > 0)
-    if (shown !== undefined && roster.getSnapshot().byId[shown] !== undefined && actions.hasDrawerSlot('bot.drawer.assets')) {
-      // A second press while the drawer shows the library goes back to the details.
-      const state = ui.getSnapshot()
-      const onAssets = (state.view ?? 'details') === 'details' && state.details === shown && state.drawerTab === 'assets'
-      return actions.showDetails(shown, onAssets ? 'details' : 'assets')
-    }
-    actions.closePanel()
-    ctx.layout.selectPanel('character-library')
-  }
   // Background jobs of a conversation, where the jobs plugin runs.
   actions.backgroundJobs = () => ctx.get('jobs') ?? null
   // The Voice Input plugin's speech Remote; absent while that plugin is off.

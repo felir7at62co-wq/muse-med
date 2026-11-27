@@ -17,12 +17,12 @@ test('the strip shows with only side chats and no browser', () => {
 
 // Muse: the tab row under a Bot's name, and the round tools beside its gear.
 test('the row holds the details and the browser, then what the plugins and the desktop offer', () => {
-  const all = { bot: true, canBrowse: true, canAssets: true, canData: true }
-  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'assets', 'data'])
+  const all = { bot: true, canBrowse: true, canData: true }
+  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'data'])
   assert.deepEqual(drawerTabs({ bot: true }), ['details'])
   assert.deepEqual(drawerTabs({ ...all, bot: false }), [])
-  // A group opens the libraries; the browser stays a Bot's own.
-  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'assets', 'data'])
+  // A group opens the data station; the browser stays a Bot's own.
+  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'data'])
   assert.deepEqual(drawerTabs({ room: true }), ['details'])
 })
 
@@ -45,8 +45,8 @@ test('a drawer tab is the details unless the state names a row tab; a retired de
   assert.equal(drawerTabOf(undefined), 'details')
   assert.equal(drawerTabOf('settings'), 'details')
   assert.equal(drawerTabOf('nope'), 'details')
-  assert.equal(drawerTabOf('assets'), 'assets')
-  for (const retired of ['jingliu', 'jingliu:p1', 'scripts', 'script:42']) assert.equal(drawerTabOf(retired), 'details')
+  assert.equal(drawerTabOf('data'), 'data')
+  for (const retired of ['assets', 'jingliu', 'jingliu:p1', 'scripts', 'script:42']) assert.equal(drawerTabOf(retired), 'details')
 })
 
 test('a terminal tab key names its open terminal, and the Bot tab goes back to the list it came from', () => {

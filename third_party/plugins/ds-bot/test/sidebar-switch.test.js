@@ -466,6 +466,29 @@ test('the column\'s top row hides it, on the rail too, and its edge is a drag gr
   assert.match(SHELL_CSS, /@media\s*\(prefers-reduced-motion:reduce\)\{\.bt-leftcol\{animation:none\}\.bt-leftcol\[data-leaving\],\[class\*="_centerCol"\]\{transition:none\}\}/)
 })
 
+// Muse: the asset library lives in the web console; the column's foot keeps the user's capsule
+// and, for an administrator, the company page.
+test('the column\'s foot holds the user\'s capsule and the company page, and no asset library', () => {
+  viewport.innerWidth = 1280
+  const roster = { bots: [], rooms: [], agents: [], byId: {}, ready: true }
+  const find = (node, match) => {
+    if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean)
+    if (!node || typeof node !== 'object') return undefined
+    return match(node) ? node : find(node.props?.children, match)
+  }
+  for (const [pref, names] of [['open', ['UserCapsule', 'CompanyButton']], ['rail', ['button', 'UserCapsule', 'CompanyButton']]]) {
+    const tree = TeamSidebar({
+      wide: false,
+      useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
+      useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
+      useSidebarPref: pick => pick(pref),
+      actions: { toggleLeftHidden: () => {}, toggleSidebar: () => {} },
+    })
+    const foot = find(tree, node => String(node.props?.className ?? '').split(' ').includes('bt-leftcol-foot'))
+    assert.deepEqual([foot.props.children].flat().filter(Boolean).map(child => child.type?.name ?? child.type), names, pref)
+  }
+})
+
 test('the logo row takes no room in an open sidebar under a Windows title bar', () => {
   const { document } = shell({ platform: 'windows', collapsed: false })
   const row = document.querySelector('.x_logoRow')

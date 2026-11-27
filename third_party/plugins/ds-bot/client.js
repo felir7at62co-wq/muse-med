@@ -1890,7 +1890,6 @@ var JA = {
   "This session is still running. Wait for it to finish, or stop it.": "このセッションはまだ実行中です。終了を待つか、停止してください。",
   // Muse
   "Muse sessions": "Muse セッション",
-  "Asset library": "アセットライブラリ",
   "{tool} needs your approval": "{tool} には承認が必要です",
   "Administrator": "管理者",
   "Make administrator": "管理者にする",
@@ -4514,7 +4513,6 @@ var KO = {
   "This session is still running. Wait for it to finish, or stop it.": "이 세션은 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
   // Muse
   "Muse sessions": "Muse 세션",
-  "Asset library": "에셋 라이브러리",
   "{tool} needs your approval": "{tool}에 승인이 필요합니다",
   "Administrator": "관리자",
   "Make administrator": "관리자로 지정",
@@ -7139,7 +7137,6 @@ var ES = {
   "This session is still running. Wait for it to finish, or stop it.": "Esta sesión sigue en ejecución. Espera a que termine o detenla.",
   // Muse
   "Muse sessions": "Sesiones de Muse",
-  "Asset library": "Biblioteca de recursos",
   "{tool} needs your approval": "{tool} necesita tu aprobación",
   "Administrator": "Administrador",
   "Make administrator": "Hacer administrador",
@@ -9720,7 +9717,6 @@ var FR = {
   "This session is still running. Wait for it to finish, or stop it.": "Cette session est toujours en cours. Attendez la fin ou arrêtez-la.",
   // Muse
   "Muse sessions": "Sessions Muse",
-  "Asset library": "Bibliothèque de ressources",
   "{tool} needs your approval": "{tool} a besoin de votre accord",
   "Administrator": "Administrateur",
   "Make administrator": "Nommer administrateur",
@@ -12344,7 +12340,6 @@ var DE = {
   "This session is still running. Wait for it to finish, or stop it.": "Diese Sitzung läuft noch. Warte, bis sie endet, oder stoppe sie.",
   // Muse
   "Muse sessions": "Muse-Sitzungen",
-  "Asset library": "Asset-Bibliothek",
   "{tool} needs your approval": "{tool} benötigt deine Freigabe",
   "Administrator": "Administrator",
   "Make administrator": "Zum Administrator machen",
@@ -13974,7 +13969,6 @@ var ZH = {
   Plugins: "插件",
   "Plain dsh session": "原版会话",
   "Muse sessions": "Muse 会话",
-  "Asset library": "资产库",
   "{tool} needs your approval": "{tool} 需要你确认",
   "Administrator": "管理员",
   "Make administrator": "设为管理员",
@@ -19195,7 +19189,6 @@ var GoalIcon = lineIcon(["M15.1 8.8A6.5 6.5 0 1 1 11.2 4.9", "M9 8a3 3 0 1 0 0 6
 var ChatsIcon = lineIcon(["M3.5 5.5A1.5 1.5 0 0 1 5 4h7a1.5 1.5 0 0 1 1.5 1.5V10A1.5 1.5 0 0 1 12 11.5H8L5 14v-2.5A1.5 1.5 0 0 1 3.5 10z", "M13.5 7.5H15A1.5 1.5 0 0 1 16.5 9v4.5A1.5 1.5 0 0 1 15 15v2l-2.5-2h-3A1.5 1.5 0 0 1 8 13.5V13"]);
 var ImIcon = lineIcon(["M6.5 3.5h7A1.5 1.5 0 0 1 15 5v10a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 5 15V5a1.5 1.5 0 0 1 1.5-1.5z", "M8 15.8h4", "M8 6.5h4A1 1 0 0 1 13 7.5v2a1 1 0 0 1-1 1h-2.5L8 12v-5.5A1 1 0 0 1 8 6.5z"]);
 var QueueIcon = lineIcon(["M4 6h12", "M4 10h12", "M4 14h8", "M14 12.5l2 1.5-2 1.5"]);
-var ImageIcon = lineIcon(["M5.5 4h9A2.5 2.5 0 0 1 17 6.5v7a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 13.5v-7A2.5 2.5 0 0 1 5.5 4z", "M7.5 9.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z", "M3.5 14l4-4 3.5 3.5 2-2 3.5 3.5"]);
 var FilmIcon = lineIcon(["M5 4h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4z", "M7 4v12M13 4v12M3.5 8H7M3.5 12H7M13 8h3.5M13 12h3.5"]);
 var LockIcon = lineIcon(["M6 9V7a4 4 0 0 1 8 0v2", "M5.5 9h9A1.5 1.5 0 0 1 16 10.5v5A1.5 1.5 0 0 1 14.5 17h-9A1.5 1.5 0 0 1 4 15.5v-5A1.5 1.5 0 0 1 5.5 9z"]);
 var SparkIcon = lineIcon(["M10 3c.6 3.6 2.4 5.4 6 6-3.6.6-5.4 2.4-6 6-.6-3.6-2.4-5.4-6-6 3.6-.6 5.4-2.4 6-6z"]);
@@ -20314,11 +20307,10 @@ function drawerMenuKeys({ bot, room: room2, canBrowse, canTerminal, canFiles }) 
   if (keys.length > 0 && tail.length > 0) keys.push("sep");
   return [...keys, ...tail];
 }
-function drawerTabs({ bot, room: room2, canBrowse, canAssets, canData }) {
+function drawerTabs({ bot, room: room2, canBrowse, canData }) {
   if (bot !== true && room2 !== true) return [];
   const keys = ["details"];
   if (bot === true && canBrowse === true) keys.push("browser");
-  if (canAssets === true) keys.push("assets");
   if (canData === true) keys.push("data");
   return keys;
 }
@@ -20330,7 +20322,7 @@ function drawerTools({ bot, canTerminal, computer }) {
   if (computer === true) keys.push("computer");
   return keys;
 }
-var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", assets: "Asset library", data: "Data", computer: "Computer" };
+var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", data: "Data", computer: "Computer" };
 var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("data:")) ? tab : "details";
 var platformOfTab = (tab) => typeof tab === "string" && tab.startsWith("data:") ? tab.slice("data:".length) : null;
 var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
@@ -34942,7 +34934,7 @@ button.bt-ft-row:hover{background:var(--bt-hover)}
 
 // src/client/details-drawer.js
 var import_react50 = require("react");
-var TAB_SLOTS = { assets: "bot.drawer.assets", data: "bot.drawer.data" };
+var TAB_SLOTS = { data: "bot.drawer.data" };
 var TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon };
 var TERMINAL_SLOT = "bot.drawer.terminal";
 var DRAWER_SLOTS = Object.fromEntries([...Object.values(TAB_SLOTS), TERMINAL_SLOT].map((name) => [name, { kind: "single", scope: "root" }]));
@@ -35404,13 +35396,11 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
     bot: bot !== void 0,
     room: room2 !== void 0,
     canBrowse: true,
-    canAssets: fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true,
     canData: fills(TAB_SLOTS.data)
   });
   const elsewhere = {
     side: () => actions.newSideChat(sessionId),
-    ...hostsTerminal ? {} : { terminal: () => actions.newTerminal() },
-    ...fills(TAB_SLOTS.assets) ? {} : { assets: () => actions.openAssets() }
+    ...hostsTerminal ? {} : { terminal: () => actions.newTerminal() }
   };
   const pick2 = (key) => elsewhere[key] ? () => {
     void Promise.resolve(elsewhere[key]()).catch((failure2) => setError(failure2?.message ?? String(failure2)));
@@ -36936,13 +36926,12 @@ function TeamSidebar(props) {
   );
   const user = useUi((value) => value.museUser ?? "");
   const me = { actions, user, look: youLook(roster.prefs, user) };
-  const foot = wideContent ? (0, import_react53.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react53.createElement)(UserCapsule, { ...me, wide: true }), (0, import_react53.createElement)(CompanyButton, { actions, useUi }), (0, import_react53.createElement)(AssetsButton, { actions, useUi })) : (0, import_react53.createElement)(
+  const foot = wideContent ? (0, import_react53.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react53.createElement)(UserCapsule, { ...me, wide: true }), (0, import_react53.createElement)(CompanyButton, { actions, useUi })) : (0, import_react53.createElement)(
     "div",
     { className: "bt-leftcol-foot bt-leftcol-foot-rail" },
     (0, import_react53.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react53.createElement)(PlusIcon)),
     (0, import_react53.createElement)(UserCapsule, me),
-    (0, import_react53.createElement)(CompanyButton, { actions, useUi }),
-    (0, import_react53.createElement)(AssetsButton, { actions, useUi })
+    (0, import_react53.createElement)(CompanyButton, { actions, useUi })
   );
   const content = (0, import_react53.createElement)(
     "div",
@@ -37452,16 +37441,6 @@ function CompanyButton({ actions, useUi }) {
     "button",
     { type: "button", className: "bt-account", "aria-label": label, title: label, onClick: () => actions.openSettings("company") },
     (0, import_react53.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react53.createElement)(GridIcon))
-  );
-}
-function AssetsButton({ actions, useUi }) {
-  const open = useUi((state) => Boolean(state.details) && (state.view ?? "details") === "details" && state.drawerTab === "assets");
-  if (!actions.canOpenAssets?.()) return null;
-  const label = t("Asset library");
-  return (0, import_react53.createElement)(
-    "button",
-    { type: "button", className: "bt-account", "aria-label": label, title: label, "aria-pressed": open, onClick: () => actions.openAssets() },
-    (0, import_react53.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react53.createElement)(ImageIcon))
   );
 }
 var SIDEBAR_CSS = `
@@ -50670,7 +50649,6 @@ function apply(ctx) {
       return { ...state, [pending.sessionId]: { ...state[pending.sessionId], settled: rest } };
     });
   };
-  const hasMainPanel = (id) => (ctx.slots.entries?.("main") ?? []).some((entry) => entry.options.key === id);
   actions.canOpenRightTab = (kind) => ctx.get("sidebarRight") !== void 0 && ctx.get("sidebarRightTabs")?.get(kind) !== void 0;
   actions.openRightTab = (kind) => {
     actions.closePanel();
@@ -50682,18 +50660,6 @@ function apply(ctx) {
   };
   actions.drawsCard = (tool) => (ctx.slots.entries?.(CARD_SLOT) ?? []).some((entry) => entry.options.key === tool);
   actions.hasDrawerSlot = (name) => (ctx.slots.entries?.(name) ?? []).length > 0;
-  actions.canOpenAssets = () => actions.hasDrawerSlot("bot.drawer.assets") || hasMainPanel("character-library");
-  actions.openAssets = () => {
-    const current2 = ctx.sessions.list.getSnapshot();
-    const shown = current2.ids.find((id) => (current2.byId[id]?.retainedBy?.mainView ?? 0) > 0);
-    if (shown !== void 0 && roster.getSnapshot().byId[shown] !== void 0 && actions.hasDrawerSlot("bot.drawer.assets")) {
-      const state = ui2.getSnapshot();
-      const onAssets = (state.view ?? "details") === "details" && state.details === shown && state.drawerTab === "assets";
-      return actions.showDetails(shown, onAssets ? "details" : "assets");
-    }
-    actions.closePanel();
-    ctx.layout.selectPanel("character-library");
-  };
   actions.backgroundJobs = () => ctx.get("jobs") ?? null;
   actions.speech = () => ctx.get("remote.speech") ?? void 0;
   actions.openHarnessOnboarding = (id) => settingsShell?.openOnboarding(id);

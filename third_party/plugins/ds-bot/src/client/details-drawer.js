@@ -31,7 +31,7 @@ import { FilesTree } from './files-tree.js'
 // current conversation as `sessionId`, and `quote` / `compose` to put a reference or a prepared
 // request into its message box; the data slot also gets the open `platform` (null on the list)
 // and `openPlatform`, which opens one as a tab.
-const TAB_SLOTS = { assets: 'bot.drawer.assets', data: 'bot.drawer.data' }
+const TAB_SLOTS = { data: 'bot.drawer.data' }
 const TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon }
 // One open terminal, in its own strip tab; the Terminal row tab lists them (terminal-cards.js).
 const TERMINAL_SLOT = 'bot.drawer.terminal'
@@ -371,14 +371,12 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   const hostsTerminal = fills(TERMINAL_SLOT) && actions.canHostTerminal?.() === true
   const tabs = !onDetails ? [] : drawerTabs({
     bot: bot !== undefined, room: room !== undefined, canBrowse: true,
-    canAssets: fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true, canData: fills(TAB_SLOTS.data),
+    canData: fills(TAB_SLOTS.data),
   })
-  // Side chat opens in its own place; so does Terminal where no plugin shows terminals in the panel,
-  // and the asset library opens its page where no plugin fills the tab.
+  // Side chat opens in its own place; so does Terminal where no plugin shows terminals in the panel.
   const elsewhere = {
     side: () => actions.newSideChat(sessionId),
     ...(hostsTerminal ? {} : { terminal: () => actions.newTerminal() }),
-    ...(fills(TAB_SLOTS.assets) ? {} : { assets: () => actions.openAssets() }),
   }
   const pick = key => (elsewhere[key]
     ? () => { void Promise.resolve(elsewhere[key]()).catch(failure => setError(failure?.message ?? String(failure))) }
