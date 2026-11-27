@@ -9,10 +9,6 @@ const parseMap = (text, label) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(t('{label} must be a JSON object.', { label }))
   return value
 }
-const statusText = status => !status ? undefined : status.state === 'ready' ? t('Ready')
-  : status.state === 'needs-approval' ? t('Needs approval')
-    : status.state === 'error' ? t('Could not connect: {error}', { error: status.error ?? '' })
-      : t('Connecting…')
 
 function Field({ label, value, onChange, multiline = false, disabled = false, placeholder }) {
   return h('label', { className: 'bt-set-row bt-bs-row bt-bs-stack' },
@@ -152,19 +148,4 @@ export function CapabilitiesPage({ roster, actions, run }) {
           onDelete: () => remove(item),
           onApprove: () => void run(actions.approveCapability(item.name)),
         }))))
-}
-
-export function BotCapabilitiesCard({ bot, roster, actions, run, Card, SwitchRow }) {
-  const items = [...(roster.capabilities ?? [])].sort((a, b) => Number(b.kind === 'pack') - Number(a.kind === 'pack') || a.name.localeCompare(b.name))
-  const attached = new Set(bot.capabilities ?? [])
-  const statuses = roster.capabilityStatuses?.[bot.id] ?? {}
-  if (items.length === 0) return null
-  return h(Card, { title: t('Capabilities') },
-    items.map(item => h(SwitchRow, {
-      key: item.name,
-      label: item.name,
-      hint: attached.has(item.name) ? statusText(statuses[item.name]) : undefined,
-      on: attached.has(item.name),
-      onChange: enabled => void run(actions.setBotCapability(bot.id, item.name, enabled)),
-    })))
 }

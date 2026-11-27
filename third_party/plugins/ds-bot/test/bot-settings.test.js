@@ -20,7 +20,7 @@ runInNewContext(outputFiles[0].text, {
   module, exports: module.exports,
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
 })
-const { BotSettingsForm, InlineText } = module.exports
+const { PrivacyRow, InlineText } = module.exports
 
 function walk(node, found = []) {
   if (Array.isArray(node)) { for (const child of node) walk(child, found); return found }
@@ -29,55 +29,37 @@ function walk(node, found = []) {
   walk(node.props?.children, found)
   return found
 }
-function settings(bot, { main = false, rooms = [] } = {}) {
+// Muse: the Private switch on a Bot's details page.
+function privacy(bot, { main = false, rooms = [] } = {}) {
   const roster = { mainBotIds: main ? [bot.id] : [], mainBotId: main ? bot.id : null, rooms, models: [], memory: false }
-  return walk(BotSettingsForm({ bot, roster, actions: {}, run: fn => fn }))
+  return PrivacyRow({ bot, roster, actions: {}, run: fn => fn }).props
 }
 const bot = { id: 'b', name: 'Writer', role: 'Writer', instructions: '', capabilities: [] }
 
-test('the Private switch is enabled only for a state the host accepts', () => {
-  const noFolder = settings(bot).find(node => node.props?.label === 'Private')
-  assert.equal(noFolder.props.disabled, true)
-  assert.equal(noFolder.props.hint, 'Choose a working folder of its own first.')
+test('the Private switch is enabled only for a state the host accepts, and says why not', () => {
+  const noFolder = privacy(bot)
+  assert.equal(noFolder.label, 'Private')
+  assert.equal(noFolder.disabled, true)
+  assert.equal(noFolder.hint, 'Choose a working folder of its own first.')
 
-  const grouped = settings({ ...bot, workDir: '/work' }, { rooms: [{ id: 'r', members: ['b'] }] }).find(node => node.props?.label === 'Private')
-  assert.equal(grouped.props.disabled, true)
-  assert.equal(grouped.props.hint, 'Leave its group chats before making it private.')
+  const grouped = privacy({ ...bot, workDir: '/work' }, { rooms: [{ id: 'r', members: ['b'] }] })
+  assert.equal(grouped.disabled, true)
+  assert.equal(grouped.hint, 'Leave its group chats before making it private.')
 
-  const main = settings({ ...bot, workDir: '/work' }, { main: true }).find(node => node.props?.label === 'Private')
-  assert.equal(main.props.disabled, true)
-  assert.equal(main.props.hint, 'A Main Bot cannot be private.')
+  const main = privacy({ ...bot, workDir: '/work' }, { main: true })
+  assert.equal(main.disabled, true)
+  assert.equal(main.hint, 'A Main Bot cannot be private.')
 
-  const allowed = settings({ ...bot, workDir: '/work' }).find(node => node.props?.label === 'Private')
-  assert.equal(allowed.props.disabled, false)
-  assert.equal(allowed.props.on, false)
+  const allowed = privacy({ ...bot, workDir: '/work' })
+  assert.equal(allowed.disabled, false)
+  assert.equal(allowed.on, false)
+  assert.equal(allowed.hint, undefined)
 })
 
-test('a private Bot can always turn privacy off, and cannot become Main or be duplicated', () => {
-  const tree = settings({ ...bot, workDir: '/work', private: true })
-  const privacy = tree.find(node => node.props?.label === 'Private')
-  assert.equal(privacy.props.on, true)
-  assert.equal(privacy.props.disabled, false)
-  assert.equal(tree.find(node => node.props?.label === 'Main Bot').props.disabled, true)
-  assert.equal(tree.some(node => node.props?.onClick && node.props.className === 'bt-set-row bt-bs-row' && JSON.stringify(node).includes('Duplicate')), false)
-})
-
-// Muse: the form behind the gear of the details panel leaves out what the details page edits.
-test('the lean form keeps the settings and task creation the details page lacks', () => {
-  const titles = (tree) => tree.filter(node => typeof node.props?.title === 'string').map(node => node.props.title)
-  const roster = { mainBotIds: [], mainBotId: null, rooms: [], models: [], memory: true }
-  const form = lean => walk(BotSettingsForm({ bot: { ...bot, workDir: '/work' }, roster, actions: {}, run: fn => fn, lean }))
-  const full = titles(form(false))
-  for (const title of ['Profile', 'Model', 'Working folder', 'Instructions']) assert.ok(full.includes(title), title)
-  const lean = titles(form(true))
-  for (const title of ['Profile', 'Model', 'Working folder', 'Instructions']) assert.equal(lean.includes(title), false, title)
-  for (const title of ['Privacy', 'Main Bot', 'Sidebar', 'Manage']) assert.ok(lean.includes(title), title)
-  // Schedule creation remains available when an idle avatar has no task bubbles.
-  const named = (tree, name) => tree.some(node => node.type?.name === name)
-  assert.equal(named(form(false), 'MemoryCard'), true)
-  assert.equal(named(form(false), 'BotSchedules'), true)
-  assert.equal(named(form(true), 'MemoryCard'), false)
-  assert.equal(named(form(true), 'BotSchedules'), true)
+test('a private Bot can always turn privacy off', () => {
+  const row = privacy({ ...bot, workDir: '/work', private: true })
+  assert.equal(row.on, true)
+  assert.equal(row.disabled, false)
 })
 
 // One InlineText with working state, so a test can type into it, press keys and blur it.

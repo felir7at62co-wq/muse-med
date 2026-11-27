@@ -280,6 +280,20 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
   assert.equal(labels.filter(label => label === 'Models').length, 1)
 })
 
+// Muse: a Bot has no settings page. Settings has no Bots or Bot models page; their team-wide
+// sections (Bot animation, Bots kept private) sit in General, and a way in that names a Bot opens General.
+test('Settings has no Bots or Bot models page; General holds the team-wide Bot sections', () => {
+  const labels = navLabels(dialog().tree)
+  for (const gone of ['Bots', 'Bot models']) assert.ok(!labels.includes(gone), gone)
+  for (const [page, id] of [['general', null], ['bots', 'b1'], ['bot-models', null]]) {
+    const { tree } = dialog({ page, id })
+    const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
+    assert.ok(general, `${page} opens General`)
+    const kinds = walk(general.type(general.props), node => typeof node.type === 'function').map(node => node.type.name)
+    for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(kinds.includes(name), name)
+  }
+})
+
 // Muse: the visualize plugin's 「可视化」 page is not in the client; its cards still draw in chats.
 test('Settings lists no 可视化 page, and a way in that names it opens General', () => {
   const sections = [{ id: 'general', order: 0, label: 'General' }, { id: 'models', order: 10, label: 'Models' }, { id: 'dsh-visualize', order: 50, label: '可视化' }, { id: 'plugins', order: 15, label: 'Plugins' }]

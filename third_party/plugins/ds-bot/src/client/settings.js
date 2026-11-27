@@ -1,15 +1,13 @@
 import { Component, createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import { ACCENT_INKS, INKS } from './inks.js'
-import { isMainOf } from './sources.js'
 import { MESSAGE_WIDTH, allThemes, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf } from './themes.js'
 import { CloseIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, ConnectorIcon, GlobeIcon, GridIcon, InfoIcon, MonitorIcon, PhoneIcon, PlusIcon, SlidersIcon, SparkIcon, TerminalIcon, SETTINGS_ICONS } from './icons.js'
-import { IconArchiveOutlineMedium, IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import { AdminStar, BotAvatar, RoomAvatar } from './mark.js'
+import { IconArchiveOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { AdminStar, RoomAvatar } from './mark.js'
 import { useEscape } from './overlay-hooks.js'
-import { BotSettingsForm, Switch } from './bot-settings.js'
+import { Switch } from './bot-settings.js'
 import { Segmented, useGlide } from './motion.js'
 import { GroupSettingsForm, NewGroupForm } from './group-settings.js'
-import { CreateBot } from './create-bot.js'
 import { KeptPrivateSection } from './kept-private.js'
 import { KeyIcon, SecretsPage } from './secret-card.js'
 import { UsagePage } from './usage-page.js'
@@ -24,7 +22,6 @@ import { FeedbackIcon, FeedbackPage } from './feedback.js'
 import { AboutPage } from './about.js'
 import { ProvidersPage } from './providers-page.js'
 import { LocalAgentsPage } from './local-agents-page.js'
-import { BotModelsPage } from './bot-models-page.js'
 import { FolderMenu } from './folder-menu.js'
 import { ModelMenu } from './model-menu.js'
 import { isLocalRoute } from './agent-routes.js'
@@ -42,9 +39,9 @@ const capitalize = word => word[0].toUpperCase() + word.slice(1)
 // Muse: no Phone page. Pairing needs the upstream project's own phone app.
 // Muse: Account first, then the pages a member uses (in the design's order), then the
 // team's own pages after a rule, then DSH's sections, then Feedback and About.
-const SETTINGS_PAGES = [['account', 'Account'], ['company', 'Company'], ['general', 'General'], ['models', 'Models'], ['local-agents', 'Local agents'], ['connectors', 'Connectors'], ['im', 'IM'], ['computer', 'Computer use'], ['secrets', 'Secrets'], ['usage', 'Usage'], ['bots', 'Bots'], ['bot-models', 'Bot models'], ['groups', 'Group chats'], ['capabilities', 'Skills/MCP'], ['browser', 'Browser'], ['schedules', 'Scheduled tasks'], ['feedback', 'Feedback'], ['about', 'About DS Bot']]
+const SETTINGS_PAGES = [['account', 'Account'], ['company', 'Company'], ['general', 'General'], ['models', 'Models'], ['local-agents', 'Local agents'], ['connectors', 'Connectors'], ['im', 'IM'], ['computer', 'Computer use'], ['secrets', 'Secrets'], ['usage', 'Usage'], ['groups', 'Group chats'], ['capabilities', 'Skills/MCP'], ['browser', 'Browser'], ['schedules', 'Scheduled tasks'], ['feedback', 'Feedback'], ['about', 'About DS Bot']]
 const LAST_PAGES = new Set(['feedback', 'about'])
-const TEAM_PAGES = new Set(['bots', 'bot-models', 'groups', 'capabilities', 'browser', 'schedules'])
+const TEAM_PAGES = new Set(['groups', 'capabilities', 'browser', 'schedules'])
 // DSH sections DS Bot's own pages already hold; Account holds the Muse account section.
 // Muse: Jubian's token form opens from its tile on the Connectors page.
 const IM_ROBOT_SECTION = 'xmanrui-dsh-im'
@@ -59,7 +56,7 @@ const LEFT_OUT_SECTIONS = new Set(['dsh-visualize', 'plugins', 'agent-presets', 
 export const dshPages = dsh => (dsh?.sections ?? []).filter(row => row.id !== '' && !MERGED_SECTIONS.has(row.id) && !LEFT_OUT_SECTIONS.has(row.id))
 const hasSection = (dsh, id) => (dsh?.sections ?? []).some(row => row.id === id)
 const dshItem = (dsh, id) => h('div', { key: id, className: 'bt-dsh-item', 'data-item': id }, dsh.renderSlot('settings.general.item', {}, { only: id }))
-const PAGE_ICONS = { ...SETTINGS_ICONS, account: IconUserOutlineMedium, company: GridIcon, models: SlidersIcon, 'bot-models': IconPersonalizationOutlineMedium, 'local-agents': TerminalIcon, connectors: ConnectorIcon, im: ChatsIcon, phone: PhoneIcon, capabilities: SparkIcon, browser: GlobeIcon, computer: MonitorIcon, schedules: ClockIcon, secrets: KeyIcon, feedback: FeedbackIcon, about: InfoIcon }
+const PAGE_ICONS = { ...SETTINGS_ICONS, account: IconUserOutlineMedium, company: GridIcon, models: SlidersIcon, 'local-agents': TerminalIcon, connectors: ConnectorIcon, im: ChatsIcon, phone: PhoneIcon, capabilities: SparkIcon, browser: GlobeIcon, computer: MonitorIcon, schedules: ClockIcon, secrets: KeyIcon, feedback: FeedbackIcon, about: InfoIcon }
 
 // What each MEMORY.md holds by default, in characters of entry text.
 const MEMORY_SIZES = [
@@ -178,6 +175,9 @@ function GeneralPage({ roster, actions, run, dsh }) {
         h(Switch, { label: t('Bring up related memory'), on: prefs.memoryAutoRecall !== false, onChange: memoryAutoRecall => run(actions.setPrefs({ memoryAutoRecall })) })),
       MEMORY_SIZES.map(({ scope, label, size }) => h(SetRow, { key: scope, label: t(label) },
         h(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: value => run(actions.setPrefs({ memoryLimits: { [scope]: value } })) })))),
+    // Muse: the Bots page is gone; its team-wide sections are here.
+    h(MotionSection, { key: 'motion', roster, actions, run }),
+    h(KeptPrivateSection, { key: 'kept', roster, actions, run, Section: SetSection, Row: SetRow }),
     h(LocationsSection, { key: 'places', actions, run }),
     more.length > 0 ? h(SetSection, { key: 'more', title: t('More'), className: 'bt-dsh-items' }, more.map(id => dshItem(dsh, id))) : null,
   ]
@@ -218,29 +218,6 @@ function LocationsSection({ actions, run }) {
 
 // The first Main Bot is the sidebar tile. Picking another Bot there hands it the role
 // in one step; more Main Bots can sit beside it.
-function MainBotsSection({ roster, actions, run }) {
-  const mains = (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean)
-  const [first, ...others] = mains
-  const candidates = roster.bots.filter(bot => !isMainOf(roster, bot.id))
-  return h(SetSection, { title: t('Main Bot') },
-    h(SetRow, {
-      label: t('Main Bot'),
-      hint: first ? t('First in the sidebar. Pick another Bot to hand it the role; {name} then stops being a Main Bot.', { name: first.name }) : undefined,
-    },
-    h('select', {
-      className: 'bt-select', 'aria-label': t('Main Bot'), value: first?.id ?? '',
-      onChange: event => run(actions.setMain(event.target.value, true, first ? { replace: first.id } : {})),
-    }, first ? null : h('option', { value: '' }, t('Choose a Bot…')), roster.bots.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name)))),
-    others.map(bot => h(SetRow, { key: bot.id, label: bot.name, hint: t('Also a Main Bot.') },
-      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => run(actions.setMain(bot.id, true, { primary: true })) }, t('Move to first')),
-      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => run(actions.setMain(bot.id, false)) }, t('Remove Main Bot role')))),
-    candidates.length > 0 ? h(SetRow, { label: t('Add a Main Bot'), hint: t('Main Bots can create and change Bots, and run every group chat.') },
-      h('select', {
-        className: 'bt-select', 'aria-label': t('Add a Main Bot'), value: '',
-        onChange: (event) => { if (event.target.value) void run(actions.setMain(event.target.value, true)) },
-      }, h('option', { value: '' }, t('Choose a Bot…')), candidates.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name)))) : null)
-}
-
 const MOTIONS = [['quiet', 'Quiet'], ['normal', 'Normal'], ['lively', 'Lively']]
 function MotionSection({ roster, actions, run }) {
   const motion = roster.prefs?.motion === 'quiet' || roster.prefs?.motion === 'lively' ? roster.prefs.motion : 'normal'
@@ -250,26 +227,6 @@ function MotionSection({ roster, actions, run }) {
         key: id, type: 'button', 'aria-pressed': motion === id,
         onClick: () => { if (motion !== id) run(actions.setPrefs({ motion: id })) },
       }, t(label))))))
-}
-
-function BotsPage({ roster, actions, run }) {
-  const [creating, setCreating] = useState(false)
-  const newBotBtn = creating ? null : h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', onClick: () => setCreating(true) }, h(PlusIcon), t('New Bot'))
-  return [
-    h(MainBotsSection, { key: 'main', roster, actions, run }),
-    h(MotionSection, { key: 'motion', roster, actions, run }),
-    creating ? h(CreateBot, { key: 'create', roster, actions, inline: true, onBack: () => setCreating(false), onCreated: bot => actions.openSettings('bots', bot.id) }) : null,
-    h(SetSection, { key: 'bots', title: t('Bots · {count}', { count: roster.bots.length }), action: newBotBtn },
-      roster.bots.map(bot => h('button', { key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => actions.openSettings('bots', bot.id) },
-        h('span', { className: 'bt-set-bot' },
-          h(BotAvatar, { bot, size: 28, badge: false, live: false }),
-          h('span', { className: 'bt-row-title' }, bot.name),
-          bot.role ? h('span', { className: 'bt-tag' }, bot.role) : null,
-          isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Main Bot')) : null,
-          bot.hidden && !isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Hidden')) : null),
-        h('span', { className: 'bt-chevron' }, h(ChevronRightIcon))))),
-    h(KeptPrivateSection, { key: 'kept', roster, actions, run, Section: SetSection, Row: SetRow }),
-  ]
 }
 
 function GroupsPage({ roster, actions, run }) {
@@ -315,7 +272,6 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
     .then(() => { setError(''); return true })
     .catch(failure => { setError(failure?.message ?? String(failure)); return false })
   // A Bot or group deleted while its form is open leaves its page on the list.
-  const bot = page === 'bots' && id ? roster.byId[id] : undefined
   const room = page === 'groups' && id ? roster.roomsById[id] : undefined
   const hasAccountPage = hasSection(dsh, MUSE_ACCOUNT_SECTION)
   const isAdmin = useUi?.(state => Boolean(state.museAdmin)) === true
@@ -332,13 +288,13 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
   const shown = section ? 'dsh' : pages.some(([key]) => key === asked) ? asked : hasAccountPage ? 'account' : 'general'
   const usageFocus = shown === 'usage' && id ? id : null
   const label = section ? section.label : advanced ? t('Advanced settings') : t(pages.find(([key]) => key === shown)[1])
-  const back = bot ? t('Back to Bots') : room ? t('Back to group chats') : usageFocus ? t('All usage') : advanced ? t('Back to models') : null
+  const back = room ? t('Back to group chats') : usageFocus ? t('All usage') : advanced ? t('Back to models') : null
   const nav = useGlide(section ? `dsh:${section.id}` : shown, { axis: 'y' })
   // A page enters from the right when it is one level in, from the left when it comes
   // back out, and from below beside it. Usage keeps its own entrance and its data
   // across its own levels, so they share one page.
-  const pageKey = `${shown}:${bot?.id ?? room?.id ?? section?.id ?? (advanced ? 'advanced' : '')}`
-  const depth = bot || room || advanced ? 1 : 0
+  const pageKey = `${shown}:${room?.id ?? section?.id ?? (advanced ? 'advanced' : '')}`
+  const depth = room || advanced ? 1 : 0
   const last = useRef({ key: pageKey, depth, move: 'up' })
   if (last.current.key !== pageKey) {
     last.current = { key: pageKey, depth, move: depth > last.current.depth ? 'in' : depth < last.current.depth ? 'out' : 'up' }
@@ -372,7 +328,7 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
       h('div', { className: 'bt-settings-main' },
         h('div', { className: 'bt-settings-head' },
           back ? h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': back, title: back, onClick: () => actions.openSettings(shown) }, h(ChevronLeftIcon)) : null,
-          h('h2', { key: bot?.id ?? room?.id ?? section?.id ?? (advanced ? 'advanced' : shown) }, bot?.name ?? room?.name ?? label),
+          h('h2', { key: room?.id ?? section?.id ?? (advanced ? 'advanced' : shown) }, room?.name ?? label),
           dsh ? h('div', { className: 'bt-settings-actions' }, dsh.renderSlot('settings.action', {})) : null),
         shown === 'usage' ? null : h('div', { key: pageKey, className: 'bt-settings-scroll bt-settings-page', 'data-move': last.current.move },
           errorLine,
@@ -385,9 +341,6 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
           advanced ? h('div', { className: 'bt-dsh-section' }, dsh.renderSlot('settings.section', { close }, { only: 'models' })) : null,
           section ? h('div', { className: 'bt-dsh-section' }, dsh.renderSlot('settings.section', { close }, { only: section.id })) : null,
           shown === 'local-agents' ? h(LocalAgentsPage, { run, Section: SetSection, Row: SetRow }) : null,
-          bot ? h('div', { className: 'bt-settings-form' }, h(BotSettingsForm, { key: bot.id, bot, roster, actions, run })) : null,
-          shown === 'bots' && !bot ? h(BotsPage, { roster, actions, run }) : null,
-          shown === 'bot-models' ? h(BotModelsPage, { roster, actions, run, Section: SetSection }) : null,
           room ? h('div', { className: 'bt-settings-form' }, h(GroupSettingsForm, { key: room.id, room, roster, actions, run })) : null,
           shown === 'groups' && !room ? h(GroupsPage, { roster, actions, run }) : null,
           shown === 'connectors' ? h(ConnectorsPage, { roster, actions, dsh }) : null,

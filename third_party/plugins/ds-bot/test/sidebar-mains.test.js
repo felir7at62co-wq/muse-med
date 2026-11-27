@@ -17,7 +17,6 @@ const { outputFiles } = await build({
     contents: [
       "export { TeamSidebar } from './src/client/sidebar.js'",
       "export { ContextMenu } from './src/client/context-menu.js'",
-      "export { BotSettingsForm } from './src/client/bot-settings.js'",
       "export { BotAvatar } from './src/client/mark.js'",
       "export { SHELL_CSS } from './src/client/styles.js'",
     ].join('\n'),
@@ -41,7 +40,7 @@ runInNewContext(outputFiles[0].text, {
   window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
 })
-const { TeamSidebar, ContextMenu, BotSettingsForm, BotAvatar, SHELL_CSS } = module.exports
+const { TeamSidebar, ContextMenu, BotAvatar, SHELL_CSS } = module.exports
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -276,23 +275,6 @@ test('a section\'s add list leaves every Main Bot out', () => {
   const labels = menuButtons(menu.type(menu.props)).map(labelOf)
   for (const name of ['Muse', '剧本管理']) assert.equal(labels.includes(name), false, name)
   for (const name of ['Writer', 'Editor', 'Ops', 'Intern']) assert.ok(labels.includes(name), name)
-})
-
-test('Bot settings offer a Main Bot tile no sidebar place, and its switch gives the role up', () => {
-  const roster = { ...team(['chief', 'scripts']), models: [], memory: false }
-  const form = (id) => {
-    const calls = []
-    const actions = { setMain: (...args) => { calls.push(args) } }
-    return { calls, nodes: walk(BotSettingsForm({ bot: roster.byId[id], roster, actions, run: value => value }), () => true) }
-  }
-  const titles = nodes => nodes.filter(node => typeof node.props?.title === 'string').map(node => node.props.title)
-  for (const id of ['chief', 'scripts']) assert.equal(titles(form(id).nodes).includes('Sidebar'), false, id)
-  assert.ok(titles(form('writer').nodes).includes('Sidebar'))
-  const { calls, nodes } = form('scripts')
-  const role = nodes.find(node => node.props?.label === 'Main Bot' && typeof node.props.onChange === 'function')
-  assert.equal(role.props.on, true)
-  role.props.onChange(false)
-  assert.deepEqual(calls, [['scripts', false]])
 })
 
 // ---------------------------------------------------------------------------
