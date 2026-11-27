@@ -132,11 +132,12 @@ it('asks once on the money card for every batch, a free one included, and never 
 it('submits nothing and keeps no batch when the person does not confirm, and falls back to ordinary approval without DS Bot', async () => {
   const f = await fixture({ saved })
   f.spend.ask.mockResolvedValueOnce({ go: false, state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
-  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
+  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。',
+    guidance: 'Nothing was submitted or charged, and no batch was kept. Call again with the same arguments once the person agrees.' })
   expect(f.gateway.client.submit).not.toHaveBeenCalled()
   expect(await f.call('video_batch', { action: 'list' })).toEqual({ state: 'ok', batches: [] })
   const bare = await fixture({ saved, noSpend: true })
-  expect(await bare.call('video_generate', { episodes: [shots('1', 1, 5)] })).toEqual({ state: 'not-confirmed', reason: '这一批没有得到确认，没有提交。' })
+  expect(await bare.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject({ state: 'not-confirmed', reason: '这一批没有得到确认，没有提交。' })
   expect(bare.gateway.client.submit).not.toHaveBeenCalled()
 })
 

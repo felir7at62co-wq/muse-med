@@ -83,15 +83,34 @@ export function install(rt) {
     await rt.save()
     return spendLimits(rt.state.prefs)
   }
+  /**
+   * Say whether a spend of this cost would be asked on the money card now, without asking or counting anything.
+   * @param args.fen the cost in fen, or undefined when it could not be worked out.
+   * @returns `{ card, why }`: whether the owner would be asked, and why in one Chinese sentence.
+   */
+  function preview({ exec, kind, fen }) {
+    const current = limits()
+    const limit = limitFen(kind, current)
+    const windowMs = current.windowMinutes * 60_000
+    const threshold = yuanText(limit / 100)
+    const reason = fen === undefined ? '价格没有算出来，按大额处理'
+      : fen >= limit ? `这一笔 ${yuanText(fen / 100)} 达到了确认门槛 ${threshold}`
+        : counted(kind, windowMs) + fen >= limit ? `${current.windowMinutes} 分钟内已经不问就花了的钱加上这一笔，达到了确认门槛 ${threshold}` : undefined
+    if (reason === undefined) return { card: false, why: `低于确认门槛 ${threshold}，不问主人直接提交。` }
+    const away = ownerChatRefusal(rt, exec)
+    return { card: true, why: away === undefined ? `${reason}，会在花钱卡上问主人。` : `${reason}，要主人确认，但${away}，没有人能确认，会被拒绝。` }
+  }
 
-  rt.spend = { limits, confirm, ask, setLimits }
+  rt.spend = { limits, confirm, ask, preview, setLimits }
   // The tools of other plugins that buy paid work reach the same rule through this service. `confirm` applies
   // the owner's limit; `ask` always puts the question on the money card, whatever the cost, for work the owner
-  // confirms every time (a video batch), and is refused at once where nobody can answer.
+  // confirms every time (a video batch), and is refused at once where nobody can answer; `preview` says beforehand
+  // whether `confirm` would ask, for a price shown before anything is spent.
   if (typeof ctx.provide === 'function') {
     ctx.effect(() => ctx.provide('museSpend', Object.freeze({
       confirm: request => confirm({ ...request, kind: 'spend' }),
       ask: ({ exec, tool, reason, nothing }) => ask({ exec, tool, reason, nothing }),
+      preview: ({ exec, fen }) => preview({ exec, kind: 'spend', fen }),
     })), 'ds-bot: spending rule')
   }
 

@@ -43,6 +43,8 @@ type SpendAnswer = { go: true; asked?: boolean } | { go: false; reason: string; 
 /** The Host's spending rule (DS Bot's `museSpend` service): below the owner's limit it goes ahead unasked. */
 interface SpendGate {
   confirm(request: { exec: ToolRunContext; kind: 'spend'; tool: string; reason: string; fen: number | undefined; nothing: string }): Promise<SpendAnswer>
+  /** Whether `confirm` would ask at this price now, and why; absent from an older DS Bot. */
+  preview?(request: { exec: ToolRunContext; fen: number | undefined }): { card: boolean; why: string }
 }
 
 /** Limits, defaults and executables chosen by the product configuration. */
@@ -111,6 +113,7 @@ const SUBMITTED: Readonly<Record<'submitted' | 'partial' | 'uncertain' | 'failed
 }
 const REFUSED = 'Items in not_submitted were refused before submission and cost nothing; failures explains each code. Calling again with the same request_id and identical arguments submits them anew'
 const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the money card then shows the whole call\'s quote.'
+const NOT_CONFIRMED = 'Nothing was submitted or charged. The same call can be sent again unchanged once the person agrees.'
 const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
@@ -509,6 +512,15 @@ export function mountMuseGenerationTools(ctx: Context,
     return allowed ? { carded: true } : { refused: '这次生成没有得到确认，没有提交。' }
   }
 
+  /** Whether submitting at this price would ask the owner now, as the spending rule sees it; nothing when it cannot say. */
+  function cardPreview(exec: ToolRunContext, fen: number | null): { will_ask_card?: boolean; card_reason?: string } {
+    const gate = ctx.get('museSpend') as SpendGate | undefined
+    if (gate === undefined) return { will_ask_card: true, card_reason: '这里没有主人的花钱规则，每次付费都要确认。' }
+    if (gate.preview === undefined) return {}
+    const preview = gate.preview({ exec, fen: fen ?? undefined })
+    return { will_ask_card: preview.card, card_reason: preview.why }
+  }
+
   /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
     planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
@@ -530,11 +542,14 @@ export function mountMuseGenerationTools(ctx: Context,
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
     const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
-    if (quoteOnly) return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced })
+    if (quoteOnly) {
+      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
+        ...cardPreview(exec, total) })
+    }
     const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
     const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
       total)
-    if ('refused' in decision) return generationResult({ state: 'not-confirmed', reason: decision.refused })
+    if ('refused' in decision) return generationResult({ state: 'not-confirmed', reason: decision.refused, guidance: NOT_CONFIRMED })
     exec.signal.throwIfAborted()
     const outcomes = await pool(bodies, options.concurrency, async (body, index) => {
       const key = brandString<MuseGenerationRequestId>(planned.length === 1 ? base : `${base}-${index + 1}`)

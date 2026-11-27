@@ -48,7 +48,7 @@ interface Setup {
   readonly maxDownloadBytes?: number
 }
 
-async function fixture(gate?: { confirm: ReturnType<typeof vi.fn> }, setup: Setup = {}) {
+async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: ReturnType<typeof vi.fn> }, setup: Setup = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-save-'))); roots.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -128,7 +128,8 @@ it('treats an unknown price as unknown, stops when the owner does not confirm, a
   const f = await fixture(gate)
   f.client.quote.mockResolvedValue({ fen: null, basis: 'unpriced' })
   expect(await f.call('image_generate', { request_id: 'poster', model: 'gpt-image-2', items: [{ prompt: '雨夜海报' }] }))
-    .toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
+    .toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。',
+      guidance: 'Nothing was submitted or charged. The same call can be sent again unchanged once the person agrees.' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined })
   expect(f.client.submit).not.toHaveBeenCalled()
   gate.confirm.mockClear()
@@ -421,4 +422,17 @@ it('records what an image is for and its episode, and refuses an episode outside
   expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ purpose: 'asset', episode: 3 })
   expect(await f.call('image_generate', { request_id: 'bad', items: [{ prompt: 'a', episode: 0 }] })).toMatchObject({ code: 'invalid-input' })
   expect(f.client.submit).toHaveBeenCalledTimes(1)
+})
+
+it('says with a quote whether submitting would ask on the money card and why', async () => {
+  const preview = vi.fn(() => ({ card: true, why: '价格没有算出来，按大额处理，会在花钱卡上问主人。' }))
+  const f = await fixture({ confirm: vi.fn(), preview })
+  f.client.quote.mockResolvedValue({ fen: null, basis: '未定价' })
+  expect(await f.call('subtitle_erase', { quote: true, source: 'out-1' })).toMatchObject({ state: 'quote', fen: null, will_ask_card: true,
+    card_reason: '价格没有算出来，按大额处理，会在花钱卡上问主人。' })
+  expect(preview.mock.calls[0]).toEqual([expect.objectContaining({ fen: undefined })])
+  const bare = await fixture()
+  bare.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
+  expect(await bare.call('image_generate', { quote: true, items: [{ prompt: 'a' }] })).toMatchObject({ will_ask_card: true,
+    card_reason: '这里没有主人的花钱规则，每次付费都要确认。' })
 })

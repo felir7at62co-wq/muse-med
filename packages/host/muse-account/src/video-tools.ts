@@ -48,6 +48,12 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
 const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. When it ends or stops, a notice with its cost and next steps is added to this conversation; the notice does not start a turn, so it is read with the next message here. To follow the batch before that, read video_batch get (with episode for each shot\'s job_id and result refs), or tell the person to come back and ask. generation_job save with a shot\'s job_id saves its clip.'
 const UNGUARDED = 'This batch has no price estimate, so spending never stops it: only a failed or uncertain shot, or a stop, does. Tell the person.'
+/** What is left after the person did not confirm a start or resume. */
+const NOT_CONFIRMED = {
+  fresh: 'Nothing was submitted or charged, and no batch was kept. Call again with the same arguments once the person agrees.',
+  awaiting: 'Nothing was submitted or charged; the awaiting batch is kept, so call video_generate with its batch_id once the person agrees.',
+  resume: 'Nothing was submitted or charged; the batch stays as it was. Call video_batch resume again once the person agrees.',
+} as const
 const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; then a notice is added to this conversation without starting a turn.'
 
 /**
@@ -200,7 +206,10 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     }
     if (draft.pending.shots > 0 || draft.pending.read_back > 0) {
       const answer = await ask(exec, confirmation(draft, resume))
-      if (!answer.go) return generationResult({ state: 'not-confirmed', reason: answer.reason })
+      if (!answer.go) {
+        const kept = resume ? NOT_CONFIRMED.resume : draft.base === undefined ? NOT_CONFIRMED.fresh : NOT_CONFIRMED.awaiting
+        return generationResult({ state: 'not-confirmed', reason: answer.reason, guidance: kept })
+      }
       exec.signal.throwIfAborted()
     }
     const view = await batches.start(draft, { sessionId: exec.agent?.session.id, cwd: exec.agent?.session.header.cwd })

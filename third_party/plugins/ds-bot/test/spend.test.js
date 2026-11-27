@@ -146,7 +146,7 @@ test('the other plugins reach the rule through one service that only ever asks a
   const museSpend = provided.museSpend
   assert.ok(museSpend)
   assert.equal(Object.isFrozen(museSpend), true)
-  assert.deepEqual(Object.keys(museSpend), ['confirm', 'ask'])
+  assert.deepEqual(Object.keys(museSpend), ['confirm', 'ask', 'preview'])
   const answer = await museSpend.confirm({ exec: exec('b'), kind: 'other', tool: 'paid_image', fen: 500_000, reason: 'r', nothing: 'n' })
   assert.deepEqual(answer, { go: true, asked: true })
   assert.equal(questions.length, 1)
@@ -238,4 +238,17 @@ test('the settings page saves the limit, and null returns to the defaults', asyn
   assert.deepEqual(rt.state.prefs.spend, { limitYuan: 250, windowMinutes: 30 })
   assert.deepEqual(await rt.spend.setLimits({ limitYuan: null, windowMinutes: null }), { limitYuan: 1000, windowMinutes: 0 })
   assert.equal(rt.state.prefs.spend, undefined)
+})
+
+test('preview says beforehand whether a spend would be asked and why, without asking or counting it', async (t) => {
+  const { provided, exec, questions, stop } = await start({ prefs: { spend: { limitYuan: 300 } } })
+  t.after(stop)
+  const preview = fen => provided.museSpend.preview({ exec: exec(), fen })
+  assert.deepEqual(preview(29_999), { card: false, why: '低于确认门槛 ¥300.00，不问主人直接提交。' })
+  assert.deepEqual(preview(30_000), { card: true, why: '这一笔 ¥300.00 达到了确认门槛 ¥300.00，会在花钱卡上问主人。' })
+  assert.deepEqual(preview(undefined), { card: true, why: '价格没有算出来，按大额处理，会在花钱卡上问主人。' })
+  const away = provided.museSpend.preview({ exec: exec('a', [{ role: 'user', source: { kind: 'schedule' } }]), fen: undefined })
+  assert.equal(away.card, true)
+  assert.match(away.why, /没有人能确认，会被拒绝。$/u)
+  assert.equal(questions.length, 0)
 })
