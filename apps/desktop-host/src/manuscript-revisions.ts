@@ -53,7 +53,7 @@ export interface Config {
   continuityMaxRequests: number
   /** Logged submission reminders when the reviewer stops without a structured result. */
   continuityMaxCorrections: number
-  /** Per-request completion token limit for the read-only reviewer. */
+  /** Per-request completion token limit for the read-only reviewer; reasoning models spend it on reasoning before the structured result. */
   continuityMaxOutputTokens: number
   /** Deadline for one reviewer child, including its correction requests; child cleanup is awaited after cancellation. */
   continuityTimeoutMs: number
@@ -136,7 +136,7 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   maxMaterialChars: Schema.number().step(1).min(1).default(40_000),
   continuityMaxRequests: Schema.number().step(1).min(1).default(3),
   continuityMaxCorrections: Schema.number().step(1).min(0).default(1),
-  continuityMaxOutputTokens: Schema.number().step(1).min(1).default(4096),
+  continuityMaxOutputTokens: Schema.number().step(1).min(1).default(32_768),
   continuityTimeoutMs: Schema.number().step(1).min(1).max(2_147_483_647).default(600_000),
   continuityMaxFindings: Schema.number().step(1).min(1).default(24),
   continuityMaxEpisodeChecks: Schema.number().step(1).min(1).default(6),

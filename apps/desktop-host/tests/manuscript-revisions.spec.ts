@@ -391,3 +391,7 @@ it('measures transcript coverage through the registered tool without creating a 
   expect((await call({ action: 'transcript_coverage', transcript_sources: [{ path: 'ep1.md', video: 'ep1.mp4' }] })).isError).toBe(true)
   await expect(readFile(join(f.root, '.muse', 'manuscript-revisions', 'ledger.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
+  expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
+})
