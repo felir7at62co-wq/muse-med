@@ -12,3 +12,10 @@ test('the stop list leaves out entries whose account the gateway would refuse',(
  assert.deepEqual(Object.keys(document.quotas),['u1','u2']);
  assert.deepEqual(document.quotas.u2,{quota_fen:100,used_fen:10,unpriced:2});
 });
+
+test('the lead name in the stop sentence loses bidirectional marks that could reorder it',()=>{
+ const db=new DatabaseSync(':memory:');quotaSchema(db);
+ const state={account:'u1',quotaFen:100,usedFen:150,step:100,unpriced:0,split:{language:0,image:0,video:0}};
+ const [item]=stopListDocument(db,{states:[state],now:Date.UTC(2026,10,27),enforced:true,leadNameOf:()=>'\u202e乙\u2066组长\u200f'}).blocked;
+ assert.equal(item.lead_name,'乙组长');assert.equal(item.reason,'这个月的额度用完了，找组长 乙组长 加');
+});

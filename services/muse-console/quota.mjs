@@ -14,6 +14,13 @@ export const STEPS=[80,95,100];
 /** Default daily spend without an approval card that reminds the owner, in fen. */
 export const NO_CARD_DAILY_FEN=400_000;
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Whether the gateway accepts an account id in the stop list.
+ * @param {string} account Account id.
+ * @returns {boolean} False for ids the stop list leaves out.
+ */
+export const listedAccount=account=>ACCOUNT.test(account);
 const MAX_FEN=100_000_000_00;
 
 /**
@@ -133,7 +140,7 @@ export function quotaStates({quotas,spend}){
 export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>null}){
  const month=monthKey(now);
  // The gateway rejects the whole list over one malformed account, so leave such entries out.
- const listed=states.filter(state=>ACCOUNT.test(state.account)),stopped=listed.filter(state=>state.step===100);
+ const listed=states.filter(state=>listedAccount(state.account)),stopped=listed.filter(state=>state.step===100);
  // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
  if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
  const keep=new Set(stopped.map(state=>state.account));
@@ -141,8 +148,8 @@ export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>nul
  const blocked=stopped.map(state=>{
   db.prepare('INSERT OR IGNORE INTO quota_stops(month,account,since) VALUES(?,?,?)').run(month,state.account,now);
   const since=Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,state.account).since);
-  // The gateway shows at most 200 characters without control characters, so keep the name short and clean.
-  const lead=String(leadNameOf(state.account)??'').replace(/[\x00-\x1f\x7f]/g,'').slice(0,40)||null;
+  // The gateway shows at most 200 characters without control characters; bidirectional marks could reorder the sentence.
+  const lead=String(leadNameOf(state.account)??'').replace(/[\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]/g,'').slice(0,40)||null;
   // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
   return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的额度用完了，${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
  }).sort((a,b)=>a.account<b.account?-1:1);

@@ -14,7 +14,7 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
-import {setQuota} from './quota.mjs';
+import {setQuota,setDepartmentQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
@@ -174,6 +174,21 @@ test('quota reminders are queued once per step per month to the person, their le
   quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:false,now:Date.now()});
   const soft=app.state.prepare("SELECT text FROM notices WHERE kind='quota' AND account='u3' AND state='pending'").get();
   assert.match(soft.text,/只提醒，不会停用/);assert.doesNotMatch(soft.text,/加额度后恢复/);
+ }finally{await app.close();}
+});
+
+test('the stop sentence names the direct manager first and the tick reports accounts the list leaves out',async()=>{
+ const app=await serve();
+ try{
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
+  const blocked=()=>JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3');
+  assert.deepEqual(quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()}).skipped,[]);
+  assert.equal(blocked().lead_name,'组长乙');
+  app.org.update({...answer,members:[...answer.members.map(member=>member.id==='u3'?{...member,managerAccountId:'u4'}:member),{id:'bad id!',name:'坏',departmentPaths:[[{id:'d1',name:'一组'}]]}]},Date.now());
+  setDepartmentQuota(app.state,{department:'d1',fen:500,actor:'u0',now:Date.now()});
+  const tick=quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  assert.deepEqual(tick.skipped,['bad id!']);
+  assert.equal(blocked().lead_name,'丁');
  }finally{await app.close();}
 });
 

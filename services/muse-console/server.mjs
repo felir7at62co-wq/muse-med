@@ -242,7 +242,13 @@ async function main(){
  const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;
  const collector=door?createCollector({door,db:state}):null;
  const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door}));
- const tick=()=>{try{quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ let skippedLogged='';
+ const tick=()=>{try{
+  const {skipped}=quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});
+  // Say which accounts the stop list leaves out when that set changes, not every minute.
+  const key=skipped.join('\n');
+  if(key!==skippedLogged){skippedLogged=key;if(skipped.length)console.warn(JSON.stringify({level:'warn',code:'quota_accounts_skipped',count:skipped.length,accounts:skipped.slice(0,5).map(account=>String(account).slice(0,64))}));}
+ }catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
  const sync=()=>{if(!library)return;try{syncFolders({state,library,addVersion});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}};
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000)];
  viewers();tick();sync();collector?.start();

@@ -6,7 +6,7 @@
  */
 import {statSync} from 'node:fs';
 import {leadMembers,leadAssignments,viewersDocument,writeAtomic} from './access.mjs';
-import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart} from './quota.mjs';
+import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {byAccount} from './records.mjs';
@@ -45,17 +45,20 @@ export function monthQuotas({org,state,records,prices,now}){
 /**
  * One quota tick: compute states, write the stop list (empty while `enforced` is false), queue reminders.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,enforced:boolean,now:number}} deps Configuration, stores, data, whether the gateway enforces the stop list, and time.
- * @returns {{stopped:number,queued:number}} People stopped and reminders queued.
+ * @returns {{stopped:number,queued:number,skipped:string[]}} People stopped, reminders queued and accounts the stop list leaves out because the gateway would refuse them.
  */
 export function quotaTick({config,org,state,records,prices,enforced,now}){
  const {states}=monthQuotas({org,state,records,prices,now});
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
+ const managers=new Map((org.current()?.members??[]).map(member=>[member.id,member.managerAccountId]));
+ // Name the direct manager when they are one of the person's leads; otherwise the first lead (an assigned department comes before higher managers).
+ const leadOf=account=>{const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
  state.exec('BEGIN');
  let document,queued=0;
  try{
-  document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadsOf(account)[0];return lead?names.nameOf(lead):null;}});
+  document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));
@@ -65,7 +68,7 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
  }catch(error){state.exec('ROLLBACK');throw error;}
  // Without gateway enforcement the file lists nobody, so the gateway never stops anyone while reminders say it only reminds.
  if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(document));
- return {stopped:document.blocked.length,queued};
+ return {stopped:document.blocked.length,queued,skipped:states.map(item=>item.account).filter(account=>!listedAccount(account))};
 }
 
 /**
