@@ -292,6 +292,7 @@
         k1: 1.2
         b: 0.75
         keywords:
+          muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
           jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
           jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
           jubian_manuscript: [剧变稿件, 剧变上传剧本]
@@ -360,8 +361,8 @@
             tools: [image_generate, video_generate, video_batch, video_settings, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
-            description: 展示交互卡片、收集选择与表单，提交和查询本人的产品反馈。
-            tools: [ask_user_question, show_view, visualize, muse_feedback_submit, muse_feedback_status]
+            description: 展示交互卡片、收集选择与表单，提交和查询产品反馈，下载有权查看的意见附件。
+            tools: [ask_user_question, show_view, visualize, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
           - id: workspace
             title: 文件与工作间
             description: 查找、读取、编辑项目文件并交付文档。

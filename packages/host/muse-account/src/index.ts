@@ -108,7 +108,7 @@ export interface Config {
   readonly asrQueryTimeoutMs: number
   /** Maximum visible characters in each optional related request and answer excerpt. */
   readonly feedbackExcerptChars: number
-  /** Register explicit feedback submission and owner-scoped status tools. */
+  /** Register feedback submission, owner-scoped status, and attachment download tools. */
   readonly feedbackTools: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
@@ -475,7 +475,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     requestTimeoutMs: config.requestTimeoutMs, excerptChars: config.feedbackExcerptChars,
     readMessages: request => ctx.sessions.get(request.sessionId)?.deriveMessages(),
     secrets: () => feedbackSecrets(ctx) })
-  if (config.feedbackTools) mountMuseFeedbackTools(ctx, feedback)
+  if (config.feedbackTools) mountMuseFeedbackTools(ctx, feedback,
+    { timeoutMs: config.requestTimeoutMs, graceMs: config.mediaCommandGraceMs })
   const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
   const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })

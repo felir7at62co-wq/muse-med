@@ -3065,7 +3065,7 @@ export interface Config {
   readonly asrQueryTimeoutMs: number
   /** Maximum visible characters in each optional related request and answer excerpt. */
   readonly feedbackExcerptChars: number
-  /** Register explicit feedback submission and owner-scoped status tools. */
+  /** Register feedback submission, owner-scoped status, and attachment download tools. */
   readonly feedbackTools: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean

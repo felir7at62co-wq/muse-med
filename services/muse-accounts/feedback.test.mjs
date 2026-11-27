@@ -15,12 +15,59 @@ test('feedback persists raw user text with ownership, attachments and administra
  await assert.rejects(store.update(admin,item.id,{status:'resolved',revision:1}),/刷新/);
  assert.equal((await(await mod.openFeedback(root)).get(alice,item.id)).reply,'下个版本处理');
 });
-test('feedback refuses malformed bodies, forged owners, paths and non-image attachments',async t=>{
+test('feedback stores mixed attachments with server-owned media types and filenames',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-files-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=await openFeedback(root);
+ const document=Buffer.from('<html>意见附件</html>');
+ const image=Buffer.from(png,'base64');
+ const fakeWebP=Buffer.from('RIFF....WEBP');
+ fakeWebP[0]|=0x80;
+ const item=await store.create(alice,{title:'有附件的意见',body:'请查阅附件',category:'other',attachments:[
+  {name:'../记录.html',type:'text/html',data:document.toString('base64')},
+  {name:'截图.txt',type:'text/plain',data:png},
+  {name:'fake.webp',type:'image/webp',data:fakeWebP.toString('base64')},
+ ]});
+ assert.equal(item.status,'new');
+ assert.deepEqual(item.attachments,[
+  {name:'.._记录.html',type:'application/octet-stream',size:document.length,file:'0.bin'},
+  {name:'截图.txt',type:'image/png',size:image.length,file:'1.png'},
+  {name:'fake.webp',type:'application/octet-stream',size:fakeWebP.length,file:'2.bin'},
+ ]);
+ const reopened=await openFeedback(root);
+ assert.deepEqual((await reopened.get(alice,item.id)).attachments,item.attachments);
+ assert.deepEqual((await reopened.attachment(alice,item.id,0)).data,document);
+ assert.deepEqual((await reopened.attachment(admin,item.id,1)).data,image);
+ await assert.rejects(reopened.attachment(bob,item.id,0),error=>error.status===404);
+ await assert.rejects(reopened.attachment(alice,item.id,3),error=>error.status===404);
+});
+test('feedback refuses malformed bodies, forged owners, paths and invalid attachments',async t=>{
  const mod=await import('./feedback.mjs').catch(()=>({}));assert.equal(typeof mod.openFeedback,'function');const root=await mkdtemp(join(tmpdir(),'muse-feedback-'));t.after(()=>rm(root,{recursive:true,force:true}));const store=await mod.openFeedback(root);
  const draft={title:'建议',category:'suggestion',body:'说明'};
- for(const input of [{...draft,title:' '},{...draft,body:'x'.repeat(8001)},{...draft,category:'evil'},{...draft,attachments:[{name:'a.svg',data:Buffer.from('<svg/>').toString('base64')}]},{...draft,attachments:Array(4).fill({name:'x.png',data:png})}])await assert.rejects(store.create(alice,input));
+ const file={name:'日志.txt',data:'YQ=='};
+ for(const input of [
+  {...draft,title:' '},{...draft,body:'x'.repeat(8001)},{...draft,category:'evil'},
+  {...draft,body:' ',attachments:[file]},
+  {...draft,attachments:Array(4).fill(file)},
+  ...[null,{data:0},{data:''},{data:'YQ'},{data:'YQ==\n'},{data:'YR=='}].map(attachment=>({...draft,attachments:[attachment]})),
+ ])await assert.rejects(store.create(alice,input),error=>error.status===400);
  const saved=await store.create(alice,{...draft,ownerId:bob.id,username:bob.username,status:'resolved'});assert.equal(saved.ownerId,alice.id);assert.equal(saved.status,'new');
  await assert.rejects(store.get(admin,'../accounts.json'));await assert.rejects(store.update(admin,saved.id,{status:'bad',revision:1}));
+});
+test('feedback enforces the decoded two MiB attachment limit',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-size-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=await openFeedback(root);
+ const draft={title:'附件上限',category:'other',body:'验证大小限制'};
+ const maxSize=2*1024*1024;
+ const maxFile=Buffer.alloc(maxSize,42);
+ const oversizeFile=Buffer.alloc(maxSize+1,42);
+ await assert.rejects(store.create(alice,{...draft,attachments:[{data:oversizeFile.toString('base64')}]}),/最多 2 MiB/);
+ const item=await store.create(alice,{...draft,attachments:[{data:maxFile.toString('base64')}]});
+ assert.deepEqual(item.attachments,[{name:'附件1.bin',type:'application/octet-stream',size:maxSize,file:'0.bin'}]);
+ assert.deepEqual((await store.attachment(alice,item.id,0)).data,maxFile);
 });
 test('feedback request IDs deduplicate concurrent retries and survive restart and status changes',async t=>{
  const {openFeedback}=await import('./feedback.mjs');const root=await mkdtemp(join(tmpdir(),'muse-feedback-retry-'));t.after(()=>rm(root,{recursive:true,force:true}));const store=await openFeedback(root);

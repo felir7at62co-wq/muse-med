@@ -62,6 +62,7 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'manuscript_revision',
   'source_recover',
   'muse_feedback_submit',
+  'muse_feedback_download',
   'muse_feedback_status',
   'muse_media_data',
   'muse_media_download',

@@ -27,6 +27,7 @@
     "src/model-request-trace.ts",
     "src/feedback.ts",
     "src/feedback-tools.ts",
+    "src/feedback-file-helper.ts",
     "src/desktop-bridge.ts",
     "src/desktop-remote.ts",
     "src/media.ts",

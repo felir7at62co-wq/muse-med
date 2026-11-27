@@ -9,8 +9,8 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: bc99fb68e32fc363
-  zh: ee595dad7a1973fb
+  en: 4aedf870cf8b4fc3
+  zh: 7cdebc97e9cf8f06
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
@@ -23,12 +23,15 @@
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/douyin-download:
   en: 373a0cefd3aa6c45
   zh: 44e6833440d808a9
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-download:
+  en: ba4e3ab3f12a1838
+  zh: fd3820c0545f194d
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-status:
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: f511ad1a08238fc2
-  zh: 7a72cc50cfd6b6a6
+  en: b048b95373ecc22c
+  zh: ab9eb810f14f2d73
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762

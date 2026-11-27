@@ -92,6 +92,7 @@ it.each([
   ['写镜头脚本', 'drama_shot'],
   ['搜索技能目录', 'skill_catalog'],
   ['查找技能目录', 'skill_catalog'],
+  ['下载意见箱里的日志附件', 'muse_feedback_download'],
   ['找一下背景音乐', 'drama_bgm'],
   ['搜索技能', 'skill_catalog'],
 ])('finds %s from actual registered descriptions and configured aliases', (query, expected) => {

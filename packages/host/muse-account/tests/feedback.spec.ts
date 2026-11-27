@@ -86,6 +86,85 @@ it('reports conflicting content and refuses a mismatched submission-key echo wit
 const statusRecord = { id: 'a'.repeat(32), username: 'alice', title: 'A suggestion', category: 'suggestion', status: 'reviewing',
   reply: 'Testing private-api-value', revision: 2, createdAt: '2026-11-05T01:00:00.000Z', updatedAt: '2026-11-05T02:00:00.000Z' }
 
+const attachmentData = 'A private test log.\n'
+const logType = 'application/octet-stream'
+const downloadId = brandString<MuseFeedbackId>(statusRecord.id)
+const attachment = { type: logType, name: '../外部路径.LOG', size: Buffer.byteLength(attachmentData) }
+const detail = { id: downloadId, username: 'another-account', attachments: [attachment] }
+const logResponse = (body = attachmentData) => new Response(body, { headers: { 'content-type': logType } })
+
+it('uses authenticated detail and attachment routes, allowing server-authorized access without sharing private metadata', async () => {
+  const { options } = await fixture()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(logResponse())
+  const save = vi.fn(async () => 'safe.log')
+  const client = new MuseFeedbackClient({ ...options, fetcher })
+  expect(await client.download(downloadId, 0, save, new AbortController().signal)).toEqual({
+    path: 'safe.log', bytes: attachment.size, mime: logType,
+  })
+  expect(save).toHaveBeenCalledExactlyOnceWith({ data: Buffer.from(attachmentData), extension: 'log', mime: logType })
+  expect(fetcher.mock.calls.map(([input]) => input instanceof Request ? input.url : new URL(input).href)).toEqual([
+    options.baseUrl + '/api/muse.feedback/' + downloadId,
+    options.baseUrl + '/api/muse.feedback/' + downloadId + '/attachments/0',
+  ])
+  for (const [, init] of fetcher.mock.calls) {
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual' })
+    expect(new Headers(init?.headers).get('cookie')).toBe('__Host-muse=private-cookie-value')
+  }
+})
+
+it.each([
+  ['missing', Response.json({ ...detail, attachments: [] }), 'NOT_FOUND'],
+  ['wrong ID', Response.json({ ...detail, id: 'b'.repeat(32) }), 'INVALID_ATTACHMENT'],
+  ['oversized metadata', Response.json({ ...detail, attachments: [{ ...attachment, size: 2 * 1024 * 1024 + 1 }] }), 'FILE_TOO_LARGE'],
+  ['server refusal', new Response('private details', { status: 403 }), 'NOT_FOUND'],
+  ['redirect', new Response(null, { status: 302, headers: { location: 'https://outside.test' } }), 'UNAVAILABLE'],
+] as const)('refuses %s metadata without requesting the bytes', async (_label, response, code) => {
+  const { options } = await fixture(), save = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response)
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, new AbortController().signal))
+    .rejects.toMatchObject({ name: 'MuseFeedbackDownloadError', code: 'MUSE_FEEDBACK_' + code })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['short body', logResponse('short'), 'INVALID_ATTACHMENT'],
+  ['unexpected content type', new Response(attachmentData, { headers: { 'content-type': 'text/html' } }), 'INVALID_ATTACHMENT'],
+  ['oversized body without a length header', logResponse('x'.repeat(2 * 1024 * 1024 + 1)), 'FILE_TOO_LARGE'],
+  ['download redirect', new Response(null, { status: 307, headers: { location: 'https://outside.test' } }), 'UNAVAILABLE'],
+] as const)('refuses a %s without invoking local save', async (_label, response, code) => {
+  const { options } = await fixture(), save = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(response)
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, new AbortController().signal))
+    .rejects.toMatchObject({ code: 'MUSE_FEEDBACK_' + code })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('refuses to save downloaded bytes when the account changes before publication', async () => {
+  const { options } = await fixture(), save = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(detail)).mockImplementationOnce(async () => {
+    await writeMuseSession(options.sessionFile, { baseUrl: options.baseUrl, cookie: '__Host-muse=bob', username: 'bob' })
+    return logResponse()
+  })
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, new AbortController().signal))
+    .rejects.toMatchObject({ code: 'MUSE_FEEDBACK_ACCOUNT_CHANGED' })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('refuses a malformed receipt, unsafe index and signed-out downloads before making requests', async () => {
+  const { options } = await fixture(), fetcher = vi.fn<typeof fetch>(), save = vi.fn(), signal = new AbortController().signal
+  const client = new MuseFeedbackClient({ ...options, fetcher })
+  await expect(client.download(brandString<MuseFeedbackId>('../invalid'), 0, save, signal))
+    .rejects.toMatchObject({ code: 'MUSE_FEEDBACK_INVALID_INPUT' })
+  await expect(client.download(downloadId, 3, save, signal)).rejects.toMatchObject({ code: 'MUSE_FEEDBACK_INVALID_INPUT' })
+  await rm(options.sessionFile)
+  await expect(client.download(downloadId, 0, save, signal)).rejects.toMatchObject({ code: 'MUSE_FEEDBACK_SIGN_IN_REQUIRED' })
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
 it('returns only validated owner-scoped status with secrets removed and no transcript or history', async () => {
   const { options } = await fixture()
   const fetcher = vi.fn<typeof fetch>(async () => Response.json({ ...statusRecord, body: 'PRIVATE_TRANSCRIPT', history: ['PRIVATE_HISTORY'], cookie: 'private-cookie' }))
