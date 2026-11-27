@@ -1,0 +1,140 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
+import {createConnectorUpstreams} from './connector-upstreams.mjs';
+import {connectorRoute,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
+
+const ACCOUNT='0123456789abcdef',DAY_MS=86400000;
+const beijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
+
+async function listen(server){await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));return 'http://127.0.0.1:'+server.address().port;}
+
+// A fake nexus (RuoYi) and 剧壳 service. `state` steers refusals; `hits` counts upstream requests by path.
+async function upstream(t){
+ const state={nexusToken:'tok-nexus',shellToken:'tok-shell',expiredDates:new Set(),hits:new Map()};
+ const rows=[{dramaName:'甲',onlineName:'甲上线',dramaType:'自制剧',allExpend:'100.5',sphDExpend:50,sphMpExpend:0,sphGxExpend:0,adqExpend:'0.5',jlExpend:50},
+  {dramaName:'乙',onlineName:'乙上线',dramaType:'外采',allExpend:20,sphDExpend:20,sphMpExpend:0,sphGxExpend:0,adqExpend:0,jlExpend:0},
+  {dramaName:'丙',onlineName:'丙上线',dramaType:'外采',allExpend:1,sphDExpend:0,sphMpExpend:0,sphGxExpend:0,adqExpend:0,jlExpend:1}];
+ const server=http.createServer(async(req,res)=>{
+  const url=new URL(req.url,'http://x'),auth=req.headers.authorization;state.hits.set(url.pathname,(state.hits.get(url.pathname)??0)+1);
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):undefined;
+  const json=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  if(url.pathname.startsWith('/nexus/')){
+   // RuoYi reports a lapsed token as HTTP 200 with code 401.
+   if(auth!=='Bearer '+state.nexusToken||state.expiredDates.has(body?.dateStart))return json(200,{code:401,msg:'认证失败 private-upstream-text'});
+   if(url.pathname==='/nexus/getInfo')return json(200,{code:200,user:{userName:'u'}});
+   if(url.pathname==='/nexus/finder/dramaExpend/list'){
+    const page=Number(url.searchParams.get('pageNum')),size=Number(url.searchParams.get('pageSize'));
+    return json(200,{code:200,total:rows.length,rows:rows.slice((page-1)*size,page*size)});
+   }
+   if(url.pathname==='/nexus/finder/dramaExpend/summary')return json(200,{code:200,data:{allExpend:121.5}});
+  }
+  if(url.pathname.startsWith('/shell/')){
+   if(auth!=='Bearer '+state.shellToken)return json(401,{detail:'Not authenticated'});
+   if(url.pathname==='/shell/dramas')return json(200,{items:[{id:2014,title:'总裁老爹',episode_count:60,status:'done',market:'cn',profile:'简介',owner_group:{name:'王组'}}],total:3,page:1});
+   if(url.pathname==='/shell/dramas/2014/files')return json(200,[{id:11,file_name:'剧本.docx',resource_type:'script',file_size:1200,episode_no:null},{id:12,file_name:'1.mp4',resource_type:'final',file_size:9e8,episode_no:1}]);
+   if(url.pathname==='/shell/files/11/url')return json(200,{url:'https://tos.example/script?X-Tos-Signature=s'});
+   if(url.pathname==='/shell/files/12/url')return json(200,{url:'https://tos.example/final?X-Tos-Signature=s'});
+   return json(404,{detail:'Not Found'});
+  }
+  json(404,{});
+ });
+ const base=await listen(server);t.after(()=>{server.closeAllConnections();server.close();});
+ return {state,base};
+}
+
+async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now}={}){
+ const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
+ const up=await upstream(t);
+ const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
+ const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),readsPerMinute,now});
+ const session={id:ACCOUNT,token:'session-token'},bodies=[];
+ const server=http.createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://x').pathname;
+  if(!await connectorRoute(req,res,{path,session,currentSession:()=>session,connectors})){res.writeHead(418);res.end();}
+ });
+ const base=await listen(server);t.after(()=>{server.closeAllConnections();server.close();});
+ const call=async(path,init)=>{const response=await fetch(base+path,init);const text=await response.text();bodies.push(text);return {status:response.status,body:text?JSON.parse(text):undefined};};
+ const put=(connector,token)=>call('/api/muse/connectors/'+connector+'/token',{method:'PUT',body:JSON.stringify({token}),headers:{'content-type':'application/json'}});
+ return {dir,store,up,call,put,bodies};
+}
+
+test('connectors answer 503 when no usable key file is set',async t=>{
+ for(const options of [{configured:false},{keyMode:0o644}]){
+  const f=await gateway(t,options);
+  const reply=await f.call('/api/muse/connectors');assert.equal(reply.status,503);assert.equal(reply.body.code,'connector_not_configured');
+ }
+ assert.equal(resolveConnectorOptions({},'/var/lib/muse/accounts').dir,'/var/lib/muse/accounts/connectors');
+ assert.throws(()=>resolveConnectorOptions({MUSE_NEXUS_BASE:'ftp://x'},'/a'),/MUSE_NEXUS_BASE/);
+});
+
+test('a key file holds 32 bytes as raw, hex or base64',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-connector-key-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ for(const [name,content]of [['raw',Buffer.alloc(32,1)],['hex',Buffer.alloc(32,2).toString('hex')+'\n'],['b64',Buffer.alloc(32,3).toString('base64')]]){
+  const file=join(dir,name);await writeFile(file,content,{mode:0o600});assert.equal((await readConnectorKey(file)).length,32);
+ }
+ const short=join(dir,'short');await writeFile(short,'abc',{mode:0o600});await assert.rejects(readConnectorKey(short),/32 bytes/);
+});
+
+test('a nexus token is sealed, tested, used for paged day reads with a summary check, cached and recorded without the token',async t=>{
+ const f=await gateway(t),yesterday=beijing(Date.now()-DAY_MS);
+ assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>[item.id,item.state]),[['nexus','none'],['drama-shell','none']]);
+ assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+yesterday)).body.code,'connector_not_connected');
+ const saved=await f.put('nexus','Bearer tok-nexus;');assert.equal(saved.status,200);assert.equal(saved.body.state,'ready');
+ for(const file of ['tokens.sqlite','tokens.sqlite-wal']){const sealed=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(sealed.includes(Buffer.from('tok-nexus')),false);}
+ const day=await f.call('/api/muse/connectors/nexus/day?date='+yesterday);assert.equal(day.status,200);
+ assert.equal(day.body.date,yesterday);assert.equal(day.body.rows.length,3);assert.equal(day.body.intraday,false);assert.equal(day.body.cached,false);
+ assert.deepEqual(day.body.rows[0],{drama:'甲',online:'甲上线',type:'自制剧',total:100.5,sphd:50,sphmp:0,sphgx:0,adq:0.5,jl:50});
+ assert.deepEqual(day.body.summary,{matches:true,detail_total:121.5,summary_total:121.5});
+ assert.equal(f.up.state.hits.get('/nexus/finder/dramaExpend/list'),2);
+ const again=await f.call('/api/muse/connectors/nexus/day?date='+yesterday);assert.equal(again.body.cached,true);assert.equal(f.up.state.hits.get('/nexus/finder/dramaExpend/list'),2);
+ const records=f.store.recent();
+ assert.deepEqual(records.map(row=>[row.endpoint,row.result,row.cached]).sort(),[['nexus/day','ok',0],['nexus/day','ok',1],['token-test','ok',0]]);
+ assert.equal(records.find(row=>row.endpoint==='nexus/day'&&!row.cached).rows,3);assert.deepEqual(JSON.parse(records[0].query_json),records[0].endpoint==='token-test'?{}:{date:yesterday});
+ for(const file of ['calls.sqlite','calls.sqlite-wal']){const bytes=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(bytes.includes(Buffer.from('tok-nexus')),false);}
+ assert.ok(f.bodies.every(text=>!text.includes('tok-nexus')&&!text.includes('private-upstream-text')));
+});
+
+test('an upstream 401 marks the token expired, stops further calls and is recorded once',async t=>{
+ const f=await gateway(t),day=beijing(Date.now()-2*DAY_MS);
+ await f.put('nexus','tok-nexus');f.up.state.expiredDates.add(day);
+ const refused=await f.call('/api/muse/connectors/nexus/day?date='+day);assert.equal(refused.status,409);assert.equal(refused.body.code,'connector_expired');
+ assert.equal((await f.call('/api/muse/connectors')).body.connectors[0].state,'expired');
+ const before=f.up.state.hits.get('/nexus/finder/dramaExpend/list');
+ assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+beijing(Date.now()-3*DAY_MS))).body.code,'connector_expired');
+ assert.equal(f.up.state.hits.get('/nexus/finder/dramaExpend/list'),before);
+ assert.deepEqual(f.store.recent().filter(row=>row.endpoint==='nexus/day').map(row=>row.result),['unauthorized']);
+ const wrong=await f.put('nexus','tok-wrong');assert.equal(wrong.body.state,'expired');
+ const right=await f.put('nexus','tok-nexus');assert.equal(right.body.state,'ready');
+ assert.equal((await f.call('/api/muse/connectors/nexus/token',{method:'DELETE'})).body.state,'none');
+ assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+day)).body.code,'connector_not_connected');
+});
+
+test('剧壳 search and script lists map fixed fields, and links are given only for script files the person just listed',async t=>{
+ const f=await gateway(t);await f.put('drama-shell','tok-shell');
+ const search=await f.call('/api/muse/connectors/drama-shell/search?keyword='+encodeURIComponent('总裁')+'&page=1');
+ assert.deepEqual(search.body,{items:[{id:2014,name:'总裁老爹',episodes:60,status:'done',market:'cn',summary:'简介',group:'王组'}],page:1,has_more:false});
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/files/11/url')).body.code,'forbidden');
+ const scripts=await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts');
+ assert.deepEqual(scripts.body,{items:[{id:11,name:'剧本.docx',bytes:1200,episode:null}]});
+ const link=await f.call('/api/muse/connectors/drama-shell/files/11/url');assert.equal(link.status,200);assert.match(link.body.url,/^https:\/\/tos\.example\/script/);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/files/12/url')).status,403);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/dramas/999/scripts')).status,404);
+ assert.deepEqual(f.store.recent().map(row=>row.endpoint).sort(),['drama-shell/file-url','drama-shell/scripts','drama-shell/scripts','drama-shell/search','token-test']);
+});
+
+test('reads are bounded per person, and malformed input is refused before any upstream call',async t=>{
+ const f=await gateway(t,{readsPerMinute:2});await f.put('drama-shell','tok-shell');
+ for(const path of ['/api/muse/connectors/nexus/day?date=2026-13-01','/api/muse/connectors/nexus/day?date='+beijing(Date.now()+3*DAY_MS),'/api/muse/connectors/drama-shell/search?keyword=',
+  '/api/muse/connectors/drama-shell/dramas/a%2Fb/scripts','/api/muse/connectors/drama-shell/dramas/%E0%A4%A/scripts'])assert.equal((await f.call(path)).status,400,path);
+ assert.equal((await f.put('nexus','has space')).status,400);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword=a')).status,200);
+ assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword=b')).status,429);
+ assert.equal((await f.call('/api/muse/connectors/jubian/token',{method:'PUT',body:'{}'})).status,405);
+ assert.equal((await f.call('/api/muse/connectors/unknown')).status,404);
+});

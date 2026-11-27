@@ -1,0 +1,172 @@
+/** `/api/muse/connectors`: each person's connector tokens and the fixed reads made with them.
+ * Runs after the gateway's session and Origin checks, so every call is the signed-in person's own. Replies never carry a
+ * token or upstream text; failures are `{code, reason}` with a fixed code and a short Chinese reason. Every call that
+ * reached an upstream or was answered from the day cache is recorded once when it ends.
+ */
+import {CONNECTORS} from './connector-store.mjs';
+import {ConnectorUpstreamError} from './connector-upstreams.mjs';
+
+const REASONS={
+ connector_not_configured:'连接器服务还没配置好，请联系管理员',
+ connector_not_connected:'还没连接，请到 设置 → 连接器 填写 token',
+ connector_expired:'token 已过期，请到 设置 → 连接器 重新连接',
+ connector_upstream_failed:'对方服务暂时连不上，请稍后再试',
+ rate_limited:'查询太频繁，请稍后再试',
+ invalid_request:'请求参数不对',
+ not_found:'没找到',
+ forbidden:'这个文件不能下载：只能取刚列出的剧本文件',
+};
+const DAY=/^\d{4}-\d{2}-\d{2}$/;
+
+/** Resolve connector settings from the environment.
+ * @param {object} env Process environment.
+ * @param {string} accountsDir Directory of the account file.
+ * @returns {object} Store directory, key file, upstream bases and bounds.
+ */
+export function resolveConnectorOptions(env,accountsDir){
+ const positive=(name,fallback,max)=>{const value=env[name]===undefined||env[name]===''?fallback:Number(env[name]);
+  if(!Number.isSafeInteger(value)||value<1||value>max)throw Error(name+' must be an integer from 1 to '+max);return value;};
+ const base=(name,fallback)=>{const value=(env[name]||fallback).replace(/\/+$/,'');if(!/^https?:\/\/[^/?#]+(?:\/[^?#]*)?$/.test(value))throw Error(name+' must be an http(s) address');return value;};
+ return {dir:env.MUSE_CONNECTORS_DIR||accountsDir+'/connectors',keyFile:env.MUSE_CONNECTOR_KEY_FILE||undefined,
+  nexusBase:base('MUSE_NEXUS_BASE','http://nexus.tjhaozew.top/prod-api'),shellBase:base('MUSE_DRAMA_SHELL_BASE','http://drama-web.jubianai.net/api/v1'),
+  timeoutMs:positive('MUSE_CONNECTOR_TIMEOUT_MS',30000,300000),readsPerMinute:positive('MUSE_CONNECTOR_READS_PER_MINUTE',60,6000),
+  todayCacheMs:positive('MUSE_NEXUS_TODAY_CACHE_MS',600000,86400000),pastCacheMs:positive('MUSE_NEXUS_PAST_CACHE_MS',21600000,604800000)};
+}
+
+/** Create the connector service used by {@link connectorRoute}.
+ * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, bounds from resolveConnectorOptions, optional `now`.
+ * @returns {object} Service state shared by all requests.
+ */
+export function createConnectors({store,upstreams,readsPerMinute=60,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+ return {store,upstreams,readsPerMinute,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),rates:new Map()};
+}
+
+const beijingDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
+
+/** Dispatch one connector request.
+ * @param {import('node:http').IncomingMessage} req Request.
+ * @param {import('node:http').ServerResponse} res Response.
+ * @param {object} context `path`, authenticated `session`, `currentSession()` and the `connectors` service (undefined when not built).
+ * @returns {Promise<boolean>} Whether the path belongs to the connector routes.
+ */
+export async function connectorRoute(req,res,{path,session,currentSession,connectors}){
+ if(path!=='/api/muse/connectors'&&!path.startsWith('/api/muse/connectors/'))return false;
+ const send=(status,body)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(body));};
+ const fail=(status,code)=>send(status,{code,reason:REASONS[code]});
+ if(!connectors||!connectors.store.configured){fail(503,'connector_not_configured');return true;}
+ const {store,upstreams,now}=connectors,account=session.id;
+ const live=()=>currentSession()?.token===session.token;
+ const url=new URL(req.url,'http://localhost'),parts=path.split('/').slice(4).map(part=>{try{return decodeURIComponent(part);}catch(error){return '\u0000';}});
+ // A bounded fixed window per account across every connector read.
+ const allow=()=>{const time=now(),entry=connectors.rates.get(account);
+  if(!entry||time-entry.start>=60000){if(connectors.rates.size>=10000)for(const [key,value]of connectors.rates)if(time-value.start>=60000)connectors.rates.delete(key);connectors.rates.set(account,{start:time,count:1});return true;}
+  entry.count++;return entry.count<=connectors.readsPerMinute;};
+ const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
+ // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
+ async function use(connector,endpoint,query,read){
+  const state=store.state(account,connector);
+  if(state.state==='none'){fail(409,'connector_not_connected');return;}
+  if(state.state==='expired'){fail(409,'connector_expired');return;}
+  if(!allow()){fail(429,'rate_limited');return;}
+  const started=now();let token;
+  try{token=store.token(account,connector);}catch(error){fail(409,'connector_not_connected');return;}
+  if(token===null){fail(409,'connector_not_connected');return;}
+  try{
+   const result=await read(token);
+   if(!live()){res.destroy();return;}
+   if(state.state!=='ready')store.setState(account,connector,'ready');
+   record(connector,endpoint,query,started,'ok',{rows:result.rows??null,bytes:result.bytes??null});
+   return result;
+  }catch(error){
+   const kind=error instanceof ConnectorUpstreamError?error.kind:'failed';
+   if(kind==='unauthorized'){store.setState(account,connector,'expired','对方说 token 无效或已过期');record(connector,endpoint,query,started,'unauthorized');fail(409,'connector_expired');return;}
+   record(connector,endpoint,query,started,'failed');
+   if(kind==='not_found')fail(404,'not_found');else fail(502,'connector_upstream_failed');
+  }
+ }
+ try{
+  if(path==='/api/muse/connectors'){
+   if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
+   send(200,{connectors:store.states(account)});return true;
+  }
+  const connector=parts[0];
+  if(parts.length===2&&parts[1]==='token'&&CONNECTORS.includes(connector)){
+   if(req.method==='DELETE'){send(200,store.remove(account,connector));return true;}
+   if(req.method!=='PUT'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>16384){fail(400,'invalid_request');return true;}chunks.push(chunk);}
+   let token;try{token=JSON.parse(Buffer.concat(chunks).toString('utf8')).token;}catch(error){token=undefined;}
+   token=typeof token==='string'?token.trim().replace(/^Bearer\s+/i,'').replace(/;+$/,''):'';
+   if(!token||token.length>8192||/[\s\x00-\x1f\x7f]/.test(token)){fail(400,'invalid_request');return true;}
+   if(!allow()){fail(429,'rate_limited');return true;}
+   const started=now();let state='ready',reason=null,result='ok',bytes=null;
+   try{bytes=(await upstreams[connector==='nexus'?'nexus':'shell'].test(token)).bytes;}
+   catch(error){
+    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){state='expired';reason='对方说 token 无效或已过期';result='unauthorized';}
+    else{state='failed';reason='测试时连不上对方服务，稍后会再试';result='failed';}
+   }
+   if(!live()){res.destroy();return true;}
+   const view=store.save(account,connector,token,{state,reason});
+   record(connector,'token-test',{},started,result,{bytes});
+   send(200,view);return true;
+  }
+  if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
+  if(connector==='nexus'&&parts[1]==='day'&&parts.length===2){
+   const date=url.searchParams.get('date')??'',today=beijingDay(now());
+   if(!DAY.test(date)||Number.isNaN(Date.parse(date+'T00:00:00Z'))||date>today||date<'2020-01-01'){fail(400,'invalid_request');return true;}
+   const key=account+'|'+date,ttl=date===today?connectors.todayCacheMs:connectors.pastCacheMs,cached=connectors.days.get(key);
+   if(cached&&now()-cached.fetched_at<ttl){
+    if(store.state(account,'nexus').state!=='ready'){fail(409,store.state(account,'nexus').state==='expired'?'connector_expired':'connector_not_connected');return true;}
+    record('nexus','nexus/day',{date},now(),'ok',{rows:cached.rows.length,bytes:0,cached:true,ms:0});
+    send(200,{...cached,cached:true});return true;
+   }
+   // Concurrent asks for the same day by one person share one upstream read.
+   let pending=connectors.pendingDays.get(key);
+   if(!pending){
+    pending=use('nexus','nexus/day',{date},async token=>{const read=await upstreams.nexus.day(token,date);return {...read,rows:read.value.rows.length};})
+     .finally(()=>connectors.pendingDays.delete(key));
+    connectors.pendingDays.set(key,pending);
+    const result=await pending;
+    if(!result)return true;
+    const value={date,rows:result.value.rows,summary:result.value.summary,fetched_at:now(),intraday:date===today};
+    connectors.days.set(key,value);
+    while(connectors.days.size>32)connectors.days.delete(connectors.days.keys().next().value);
+    send(200,{...value,cached:false});return true;
+   }
+   const shared=await pending;
+   if(!shared){const latest=store.state(account,'nexus').state;fail(latest==='expired'?409:latest==='none'?409:502,latest==='expired'?'connector_expired':latest==='none'?'connector_not_connected':'connector_upstream_failed');return true;}
+   const value=connectors.days.get(key);
+   if(value)send(200,{...value,cached:false});else fail(502,'connector_upstream_failed');
+   return true;
+  }
+  if(connector==='drama-shell'&&parts[1]==='search'&&parts.length===2){
+   const keyword=(url.searchParams.get('keyword')??'').trim(),page=Number(url.searchParams.get('page')??'1');
+   if(!keyword||keyword.length>100||!Number.isSafeInteger(page)||page<1||page>500){fail(400,'invalid_request');return true;}
+   const result=await use('drama-shell','drama-shell/search',{keyword,page},async token=>{const read=await upstreams.shell.search(token,keyword,page);return {...read,rows:read.value.items.length};});
+   if(result)send(200,result.value);return true;
+  }
+  if(connector==='drama-shell'&&parts[1]==='dramas'&&parts[3]==='scripts'&&parts.length===4){
+   const drama=parts[2];
+   if(!/^[A-Za-z0-9_-]{1,64}$/.test(drama)){fail(400,'invalid_request');return true;}
+   const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{const read=await upstreams.shell.scripts(token,drama);return {...read,rows:read.value.items.length};});
+   if(!result)return true;
+   // Only script files this person just listed may be linked: a file id alone does not say what the file is.
+   let ids=connectors.scriptIds.get(account);if(!ids){ids=new Map();connectors.scriptIds.set(account,ids);}
+   const until=now()+3600000;for(const item of result.value.items)ids.set(String(item.id),until);
+   for(const [id,expires]of ids)if(expires<now()||ids.size>5000)ids.delete(id);
+   send(200,result.value);return true;
+  }
+  if(connector==='drama-shell'&&parts[1]==='files'&&parts[3]==='url'&&parts.length===4){
+   const file=parts[2];
+   if(!/^[A-Za-z0-9_-]{1,64}$/.test(file)){fail(400,'invalid_request');return true;}
+   const listed=connectors.scriptIds.get(account)?.get(file);
+   if(!listed||listed<now()){fail(403,'forbidden');return true;}
+   const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>({...await upstreams.shell.fileUrl(token,file),rows:1}));
+   if(result)send(200,result.value);return true;
+  }
+  fail(404,'not_found');return true;
+ }catch(error){
+  console.error('[muse-connectors] request failed:',String(error?.message??error).slice(0,200));
+  if(res.headersSent||res.destroyed)res.destroy();else fail(502,'connector_upstream_failed');
+  return true;
+ }
+}

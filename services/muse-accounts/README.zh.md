@@ -154,6 +154,17 @@ POST /api/jubian/voice-slots 的状态保存在 MUSE_VOICE_SLOTS_DIR，路径必
 
 管理台写停用名单 `MUSE_QUOTA_BLOCKED_FILE`（默认 `/var/lib/muse-console/quota/blocked.json`）和查看名单 `MUSE_GEN_VIEWERS_FILE`（默认 `/var/lib/muse-console/access/viewers.json`）；网关按修改时间最多每 30 秒重读一次。停用名单坏了保留上一份好的；超过十分钟没更新，在 `MUSE_QUOTA_STALE_OPEN=on`（默认）时当作空名单，设为 `off` 时继续生效。名单里可选的 `quotas`（`{<账号>: {quota_fen, used_fen}}`，本期设了额度的每个人）供 `GET /api/muse/gen/quota`（每分钟 60 次）使用，回答已登录本人的 `{period, month, limit_fen, used_fen, left_fen, unpriced, enforced, blocked, reason?, as_of, stale}`：没设额度或没有名单时金额为 null，`left_fen` 最小为 0，`used_fen` 比最新的任务晚一个管理台复制周期。`unpriced` 是没定价的调用次数，`used_fen` 不含它们；当前名单带 `quotas` 时 `enforced` 为 true，管理台只在拦截开着时写 `quotas`。`quotas` 每项里不认识的键一律忽略。名单里有本人的金额时，生成提交的 402 `quota_exhausted` 也带上 `limit_fen` 和 `left_fen`。停用项的 `reason` 原样显示；可选的 `kind`（`unallocated` 或 `used_up`）和 `lead_name`（最多 40 字）以 `quota_kind`、`lead_name` 出现在这个 402 和额度接口里，两者的其他取值一律忽略。桌面端模型转发在读聊天请求之前查同一份名单，回 402 `{error: {code: "quota_exhausted", message}}`；供应商因为没钱拒绝（402 或额度不足的回答）时改回 503 `{error: {code: "upstream_unavailable"}}`，不说成个人额度。看别人的记录、任务和媒体要过查看名单（`all`，或 `sees[看的人]`）；名单缺失、损坏或超过一小时没更新时只认本人。
 
+## 连接器
+
+`/api/muse/connectors*` 为已登录账号（Bearer 会话或 Cookie；写操作需要公开 Origin）保存本人的消耗（`nexus`，短剧投放消耗）和剧壳（`drama-shell`，剧壳剧本库）token，并用它做一组固定的读取。回复里不会有 token 或对方的原文；错误是 `{code, reason}`，`reason` 是中文：409 `connector_not_connected` 或 `connector_expired`，502 `connector_upstream_failed`，429 `rate_limited`，503 `connector_not_configured`，400 `invalid_request`，403 `forbidden`，404 `not_found`。
+
+- `GET /api/muse/connectors` 回 `{connectors: [{id, state: none|ready|expired|failed, checked_at, reason}]}`。`PUT /api/muse/connectors/{nexus|drama-shell}/token` 带 `{token}`（最多 8 KiB，`Bearer ` 前缀会去掉），先用它试一次（nexus `getInfo`，剧壳 `GET /dramas?page_size=1`），连同结果保存，回新的状态；`DELETE` 删除。
+- `GET .../nexus/day?date=YYYY-MM-DD` 按页读出一个北京日期里每部剧的消耗，并和 nexus 自己的 `/summary` 核对：`{date, rows: [{drama, online, type, total, sphd, sphmp, sphgx, adq, jl}], summary: {matches, detail_total, summary_total}, fetched_at, intraday, cached}`。每个人的结果，今天的保留 `MUSE_NEXUS_TODAY_CACHE_MS`（默认 10 分钟），之前日期的保留 `MUSE_NEXUS_PAST_CACHE_MS`（默认 6 小时）。
+- `GET .../drama-shell/search?keyword=&page=`、`.../drama-shell/dramas/{id}/scripts`（只列剧本文件）和 `.../drama-shell/files/{id}/url`（签名直链）。只有同一个人一小时内列出过的剧本文件才给直链。
+- 对方回 401，或 nexus 回 HTTP 200 加 `code: 401`，就把 token 标为 `expired`；之后的读取直接回 `connector_expired`，不再调对方，直到本人重新保存 token。每人每分钟最多 `MUSE_CONNECTOR_READS_PER_MINUTE`（默认 60）次读取和保存；调对方超过 `MUSE_CONNECTOR_TIMEOUT_MS`（默认 30000）就超时。
+
+token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；32 字节的钥匙（原始字节、64 位十六进制或 base64）从 `MUSE_CONNECTOR_KEY_FILE` 读，这个普通文件要网关用户能读、同组和其他人不能读，例如用 systemd `LoadCredential=` 传入。没有可用的钥匙时，所有连接器路由都回 503。每次碰到对方或命中按天缓存的读取、每次 token 测试，都在 `calls.sqlite` 的 `connector_calls` 里加一行（`id, account_id, connector, endpoint, query_json, at, result: ok|unauthorized|failed, rows, bytes, ms, cached`，按 `at` 建索引），不记 token，也不记回复内容。两个文件都是 0600，放在 `MUSE_CONNECTORS_DIR`（默认是账号文件旁的 `connectors`，0700）。`MUSE_NEXUS_BASE` 和 `MUSE_DRAMA_SHELL_BASE` 覆盖 `http://nexus.tjhaozew.top/prod-api` 与 `http://drama-web.jubianai.net/api/v1`；两个对方都是明文 HTTP。
+
 ## Release inputs
 
 网关开始监听后，启动日志报告实际回环端口。隔离部署检查可设置 `MUSE_PORT=0`，由操作系统分配可用端口。
