@@ -144,5 +144,6 @@ export function loadConfig(env=process.env){
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),
+  connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
  });
 }

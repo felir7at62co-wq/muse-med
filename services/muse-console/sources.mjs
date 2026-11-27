@@ -25,11 +25,11 @@ const reasonOf=status=>status===401||status===303?'signin':status===403?'forbidd
 const sha=value=>createHash('sha256').update(String(value)).digest('hex');
 
 /**
- * Build one JSON caller over `fetch`.
+ * Build one JSON caller over `fetch`; shared with the connector writer.
  * @param {{origin:string,fetch:typeof fetch,timeoutMs:number,headers?:Record<string,string>}} options Origin, carrier, timeout and fixed extra headers.
  * @returns {(method:string,path:string,init?:{cookie?:string,body?:object,headers?:Record<string,string>})=>Promise<unknown>} Resolves the parsed body of a 200 answer, otherwise throws `SourceError`.
  */
-function caller({origin,fetch:request,timeoutMs,headers:fixed={}}){
+export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
  return async(method,path,{cookie,body,headers={}}={})=>{
   const init={method,headers:{accept:'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'};
   if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
@@ -41,7 +41,13 @@ function caller({origin,fetch:request,timeoutMs,headers:fixed={}}){
   catch{throw new SourceError('bad_response',200);}
  };
 }
-const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value))throw new SourceError('signin');return name+'='+value;};
+/**
+ * The Cookie header for one session value.
+ * @param {string} name Cookie name.
+ * @param {string} value Session value from the viewer's own request.
+ * @returns {string} `name=value`; throws `SourceError('signin')` for a value that is not a plain token.
+ */
+export const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value))throw new SourceError('signin');return name+'='+value;};
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
 
 /**
@@ -50,7 +56,7 @@ const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
  * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
  */
 export function createFeedbackSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
- const call=caller({origin,fetch:request,timeoutMs}),idOK=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+ const call=jsonCaller({origin,fetch:request,timeoutMs}),idOK=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
  return {
   /**
    * One page of feedback, newest first. Administrators see everyone's, members only their own.
@@ -117,7 +123,7 @@ function remember(map,key,value,now,max){
  * @returns {{boards:(cookie:string,query:{platform:string,period?:string,date?:string,board?:string})=>Promise<{platform:string,board:string|null,boards:string[],view:object|null}>,hits:(cookie:string,query?:{filter?:string,q?:string,page?:number,limit?:number})=>Promise<object>}} Data source.
  */
 export function createDataSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
- const call=caller({origin,fetch:request,timeoutMs,headers}),answers=new Map(),viewers=new Map();
+ const call=jsonCaller({origin,fetch:request,timeoutMs,headers}),answers=new Map(),viewers=new Map();
  async function read(cookie,path){
   const value=cookieHeader(cookieName,cookie),viewer=sha(cookie),hit=answers.get(path);
   if(hit&&hit.expires>now()&&(viewers.get(viewer)?.expires??0)>now())return hit.value;
@@ -171,7 +177,7 @@ export function createDataSource({origin,cookieName,fetch:request=globalThis.fet
  * @returns {{catalog:()=>Promise<{id:string,name:string,category:string,version:string,description:string}[]>,pending:(cookie:string)=>Promise<{items:{id:string,name:string,publisher:string,version:string,category:string,createdAt:string}[],forbidden:boolean}>}} Market source.
  */
 export function createMarketSource({origin,catalogOrigin=origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000,ttlMs=600_000,now=Date.now}){
- const gateway=caller({origin,fetch:request,timeoutMs}),statics=caller({origin:catalogOrigin,fetch:request,timeoutMs});
+ const gateway=jsonCaller({origin,fetch:request,timeoutMs}),statics=jsonCaller({origin:catalogOrigin,fetch:request,timeoutMs});
  let published=null;
  const text=(value,max=200)=>typeof value==='string'?value.slice(0,max):'';
  return {

@@ -13,6 +13,7 @@ import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {exportGenerations,mediaByAccount} from './generations.mjs';
+import {callsSchema} from './connectors.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
 const org={administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
@@ -27,20 +28,24 @@ function gatewayTable(path){
  return db;
 }
 
-async function serve({scriptsDepartments=null}={}){
+async function serve({scriptsDepartments=null,connectors=false}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
  const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
  for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
   JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,kind:'image',key:'store/path-'+n,mime:'image/png',bytes:10}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
  add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
- exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();target.close();
+ exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();
+ callsSchema(target);
+ target.prepare("INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES('k1','u3','nexus','nexus/day','{}',?,'ok',1,1,1,0),('k2','u4','nexus','nexus/day','{}',?,'ok',1,1,1,1)").run(now-2000,now-1000);
+ target.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
+ target.close();
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state)}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
@@ -129,4 +134,18 @@ test('script answers follow the script departments',async()=>{
   assert.equal((await app.api('tok-d','script?id=1')).status,403);
   assert.equal((await app.api('tok-own','scripts')).status,200);
  }finally{await app.close();}
+});
+
+test('connector calls answer the person their own calls, and administrators everyone\'s',async()=>{
+ const app=await serve({connectors:true});
+ try{
+  const own=await (await app.api('tok-c','connector-calls')).json();
+  assert.deepEqual(own.items.map(item=>[item.id,item.who.account,item.cached]),[['k1','u3',false]]);
+  assert.equal((await app.api('tok-c','connector-calls?who=u4')).status,403);
+  assert.equal((await app.api('tok-lead','connector-calls?who=u3')).status,403,'a lead does not see members\' calls');
+  const all=await (await app.api('tok-own','connector-calls')).json();
+  assert.deepEqual(all.items.map(item=>item.id),['k2','k1']);
+ }finally{await app.close();}
+ const off=await serve();
+ try{assert.equal((await off.api('tok-own','connector-calls')).status,404);}finally{await off.close();}
 });

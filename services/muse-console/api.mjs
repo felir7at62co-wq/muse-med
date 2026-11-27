@@ -7,7 +7,7 @@
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
  * returned at most 20 episodes per request.
  */
-import {usageData,personData,recordsData,quotaData,generationsData,routeHealth} from './pagedata.mjs';
+import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes} from './scripts.mjs';
@@ -27,6 +27,11 @@ function record(row,names){
 }
 
 const answers={
+ 'connector-calls'(ctx){
+  if(!ctx.sources?.connectors)throw fail('not_found',404);
+  const data=callsData(ctx,ctx.params);
+  return {items:data.items.map(({account,...item})=>({...item,who:{account,name:ctx.names.nameOf(account)}})),next:data.next,window:{from:new Date(data.filters.from).toISOString(),to:new Date(data.filters.to).toISOString()}};
+ },
  usage:ctx=>usageData(ctx,ctx.params),
  person:ctx=>personData(ctx,ctx.params),
  records(ctx){

@@ -18,6 +18,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 - **用量管理**（`/console/quota`）：每人一个月一个额度（元），语言、图片、视频合在一起算（空着就是不限；填 0 表示一花钱就到线）；部门统一设；组长看哪些部门；待发的提醒；改动记录。
 - **剧本库**（`/console/scripts`）：剧本的集数进度、字数、每分钟字数（低于 450 会标出来）、版本和下载；每一集点开就地读全文。
 - **数据榜**（`/console/data`）、**技能市场**（`/console/skills`）、**意见箱**（`/console/feedback`）：用看的人自己的登录去读数据站、市场和网关。意见详情会显示附件数量。管理员能改意见状态、回复。
+- **连接器**（`/console/connectors`，`MUSE_CONSOLE_CONNECTORS` 为 true 时打开，跟会存连接器 token 的网关版本一起上）：剧变、消耗、剧壳各一张卡，一个只写的 token 框、「测试连接」和「删除」。token 用看的人自己的登录交给网关，管理台不存、不记、不显示。`?c=<id>` 标出桌面打开的那一张。**记录**列出网关用这些 token 调过什么：主人和全权管理员看所有人的，其他人只看自己的。
 - **服务器状态**（`/console/server`）：先列出哪里不对，再分格显示服务、网关内存、出错率、上游 402/429、硬盘和 inode、中央 Muse 体检、转写产出、登录和证书到期，以及网关要读的两个文件多久没更新。只显示，不报警。
 
 ## Roles
@@ -30,7 +31,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 ## Muse interface
 
-一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口不改任何数据。`script` 每次最多给 20 集。
+一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`、`connector-calls`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口不改任何数据。`script` 每次最多给 20 集。
 
 `generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
 
@@ -45,7 +46,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 ## Data
 
-`export.mjs` 以网关用户身份由每分钟一次的定时器运行。它从网关的 `requests.sqlite` 复印请求元数据，每次重读最近 30 分钟，保留按天汇总表和 120 天数据。加 `--gen-source` 时也按 `updated_at` 复印网关的生成任务，往前多读 2 分钟，按任务编号覆盖。语言模型的花费按带版本的价格表估算；生成任务用网关自己算的价。没定价的单独计数，不算成 0。
+`export.mjs` 以网关用户身份由每分钟一次的定时器运行。它从网关的 `requests.sqlite` 复印请求元数据，每次重读最近 30 分钟，保留按天汇总表和 120 天数据。加 `--gen-source` 时也按 `updated_at` 复印网关的生成任务，往前多读 2 分钟，按任务编号覆盖；加 `--calls-source` 时用同样的办法按 `at` 复印网关的连接器调用记录。语言模型的花费按带版本的价格表估算；生成任务用网关自己算的价。没定价的单独计数，不算成 0。
 
 组织副本（名字、部门、上级关系）在管理员使用管理台时最多每 5 分钟从网关刷新一次，存在 `MUSE_CONSOLE_ORGANIZATION_FILE`。剧本每 10 分钟从 `MUSE_CONSOLE_SCRIPTS_ROOT/<剧名>/`（`第N集.md`，集数补不补到三位都行；加上 `说明.json`，没有时读云上 Muse 写的 `README.md`；格式见 `scripts.mjs`）同步进状态库，内容变了才多一个版本。只有 `README.md` 的剧是交付副本，算定稿。`workshop-import.mjs` 从旧剧本工坊两张剧本表导出的 NDJSON 一次导入定稿剧本，任何校验码对不上就不写。
 

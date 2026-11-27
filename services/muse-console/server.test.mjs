@@ -16,6 +16,8 @@ import {setLeadDepartment} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota,setDepartmentQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
+import {callsSchema} from './connectors.mjs';
+import {SourceError} from './sources.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -27,7 +29,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null}={}){
+async function serve({scriptsDepartments=null,connectors=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -35,7 +37,12 @@ async function serve({scriptsDepartments=null}={}){
  add({...base,id:'r1',account_id:'u3',started_at:now-3000,finished_at:now-2000,input_tokens:10_000_000,output_tokens:1_000_000});
  add({...base,id:'r2',account_id:'u4',started_at:now-2000,finished_at:now-1000,input_tokens:1000,output_tokens:10});
  add({...base,id:'r3',account_id:'u2',provider:'=cmd',started_at:now-900,outcome:'failed',http_status:402});
- rebuildDaily(db,now-86_400_000);db.close();
+ rebuildDaily(db,now-86_400_000);
+ callsSchema(db);
+ const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+ call.run('k1','u3','nexus','nexus/day','{"date":"2026-11-27"}',now-5000,'ok',12,300,40,0);call.run('k2','u4','drama-shell','drama-shell/search','{"keyword":"丁的剧"}',now-4000,'failed',null,null,900,0);
+ db.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
+ db.close();
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
@@ -46,7 +53,7 @@ async function serve({scriptsDepartments=null}={}){
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -207,6 +214,38 @@ test('with script departments set, scripts are for those departments and their s
   const other=await serve({scriptsDepartments:departments});
   try{assert.equal((await other.get(who,'/console/scripts')).status,code,departments[0]);}finally{await other.close();}
  }
+});
+
+test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
+ const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null}],
+  save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
+ const app=await serve({connectors});
+ try{
+  const page=await (await app.get('c','/console/connectors?c=nexus')).text();
+  assert.match(page,/连接器/);assert.match(page,/class="card cc on" id="nexus"/);
+  const done=await app.post('c','/console/connectors/token',{connector:'nexus',token:'secret-1'});
+  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/connectors?c=nexus#nexus');
+  assert.deepEqual(saved[0],{session:'c',id:'nexus',token:'secret-1',origin:PUBLIC});
+  assert.ok(!JSON.stringify(changes(app.state,{kinds:['connector']})).includes('secret-1'),'the change record has no token');
+  const refused=await app.post('c','/console/connectors/token',{connector:'nexus',token:'nope'});
+  assert.equal(refused.headers.get('location'),'/console/connectors?c=nexus&e=rejected#nexus');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=rejected')).text(),/网关不收这个 token/);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{token:'forged'})).status,403);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'other',token:'x'})).status,400);
+  assert.equal((await app.post('c','/console/connectors/delete',{connector:'nexus'})).status,303);assert.equal(saved.at(-1).removed,true);
+  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'1'})).status,403,'other forms stay with administrators');
+  const own=await (await app.get('c','/console/connectors/calls')).text();
+  assert.match(own,/2026-11-27/);assert.doesNotMatch(own,/丁的剧/);assert.doesNotMatch(own,/<select name="who"/);
+  assert.equal((await app.get('c','/console/connectors/calls?who=u4')).status,403);
+  const all=await (await app.get('own','/console/connectors/calls')).text();
+  assert.match(all,/丁的剧/);assert.match(all,/<select name="who"/);
+ }finally{await app.close();}
+ const off=await serve();
+ try{
+  assert.equal((await off.get('c','/console/connectors')).status,404);
+  assert.doesNotMatch(await (await off.get('c','/console/usage/person')).text(),/连接器/);
+ }finally{await off.close();}
 });
 
 test('the data station is only read through the site itself or loopback, since reads carry the viewer\'s session',()=>{

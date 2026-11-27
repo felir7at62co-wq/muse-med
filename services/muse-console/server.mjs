@@ -24,12 +24,14 @@ import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
-import {usageData,personData,recordsData,quotaData,routeHealth} from './pagedata.mjs';
+import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from './pagedata.mjs';
 import {usageBody,personBody,quotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource} from './sources.mjs';
 import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {createConnectorSource,CONNECTORS} from './connectors.mjs';
+import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 
@@ -61,7 +63,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:path.startsWith('/')&&!path.startsWith(base)?path:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
-  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
+  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[],
  ];
 }
@@ -132,8 +134,22 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  async function handlePost(req,res,ctx,path){
-  if(!manages(ctx.scope))throw status('administrator_required',403);
+  // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
+  const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
+  if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  if(own){
+   const id=form.get('connector')??'';
+   if(!CONNECTORS.some(item=>item.id===id))throw status('invalid_connector',400);
+   const back=extra=>base+'/connectors?'+new URLSearchParams({c:id,...extra}).toString()+'#'+id;
+   try{
+    // The token goes to the gateway with the viewer's own login and is not kept here.
+    const done=path==='/connectors/token'?await sources.connectors.save(ctx.viewer.session,id,form.get('token')??'',{origin:config.publicOrigin}):(await sources.connectors.remove(ctx.viewer.session,id,{origin:config.publicOrigin}),{state:'none'});
+    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:id,after:{action:path==='/connectors/token'?'save':'delete',state:done.state}});
+    redirect(res,back({}));
+   }catch(error){if(error?.name!=='SourceError')throw error;redirect(res,back({e:error.code}));}
+   return;
+  }
   const amount=()=>{const text=(form.get('yuan')??'').trim();if(!text)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw status('invalid_amount',400);return Math.round(Number(text)*100);};
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
@@ -188,6 +204,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'quota',title:'用量管理',body:quotaBody({base,csrf,...data,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref})});return;
    }
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
+   if(path==='/connectors'&&sources.connectors){
+    const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
+    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
+   }
+   if(path==='/connectors/calls'&&sources.connectors){
+    const data=callsData(ctx,params);
+    page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
+   }
    if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
    if(path==='/data'&&sources.data){page(res,ctx,{active:'data',title:'数据榜',body:dataBody({base,...await dataPage(ctx,params)})});return;}
    if(path==='/skills'&&sources.market){
@@ -240,6 +264,7 @@ async function main(){
   ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
   ...config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
+  ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;
  const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;

@@ -10,6 +10,7 @@ import {monthQuotas} from './cycle.mjs';
 import {mediaByAccount,mediaByModel,mediaDaily,generationsConnected,generationQuery,listGenerations} from './generations.mjs';
 import {recentNotices} from './quota.mjs';
 import {changes} from './state.mjs';
+import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {leadAssignments} from './access.mjs';
 import {dayStart} from './export.mjs';
 
@@ -135,6 +136,20 @@ function changeText(item,names,departmentName){
  if(item.kind==='quota-department')return `部门「${departmentName.get(item.subject)??item.subject}」每人额度：${amount(item.before)} → ${amount(item.after)}`;
  if(item.kind==='lead'){const dep=item.after?.department??item.before?.department;return `${names.nameOf(item.subject)} ${item.after?'开始':'不再'}看「${departmentName.get(dep)??dep}」的人`;}
  return item.kind;
+}
+
+/**
+ * The connector call record: the owner and full administrators see everyone's calls, everyone else only their own.
+ * @param {object} ctx Request context.
+ * @param {URLSearchParams} params Query, see `callQuery`.
+ * @returns {{items:object[],next:string|null,filters:object,connected:boolean,people:Array<[string,string]>|null}} One page, filters, whether calls were copied yet, and who the viewer may pick.
+ */
+export function callsData(ctx,params){
+ const filters=callQuery(params,ctx.now);
+ if(!ctx.scope.all&&filters.who&&filters.who!==ctx.me.id)throw fail('forbidden',403);
+ const db=ctx.records(),accounts=ctx.scope.all?(filters.who?[filters.who]:null):[ctx.me.id];
+ const people=ctx.scope.all?ctx.names.members.filter(member=>!member.disabled).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')):null;
+ return {...listCalls(db,{...filters,accounts}),filters,connected:callsConnected(db),people};
 }
 
 /**

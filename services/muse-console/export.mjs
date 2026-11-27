@@ -5,14 +5,16 @@
  * same metadata columns only. Rows are re-read for a trailing window because the gateway updates a row when its
  * request finishes. The target uses a rollback journal so a reader without write access can open it.
  *
- * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--window-minutes 30] [--retention-days 120]
- * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs); while that file does not exist yet the step is skipped.
+ * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--calls-source <gateway connectors/calls.sqlite>] [--window-minutes 30] [--retention-days 120]
+ * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs), and `--calls-source` the calls it made with people's
+ * connector tokens (see connectors.mjs); while such a file or its table does not exist yet that step is skipped.
  */
 import {DatabaseSync} from 'node:sqlite';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {realpathSync,existsSync} from 'node:fs';
 import {exportGenerations} from './generations.mjs';
+import {exportCalls} from './connectors.mjs';
 
 export const COLUMNS=['id','account_id','provider','model','entry','started_at','finished_at','outcome','usage_state','http_status',
  'input_tokens','output_tokens','total_tokens','cache_read_tokens','cache_write_tokens','reasoning_tokens'];
@@ -111,14 +113,24 @@ function parse(argv){
   if(flag==='--source')options.source=value;
   else if(flag==='--target')options.target=value;
   else if(flag==='--gen-source')options.genSource=value;
+  else if(flag==='--calls-source')options.callsSource=value;
   else if(flag==='--window-minutes')options.windowMinutes=Number(value);
   else if(flag==='--retention-days')options.retentionDays=Number(value);
   else throw Error('usage');
  }
- if(!isAbsolute(options.source??'')||!isAbsolute(options.target??'')||(options.genSource!==undefined&&!isAbsolute(options.genSource)))throw Error('usage');
+ if(!isAbsolute(options.source??'')||!isAbsolute(options.target??'')||(options.genSource!==undefined&&!isAbsolute(options.genSource))||(options.callsSource!==undefined&&!isAbsolute(options.callsSource)))throw Error('usage');
  if(!Number.isInteger(options.windowMinutes)||options.windowMinutes<1||options.windowMinutes>1440)throw Error('usage');
  if(!Number.isInteger(options.retentionDays)||options.retentionDays<1||options.retentionDays>730)throw Error('usage');
  return options;
+}
+
+// Copy one optional gateway table; a file or table the gateway has not created yet is skipped, not an error.
+function optionalCopy(path,table,copy){
+ if(!path)return null;
+ if(!existsSync(path))return {skipped:'missing'};
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)?copy(db):{skipped:'no_table'};}
+ finally{db.close();}
 }
 
 async function main(){
@@ -128,16 +140,11 @@ async function main(){
  try{
   const now=Date.now(),retentionMs=options.retentionDays*86_400_000;
   const result=exportRequests(source,target,{windowMs:options.windowMinutes*60_000,retentionMs,now});
-  let generations=null;
-  // The gateway creates its generation database on the first start of the release that records jobs; until then skip it.
-  if(options.genSource&&!existsSync(options.genSource))generations={skipped:'missing'};
-  else if(options.genSource){
-   const gen=new DatabaseSync(options.genSource,{readOnly:true});
-   // The file can exist before the gateway has created the table; copy nothing rather than fail every minute.
-   try{generations=gen.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generations'").get()?exportGenerations(gen,target,{retentionMs,now}):{skipped:'no_table'};}
-   finally{gen.close();}
-  }
-  console.log(JSON.stringify({ok:true,...result,generations}));
+  // The gateway creates these databases on the first start of the release that records them, and the file can exist
+  // before its table does; until then copy nothing rather than fail every minute.
+  const generations=optionalCopy(options.genSource,'generations',db=>exportGenerations(db,target,{retentionMs,now}));
+  const calls=optionalCopy(options.callsSource,'connector_calls',db=>exportCalls(db,target,{retentionMs,now}));
+  console.log(JSON.stringify({ok:true,...result,generations,calls}));
  }finally{source.close();target.close();}
 }
 
