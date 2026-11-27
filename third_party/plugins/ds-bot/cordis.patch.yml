@@ -18,3 +18,11 @@
 # declares the seat's child slots may render them, so the host's own shell stays off.
 - id: ui-settings-general
   disabled: true
+
+# Muse leaves out the Agent Notes settings page and the service behind it: it browses the
+# repository's own engineering notes, which no Bot reads.
+- id: agent-notes
+  disabled: true
+
+- id: ui-settings-agent-notes
+  disabled: true

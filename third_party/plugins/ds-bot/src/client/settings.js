@@ -3,7 +3,7 @@ import { ACCENT_INKS, INKS } from './inks.js'
 import { isMainOf } from './sources.js'
 import { MESSAGE_WIDTH, allThemes, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf } from './themes.js'
 import { CloseIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, ConnectorIcon, GlobeIcon, GridIcon, InfoIcon, MonitorIcon, PhoneIcon, PlusIcon, SlidersIcon, SparkIcon, TerminalIcon, SETTINGS_ICONS } from './icons.js'
-import { IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconArchiveOutlineMedium, IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AdminStar, BotAvatar, RoomAvatar } from './mark.js'
 import { useEscape } from './overlay-hooks.js'
 import { BotSettingsForm, Switch } from './bot-settings.js'
@@ -51,10 +51,11 @@ const IM_ROBOT_SECTION = 'xmanrui-dsh-im'
 const MERGED_SECTIONS = new Set(['general', 'models', MUSE_ACCOUNT_SECTION, 'jubian'])
 // DSH General rows that sit under Appearance; the rest go under More.
 const LOOK_ITEMS = ['appearance', 'font-size']
-const DSH_ICONS = { account: IconUserOutlineMedium, 'agent-presets': IconAgentPresetOutlineMedium, plugins: IconPersonalizationOutlineMedium, 'archived-sessions': IconArchiveOutlineMedium }
-// Muse: plugin pages the client leaves out. The visualize plugin's card style page goes
-// (its cards still draw in chats); the client keeps to what a member uses.
-const LEFT_OUT_SECTIONS = new Set(['dsh-visualize'])
+const DSH_ICONS = { account: IconUserOutlineMedium, 'archived-sessions': IconArchiveOutlineMedium }
+// Muse: plugin pages the client leaves out; it keeps to what a member uses. The visualize
+// plugin's card style page goes (its cards still draw in chats), and so do the built-in
+// plugins and the Agent presets pages (plugins and presets still load as configured).
+const LEFT_OUT_SECTIONS = new Set(['dsh-visualize', 'plugins', 'agent-presets', 'agent-notes'])
 export const dshPages = dsh => (dsh?.sections ?? []).filter(row => row.id !== '' && !MERGED_SECTIONS.has(row.id) && !LEFT_OUT_SECTIONS.has(row.id))
 const hasSection = (dsh, id) => (dsh?.sections ?? []).some(row => row.id === id)
 const dshItem = (dsh, id) => h('div', { key: id, className: 'bt-dsh-item', 'data-item': id }, dsh.renderSlot('settings.general.item', {}, { only: id }))

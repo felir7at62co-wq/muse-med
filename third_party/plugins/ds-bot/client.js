@@ -43082,8 +43082,8 @@ var TEAM_PAGES = /* @__PURE__ */ new Set(["bots", "bot-models", "groups", "capab
 var IM_ROBOT_SECTION = "xmanrui-dsh-im";
 var MERGED_SECTIONS = /* @__PURE__ */ new Set(["general", "models", MUSE_ACCOUNT_SECTION, "jubian"]);
 var LOOK_ITEMS = ["appearance", "font-size"];
-var DSH_ICONS = { account: import_dsh_client_ui_primitives2.IconUserOutlineMedium, "agent-presets": import_dsh_client_ui_primitives2.IconAgentPresetOutlineMedium, plugins: import_dsh_client_ui_primitives2.IconPersonalizationOutlineMedium, "archived-sessions": import_dsh_client_ui_primitives2.IconArchiveOutlineMedium };
-var LEFT_OUT_SECTIONS = /* @__PURE__ */ new Set(["dsh-visualize"]);
+var DSH_ICONS = { account: import_dsh_client_ui_primitives2.IconUserOutlineMedium, "archived-sessions": import_dsh_client_ui_primitives2.IconArchiveOutlineMedium };
+var LEFT_OUT_SECTIONS = /* @__PURE__ */ new Set(["dsh-visualize", "plugins", "agent-presets", "agent-notes"]);
 var dshPages = (dsh) => (dsh?.sections ?? []).filter((row) => row.id !== "" && !MERGED_SECTIONS.has(row.id) && !LEFT_OUT_SECTIONS.has(row.id));
 var hasSection = (dsh, id) => (dsh?.sections ?? []).some((row) => row.id === id);
 var dshItem = (dsh, id) => (0, import_react67.createElement)("div", { key: id, className: "bt-dsh-item", "data-item": id }, dsh.renderSlot("settings.general.item", {}, { only: id }));

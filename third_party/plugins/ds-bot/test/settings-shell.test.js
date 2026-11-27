@@ -87,6 +87,11 @@ test('the bundle patch turns off the DSH settings shell row that dsh-web-app mou
   assert.match(rows, /"id":"ui-settings-general","name":"@deepseek-ai\/dsh-client-ui-settings-general"/)
   const ours = parse(readFileSync(`${plugin}/cordis.patch.yml`, 'utf8'))
   assert.ok(ours.some(row => row.id === 'ui-settings-general' && row.disabled === true))
+  // Muse: the Agent Notes page and its service are off wherever Muse runs.
+  for (const id of ['agent-notes', 'ui-settings-agent-notes']) {
+    assert.match(rows, new RegExp(`"id":"${id}"`))
+    assert.ok(ours.some(row => row.id === id && row.disabled === true), id)
+  }
 })
 
 // The public slot contract: child declarations have one owner, duplicate entry
@@ -269,7 +274,8 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
   assert.ok(!labels.includes('Harness settings'))
   assert.ok(labels.includes('Usage'))
   assert.ok(!labels.includes('Balance and costs'))
-  assert.deepEqual(labels.slice(-5), ['Account', 'Plugins', 'Agent presets', 'Feedback', 'About Muse'])
+  assert.deepEqual(labels.slice(-3), ['Account', 'Feedback', 'About Muse'])
+  for (const gone of ['Plugins', 'Agent presets', 'Agent Notes']) assert.ok(!labels.includes(gone), gone)
   assert.equal(labels.filter(label => label === 'General').length, 1)
   assert.equal(labels.filter(label => label === 'Models').length, 1)
 })
@@ -306,12 +312,13 @@ test('the spending rule on Usage shows the saved limit and saves a new one', () 
 })
 
 test('a DSH page opens in the dialog and draws that section', () => {
-  const nav = dialog()
-  walk(nav.tree, node => node.type === 'button' && textOf(node) === 'Plugins')[0].props.onClick()
-  assert.deepEqual(nav.calls, [['dsh', 'plugins']])
-  const page = dialog({ page: 'dsh', id: 'plugins' })
-  assert.ok(page.drawn.some(([name, only]) => name === 'settings.section' && only === 'plugins'))
-  assert.equal(textOf(walk(page.tree, node => node.type === 'h2')[0]), 'Plugins')
+  const sections = [{ id: 'general', order: 0, label: 'General' }, { id: 'models', order: 10, label: 'Models' }, { id: 'archived-sessions', order: 15, label: 'Archived sessions' }]
+  const nav = dialog({ sections })
+  walk(nav.tree, node => node.type === 'button' && textOf(node) === 'Archived sessions')[0].props.onClick()
+  assert.deepEqual(nav.calls, [['dsh', 'archived-sessions']])
+  const page = dialog({ page: 'dsh', id: 'archived-sessions', sections })
+  assert.ok(page.drawn.some(([name, only]) => name === 'settings.section' && only === 'archived-sessions'))
+  assert.equal(textOf(walk(page.tree, node => node.type === 'h2')[0]), 'Archived sessions')
 })
 
 const feishuSection = { id: 'xmanrui-dsh-im', order: 21, label: 'IM bots' }

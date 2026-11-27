@@ -30,6 +30,8 @@ export function applyMuseBotDesktopCompatibility(directory) {
   const expected = [
     { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'] } }] },
     { id: 'ui-settings-general', disabled: true },
+    { id: 'agent-notes', disabled: true },
+    { id: 'ui-settings-agent-notes', disabled: true },
   ]
   if (JSON.stringify(patch) !== JSON.stringify(expected)) {
     throw new Error('community plugins: Muse Bot composition must preserve the Muse profile services')
