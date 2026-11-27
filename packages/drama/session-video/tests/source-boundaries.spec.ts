@@ -123,11 +123,18 @@ it.each([{ isError: true, content: [] }, { content: null }])('settles failed or 
   expect(state.calls).toHaveLength(1)
 })
 
-it.each(['result.mp4', '../result.mp4', 'not-video.txt', null])('accepts only a subscription-owned generated filename: %j', (fileName) => {
-  const next = result(call('video_generate'), [], { fileName })
-  expect(next.sources).toEqual(fileName === 'result.mp4' ? [expect.objectContaining({
-    path: dshHomePath('plugins', 'subscriptions', 'videos', fileName), origin: 'generated', callId: 'original-call',
-  })] : [])
+it.each(['video_generate', 'dsh_subscriptions_video_generate'])('accepts only subscription video filenames from %s', (name) => {
+  const pending = call(name)
+  for (const fileName of ['result.mp4', '../result.mp4', 'not-video.txt', null]) {
+    const direct = result(pending, [], { fileName })
+    const dispatched = foldVideoSources(empty(), { seq: 2, type: 'tool/ptc-dispatch',
+      data: { subCallId: 'original-call', name, arguments: {}, content: [], meta: { fileName } },
+    }, bounds)
+    expect(direct.sources, String(fileName)).toEqual(fileName === 'result.mp4' ? [expect.objectContaining({
+      path: dshHomePath('plugins', 'subscriptions', 'videos', fileName), origin: 'generated', callId: 'original-call',
+    })] : [])
+    expect(dispatched, String(fileName)).toEqual(direct)
+  }
 })
 
 it('reads supported local outputs and marks oversized structured results incomplete', () => {

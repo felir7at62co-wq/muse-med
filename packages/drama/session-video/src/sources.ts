@@ -31,7 +31,8 @@ export type VideoSourceState = z.infer<typeof sourceStateSchema>
 /** Deployment limits applied during the complete source fold. */
 export interface SourceBounds { readonly maxSources: number; readonly maxResultBytes: number }
 
-const tools = new Set(['jubian_video', 'jubian_media', 'video_generate', 'ffmpeg_cut', 'ffmpeg_concat', 'ffmpeg_encode', 'ffmpeg_adjust',
+const subscriptionVideoTools = new Set(['video_generate', 'dsh_subscriptions_video_generate'])
+const tools = new Set(['jubian_video', 'jubian_media', ...subscriptionVideoTools, 'ffmpeg_cut', 'ffmpeg_concat', 'ffmpeg_encode', 'ffmpeg_adjust',
   'jubian_model', 'jubian_catalog', 'jubian_storyboard', 'muse_production', 'muse_video'])
 /**
  * Read an untrusted durable object without converting arrays to records.
@@ -168,7 +169,7 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
         state = { ...state, bindings: { ...state.bindings, [key]: binding } }
       }
     }
-    if (call.name === 'video_generate') {
+    if (subscriptionVideoTools.has(call.name)) {
       const name = record(data.meta)?.fileName
       if (typeof name === 'string' && /^[\w.-]+\.mp4$/i.test(name) && name !== '..') {
         local(join(dshHomePath('plugins', 'subscriptions', 'videos'), name), 'generated', call.id)

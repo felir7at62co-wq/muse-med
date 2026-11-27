@@ -107,6 +107,12 @@ test('loads subscription settings through real Loader and portless RPC, then str
       return (await response.json()).result
     }
     await start()
+    const tools = ctx.tools
+    const imageToolName = 'dsh_subscriptions_image_generate'
+    assert.equal(tools.get('image_generate'), undefined)
+    const imageTool = tools.get(imageToolName)
+    assert.ok(imageTool)
+    assert.match(imageTool.description, /read_image\.image or dsh_subscriptions_image_generate\.images/u)
     assert.deepEqual(await ctx.llm.listModels('codex'), [])
     assert.deepEqual(await ctx.llm.listModels('openai-codex'), [])
     const status = await rpc('status')
@@ -126,6 +132,7 @@ test('loads subscription settings through real Loader and portless RPC, then str
     const runtime = ctx.llm
     await ctx.fiber.dispose()
     ctx = undefined
+    assert.equal(tools.get(imageToolName), undefined)
     assert.equal(routes.size, 0)
     assert.deepEqual(runtime.listProviders(), [])
     await start()
@@ -153,6 +160,10 @@ test('loads subscription settings through real Loader and portless RPC, then str
     const ref = await ctx.attachments.saveImage({ mediaType: 'image/png', name: 'fixture.png', data: Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC', 'base64') })
     const callId = 'call_fixture'
+    const configuredImageTool = ctx.tools.get(imageToolName)
+    assert.ok(configuredImageTool)
+    const renderedImage = await configuredImageTool.output.render({}, { paths: ['fixture.png'], images: [ref] })
+    assert.match(renderedImage.find(block => block.type === 'text')?.text ?? '', /for dsh_subscriptions_image_generate\.referenceImages/u)
     const messages = [
       createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Read the fixture.' }, { type: 'image', attachment: ref }] }),
       createAssistantMessage({ source: { provider: 'openai-codex', model: 'fixture-vision' },
@@ -186,6 +197,8 @@ test('loads subscription settings through real Loader and portless RPC, then str
       assert.equal(body.model, 'fixture-vision')
       assert.deepEqual(body.input.map(item => item.type), ['message', 'function_call', 'function_call_output', 'message'])
       assert.ok(body.input[0].content.some(part => part.type === 'input_image' && part.image_url.startsWith('data:image/png;base64,')))
+      assert.ok(body.input[0].content.some(part => part.type === 'input_text'
+        && part.text.includes('for dsh_subscriptions_image_generate.referenceImages')))
       assert.equal(body.input[1].call_id, body.input[2].call_id)
       assert.equal(body.input[1].arguments, '{"frame":1}')
       assert.match(body.input[2].output, /Frame one is intact/)

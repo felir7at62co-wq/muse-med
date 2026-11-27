@@ -144,8 +144,8 @@ export default class SessionVideo extends TypertRemoteService {
   }
 
   protected async [Service.init](): Promise<void> {
-    // Fold limits affect persisted state; each configuration must replay incompatible checkpoints.
-    const stateVersion = Number.parseInt(digest(JSON.stringify([4, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
+    // Changes to recognized sources or fold limits require incompatible checkpoints to replay.
+    const stateVersion = Number.parseInt(digest(JSON.stringify([5, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
     this.sources = await this.ctx.sessionProjections.register({ key: 'sessionVideoSources', stateVersion,
       stateSchema: sourceStateSchema, init: () => ({ sources: [], calls: [], complete: true, issues: [] }),
       apply: (state, event) => foldVideoSources(state, event, this.config) })

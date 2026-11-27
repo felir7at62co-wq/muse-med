@@ -67,13 +67,15 @@ test('the account plugin keeps image_generate and video_generate in either load 
   for (const accountFirst of [true, false]) {
     const tools = registry()
     const account = () => { for (const name of shared) tools.register({ name, owner: 'account' }) }
-    const subscriptions = () => shared.map(name => registerWithAlias(tools, { name, owner: 'subscriptions' }, (message) => { throw new Error(message) })?.name)
+    const subscriptions = () => shared.map(name => registerWithAlias(tools, { name, owner: 'subscriptions' }, (message) => { throw new Error(message) }))
     if (accountFirst) account()
-    const names = subscriptions()
+    const registrations = subscriptions()
     if (!accountFirst) account()
-    assert.deepEqual(names, ['dsh_subscriptions_image_generate', 'dsh_subscriptions_video_generate'])
+    assert.deepEqual(registrations.map(registration => registration?.name), ['dsh_subscriptions_image_generate', 'dsh_subscriptions_video_generate'])
     assert.deepEqual(Object.fromEntries(tools.owners), { image_generate: 'account', video_generate: 'account',
       dsh_subscriptions_image_generate: 'subscriptions', dsh_subscriptions_video_generate: 'subscriptions' })
+    for (const registration of registrations) registration.dispose()
+    assert.deepEqual(Object.fromEntries(tools.owners), { image_generate: 'account', video_generate: 'account' })
   }
   const tools = registry()
   assert.equal(registerWithAlias(tools, { name: 'x_search', owner: 'subscriptions' })?.name, 'x_search')

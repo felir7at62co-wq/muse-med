@@ -21,7 +21,7 @@ import Subprocess from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SandboxProvider, type ConfinedArgv, type SandboxMode, type SandboxPolicy as ExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { FsVersion } from '@deepseek-ai/dsh-fs'
-import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import SessionVideo, { type Config } from '../src/index.ts'
 import type { SessionVideoSourceId } from '../src/types.ts'
@@ -484,6 +484,43 @@ it('rebuilds legacy source checkpoints from recorded production facts', async ()
     f.session.header, SessionLogOffset(0))
   const state = sourceStateSchema.parse(restored.checkpoint.sessionVideoSources?.val)
   expect(Object.values(state.productionBySource ?? {})).toEqual([{ scriptId: 10, taskId: 17, episodeId: 131, episodeNumber: 31 }])
+})
+
+it('refolds persisted subscription videos omitted by a previous source checkpoint', async () => {
+  const f = await fixture()
+  const callId = ToolCallId('subscription-video')
+  const tool = { name: 'dsh_subscriptions_video_generate', arguments: '{}' }
+  const step = { turn: 1, step: 1 }
+  f.session.append('turn/start', { turn: step.turn })
+  f.session.append('step/start', step)
+  f.session.append('assistant/message', { ...step, stream: [],
+    message: createAssistantMessage({ source: { provider: 'fixture', model: 'fixture' },
+      content: [{ type: 'tool-call', id: callId, ...tool }] }) }, { surfaceOp: 'append' })
+  f.session.append('tool/call', { ...step, callId, ...tool })
+  f.session.append('tool/result', { ...step, meta: { fileName: 'subscription-video.mp4' },
+    message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Saved video' }], isError: false }) }, { surfaceOp: 'append' })
+  f.session.append('step/end', step)
+  f.session.append('turn/end', { turn: step.turn, reason: { kind: 'completed' } })
+
+  const checkpoint = f.ctx.sessionProjections.checkpoint(f.session)
+  const cached = checkpoint.sessionVideoSources
+  if (cached === undefined) throw new Error('source checkpoint is missing')
+  const previous = { ...checkpoint, sessionVideoSources: { ...cached,
+    ver: Number.parseInt(digest(JSON.stringify([4, 500, 4 * 1024 * 1024])).slice(0, 12), 16),
+    val: { sources: [], calls: [], complete: true, issues: [] },
+  } }
+  const history = join(f.root, 'history')
+  await f.ctx.plugin(JsonlPersistence, { root: history, compression: 'none' })
+  const writer = await f.ctx.sessionPersistence.create(f.session.header, { inheritedEventCount: f.session.inheritedEventCount })
+  try { await writer.append(f.session.snapshotEvents()) } finally { await writer.close() }
+  await f.ctx.fiber.dispose()
+  const { ctx } = await openFixture(f.root, {}, history)
+  const stored = await ctx.sessionQuery.readSession(f.session.id)
+  const restored = ctx.sessionProjections.restore(previous, stored.events, SessionLogOffset(0),
+    stored.session, SessionLogOffset(0))
+  expect(sourceStateSchema.parse(restored.checkpoint.sessionVideoSources?.val).sources)
+    .toMatchObject([{ callId, label: 'subscription-video.mp4', origin: 'generated' }])
+  expect(restored.checkpoint.sessionVideoSources).toEqual(cached)
 })
 
 it('resolves uploaded video attachments outside the workspace and refuses foreign source ids and stale versions', async () => {

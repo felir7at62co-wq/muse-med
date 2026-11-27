@@ -91,6 +91,16 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
   })
   const fiber = ctx.plugin(plugin)
   await fiber.await()
+  const mediaKeys = () => ctx.slots.entries('tool.call.toolview').map(entry => entry.options.key).sort()
+  expect(mediaKeys()).toEqual(['dsh_subscriptions_image_generate', 'dsh_subscriptions_video_generate'])
+  for (const media of ctx.slots.entries('tool.call.toolview')) {
+    const toolName = media.options.key
+    render(createElement(media.component as ComponentType<Record<string, unknown>>, {
+      toolName, block: { phase: 'preparing', argsRaw: '{"prompt":"Fixture media"}' },
+    }))
+    expect(screen.getByText(`${toolName}: Fixture media`)).toBeTruthy()
+    cleanup()
+  }
   expect(ctx.slots.entries('conversation.input.attachments')).toEqual([nativeAttachment])
   expect(nativeAttachment?.inject?.('fixture-session' as never)).toEqual({ readFileDrag })
   const settings = ctx.slots.entries('settings.section').find(entry => entry.options.id === 'subscriptions')
@@ -136,6 +146,7 @@ it.skipIf(client === undefined)('keeps native attachments and mounts the usage d
   cleanup()
   expect(document.querySelector('.dsh-subscription-usage-panel')).toBeNull()
   await fiber.dispose()
+  expect(mediaKeys()).toEqual([])
   expect(ctx.slots.entries('settings.section')).toHaveLength(0)
   expect(ctx.slots.entries('conversation.composer.dock')).toHaveLength(0)
   expect(ctx.slots.entries('conversation.input.attachments')).toEqual([nativeAttachment])

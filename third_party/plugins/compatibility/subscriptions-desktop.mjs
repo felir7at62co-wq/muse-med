@@ -81,7 +81,7 @@ const usageAnchorCss = `
 `
 
 /**
- * Adapt saved routes, image support and composer anchors in copied upstream source before building.
+ * Adapt saved routes, image support, tool dispatch and composer anchors in copied upstream source.
  * @param {string} directory - Private staging package directory.
  * @returns {void}
  */
@@ -96,6 +96,8 @@ export function applySubscriptionsDesktopCompatibility(directory) {
   source = `import { legacyCodexAlias } from './muse-legacy-alias.mjs'\nimport { attachMigrationIssue } from './muse-recovery.mjs'\n${source}`
   source = source.replace(before, `    if (provider === 'codex') ctx.llm.registerAdapter(['openai-codex'], legacyCodexAlias(route))\n${before}`)
   for (const [before, after] of [
+    ["import { registerWithAlias } from './tools/registration.js'", "import { registerWithAlias, TOOL_ALIASES } from './tools/registration.js'"],
+    ['        imagePool,', '        imagePool,\n        referenceToolName: TOOL_ALIASES.image_generate,'],
     ['export function apply(ctx: Context, config: Config): void {', 'export function apply(ctx: Context, config: Config, migrationIssue?: string): void {'],
     ['  registerAuthRpc(ctx, new SubscriptionsAuthController(', '  registerAuthRpc(ctx, attachMigrationIssue(new SubscriptionsAuthController('],
     ['  ), speed, {', '  ), migrationIssue), speed, {'],
@@ -137,6 +139,38 @@ export function applySubscriptionsDesktopCompatibility(directory) {
   }
   try {
     return { name: definition.name, dispose: registry.register(definition) }`],
+  ])
+  edit(directory, 'src/tools/image-generate.ts', 'c02624ada8eddc2bd0f1b93387dbf53992fb19766c501683879b8d831fd17547', [
+    ['export interface ImageGenerateToolOptions {',
+      'export interface ImageGenerateToolOptions {\n  /** Effective tool name used in model-facing image reference instructions. */\n  referenceToolName?: string'],
+    ['function imageGenerateContent(value: ImageGenerateValue): ContentBlock[] {',
+      'function imageGenerateContent(value: ImageGenerateValue, referenceToolName: string): ContentBlock[] {'],
+    ['    imageGenerateText(value),', '    imageGenerateText(value, referenceToolName),'],
+    ['function imageGenerateText(value: ImageGenerateValue): ContentBlock {',
+      'function imageGenerateText(value: ImageGenerateValue, referenceToolName: string): ContentBlock {'],
+    ['for image_generate.referenceImages', 'for ${referenceToolName}.referenceImages'],
+    ['  const imagePool = options.imagePool ?? new ImageAccountPool()',
+      "  const imagePool = options.imagePool ?? new ImageAccountPool()\n  const referenceToolName = options.referenceToolName ?? 'image_generate'"],
+    ["      + 'or structured tool results (read_image.image or image_generate.images). Select only the images the user '",
+      '      + `or structured tool results (read_image.image or ${referenceToolName}.images). Select only the images the user `'],
+    ['render: (_args, value) => imageGenerateContent(value),', 'render: (_args, value) => imageGenerateContent(value, referenceToolName),'],
+  ])
+  edit(directory, 'src/translate/resolved.ts', 'cbd0d263484f745e28b165c216059302125857fdab0c8bb6f5070a0181def8fc', [
+    ["import * as llm from '@deepseek-ai/dsh-llm'",
+      "import * as llm from '@deepseek-ai/dsh-llm'\nimport { TOOL_ALIASES } from '../tools/registration.js'"],
+    ['for image_generate.referenceImages', 'for ${TOOL_ALIASES.image_generate}.referenceImages'],
+  ])
+  edit(directory, 'src/client/index.ts', '1ac7258c6bc86d7411fa1c2f953dc903a1c6519dd831a75ae1aa73d58e3747bb', [
+    ["import { SubscriptionsSection } from './SubscriptionsSection.js'",
+      "import { SubscriptionsSection } from './SubscriptionsSection.js'\nimport { TOOL_ALIASES } from '../tools/registration.js'"],
+    ["    key: 'image_generate',", '    key: TOOL_ALIASES.image_generate,'],
+    ["    key: 'video_generate',", '    key: TOOL_ALIASES.video_generate,'],
+  ])
+  edit(directory, 'src/client/ImageGenerateToolview.tsx', '77162f863578e3ee9810b9b4e8b06c17983b0e03476a95cc951506eb096e80bf', [
+    ['  const title = `image_generate', '  const title = `${props.toolName}'],
+  ])
+  edit(directory, 'src/client/VideoGenerateToolview.tsx', 'd72037e1d8aaf34295feba43e664f81fead5570d703838a39116117494e2b6b0', [
+    ['  const title = `video_generate', '  const title = `${props.toolName}'],
   ])
 }
 
