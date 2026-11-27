@@ -1,8 +1,8 @@
 /** Keeps this Muse's sign-in token and stored keys out of tool results before they are logged, shown or sent to a model. */
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { PostToolDecision } from '@deepseek-ai/dsh-tools'
+import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-credentials'
 
@@ -39,23 +39,54 @@ function maskValue(value: JsonValue, tokens: readonly string[]): JsonValue {
   return entries.some(([key, item]) => item !== value[key]) ? Object.fromEntries(entries) : value
 }
 
-/** Mask the text blocks of a result; the same array comes back when nothing changed. */
-function maskContent(content: ContentBlock[], tokens: readonly string[]): ContentBlock[] {
+/** Mask text blocks; undefined when nothing changed. */
+function maskBlocks(content: readonly ContentBlock[], tokens: readonly string[]): ContentBlock[] | undefined {
   const blocks = content.map((block) => {
     if (block.type !== 'text') return block
     const text = maskSecrets(block.text, tokens)
     return text === block.text ? block : { ...block, text }
   })
-  return blocks.some((block, index) => block !== content[index]) ? blocks : content
+  return blocks.some((block, index) => block !== content[index]) ? blocks : undefined
+}
+
+/** Mask the context messages a result attaches for the next request; undefined when nothing changed. */
+function maskContexts(contexts: readonly UserMessage[] | undefined, tokens: readonly string[]): UserMessage[] | undefined {
+  if (contexts === undefined) return undefined
+  const messages = contexts.map((message) => {
+    const content = maskBlocks(message.content, tokens)
+    return content === undefined ? message : { ...message, content }
+  })
+  return messages.some((message, index) => message !== contexts[index]) ? messages : undefined
+}
+
+/** Mask one dispatch outcome; the same object comes back when nothing changed. */
+function maskResult(result: ToolExecutionResult, tokens: readonly string[]): ToolExecutionResult {
+  const additionalContexts = maskContexts(result.additionalContexts, tokens)
+  const contexts = additionalContexts === undefined ? {} : { additionalContexts }
+  const content = maskBlocks(result.content, tokens)
+  if (!result.isError) {
+    const value = maskValue(result.value, tokens)
+    if (value === result.value && content === undefined && additionalContexts === undefined) return result
+    // A new object is not the tool's own result, so the pipeline validates the value and the tool renders it again.
+    return { ...result, value, content: content ?? result.content, ...contexts }
+  }
+  const message = maskSecrets(result.error.message, tokens)
+  if (content === undefined && message === result.error.message && additionalContexts === undefined) return result
+  return { ...result, content: content ?? result.content, error: { ...result.error, message }, ...contexts }
 }
 
 /**
  * Mask the stored sign-in token in every tool result of this Host. A command or file tool run by an agent can read the
- * session file, because both run as the same system user; this keeps what it read out of the Session log and the model
- * request. It wraps every other `tools/post-execute` listener, so it sees the result they settled on. A successful
- * result that holds the token has its canonical value replaced, which the tool renders again; a replacement of the
- * content alone by another listener is then dropped. It does not stop the read itself, and a token an agent encodes
- * before printing it is not recognized.
+ * session file, because both run as the same system user; this keeps what it read out of the Session log, the model
+ * request and every later step. The masking happens twice:
+ * - in `tools/execute`, around the tool body: the canonical value, a failure's text and message, and attached contexts
+ *   are masked before any `tools/post-execute` listener runs, so output limits and spill files only ever see the masked
+ *   result, and the tool renders the masked value itself;
+ * - in `tools/post-execute`, around the other listeners: whatever they put in place (content, a value, contexts or the
+ *   feedback of a block) is masked in place, keeping their replacement.
+ * It does not stop the read itself, and a token an agent encodes before printing it is not recognized. Output that
+ * reaches the agent outside a tool result, such as a background job's completion notice with inline output, is not
+ * masked here: Muse presets turn that inline output off.
  * Stored keys are masked the same way: `keys` lists their values, is read again after any credential changes, and
  * keeps its last answer when a read fails.
  * @param ctx - Host context with the tool service.
@@ -96,24 +127,24 @@ export function mountMuseSecretRedaction(
     }
     return keys
   }
-  ctx.on('tools/post-execute', async (_exec, result, next): Promise<PostToolDecision> => {
+  const secrets = async (): Promise<readonly string[]> => [...await stored(), ...await storedKeys()].sort((a, b) => b.length - a.length)
+  ctx.on('tools/execute', async (_exec, next) => maskResult(await next(), await secrets()))
+  ctx.on('tools/post-execute', async (_exec, _result, next): Promise<PostToolDecision> => {
     const decision = await next()
-    const tokens = [...await stored(), ...await storedKeys()].sort((a, b) => b.length - a.length)
-    const contexts = decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }
+    const tokens = await secrets()
+    const additionalContexts = maskContexts(decision.additionalContexts, tokens)
+    const contexts = additionalContexts === undefined ? {} : { additionalContexts }
     if (decision.kind === 'block') {
-      const feedback = maskContent(decision.feedback, tokens)
-      return feedback === decision.feedback ? decision : { ...decision, feedback }
+      const feedback = maskBlocks(decision.feedback, tokens)
+      if (feedback === undefined && additionalContexts === undefined) return decision
+      return { ...decision, ...feedback === undefined ? {} : { feedback }, ...contexts }
     }
     if (decision.value !== undefined) {
       const value = maskValue(decision.value, tokens)
-      return value === decision.value ? decision : { kind: 'accept', value, ...contexts }
+      return value === decision.value && additionalContexts === undefined ? decision : { kind: 'accept', value, ...contexts }
     }
-    if (!result.isError) {
-      const value = maskValue(result.value, tokens)
-      if (value !== result.value) return { kind: 'accept', value, ...contexts }
-    }
-    const content = decision.content ?? result.content
-    const masked = maskContent(content, tokens)
-    return masked === content ? decision : { kind: 'accept', content: masked, ...contexts }
+    const content = decision.content === undefined ? undefined : maskBlocks(decision.content, tokens)
+    if (content === undefined && additionalContexts === undefined) return decision
+    return { kind: 'accept', ...content === undefined ? (decision.content === undefined ? {} : { content: decision.content }) : { content }, ...contexts }
   }, { prepend: true })
 }

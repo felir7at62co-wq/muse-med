@@ -79,6 +79,9 @@
 # chooses is whether its agent can collect and stop background work at all.
 - id: tool-jobs
   name: '@deepseek-ai/dsh-tool-jobs'
+  config:
+    # Background output reaches the agent only through job_output, whose result has the sign-in token and keys masked.
+    inlineOutputBytes: 0
 
 - id: tool-schedule
   name: '@deepseek-ai/dsh-tool-schedule'
