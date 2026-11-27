@@ -136,4 +136,5 @@ $('#feedback-form').addEventListener('submit',async event=>{
 $('#refresh').addEventListener('click',()=>void load(true));
 for(const button of statusFilters)button.addEventListener('click',()=>void selectFilter(button.dataset.feedbackFilter));
 $('#more').addEventListener('click',()=>void load());
+$('#submit').disabled=false;
 void load(true);

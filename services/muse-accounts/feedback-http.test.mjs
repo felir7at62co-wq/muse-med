@@ -5,7 +5,11 @@ test('feedback HTTP authenticates, fences ownership/CSRF and exports only to adm
  const login=async username=>(await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'}),redirect:'manual'})).headers.get('set-cookie').split(';')[0];const alice=await login('alice'),bob=await login('bob'),admin=await login('admin');
  const req=(path,cookie,opts={})=>fetch(base+path,{redirect:'manual',...opts,headers:{origin,cookie,...opts.headers}});
  assert.equal((await fetch(base+'/feedback',{redirect:'manual'})).status,303);
- const page=await req('/feedback',alice);assert.equal(page.status,200);assert.match(await page.text(),/意见箱/);assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
+ const page=await req('/feedback',alice);assert.equal(page.status,200);assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
+ const html=await page.text();
+ assert.match(html,/意见箱/);
+ assert.match(html,/<form[^>]*id="feedback-form"[^>]*method="post"/);
+ assert.match(html,/<button[^>]*id="submit"[^>]*disabled[^>]*>/);
  const submitted=await req('/api/muse.feedback',alice,{method:'POST',body:JSON.stringify({title:'页面问题',category:'bug',body:'<script>坏内容</script>'})});assert.equal(submitted.status,201);const item=await submitted.json();
  assert.equal((await req('/api/muse.feedback/'+item.id,bob)).status,404);assert.equal((await(await req('/api/muse.feedback',bob)).json()).total,0);
  assert.equal((await req('/api/muse.feedback/export',bob)).status,403);assert.equal((await req('/api/muse.feedback/export',admin)).status,200);

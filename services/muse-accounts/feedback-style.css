@@ -48,7 +48,7 @@ body.feedback-app #clear-attachments { padding: 4px 7px; border-color: transpare
 .compose-actions #submit { flex-shrink: 0; }
 .privacy { margin: 8px 0 0; color: var(--fb-muted); font-size: 11px; overflow-wrap: anywhere; }
 #form-status { margin: 8px 0 0; color: var(--fb-muted); font-size: 12px; }
-#form-status:empty { display: none; }
+#form-status:empty { margin-top: 0; }
 body.feedback-app .quiet { background: var(--fb-surface); font-size: 12px; padding: 8px 12px; }
 .quiet span { display: inline-block; font-size: 17px; margin-right: 4px; vertical-align: -1px; }
 .records { min-width: 0; overflow: hidden; background: var(--fb-surface); border: 1px solid var(--fb-border); border-radius: 14px; }
