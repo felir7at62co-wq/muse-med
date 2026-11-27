@@ -190,3 +190,12 @@ it('reads this month\'s quota, reads a gateway without the quota route as not kn
   await expect(spent.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'quota-exhausted',
     quota: { limit_fen: 50_000, left_fen: 0 } })
 })
+
+it('keeps the gateway\'s sentence for a model it does not run, and the reason on the model list', async () => {
+  const refused = await fixture(() => Response.json({ code: 'model_unavailable', reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' }, { status: 400 }))
+  await expect(refused.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'invalid-input',
+    reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' })
+  const listed = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
+    video: { models: [{ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } }] } }))
+  expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+})

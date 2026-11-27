@@ -426,6 +426,18 @@ interface Submitted {
   readonly guidance?: string | undefined
 }
 
+/**
+ * What an unknown price means, in the agent's words, when any item has no quote: it is not free, the owner is asked as for a
+ * large amount, and the finished job may still record no price.
+ */
+function unpricedNote(priced: ReadonlyArray<{ fen: number | null }>, stage: 'quote' | 'submitted'): { price_note?: string } {
+  const count = priced.filter(item => item.fen === null).length
+  if (count === 0) return {}
+  const which = count === priced.length ? '这一笔' : `其中 ${count} 条`
+  const ask = stage === 'quote' ? '要主人在花钱卡上确认才会提交' : '提交前已经请主人确认'
+  return { price_note: `${which}的价格还没定（网关没有给出报价），不是免费：按大额处理，${ask}；完成后任务里的花费也可能仍写未定价` }
+}
+
 /** The sum of some amounts in fen, or null when any is unknown. */
 const sum = (values: ReadonlyArray<number | null>): number | null =>
   values.includes(null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
@@ -479,6 +491,7 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
     refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
     uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW]
   return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
+    ...(accepted.length === 0 && uncertain.length === 0 ? {} : unpricedNote(priced, 'submitted')),
     accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
     ...(refused.length === 0 ? {} : { not_submitted: refused }), ...(uncertain.length === 0 ? {} : { uncertain }),
     jobs, ...(noted.shared.length === 0 ? {} : { shared_notes: noted.shared }),
@@ -656,7 +669,7 @@ export function mountMuseGenerationTools(ctx: Context,
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
     if (quoteOnly) {
       return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
-        ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
+        ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
     }
     const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
     const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,

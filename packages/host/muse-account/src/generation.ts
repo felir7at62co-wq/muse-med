@@ -57,7 +57,7 @@ const choices = z.array(z.string().max(64)).max(64)
 const model = z.object({ id: text(200), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
-  resolutions: choices.optional(), audio: z.boolean().optional() })
+  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional() })
 // Images have a logical model that walks a channel chain; videos list exact models only.
 const family = z.object({
   logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),
@@ -94,6 +94,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   quota_exhausted: 'quota-exhausted', upstream_unavailable: 'upstream-unavailable', request_conflict: 'request-conflict',
   forbidden: 'forbidden', not_found: 'not-found', not_ready: 'not-ready', gone: 'gone', invalid_request: 'invalid-input',
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
+  model_unavailable: 'invalid-input',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */

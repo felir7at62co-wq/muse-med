@@ -82,7 +82,8 @@ export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model'
 }
 
 /**
- * The image channel order and the models that failed recently, in short lines.
+ * The image channel order, the models the gateway lists but does not run with their reason, and the models that failed
+ * recently, in short lines.
  * @param models - The gateway's model lists.
  * @returns The notes; empty when the gateway gave no logical image model and no failing model.
  */
@@ -96,7 +97,8 @@ export function modelNotes(models: MuseGenerationModels): string[] {
     notes.push(`出图默认 ${logical.id}${start}${order}`)
   }
   for (const model of [...models.image.models, ...models.video.models]) {
-    if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)
+    if (model.unavailable !== undefined) notes.push(`${model.id} 暂不可用：${model.unavailable.reason}`)
+    else if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)
   }
   return notes
 }

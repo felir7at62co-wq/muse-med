@@ -196,6 +196,8 @@ export interface MuseGenerationModel {
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
   readonly audio?: boolean | undefined
+  /** Present on a model the gateway lists but never runs, with the reason it gives. */
+  readonly unavailable?: { readonly reason: string } | undefined
 }
 
 /** Exact models of one kind; images also have a logical model that walks its channel chain. */

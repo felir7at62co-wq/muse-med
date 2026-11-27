@@ -516,3 +516,22 @@ it('names the 剧变 connector for video and leaves the video models out while t
     notes: ['seedance-2.0 最近出错（余额不足）'] })
   expect(JSON.stringify(withVideo.ctx.tools.schemas().find(tool => tool.name === 'image_generate'))).not.toContain('jubian_video')
 })
+
+it('says plainly that a price is not known yet, asks as for a large amount, and names models the gateway does not run', async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  f.client.quote.mockResolvedValue({ fen: null, basis: 'MediaKit 字幕擦除，字幕擦除还没有定价（火山价格未核对）' })
+  const quoted = await f.call('subtitle_erase', { quote: true, source: 'out-1' })
+  expect(quoted).toMatchObject({ state: 'quote', fen: null,
+    price_note: '这一笔的价格还没定（网关没有给出报价），不是免费：按大额处理，要主人在花钱卡上确认才会提交；完成后任务里的花费也可能仍写未定价' })
+  f.client.submit.mockResolvedValue(receipt('job-9', 'erase-1'))
+  const submitted = await f.call('subtitle_erase', { request_id: 'erase-1', source: 'out-1' })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined })
+  expect(submitted).toMatchObject({ state: 'submitted', fen: null, summary: '共 1 条；受理 1 条，报价 价格未知',
+    price_note: expect.stringContaining('提交前已经请主人确认') as string })
+  f.client.quote.mockResolvedValue({ fen: 7, basis: '按源视频每秒 1.25 分' })
+  expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('price_note')
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
+    image: { models: [{ id: 'gpt-image-2.6-sunburst', unavailable: { reason: '供应商停用这个模型' } }, { id: 'gpt-image-2.5-sunburst', status: 'available' }] } })
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['gpt-image-2.6-sunburst 暂不可用：供应商停用这个模型'])
+})
