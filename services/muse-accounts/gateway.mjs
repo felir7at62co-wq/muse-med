@@ -146,6 +146,8 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
  const botCoordination=providedBotCoordination??(botTeamOptions===undefined?undefined:createBotCoordination({...botTeamOptions,store,now,authorizeDevice:request=>desktopRelay.authorizeDevice(request),onlineDevices:accountId=>desktopRelay.devices({id:accountId}).filter(device=>device.state==='online')}));
  let productionBoard=providedProductionBoard,botClosed=false;
  const workbench=createWorkbench({store,desktopRelay,orgSnapshot:()=>feishuOrgSync?.getSnapshot(),botSnapshot:(session,query)=>botCoordination?.snapshot(session,query),productionSnapshot:session=>productionBoard?.read(session),usage:modelUsage,now,cloudDeviceId:workbenchOptions.cloudDeviceId});
+ // What the account page says when the account store refuses who may change an account; undefined for any other failure.
+ function accountRefusal(error){return {ADMINISTRATOR_PROTECTED:'只有主人能改管理员的账号',ACCOUNT_PROTECTED:'只有主人能改主人的账号',LAST_ADMINISTRATOR:'至少要留一个启用的管理员'}[error?.code];}
  function reply(res,status,text='',extra={}){res.writeHead(status,{'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',...extra});res.end(text);}
  // Same-origin form navigation retains Origin for the CSRF check.
  function html(res,status,text,{feishuForm=false,accountData=false}={}){const formAction=feishuForm&&feishuLoginOptions.config?"'self' https://accounts.feishu.cn":"'self'";reply(res,status,text,{'referrer-policy':'same-origin','content-type':'text/html; charset=utf-8','content-security-policy':`default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; ${accountData?"script-src 'self'; connect-src 'self'; ":''}form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`});}
@@ -445,7 +447,7 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
     const authorized=()=>{const current=session(req);return current?.token===s.token&&current.account.admin;};
     if(!authorized()){reply(res,403);return;}
     try{await store.setGroups(id,names.map((name,index)=>({name,description:descriptions[index]})).filter(group=>group.name.trim()!==''),{validateAssignment:authorized,actorId:s.id});}
-    catch(error){void error;reply(res,400,'分组名称或说明无效，请返回检查');return;}
+    catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'分组名称或说明无效，请返回检查');return;}
     reply(res,303,'',{location:'/admin'});return;
    }
    if(path==='/admin/models'&&globalModels){if(req.method==='GET')html(res,200,page('模型配置',`<h1>模型配置已移至设置</h1><p>请进入工作间的“设置 → 模型”管理当前环境所有编辑共用的供应商、模型与思考档位。</p><p>当前支持 OpenAI Chat Completions；请手动填写模型 ID。</p><a href="/">进入工作间</a>`));else reply(res,409,'请在工作间的设置 → 模型保存统一配置');return;}
@@ -468,7 +470,7 @@ export function createAccountServer({store,runtime={},workspaceMode='cloud',desk
     reply(res,303,'',{location:'/admin?org_refresh=started'});return;
    }
    if(path==='/admin'&&req.method==='GET'){const accounts=store.list(),adminCentre=!!adminAccess&&Object.keys(adminHosts).length>0;html(res,200,appendAccountData(renderAdminAccounts({accounts,session:s,devicesOf:id=>desktopRelay.devices({id}),adminCentre,adminHosts,now:now(),feishuEnabled:feishuLogin.enabled,passwordAuthEnabled:!feishuOnlyLogin,orgData:feishuOrgSync?.getSnapshot(),filters:Object.fromEntries(new URL(req.url,publicOrigin).searchParams),escape,page,environment,modelUsageEnabled:!!modelUsage}),true),{accountData:true});return;}
-   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable'){await store.setDisabled(id,f.get('disabled')==='true',{actorId:s.id});if(workspaceMode==='cloud'&&f.get('disabled')==='true')await runtime.stop?.(id);}else await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}catch{reply(res,400,'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
+   if(req.method==='POST'&&['/admin/disable','/admin/reset'].includes(path)){if(path==='/admin/reset'&&feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}const f=await form(req),id=f.get('id');if(!validId(id)||!store.get(id)||id===s.id){reply(res,400,'操作不可用');return;}try{if(path==='/admin/disable'){await store.setDisabled(id,f.get('disabled')==='true',{actorId:s.id});if(workspaceMode==='cloud'&&f.get('disabled')==='true')await runtime.stop?.(id);}else await store.resetPassword(id,f.get('password'),{actorId:s.id});await accountRevocations.get(id);}catch(error){const refused=accountRefusal(error);reply(res,refused?403:400,refused??'操作失败');return;}reply(res,303,'',{location:'/admin'});return;}
 
    reply(res,404);return;
   }

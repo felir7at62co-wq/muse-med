@@ -20,10 +20,10 @@ async function fixture(t,{owner=true}={}){
 
 test('on the account page an administrator manages members, and only the owner disables, resets or regroups an administrator',async t=>{
  const f=await fixture(t),li=f.page(await f.login('li')),owner=f.page(await f.login('ylk'));
- assert.equal((await li('/admin/disable',{id:f.xu.id,disabled:'true'})).status,400);
- assert.equal((await li('/admin/reset',{id:f.xu.id,password:'taken-over'})).status,400);
- assert.equal((await li('/admin/disable',{id:f.ylk.id,disabled:'true'})).status,400);
- assert.equal((await li('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''})).status,400);
+ assert.equal((await li('/admin/disable',{id:f.xu.id,disabled:'true'})).status,403);
+ assert.equal((await li('/admin/reset',{id:f.xu.id,password:'taken-over'})).status,403);
+ assert.equal((await li('/admin/disable',{id:f.ylk.id,disabled:'true'})).status,403);
+ assert.equal((await li('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''})).status,403);
  assert.equal(f.store.get(f.xu.id).disabled,false);assert.equal(await f.store.authenticate('xu','taken-over'),null);assert.deepEqual(f.store.get(f.xu.id).groups,[]);
  assert.equal((await li('/admin/disable',{id:f.qiu.id,disabled:'true'})).status,303);
  assert.equal((await li('/admin/groups',{id:f.qiu.id,groupName:'一组',groupDescription:''})).status,303);
@@ -35,11 +35,11 @@ test('on the account page an administrator manages members, and only the owner d
 
 test('without a configured owner no administrator account can be changed, not even by the account that would be the owner',async t=>{
  const f=await fixture(t,{owner:false}),li=f.page(await f.login('li')),ylk=f.page(await f.login('ylk'));
- assert.equal((await ylk('/admin/disable',{id:f.xu.id,disabled:'true'})).status,400);
- assert.equal((await ylk('/admin/reset',{id:f.li.id,password:'taken-over'})).status,400);
- assert.equal((await ylk('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''})).status,400);
- assert.equal((await li('/admin/disable',{id:f.ylk.id,disabled:'true'})).status,400);
- assert.equal((await li('/admin/disable',{id:f.xu.id,disabled:'true'})).status,400);
+ assert.equal((await ylk('/admin/disable',{id:f.xu.id,disabled:'true'})).status,403);
+ assert.equal((await ylk('/admin/reset',{id:f.li.id,password:'taken-over'})).status,403);
+ assert.equal((await ylk('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''})).status,403);
+ assert.equal((await li('/admin/disable',{id:f.ylk.id,disabled:'true'})).status,403);
+ assert.equal((await li('/admin/disable',{id:f.xu.id,disabled:'true'})).status,403);
  assert.equal(f.store.get(f.ylk.id).disabled,false);assert.equal(f.store.get(f.xu.id).disabled,false);
  assert.equal((await li('/admin/disable',{id:f.qiu.id,disabled:'true'})).status,303);
 });
@@ -55,4 +55,14 @@ test('the store judges the actor, and setup scripts that name no actor are not j
  assert.equal((await store.setGroups(li.id,[{name:'技术',description:''}],{actorId:owner.id})).groups[0].name,'技术');
  assert.equal((await store.setDisabled(qiu.id,true,{actorId:li.id})).disabled,true);
  assert.equal((await store.resetPassword(li.id,'new-secret')).id,li.id,'a script without an actor resets as before');
+});
+
+test('a refused change on the account page says who may make it',async t=>{
+ const f=await fixture(t),li=f.page(await f.login('li'));
+ const admin=await li('/admin/disable',{id:f.xu.id,disabled:'true'});
+ assert.equal(admin.status,403);assert.match(await admin.text(),/只有主人能改管理员的账号/);
+ const owner=await li('/admin/reset',{id:f.ylk.id,password:'taken-over'});
+ assert.equal(owner.status,403);assert.match(await owner.text(),/只有主人能改/);
+ const groups=await li('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''});
+ assert.equal(groups.status,403);assert.match(await groups.text(),/只有主人能改管理员的账号/);
 });
