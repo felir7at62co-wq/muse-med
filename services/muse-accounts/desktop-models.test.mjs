@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {desktopModelCatalog} from './desktop-models.mjs';
-import {missingPublicModels,resolvePublicModelIds,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
+import {missingPublicModels,resolvePublicModelIds,resolvePublicModelRoles,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -235,6 +235,12 @@ test('the public catalog lists only the configured company models unless every p
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'selected',mixed)),
   [['deepseek-official',['deepseek-v4.1-flash-261017']],['yunying',['gpt-6.1-sol']],['jubian',['gpt-6-astra','deepseek-v4.1-flash']],['volcengine-ark',['glm-5.3-flash-260828']]]);
  assert.deepEqual(missingPublicModels({providers},mixed),['volcengine-ark/absent']);
+ // Roles become each published model's description; a role for an unlisted entry is ignored.
+ const roles=resolvePublicModelRoles({MUSE_PUBLIC_MODEL_ROLES:'deepseek-v4.1-flash=默认，通用|jubian/gpt-6-astra=最难的任务|yunying/gpt-6.1-sol=不列出'});
+ const described=desktopModelCatalog(globalModels,undefined,undefined,'selected',resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:'deepseek-v4.1-flash,gpt-6-astra,deepseek-v4.1-flash-abliterated'}),roles);
+ assert.deepEqual(described.providers[0].models.map(m=>[m.id,m.description]),[['deepseek-v4.1-flash','默认，通用'],['gpt-6-astra','最难的任务'],['deepseek-v4.1-flash-abliterated',undefined]]);
+ assert.equal(resolvePublicModelRoles({}).size,0);
+ for(const value of ['x','=role','a=','a=b|a=c','a='+'长'.repeat(81),'a=b\nc','Bad/x=y'])assert.throws(()=>resolvePublicModelRoles({MUSE_PUBLIC_MODEL_ROLES:value}),/MUSE_PUBLIC_MODEL_ROLES/,value);
  // Every configured provider except the internal GPT reroute target.
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'all')),Object.entries(providers).filter(([id])=>id!=='jubian-gpt').map(([id,provider])=>[id,provider.models.map(item=>item.id)]));
  for(const value of ['','ALL','everything',null])assert.throws(()=>desktopModelCatalog(globalModels,undefined,undefined,value),/selected or all/);

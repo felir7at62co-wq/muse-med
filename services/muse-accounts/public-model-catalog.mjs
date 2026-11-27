@@ -62,6 +62,23 @@ export function resolvePublicModelIds(env={}){
  return Object.freeze(ids);
 }
 
+/** Read `MUSE_PUBLIC_MODEL_ROLES`: `|`-separated `<entry>=<role>` pairs giving a published model the one-line role clients show
+ * and Muse's model choice reads (entries as in `MUSE_PUBLIC_MODEL_IDS`); absence gives no roles.
+ * @param {object} env Deployment settings.
+ * @returns {Map<string,string>} `<route>/<model id>` to its role (1-80 characters, no control characters or `|`).
+ * @throws {Error} A malformed pair, an empty or overlong role, or a repeated entry.
+ */
+export function resolvePublicModelRoles(env={}){
+ const value=env.MUSE_PUBLIC_MODEL_ROLES,roles=new Map();if(value===undefined||value==='')return roles;
+ for(const part of String(value).split('|')){
+  const at=part.indexOf('='),item=part.slice(0,at).trim(),role=part.slice(at+1).trim(),{route,id}=entry(item);
+  if(at<1||!ROUTE_ID.test(route)||!MODEL_ID.test(id)||!role||[...role].length>80||/[\x00-\x1f\x7f]/.test(role)||roles.has(route+'/'+id))
+   throw Error('MUSE_PUBLIC_MODEL_ROLES must list <entry>=<role> pairs separated by |, each role 1 to 80 characters');
+  roles.set(route+'/'+id,role);
+ }
+ return roles;
+}
+
 /** List the public ids a private model directory does not yet offer under the public route.
  * @param {object|undefined} metadata Private directory metadata.
  * @param {readonly string[]} [ids] Published ids; defaults to `PUBLIC_MODEL_IDS`.
@@ -75,9 +92,10 @@ export function missingPublicModels(metadata,ids=PUBLIC_MODEL_IDS){
  * @param {object|undefined} metadata Private directory metadata.
  * @param {string} [catalog] Validated policy; `selected` (default) publishes only the `ids` entries (bare ids from `PUBLIC_MODEL_ROUTE`), with no native DeepSeek section; routes outside the list stay resolvable for saved selections but are never listed.
  * @param {readonly string[]} [ids] Published ids in display order (`resolvePublicModelIds`); defaults to `PUBLIC_MODEL_IDS`.
+ * @param {Map<string,string>} [roles] `resolvePublicModelRoles`; a role becomes the published model's `description`.
  * @returns {object|undefined} Metadata with only published providers, or undefined without a directory.
  */
-export function publicModelMetadata(metadata,catalog='selected',ids=PUBLIC_MODEL_IDS){
+export function publicModelMetadata(metadata,catalog='selected',ids=PUBLIC_MODEL_IDS,roles=new Map()){
  publicModelCatalog(catalog);
  if(metadata===undefined)return;
  if(catalog==='all'){
@@ -90,7 +108,8 @@ export function publicModelMetadata(metadata,catalog='selected',ids=PUBLIC_MODEL
  for(const item of ids){
   const {route,id}=entry(item),source=Object.hasOwn(metadata.providers??{},route)?metadata.providers[route]:undefined;
   const model=source?.models?.find(candidate=>candidate.id===id);if(!model)continue;
-  (providers[route]??={...source,models:[]}).models.push(model);
+  const role=roles.get(route+'/'+id);
+  (providers[route]??={...source,models:[]}).models.push(role?{...model,description:role}:model);
  }
  return {...rest,providers};
 }

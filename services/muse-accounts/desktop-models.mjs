@@ -1,4 +1,5 @@
 import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER_NAME,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
+const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
 import {forwardModel,resolveModelReasoning} from './model-relay.mjs';
@@ -35,16 +36,18 @@ function holdSupplierRefusals(res){
  * @param {object|undefined} flashRouting Optional shared DeepSeek Flash catalog projection.
  * @param {string} [modelCatalog] Public catalog policy: `selected` (default) or `all`.
  * @param {readonly string[]} [publicIds] Ids the `selected` policy publishes, in display order.
+ * @param {Map<string,string>} [publicRoles] Role lines published as each model's `description`.
  * @returns {object} Public provider and model capabilities.
  */
-export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog='selected',publicIds=PUBLIC_MODEL_IDS){
- const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicIds);
+export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog='selected',publicIds=PUBLIC_MODEL_IDS,publicRoles=NO_ROLES){
+ const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicIds,publicRoles);
  const meta=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);const providers=[];
  for(const [id,provider] of Object.entries(meta?.providers??{})){
   providers.push({id,name:provider.displayName||id,models:provider.models.map(model=>({
    id:model.id,name:model.name||model.id,contextWindow:model.contextWindow,maxTokens:model.maxTokens,
    input:model.input??['text'],reasoningEfforts:model.reasoningEfforts??false,
    ...model.defaultReasoningEffort===undefined?{}:{defaultReasoningEffort:model.defaultReasoningEffort},
+   ...typeof model.description==='string'?{description:model.description}:{},
   }))});
  }
  if(meta?.deepseek){const p=meta.deepseek;providers.push({id:'deepseek-official',name:PUBLIC_PROVIDER_NAME,models:p.models.map(m=>({
@@ -62,7 +65,7 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,quotaStop}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,quotaStop}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -73,7 +76,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
   let metadata;
   const fail=(status,message,headers={},code)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:code?{code,message}:{message}}));};
   if(path==='/api/desktop-models/providers'&&req.method==='GET'){
-   const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds);
+   const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
   }
   const route=/^\/api\/desktop-models\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/.exec(path)?.[1];
