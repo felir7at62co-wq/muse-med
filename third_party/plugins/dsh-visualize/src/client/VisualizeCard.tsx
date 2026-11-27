@@ -34,6 +34,10 @@
  * parent-side gates in prompt-bridge.ts. New-window tabs and thumbnails never
  * relay prompts.
  *
+ * Links: an in-chat frame hands a click on an `https:` link out of the card
+ * to the card, which opens it in a new browser tab behind the gates in
+ * link-bridge.ts. A new-window tab's script-free page opens none.
+ *
  * State: a settled in-chat frame's `dshViz.state` and `data-viz-keep`
  * changes are stored per card (card-state.ts) and baked into the next
  * document built for that card, so a reload, a reopened session or a patch
@@ -45,6 +49,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObjec
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { visualizeMetaFrom, visualizeMetaFromArgs, type VisualizeMeta } from '../fragment.ts'
 import { buildFrameDoc, HEIGHT_MESSAGE_TYPE, type FrameVariant } from '../shell.ts'
+import { useLinkRelay } from './link-bridge.ts'
 import { PROMPT_INTERVAL_MS, readerIsInFrame, readPromptMessage, type PromptSink } from './prompt-bridge.ts'
 import { buildWindowDoc, FRAME_SANDBOX } from '../window-doc.ts'
 import { resolveTheme } from './theme.ts'
@@ -374,9 +379,9 @@ function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, followin
   const { doc, colorScheme, dataToken } = useFrameDoc(
     meta, callId, variantOf(meta), prompt !== undefined, stateKey === undefined ? undefined : { key: stateKey, saves: true }, place.live === undefined ? undefined : latest,
   )
-  useDataRelay(frameRef, dataToken, place, following, meta.data, latest, {
-    prompt, lang, navigated: () => loads.current.doc === doc && loads.current.count > 1,
-  })
+  const navigated = () => loads.current.doc === doc && loads.current.count > 1
+  useDataRelay(frameRef, dataToken, place, following, meta.data, latest, { prompt, lang, navigated })
+  useLinkRelay(frameRef, callId, navigated)
   return (
     <iframe
       ref={frameRef}

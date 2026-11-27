@@ -1614,6 +1614,8 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
 		//#region src/viz-helper.ts
 		/** Wire type of the frame→card composer prompt (`dshViz.prompt`). */
 		const PROMPT_MESSAGE_TYPE = "dsh-visualize:prompt";
+		/** Wire type of the frame→card request to open a link out of the card. */
+		const LINK_MESSAGE_TYPE = "dsh-visualize:link";
 		/** Wire type of the frame→card saved-state snapshot (`dshViz.state`). */
 		const STATE_MESSAGE_TYPE = "dsh-visualize:state";
 		/** Largest saved state one card keeps, as JSON characters. */
@@ -1636,14 +1638,16 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
 		*   undefined where the embedding card relays no prompts.
 		* @param state - saved values to start from, and the token to save under.
 		* @param data - declared live sources with their recorded readings, and the token to follow them under.
+		* @param linkToken - correlation token for link messages, or undefined where nothing opens them.
 		* @returns the script body.
 		*/
-		function vizHelperScript(style, chart, promptToken, state = {}, data = {}) {
+		function vizHelperScript(style, chart, promptToken, state = {}, data = {}, linkToken) {
 			return compact(`
 (function () {
   var STYLE = ${JSON.stringify(style)};
   var CHART = ${JSON.stringify(chart)};
   var PROMPT_TOKEN = ${JSON.stringify(promptToken ?? null)};
+  var LINK_TOKEN = ${JSON.stringify(linkToken ?? null)};
   var STATE_TOKEN = ${JSON.stringify(state.token ?? null)};
   var saved = ${scriptJson(state.values ?? {})};
   var DATA_TOKEN = ${JSON.stringify(data.token ?? null)};
@@ -2165,6 +2169,41 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
       callState(form, state, String(m.text || '').slice(0, 200));
     });
   }
+  // The sandbox lets a frame open no tab, and a navigation would put another page in the card's place:
+  // a link out goes to the card instead, which opens an https one in a new tab. A card with live data
+  // has no link out (bind.ts). The address is the one written: a frame's document resolves a relative
+  // one against the chat page.
+  if (USES.length === 0) {
+    var titled = new WeakSet();
+    var linkIn = function (event) {
+      var path = event.composedPath();
+      for (var i = 0; i < path.length; i++) if (path[i].localName === 'a' || path[i].localName === 'area') return path[i];
+      return null;
+    };
+    var addressOf = function (a) {
+      var written = a.getAttribute('href');
+      if (written === null) written = a.getAttribute('xlink:href');
+      return written === null ? null : written.trim();
+    };
+    var secure = function (url) { return url.slice(0, 6).toLowerCase() === 'https:'; };
+    var openOut = function (event) {
+      var link = linkIn(event), url = link === null ? null : addressOf(link);
+      if (url === null || url.charAt(0) === '#') return;
+      event.preventDefault();
+      if (LINK_TOKEN !== null && secure(url) && (event.type === 'click' || event.button === 1)) {
+        parent.postMessage({ type: ${JSON.stringify(LINK_MESSAGE_TYPE)}, token: LINK_TOKEN, url: url }, '*');
+      }
+    };
+    var showAddress = function (event) {
+      var link = linkIn(event), url = link === null ? null : addressOf(link);
+      if (url === null || !secure(url) || titled.has(link)) return;
+      titled.add(link);
+      var own = link.getAttribute('title');
+      link.setAttribute('title', own ? own + '\\n' + url : url);
+    };
+    ['click', 'auxclick'].forEach(function (type) { document.addEventListener(type, openOut, true); });
+    ['mouseover', 'focusin'].forEach(function (type) { document.addEventListener(type, showAddress, true); });
+  }
   ${KIT_SCRIPT}
   ${BIND_SCRIPT}
   window.dshViz = {
@@ -2355,7 +2394,7 @@ ${script(vizHelperScript(style.id, style.chart, options.promptable === true && !
 			}, {
 				declared: options.data,
 				token: options.dataToken
-			}))}
+			}, options.reportToken))}
 ${live ? `${script(heightReporter(options.reportToken))}\n` : ""}</head>
 <body>
 ${live ? withoutDenied(options.fragment) : options.fragment}
@@ -2805,6 +2844,63 @@ ${live ? "" : `<script>${heightReporter(options.reportToken)}<\/script>\n`}</bod
 					drafts.clear();
 				}
 			};
+		}
+		/**
+		* Read one frame message as a request to open a link.
+		* @param data - the message payload.
+		* @param token - this frame's correlation token.
+		* @returns the normalized `https:` address, or undefined when the message is not one the card opens.
+		*/
+		function readLinkMessage(data, token) {
+			if (typeof data !== "object" || data === null) return void 0;
+			const message = data;
+			if (message.type !== "dsh-visualize:link" || message.token !== token) return void 0;
+			if (typeof message.url !== "string" || message.url.length > 2048) return void 0;
+			let url;
+			try {
+				url = new URL(message.url);
+			} catch {
+				return;
+			}
+			if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return void 0;
+			return url.href;
+		}
+		/**
+		* Open an address in a new browser tab, without an opener or a referrer.
+		* @param url - a normalized `https:` address.
+		*/
+		function openInBrowser(url) {
+			window.open(url, "_blank", "noopener,noreferrer");
+		}
+		/**
+		* Open the links this frame hands over.
+		* @param frameRef - the card's iframe.
+		* @param token - the frame's correlation token.
+		* @param navigated - whether the frame now shows a page the card did not make.
+		* @param open - what opens an accepted address.
+		*/
+		function useLinkRelay(frameRef, token, navigated, open = openInBrowser) {
+			const lastAt = (0, react.useRef)(-Infinity);
+			const elsewhere = (0, react.useRef)(navigated);
+			elsewhere.current = navigated;
+			(0, react.useEffect)(() => {
+				const onMessage = (event) => {
+					const frame = frameRef.current;
+					if (frame === null || event.source !== frame.contentWindow || elsewhere.current()) return;
+					const url = readLinkMessage(event.data, token);
+					if (url === void 0 || !readerIsInFrame(frame)) return;
+					const now = performance.now();
+					if (now - lastAt.current < 1e3) return;
+					lastAt.current = now;
+					open(url);
+				};
+				addEventListener("message", onMessage);
+				return () => removeEventListener("message", onMessage);
+			}, [
+				frameRef,
+				token,
+				open
+			]);
 		}
 		//#endregion
 		//#region src/window-doc.ts
@@ -3873,6 +3969,10 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* parent-side gates in prompt-bridge.ts. New-window tabs and thumbnails never
 		* relay prompts.
 		*
+		* Links: an in-chat frame hands a click on an `https:` link out of the card
+		* to the card, which opens it in a new browser tab behind the gates in
+		* link-bridge.ts. A new-window tab's script-free page opens none.
+		*
 		* State: a settled in-chat frame's `dshViz.state` and `data-viz-keep`
 		* changes are stored per card (card-state.ts) and baked into the next
 		* document built for that card, so a reload, a reopened session or a patch
@@ -4204,11 +4304,13 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				key: stateKey,
 				saves: true
 			}, place.live === void 0 ? void 0 : latest);
+			const navigated = () => loads.current.doc === doc && loads.current.count > 1;
 			useDataRelay(frameRef, dataToken, place, following, meta.data, latest, {
 				prompt,
 				lang,
-				navigated: () => loads.current.doc === doc && loads.current.count > 1
+				navigated
 			});
+			useLinkRelay(frameRef, callId, navigated);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("iframe", {
 				ref: frameRef,
 				sandbox: FRAME_SANDBOX,

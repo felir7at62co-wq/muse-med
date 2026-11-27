@@ -153,10 +153,10 @@ describe('a link', () => {
     for (const type of ['dragstart', 'dragover', 'drop']) expect(click(frame, '#out', type), type).toBe(true)
   })
 
-  it('is left to a card without live data', async () => {
+  it('keeps its address in a card without live data, which opens it through the card (link-bridge.spec.tsx)', async () => {
     const frame = runFrame(buildFrameDoc({ ...BASE, fragment: '<a id="out" href="https://example.com/">x</a>' }))
     await frame.settle()
-    expect(click(frame, '#out')).toBe(false)
+    expect(frame.document.getElementById('out')!.getAttribute('href')).toBe('https://example.com/')
   })
 })
 

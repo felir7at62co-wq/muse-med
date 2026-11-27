@@ -206,11 +206,11 @@
     "commit": "cf6b3a3f5a3f02b83a380890a5b672a350715344",
     "license": "BSD-3-Clause",
     "localModifications": {
-      "description": "Admit the reviewed Muse Host; isolate Session cards, preserve partial save receipts, parse Windows home aliases and retry bounded atomic rename sharing conflicts, bind native Client lifecycles and locale, protect frame and composer ownership, and render Desktop pages in place. Let a card follow live Host services it declared (and give a card that does a document that reaches no host and runs no script of the model's: a policy that runs only the plugin's own nonce-carrying scripts, which put the figures in by data-viz attributes): a registry and route in their own composition row, `dshViz.data` in the frame, gates and polling on the card's side, one recorded reading per source, who may have a source asked at every read, and later reads only of cards the Host recorded; and give frames the moving parts cards share, including images and videos of a source's outputs: links asked for by reference through the card and the Host, loaded only from the origins the source was recorded with; a source may say how long its answers keep per parameters and answer a card's browser half more than the recorded reading holds; and in such a card a form may ask for a tool the deployment lists, a press of it handed to the conversation by the one registered actor, only while the reader presses inside the frame.",
+      "description": "Admit the reviewed Muse Host; isolate Session cards, preserve partial save receipts, parse Windows home aliases and retry bounded atomic rename sharing conflicts, bind native Client lifecycles and locale, protect frame and composer ownership, and render Desktop pages in place. Let a card follow live Host services it declared (and give a card that does a document that reaches no host and runs no script of the model's: a policy that runs only the plugin's own nonce-carrying scripts, which put the figures in by data-viz attributes): a registry and route in their own composition row, `dshViz.data` in the frame, gates and polling on the card's side, one recorded reading per source, who may have a source asked at every read, and later reads only of cards the Host recorded; and give frames the moving parts cards share, including images and videos of a source's outputs: links asked for by reference through the card and the Host, loaded only from the origins the source was recorded with; a source may say how long its answers keep per parameters and answer a card's browser half more than the recorded reading holds; and in such a card a form may ask for a tool the deployment lists, a press of it handed to the conversation by the one registered actor, only while the reader presses inside the frame; and in a card without live data a click on a link out goes to the card, which opens an https address in a new browser tab only while the reader clicks inside the frame.",
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "ea63d641f977c15d00fe3e0420456b042cca8f485118fe2ba2c3361bd497be4d"
+          "sha256": "73b566e001e86688ddc5c2a034ceb384690feb50576bce5fc0997354d0d156b1"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -238,7 +238,7 @@
         },
         "src/client/VisualizeCard.tsx": {
           "upstreamSha256": "bbe05e38b2bc903a2860fa9d361ee935eb3520e2ac61e8390323af0cae02bc60",
-          "sha256": "306abea2511a6c700bbee74ca74d833436f6e06ee510c534e0603a0cd098793f"
+          "sha256": "65bf2cf68a8f7c6cd2893b125f87d33b820cfdcd06d8ddafc0d6660e96b30b7f"
         },
         "src/client/index.tsx": {
           "upstreamSha256": "181c1178eafaf7c6aba44a86ce5940c367af143f4540fae290aaec972e88e24e",
@@ -338,7 +338,7 @@
         },
         "src/shell.ts": {
           "upstreamSha256": "3b01706893d03347a04cf12bad4c8925fdb270e98134197801ee815c7a69f43a",
-          "sha256": "6892f340fdcb59709564f0f01d104ce64cead2d77e4e723ac4636292534dd979"
+          "sha256": "f4d910d53c87b8852e0a96e94335f34e56c64b1a7288f63fab86599ef521c90e"
         },
         "src/skill.ts": {
           "upstreamSha256": "2dd93a3ad4679d94ee02ec32e0c475c21212eb5ea1fee725103479dfcc06d4cd",
@@ -346,7 +346,7 @@
         },
         "src/viz-helper.ts": {
           "upstreamSha256": "35b4bd39dac468fc4f3b8fd73210bdc423dd652ba7a9635f740c4e18b8eab605",
-          "sha256": "a70bcf33d2205059cadfea38e739610fa73409999f55644a1fa254da61456c9b"
+          "sha256": "19ae54285baeb06c884bf95e9027f07503d9053a82042741ba3a4272f3456e06"
         },
         "tests/bridge.spec.ts": {
           "upstreamSha256": null,
@@ -374,11 +374,11 @@
         },
         "tsconfig.client.json": {
           "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",
-          "sha256": "d24679ae12d8abc228a241dbc092e0570b7e6e35392225d988b53a1a93969f12"
+          "sha256": "a95fe016bc1fb316598a213a24e040bc92001ef430ea29b7857fdec1d37361d7"
         },
         "tsconfig.json": {
           "upstreamSha256": "61f95fcb69091222c9d89c44cbc6b08ba823f6a53e02fb730cee5ceedb8a5017",
-          "sha256": "20ebc16c59298f9a167c919ef4c23547e2c470c8c8a25e0c99f8ccb9044d3532"
+          "sha256": "036c9e9f7d5a57a8dead12cf1767c9c0a40620c4e8a01f2fb6fe310408de0eab"
         },
         "tsdown.config.ts": {
           "upstreamSha256": "080973eed62ca6fa1fc7a66ef02285264d5827ec4f853c5abc785cf5d8f7798a",
@@ -442,7 +442,7 @@
         },
         "tests/bind.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "50f9f51b6809e7f0786f22e21b7078bd2178b8e13a28c076e7ab9ee4783e310d"
+          "sha256": "50ffd44410691972c50ad4736ac923a654f65ca32155f225042ca4640d4b4328"
         },
         "tests/style.spec.ts": {
           "upstreamSha256": "296aeb1cb837617cb8eda69595498dfbf902835100d3fbb9f2b8d3db072eb341",
@@ -459,6 +459,22 @@
         "tests/actions.spec.ts": {
           "upstreamSha256": null,
           "sha256": "d09f120df641afca835e8f114a78bc95702ed193e6d945817f91873faa3fa90b"
+        },
+        "README.en.md": {
+          "upstreamSha256": "8bbeab8dbfc707639d2c2e2bb88cfc92717b99dda24fa6db7ccac8fb35cc6fde",
+          "sha256": "ca6dcdee65fb53803cdb8aa6e0d2651c6e21709a9ff9bb77c98ce3bcdd5813b6"
+        },
+        "README.md": {
+          "upstreamSha256": "f8108849a46567bf7f0538c13dce68bac0262449935577d8731c796e8657686f",
+          "sha256": "df7fc5ab51a0e5440f1fce9bbd40a19ef6e90a1e64c772e227144a72290e21f6"
+        },
+        "src/client/link-bridge.ts": {
+          "upstreamSha256": null,
+          "sha256": "d09656533f95b60c3698f15cb89c544a4a9c61cababafb0770a3f258f734e161"
+        },
+        "tests/link-bridge.spec.tsx": {
+          "upstreamSha256": null,
+          "sha256": "c015320bc4b17192a378ce097687dee4c010e274e278aecd8c91cddc596b893d"
         }
       }
     }

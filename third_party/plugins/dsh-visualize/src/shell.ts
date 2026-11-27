@@ -59,7 +59,7 @@ export const HEIGHT_MESSAGE_TYPE = 'dsh-visualize:height'
 /** Wire type of the card→frame streaming fragment update message. */
 export const STREAM_MESSAGE_TYPE = 'dsh-visualize:stream'
 
-export { PROMPT_MESSAGE_TYPE, STATE_MESSAGE_TYPE } from './viz-helper.ts'
+export { LINK_MESSAGE_TYPE, PROMPT_MESSAGE_TYPE, STATE_MESSAGE_TYPE } from './viz-helper.ts'
 
 /** Inputs to one frame document assembly. */
 export interface FrameDocOptions {
@@ -76,8 +76,9 @@ export interface FrameDocOptions {
   /** Host `color-scheme` so `light-dark()` in the frame follows the host theme. */
   colorScheme: 'light' | 'dark'
   /**
-   * Correlation token echoed in every height report, letting a card with
-   * several sibling frames attribute messages; the tool callId in production.
+   * Correlation token echoed in every height report and link request, letting
+   * a card with several sibling frames attribute messages; the tool callId in
+   * production.
    */
   reportToken: string
   /**
@@ -163,7 +164,7 @@ ${options.variant === 'page' ? '' : 'body { padding: 4px 2px; }'}${style.extraCs
 ${script(vizHelperScript(style.id, style.chart, options.promptable === true && !live ? options.reportToken : undefined, live
     ? {}
     : { values: options.savedState, token: options.savesState === true ? options.reportToken : undefined },
-  { declared: options.data, token: options.dataToken }))}
+  { declared: options.data, token: options.dataToken }, options.reportToken))}
 ${live ? `${script(heightReporter(options.reportToken))}\n` : ''}</head>
 <body>
 ${live ? withoutDenied(options.fragment) : options.fragment}

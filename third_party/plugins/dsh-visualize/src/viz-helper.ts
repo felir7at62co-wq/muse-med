@@ -17,6 +17,11 @@
  *   composer as a draft the reader sends (never sent by itself); it returns
  *   false where the card cannot relay it. `dshViz.canPrompt` says up front
  *   whether it can, so a fragment hides prompt-only controls otherwise.
+ * - In a card without live data, a click on a link out of the card (an `<a>`
+ *   or `<area>` whose written address is not a place in the card, `#…`)
+ *   never navigates the frame: an address written as `https:` goes to the
+ *   card, which opens it in a new browser tab, and any other does nothing.
+ *   Hovering or focusing an `https:` link adds its address to its tooltip.
  * - `dshViz.state.get(key, fallback?)` / `.set(key, value)` / `.clear()`
  *   keep JSON values for this card across reloads. The saved values are
  *   baked into the document, so they are readable before any fragment script
@@ -89,6 +94,9 @@ import { KIT_SCRIPT } from './kit.ts'
 /** Wire type of the frame→card composer prompt (`dshViz.prompt`). */
 export const PROMPT_MESSAGE_TYPE = 'dsh-visualize:prompt'
 
+/** Wire type of the frame→card request to open a link out of the card. */
+export const LINK_MESSAGE_TYPE = 'dsh-visualize:link'
+
 /** Wire type of the frame→card saved-state snapshot (`dshViz.state`). */
 export const STATE_MESSAGE_TYPE = 'dsh-visualize:state'
 
@@ -133,15 +141,19 @@ export function scriptJson(value: unknown): string {
  *   undefined where the embedding card relays no prompts.
  * @param state - saved values to start from, and the token to save under.
  * @param data - declared live sources with their recorded readings, and the token to follow them under.
+ * @param linkToken - correlation token for link messages, or undefined where nothing opens them.
  * @returns the script body.
  */
-export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?: string, state: FrameState = {}, data: FrameData = {}): string {
+export function vizHelperScript(
+  style: StyleId, chart: ChartPreset, promptToken?: string, state: FrameState = {}, data: FrameData = {}, linkToken?: string,
+): string {
   // JSON of plugin-owned constants; `<` cannot occur, so the script cannot close early.
   return compact(`
 (function () {
   var STYLE = ${JSON.stringify(style)};
   var CHART = ${JSON.stringify(chart)};
   var PROMPT_TOKEN = ${JSON.stringify(promptToken ?? null)};
+  var LINK_TOKEN = ${JSON.stringify(linkToken ?? null)};
   var STATE_TOKEN = ${JSON.stringify(state.token ?? null)};
   var saved = ${scriptJson(state.values ?? {})};
   var DATA_TOKEN = ${JSON.stringify(data.token ?? null)};
@@ -658,6 +670,41 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       var state = m.outcome === 'drafted' || m.outcome === 'refused' ? m.outcome : 'failed';
       callState(form, state, String(m.text || '').slice(0, 200));
     });
+  }
+  // The sandbox lets a frame open no tab, and a navigation would put another page in the card's place:
+  // a link out goes to the card instead, which opens an https one in a new tab. A card with live data
+  // has no link out (bind.ts). The address is the one written: a frame's document resolves a relative
+  // one against the chat page.
+  if (USES.length === 0) {
+    var titled = new WeakSet();
+    var linkIn = function (event) {
+      var path = event.composedPath();
+      for (var i = 0; i < path.length; i++) if (path[i].localName === 'a' || path[i].localName === 'area') return path[i];
+      return null;
+    };
+    var addressOf = function (a) {
+      var written = a.getAttribute('href');
+      if (written === null) written = a.getAttribute('xlink:href');
+      return written === null ? null : written.trim();
+    };
+    var secure = function (url) { return url.slice(0, 6).toLowerCase() === 'https:'; };
+    var openOut = function (event) {
+      var link = linkIn(event), url = link === null ? null : addressOf(link);
+      if (url === null || url.charAt(0) === '#') return;
+      event.preventDefault();
+      if (LINK_TOKEN !== null && secure(url) && (event.type === 'click' || event.button === 1)) {
+        parent.postMessage({ type: ${JSON.stringify(LINK_MESSAGE_TYPE)}, token: LINK_TOKEN, url: url }, '*');
+      }
+    };
+    var showAddress = function (event) {
+      var link = linkIn(event), url = link === null ? null : addressOf(link);
+      if (url === null || !secure(url) || titled.has(link)) return;
+      titled.add(link);
+      var own = link.getAttribute('title');
+      link.setAttribute('title', own ? own + '\\n' + url : url);
+    };
+    ['click', 'auxclick'].forEach(function (type) { document.addEventListener(type, openOut, true); });
+    ['mouseover', 'focusin'].forEach(function (type) { document.addEventListener(type, showAddress, true); });
   }
   ${KIT_SCRIPT}
   ${BIND_SCRIPT}
