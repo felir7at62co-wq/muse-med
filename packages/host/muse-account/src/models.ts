@@ -107,6 +107,19 @@ class MusePiAiAdapter extends PiAiAdapter {
 
 }
 
+/**
+ * Wait for an operation until the signal aborts. After the abort the wait ends, the operation keeps running, and its
+ * later failure reaches no caller.
+ */
+async function untilStopped(operation: Promise<void>, signal: AbortSignal): Promise<void> {
+  let stop!: () => void
+  const stopped = new Promise<void>((resolve) => { stop = resolve })
+  if (signal.aborted) stop()
+  else signal.addEventListener('abort', stop, { once: true })
+  try { await Promise.race([operation, stopped]) }
+  finally { signal.removeEventListener('abort', stop) }
+}
+
 /** Product-selected origin and polling limits, with a testable HTTP transport. */
 export interface MuseModelsOptions {
   readonly baseUrl: string
@@ -260,6 +273,7 @@ export class MuseModels {
 
   /**
    * Withdraw models immediately and await pending catalog and selection work.
+   * A refresh stops waiting for its initial-default settings write here; that write finishes without the refresh.
    * @returns Completion after every previously queued refresh has settled.
    */
   async dispose(): Promise<void> {
@@ -511,7 +525,10 @@ export class MuseModels {
     const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (this.stop.signal.aborted || current?.revision !== revision) return
     if (first && model) {
-      try { await settings.replace('agent-default-model', { provider: first[0], model: model.id }, section.revision) }
+      // The write reconciles profile entries through the Loader. A Loader that is unloading this plugin waits for this
+      // refresh in dispose(), so waiting for the write past dispose() would never end.
+      const write = settings.replace('agent-default-model', { provider: first[0], model: model.id }, section.revision)
+      try { await untilStopped(write, this.stop.signal) }
       catch (error) { if (!(error instanceof SettingsConflictError)) throw error }
     }
   }

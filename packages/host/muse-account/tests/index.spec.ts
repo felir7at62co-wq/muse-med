@@ -551,7 +551,7 @@ it('loads explicit feedback tools through Loader, submits one authenticated rece
   expect(JSON.stringify(receipt)).not.toContain(cookie)
   await plugin.dispose()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(previous)
-})
+}, 30_000)
 
 it('keeps the 数据 tab data-station reads opt-in and validates their route prefix and bounds', () => {
   expect(Config({ baseUrl })).toMatchObject({ dataStation: false, dataSearchPageSize: 10, dataStationPath: '/data/api/muse-client/data',

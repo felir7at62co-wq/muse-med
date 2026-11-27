@@ -258,6 +258,30 @@ it('completes catalog refresh while preserving a newer model selection committed
   }
 })
 
+it('stops waiting for the initial-default write on disposal, so an unload that waits for the refresh finishes', async () => {
+  const fixture = await directProviderFixture(false)
+  await login()
+  let entered!: () => void, release!: () => void
+  const started = new Promise<void>((resolve) => { entered = resolve })
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const replace = fixture.ctx.settings.replace.bind(fixture.ctx.settings)
+  // Holds the write the way a Loader that is unloading this plugin holds it.
+  vi.spyOn(fixture.ctx.settings, 'replace').mockImplementation(async (...args) => {
+    entered(); await gate; await replace(...args)
+  })
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    excludedProviderIds: ['aa'], fetcher: async () => Response.json(suppliedCatalog) })
+  const refreshing = models.refresh()
+  try {
+    await started
+    await expect(models.dispose()).resolves.toBeUndefined()
+    await expect(refreshing).resolves.toBeUndefined()
+  } finally {
+    release()
+    await Promise.allSettled([refreshing])
+  }
+}, 10_000)
+
 it('rejects an unexpected initial-default write failure and allows a later explicit refresh', async () => {
   const fixture = await directProviderFixture(false)
   await login()
