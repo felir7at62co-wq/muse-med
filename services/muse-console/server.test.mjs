@@ -103,7 +103,7 @@ test('quota forms need the site origin and the session token; a used-up quota la
   const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
   assert.deepEqual(blocked.blocked.map(item=>item.account),['u3']);assert.equal(blocked.blocked[0].quota_fen,100);
   assert.equal(blocked.blocked[0].reason,'这个月的额度用完了，找组长 组长乙 加');assert.equal(blocked.blocked[0].kind,'used_up');assert.equal(blocked.blocked[0].lead_name,'组长乙');
-  assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.ok(blocked.quotas.u3.used_fen>=100);
+  assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.equal(typeof blocked.quotas.u3.unpriced,'number');assert.ok(blocked.quotas.u3.used_fen>=100);
   assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,1);
   app.config.quotaEnforced=false;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'turning enforcement off forgets start times');

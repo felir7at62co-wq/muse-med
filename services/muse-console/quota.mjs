@@ -128,10 +128,12 @@ export function quotaStates({quotas,spend}){
  * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean,leadNameOf?:(account:string)=>string|null}} input This month's states, time, whether the gateway enforces the list (without enforcement the start times are not recorded, so they mark when stopping really began) and the name of the person's lead for the sentence the gateway shows.
- * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left.
+ * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number,unpriced:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left (`unpriced` counts calls without a price, which `used_fen` leaves out). Entries with a malformed account are left out.
  */
 export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>null}){
- const month=monthKey(now),stopped=states.filter(state=>state.step===100);
+ const month=monthKey(now);
+ // The gateway rejects the whole list over one malformed account, so leave such entries out.
+ const listed=states.filter(state=>ACCOUNT.test(state.account)),stopped=listed.filter(state=>state.step===100);
  // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
  if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
  const keep=new Set(stopped.map(state=>state.account));
@@ -145,7 +147,7 @@ export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>nul
   return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的额度用完了，${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
  }).sort((a,b)=>a.account<b.account?-1:1);
  const quotas={};
- for(const state of [...states].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen};
+ for(const state of [...listed].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen,unpriced:state.unpriced};
  return {version:1,generated_at:now,month,blocked,quotas};
 }
 
