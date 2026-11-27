@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   RAIL_WIDTH, RAIL_SNAP, SIDEBAR_MIN, SIDEBAR_MAX, MIN_CHAT, OPEN_CHAT, RAIL_MIN_WINDOW, FALLBACK_SIDEBAR_WIDTH,
-  frameLayout, dragColumn, toggledPref, trackRoom, nextCollapsedWidth, userSidebarToggle, readSidebar, writeSidebar,
+  frameLayout, dragColumn, toggledPref, switchColumn, trackRoom, nextCollapsedWidth, userSidebarToggle, readSidebar, writeSidebar,
 } from '../src/client/frame-layout.js'
 import { createSource } from '../src/client/sources.js'
 import { teamActions } from '../src/client/team-actions.js'
@@ -111,6 +111,22 @@ test('the switch hides the column and brings back the one it hid', () => {
   assert.equal(toggledPref('rail', 'rail'), 'hidden')
   assert.equal(toggledPref('hidden', 'rail'), 'rail')
   assert.equal(toggledPref('hidden', 'open'), 'open')
+})
+
+// Muse: in a window too narrow for any column the switch floats the drawer and puts it away,
+// leaving the preference; a column hidden earlier, in a wider window, comes back as the drawer
+// at the first press instead of only changing the preference while nothing shows.
+test('in a phone-width window the switch floats the column, even one hidden earlier', () => {
+  for (const shown of ['open', 'rail']) {
+    assert.deepEqual(switchColumn({ viewport: 390, pref: shown, shown, drawer: false }), { pref: shown, drawer: true })
+    assert.deepEqual(switchColumn({ viewport: 390, pref: shown, shown, drawer: true }), { pref: shown, drawer: false })
+    const back = switchColumn({ viewport: 390, pref: 'hidden', shown, drawer: false })
+    assert.deepEqual(back, { pref: shown, drawer: true })
+    assert.equal(at(390, 280, { pref: back.pref, drawer: back.drawer }).left, 'drawer')
+    // A window wide enough for a column hides it and brings it back as before, with no drawer.
+    assert.deepEqual(switchColumn({ viewport: RAIL_MIN_WINDOW, pref: shown, shown, drawer: true }), { pref: 'hidden', drawer: false })
+    assert.deepEqual(switchColumn({ viewport: 1280, pref: 'hidden', shown, drawer: false }), { pref: shown, drawer: false })
+  }
 })
 
 // The edge drag: a width in the open range, docked while the chat keeps its

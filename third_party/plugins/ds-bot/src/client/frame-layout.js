@@ -92,6 +92,20 @@ export function dragColumn(x, viewport) {
 // The top-left switch hides the whole column and brings back the one it hid.
 export const toggledPref = (pref, shown) => (pref === 'hidden' ? shown : 'hidden')
 
+/**
+ * What the column's switch does. In a window narrower than RAIL_MIN_WINDOW, where no column
+ * shows, it floats the column over the chat as a drawer and puts it away again without
+ * changing the preference; a column hidden earlier comes back as that drawer at the first
+ * press. Elsewhere it hides the column and brings back the one it hid (toggledPref).
+ * @param {{viewport: number, pref: 'open'|'rail'|'hidden', shown: 'open'|'rail', drawer: boolean}} now
+ * @returns {{pref: 'open'|'rail'|'hidden', drawer: boolean}}
+ */
+export function switchColumn({ viewport, pref, shown, drawer }) {
+  if (viewport >= RAIL_MIN_WINDOW) return { pref: toggledPref(pref, shown), drawer: false }
+  if (pref === 'hidden') return { pref: shown, drawer: true }
+  return { pref, drawer: !drawer }
+}
+
 // The shell measures the window on its own frame, a beat apart from us, and
 // re-applies its own rule when it does: a flip this soon after a width change is
 // the shell settling, not a gesture.

@@ -13,7 +13,7 @@ import { ACCOUNT_CSS } from './account-page.js'
 import { DRAWER_SLOTS } from './details-drawer.js'
 import { TeamSidebar, YouAvatar, AccountLauncher, FooterAccount, BrandMark, BrandName, BotReturn, SIDEBAR_CSS, RETURN_CSS, holdShellShortcuts } from './sidebar.js'
 import { installSettingsShell, SETTINGS_SHELL_CSS } from './settings-shell.js'
-import { frameLayout, readSidebar, writeSidebar, toggledPref, DSH_NARROW, RAIL_MIN_WINDOW } from './frame-layout.js'
+import { frameLayout, readSidebar, writeSidebar, switchColumn, DSH_NARROW } from './frame-layout.js'
 import { installFrameWatch } from './frame-watch.js'
 import { HeaderPill } from './header.js'
 import { ComposerPlus, ComposerVoice, menuIcons } from './composer.js'
@@ -765,14 +765,11 @@ export function apply(ctx) {
       sidebarPref.set(next)
     },
     toggleLeftHidden: () => {
-      // Muse: a window too narrow for the rail shows no column; its switch floats the column
-      // over the chat as a drawer and puts it away again, and the preference stays as it was.
-      if (frame.getSnapshot().viewport < RAIL_MIN_WINDOW && sidebarPref.getSnapshot() !== 'hidden') {
-        ui.set(state => ({ ...state, leftDrawer: !state.leftDrawer, panelYield: false }))
-        return
-      }
-      ui.set(state => (state.leftDrawer || state.panelYield ? { ...state, leftDrawer: false, panelYield: false } : state))
-      actions.setSidebarPref(toggledPref(sidebarPref.getSnapshot(), sidebarSaved.shown))
+      // Muse: a window too narrow for the rail floats the column as a drawer instead (switchColumn).
+      const pref = sidebarPref.getSnapshot()
+      const next = switchColumn({ viewport: frame.getSnapshot().viewport, pref, shown: sidebarSaved.shown, drawer: ui.getSnapshot().leftDrawer === true })
+      ui.set(state => (state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false }))
+      if (next.pref !== pref) actions.setSidebarPref(next.pref)
     },
     setSidebarWidth: (width) => {
       sidebarSaved = { ...sidebarSaved, width }

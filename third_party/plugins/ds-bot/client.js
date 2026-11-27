@@ -19617,6 +19617,11 @@ function dragColumn(x, viewport) {
   return { left: docks ? "open" : "drawer", width: Math.round(Math.max(SIDEBAR_MIN, Math.min(x, high))) };
 }
 var toggledPref = (pref, shown) => pref === "hidden" ? shown : "hidden";
+function switchColumn({ viewport, pref, shown, drawer }) {
+  if (viewport >= RAIL_MIN_WINDOW) return { pref: toggledPref(pref, shown), drawer: false };
+  if (pref === "hidden") return { pref: shown, drawer: true };
+  return { pref, drawer: !drawer };
+}
 var RESIZE_SETTLE_MS = 500;
 var userSidebarToggle = ({ before, after, requested = false, sinceResize = Infinity }) => before.collapsed !== after.collapsed && !requested && sinceResize >= RESIZE_SETTLE_MS && before.viewport < DSH_NARROW === after.viewport < DSH_NARROW;
 var PREFS = ["open", "rail", "hidden"];
@@ -50475,12 +50480,10 @@ function apply(ctx) {
       sidebarPref.set(next);
     },
     toggleLeftHidden: () => {
-      if (frame.getSnapshot().viewport < RAIL_MIN_WINDOW && sidebarPref.getSnapshot() !== "hidden") {
-        ui2.set((state) => ({ ...state, leftDrawer: !state.leftDrawer, panelYield: false }));
-        return;
-      }
-      ui2.set((state) => state.leftDrawer || state.panelYield ? { ...state, leftDrawer: false, panelYield: false } : state);
-      actions.setSidebarPref(toggledPref(sidebarPref.getSnapshot(), sidebarSaved.shown));
+      const pref = sidebarPref.getSnapshot();
+      const next = switchColumn({ viewport: frame.getSnapshot().viewport, pref, shown: sidebarSaved.shown, drawer: ui2.getSnapshot().leftDrawer === true });
+      ui2.set((state) => state.leftDrawer === next.drawer && !state.panelYield ? state : { ...state, leftDrawer: next.drawer, panelYield: false });
+      if (next.pref !== pref) actions.setSidebarPref(next.pref);
     },
     setSidebarWidth: (width) => {
       sidebarSaved = { ...sidebarSaved, width };
