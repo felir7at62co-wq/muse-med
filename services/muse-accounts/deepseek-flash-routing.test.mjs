@@ -256,7 +256,7 @@ test('without MUSE_DEEPSEEK_FLASH_ROUTING the Flash entry is absent and deepseek
  const notJson=join(directory,'route.json');await writeFile(notJson,'{"jubian":');
  await assert.rejects(openDeepSeekFlashRouting({configFile:notJson,affinityFile,globalModels}),/not JSON/);
  await assert.rejects(readFile(affinityFile),{code:'ENOENT'});
- assert.deepEqual(desktopModelCatalog(globalModels).providers.map(provider=>[provider.id,provider.models.map(item=>item.id)]),
+ assert.deepEqual(desktopModelCatalog(globalModels,undefined,undefined,'all').providers.map(provider=>[provider.id,provider.models.map(item=>item.id)]),
   [['deepseek-official',[model]],[seed.bailian.provider,[bailianModel]]]);
  const {post,records,waitForRecords,catalog}=await relay(t,{globalModels});
  assert.equal((await catalog()).providers[route],undefined);

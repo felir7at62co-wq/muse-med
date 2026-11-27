@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {desktopModelCatalog} from './desktop-models.mjs';
+import {missingPublicModels} from './public-model-catalog.mjs';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -69,7 +70,7 @@ test('Desktop login survives gateway restart while expiry and account revocation
 });
 
 test('native DeepSeek metadata exposes capacity and reasoning without private configuration',()=>{
- const result=desktopModelCatalog({metadata:()=>({deepseek:{baseURL:'https://private.test',apiKeyEnv:'SECRET',defaultContextWindow:128000,maxTokens:8192,thinking:'enabled',models:[{id:'deepseek-test'}]}})});
+ const result=desktopModelCatalog({metadata:()=>({deepseek:{baseURL:'https://private.test',apiKeyEnv:'SECRET',defaultContextWindow:128000,maxTokens:8192,thinking:'enabled',models:[{id:'deepseek-test'}]}})},undefined,undefined,'all');
  assert.deepEqual(result.providers[0].models[0],{id:'deepseek-test',name:'deepseek-test',contextWindow:128000,maxTokens:8192,input:['text'],reasoningEfforts:{off:null,low:'low',high:'high',max:'max'}});
  assert.ok(!JSON.stringify(result).includes('SECRET'));
 });
@@ -146,7 +147,7 @@ test('verified Jubian catalog exposes only admitted models and forwards their ex
  const catalog=await (await fixture.call('/api/desktop-models/providers',{headers:{cookie}})).text();
  assert.doesNotMatch(catalog,/pilot-test-key|gw\.jubianai/);
  const pilot=JSON.parse(catalog).providers.find(provider=>provider.id===JUBIAN_TESTED_PROVIDER);
- const ids=['claude-haiku-5-5','claude-sonnet-5-5','claude-opus-5-5','claude-fable-5-2'];
+ const ids=['claude-opus-5-5','claude-fable-5-2'];
  assert.deepEqual(pilot.models.map(model=>model.id),ids);
  for(const model of pilot.models)assert.deepEqual(model.input,['text']);
  const call=(model,extra={})=>fixture.call(`/api/desktop-models/${JUBIAN_TESTED_PROVIDER}/chat/completions`,{
@@ -154,7 +155,7 @@ test('verified Jubian catalog exposes only admitted models and forwards their ex
   body:JSON.stringify({model,messages:[],stream:true,max_tokens:99999,...extra}),
  });
  for(const id of ids)assert.match(await (await call(id)).text(),/DONE/);
- for(const excluded of ['gpt-6.1-sol','gemini-3.1-pro-preview'])assert.equal((await call(excluded)).status,400);
+ for(const excluded of ['gpt-6.1-sol','gemini-3.1-pro-preview','claude-sonnet-5-5'])assert.equal((await call(excluded)).status,400);
  assert.equal((await call(ids[0],{reasoning_effort:'high'})).status,400);
  assert.deepEqual(requested,ids);
 });
@@ -200,17 +201,27 @@ for(const [name,value] of [['MUSE_DESKTOP_MODEL_TRANSPORT','direct'],['MUSE_ZHIP
  });
 }
 
-test('the public catalog lists only the selected company models unless every provider is explicitly published',async()=>{
+test('the public catalog lists only the five company models unless every provider is explicitly published',async()=>{
  const model=id=>({id,contextWindow:128000,maxTokens:8192,input:['text'],reasoningEfforts:false});
+ const five=['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','claude-opus-5-5','claude-fable-5-2','gpt-6-astra'];
  const providers={'deepseek-official':{models:[model('deepseek-v4.1-flash-261017')]},'volcengine-ark':{models:[model('glm-5.3-flash-260828'),model('ark-other')]},
   yunying:{models:[model('gpt-6.1-sol'),model('gemini-3.1-pro'),model('gpt-6-sol')]},'alibaba-bailian':{models:[model('deepseek-v4.1-flash-1017'),model('qwen-other')]},
-  jubian:{models:[model('claude-sonnet-5-5')]},'jubian-gpt':{models:[model('gpt-6.1-sol')]},studio:{models:[model('writer')]}};
+  // Directory order differs from display order and carries ids the company no longer publishes.
+  jubian:{models:[model('gpt-6-astra'),model('deepseek-v4-pro'),model('claude-fable-5-2'),model('gpt-5.2'),model('deepseek-v4.1-flash-abliterated'),
+   model('claude-opus-4-8'),model('claude-opus-5-5'),model('deepseek-v4-flash'),model('deepseek-v4.1-flash')]},
+  'jubian-gpt':{models:[model('gpt-6.1-sol')]},studio:{models:[model('writer')]}};
  const globalModels={metadata:()=>({providers})};
  const listed=catalog=>catalog.providers.map(provider=>[provider.id,provider.models.map(item=>item.id)]);
- const selected=[['deepseek-official',['deepseek-v4.1-flash-261017']],['volcengine-ark',['glm-5.3-flash-260828']],['yunying',['gpt-6.1-sol','gemini-3.1-pro']],
-  ['alibaba-bailian',['deepseek-v4.1-flash-1017']],['jubian',['claude-sonnet-5-5']]];
+ const selected=[['jubian',five]];
  assert.deepEqual(listed(desktopModelCatalog(globalModels)),selected);
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'selected')),selected);
+ // The native DeepSeek section is never published by the selected catalog.
+ assert.deepEqual(listed(desktopModelCatalog({metadata:()=>({deepseek:{defaultContextWindow:128000,maxTokens:8192,thinking:'enabled',models:[{id:'deepseek-flash'}]},providers})})),selected);
+ // A directory that lacks the public route publishes nothing; the missing ids are reported for the release check.
+ assert.deepEqual(listed(desktopModelCatalog({metadata:()=>({providers:{'deepseek-official':providers['deepseek-official']}})})),[]);
+ assert.deepEqual(missingPublicModels({providers}),[]);
+ assert.deepEqual(missingPublicModels({providers:{jubian:{models:[model('claude-opus-5-5'),model('gpt-6-astra')]}}}),['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','claude-fable-5-2']);
+ assert.deepEqual(missingPublicModels(undefined),five);
  // Every configured provider except the internal GPT reroute target.
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'all')),Object.entries(providers).filter(([id])=>id!=='jubian-gpt').map(([id,provider])=>[id,provider.models.map(item=>item.id)]));
  for(const value of ['','ALL','everything',null])assert.throws(()=>desktopModelCatalog(globalModels,undefined,undefined,value),/selected or all/);

@@ -53,7 +53,7 @@ test('Jubian pilot appends its tested route without changing existing models or 
  assert.deepEqual(candidate.providers.jubian,source.providers.jubian);
  assert.deepEqual(candidate.credentials,source.credentials);
  assert.equal(candidate.providers['jubian-tested'].apiKeyEnv,'JUBIAN_TEST');
- assert.ok(candidate.providers['jubian-tested'].models.some(model=>model.id==='claude-sonnet-5-5'&&model.reasoningEfforts===false));
+ assert.ok(candidate.providers['jubian-tested'].models.some(model=>model.id==='claude-opus-5-5'&&model.reasoningEfforts===false));
  assert.equal(await readFile(f.source,'utf8'),original);
  assert.equal(await readFile(f.output+'.source-backup','utf8'),original);
 });

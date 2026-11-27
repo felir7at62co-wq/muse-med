@@ -1,10 +1,10 @@
-/** Expose the selected company models, or every configured provider by explicit opt-in, while retaining private route resolution. */
+/** Expose the five company models, or every configured provider by explicit opt-in, while retaining private route resolution. */
 const catalogs=['selected','all'];
 // Reroute target of saved yunying/gpt-6.1-sol sessions in global-models.mjs; never listed on its own.
 const hiddenRoutes=['jubian-gpt'];
 
 /** Validate a public catalog policy.
- * @param {string} catalog `selected` lists only the company's chosen routes and models; `all` lists every configured provider.
+ * @param {string} catalog `selected` lists only the company's five models; `all` lists every configured provider.
  * @returns {string} The validated policy.
  * @throws {Error} Any other value.
  */
@@ -39,9 +39,24 @@ export function neutralModelNames(meta){
   providers:Object.fromEntries(Object.entries(meta.providers??{}).map(([id,provider])=>[id,{...provider,displayName:PUBLIC_PROVIDER_NAME,models:models(provider.models)}]))};
 }
 
+/** Route the company's published models come from; the private directory keeps one entry per public id under it. */
+export const PUBLIC_MODEL_ROUTE='jubian';
+
+/** The only models the `selected` catalog publishes, in display order. The first is the default for an account that has not chosen one. */
+export const PUBLIC_MODEL_IDS=Object.freeze(['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','claude-opus-5-5','claude-fable-5-2','gpt-6-astra']);
+
+/** List the public ids a private model directory does not yet offer under the public route.
+ * @param {object|undefined} metadata Private directory metadata.
+ * @returns {string[]} Missing ids in display order; empty when all of them are offered.
+ */
+export function missingPublicModels(metadata){
+ const offered=new Set((metadata?.providers?.[PUBLIC_MODEL_ROUTE]?.models??[]).map(model=>model.id));
+ return PUBLIC_MODEL_IDS.filter(id=>!offered.has(id));
+}
+
 /** Project the published providers of a private model directory.
  * @param {object|undefined} metadata Private directory metadata.
- * @param {string} [catalog] Validated policy; defaults to the selected company models.
+ * @param {string} [catalog] Validated policy; `selected` (default) publishes only `PUBLIC_MODEL_IDS` from `PUBLIC_MODEL_ROUTE`, with no native DeepSeek section; routes outside the list stay resolvable for saved selections but are never listed.
  * @returns {object|undefined} Metadata with only published providers, or undefined without a directory.
  */
 export function publicModelMetadata(metadata,catalog='selected'){
@@ -51,17 +66,9 @@ export function publicModelMetadata(metadata,catalog='selected'){
   if(!hiddenRoutes.some(route=>Object.hasOwn(metadata.providers??{},route)))return metadata;
   return {...metadata,providers:Object.fromEntries(Object.entries(metadata.providers).filter(([route])=>!hiddenRoutes.includes(route)))};
  }
- const providers={};
- if(metadata.providers?.['deepseek-official'])providers['deepseek-official']=metadata.providers['deepseek-official'];
- // Saved `deepseek-native/deepseek-flash` selections stay listed (production since release r36); the route's other models stay private.
- const native=metadata.providers?.['deepseek-native'];
- if(native){const models=native.models.filter(model=>model.id==='deepseek-flash');if(models.length)providers['deepseek-native']={...native,models};}
- const ark=metadata.providers?.['volcengine-ark'];
- if(ark){const models=ark.models.filter(model=>['glm-5.3-flash-260828','deepseek-v4-1-flash-261017'].includes(model.id));if(models.length)providers['volcengine-ark']={...ark,models};}
- const yunying=metadata.providers?.yunying;
- if(yunying){const allowed=new Set(['gpt-6.1-sol','gemini-3.1-pro']);const models=yunying.models.filter(model=>allowed.has(model.id));if(models.length)providers.yunying={...yunying,models};}
- const bailian=metadata.providers?.['alibaba-bailian'];
- if(bailian){const models=bailian.models.filter(model=>model.id==='deepseek-v4.1-flash-1017');if(models.length)providers['alibaba-bailian']={...bailian,models};}
- {const p=metadata.providers?.jubian;if(p?.models?.length)providers.jubian=p;}
- return {...metadata,providers};
+ const {deepseek,providers:all,...rest}=metadata;void deepseek;void all;
+ const source=metadata.providers?.[PUBLIC_MODEL_ROUTE];
+ const byId=new Map((source?.models??[]).map(model=>[model.id,model]));
+ const models=PUBLIC_MODEL_IDS.filter(id=>byId.has(id)).map(id=>byId.get(id));
+ return {...rest,providers:models.length?{[PUBLIC_MODEL_ROUTE]:{...source,models}}:{}};
 }

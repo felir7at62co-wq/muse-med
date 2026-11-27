@@ -1,4 +1,4 @@
-/** Add the approved Jubian models to an isolated native model directory. */
+/** Add the approved Jubian Claude models (the two of the five public models that the pilot route carries) to an isolated native model directory. */
 import {validateGlobalModelDocument} from './global-models.mjs';
 
 /** Account gateway route ID for the verified Jubian model catalog. */
@@ -7,7 +7,6 @@ const origin = 'https://gw.jubianai.net';
 const source = origin+'/v1';
 const testedModels = [
  ...[
-  ['claude-haiku-5-5','Claude Haiku 5.5'], ['claude-sonnet-5-5','Claude Sonnet 5.5'],
   ['claude-opus-5-5','Claude Opus 5.5'], ['claude-fable-5-2','Claude Fable 5.2'],
  ].map(([id,name])=>({id,name,contextWindow:200000,maxTokens:32000,input:['text'],reasoningEfforts:false})),
 ];

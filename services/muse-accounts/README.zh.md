@@ -40,7 +40,7 @@ kind: "package-reference"
 | 设置 | 未设置时 | 修改方式 |
 |---|---|---|
 | `MUSE_DEEPSEEK_FLASH_ROUTING` | `deepseek-official` 使用其配置的供应商，网关不做故障切换 | [DeepSeek Flash 供应商路由](#deepseek-flash-supplier-routing) |
-| `MUSE_PUBLIC_MODEL_CATALOG` | `selected`：只公开公司选定的路由和模型 | `all`：公开除内部 `jubian-gpt` 改路目标外的所有已配置供应商；其他值会阻止启动 |
+| `MUSE_PUBLIC_MODEL_CATALOG` | `selected`：只公开公司的五个模型（[`public-model-catalog.mjs`](public-model-catalog.mjs) 中的 `PUBLIC_MODEL_IDS`） | `all`：公开除内部 `jubian-gpt` 改路目标外的所有已配置供应商；其他值会阻止启动 |
 | `MUSE_WORKBENCH_LOGIN_CONFIG` | 关闭：`/workbench-login` 和 `/api/workbench-login/*` 返回 404 | 需要各工作台的服务端密钥；见[工作台登录](#workbench-sign-in) |
 | 飞书登录 `organizationSync` | 开启：登录时申请三项通讯录权限并保存用户所在部门 | 设为 `false` 关闭；见[飞书登录](#feishu-login) |
 | `MUSE_VOICE_SLOTS_DIR` | 开启：使用账号文件旁的 `voice-slots` | 改为其他绝对私密目录，或设为空以关闭[共享声线登记](#shared-voice-registration) |
@@ -246,6 +246,8 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 桌面端直连供应商已移除：网关从不向客户端发送供应商地址或密钥，`GET /api/desktop-models/access` 和 `/api/desktop-models/zhipu-official/leases` 不再存在。`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，或存在已移除的 `MUSE_ZHIPU_DIRECT_TOKEN_MS`、`MUSE_ZHIPU_DIRECT_REQUEST_MS`、`MUSE_ZHIPU_DIRECT_CHECK_MS`、`MUSE_ZHIPU_DIRECT_GRACE_MS` 和 `MUSE_USAGE_RATE_PER_MINUTE` 时，启动会拒绝并给出迁移提示；部署前删除这些设置。曾以 `direct` 运行的网关已把真实供应商密钥分发给所有已登录的桌面端，因此要在各供应商处轮换这些密钥：在此之前，网关之外的副本仍然有效。账号文件旁遗留的 `model-direct-leases.json` 不含密钥，可以删除。
 
 选定的 Muse 账号目录供应官方 DeepSeek Flash、V4 Pro，七个云映模型（包括 GLM-5.3-Flash），以及 [`selected-models.mjs`](selected-models.mjs) 定义的智谱官方 GLM-5.3-Flash 与 FlashX。DeepSeek 和智谱分别使用官方 Chat Completions 路由；云映路由沿用运营者现有 API 根地址。各路由使用独立的服务器凭据引用；用户登录 Muse 后无需填写供应商密钥。桌面端的自定义供应商与独立 Codex 订阅各自保留其凭据与目录。准备这份目录不会部署或启用它。
+
+对外公开的目录比这份目录更窄：`selected` 策略只列出 `deepseek-v4.1-flash`（默认，排第一）、`deepseek-v4.1-flash-abliterated`、`claude-opus-5-5`、`claude-fable-5-2` 和 `gpt-6-astra`，各用自己的 id，且只取自目录的 `jubian` 供应商；它从不列出原生 DeepSeek 部分，也不列出其他路由或 id。未列出的路由仍会处理请求，因此在目录移除它之前，用它保存的选择仍有回复。`missingPublicModels` 会报告目录缺少这五个中的哪几个；一个一个都没有的目录会公开空清单，所以切换发布前先运行它。`selected-models.mjs` 生成的路由对应云映和智谱，不再对外公开。
 
 运行 `node services/muse-accounts/prepare-selected-models.mjs`，通过 `--source` 和 `--output` 提供绝对路径；输出必须位于仓库与分发目录之外。源文件是现有版本二私密模型目录（`MUSE_MODEL_CONFIG` 加 `.native`）；新输出的父目录必须已存在，且仅所有者可访问。DeepSeek 密钥从仅所有者可读的 `--deepseek-key-file` 或运营者进程的 `DEEPSEEK_API_KEY` 读取。单个独立智谱密钥可由运营者 `MUSE_ZHIPU_API_KEY` 提供，多个密钥可通过 JSON 数组环境变量 `MUSE_ZHIPU_API_KEYS` 提供；仅所有者可读的 `--zhipu-key-file` 支持每行一个密钥，单行仍保持单值行为。现有私有目录中的 `MUSE_ZHIPU_API_KEY` 同样可以是单值或数组。云映通常沿用唯一明确的现有端点和凭据，也可通过 `--yunying-base-url`、`--yunying-key-file` 或运营者 `MUSE_YUNYING_API_KEY` 覆盖。继承和覆盖始终保留已验证的云映来源站点；其他供应商的相同模型 ID 不授权复用凭据。命令以排他创建方式生成 0600 候选文件和原文件的精确 `.source-backup`，不修改源文件。已有输出会被拒绝；仅打印模型 ID、修订号及文件摘要，候选文件和备份不得提交或打包。
 
