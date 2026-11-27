@@ -7,7 +7,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, resolve } from 'node:path'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
@@ -28,6 +29,8 @@ import {
   createAgentMessage, createSettlementMessage, withResultDeliveryGuidance,
 } from './continuation-messages.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
+import { boundClosingText, closingTextLength, reportCap } from './report-bound.ts'
+import type { ReportLimits } from './report-bound.ts'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
 import type { SubagentDescriptorData } from './descriptor.ts'
 import { catalogNames, establishCatalogChild, establishExternalCatalogChild } from './catalog.ts'
@@ -158,11 +161,13 @@ export class SubagentManager {
    * @param ctx - context providing Agents, Sessions, and teardown ownership.
    * @param host - descriptor reads and lifecycle publication owned by the service.
    * @param maxActiveSubagents - the current configured child capacity.
+   * @param reportLimits - the current configured bound on a child's closing text.
    */
   constructor(
     private readonly ctx: Context,
     private readonly host: SubagentHost,
     private readonly maxActiveSubagents: () => number,
+    private readonly reportLimits: () => ReportLimits,
   ) {
     // Drain managed instances before Cordis releases their owning scope.
     const scope = ctx.plugin(function activationOwner() {})
@@ -599,8 +604,14 @@ export class SubagentManager {
     const root = this.rootOf(sender)
     if (sender.id === targetId) throw new SubagentError('send_message requires another agent in the subagent tree', 'UNAUTHORIZED')
     this.assertAdmitting(sender)
-    const message = createAgentMessage(sender, agentAddress(this.pathOf(sender, root), sender.id), content)
     const activation = this.resident.get(sender.id)
+    const name = agentAddress(this.pathOf(sender, root), sender.id)
+    // A child's message to its direct parent lands in the parent's context like its closing text does, so it has the same bound.
+    const parent = activation?.ancestors.at(-1) === targetId ? this.ctx.agents.get(targetId) : undefined
+    const cap = parent === undefined ? undefined : reportCap(this.reportLimits(), Math.max(1, this.siblingsRunning(targetId)))
+    const bounded = parent === undefined || cap === undefined ? content
+      : [...await boundClosingText(content, cap, text => this.saveReport(parent, name, sender.id, text))]
+    const message = createAgentMessage(sender, name, bounded)
     return this.deliverToMember(root, targetId, [...message.content], {
       signal: options.signal, delivery: 'steer', source: message.source,
       authorize: () => { this.assertAdmitting(sender) },
@@ -1132,7 +1143,9 @@ export class SubagentManager {
     this.resident.delete(childId)
     activation.releaseSlot()
     const terminal: SubagentResult = failure === undefined ? result : { output: [], stopReason: 'error' }
-    this.notifySettlement(activation, result)
+    const notified = this.notifySettlement(activation, result)
+    // An oversized report is saved before its notice is delivered; a report that fits adds no asynchronous step.
+    if (notified !== undefined) await notified
     // The sole end publication follows resource release and parent notification,
     // before result delivery.
     this.host.emitLifecycle('subagent/end', {
@@ -1145,28 +1158,83 @@ export class SubagentManager {
     if (failure !== undefined) throw failure
   }
 
-  /** Deliver the captured execution result to the durable direct parent after cleanup. */
-  private notifySettlement(activation: Activation, terminal: SubagentResult): void {
-    if (!activation.accepted || activation.delivery === 'caller') return
+  /**
+   * Deliver the captured execution result to the durable direct parent after cleanup.
+   * @returns a pending delivery only when an oversized closing text is saved first; otherwise the notice is already sent.
+   */
+  private notifySettlement(activation: Activation, terminal: SubagentResult): Promise<void> | undefined {
+    if (!activation.accepted || activation.delivery === 'caller') return undefined
     try {
       const parentId = activation.ancestors.at(-1) as SessionId
       const parent = this.ctx.agents.get(parentId)
       if (parent === undefined || parent.ctx.fiber.state !== FiberState.ACTIVE
-        || this.rootOf(parent) !== activation.root) return
-      const message = createSettlementMessage(
-        activation.childId, agentAddress(activation.path, activation.childId), terminal,
-        activation.kind === 'local', activation.kind === 'local' && activation.omitClosingText,
-      )
-      if (this.closingTeardownFor(parent) !== undefined) {
-        parent.inject(message)
-        return
+        || this.rootOf(parent) !== activation.root) return undefined
+      const cap = reportCap(this.reportLimits(), 1 + this.siblingsRunning(parentId))
+      if (cap !== undefined && closingTextLength(terminal.output) > cap) {
+        return this.deliverBounded(activation, parent, terminal, cap)
       }
-      this.sendWaking(parent, message, parent.status === 'idle' ? 'queue' : 'steer')
+      this.deliverSettlement(activation, parent, terminal)
     } catch (error: unknown) {
-      this.ctx.logger.warn(
-        `subagent "${activation.childId}" settlement notice was not delivered to its parent: `
-        + errorChain(error),
-      )
+      this.warnUndelivered(activation, error)
+    }
+    return undefined
+  }
+
+  /** Children of one parent that are still running and will settle after this one. */
+  private siblingsRunning(parentId: SessionId): number {
+    let running = 0
+    for (const other of this.resident.values()) if (other.ancestors.at(-1) === parentId) running += 1
+    return running
+  }
+
+  /** Deliver a notice whose closing text was shortened; the complete text is saved for the parent to read. */
+  private async deliverBounded(activation: Activation, parent: Agent, terminal: SubagentResult, cap: number): Promise<void> {
+    try {
+      const name = agentAddress(activation.path, activation.childId)
+      const output = await boundClosingText(terminal.output, cap, text => this.saveReport(parent, name, activation.childId, text))
+      if (this.ctx.agents.get(parent.id) !== parent || parent.ctx.fiber.state !== FiberState.ACTIVE) return
+      this.deliverSettlement(activation, parent, { ...terminal, output })
+    } catch (error: unknown) {
+      this.warnUndelivered(activation, error)
+    }
+  }
+
+  private deliverSettlement(activation: Activation, parent: Agent, terminal: SubagentResult): void {
+    const message = createSettlementMessage(
+      activation.childId, agentAddress(activation.path, activation.childId), terminal,
+      activation.kind === 'local', activation.kind === 'local' && activation.omitClosingText,
+    )
+    if (this.closingTeardownFor(parent) !== undefined) {
+      parent.inject(message)
+      return
+    }
+    this.sendWaking(parent, message, parent.status === 'idle' ? 'queue' : 'steer')
+  }
+
+  private warnUndelivered(activation: Activation, error: unknown): void {
+    this.ctx.logger.warn(
+      `subagent "${activation.childId}" settlement notice was not delivered to its parent: `
+      + errorChain(error),
+    )
+  }
+
+  /**
+   * Save an oversized closing text under the parent's working directory.
+   * @returns the absolute path of the saved file, or `undefined` when the parent has no local working directory or the write failed.
+   */
+  private async saveReport(parent: Agent, childName: string, childId: SessionId, text: string): Promise<string | undefined> {
+    try {
+      const cwd = parent.session.header.cwd
+      if (typeof cwd !== 'string' || !isAbsolute(cwd) || !(await stat(cwd)).isDirectory()) return undefined
+      const directory = join(cwd, '.muse', 'subagent-reports')
+      await mkdir(directory, { recursive: true })
+      const name = childName.replace(/[^A-Za-z0-9-]+/gu, '-').replace(/^-+|-+$/gu, '')
+      const file = join(directory, `${name || 'agent'}-${Date.now()}-${randomUUID().slice(0, 8)}.md`)
+      await writeFile(file, text, { flag: 'wx', mode: 0o600 })
+      return file
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`subagent "${childId}" oversized report was not saved: ${errorChain(error)}`)
+      return undefined
     }
   }
 

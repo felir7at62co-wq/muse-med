@@ -4,6 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SubprocessRuntime, type SubprocessHandle, type SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import { afterEach, expect, it, vi } from 'vitest'
+import { withActivityReports } from '../src/activity.ts'
 import { runMedia, parseVideoMetadata } from '../src/media.ts'
 
 const contexts: Context[] = []
@@ -52,6 +53,15 @@ it.each(['stdout-missing', 'encoded', 'overflow', 'failed', 'spawn-error'] as co
     await expect(runMedia(f.ctx, ['media'], policy, undefined, limits)).rejects.toThrow(message)
     expect(f.cleanup).toEqual(['terminate', 'wait'])
   })
+
+it('reports activity to the inspection that owns the command, at start, per output chunk and at the end', async () => {
+  const f = await fixture('success')
+  let reports = 0
+  await withActivityReports(() => { reports += 1 }, () => runMedia(f.ctx, ['media'], policy, undefined, limits))
+  expect(reports).toBe(3)
+  await runMedia(f.ctx, ['media'], policy, undefined, limits)
+  expect(reports).toBe(3)
+})
 
 it('accepts binary output when a provider does not expose collected stderr', async () => {
   const f = await fixture('no-diagnostic')

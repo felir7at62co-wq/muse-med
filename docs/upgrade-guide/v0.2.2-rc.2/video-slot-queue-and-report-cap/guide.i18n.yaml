@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/video-slot-queue-and-report-cap/guide.md
+/:
+  en: 7f165f852653b8dc
+  zh: 81dc3e5c2c7d3a24
+/video-slot-queue-and-sub-agent-report-bound:
+  en: fccf80069c4d5a5c
+  zh: e64248fdc28ebcfe
+/video-slot-queue-and-sub-agent-report-bound/change:
+  en: 5ac2d82cd8dc3e48
+  zh: 2c1a8186d93825e0
+/video-slot-queue-and-sub-agent-report-bound/migration:
+  en: f555182dea9e1451
+  zh: c80a8dccd546fe09

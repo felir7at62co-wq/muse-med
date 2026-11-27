@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import { activityReporter, reportActivity } from './activity.ts'
 
 /** Byte output and diagnostic text of one completed media operation. */
 export interface MediaOutput {
@@ -29,6 +30,7 @@ export async function runMedia(ctx: Context, argv: readonly string[], policy: Sa
   let child: ReturnType<Context['subprocess']['spawn']> | undefined
   try {
     operation.throwIfAborted()
+    reportActivity()
     let command = argv
     if (policy.mode !== 'danger-full-access') {
       const sandbox = ctx.get('sandbox')
@@ -49,8 +51,10 @@ export async function runMedia(ctx: Context, argv: readonly string[], policy: Sa
       length += chunk.byteLength
       if (length > limits.maxBytes) throw new Error('Video inspection output exceeds its byte limit')
       chunks.push(chunk)
+      reportActivity()
     }
     const result = await done
+    reportActivity()
     operation.throwIfAborted()
     if ('error' in result) throw result.error
     const diagnostic = child.collected.stderr?.readFrom(0).text ?? ''
@@ -117,7 +121,9 @@ export async function openMediaWorker(ctx: Context, argv: readonly string[], pol
   let failure: Error | undefined
   const listeners = new Set<() => void>()
   const wake = () => { for (const listener of [...listeners]) listener() }
+  const report = activityReporter()
   stdout.on('data', (chunk: unknown) => {
+    report()
     if (!Buffer.isBuffer(chunk)) failure ??= new Error('Video subprocess returned non-binary bytes')
     else {
       chunks.push(chunk)
@@ -167,6 +173,7 @@ export async function openMediaWorker(ctx: Context, argv: readonly string[], pol
       const timer = setTimeout(() => { deadline.abort(new Error('Video inspection command timed out')) }, limits.timeoutMs)
       const cancel = AbortSignal.any([operation, deadline.signal])
       maxBytes = limits.maxBytes
+      report()
       try {
         cancel.throwIfAborted()
         await send(line, cancel)

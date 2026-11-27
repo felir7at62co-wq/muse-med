@@ -189,6 +189,18 @@ export interface Config {
   maxActiveSubagents: Volatile<number>
   /** Default delegation depth for tools without an explicit limit; defaults to 1. */
   maxDepth: Volatile<number>
+  /**
+   * Longest closing text, in characters, a finished child delivers to its parent whole; defaults to 12000. Longer text is
+   * saved in full under the parent's working directory and the notice carries its start, its end and the file path.
+   * Zero delivers every report whole.
+   */
+  maxReportCharacters: Volatile<number>
+  /**
+   * Characters the closing texts of one parent's simultaneous children may add up to; defaults to 48000. Each settling
+   * child's limit shrinks to its share of this budget when siblings are still running, never below 2000 characters
+   * or above `maxReportCharacters`. Zero shares nothing.
+   */
+  reportBudgetCharacters: Volatile<number>
 }
 
 /** Named provider registry with managed activations, durable discovery, and local child messaging. */
@@ -196,6 +208,8 @@ export class SubagentRuntime extends TypertRemoteService {
   static Config = z.object({
     maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(1).volatile(),
     maxActiveSubagents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8).volatile(),
+    maxReportCharacters: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(12000).volatile(),
+    reportBudgetCharacters: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(48000).volatile(),
   })
   static inject = ['workingDirectory', 'sessionProjections']
   private providers = new Map<string, SubagentProvider>()
@@ -223,7 +237,9 @@ export class SubagentRuntime extends TypertRemoteService {
         identityOf: session => identityProjection.stateOf(session).identity,
         catalogOf: session => subagentCatalogProjectionDefinition.wire.view(catalogProjection.stateOf(session)),
         emitLifecycle: this.emitLifecycle,
-      }, () => this.config.maxActiveSubagents.get())
+      }, () => this.config.maxActiveSubagents.get(), () => ({
+        maxChars: this.config.maxReportCharacters.get(), budgetChars: this.config.reportBudgetCharacters.get(),
+      }))
       this.manager = manager
       childCtx.effect(() => () => {
         /* v8 ignore else -- one injected binding owns the slot until its fiber disposes. */

@@ -1391,7 +1391,7 @@ it('refuses source image areas above the deployment limit before extracting fram
 }, 30_000)
 
 it('bounds concurrent inspections and waits for owned cancellation when the plugin is removed', async () => {
-  const h = await setup({ maxConcurrent: 1 })
+  const h = await setup({ maxConcurrent: 1, slotWaitMs: 0 })
   const entered = Promise.withResolvers<undefined>()
   vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (_provider, _model, signal) => {
     if (!signal) throw new Error('inspection cancellation signal missing')
@@ -1413,6 +1413,29 @@ it('bounds concurrent inspections and waits for owned cancellation when the plug
     + 'Call the tool again; the frames you are currently viewing remain in your context.')
   await h.video.dispose()
   expect((await first).isError).toBe(true)
+}, 30_000)
+
+it('takes back the slot of a Session that ended while its inspection still holds it', async () => {
+  const h = await setup({ maxConcurrent: 1, slotWaitMs: 20_000 })
+  const entered = Promise.withResolvers<undefined>()
+  vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (_provider, _model, signal) => {
+    if (!signal) throw new Error('inspection cancellation signal missing')
+    return new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const reason: unknown = signal.reason
+        reject(reason instanceof Error ? reason : new Error(String(reason)))
+      }, { once: true })
+      entered.resolve(undefined)
+    })
+  })
+  const first = h.call({})
+  await entered.promise
+  const waiting = h.call({ method: 'metadata' })
+  h.ctx.emit('session/disposed', { id: SessionId('inspection-1') } as never)
+  const stopped = await first
+  expect(stopped.isError).toBe(true)
+  expect(JSON.stringify(stopped.content)).toContain('Video inspection slot taken back: its Session ended')
+  expect((await waiting).isError).toBe(false)
 }, 30_000)
 
 it('serves callers that find every slot busy in arrival order once slots free within slotWaitMs', async () => {
@@ -1673,7 +1696,7 @@ it('excludes a real cut at the requested interval end before detector metadata i
   expect(saved.frames.every(frame => frame.timestamp_seconds < 2)).toBe(true)
 }, 30_000)
 it('cancels an in-flight OCR bridge to quiescence and releases its shared inspection slot', async () => {
-  const h = await setup({ maxConcurrent: 1, ocrFrameIntervalSeconds: 1 })
+  const h = await setup({ maxConcurrent: 1, slotWaitMs: 0, ocrFrameIntervalSeconds: 1 })
   const original = Media.runMedia
   const run = mockWindowsOcr()
   let ready!: () => void

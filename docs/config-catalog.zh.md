@@ -4623,6 +4623,18 @@ export interface Config {
   maxActiveSubagents: Volatile<number>
   /** Default delegation depth for tools without an explicit limit; defaults to 1. */
   maxDepth: Volatile<number>
+  /**
+   * Longest closing text, in characters, a finished child delivers to its parent whole; defaults to 12000. Longer text is
+   * saved in full under the parent's working directory and the notice carries its start, its end and the file path.
+   * Zero delivers every report whole.
+   */
+  maxReportCharacters: Volatile<number>
+  /**
+   * Characters the closing texts of one parent's simultaneous children may add up to; defaults to 48000. Each settling
+   * child's limit shrinks to its share of this budget when siblings are still running, never below 2000 characters
+   * or above `maxReportCharacters`. Zero shares nothing.
+   */
+  reportBudgetCharacters: Volatile<number>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent -->
@@ -6225,7 +6237,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-video-inspect`
 
 - `inject`: `tools` · `fs` · `subprocess` · `attachments` · `sandboxPolicy`
-- `source`: [`packages/perception/tool-video-inspect/src/index.ts:38`](../packages/perception/tool-video-inspect/src/index.ts)
+- `source`: [`packages/perception/tool-video-inspect/src/index.ts:41`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-resolved media executables and inspection bounds. */
@@ -6289,13 +6301,20 @@ export interface Config {
   frameJpegQuality: number
   /** Largest complete image output from one extraction command, in bytes. */
   maxFrameBytes: number
-  /** Largest simultaneous inspection count, shared by every Session and video tool of this plugin instance. */
+  /**
+   * Largest simultaneous inspection count, shared by every Session and video tool of this plugin instance. Zero sizes
+   * the pool by the host: a quarter of its CPU threads, from 2 to 8.
+   */
   maxConcurrent: number
   /**
-   * Longest wait for a free inspection slot, in milliseconds; callers are served in arrival order. Zero fails at once
-   * when every slot is busy.
+   * Longest wait for a free inspection slot, in milliseconds; callers are served in arrival order and are told their
+   * place in the queue and the estimated wait when the time runs out. Zero fails at once when every slot is busy.
    */
   slotWaitMs: number
+  /** Longest a holder may report no activity, in milliseconds, before its slot is taken back and the inspection aborted. */
+  slotStaleMs: number
+  /** How long a caller keeps its place in the queue after its wait ended, in milliseconds; zero keeps none. */
+  slotTicketMs: number
   /** Deadline of one probe or extraction command, in milliseconds. */
   commandTimeoutMs: number
   /** Process termination grace, in milliseconds. */
