@@ -14,7 +14,11 @@
 import {createHash} from 'node:crypto';
 
 const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_state',
- 'carded','outputs_json','error_kind','error_text','attempts_json','started_at','finished_at','updated_at'];
+ 'carded','outputs_json','error_kind','error_text','attempts_json','purpose','episode','started_at','finished_at','updated_at'];
+/** Columns a gateway table of an earlier version may lack; they are copied as null until it has them. */
+const OPTIONAL_COLUMNS=new Set(['attempts_json','purpose','episode']);
+/** Purposes the gateway accepts for a generation job. */
+export const PURPOSES=['asset','shot','poster','other'];
 /** Kinds of generation jobs. */
 export const KINDS=['image','video','upscale','erase'];
 /** Job states. */
@@ -28,10 +32,12 @@ const DAY=86_400_000,OVERLAP=120_000,BATCH=5000,SCAN=2000,MAX_DAYS=31;
  */
 export function generationsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,
-   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,
+   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,
    started_at INTEGER NOT NULL,finished_at INTEGER,updated_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
   CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);
+ const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
+ for(const [column,type] of [['attempts_json','TEXT'],['purpose','TEXT'],['episode','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE generations ADD COLUMN ${column} ${type}`);
 }
 
 /**
@@ -45,7 +51,10 @@ export function exportGenerations(source,target,{retentionMs,now}){
  generationsSchema(target);
  const read=key=>target.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value;
  const previous=Number(read('generations.synced_until')??0);
- const select=source.prepare(`SELECT ${SOURCE_COLUMNS.join(',')} FROM generations WHERE (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT ${BATCH}`);
+ const present=new Set(source.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
+ const missing=SOURCE_COLUMNS.filter(column=>!present.has(column));
+ if(missing.some(column=>!OPTIONAL_COLUMNS.has(column)))throw Error('generation_columns_missing:'+missing.filter(column=>!OPTIONAL_COLUMNS.has(column)).join(','));
+ const select=source.prepare(`SELECT ${SOURCE_COLUMNS.map(column=>present.has(column)?column:'NULL AS '+column).join(',')} FROM generations WHERE (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT ${BATCH}`);
  const upsert=target.prepare(`INSERT INTO generations(${SOURCE_COLUMNS.join(',')}) VALUES(${SOURCE_COLUMNS.map(()=>'?').join(',')})
   ON CONFLICT(id) DO UPDATE SET ${SOURCE_COLUMNS.filter(column=>column!=='id').map(column=>column+'=excluded.'+column).join(',')}`);
  let cursor={updated_at:Math.max(0,previous-OVERLAP)-1,id:''},copied=0,syncedUntil=previous;
@@ -164,7 +173,7 @@ export function generationQuery(params,{viewer,canSee,now}){
 function row(item,nameOf){
  const outputs=parseJson(item.outputs_json,[]);
  const list=Array.isArray(outputs)?outputs:[];
- return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,model:item.model,
+ return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,purpose:item.purpose??null,episode:item.episode??null,model:item.model,
   prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
   cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1},
   outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.kind??output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),

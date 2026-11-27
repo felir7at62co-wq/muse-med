@@ -132,7 +132,8 @@ export function quotaStates({quotas,spend}){
  */
 export function stopListDocument(db,{states,now,enforced=true}){
  const month=monthKey(now),stopped=states.filter(state=>state.step===100);
- if(!enforced)return {version:1,generated_at:now,month,blocked:[]};
+ // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
+ if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
  const keep=new Set(stopped.map(state=>state.account));
  for(const row of db.prepare('SELECT account FROM quota_stops WHERE month=?').all(month))if(!keep.has(row.account))db.prepare('DELETE FROM quota_stops WHERE month=? AND account=?').run(month,row.account);
  const blocked=stopped.map(state=>{

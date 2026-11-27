@@ -71,7 +71,8 @@ test('generations follow the agreed contract: own by default, scope-checked who,
   const first=await (await app.api('tok-c','generations?limit=10')).json();
   assert.equal(first.items.length,10);assert.ok(first.next);
   const row=first.items[0];
-  assert.deepEqual(Object.keys(row),['id','kind','status','who','project','model','prompt_preview','startedAt','finishedAt','cost','outputs','moreOutputs','error']);
+  assert.deepEqual(Object.keys(row),['id','kind','status','who','project','purpose','episode','model','prompt_preview','startedAt','finishedAt','cost','outputs','moreOutputs','error']);
+  assert.deepEqual([row.purpose,row.episode],[null,null],'an older gateway table without the tag columns copies them as null');
   assert.equal(row.outputs.length,12);assert.equal(row.moreOutputs,2);assert.deepEqual(row.cost,{fen:100,state:'estimated',records:1});
   assert.equal(row.prompt_head,undefined);assert.equal(row.outputs[0].type,'image');assert.equal(row.outputs[0].key,undefined);
   const second=await (await app.api('tok-c','generations?limit=10&cursor='+first.next)).json();
@@ -103,5 +104,19 @@ test('generation export re-reads two minutes and overwrites by job id',()=>{
   assert.equal(target.prepare("SELECT status FROM generations WHERE id='a'").get().status,'done');
   assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1});
   source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('generation copy keeps the purpose and episode tags and refuses a table missing a required column',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-tags-'));
+ try{
+  const source=new DatabaseSync(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  source.exec('CREATE TABLE generations(id TEXT,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)');
+  source.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,started_at,updated_at) VALUES('a','u1','video','jubian','m','done','剧A','shot',3,1,1)").run();
+  exportGenerations(source,target,{retentionMs:1e12,now:2});
+  assert.deepEqual({...target.prepare("SELECT purpose,episode FROM generations WHERE id='a'").get()},{purpose:'shot',episode:3});
+  const broken=new DatabaseSync(join(dir,'b.sqlite'));broken.exec('CREATE TABLE generations(id TEXT,updated_at INTEGER)');
+  assert.throws(()=>exportGenerations(broken,target,{retentionMs:1e12,now:2}),/generation_columns_missing/);
+  source.close();broken.close();target.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
