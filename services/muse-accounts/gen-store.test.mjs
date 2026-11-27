@@ -14,7 +14,7 @@ async function fresh(t,now){
 const job=(id,fields={})=>({id,account_id:'acct',request_id:'r-'+id,params_hash:'h',kind:'image',provider:'jubian',model:'m',status:'queued',cost_state:'estimated',created_at:1000,started_at:1000,
  prompt_preview:'p',prompt_head:'prompt '+id,units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:JSON.stringify({prompt:'secret prompt '+id}),carded:0,...fields});
 
-test('creates a private directory and file, WAL journal, schema version 1',async t=>{
+test('creates a private directory and file, WAL journal, schema version 2',async t=>{
  const {root,file,store}=await fresh(t,()=>5);
  assert.equal((await stat(join(root,'generations'))).mode&0o777,0o700);
  assert.equal((await stat(file)).mode&0o777,0o600);
@@ -22,14 +22,27 @@ test('creates a private directory and file, WAL journal, schema version 1',async
  const {DatabaseSync}=await import('node:sqlite');const reader=new DatabaseSync(file,{readOnly:true});
  try{
   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-  assert.equal(reader.prepare('PRAGMA user_version').get().user_version,1);
+  assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);
   const columns=reader.prepare('PRAGMA table_info(generations)').all().map(row=>row.name);
-  for(const name of ['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','prompt_preview','prompt_head','units_json','quote_fen','cost_fen','cost_state','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','created_at','started_at','finished_at','updated_at'])assert.ok(columns.includes(name),name);
+  for(const name of ['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json','quote_fen','cost_fen','cost_state','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','created_at','started_at','finished_at','updated_at'])assert.ok(columns.includes(name),name);
   const indexes=reader.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='generations'").all().map(row=>row.name);
   for(const name of ['generations_request','generations_account_time','generations_updated'])assert.ok(indexes.includes(name),name);
   const plan=reader.prepare("EXPLAIN QUERY PLAN SELECT id FROM generations WHERE account_id=? AND created_at>=? AND created_at<=? ORDER BY created_at DESC,id DESC LIMIT 5").all('a',0,1).map(row=>row.detail).join(' ');
   assert.match(plan,/generations_account_time/);assert.doesNotMatch(plan,/TEMP B-TREE/);
  }finally{reader.close();}
+});
+
+test('a version 1 database gains the purpose and episode columns',async t=>{
+ const {file,store}=await fresh(t,()=>5);
+ store.insert(job('gj_old'));store.close();
+ const {DatabaseSync}=await import('node:sqlite');const writer=new DatabaseSync(file);
+ try{writer.exec('ALTER TABLE generations DROP COLUMN purpose;ALTER TABLE generations DROP COLUMN episode;PRAGMA user_version=1;');}finally{writer.close();}
+ const reopened=await openGenStore(file,{now:()=>6});t.after(()=>reopened.close());
+ assert.equal(reopened.get('gj_old').purpose,null);
+ assert.ok(reopened.insert(job('gj_new',{request_id:'r-new',purpose:'asset',episode:12})));
+ assert.equal(reopened.get('gj_new').purpose,'asset');assert.equal(reopened.get('gj_new').episode,12);
+ const reader=new DatabaseSync(file,{readOnly:true});
+ try{assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);}finally{reader.close();}
 });
 
 test('refuses a shared directory',async t=>{

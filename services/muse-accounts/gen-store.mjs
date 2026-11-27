@@ -2,15 +2,15 @@
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
-const SCHEMA_VERSION=1;
+const SCHEMA_VERSION=2;
 /** Job states. `uncertain` means a paid request may have reached the provider without a definite answer; it is never resubmitted. */
 export const GEN_STATES=Object.freeze(['queued','running','done','failed','canceled','uncertain']);
 /** Job kinds. */
 export const GEN_KINDS=Object.freeze(['image','video','upscale','erase']);
-const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','prompt_preview','prompt_head','units_json',
+const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json',
  'quote_fen','cost_fen','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
 const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
-const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
+const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
 
 /** First code points of a text, never cutting a surrogate pair.
  * @param {string} text Source text.
@@ -43,7 +43,7 @@ export async function openGenStore(file,{now=Date.now}={}){
   if(version===0){
    db.exec(`BEGIN IMMEDIATE;
     CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,request_id TEXT NOT NULL,params_hash TEXT NOT NULL,
-     kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,progress REAL,project TEXT,
+     kind TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,progress REAL,project TEXT,purpose TEXT,episode INTEGER,
      prompt_preview TEXT,prompt_head TEXT,units_json TEXT NOT NULL DEFAULT '{}',quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT NOT NULL,cost_basis TEXT,
      carded INTEGER NOT NULL DEFAULT 0,upstream_task_id TEXT,outputs_json TEXT NOT NULL DEFAULT '[]',attempts_json TEXT NOT NULL DEFAULT '[]',error_kind TEXT,error_text TEXT,params_json TEXT NOT NULL DEFAULT '{}',
      created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER,updated_at INTEGER NOT NULL);
@@ -54,6 +54,10 @@ export async function openGenStore(file,{now=Date.now}={}){
     CREATE TABLE generation_inputs(ref TEXT PRIMARY KEY,account_id TEXT NOT NULL,key TEXT NOT NULL,kind TEXT NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL,sha256 TEXT NOT NULL,created_at INTEGER NOT NULL);
     CREATE INDEX generation_inputs_account_time ON generation_inputs(account_id,created_at);`);
    try{db.exec(`PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  else if(version===1){
+   db.exec('BEGIN IMMEDIATE;');
+   try{db.exec(`ALTER TABLE generations ADD COLUMN purpose TEXT;ALTER TABLE generations ADD COLUMN episode INTEGER;PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
   }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}

@@ -25,6 +25,8 @@ const TEXT={
  taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',refMissing:'参考文件读不到（还没上传完成或已删除）',
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
 };
+/** Optional record label: what an output is for (the console groups project pages by it). */
+const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
 
 const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,quoteTokens:{input:300,output:6300,perRef:1100}});
@@ -42,6 +44,8 @@ export const DEFAULT_GEN_MODELS=Object.freeze({
  upscale:{resolutions:['720p','1080p','2k','4k']},
 });
 
+/** Log suffix for a supplier failure: HTTP status and the provider's short error code, never message text. */
+const failureDetail=error=>{const status=Number.isSafeInteger(error?.status)?' HTTP '+error.status:'',code=typeof error?.code==='string'?error.code.replace(/[^A-Za-z0-9_.-]/g,'').slice(0,60):'';return status+(code?' '+code:'');};
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ints=(list,min,max)=>Array.isArray(list)&&list.length>0&&list.length<=64&&list.every(n=>Number.isSafeInteger(n)&&n>=min&&n<=max)&&new Set(list).size===list.length;
@@ -212,13 +216,15 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   if(!quote&&(typeof requestId!=='string'||!REQUEST_ID.test(requestId)))throw invalid('request_id 要是 1–64 个字母、数字、- 或 _');
   if(quote&&body.request_id!==undefined&&(typeof body.request_id!=='string'||!REQUEST_ID.test(body.request_id)))throw invalid('request_id 不对');
   if(body.carded!==undefined&&typeof body.carded!=='boolean'||!quote&&body.carded===undefined)throw invalid('carded 要是 true 或 false');
-  return {requestId,project:text(body.project,{max:100,name:'project'}),carded:body.carded===true};
+  if(body.purpose!==undefined&&body.purpose!==null&&!PURPOSES.includes(body.purpose))throw invalid('purpose 要是 asset、shot、poster 或 other');
+  if(body.episode!==undefined&&body.episode!==null&&(!Number.isSafeInteger(body.episode)||body.episode<1||body.episode>10000))throw invalid('episode 要是 1–10000 的整数');
+  return {requestId,project:text(body.project,{max:100,name:'project'}),purpose:body.purpose??null,episode:body.episode??null,carded:body.carded===true};
  }
  async function prepare(kind,body,session,{quote}){
   if(!plain(body))throw invalid('请求体要是 JSON 对象');
   const base=common(body,{quote});
   if(kind==='image'){
-   only(body,['request_id','project','model','prompt','refs','ratio','count','based_on','carded']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','count','based_on','carded']);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const requested=body.model===undefined?IMAGE_LOGICAL:body.model;
    if(typeof requested!=='string'||requested!==IMAGE_LOGICAL&&!models.image.models.has(requested))throw invalid('没有这个出图模型');
@@ -237,7 +243,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
     units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
   if(kind==='video'){
-   only(body,['request_id','project','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded']);
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
    const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
@@ -255,7 +261,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
     units:{seconds:duration,resolution,requested_model:entry.id},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),
      ...first?{first_frame:{ref:first.ref,key:first.key,mime:first.mime,bytes:first.bytes}}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
-  only(body,['request_id','project','source',kind==='upscale'?'resolution':'region','carded']);
+  only(body,['request_id','project','purpose','episode','source',kind==='upscale'?'resolution':'region','carded']);
   const source=await resolveRef(body.source,session,'video');
   if(kind==='upscale'){
    const resolution=body.resolution??(models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0]);
@@ -306,7 +312,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    if(row.error_kind==='upstream_unavailable'&&row.kind==='video')error.alternatives=alternatives(row.model);
   }
   return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
-   ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,cost:costView(row),
+   ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,cost:costView(row),
    ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
    started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};
  }
@@ -398,6 +404,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
     const kind=error instanceof JubianGenError?error.kind:'network';
     const attempt={model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{}};
     attempts.push(attempt);mark(model,kind);store.update(id,{attempts_json:JSON.stringify(attempts)},['running']);
+    console.error(`[muse-gen] job ${id} attempt ${model} ${kind}${failureDetail(error)}`);
     if(!params.explicit&&!closed&&kind!=='aborted'&&models.image.moveOn.includes(kind))continue;
     if(kind==='source_failed')return finish(row,params,failure(row,params,'ref_missing',{attempts:attempts.slice(0,-1)}));
     return finish(row,params,{model,...failure({...row,model},params,kind,{attempts:attempts.slice(0,-1)})});
@@ -453,6 +460,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   }catch(error){
    const kind=error instanceof JubianGenError?error.kind:error?.name==='MediaKitError'?mediaKitKind(error):error?.name==='TosError'?'source_failed':'timeout';
    if(row.kind==='video')mark(row.model,kind);
+   console.error(`[muse-gen] job ${id} submit ${row.model} ${kind}${failureDetail(error)}`);
    return finish(row,params,failure(row,params,kind));
   }
   store.update(id,{upstream_task_id:taskId},['running']);
@@ -561,7 +569,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
   const id='gj_'+hex(),time=now();
-  const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,
+  const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
    params_json:JSON.stringify(job.params),created_at:time,started_at:time});

@@ -80,18 +80,19 @@ test('model table and settings validate strictly',()=>{
 
 test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
  const s=await setup(t);
- const body={request_id:'batch1-0',project:'剧A',prompt:PROMPT,carded:false};
+ const body={request_id:'batch1-0',project:'剧A',purpose:'shot',episode:3,prompt:PROMPT,carded:false};
  const first=await s.call('POST','/api/muse/gen/image',{body});
  assert.equal(first.status,202);assert.equal(first.body.state,'queued');assert.equal(first.body.request_id,'batch1-0');assert.match(first.body.job_id,/^gj_[0-9a-f]{24}$/);
  assert.equal(first.headers.get('cache-control'),'no-store');
  const done=await s.settled(first.body.job_id);
  assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.6-sunburst');assert.equal(done.prompt,PROMPT);assert.equal(done.project,'剧A');
+ assert.equal(done.purpose,'shot');assert.equal(done.episode,3);
  assert.deepEqual(done.outputs,[{ref:`go_${first.body.job_id.slice(3)}_0`,kind:'image'}]);
  assert.deepEqual(done.cost,{fen:5,yuan:'0.05',state:'estimated',basis:'剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）'});
  assert.equal(done.attempts,undefined);assert.match(done.started_at,/^\d{4}-\d{2}-\d{2}T/);assert.ok(done.finished_at);
  assert.match(s.tos.fetches[0].key,new RegExp(`^muse-gen/out/\\d{6}/${first.body.job_id}/0\\.png$`));
  const row=s.store.get(first.body.job_id);
- assert.equal(row.carded,0);assert.deepEqual(JSON.parse(row.units_json),{images:1,requested_model:'muse-image',tokens_in:82,tokens_out:229});
+ assert.equal(row.carded,0);assert.equal(row.purpose,'shot');assert.equal(row.episode,3);assert.deepEqual(JSON.parse(row.units_json),{images:1,requested_model:'muse-image',tokens_in:82,tokens_out:229});
  assert.doesNotMatch(row.params_json,/secret-prompt-text/,'the full prompt is dropped once the job ends');
  assert.equal(row.prompt_preview.length<=120,true);
  const again=await s.call('POST','/api/muse/gen/image',{body});
@@ -99,10 +100,13 @@ test('an image submit answers 202 at once, copies the URL result into our bucket
  const conflict=await s.call('POST','/api/muse/gen/image',{body:{...body,prompt:'别的'}});
  assert.equal(conflict.status,409);assert.equal(conflict.body.code,'request_conflict');
  assert.equal(s.jubian.calls.filter(c=>c.op==='images').length,1,'never sent twice');
- for(const bad of [{...body,request_id:'b2',extra:1},{...body,request_id:'b3',carded:'yes'},{...body,request_id:'b4',count:5},{...body,request_id:'has space'},{...body,request_id:'b5',ratio:'5:4'},{...body,request_id:'b6',refs:['gi_'+'0'.repeat(24)]}]){
+ for(const bad of [{...body,request_id:'b2',extra:1},{...body,request_id:'b3',carded:'yes'},{...body,request_id:'b4',count:5},{...body,request_id:'has space'},{...body,request_id:'b5',ratio:'5:4'},{...body,request_id:'b6',refs:['gi_'+'0'.repeat(24)]},
+  {...body,request_id:'b7',purpose:'banner'},{...body,request_id:'b8',episode:0},{...body,request_id:'b9',episode:1.5},{...body,request_id:'b10',episode:'3'},{...body,request_id:'b11',episode:10001}]){
   const answer=await s.call('POST','/api/muse/gen/image',{body:bad});assert.equal(answer.status,400,JSON.stringify(bad));assert.equal(answer.body.code,'invalid_request');assert.ok(answer.body.reason);
  }
  assert.equal((await s.call('POST','/api/muse/gen/image',{raw:'null'})).status,400);
+ const unlabeled=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'plain-1',prompt:PROMPT,carded:false,purpose:null}})).body.job_id);
+ assert.equal(unlabeled.project,null);assert.equal(unlabeled.purpose,null);assert.equal(unlabeled.episode,null);
 });
 
 test('muse-image walks the chain on supplier failures, sticks to the last good channel and returns to the head after the cool-down',async t=>{
