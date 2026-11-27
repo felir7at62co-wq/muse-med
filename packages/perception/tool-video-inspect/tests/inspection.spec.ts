@@ -610,6 +610,8 @@ it('retains an internal decode failure as partial OCR coverage after selecting v
       failed_timestamps_seconds: [1, 1.5], scanned_ranges: [
         { start_seconds: 0, end_seconds: 1 }, { start_seconds: 2, end_seconds: 4 },
       ] } })
+  expect(result.value).not.toHaveProperty('failure_code')
+  expect(result.value).not.toHaveProperty('next_action')
   expect(run.mock.calls.filter(call => call[1].includes('mjpeg'))).toHaveLength(4)
 }, 30_000)
 
@@ -729,6 +731,29 @@ it('contains malformed extraction and recoverable decode failures but stops miss
   expect((await h.ocr({ end_seconds: 2 })).value)
     .toMatchObject({ scan_status: 'failed', failure_code: 'ocr_engine_unavailable' })
   expect(run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toHaveLength(1)
+})
+
+it('classifies total frame extraction failure and gives recovery advice without process diagnostics', async () => {
+  const h = await setup({ ocrFrameIntervalSeconds: 0.5, ocrBatchFrames: 2 })
+  const original = Media.runMedia
+  const run = mockWindowsOcr()
+  run.mockImplementation(async (...args) => {
+    if (args[1].includes('mjpeg')) throw Error('Private frame extraction process detail')
+    return await original(...args)
+  })
+  const result = await h.ocr({ end_seconds: 2, raw_json_path: 'qa/extraction.json', merged_text_path: 'qa/extraction.txt' })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ scan_status: 'failed', text_status: 'indeterminate',
+    failure_code: 'frame_extraction_failed', next_action: expect.stringContaining('try a shorter range'),
+    coverage: { planned_frame_count: 4, processed_frame_count: 0, failed_frame_count: 4 } })
+  expect(JSON.stringify(result.content)).not.toContain('Private frame extraction process detail')
+  expect(run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toHaveLength(0)
+  const evidence = await readFile(join(h.root, 'qa/extraction.json'), 'utf8')
+  expect(JSON.parse(evidence)).toMatchObject({ failure_code: 'frame_extraction_failed', frames: [] })
+  expect(evidence).not.toContain('Private frame extraction process detail')
+  const report = await readFile(join(h.root, 'qa/extraction.txt'), 'utf8')
+  expect(report).toContain('No frames were extracted. Check that the source video plays')
+  expect(report).not.toContain('Private frame extraction process detail')
 })
 
 it('keeps whitespace OCR indeterminate and detects changed artifact readback', async () => {
@@ -1106,6 +1131,8 @@ it('reports an empty completed sample as OCR no-text evidence without invoking A
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(result.value).toMatchObject({ text_source: 'ocr', scan_status: 'complete', text_status: 'no_text_detected',
     segment_count: 0, persistent_text_count: 0 })
+  expect(result.value).not.toHaveProperty('failure_code')
+  expect(result.value).not.toHaveProperty('next_action')
   expect(h.ctx.tools.get('audio_transcribe')).toBeUndefined()
 }, 30_000)
 

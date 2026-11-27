@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "evidence_algorithm": "decoded-pts-spatial-v2",
+  "path": "fixture.mp4",
+  "source_version": "fixture-video-version",
+  "duration_seconds": 1,
+  "text_source": "ocr",
+  "language_requested": "auto",
+  "interval": {
+    "start_seconds": 0,
+    "end_seconds": 1
+  },
+  "scan_status": "failed",
+  "text_status": "indeterminate",
+  "coverage": {
+    "planned_frame_count": 1,
+    "processed_frame_count": 0,
+    "failed_frame_count": 1,
+    "frame_interval_seconds": 1,
+    "scanned_ranges": [],
+    "unscanned_ranges": [],
+    "failed_timestamps_seconds": [
+      0
+    ]
+  },
+  "frames": [],
+  "segments": [],
+  "failure_code": "frame_extraction_failed"
+}
