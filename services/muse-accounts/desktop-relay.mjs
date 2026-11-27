@@ -163,6 +163,15 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
    ws.on('pong',()=>{clearTimeout(desktop.pongDeadline);desktop.pongDeadline=undefined;});
   });
  }
+ /** Finish the handshake only to tell a desktop that its login is not valid: one `{type:'rejected', reason}` frame, then close 1008. Every released tunnel stops reconnecting on that frame. */
+ function refuse(req,socket,head,reason) {
+  if(closed){socket.destroy();return;}
+  wss.handleUpgrade(req,socket,head,ws=>{
+   const deadline=setTimeout(()=>ws.terminate(),ackTimeoutMs);deadline.unref();
+   ws.on('close',()=>clearTimeout(deadline));ws.on('error',()=>clearTimeout(deadline));
+   void send(ws,{type:'rejected',reason}).catch(()=>{}).finally(()=>ws.close(1008,'Login is not valid'));
+  });
+ }
  function online(desktop){return desktop?.ready&&validSession(desktop.session)&&desktop.ws.readyState===WebSocket.OPEN;}
  function active(session,deviceId) {
   const account=accountDesktops(session.id);
@@ -217,7 +226,7 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
   })().catch(()=>fail(state));return true;
  }
  return {
-  control,forward,upgrade,
+  control,forward,upgrade,refuse,
   devices,
   /** Authorize Host-only coordination for the exact online installation and its Desktop login session. */
   authorizeDevice:({session,deviceId})=>{const desktop=active(session,deviceId);return !!desktop&&desktop.session.token===session.token;},

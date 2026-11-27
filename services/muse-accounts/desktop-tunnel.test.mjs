@@ -8,6 +8,7 @@ import {WebSocket,WebSocketServer} from 'ws';
 
 import {fixture} from './desktop-test-fixture.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
+import {createAccountServer} from './gateway.mjs';
 
 test('website forwards the same desktop, private settings, binary uploads and video ranges',async t=>{
  const f=await fixture(t),upload=Buffer.alloc(190000,72),video=Buffer.alloc(155000,91);let mutations=0;
@@ -231,6 +232,20 @@ test('the pinned cloud computer connects and opens only for its owner account',a
  assert.equal(await(await fetch(`${f.base}/desktop/${cloudId}/`,{headers:{cookie:f.alice}})).text(),'OWNER CLOUD SESSION');
  const aliceDevices=await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json();
  assert.deepEqual(aliceDevices.devices.map(device=>[device.id,device.name,device.state]),[[cloudId,'云上 Muse','online']]);
+});
+
+test('a desktop without a valid login is told to stop, other paths keep 401, and refusals are limited per source',async t=>{
+ const f=await fixture(t,{},false,{desktopRefusedRatePerMinute:2});
+ const ws=f.base.replace('http:','ws:');
+ const refusedStatus=path=>new Promise((resolve,reject)=>{const socket=new WebSocket(ws+path,{headers:{origin:f.origin}});socket.on('unexpected-response',(req,res)=>{resolve([res.statusCode,res.headers['retry-after']]);req.destroy();});socket.on('open',()=>reject(Error('opened')));socket.on('error',()=>{});});
+ assert.deepEqual(await refusedStatus('/api/desktop/elsewhere'),[401,undefined]);
+ const socket=new WebSocket(ws+'/api/desktop/connect',{headers:{origin:f.origin,cookie:'__Host-muse=expired'}});const frames=[];socket.on('message',bytes=>frames.push(JSON.parse(bytes.toString())));
+ const [code]=await once(socket,'close');
+ assert.deepEqual({frames,code},{frames:[{type:'rejected',reason:'login-invalid'}],code:1008});
+ assert.deepEqual(await refusedStatus('/api/desktop/connect'),[429,'60'],'the third refusal from one source within a minute');
+ const states=[];await f.desktop(f.alice,(_req,res)=>res.end('ok'),randomUUID(),{onState:state=>states.push(state)});
+ assert.ok(states.includes('online'),'a valid login from the same source still connects');
+ for(const desktopRefusedRatePerMinute of [0,1.5,10001,NaN])assert.throws(()=>createAccountServer({desktopRefusedRatePerMinute}),/Invalid refused desktop handshake rate/);
 });
 
 test('a cloud computer owner must be a gateway account id and a device installation id',()=>{
