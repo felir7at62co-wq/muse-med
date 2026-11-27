@@ -27,10 +27,12 @@ function decodeChunk(message,maximum) {
 
 /**
  * Create a relay without listening on another port. Every desktop and browser is authenticated by the gateway.
- * @param {object} options Account store, session validity and bounded transfer settings.
+ * @param {object} options Account store, session validity, bounded transfer settings and the optional `cloudDevice`
+ * `{deviceId,ownerAccountId}`: the owner's cloud computer, which only that account may connect and therefore open.
  * @returns {object} Upgrade, forwarding and revocation operations owned by the gateway lifetime.
  */
-export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now,chunkBytes=32768,ackTimeoutMs=15000,maxRequests=64,maxControlBytes=262144,maxUploadBytes=1073741824,heartbeatIntervalMs=15000,heartbeatTimeoutMs=30000,maxDevices=20}) {
+export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now,chunkBytes=32768,ackTimeoutMs=15000,maxRequests=64,maxControlBytes=262144,maxUploadBytes=1073741824,heartbeatIntervalMs=15000,heartbeatTimeoutMs=30000,maxDevices=20,cloudDevice}) {
+ if(cloudDevice!==undefined&&(!validDeviceId(cloudDevice?.deviceId)||typeof cloudDevice.ownerAccountId!=='string'||!/^[a-f0-9]{16}$/.test(cloudDevice.ownerAccountId)))throw Error('Invalid cloud computer owner');
  for(const [name,value,min,max]of [['chunkBytes',chunkBytes,1024,32768],['ackTimeoutMs',ackTimeoutMs,100,120000],['maxRequests',maxRequests,1,1024],['maxControlBytes',maxControlBytes,65536,1048576],['maxUploadBytes',maxUploadBytes,1,1099511627776],['heartbeatIntervalMs',heartbeatIntervalMs,100,120000],['heartbeatTimeoutMs',heartbeatTimeoutMs,100,120000]])if(!Number.isSafeInteger(value)||value<min||value>max)throw Error('Invalid desktop '+name);
  const wss=new WebSocketServer({noServer:true,maxPayload:maxControlBytes,perMessageDeflate:false});
  const desktops=new Map();
@@ -77,6 +79,11 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
    if(msg?.type!=='connect'||msg.version!==1||!validDeviceId(msg.deviceId))throw Error('Invalid desktop handshake');
    const name=msg.deviceName??`电脑 · ${msg.deviceId.slice(0,8)}`,platform=msg.platform??'unknown';
    if(typeof name!=='string'||!name.trim()||name.length>80||/[\x00-\x1f\x7f]/.test(name)||!['win32','darwin','linux','unknown'].includes(platform))throw Error('Invalid desktop metadata');
+   // The cloud computer carries its owner's full authority; another account signed in on it must not see or open it.
+   if(cloudDevice&&msg.deviceId===cloudDevice.deviceId&&desktop.accountId!==cloudDevice.ownerAccountId){
+    console.error(`MUSE refused the cloud computer for account ${desktop.accountId}`);
+    await send(desktop.ws,{type:'rejected',reason:'device-not-allowed'}).catch(()=>{});disconnect(desktop);return;
+   }
    const account=accountDesktops(desktop.accountId)??new Map(),existing=account.get(msg.deviceId);
    if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing);}
    desktop.deviceId=msg.deviceId;desktop.name=name;desktop.platform=platform;

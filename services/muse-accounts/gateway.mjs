@@ -567,6 +567,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  for(const name of ['MUSE_ZHIPU_DIRECT_TOKEN_MS','MUSE_ZHIPU_DIRECT_REQUEST_MS','MUSE_ZHIPU_DIRECT_CHECK_MS','MUSE_ZHIPU_DIRECT_GRACE_MS','MUSE_USAGE_RATE_PER_MINUTE'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; Desktop direct model access and its usage reports were removed');
  const modelCatalog=resolvePublicModelCatalog(process.env);
  const desktopRelayOptions=process.env.MUSE_DESKTOP_MAX_DEVICES===undefined?{}:{maxDevices:Number(process.env.MUSE_DESKTOP_MAX_DEVICES)};
+ // With both the owner account and the cloud computer configured, only the owner may connect or open that computer.
+ if(process.env.MUSE_OWNER_ACCOUNT_ID!==undefined&&process.env.MUSE_CLOUD_BOT_DEVICE_ID!==undefined)desktopRelayOptions.cloudDevice={deviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID,ownerAccountId:process.env.MUSE_OWNER_ACCOUNT_ID};
  const workspaceMode=process.env.MUSE_WORKSPACE_MODE||'desktop';
  const studioConfig=await loadStudioConfig(process.env.MUSE_STUDIO_CONFIG);
  const studioRuntime=studioConfig?await createStudioRuntime(studioConfig,{publicOrigin:process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn'}):undefined;

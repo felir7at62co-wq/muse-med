@@ -15,7 +15,7 @@ import {applyBridgeDesktopCompatibility} from '../../third_party/plugins/compati
 const repository=fileURLToPath(new URL('../../',import.meta.url));
 
 async function listen(server){server.listen(0,'127.0.0.1');await once(server,'listening');return `http://127.0.0.1:${server.address().port}`;}
-/** @param {object} t Awaited cleanup owner. @param {object} desktopRelayOptions Relay settings. @param {boolean} browserOrigin Use the bound loopback origin for Chromium. @returns {Promise<object>} Authenticated test clients and temporary Host factory. */
+/** @param {object} t Awaited cleanup owner. @param {object|((store:object)=>object)} desktopRelayOptions Relay settings, or a function of the store holding alice and bob. @param {boolean} browserOrigin Use the bound loopback origin for Chromium. @returns {Promise<object>} Authenticated test clients and temporary Host factory. */
 export async function fixture(t,desktopRelayOptions={},browserOrigin=false){
  const root=await mkdtemp(join(tmpdir(),'muse-real-desktop-')),tunnels=[],servers=[],wsServers=[];
  t.after(async()=>{await Promise.allSettled(tunnels.map(x=>x.stop()));for(const wss of wsServers){for(const ws of wss.clients)ws.terminate();await new Promise(r=>wss.close(r));}for(const server of servers){server.closeAllConnections();await new Promise(r=>server.close(r));}await rm(join(root,'plugin/node_modules'),{force:true});await rm(root,{recursive:true,force:true});});
@@ -24,7 +24,7 @@ export async function fixture(t,desktopRelayOptions={},browserOrigin=false){
  const {createMuseDesktopTunnel}=await import(pathToFileURL(join(plugin,'lib/muse-desktop-tunnel.mjs')).href);
  const store=await openStore(join(root,'accounts.json'));await store.create('alice','password');await store.create('bob','password');
  const listener=http.createServer();servers.push(listener);const base=await listen(listener);
- const origin=browserOrigin?base:'https://muse.test',gateway=createAccountServer({store,workspaceMode:'desktop',publicOrigin:origin,desktopRelayOptions});
+ const origin=browserOrigin?base:'https://muse.test',gateway=createAccountServer({store,workspaceMode:'desktop',publicOrigin:origin,desktopRelayOptions:typeof desktopRelayOptions==='function'?desktopRelayOptions(store):desktopRelayOptions});
  // The already-bound listener supplies an exact origin without releasing a reserved port.
  for(const event of ['request','upgrade','close'])for(const handler of gateway.listeners(event))listener.on(event,handler);
  async function login(username){const r=await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'password'}),redirect:'manual'});assert.equal(r.status,303);return r.headers.get('set-cookie').split(';')[0];}

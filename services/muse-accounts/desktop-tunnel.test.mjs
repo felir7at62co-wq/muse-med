@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {WebSocket,WebSocketServer} from 'ws';
 
 import {fixture} from './desktop-test-fixture.mjs';
+import {createDesktopRelay} from './desktop-relay.mjs';
 
 test('website forwards the same desktop, private settings, binary uploads and video ranges',async t=>{
  const f=await fixture(t),upload=Buffer.alloc(190000,72),video=Buffer.alloc(155000,91);let mutations=0;
@@ -213,4 +214,27 @@ test('a rejected additional installation leaves the admitted computer usable',as
  assert.equal(await(await fetch(`${f.base}/desktop/${first.deviceId}/`,{headers:{cookie:f.alice}})).text(),'ADMITTED');
  const devices=(await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json()).devices;
  assert.equal(devices.length,1);assert.equal(devices[0].state,'online');
+});
+
+test('the pinned cloud computer connects and opens only for its owner account',async t=>{
+ const cloudId=randomUUID(),refused=[];
+ const f=await fixture(t,store=>({cloudDevice:{deviceId:cloudId,ownerAccountId:store.list().find(account=>account.username==='alice').id}}));
+ t.mock.method(console,'error',message=>{refused.push(String(message));});
+ const states=[];
+ await assert.rejects(f.desktop(f.bob,(_req,res)=>res.end('BOB ON THE CLOUD COMPUTER'),cloudId,{onState:state=>states.push(state)}));
+ assert.ok(states.includes('rejected'));
+ assert.deepEqual(refused,[`MUSE refused the cloud computer for account ${f.store.list().find(account=>account.username==='bob').id}`]);
+ const bobDevices=await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.bob}})).json();
+ assert.deepEqual(bobDevices.devices,[]);
+ assert.equal((await fetch(`${f.base}/desktop/${cloudId}/`,{headers:{cookie:f.bob}})).status,404);
+ await f.desktop(f.alice,(_req,res)=>res.end('OWNER CLOUD SESSION'),cloudId,{deviceName:'云上 Muse',platform:'linux'});
+ assert.equal(await(await fetch(`${f.base}/desktop/${cloudId}/`,{headers:{cookie:f.alice}})).text(),'OWNER CLOUD SESSION');
+ const aliceDevices=await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json();
+ assert.deepEqual(aliceDevices.devices.map(device=>[device.id,device.name,device.state]),[[cloudId,'云上 Muse','online']]);
+});
+
+test('a cloud computer owner must be a gateway account id and a device installation id',()=>{
+ for(const cloudDevice of [{deviceId:'not-a-device',ownerAccountId:'a1b2c3d4e5f60718'},{deviceId:randomUUID(),ownerAccountId:'ALICE'},{deviceId:randomUUID()},null]){
+  assert.throws(()=>createDesktopRelay({store:{},validSession:()=>true,publicOrigin:'https://muse.test',cloudDevice}),/Invalid cloud computer owner/);
+ }
 });
