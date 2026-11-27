@@ -303,8 +303,10 @@ describe('continuable activation capacity', () => {
       const first = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
       await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })).rejects.toMatchObject({ code: 'ACTIVATION_LIMIT_REACHED' })
       await subagentConfigs.get(ctx)!.update({ maxActiveSubagents: 2 })
+      expect(ctx.subagents.capacityOf(parent)).toEqual({ limit: 2, occupied: 1, available: 1 })
       const second = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
       await subagentConfigs.get(ctx)!.update({ maxActiveSubagents: 1 })
+      expect(ctx.subagents.capacityOf(parent)).toEqual({ limit: 1, occupied: 2, available: 0 })
       expect(ctx.agents.get(first.childId)).toBeDefined()
       expect(ctx.agents.get(second.childId)).toBeDefined()
       await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })).rejects.toMatchObject({ code: 'ACTIVATION_LIMIT_REACHED' })
@@ -356,6 +358,8 @@ describe('continuable activation capacity', () => {
       await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
       const nested = await ctx.subagents.startActivation({ ...startSpec(child, 'fork'), delivery: 'parent' })
       const sibling = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+      expect(ctx.subagents.capacityOf(child)).toEqual({ limit: 3, occupied: 3, available: 0 })
+      expect(ctx.subagents.capacityOf(other)).toEqual({ limit: 3, occupied: 0, available: 3 })
       await expect(ctx.subagents.startActivation({ ...startSpec(ctx.agents.get(nested.childId)!), delivery: 'parent' }))
         .rejects.toMatchObject({ code: 'ACTIVATION_LIMIT_REACHED' })
       await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' }))
@@ -391,10 +395,15 @@ describe('continuable activation capacity', () => {
     const rejected = expect(starting).rejects.toThrow('creation failed')
     try {
       await entered.promise
-      await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })).rejects.toMatchObject({ code: 'ACTIVATION_LIMIT_REACHED' })
+      expect(ctx.subagents.capacityOf(parent)).toEqual({ limit: 1, occupied: 1, available: 0 })
+      await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })).rejects.toMatchObject({
+        code: 'ACTIVATION_LIMIT_REACHED',
+        message: expect.stringContaining('1/1 slots occupied or reserved. No child started.') as string,
+      })
       expect(createSpy).toHaveBeenCalledTimes(1)
       release.resolve(undefined)
       await rejected
+      expect(ctx.subagents.capacityOf(parent)).toEqual({ limit: 1, occupied: 0, available: 1 })
       createSpy.mockRestore()
       const replacement = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
       await waitNoActivation(ctx, replacement.childId)

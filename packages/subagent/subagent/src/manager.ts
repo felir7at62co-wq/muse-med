@@ -42,7 +42,7 @@ import type { SubagentCatalogEntry, SubagentIdentityProjection } from './project
 import { SubagentRunId } from './types.ts'
 import type {
   ContinuableCreateRequest, ContinuableCreateSpec, SubagentInterruptAuthority,
-  SubagentActivationSpec, SubagentActivation, SubagentMemberNames, SubagentStartRequest, SubagentRun,
+  SubagentActivationSpec, SubagentActivation, SubagentCapacity, SubagentMemberNames, SubagentStartRequest, SubagentRun,
   SubagentSendMessageOptions, SubagentResult, SubagentRunInfo, ResolvedSubagentStartRequest,
 } from './types.ts'
 import { attachStructuredRuntime } from './structured.ts'
@@ -836,6 +836,13 @@ export class SubagentManager {
       this.rootPools.set(parent, pool)
     }
     return pool
+  }
+
+  /** Read the caller's exact tree pool without creating one. */
+  capacityOf(caller: Agent): SubagentCapacity {
+    const occupied = this.rootPools.get(this.rootOf(caller))?.occupied ?? 0
+    const limit = this.maxActiveSubagents()
+    return { limit, occupied, available: Math.max(0, limit - occupied) }
   }
 
   /** Perform one tracked materialization through publication or rollback. */

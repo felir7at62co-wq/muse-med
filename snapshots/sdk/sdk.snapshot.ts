@@ -1705,10 +1705,18 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       }
       if (scenario.name === 'subagent-activation-limit') {
         expect(ordered).toHaveLength(2)
-        const denied = records(ordered[0]!.content).find(record => record.type === 'tool/result'
-          && JSON.stringify(record).includes('call_over_capacity'))
+        const parentResults = records(ordered[0]!.content).filter(record => record.type === 'tool/result')
+        const preflight = parentResults.findIndex(record => JSON.stringify(record).includes('call_capacity'))
+        const deniedIndex = parentResults.findIndex(record => JSON.stringify(record).includes('call_over_capacity'))
+        expect(preflight).toBeGreaterThanOrEqual(0)
+        expect(deniedIndex).toBeGreaterThan(preflight)
+        expect(parentResults[preflight]).toMatchObject({ data: {
+          message: { content: [{ type: 'text' }, { type: 'text', text: 'Subagent slots: 1/1 occupied or reserved, 0 available.' }], isError: false },
+        } })
+        const denied = parentResults[deniedIndex]
         expect(denied).toMatchObject({ data: {
-          message: { content: [{ type: 'text', text: expect.stringContaining('subagent limit reached (active child limit: 1)') }], isError: true },
+          message: { content: [{ type: 'text', text: expect.stringContaining('1/1 slots occupied or reserved. No child started.') }], isError: true },
+          error: { name: 'SubagentError', code: 'ACTIVATION_LIMIT_REACHED' },
         } })
       }
       if (scenario.name === 'tool-error-details') {

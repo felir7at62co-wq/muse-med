@@ -6,7 +6,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
-import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
+import type { SubagentCapacity, SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 
 
 type ListAgentsStatus = 'running' | 'inactive' | 'corrupt' | 'unsupported' | 'unavailable'
@@ -16,6 +16,7 @@ interface ListAgentsEntry {
   readonly name: string
   readonly status: ListAgentsStatus
   readonly description?: string
+  readonly capacity?: SubagentCapacity
 }
 
 /** Report turn activity without exposing whether the child is loaded. */
@@ -66,15 +67,30 @@ export function registerListAgents(ctx: Context): ToolDefinition {
             name: { type: 'string', required: true },
             status: { type: 'string', required: true, enum: ['running', 'inactive', 'corrupt', 'unsupported', 'unavailable'] },
             description: { type: 'string' },
+            capacity: {
+              type: 'object', description: 'Point-in-time subagent slots for the tree, on the root row.', additionalProperties: false,
+              properties: {
+                limit: { type: 'integer', required: true },
+                occupied: { type: 'integer', required: true, description: 'Slots held by starting, resident, and stopping children.' },
+                available: { type: 'integer', required: true },
+              },
+            },
           },
         },
       },
-      render: (_args, entries) => [{
-        type: 'text',
-        text: entries.map(entry =>
+      render: (_args, entries) => {
+        const roster = entries.map(entry =>
           `${entry.name} [${entry.status}]${entry.description === undefined ? '' : ` — ${entry.description}`}`,
-        ).join('\n'),
-      }],
+        ).join('\n')
+        const capacity = entries[0]?.capacity
+        return [
+          { type: 'text', text: roster },
+          ...capacity === undefined ? [] : [{
+            type: 'text' as const,
+            text: `Subagent slots: ${capacity.occupied}/${capacity.limit} occupied or reserved, ${capacity.available} available.`,
+          }],
+        ]
+      },
     },
     async execute(_args, exec) {
       const parent = exec.agent
@@ -85,7 +101,7 @@ export function registerListAgents(ctx: Context): ToolDefinition {
       const root = ctx.subagents.rootOf(parent)
       const entries = await ctx.subagents.listDescendants(root.id, exec.signal)
       return [
-        { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent' },
+        { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent', capacity: ctx.subagents.capacityOf(parent) },
         ...entries
           .map(entry => project(ctx.agents, entry))
           .filter(entry => entry !== undefined),

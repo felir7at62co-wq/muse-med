@@ -15,16 +15,20 @@ import type { SubagentResult, SubagentRun, SubagentRunId } from './types.ts'
 export class ActivationPool {
   private readonly slots = new Set<symbol>()
 
+  /** Slots held from admission through cleanup, including unpublished startup. */
+  get occupied(): number { return this.slots.size }
+
   /**
    * Reserve before reconstruction; release also tolerates unpublished rollback.
    * @param capacity - the maximum simultaneous activations in this pool.
    * @returns an idempotent slot release.
    */
   reserve(capacity: number): () => void {
-    if (this.slots.size >= capacity) {
+    const occupied = this.occupied
+    if (occupied >= capacity) {
       throw new SubagentError(
-        `subagent limit reached (active child limit: ${capacity}); wait for an existing child to finish `
-        + 'or complete this work with the current agents',
+        `subagent limit reached: ${occupied}/${capacity} slots occupied or reserved. No child started. `
+        + 'Use list_agents to check capacity, then retry the same request after a slot opens.',
         'ACTIVATION_LIMIT_REACHED',
       )
     }

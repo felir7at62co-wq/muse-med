@@ -140,6 +140,18 @@ Spawn alone supports an independent `agentPreset`; omission and fork inherit the
 A local child has a durable Session and at most one live activation. The manager reserves identity and capacity, prepares the child through its backend, and owns input admission, cold resume, and child-first disposal. The activation result settles after resource release and completion notification. Disposal reports cleanup failure separately without replacing a captured result. Structured capture closes input for that activation; a later cold resume does not inherit the output schema.
 
 ```ts type-equiv
+/** Point-in-time admission counts for one live subagent tree. */
+interface SubagentCapacity {
+  /** The currently configured per-tree limit. */
+  readonly limit: number
+  /** Slots held by startup, resident children, or teardown. May exceed a recently lowered limit. */
+  readonly occupied: number
+  /** Open slots at observation time, without reserving one. */
+  readonly available: number
+}
+```
+
+```ts type-equiv
 /**
  * What the continuation manager asks a provider for while materializing one
  * continuable child's FIRST activation. The manager has already reserved the
@@ -471,6 +483,14 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
  * @throws when the caller or its runtime owner is unavailable.
  */
 rootOf(caller: Agent): Agent
+
+/**
+ * Observe the admission pool used by the caller's current subagent tree.
+ * @param caller - exact live Agent whose ancestry selects the tree.
+ * @returns current configured limit, occupied slots, and capacity available at observation time.
+ * @throws when the caller or its runtime owner is unavailable.
+ */
+capacityOf(caller: Agent): SubagentCapacity
 
 /**
  * Report the model-facing names of a live tree member and its direct creator.
