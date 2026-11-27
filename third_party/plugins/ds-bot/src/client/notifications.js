@@ -50,7 +50,7 @@ export function NotificationWatcher({ useSessions, useSessionStatus, useRoster, 
   useEffect(() => {
     const prefs = prefsNow()
     const open = document.hasFocus?.() !== false && document.visibilityState !== 'hidden'
-    const rows = notificationRows({ statuses, roster, approvals: work.approvals })
+    const rows = notificationRows({ statuses, roster, approvals: work.approvals, userWaits: work.userWaits })
     const next = new Map()
     for (const row of rows) {
       const { id, sessionId, name, group, status: after } = row

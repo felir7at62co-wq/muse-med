@@ -1,4 +1,4 @@
-import { createElement as h, Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, runStatsOf, usageOf } from './text.js'
 import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
@@ -23,6 +23,8 @@ import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, pla
 import { TerminalCards } from './terminal-cards.js'
 import { BackgroundAvatar, botBackgroundSources, groupBackgroundSources } from './background-panel.js'
 import { FilesTree } from './files-tree.js'
+import { Elapsed } from './cells.js'
+import { botWaitRows } from './wait-status.js'
 
 // Muse: a row of tabs sits under the Bot's name and each tab's content shows under it: the
 // details, the Bot's browser, the computer, or a slot another plugin fills — the asset library
@@ -330,6 +332,9 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   const bot = owner
   const running = useSessionStatus(map => map.get(part)?.running === true)
   const awaitingInput = useSessionStatus(map => map.get(part)?.pendingInteraction !== undefined)
+  const waitsRaw = useWork(work => JSON.stringify([work.waiting?.[bot?.id] ?? null, work.userWaits?.[bot?.id] ?? []]))
+  const [waits, userWaits] = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
+  const waitRows = botWaitRows(waits, userWaits)
   const completedAt = useWork(work => work.completed?.[part])
   const turns = useWork(work => work.turns)
   const doing = useActivity(map => map[bot?.id ?? sessionId])
@@ -398,7 +403,7 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
     ? () => { void Promise.resolve(elsewhere[key]()).catch(failure => setError(failure?.message ?? String(failure))) }
     : () => setTab(key))
   const face = bot ? h(DetailsAvatar, { bot, main: isMainBot, running, activity: doing,
-    awaitingInput: awaitingInput || roster.questions?.[part] !== undefined, completedAt }) : null
+    awaitingInput: awaitingInput || userWaits.length > 0 || roster.questions?.[part] !== undefined, completedAt }) : null
   const avatar = !bot ? h(MemberPile, { room, roster })
     : roster.readOnly ? face : h(LookPicker, { bot, actions, run }, face)
   const identity = h(Fragment, null,
@@ -446,6 +451,10 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
         ...(slot === TAB_SLOTS.data ? { platform: platformId, openPlatform: platform => actions.openDataPlatform(sessionId, platform) } : {}),
       })) : null,
       bot && tab === 'details' ? [
+        waitRows.length === 0 ? null : h('div', { key: 'waits' },
+          h('div', { className: 'bt-section-title' }, t('Waiting for')),
+          h('ul', { className: 'bt-bot-waits' }, waitRows.map(row =>
+            h('li', { key: row.key }, row.label, Number.isFinite(row.since) ? h(Elapsed, { at: row.since }) : null)))),
         h(BotSessions, {
           key: 'sessions', bot, part, roster, run, useSessions, actions,
           running: roster.partsRunning, readOnly: roster.readOnly,

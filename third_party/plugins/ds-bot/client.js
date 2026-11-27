@@ -156,6 +156,13 @@ var JA = {
   "Main Bot": "メイン Bot",
   "Working": "実行中",
   "Waiting for your answer": "回答待ち",
+  "Still waiting for your answer": "回答を待ち続けています",
+  "Waiting for": "待機状況",
+  "{name} is still working": "{name} は実行中です",
+  "{name} returned a result": "{name} が結果を返しました",
+  "{name} ended without handing back": "{name} は結果を返さず終了しました",
+  "{name} has no confirmed run status": "{name} の実行状況を確認できません",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "{names} の応答待ち",
   "Unread activity": "未読あり",
   "Not read yet": "未読",
@@ -2725,6 +2732,13 @@ var KO = {
   "Main Bot": "메인 Bot",
   Working: "작업 중",
   "Waiting for your answer": "답변 대기 중",
+  "Still waiting for your answer": "아직 답변을 기다리는 중",
+  "Waiting for": "대기 상태",
+  "{name} is still working": "{name} 님이 아직 작업 중입니다",
+  "{name} returned a result": "{name} 님이 결과를 반환했습니다",
+  "{name} ended without handing back": "{name} 님이 결과를 전달하지 않고 종료했습니다",
+  "{name} has no confirmed run status": "{name} 님의 실행 상태가 확인되지 않았습니다",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "{names} 응답 대기 중",
   "Unread activity": "읽지 않은 활동",
   "Not read yet": "안 읽음",
@@ -5335,6 +5349,13 @@ var ES = {
   "Main Bot": "Bot principal",
   Working: "En curso",
   "Waiting for your answer": "Esperando tu respuesta",
+  "Still waiting for your answer": "Sigue esperando tu respuesta",
+  "Waiting for": "Estado de espera",
+  "{name} is still working": "{name} sigue trabajando",
+  "{name} returned a result": "{name} devolvió un resultado",
+  "{name} ended without handing back": "{name} terminó sin entregar el resultado",
+  "{name} has no confirmed run status": "El estado de {name} no está confirmado",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "Esperando a {names}",
   "Unread activity": "Actividad sin leer",
   "Not read yet": "No leído",
@@ -7944,6 +7965,13 @@ var FR = {
   "Main Bot": "Bot principal",
   "Working": "En cours",
   "Waiting for your answer": "Attend votre réponse",
+  "Still waiting for your answer": "Attend toujours votre réponse",
+  "Waiting for": "État de l’attente",
+  "{name} is still working": "{name} travaille encore",
+  "{name} returned a result": "{name} a transmis un résultat",
+  "{name} ended without handing back": "{name} a terminé sans transmettre de résultat",
+  "{name} has no confirmed run status": "L’état de {name} reste à confirmer",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "En attente de {names}",
   "Unread activity": "Activité non lue",
   "Not read yet": "Non lu",
@@ -10513,6 +10541,13 @@ var DE = {
   "Main Bot": "Haupt-Bot",
   Working: "Arbeitet",
   "Waiting for your answer": "Wartet auf deine Antwort",
+  "Still waiting for your answer": "Wartet weiterhin auf deine Antwort",
+  "Waiting for": "Wartestatus",
+  "{name} is still working": "{name} arbeitet noch",
+  "{name} returned a result": "{name} hat ein Ergebnis zurückgegeben",
+  "{name} ended without handing back": "{name} wurde ohne Ergebnis beendet",
+  "{name} has no confirmed run status": "Der Status von {name} ist unbestätigt",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "Wartet auf {names}",
   "Unread activity": "Ungelesene Aktivität",
   "Not read yet": "Ungelesen",
@@ -13097,6 +13132,13 @@ var ZH = {
   Working: "进行中",
   "A new reply is waiting": "有一条新回复",
   "Waiting for your answer": "等你回答",
+  "Still waiting for your answer": "仍在等你回答",
+  "Waiting for": "等待状态",
+  "{name} is still working": "{name} 还在运行",
+  "{name} returned a result": "{name} 已交回结果",
+  "{name} ended without handing back": "{name} 已结束，未交回",
+  "{name} has no confirmed run status": "{name} 的运行状态未确认",
+  "{first} · +{count}": "{first} · +{count}",
   "Waiting for {names}": "等 {names} 交回",
   "Unread activity": "有未读",
   "Not read yet": "未读",
@@ -17801,6 +17843,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is(.bt-pane,.bt-panel)::befo
 .bt-kv{display:flex;justify-content:space-between;gap:8px;font-size:12px;line-height:20px;color:var(--bt-ink-2)}
 .bt-kv span:last-child{color:var(--bt-ink);font-variant-numeric:tabular-nums}
 .bt-run-stats{display:flex;flex-wrap:wrap;justify-content:center;gap:0 6px;margin-top:-6px;font-size:12px;line-height:18px;color:var(--bt-ink-2);font-variant-numeric:tabular-nums}
+.bt-bot-waits{display:grid;gap:4px;margin:0;padding:0;list-style:none;font-size:13px;line-height:18px;color:var(--bt-ink-2);overflow-wrap:anywhere}
+.bt-bot-waits li>span{margin-inline-start:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bt-run-sep{color:var(--bt-ink-3)}
 .bt-danger{color:var(--bt-danger)}
 
@@ -34259,6 +34303,31 @@ button.bt-ft-row:hover{background:var(--bt-hover)}
 .bt-ft-note{min-height:28px;display:flex;align-items:center;font-size:12px;color:var(--bt-ink-3)}
 `;
 
+// src/client/wait-status.js
+var childMessages = {
+  running: "{name} is still working",
+  returned: "{name} returned a result",
+  ended: "{name} ended without handing back",
+  unknown: "{name} has no confirmed run status"
+};
+function botWaitRows(wait, userWaits = []) {
+  const rows2 = userWaits.map((card) => ({
+    key: `user:${card.sessionId}:${card.id}`,
+    label: t(card.overdue ? "Still waiting for your answer" : "Waiting for your answer"),
+    since: card.askedAt
+  }));
+  for (const child of wait?.childRuns ?? []) {
+    const message = childMessages[child.state] ?? childMessages.unknown;
+    rows2.push({ key: `child:${child.id}`, label: t(message, { name: child.name }), since: child.since });
+  }
+  return rows2;
+}
+function botWaitPreview(rows2) {
+  if (rows2.length === 0) return "";
+  const first = rows2[0].label;
+  return rows2.length === 1 ? first : t("{first} · +{count}", { first, count: rows2.length - 1 });
+}
+
 // src/client/details-drawer.js
 var import_react47 = require("react");
 var TAB_SLOTS = { data: "bot.drawer.data" };
@@ -34646,6 +34715,9 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
   const bot = owner;
   const running = useSessionStatus((map) => map.get(part)?.running === true);
   const awaitingInput = useSessionStatus((map) => map.get(part)?.pendingInteraction !== void 0);
+  const waitsRaw = useWork((work) => JSON.stringify([work.waiting?.[bot?.id] ?? null, work.userWaits?.[bot?.id] ?? []]));
+  const [waits, userWaits] = (0, import_react47.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
+  const waitRows = botWaitRows(waits, userWaits);
   const completedAt = useWork((work) => work.completed?.[part]);
   const turns = useWork((work) => work.turns);
   const doing = useActivity((map) => map[bot?.id ?? sessionId]);
@@ -34749,7 +34821,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
     main: isMainBot,
     running,
     activity: doing,
-    awaitingInput: awaitingInput || roster.questions?.[part] !== void 0,
+    awaitingInput: awaitingInput || userWaits.length > 0 || roster.questions?.[part] !== void 0,
     completedAt
   }) : null;
   const avatar = !bot ? (0, import_react47.createElement)(MemberPile, { room: room2, roster }) : roster.readOnly ? face : (0, import_react47.createElement)(LookPicker, { bot, actions, run: run2 }, face);
@@ -34831,6 +34903,12 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
         ...slot === TAB_SLOTS.data ? { platform: platformId, openPlatform: (platform) => actions.openDataPlatform(sessionId, platform) } : {}
       })) : null,
       bot && tab === "details" ? [
+        waitRows.length === 0 ? null : (0, import_react47.createElement)(
+          "div",
+          { key: "waits" },
+          (0, import_react47.createElement)("div", { className: "bt-section-title" }, t("Waiting for")),
+          (0, import_react47.createElement)("ul", { className: "bt-bot-waits" }, waitRows.map((row) => (0, import_react47.createElement)("li", { key: row.key }, row.label, Number.isFinite(row.since) ? (0, import_react47.createElement)(Elapsed, { at: row.since }) : null)))
+        ),
         (0, import_react47.createElement)(BotSessions, {
           key: "sessions",
           bot,
@@ -35455,23 +35533,36 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   const tile = main;
   const im = links?.get(id);
   const approval = useApproval(useWork, (entry) => entry.botId === id);
-  const alert = roster.questions?.[part] !== void 0 || approval;
+  const waitsRaw = useWork ? useWork((work) => JSON.stringify([work.waiting?.[id] ?? null, work.userWaits?.[id] ?? []])) : "[null,[]]";
+  const [waits, userWaits] = (0, import_react51.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
+  const waitRows = botWaitRows(waits, userWaits);
+  const waitPreview = botWaitPreview(waitRows);
+  const alert = userWaits.length > 0 || roster.questions?.[part] !== void 0 || approval;
   const doing = useActivity((map) => map[id]);
   const groups = useGroupWork(useWork, (rooms) => Object.entries(rooms).flatMap(([roomId, entries2]) => entries2.filter((entry) => entry.botId === id).map((entry) => ({ id: roomId, ...doingOf(entry) }))));
   const away = !running && groups.length > 0;
   const state = botState(running || away, doing, alert);
   const runningLine = running && doing ? doingLine(doing) : null;
   const awayLine = away ? workLine(roster.roomsById[groups[0].id]?.name ?? t("a group chat"), groups[0], groups.length - 1) : null;
-  const waitsRaw = useWork ? useWork((work) => JSON.stringify(work.waiting?.[id] ?? null)) : "null";
-  const waits = (0, import_react51.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
-  const waitsFor = state === "waiting" ? waitingFor(roster, waits) : "";
+  const waitsFor = !waitPreview && state === "waiting" ? waitingFor(roster, waits) : "";
   if (bot.hidden && !active && !main) return null;
   const onContextMenu = (event) => {
     event.preventDefault();
     actions.openMenu({ kind: "bot", id, x: event.clientX, y: event.clientY });
   };
   const pinned = bot.pinned === true && !tile;
-  const label = [bot.name, main ? t("Main Bot") : "", imLabel(im), pinned ? t("Pinned") : "", running || away ? t("Working") : "", waitsFor, approval ? t("Waiting for your approval") : alert ? t("Waiting for your answer") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
+  const answer = approval ? t("Waiting for your approval") : alert && userWaits.length === 0 ? t("Waiting for your answer") : "";
+  const label = [
+    bot.name,
+    main ? t("Main Bot") : "",
+    imLabel(im),
+    pinned ? t("Pinned") : "",
+    ...waitRows.map((row) => row.label),
+    running || away ? t("Working") : "",
+    waitsFor,
+    answer,
+    unread ? t("Unread activity") : ""
+  ].filter(Boolean).join(", ");
   if (tile && wide) {
     return (0, import_react51.createElement)("div", { className: "bt-tile-wrap" }, (0, import_react51.createElement)(
       "button",
@@ -35481,13 +35572,14 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
         "aria-label": label,
         "aria-current": active ? "page" : void 0,
         "data-bot-id": id,
-        title: preview || bot.name,
+        title: waitPreview || preview || bot.name,
         onClick: () => actions.openSession(id),
         onContextMenu
       },
       (0, import_react51.createElement)(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
       (0, import_react51.createElement)("span", { className: "bt-tile-name" }, bot.name),
-      bot.role ? (0, import_react51.createElement)("span", { className: "bt-chip" }, bot.role) : null
+      bot.role ? (0, import_react51.createElement)("span", { className: "bt-chip" }, bot.role) : null,
+      waitPreview ? (0, import_react51.createElement)("span", { className: "bt-chip" }, waitPreview) : null
     ));
   }
   return (0, import_react51.createElement)(
@@ -35511,7 +35603,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
       "span",
       { className: "bt-row-body" },
       (0, import_react51.createElement)("span", { className: "bt-row-name" }, (0, import_react51.createElement)("span", { className: "bt-row-title" }, bot.name), bot.engine ? (0, import_react51.createElement)(AgentBadge, { engine: bot.engine }) : null, pinned ? (0, import_react51.createElement)(PinMark) : null),
-      runningLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, runningLine) : awayLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, awayLine) : waitsFor ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, waitsFor) : preview ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, preview) : null
+      waitPreview || runningLine || awayLine || waitsFor || preview ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, waitPreview || runningLine || awayLine || waitsFor || preview) : null
     ) : null,
     wide && unread && !active ? (0, import_react51.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && !active && (alert || unread) ? (0, import_react51.createElement)("span", { className: `bt-dot${alert ? " bt-dot-wait" : ""}`, "aria-hidden": true }) : null
   );
@@ -42914,6 +43006,7 @@ var NOTIFY_KEY = "ds-bot:notify";
 function notifyKind({ before, after, viewing, focused, enabled, muted, group }) {
   if (before === void 0 || enabled !== true || muted === true) return void 0;
   if (viewing === true && focused === true) return void 0;
+  if (after?.overdueAnswers?.some((id) => !before.overdueAnswers?.includes(id))) return "answer-reminder";
   const wasPending = before?.pendingInteraction !== void 0;
   const isPending = after?.pendingInteraction !== void 0;
   if (isPending && (!wasPending || after.pendingInteraction !== before.pendingInteraction)) return "question";
@@ -42923,7 +43016,7 @@ function notifyKind({ before, after, viewing, focused, enabled, muted, group }) 
 }
 function noticeText({ title, kind }) {
   const name = String(title ?? "").trim().slice(0, 60);
-  const body = t(kind === "question" ? "Waiting for your answer" : "A new reply is waiting");
+  const body = t(kind === "answer-reminder" ? "Still waiting for your answer" : kind === "question" ? "Waiting for your answer" : "A new reply is waiting");
   return { title: name === "" ? "Muse" : name, body };
 }
 function readNotifyPrefs(raw) {
@@ -42950,7 +43043,7 @@ function badgeOf2(rows2) {
   for (const row of rows2 ?? []) if (row.unread === true || row.pending === true) count += 1;
   return count;
 }
-function notificationRows({ statuses, roster, approvals = [] }) {
+function notificationRows({ statuses, roster, approvals = [], userWaits = {} }) {
   const rows2 = [];
   for (const [group, entries2] of [[false, roster.bots ?? []], [true, roster.rooms ?? []]]) {
     for (const entry of entries2) {
@@ -42959,20 +43052,22 @@ function notificationRows({ statuses, roster, approvals = [] }) {
       const question = roster.questions?.[sessionId];
       const waiting = approvals.filter((approval) => group ? approval.roomId === entry.id : approval.roomId === void 0 && approval.botId === entry.id);
       const interaction = status?.pendingInteraction;
+      const cards = group ? [] : userWaits[entry.id] ?? [];
+      const overdueAnswers = cards.filter((card) => card.overdue).map((card) => `${card.sessionId}:${card.id}`);
       const keys = [
         ...question ? [`question:${question.id}`] : [],
         ...waiting.map((approval) => `approval:${approval.id}`),
         ...interaction !== void 0 ? [`interaction:${interaction?.id ?? interaction?.kind ?? "pending"}`] : []
       ].sort();
-      if (status === void 0 && keys.length === 0) continue;
+      if (status === void 0 && keys.length === 0 && cards.length === 0) continue;
       rows2.push({
         id: entry.id,
         sessionId,
         name: entry.name,
         group,
         unread: status?.completionUnread === true,
-        pending: keys.length > 0,
-        status: { ...status, pendingInteraction: keys.length > 0 ? keys.join("|") : void 0 }
+        pending: keys.length > 0 || cards.length > 0,
+        status: { ...status, pendingInteraction: keys.length > 0 ? keys.join("|") : void 0, overdueAnswers }
       });
     }
   }
@@ -43026,7 +43121,7 @@ function NotificationWatcher({ useSessions, useSessionStatus, useRoster, useWork
   (0, import_react66.useEffect)(() => {
     const prefs = prefsNow();
     const open = document.hasFocus?.() !== false && document.visibilityState !== "hidden";
-    const rows2 = notificationRows({ statuses, roster, approvals: work.approvals });
+    const rows2 = notificationRows({ statuses, roster, approvals: work.approvals, userWaits: work.userWaits });
     const next = /* @__PURE__ */ new Map();
     for (const row of rows2) {
       const { id, sessionId, name, group, status: after } = row;

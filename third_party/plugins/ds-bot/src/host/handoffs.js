@@ -163,7 +163,7 @@ export function install(rt) {
   // A settled run is handed back like a teammate's reply: its closing text joins
   // the results of the work it hung under. `id` is the run's id, `child` the
   // child's, which named the sub-work before runs did.
-  function settleSubWork(id, text, child) {
+  function settleSubWork(id, text, child, incomplete = false) {
     const key = works()[id] !== undefined ? id : child
     const work = works()[key]
     if (work === undefined) {
@@ -173,7 +173,7 @@ export function install(rt) {
       return undefined
     }
     const { parent } = work
-    closeWork(key, work.name ?? 'subagent', text)
+    closeWork(key, work.name ?? 'subagent', text, incomplete ? { incomplete: true } : {})
     return parent
   }
   // The closing text of a run whose wait was given up: delivered like a late reply,
@@ -330,17 +330,33 @@ export function install(rt) {
     .map(([id, work]) => ({ id, work, out: work.open.map(childId => ({ id: childId, work: works()[childId] })).filter(child => child.work !== undefined) }))
   const busyWith = sessionIds => new Set(sessionIds.map(sessionId => rt.live.get(sessionId)).filter(entry => entry?.turn !== undefined).map(entry => workOf(entry.info)).filter(Boolean))
 
+  // A saved result is visible until its parent reads the notice. Open runs use
+  // live evidence for the exact run. A reload can leave their status unknown.
+  function childRunsOf(work, out) {
+    const open = new Set(work.open)
+    return [
+      ...out.filter(({ work }) => work.child !== undefined).map(({ id, work }) => ({
+        id, name: work.name ?? 'subagent', state: rt.subagentRunState?.(work.session, work.child, id) ?? 'unknown', since: work.at,
+      })),
+      ...(work.results ?? []).filter(result => result.child !== undefined && open.has(result.id)).map(result => ({
+        id: result.id, name: result.name ?? 'subagent', state: result.incomplete === true ? 'ended' : 'returned', since: result.at,
+      })),
+    ]
+  }
+
   // Per Bot, the Bots and groups it waits for, and the Bots it does that work for.
   function waitingView() {
     const view = {}
     const add = (list, id) => { if (id !== undefined && !list.includes(id)) list.push(id) }
     for (const { work, out } of held(busyWith([...rt.live.keys()]))) {
-      if (out.length === 0) continue
+      const childRuns = childRunsOf(work, out)
+      if (out.length === 0 && childRuns.length === 0) continue
       const entry = view[work.to] ??= { bots: [], rooms: [], for: [], waits: [] }
       for (const { id, work: child } of out) {
         add(child.room ? entry.rooms : entry.bots, child.room ?? child.to)
         entry.waits.push({ id, ...(child.room ? { room: child.room, name: rt.roomOf(child.room)?.name } : { to: child.to, name: nameOf(child.to) ?? child.name }) })
       }
+      if (childRuns.length > 0) (entry.childRuns ??= []).push(...childRuns)
       add(entry.for, work.from)
     }
     return view
@@ -477,12 +493,22 @@ export function install(rt) {
       if (work.to !== botId) continue
       const forName = nameOf(work.from) ? `, for ${nameOf(work.from)}` : ''
       const on = [...new Set(out.map(({ work: child }) => (child.room ? `group "${rt.roomOf(child.room)?.name ?? 'a group'}"` : child.name ?? nameOf(child.to) ?? 'a teammate')))]
-      lines.push(on.length > 0 ? `waiting for ${on.join(' and ')} to hand back work${forName}` : `about to go on with work${forName}, whose results came back`)
+      const childRuns = childRunsOf(work, out)
+      const detail = childRuns.map(({ name, state }) => {
+        if (state === 'running') return `${name} still running`
+        if (state === 'returned') return `${name} result ready for this Bot to read`
+        if (state === 'ended') return `${name} ended without a complete result`
+        return `${name} activity could not be confirmed`
+      }).join(', ')
+      const summary = on.length > 0 ? `waiting for ${on.join(' and ')} to hand back work${forName}`
+        : childRuns.length > 0 ? `waiting to take up work${forName}` : `about to go on with work${forName}, whose results came back`
+      lines.push(detail === '' ? summary : `${summary} (${detail})`)
+    }
+    for (const { kind, sessionId, askedAt, overdue } of rt.userWaitsOf?.(botId) ?? []) {
+      const timing = askedAt === null ? '' : ` (${forHowLong(askedAt)}${overdue ? ', answer overdue' : ''})`
+      lines.push(`waiting for the user to answer a ${kind} card ${place(sessionId)}${timing}`)
     }
     if (lines.length === 0) lines.push('idle')
-    for (const [kind, card] of [['question', state.questions?.[chat]], ['view', state.views?.[chat]]]) {
-      if (card !== undefined) lines.push(`a ${kind} card in its own chat has waited for the user's answer ${forHowLong(card.askedAt)}`)
-    }
     const unread = new Map()
     for (const args of rt.unreadOf?.(chat) ?? []) {
       const name = nameOf(args.fromId)

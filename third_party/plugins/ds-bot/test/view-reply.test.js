@@ -132,6 +132,9 @@ test('show_view registers an interactive card, refuses a group and a display-onl
   assert.equal(typeof open.views['writer-now'].id, 'string')
   assert.equal(typeof open.views['writer-now'].askedAt, 'number')
   assert.deepEqual(open.views['writer-now'].view, CHOICES)
+  assert.deepEqual(open.work.userWaits.writer.map(({ sessionId, kind, overdue }) => [sessionId, kind, overdue]), [
+    ['writer-now', 'question', false], ['writer-now', 'view', false],
+  ])
 
   // A hidden Bot-to-Bot turn keeps both the card and its call id.
   emit('writer-now', 'turn/end', { turn: 1, reason: { kind: 'completed' } })

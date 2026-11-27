@@ -24,6 +24,21 @@ test('a card waiting on the user notifies in a group too, and once', () => {
   assert.equal(notifyKind({ ...base, group: true, before: question.after, after: question.after }), undefined)
 })
 
+test('an overdue card from a background part reminds once and keeps the current card open', () => {
+  const roster = { bots: [{ id: 'bot', sessionId: 'current', name: 'Bot' }] }
+  const statuses = new Map()
+  const pick = waits => notificationRows({ roster, statuses, userWaits: { bot: waits } })[0]
+  const card = { sessionId: 'past', id: 'q1', overdue: false }
+  const before = pick([card]).status
+  const overdue = pick([{ ...card, overdue: true }])
+  assert.equal(overdue.pending, true)
+  assert.equal(notifyKind({ ...base, before, after: overdue.status }), 'answer-reminder')
+  assert.equal(notifyKind({ ...base, before: overdue.status, after: overdue.status }), undefined)
+  assert.equal(notifyKind({ ...base, before: overdue.status, after: pick([])?.status }), undefined)
+  assert.equal(notifyKind({ ...base, before, after: overdue.status, muted: true }), undefined)
+  assert.equal(noticeText({ title: 'Bot', kind: 'answer-reminder' }).body, 'Still waiting for your answer')
+})
+
 test('a group says nothing for an ordinary reply: that is @-mentions (#945), not this', () => {
   assert.equal(notifyKind({ ...base, group: true, before: {}, after: { completionUnread: true } }), undefined)
 })

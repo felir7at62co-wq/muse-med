@@ -35,6 +35,7 @@ export const CAPABILITIES = [
   'notices',
   'questions',
   'views',
+  'user-reply-waits',
   'approvals',
   'stop-member-work',
   'memory',
@@ -211,9 +212,9 @@ export function install(rt) {
   }
 
   // A card in a Bot's own chat waits for the user.
-  rt.cardShown = (sessionId, kind, text) => {
+  rt.cardShown = (sessionId, kind, text, reminder = false) => {
     const botId = rt.chatOwners.get(sessionId)
-    if (botId !== undefined) botNotice(botId, { kind, sessionId, text })
+    if (botId !== undefined) botNotice(botId, { kind, sessionId, text, ...(reminder ? { reminder: true } : {}) })
   }
   rt.approvalWaiting = (entry) => {
     const room = rt.roomOf(entry.roomId)
