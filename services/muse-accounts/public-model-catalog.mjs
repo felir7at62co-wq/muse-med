@@ -44,18 +44,21 @@ export const PUBLIC_MODEL_ROUTE='jubian';
 
 /** Default list of the models the `selected` catalog publishes, in display order; `MUSE_PUBLIC_MODEL_IDS` replaces it. The first is the default for an account that has not chosen one. */
 export const PUBLIC_MODEL_IDS=Object.freeze(['deepseek-v4.1-flash','deepseek-v4.1-flash-abliterated','gpt-6-astra']);
-const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/,ROUTE_ID=/^[a-z][a-z0-9-]{0,63}$/;
+// A published entry is `<route>/<model id>`, or a bare model id under PUBLIC_MODEL_ROUTE.
+const entry=value=>{const at=value.indexOf('/');return at<0?{route:PUBLIC_MODEL_ROUTE,id:value}:{route:value.slice(0,at),id:value.slice(at+1)};};
 
-/** Read `MUSE_PUBLIC_MODEL_IDS`: comma-separated model ids under `PUBLIC_MODEL_ROUTE`, in display order; absence keeps `PUBLIC_MODEL_IDS`.
+/** Read `MUSE_PUBLIC_MODEL_IDS`: comma-separated entries in display order, each `<route>/<model id>` or a bare id under `PUBLIC_MODEL_ROUTE`; absence keeps `PUBLIC_MODEL_IDS`.
  * @param {object} env Deployment settings.
- * @returns {readonly string[]} One to twenty distinct ids.
- * @throws {Error} An empty, malformed or repeated id, or more than twenty.
+ * @returns {readonly string[]} One to sixty-four distinct entries.
+ * @throws {Error} An empty, malformed or repeated entry, or more than sixty-four.
  */
 export function resolvePublicModelIds(env={}){
  const value=env.MUSE_PUBLIC_MODEL_IDS;
  if(value===undefined)return PUBLIC_MODEL_IDS;
  const ids=String(value).split(',').map(id=>id.trim());
- if(!ids.length||ids.length>20||ids.some(id=>!MODEL_ID.test(id))||new Set(ids).size!==ids.length)throw Error('MUSE_PUBLIC_MODEL_IDS must list 1 to 20 distinct model ids separated by commas');
+ const keys=ids.map(id=>{const {route,id:model}=entry(id);return ROUTE_ID.test(route)&&MODEL_ID.test(model)?route+'/'+model:undefined;});
+ if(!ids.length||ids.length>64||keys.some(key=>key===undefined)||new Set(keys).size!==keys.length)throw Error('MUSE_PUBLIC_MODEL_IDS must list 1 to 64 distinct entries (<route>/<model id> or a bare id) separated by commas');
  return Object.freeze(ids);
 }
 
@@ -65,13 +68,12 @@ export function resolvePublicModelIds(env={}){
  * @returns {string[]} Missing ids in display order; empty when all of them are offered.
  */
 export function missingPublicModels(metadata,ids=PUBLIC_MODEL_IDS){
- const offered=new Set((metadata?.providers?.[PUBLIC_MODEL_ROUTE]?.models??[]).map(model=>model.id));
- return ids.filter(id=>!offered.has(id));
+ return ids.filter(item=>{const {route,id}=entry(item);return !(metadata?.providers?.[route]?.models??[]).some(model=>model.id===id);});
 }
 
 /** Project the published providers of a private model directory.
  * @param {object|undefined} metadata Private directory metadata.
- * @param {string} [catalog] Validated policy; `selected` (default) publishes only `ids` from `PUBLIC_MODEL_ROUTE`, with no native DeepSeek section; routes outside the list stay resolvable for saved selections but are never listed.
+ * @param {string} [catalog] Validated policy; `selected` (default) publishes only the `ids` entries (bare ids from `PUBLIC_MODEL_ROUTE`), with no native DeepSeek section; routes outside the list stay resolvable for saved selections but are never listed.
  * @param {readonly string[]} [ids] Published ids in display order (`resolvePublicModelIds`); defaults to `PUBLIC_MODEL_IDS`.
  * @returns {object|undefined} Metadata with only published providers, or undefined without a directory.
  */
@@ -83,8 +85,12 @@ export function publicModelMetadata(metadata,catalog='selected',ids=PUBLIC_MODEL
   return {...metadata,providers:Object.fromEntries(Object.entries(metadata.providers).filter(([route])=>!hiddenRoutes.includes(route)))};
  }
  const {deepseek,providers:all,...rest}=metadata;void deepseek;void all;
- const source=metadata.providers?.[PUBLIC_MODEL_ROUTE];
- const byId=new Map((source?.models??[]).map(model=>[model.id,model]));
- const models=ids.filter(id=>byId.has(id)).map(id=>byId.get(id));
- return {...rest,providers:models.length?{[PUBLIC_MODEL_ROUTE]:{...source,models}}:{}};
+ // Routes appear in the order of their first entry, models in entry order; the first model listed is the default.
+ const providers={};
+ for(const item of ids){
+  const {route,id}=entry(item),source=Object.hasOwn(metadata.providers??{},route)?metadata.providers[route]:undefined;
+  const model=source?.models?.find(candidate=>candidate.id===id);if(!model)continue;
+  (providers[route]??={...source,models:[]}).models.push(model);
+ }
+ return {...rest,providers};
 }

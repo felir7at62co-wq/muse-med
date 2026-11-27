@@ -9,7 +9,7 @@ description: "账号网关只公开一份设定好的 Muse 模型清单，全部
 
 ## 变更
 
-`GET /api/desktop-models/providers` 和 `GET /v1/muse-config` 过去会列出白名单里的所有路由：官方 DeepSeek、原生 DeepSeek、火山、云映、百炼，以及带自己模型清单的剧变路由。现在 `selected` 目录策略（`MUSE_PUBLIC_MODEL_CATALOG` 的默认值）只列出一个供应商 `jubian`，其中恰好是 `MUSE_PUBLIC_MODEL_IDS` 里的 id（逗号分隔，按显示顺序，第一个是默认），名称就是各自的 id。没设时用 `services/muse-accounts/public-model-catalog.mjs` 里的 `PUBLIC_MODEL_IDS`：`deepseek-v4.1-flash`、`deepseek-v4.1-flash-abliterated` 和 `gpt-6-astra`。写错的值会让网关启动失败。原生 DeepSeek 部分不再公开。`all` 策略不变。
+`GET /api/desktop-models/providers` 和 `GET /v1/muse-config` 过去会列出白名单里的所有路由：官方 DeepSeek、原生 DeepSeek、火山、云映、百炼，以及带自己模型清单的剧变路由。现在 `selected` 目录策略（`MUSE_PUBLIC_MODEL_CATALOG` 的默认值）恰好列出 `MUSE_PUBLIC_MODEL_IDS` 里的条目（逗号分隔，按显示顺序，第一个是默认；每条是 `<路由>/<模型 id>`，或 `jubian` 下的裸 id），名称就是各自的 id。没设时用 `services/muse-accounts/public-model-catalog.mjs` 里的 `PUBLIC_MODEL_IDS`：`deepseek-v4.1-flash`、`deepseek-v4.1-flash-abliterated` 和 `gpt-6-astra`。写错的值会让网关启动失败。原生 DeepSeek 部分不再公开。`all` 策略不变。
 
 不再列出的路由仍会处理请求，所以用它们保存的选择在网关上继续可用，直到目录把它们移除。桌面端只注册列出的路由，并把保存在未列出路由上的默认模型改成列表里的第一个模型。已经固定在未列出模型上的会话或 Bot，要手动换成清单里的模型。
 

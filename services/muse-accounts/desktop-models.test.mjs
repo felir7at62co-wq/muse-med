@@ -229,7 +229,12 @@ test('the public catalog lists only the configured company models unless every p
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'selected',chosen)),[['jubian',['gpt-6-astra','deepseek-v4.1-flash']]]);
  assert.deepEqual(missingPublicModels({providers},resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:'gpt-6-astra,glm-5.3'})),['glm-5.3']);
  assert.equal(resolvePublicModelIds({}),PUBLIC_MODEL_IDS);
- for(const value of ['','a,,b','a,a','bad id',Array(21).fill(0).map((_,i)=>'m'+i).join(',')])assert.throws(()=>resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:value}),/MUSE_PUBLIC_MODEL_IDS/,value);
+ for(const value of ['','a,,b','a,a','a,jubian/a','bad id','Bad/x','x/','/x',Array(65).fill(0).map((_,i)=>'m'+i).join(',')])assert.throws(()=>resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:value}),/MUSE_PUBLIC_MODEL_IDS/,value);
+ // Route-qualified entries keep several routes, each in the order of its first entry; an entry the directory lacks is left out.
+ const mixed=resolvePublicModelIds({MUSE_PUBLIC_MODEL_IDS:'deepseek-official/deepseek-v4.1-flash-261017,yunying/gpt-6.1-sol,gpt-6-astra,volcengine-ark/glm-5.3-flash-260828,jubian/deepseek-v4.1-flash,volcengine-ark/absent'});
+ assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'selected',mixed)),
+  [['deepseek-official',['deepseek-v4.1-flash-261017']],['yunying',['gpt-6.1-sol']],['jubian',['gpt-6-astra','deepseek-v4.1-flash']],['volcengine-ark',['glm-5.3-flash-260828']]]);
+ assert.deepEqual(missingPublicModels({providers},mixed),['volcengine-ark/absent']);
  // Every configured provider except the internal GPT reroute target.
  assert.deepEqual(listed(desktopModelCatalog(globalModels,undefined,undefined,'all')),Object.entries(providers).filter(([id])=>id!=='jubian-gpt').map(([id,provider])=>[id,provider.models.map(item=>item.id)]));
  for(const value of ['','ALL','everything',null])assert.throws(()=>desktopModelCatalog(globalModels,undefined,undefined,value),/selected or all/);
