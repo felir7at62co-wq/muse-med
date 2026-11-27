@@ -26,3 +26,8 @@ it('every preset that mounts background jobs keeps their output out of the compl
     expect({ preset, inlineOutputBytes: jobs?.config?.inlineOutputBytes }).toEqual({ preset, inlineOutputBytes: 0 })
   }
 })
+
+it('the desktop masks the 剧变 token references in tool results', () => {
+  const patch = readFileSync(new URL('../config/desktop.cordis.patch.yml', import.meta.url), 'utf8')
+  expect(patch).toMatch(/maskCredentialRefs: \[JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN\]/u)
+})

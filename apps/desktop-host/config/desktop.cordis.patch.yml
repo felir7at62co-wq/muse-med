@@ -233,6 +233,8 @@
         dataStation: true
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
+        # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.
+        maskCredentialRefs: [JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN]
         mediaNodePath: !!js process.execPath
         mediaFfmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
         mediaFfprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
