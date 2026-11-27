@@ -324,6 +324,7 @@ export async function previewAudio(input: AudioPreviewInput): Promise<AudioPrevi
   }
   const policy = await resolveDeliveryPolicy(
     input.project, timeline.delivery, input.settings.defaultSubtitleVisual, input.settings.enforceSubtitleVisual,
+    input.settings.landscapeSubtitleVisual,
   )
   const profile = await loadAudioMixProfile(input.project, input.profilePath,
     deliveryRenderSettings(input.settings, policy.delivery))

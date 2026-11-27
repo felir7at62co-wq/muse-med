@@ -24,6 +24,10 @@ font_fixture = importlib.util.module_from_spec(_fixture_spec)
 _fixture_spec.loader.exec_module(font_fixture)
 PRODUCT_FONT = 'Zhuque Fangsong (technical preview)'
 DEFAULT_FONT = 'C:/JianyingPro/Resources/Font/SystemFont/zh-hans.ttf'
+PORTRAIT_VISUAL = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854, 'font_size_px': 46,
+                   'outline_px': 1.25, 'center_y_ratio': 0.736747073, 'max_width_ratio': 0.9}
+LANDSCAPE_VISUAL = {'schema_version': 1, 'reference_width': 854, 'reference_height': 480, 'font_size_px': 23,
+                    'outline_px': 0.625, 'center_y_ratio': 0.86, 'max_width_ratio': 0.9}
 
 
 class AaDraftTests(unittest.TestCase):
@@ -372,10 +376,7 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
             rows.append({'id': identifier, 'type': 'text', 'attributes': {
                              'content': json.dumps({'text': cue['text']}),
                              'font_size': plan['draft_style']['subtitle']['font_size_ui']},
-                         'layout': {'position_x': 0, 'position_y': (
-                             plan['draft_style']['subtitle']['editor_y'] / plan['delivery']['height']
-                             if 'editor_y' in plan['draft_style']['subtitle']
-                             else plan['draft_style']['subtitle']['transform_y'])},
+                         'layout': {'position_x': 0, 'position_y': plan['draft_style']['subtitle']['transform_y']},
                          'timeline': {'start.ms': cue['start_us'] // 1000,
                                       'duration.ms': cue['duration_us'] // 1000}})
         rows.append({'id': 'body-track', 'type': 'track', 'attributes': {'segments': list(body_ids)}})
@@ -404,28 +405,29 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
         with self.assertRaisesRegex(ValueError, 'custom aspect ratio'):
             aa.native_ratio(1000, 1234)
 
-    def test_landscape_uses_size_seven_and_requested_position_even_with_old_project_style(self):
+    def test_landscape_follows_the_product_landscape_visual_or_else_the_project_style(self):
         document = json.loads(self.timeline.read_text())
-        document['delivery']['draft_style'] = {'subtitle': {'font_size_ui': 11, 'transform_y': 0.6}}
+        document['delivery']['draft_style'] = {'subtitle': {'font_size_ui': 13, 'transform_y': 0.6}}
         self.timeline.write_text(json.dumps(document))
         plan, _ = self.plan()
-        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 7)
-        self.assertEqual(plan['draft_style']['subtitle']['editor_y'], -879)
-        with patch.dict(aa.os.environ, {'MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE': '8',
-                                       'MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y': '-700'}):
-            self.assertEqual(aa.resolve_landscape_subtitle_style(), {'font_size_ui': 8, 'editor_y': -700})
-        with patch.dict(aa.os.environ, {'MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE': 'NaN'}):
-            with self.assertRaisesRegex(ValueError, 'configuration is invalid'):
-                aa.resolve_landscape_subtitle_style()
-        visual = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854,
-                  'font_size_px': 48, 'outline_px': 2, 'center_y_ratio': 0.736747073,
-                  'max_width_ratio': 0.9}
-        with patch.dict(aa.os.environ, {'MUSE_FORCE_SUBTITLE_VISUAL': '1',
-                                        'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(visual)}):
+        self.assertEqual((plan['draft_style']['subtitle']['font_size_ui'], plan['draft_style']['subtitle']['transform_y']),
+                         (13, 0.6))
+        self.assertNotIn('editor_y', plan['draft_style']['subtitle'])
+        product = {'MUSE_FORCE_SUBTITLE_VISUAL': '1', 'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(PORTRAIT_VISUAL),
+                   'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}
+        with patch.dict(aa.os.environ, product):
             plan, _ = self.plan()
-        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 7)
-        self.assertEqual(plan['draft_style']['subtitle']['editor_y'], -879)
-        self.assertEqual(plan['draft_style']['subtitle']['transform_y'], 0.6)
+        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 13)
+        self.assertFalse(plan['subtitle_font']['required'])
+        with patch.dict(aa.os.environ, {**product, 'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL)}):
+            plan, _ = self.plan()
+        subtitle = plan['draft_style']['subtitle']
+        self.assertEqual((subtitle['font_family'], subtitle['font_size_ui'], subtitle['border_width_ui']),
+                         (PRODUCT_FONT, 5.5, 20))
+        self.assertAlmostEqual(subtitle['transform_y'], 1 - 2 * 0.86)
+        self.assertEqual((subtitle['auto_wrapping'], subtitle['max_line_width']), (False, 0.9))
+        self.assertTrue(plan['subtitle_font']['required'])
+        self.assertEqual(plan['subtitle_font']['requested'], PRODUCT_FONT)
 
     def test_native_readback_rejects_wrong_subtitle_size_or_position(self):
         plan, _ = self.plan()
@@ -433,7 +435,7 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
             result, rows = self.saved(plan)
             cue = next(row for row in rows if row.get('id') == 'subtitle-0')
             if change == 'size':
-                cue['attributes']['font_size'] = 11
+                cue['attributes']['font_size'] = plan['draft_style']['subtitle']['font_size_ui'] + 1
             else:
                 cue['layout']['position_y'] = 0
             result['full'] = rows
@@ -1142,14 +1144,21 @@ class AaLocalFontTests(unittest.TestCase):
         self.assertNotIn('binding', plan['subtitle_font'])
         self.assertTrue(any('随包字体目录' in warning for warning in plan['warnings']))
 
-    def test_landscape_font_request_is_not_bound(self):
+    def test_landscape_product_draft_is_bound_at_the_landscape_position(self):
         document = json.loads(self.timeline.read_text())
-        document['delivery'].update(width=1920, height=1080, draft_style={'subtitle': {'font_family': PRODUCT_FONT}})
+        document['delivery'].update(width=1920, height=1080, draft_style={'subtitle': {'font_size_ui': 7}})
         self.timeline.write_text(json.dumps(document), encoding='utf-8')
-        plan, _ = aa.prepare_plan(self.request, str(self.drafts))
-        self.assertEqual(plan['subtitle_font']['status'], 'backendUnsupported')
-        self.assertNotIn('binding', plan['subtitle_font'])
-        self.assertEqual(plan['draft_style']['subtitle']['editor_y'], -879)
+        with patch.dict(aa.os.environ, {'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL),
+                                       'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}):
+            result = self.generate(prefix='AA-LANDSCAPE-')
+        self.assertTrue(result['success'], result.get('error'))
+        candidate = result['drafts'][0]
+        self.assertEqual(candidate['subtitle_font']['status'], 'localFileBound')
+        review = json.loads(Path(candidate['review_path']).read_text(encoding='utf-8'))
+        subtitle = review['draft_style']['subtitle']
+        self.assertEqual((subtitle['font_size_ui'], subtitle['font_family']), (5.5, PRODUCT_FONT))
+        self.assertAlmostEqual((1 - subtitle['transform_y']) / 2, 0.86)
+        self.assertNotIn('editor_y', subtitle)
 
 
 if __name__ == '__main__':

@@ -533,10 +533,16 @@ async function changeCanvas(f: Awaited<ReturnType<typeof fixture>>, width: numbe
     draft_source_sha256: await f.json(f.draftSource, draft) })
 }
 
-it.each([[1280, 720], [720, 720]])('keeps nonportrait %ix%i candidates outside the portrait font extension', async (width, height) => {
+it('keeps square candidates outside the product font extension', async () => {
   const f = await fixture()
-  await changeCanvas(f, width, height, false)
+  await changeCanvas(f, 720, 720, false)
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
+})
+
+it('requires product subtitle evidence for a landscape candidate', async () => {
+  const f = await fixture()
+  await changeCanvas(f, 1280, 720, false)
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('short_drama_delivery_evidence')
 })
 
 it('rejects a claimed landscape timeline when its bound actual layout still describes portrait delivery', async () => {
@@ -574,20 +580,38 @@ it('requires every selected input digest to have a retained file record', async 
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('未完整绑定本集输入')
 })
 
-it('preserves measured landscape typography without enforcing the portrait face', async () => {
-  const f = await fixture()
+/** Rebind the fixture as a measured landscape render with the given visual and selected face. */
+async function landscapeEvidence(f: Awaited<ReturnType<typeof fixture>>, visual: Record<string, number | string>, face: string) {
   await changeCanvas(f, 1280, 720, true)
   const layout = await readFixture<FixtureLayout>(f.layout)
   layout.delivery_size = { width: 1280, height: 720 }
-  layout.entries[0]!.selected_fonts = ['A landscape font']
-  layout.entries[0]!.fontselect_trace = ['fontselect: selected landscape face']
+  layout.entries[0]!.selected_fonts = [face]
+  layout.entries[0]!.fontselect_trace = layout.entries[0]!.fontselect_trace.map(line => line.replaceAll('ZhuqueFangsong-Regular', face))
   const source = await readFixture<FixtureSource>(f.sourcePath), layoutSha = await f.json(f.layout, layout)
-  source.delivery_inputs.subtitle_visual_verification!.report_sha256 = layoutSha
+  const verification = source.delivery_inputs.subtitle_visual_verification!
+  verification.report_sha256 = layoutSha
+  verification.visual = { ...verification.visual, ...visual }
   source.input_files.find(row => row.path === f.layout)!.sha256 = layoutSha
   const receipt = await readFixture<Record<string, unknown>>(f.receipt)
   await f.json(f.receipt, { ...receipt, render_source_sha256: await f.json(f.sourcePath, source) })
+}
+
+const LANDSCAPE_VISUAL = { reference_width: 854, reference_height: 480, font_size_px: 23, outline_px: 0.625, center_y_ratio: 0.86 }
+
+it('accepts a landscape candidate with the landscape product visual and the measured Zhuque face', async () => {
+  const f = await fixture()
+  await landscapeEvidence(f, LANDSCAPE_VISUAL, 'ZhuqueFangsong-Regular')
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
 })
+
+it.each([['portrait visual', {}, 'ZhuqueFangsong-Regular', 'short_drama_delivery_evidence'],
+  ['old 40 px bottom style', { ...LANDSCAPE_VISUAL, font_size_px: 40, center_y_ratio: 0.908 }, 'ZhuqueFangsong-Regular', 'short_drama_delivery_evidence'],
+  ['another face', LANDSCAPE_VISUAL, 'A landscape font', 'short_drama_delivery_font']] as const)(
+  'rejects a landscape candidate with the %s', async (_name, visual, face, code) => {
+    const f = await fixture()
+    await landscapeEvidence(f, visual, face)
+    await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow(code)
+  })
 
 async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true) {
   const ctx = new Context(); cleanups.push(() => ctx.fiber.dispose())

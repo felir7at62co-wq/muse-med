@@ -105,6 +105,14 @@
       outline_px: 1.25
       center_y_ratio: 0.736747073
       max_width_ratio: 0.9
+    landscapeSubtitleVisual:
+      schema_version: 1
+      reference_width: 854
+      reference_height: 480
+      font_size_px: 23
+      outline_px: 0.625
+      center_y_ratio: 0.86
+      max_width_ratio: 0.9
     maxBgmVolume: 1
     ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
     ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'

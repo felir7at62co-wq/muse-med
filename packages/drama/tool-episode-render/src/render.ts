@@ -170,6 +170,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const endingEffectFit = timeline.endingEffectFit ?? settings.defaultEndingEffectFit
   const policy = await resolveDeliveryPolicy(
     input.project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual,
+    settings.landscapeSubtitleVisual,
   )
   const effectiveSettings = deliveryRenderSettings(settings, policy.delivery)
   assertBodyOnlyAnimation(timeline, policy)

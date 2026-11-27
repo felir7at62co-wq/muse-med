@@ -163,24 +163,25 @@ def draft_ending_plan(timeline_path, clips: dict, project=None, switches=None) -
         policy = _delivery_policy.apply_switches(_delivery_policy.resolve_delivery(payload, project), switches)
         audio = _draft_inputs.audio_gains(payload, project)
         effect_fit = _delivery_policy.ending_effect_fit(payload)
-        force_portrait = (os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1'
-                          and policy['height'] > policy['width'])
-        visual = _draft_inputs.subtitle_visual(payload, project, _ignore_force=not force_portrait)
+        orientation = _draft_inputs.product_orientation(policy['width'], policy['height'])
+        force_product = orientation is not None
+        visual = _draft_inputs.subtitle_visual(payload, project, _ignore_force=not force_product,
+                                               orientation=orientation or 'portrait')
         style = _draft_inputs.draft_style(payload, project,
                                          center_y_ratio=None if visual is None else visual['center_y_ratio'],
-                                         enforce_product=force_portrait)
+                                         enforce_product=force_product, orientation=orientation or 'portrait')
         visual_mapping = None if visual is None else _draft_inputs.draft_subtitle_visual(
-            visual, style['subtitle'], product=force_portrait)
+            visual, style['subtitle'], product=force_product)
         if visual_mapping is not None:
             style = {**style, 'subtitle': visual_mapping['subtitle']}
         _delivery_policy.reject_animation_ending({**payload, "body_end": clock["body_end_us"] / 1e6}, end, policy)
     except ValueError as error:
         raise DraftInputError(str(error)) from error
     body_end, included = clock["body_end_us"], clock["included"]
-    font = draft_font_choice(style['subtitle']['font_family'], required=force_portrait)
+    font = draft_font_choice(style['subtitle']['font_family'], required=force_product)
     style_warnings = []
     if visual_mapping is not None:
-        typography_source = ('产品统一的剪映可编辑字幕配置' if force_portrait
+        typography_source = ('产品统一的剪映可编辑字幕配置' if force_product
                              else 'delivery.draft_style.subtitle 的剪映配置')
         unconfigured = (f'请求字族“{font["requested"]}”，字体绑定状态单独核验' if font['requested'] else
                         '未配置字段保留旧默认')

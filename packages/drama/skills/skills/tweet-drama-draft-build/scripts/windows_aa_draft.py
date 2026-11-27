@@ -29,7 +29,7 @@ sys.path.insert(0, str(SCRIPT_ROOT))
 CORE_SCRIPTS = SCRIPT_ROOT.parents[1] / 'tweet-drama-core' / 'scripts'
 sys.path.insert(0, str(CORE_SCRIPTS))
 from video_bans import check_videos, find_project
-from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues,
+from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_orientation, product_subtitle_cues,
                           subtitle_font_request, verify_draft_episode_scope, write_product_subtitles)
 from generate_draft_request import (attach_episode_source_receipt, delivery_switches, read_subtitle_overlay_report,
                                     verify_draft_subtitle_clock)
@@ -196,24 +196,10 @@ def native_ratio(width: int, height: int) -> str:
     raise ValueError('The installed Jianying CLI cannot configure this custom aspect ratio')
 
 
-def resolve_landscape_subtitle_style() -> dict:
-    """Resolve deployment choices for the 16:9 editor subtitle style."""
-    size = float(os.environ.get('MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE', '7'))
-    position = float(os.environ.get('MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y', '-879'))
-    if not math.isfinite(size) or not 0 < size <= 100 or not math.isfinite(position) or not -16384 <= position <= 16384:
-        raise ValueError('The 16:9 subtitle size or position configuration is invalid')
-    return {'font_size_ui': size, 'editor_y': position}
-
-
-def binds_local_font(policy: dict) -> bool:
-    """Portrait drafts bind the bundled font file; landscape typography awaits its own product decision."""
-    return policy['height'] > policy['width']
-
-
-def native_font_choice(name: str | None, *, required: bool, bind_local: bool) -> dict:
+def native_font_choice(name: str | None, *, required: bool) -> dict:
     """Select one manifest-verified bundled font file; the installed CLI has no font argument."""
     choice = subtitle_font_request(name, 'aa-jianying', required=required)
-    if name is None or not bind_local:
+    if name is None:
         return choice
     try:
         local = draft_fonts.resolve_managed_font(name)
@@ -416,6 +402,7 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
                        'source_duration_us': measured['duration_us'],
                        'video_duration_us': measured.get('video_duration_us') or measured['duration_us'],
                        'duration_us': row['duration_us'], 'has_audio': measured['audio']})
+    orientation = product_orientation(policy['width'], policy['height'])
     plan = {'schema_version': 1, 'audio_mode': 'embedded', 'name': name, 'ref': 'local://' + name,
             'ratio': ratio,
             'drafts_dir': str(root), 'draft_path': str(draft_path), 'videos': videos,
@@ -423,19 +410,16 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
             'native_frame_rate': NATIVE_FRAME_RATE, 'body_end_us': clock['body_end_us'],
             'duration_us': clock['body_end_us'] + policy['ending_duration_us'],
             'delivery': policy, 'audio': audio_gains(timeline, project),
-            'draft_style': draft_style(timeline, project, enforce_product=(
-                os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1' and policy['height'] > policy['width'])),
+            'draft_style': draft_style(timeline, project, enforce_product=orientation is not None,
+                                       orientation=orientation or 'portrait'),
             'warnings': warnings, 'materials': hashes}
-    if ratio == '16:9':
-        plan['draft_style']['subtitle'].update(resolve_landscape_subtitle_style())
     if overlay is not None:
         plan['subtitle_overlay'] = {key: value for key, value in overlay.items()
                                     if key not in ('source_path', 'report')}
         plan['subtitle_overlay']['report_path'] = str(stage / 'subtitle-overlay-report.json')
         warnings.extend(plan['subtitle_overlay']['warnings'])
-    plan['subtitle_font'] = native_font_choice(
-        plan['draft_style']['subtitle']['font_family'], bind_local=binds_local_font(policy), required=(
-            os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1' and policy['height'] > policy['width']))
+    plan['subtitle_font'] = native_font_choice(plan['draft_style']['subtitle']['font_family'],
+                                               required=orientation is not None)
     warnings.extend(plan['subtitle_font']['warnings'])
     if request.get('bgm'):
         decision = bgm_import(request.get('bgm_role'))
@@ -614,8 +598,7 @@ def verify_readback(plan: dict, result: dict) -> dict:
         attributes, layout = row.get('attributes', {}), row.get('layout', {})
         size, x, y = attributes.get('font_size'), layout.get('position_x'), layout.get('position_y')
         expected = plan['draft_style']['subtitle']
-        expected_y = (expected['editor_y'] / canvases[0]['height']
-                      if 'editor_y' in expected else expected['transform_y'])
+        expected_y = expected['transform_y']
         if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
                 for value in (size, x, y)) or not math.isclose(size, expected['font_size_ui'])
                 or not math.isclose(x, 0, abs_tol=1e-6)

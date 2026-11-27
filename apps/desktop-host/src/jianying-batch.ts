@@ -52,6 +52,7 @@ export interface DraftBatchServices {
   readonly maxEpisodesPerCall: number
   readonly defaultSubtitleVisual?: Parameters<typeof prepareEpisode>[0]['defaultSubtitleVisual']
   readonly enforceSubtitleVisual?: boolean
+  readonly landscapeSubtitleVisual?: Parameters<typeof prepareEpisode>[0]['landscapeSubtitleVisual']
   /** Generate one draft from a written request file. */
   readonly generate: (requestFile: string, draftsDir: string, signal?: AbortSignal) => Promise<GeneratedDraft>
 }
@@ -117,7 +118,10 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
       const audioMode = process.platform === 'win32' ? 'embedded' : 'independent'
       // The resolved delivery settings carry the subtitle style and the ending and label policy the draft is built with.
       let delivery
-      try { delivery = await readProjectDelivery(batch.project, services.defaultSubtitleVisual, services.enforceSubtitleVisual) }
+      try {
+        delivery = await readProjectDelivery(batch.project, services.defaultSubtitleVisual, services.enforceSubtitleVisual,
+          undefined, services.landscapeSubtitleVisual)
+      }
       catch (error) {
         refuse('draft_failed', { error: (error instanceof Error ? error.message : String(error)).slice(0, 300) })
         continue
@@ -137,7 +141,8 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
         const prepared = await prepareEpisode({ toolkit, project: batch.project, episode: code, shotsPath: manifestPath,
           subtitleSrt: staged,
           ...(services.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: services.defaultSubtitleVisual }),
-          ...(services.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: services.enforceSubtitleVisual }) })
+          ...(services.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: services.enforceSubtitleVisual }),
+          ...(services.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: services.landscapeSubtitleVisual }) })
         let prefix = batch.namePrefix
         for (let version = 2; await exists(join(batch.draftsDir, `${prefix}${code}`)); version++) prefix = `${batch.namePrefix}v${String(version)}-`
         const request = { project: batch.project, episode, name_prefix: prefix,

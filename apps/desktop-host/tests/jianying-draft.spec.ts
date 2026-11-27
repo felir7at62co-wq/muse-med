@@ -426,14 +426,15 @@ it('forwards forced product visual to the managed editor backend without alterin
   const visual = { schema_version: 1 as const, reference_width: 480, reference_height: 854,
     font_size_px: 48, outline_px: 2, center_y_ratio: 0.736747073, max_width_ratio: 0.9,
     font_family: 'Zhuque Fangsong (technical preview)' }
+  const landscape = { ...visual, reference_width: 854, reference_height: 480, font_size_px: 23, outline_px: 0.625, center_y_ratio: 0.86 }
   try {
     const before = await readFile(f.input.request_file, 'utf8')
     await Draft.generateJianyingDraft(f.ctx.subprocess, f.input,
-      { ...f.config, enforceSubtitleVisual: true, defaultSubtitleVisual: visual,
+      { ...f.config, enforceSubtitleVisual: true, defaultSubtitleVisual: visual, landscapeSubtitleVisual: landscape,
         fontsDir: join(f.root, 'bundled-fonts'), subtitleFontFamily: visual.font_family })
     expect(spy.mock.calls[0]![0].env).toMatchObject({ MUSE_FORCE_SUBTITLE_VISUAL: '1',
-      MUSE_DEFAULT_SUBTITLE_VISUAL: JSON.stringify(visual), MUSE_FONTS_DIR: join(f.root, 'bundled-fonts'),
-      MUSE_SUBTITLE_FONT_FAMILY: visual.font_family })
+      MUSE_DEFAULT_SUBTITLE_VISUAL: JSON.stringify(visual), MUSE_LANDSCAPE_SUBTITLE_VISUAL: JSON.stringify(landscape),
+      MUSE_FONTS_DIR: join(f.root, 'bundled-fonts'), MUSE_SUBTITLE_FONT_FAMILY: visual.font_family })
     expect(await readFile(f.input.request_file, 'utf8')).toBe(before)
     await expect(Draft.generateJianyingDraft(f.ctx.subprocess, f.input,
       { ...f.config, enforceSubtitleVisual: true })).rejects.toThrow('requires the product visual')

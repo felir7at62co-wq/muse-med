@@ -646,6 +646,8 @@ export interface RenderSettings {
   readonly defaultSubtitleVisual?: DeliverySubtitleVisual
   /** Apply the deployment subtitle target even to old project and timeline overrides. */
   readonly enforceSubtitleVisual?: boolean
+  /** Enforced subtitle target for landscape output; omitted keeps landscape project styles. */
+  readonly landscapeSubtitleVisual?: DeliverySubtitleVisual
   /** Normalize display text while retaining source SRT and measured cue times. */
   readonly normalizeSubtitleText?: boolean
   /** Deployment ceiling for the final BGM multiplier; omitted retains the legacy limit of 8. */

@@ -33,8 +33,6 @@ export interface Config {
   readonly windowsPowerShellPath?: string
   readonly windowsCliPath?: string
   readonly windowsHostPath?: string
-  readonly windowsLandscapeSubtitleSize?: number
-  readonly windowsLandscapeSubtitleY?: number
   /** Product-only policy; the editor adapter uses UI units, not FFmpeg pixels. */
   readonly enforceSubtitleVisual?: boolean
   readonly defaultSubtitleVisual?: {
@@ -47,6 +45,8 @@ export interface Config {
     readonly max_width_ratio: number
     readonly font_family?: string
   } | undefined
+  /** Product visual for landscape drafts; when omitted, landscape drafts keep project styles. */
+  readonly landscapeSubtitleVisual?: Config['defaultSubtitleVisual']
   readonly timeoutMs: number
   readonly graceMs: number
   readonly maxInputBytes: number
@@ -55,6 +55,14 @@ export interface Config {
   readonly maxEpisodesPerCall?: number
 }
 
+/** One optional product subtitle visual in reference-canvas pixels. */
+const draftSubtitleVisual = z.union([z.const(undefined), z.object({
+  schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
+  reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
+  outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
+  max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
+})])
+
 /** Reject invalid process limits before the draft tool is registered. */
 export const Config: z<Config> = z.object({
   ffmpegPath: z.string().min(1), ffprobePath: z.string().min(1),
@@ -62,15 +70,9 @@ export const Config: z<Config> = z.object({
   fontsDir: z.string().min(1), subtitleFontFamily: z.string().min(1).max(128),
   source: z.string().min(1).required(), pythonPath: z.string().min(1),
   windowsPowerShellPath: z.string().min(1), windowsCliPath: z.string().min(1), windowsHostPath: z.string().min(1),
-  windowsLandscapeSubtitleSize: z.number().min(0.01).max(100),
-  windowsLandscapeSubtitleY: z.number().min(-16384).max(16384),
   enforceSubtitleVisual: z.boolean().default(false),
-  defaultSubtitleVisual: z.union([z.const(undefined), z.object({
-    schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
-    reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
-    outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
-    max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
-  })]),
+  defaultSubtitleVisual: draftSubtitleVisual,
+  landscapeSubtitleVisual: draftSubtitleVisual,
   timeoutMs: z.number().step(1).min(1).required(), graceMs: z.number().step(1).min(0).required(),
   maxInputBytes: z.number().step(1).min(1).required(), maxOutputBytes: z.number().step(1).min(1).required(),
   maxEpisodesPerCall: z.number().step(1).min(1).max(100).default(10),
@@ -178,6 +180,7 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     if (config.defaultSubtitleVisual === undefined) throw new Error('Forced subtitle visual requires the product visual configuration')
     env.MUSE_FORCE_SUBTITLE_VISUAL = '1'
     env.MUSE_DEFAULT_SUBTITLE_VISUAL = JSON.stringify(config.defaultSubtitleVisual)
+    if (config.landscapeSubtitleVisual !== undefined) env.MUSE_LANDSCAPE_SUBTITLE_VISUAL = JSON.stringify(config.landscapeSubtitleVisual)
   }
   if (config.ffmpegPath !== undefined) env.DSH_FFMPEG_PATH = config.ffmpegPath
   if (config.ffprobePath !== undefined) env.DSH_FFPROBE_PATH = config.ffprobePath
@@ -185,10 +188,6 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     if (config.windowsPowerShellPath !== undefined) env.MUSE_JIANYING_POWERSHELL = config.windowsPowerShellPath
     if (config.windowsCliPath !== undefined) env.JY_CLI = config.windowsCliPath
     if (config.windowsHostPath !== undefined) env.JY_HOST = config.windowsHostPath
-    if (config.windowsLandscapeSubtitleSize !== undefined) {
-      env.MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE = String(config.windowsLandscapeSubtitleSize)
-    }
-    if (config.windowsLandscapeSubtitleY !== undefined) env.MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y = String(config.windowsLandscapeSubtitleY)
     const media = join(dirname(config.source), 'media', 'ffmpeg', 'bin')
     env.FFMPEG_BINARY = config.ffmpegPath ?? process.env.DSH_FFMPEG_PATH ?? join(media, 'ffmpeg.exe')
     env.FFPROBE_BINARY = config.ffprobePath ?? process.env.DSH_FFPROBE_PATH ?? join(media, 'ffprobe.exe')
@@ -400,6 +399,7 @@ export function apply(ctx: Context, config: Config): void {
         maxEpisodesPerCall: config.maxEpisodesPerCall ?? 10,
         ...(config.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: config.defaultSubtitleVisual }),
         ...(config.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: config.enforceSubtitleVisual }),
+        ...(config.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: config.landscapeSubtitleVisual }),
         generate: async (requestFile, root, signal) => {
           const result = await generateJianyingDraft(ctx.subprocess, { request_file: requestFile, drafts_dir: root }, config, signal)
           const [draft] = result.drafts

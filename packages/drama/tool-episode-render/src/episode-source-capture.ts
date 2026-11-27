@@ -29,7 +29,8 @@ export interface EpisodeSourceCapture {
 export async function captureEpisodeSourceReview(project: string, episode: string, timelinePath: string,
   settings: RenderSettings, verify: SourceQaVerifier): Promise<EpisodeSourceCapture | undefined> {
   const timeline = await readTimeline(timelinePath, settings.enforceSubtitleVisual)
-  const policy = await resolveDeliveryPolicy(project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual)
+  const policy = await resolveDeliveryPolicy(project, timeline.delivery, settings.defaultSubtitleVisual,
+    settings.enforceSubtitleVisual, settings.landscapeSubtitleVisual)
   if (policy.delivery.require_source_review !== true) return undefined
   const paths = episodePaths(project, episode), document = await readJsonDocument(paths.sources, '已准备选源')
   const rows = parseShotManifest(document, paths.sources), bindings: SourceQaEvidenceBinding[] = []

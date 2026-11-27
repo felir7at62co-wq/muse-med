@@ -5366,6 +5366,8 @@ export interface Config {
   defaultSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Enforce the product subtitle target for old projects and timelines. */
   enforceSubtitleVisual?: boolean
+  /** Product subtitle target enforced for landscape output; when omitted, landscape keeps project styles. */
+  landscapeSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Normalize dialogue display punctuation and line breaks during rendering. */
   normalizeSubtitleText?: boolean
   /** ffmpeg executable; defaults to `ffmpeg` from `PATH`. */

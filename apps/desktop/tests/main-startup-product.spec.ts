@@ -441,7 +441,7 @@ beforeEach(() => {
   for (const name of ['PATH', 'Path', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONDONTWRITEBYTECODE', 'MUSE_HOME',
     'DSH_FFMPEG_PATH', 'DSH_FFPROBE_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH', 'MUSE_WHISPER_MODEL_DIR', 'MUSE_BGM_RUNTIME_DIR', 'MUSE_FONTS_DIR',
     'MUSE_FONT_FAMILY', 'MUSE_SUBTITLE_FONT_FAMILY', 'MUSE_WATERMARK_FONT_FAMILY', 'MUSE_DEFAULT_ENDING_EFFECT_FIT',
-    'MUSE_DEFAULT_SUBTITLE_VISUAL', 'MUSE_FORCE_SUBTITLE_VISUAL', 'MUSE_NORMALIZE_SUBTITLE_TEXT']) {
+    'MUSE_DEFAULT_SUBTITLE_VISUAL', 'MUSE_LANDSCAPE_SUBTITLE_VISUAL', 'MUSE_FORCE_SUBTITLE_VISUAL', 'MUSE_NORMALIZE_SUBTITLE_TEXT']) {
     vi.stubEnv(name, process.env[name])
   }
 })
@@ -926,6 +926,8 @@ describe('desktop main startup', () => {
     expect(process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT).toBe('stretch_to_window')
     expect(JSON.parse(process.env.MUSE_DEFAULT_SUBTITLE_VISUAL ?? 'null')).toEqual({ schema_version: 1, reference_width: 480,
       reference_height: 854, font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9 })
+    expect(JSON.parse(process.env.MUSE_LANDSCAPE_SUBTITLE_VISUAL ?? 'null')).toEqual({ schema_version: 1, reference_width: 854,
+      reference_height: 480, font_size_px: 23, outline_px: 0.625, center_y_ratio: 0.86, max_width_ratio: 0.9 })
     expect(process.env.MUSE_NORMALIZE_SUBTITLE_TEXT).toBe('1')
     expect(process.env.MUSE_FORCE_SUBTITLE_VISUAL).toBe('1')
     expect(scrubbedParentEnv()).toMatchObject({ MUSE_FONTS_DIR: join(media, 'fonts'), MUSE_FONT_FAMILY: 'Noto Sans CJK SC',

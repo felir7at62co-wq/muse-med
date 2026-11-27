@@ -31,6 +31,10 @@ const PRODUCT_FONT = 'Zhuque Fangsong (technical preview)'
 const productVisual = z.object({ schema_version: z.literal(1), reference_width: z.literal(480), reference_height: z.literal(854),
   font_size_px: z.literal(46), outline_px: z.literal(1.25), center_y_ratio: z.literal(0.736747073), max_width_ratio: z.literal(0.9),
   font_family: z.literal(PRODUCT_FONT) })
+/** Landscape product subtitles: half the portrait glyph on the same short side, centred at 86% of the height. */
+const landscapeProductVisual = z.object({ schema_version: z.literal(1), reference_width: z.literal(854), reference_height: z.literal(480),
+  font_size_px: z.literal(23), outline_px: z.literal(0.625), center_y_ratio: z.literal(0.86), max_width_ratio: z.literal(0.9),
+  font_family: z.literal(PRODUCT_FONT) })
 const DISPLAY_CHECKS = ['subtitle_display_text', 'subtitle_display_width', 'subtitle_display_font']
 const visualVerification = z.object({ version: z.literal(1), subtitle_sha256: hash,
   report_path: absolute, report_sha256: hash, requested_font: z.string(),
@@ -122,12 +126,13 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
   if (render.videos.map(video => video.shot).join(',') !== timeline.clips.map(clip => clip.shot).join(',')) {
     throw Error('short_drama_delivery_evidence: 渲染选源与已绑定时间线的镜头数量或顺序不符。')
   }
-  const portrait = timeline.delivery.height > timeline.delivery.width
-  if (visual === undefined && !portrait) return timeline
-  if (visual === undefined || (portrait && visual.requested_font !== PRODUCT_FONT) || visual.subtitle_sha256 !== render.subtitle_sha256
+  const { width, height } = timeline.delivery
+  const product = height > width ? productVisual : width > height ? landscapeProductVisual : undefined
+  if (visual === undefined && product === undefined) return timeline
+  if (visual === undefined || (product !== undefined && visual.requested_font !== PRODUCT_FONT) || visual.subtitle_sha256 !== render.subtitle_sha256
     || visual.delivery === undefined || visual.delivery.width !== timeline.delivery.width
     || visual.delivery.height !== timeline.delivery.height
-    || visual.delivery.fps !== timeline.delivery.fps || (portrait && !productVisual.safeParse(visual.visual).success)
+    || visual.delivery.fps !== timeline.delivery.fps || (product !== undefined && !product.safeParse(visual.visual).success)
     || DISPLAY_CHECKS.some(id => !visual.checks.some(check => check.id === id && check.ok))
     || visual.checks.some(check => DISPLAY_CHECKS.includes(check.id) && !check.ok)
     || !source.input_files.some(file => samePath(file.path, visual.report_path) && file.sha256 === visual.report_sha256)) {
@@ -140,7 +145,7 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
     .parse(await boundJson(visual.report_path, visual.report_sha256, signal))
   if (report.delivery_size.width !== timeline.delivery.width || report.delivery_size.height !== timeline.delivery.height
     || report.requested_font !== visual.requested_font) throw Error('short_drama_delivery_evidence: 字幕实测画布或字体与本集时间线及渲染记录不符。')
-  if (!portrait) return timeline
+  if (product === undefined) return timeline
   const knownFace = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === 'zhuquefangsongregular'
   if (report.entries.some(entry => entry.selected_fonts.some(name => !knownFace(name))
     || entry.fontselect_trace.some((line) => {
@@ -284,7 +289,7 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
       }
     }
     let fontFiles: readonly z.infer<typeof fileDigest>[] = []
-    if (timeline.delivery.height > timeline.delivery.width) {
+    if (timeline.delivery.height !== timeline.delivery.width) {
       const snapshot = receipt.draft_font, native = draft.files.find(row => row.path === 'draft_content.json')
       const subtitle = source.input_files.find(row => row.sha256 === render.subtitle_sha256 && extname(row.path).toLowerCase() === '.srt')
       if (fontsDir === undefined || snapshot === undefined || native?.sha256 !== snapshot.snapshot_sha256
