@@ -239,9 +239,12 @@ describe('model-facing image access', () => {
       height: 5,
       name: 'photo.jpg',
     }
-    expect(offloadedImageText(ref)).toContain('No local normalized image path is available')
+    expect(offloadedImageText(ref)).toContain(
+      'No visual evidence was included for this image. Do not describe its contents from metadata. No local normalized image path is available',
+    )
     expect(offloadedImageText(ref, { readonlyPath: '/tmp/object' })).toBe(
       `[image omitted to fit request image limits; "photo.jpg" (${ref.attachmentId}).`
+      + ' No visual evidence was included for this image. Do not describe its contents from metadata.'
       + ' Normalized copy (read-only; may be resized or re-encoded): "/tmp/object" (10x5px, image/jpeg).'
       + ' Source dimensions, format, and byte size may differ.'
       + ' Copy to a writable path ending in .jpg before editing.]',
