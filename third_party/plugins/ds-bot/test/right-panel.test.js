@@ -152,19 +152,23 @@ test('the row under the Bot\'s name lists the details, browser and data; side ch
   assert.equal(identityOf(tree).props.hidden, undefined)
 })
 
-// Muse: a Bot has no settings page. Its details page folds what that page held (privacy,
-// computer use, scheduled tasks), its avatar opens the avatar picker, and only a group keeps a gear.
-test('a Bot\'s details fold privacy, computer use and scheduled tasks, its avatar opens the picker, and it has no gear', () => {
+// Muse: a Bot has no settings page. Its details page shows what that page held (privacy,
+// computer use, scheduled tasks) as open boxes that line up, its avatar opens the avatar
+// picker, and only a group keeps a gear.
+test('a Bot\'s details show privacy, computer use and scheduled tasks as aligned boxes, its avatar opens the picker, and it has no gear', () => {
   const tree = drawer('a', {}, roster)
-  assert.deepEqual(find(tree, node => node.type?.name === 'Fold').map(node => node.props.title), ['Privacy', 'Computer use'])
-  const schedules = find(tree, node => node.type?.name === 'BotSchedules')[0]
-  assert.equal(typeof schedules.props.frame, 'function')
+  const boxes = find(tree, node => node.type?.name === 'DetailsCard')
+  assert.equal(boxes.length, 1)
+  assert.equal(find(boxes, node => node.type?.name === 'PrivacyRow').length, 1)
+  assert.equal(find(tree, node => node.type?.name === 'BotComputerCard')[0].props.Card.name, 'DetailsCard')
+  assert.equal(find(tree, node => node.type?.name === 'BotSchedules')[0].props.inline, true)
+  assert.equal(find(tree, node => node.type?.name === 'Fold').length, 0)
   assert.equal(find(tree, node => node.props?.['data-info-row'] === 'settings').length, 0)
   assert.equal(find(identityOf(tree), node => node.type?.name === 'BackgroundAvatar')[0].props.avatar.type.name, 'LookPicker')
   assert.equal(find(drawer('g', {}, roster), node => node.props?.['data-info-row'] === 'settings').length, 1)
-  // Read-only, the avatar is only drawn and nothing folds open.
+  // Read-only, the avatar is only drawn and none of the boxes show.
   const readOnly = drawer('a', {}, { ...roster, readOnly: 'read-only' })
-  assert.equal(find(readOnly, node => node.type?.name === 'Fold').length, 0)
+  assert.equal(find(readOnly, node => ['DetailsCard', 'BotComputerCard', 'BotSchedules'].includes(node.type?.name)).length, 0)
   assert.equal(find(identityOf(readOnly), node => node.type?.name === 'BackgroundAvatar')[0].props.avatar.type.name, 'DetailsAvatar')
 })
 

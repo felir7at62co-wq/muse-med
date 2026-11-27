@@ -225,17 +225,19 @@ export function SchedulesPage({ roster, actions, start }) {
   ]
 }
 
-// A Bot's tasks, with the way to add one. `frame` puts the list in a place of its own (the
-// details page's fold); there nothing shows while scheduled tasks are unavailable.
-export function BotSchedules({ bot, roster, actions, frame }) {
+// A Bot's tasks, with the way to add one. `inline` draws them as one box of the details
+// page, named in its first row; there nothing shows while scheduled tasks are unavailable.
+export function BotSchedules({ bot, roster, actions, inline = false }) {
   const view = useSchedules(actions)
   if (view === null) return null
   const tasks = view.available ? view.tasks.filter(task => task.botId === bot.id) : []
-  if (frame) {
+  if (inline) {
     if (!view.available) return null
-    return frame(h('div', { className: 'bt-set-card' },
-      ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })),
-      h('button', { key: 'new', type: 'button', className: 'bt-set-row bt-bs-row bt-gs-add', onClick: () => actions.openSettings('schedules', bot.id) }, h(PlusIcon), t('New task'))))
+    return h('div', { className: 'bt-set-card bt-dsec' },
+      h('div', { key: 'head', className: 'bt-set-row' },
+        h('span', { className: 'bt-set-copy' }, h('span', { className: 'bt-bs-label' }, t('Scheduled tasks'))),
+        h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', onClick: () => actions.openSettings('schedules', bot.id) }, h(PlusIcon), t('New task'))),
+      ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })))
   }
   return h('section', { className: 'bt-set-section' },
     h('h3', null, t('Scheduled tasks')),

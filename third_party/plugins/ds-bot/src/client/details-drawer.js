@@ -1,7 +1,7 @@
 import { createElement as h, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, runStatsOf, usageOf } from './text.js'
-import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, ChevronRightIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
+import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
 import { BotMark } from './mark.js'
 import { DetailsAvatar } from './details-avatar.js'
 import { GlobeIcon, Favicon } from './browser-pane.js'
@@ -285,16 +285,9 @@ function BotSessions({ bot, part, roster, run, useSessions, actions, running, re
 }
 const rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt)
 
-// Muse: a section of the details page that opens on its title, closed until then.
-function Fold({ title, children }) {
-  const [open, setOpen] = useState(false)
-  return h('section', { className: 'bt-fold', 'data-open': open || undefined },
-    h('button', { type: 'button', className: 'bt-fold-head', 'aria-expanded': open, onClick: () => setOpen(value => !value) },
-      h('span', { className: 'bt-section-title' }, title), h(ChevronRightIcon)),
-    open ? h('div', { className: 'bt-fold-body' }, children) : null)
-}
-// A card with no title: the fold's own title names it.
-const Plain = ({ children }) => h('div', { className: 'bt-set-card' }, children)
+// Muse: a box of the details page that names itself in its first row; the boxes line up
+// with the memory row above them.
+const DetailsCard = ({ children }) => h('div', { className: 'bt-set-card bt-dsec' }, children)
 
 // Muse: the avatar on the details page opens the avatar picker.
 function LookPicker({ bot, actions, run, children }) {
@@ -477,10 +470,10 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
         roster.memory === false ? null : h(MemoryRow, { key: 'memory', owner: { id: bot.id, name: bot.name }, actions }),
         usage ? h('div', { key: 'usage' }, h('div', { className: 'bt-section-title' }, t('Usage')),
           h('div', { className: 'bt-kv' }, h('span', null, t('Language model')), h('span', null, usage))) : null,
-        // Muse: what the Bot's settings page held beyond the above, folded.
-        roster.readOnly ? null : h(Fold, { key: 'privacy', title: t('Privacy') }, h(Plain, null, h(PrivacyRow, { bot, roster, run, actions }))),
-        roster.readOnly ? null : h(Fold, { key: 'computer', title: t('Computer use') }, h(BotComputerCard, { bot, roster, actions, run, Card: Plain, Row })),
-        roster.readOnly ? null : h(BotSchedules, { key: 'schedules', bot, roster, actions, frame: list => h(Fold, { title: t('Scheduled tasks') }, list) }),
+        // Muse: what the Bot's settings page held beyond the above, always open.
+        roster.readOnly ? null : h(DetailsCard, { key: 'privacy' }, h(PrivacyRow, { bot, roster, run, actions })),
+        roster.readOnly ? null : h(BotComputerCard, { key: 'computer', bot, roster, actions, run, Card: DetailsCard, Row }),
+        roster.readOnly ? null : h(BotSchedules, { key: 'schedules', bot, roster, actions, inline: true }),
       ] : null,
       bot && tab === 'browser' ? h(BrowserCards, { bot, sessionId, roster, actions, useBrowserTabs, useBrowserPages }) : null)]
 }

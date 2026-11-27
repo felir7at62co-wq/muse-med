@@ -3,7 +3,8 @@ import { ACCENT_INKS, INKS } from './inks.js'
 import { MESSAGE_WIDTH, allThemes, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf } from './themes.js'
 import { CloseIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, ConnectorIcon, GlobeIcon, GridIcon, InfoIcon, MonitorIcon, PhoneIcon, PlusIcon, SlidersIcon, SparkIcon, TerminalIcon, SETTINGS_ICONS } from './icons.js'
 import { IconArchiveOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import { AdminStar, RoomAvatar } from './mark.js'
+import { AdminStar, BotAvatar, RoomAvatar } from './mark.js'
+import { isMainOf } from './sources.js'
 import { useEscape } from './overlay-hooks.js'
 import { Switch } from './bot-settings.js'
 import { Segmented, useGlide } from './motion.js'
@@ -39,9 +40,9 @@ const capitalize = word => word[0].toUpperCase() + word.slice(1)
 // Muse: no Phone page. Pairing needs the upstream project's own phone app.
 // Muse: Account first, then the pages a member uses (in the design's order), then the
 // team's own pages after a rule, then DSH's sections, then Feedback and About.
-const SETTINGS_PAGES = [['account', 'Account'], ['company', 'Company'], ['general', 'General'], ['models', 'Models'], ['local-agents', 'Local agents'], ['connectors', 'Connectors'], ['im', 'IM'], ['computer', 'Computer use'], ['secrets', 'Secrets'], ['usage', 'Usage'], ['groups', 'Group chats'], ['capabilities', 'Skills/MCP'], ['browser', 'Browser'], ['schedules', 'Scheduled tasks'], ['feedback', 'Feedback'], ['about', 'About DS Bot']]
+const SETTINGS_PAGES = [['account', 'Account'], ['company', 'Company'], ['general', 'General'], ['models', 'Models'], ['local-agents', 'Local agents'], ['connectors', 'Connectors'], ['im', 'IM'], ['computer', 'Computer use'], ['secrets', 'Secrets'], ['usage', 'Usage'], ['bots', 'Bots'], ['groups', 'Group chats'], ['capabilities', 'Skills/MCP'], ['browser', 'Browser'], ['schedules', 'Scheduled tasks'], ['feedback', 'Feedback'], ['about', 'About DS Bot']]
 const LAST_PAGES = new Set(['feedback', 'about'])
-const TEAM_PAGES = new Set(['groups', 'capabilities', 'browser', 'schedules'])
+const TEAM_PAGES = new Set(['bots', 'groups', 'capabilities', 'browser', 'schedules'])
 // DSH sections DS Bot's own pages already hold; Account holds the Muse account section.
 // Muse: Jubian's token form opens from its tile on the Connectors page.
 const IM_ROBOT_SECTION = 'xmanrui-dsh-im'
@@ -229,6 +230,26 @@ function MotionSection({ roster, actions, run }) {
       }, t(label))))))
 }
 
+// Muse: every Bot, the hidden ones too. A Bot's settings are its details page, so a row opens
+// the Bot there, and a hidden Bot comes back to the sidebar on the way.
+export function BotsPage({ roster, actions, run }) {
+  const open = (bot) => {
+    actions.closeSettings()
+    if (bot.hidden) void run(actions.setFlags(bot.id, { hidden: false }))
+    actions.openSession(bot.id)
+    actions.showDetails(bot.id)
+  }
+  return h(SetSection, { title: t('Bots · {count}', { count: roster.bots.length }) },
+    roster.bots.map(bot => h('button', { key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => open(bot) },
+      h('span', { className: 'bt-set-bot' },
+        h(BotAvatar, { bot, size: 28, badge: false, live: false }),
+        h('span', { className: 'bt-row-title' }, bot.name),
+        bot.role ? h('span', { className: 'bt-tag' }, bot.role) : null,
+        isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Main Bot')) : null,
+        bot.hidden && !isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Hidden')) : null),
+      h('span', { className: 'bt-chevron' }, h(ChevronRightIcon)))))
+}
+
 function GroupsPage({ roster, actions, run }) {
   const [creating, setCreating] = useState(false)
   const newGroupBtn = creating ? null : h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', disabled: roster.bots.length < 2, title: roster.bots.length < 2 ? t('A group chat needs at least two Bots') : undefined, onClick: () => setCreating(true) }, h(PlusIcon), t('Create group chat'))
@@ -342,6 +363,7 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
           section ? h('div', { className: 'bt-dsh-section' }, dsh.renderSlot('settings.section', { close }, { only: section.id })) : null,
           shown === 'local-agents' ? h(LocalAgentsPage, { run, Section: SetSection, Row: SetRow }) : null,
           room ? h('div', { className: 'bt-settings-form' }, h(GroupSettingsForm, { key: room.id, room, roster, actions, run })) : null,
+          shown === 'bots' ? h(BotsPage, { roster, actions, run }) : null,
           shown === 'groups' && !room ? h(GroupsPage, { roster, actions, run }) : null,
           shown === 'connectors' ? h(ConnectorsPage, { roster, actions, dsh }) : null,
           shown === 'im' ? h(ImPage, { roster, actions,

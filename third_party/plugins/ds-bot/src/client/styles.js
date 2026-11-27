@@ -577,16 +577,11 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is(.bt-pane,.bt-panel)::befo
 .bt-icon-btn:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-set-body{gap:20px}
 .bt-drawer-model{display:flex;flex-direction:column}
-.bt-fold{display:flex;flex-direction:column}
-.bt-fold-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0;border:0;background:none;color:var(--bt-ink-2);font:inherit;cursor:pointer;text-align:left}
-.bt-fold-head .bt-section-title{margin-bottom:0}
-.bt-fold-head svg{width:14px;height:14px;transition:rotate .18s ease}
-.bt-fold[data-open] .bt-fold-head svg{rotate:90deg}
-.bt-fold-head:hover{color:var(--bt-ink)}
-.bt-fold-body{padding-top:6px;animation:bt-veil-in .18s ease-out}
 .bt-drawer-look{z-index:3}
 .bt-drawer-look .bt-avatar-trigger{width:auto;height:auto;line-height:0}
-@media (prefers-reduced-motion:reduce){.bt-fold-head svg{transition:none}.bt-fold-body{animation:none}}
+.bt-dsec{align-self:stretch;width:100%;box-sizing:border-box;border-color:var(--bt-line-2);border-radius:10px;box-shadow:none}
+.bt-dsec>.bt-set-row{min-height:36px;padding:7px 8px 7px 10px;gap:8px}
+.bt-dsec .bt-set-copy{gap:2px}
 .bt-drawer-model .bt-note{margin-top:6px}
 .bt-drawer-permission{display:flex;flex-direction:column}
 .bt-seg button.bt-perm-danger,.bt-seg button.bt-perm-danger[aria-pressed=true],.bt-kv span.bt-perm-danger{color:var(--bt-danger)}

@@ -280,18 +280,34 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
   assert.equal(labels.filter(label => label === 'Models').length, 1)
 })
 
-// Muse: a Bot has no settings page. Settings has no Bots or Bot models page; their team-wide
-// sections (Bot animation, Bots kept private) sit in General, and a way in that names a Bot opens General.
-test('Settings has no Bots or Bot models page; General holds the team-wide Bot sections', () => {
+// Muse: a Bot's settings are its details page. Settings keeps the list of Bots, hidden ones
+// too, and a row opens the Bot there, un-hiding it; the Bot models page is gone, and Bot
+// animation and the Bots kept private sit in General.
+test('Settings lists every Bot, a row opens its details and un-hides it; no Bot models page', () => {
   const labels = navLabels(dialog().tree)
-  for (const gone of ['Bots', 'Bot models']) assert.ok(!labels.includes(gone), gone)
-  for (const [page, id] of [['general', null], ['bots', 'b1'], ['bot-models', null]]) {
-    const { tree } = dialog({ page, id })
+  assert.ok(labels.includes('Bots'))
+  assert.ok(!labels.includes('Bot models'))
+  for (const page of ['general', 'bot-models']) {
+    const { tree } = dialog({ page })
     const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
     assert.ok(general, `${page} opens General`)
     const kinds = walk(general.type(general.props), node => typeof node.type === 'function').map(node => node.type.name)
     for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(kinds.includes(name), name)
   }
+  const hidden = { id: 'b2', name: 'Editor', hidden: true }
+  const team = { ...roster, bots: [{ id: 'b1', name: 'Writer' }, hidden], byId: { b1: { id: 'b1', name: 'Writer' }, b2: hidden }, mainBotIds: [] }
+  const calls = []
+  const actions = {
+    closeSettings: () => calls.push('close'), openSettings() {}, providers: () => {},
+    setFlags: (id, flags) => { calls.push(['flags', id, flags]); return Promise.resolve() },
+    openSession: id => calls.push(['open', id]), showDetails: id => calls.push(['details', id]),
+  }
+  const tree = SettingsDialog({ page: 'bots', id: 'b2', roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
+  const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
+  const rows = walk(page.type(page.props), node => node.type === 'button')
+  assert.deepEqual(rows.map(row => textOf(row)), ['Writer', 'EditorHidden'])
+  rows[1].props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), ['close', ['flags', 'b2', { hidden: false }], ['open', 'b2'], ['details', 'b2']])
 })
 
 // Muse: the visualize plugin's 「可视化」 page is not in the client; its cards still draw in chats.

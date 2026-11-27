@@ -17856,16 +17856,11 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is(.bt-pane,.bt-panel)::befo
 .bt-icon-btn:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-set-body{gap:20px}
 .bt-drawer-model{display:flex;flex-direction:column}
-.bt-fold{display:flex;flex-direction:column}
-.bt-fold-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0;border:0;background:none;color:var(--bt-ink-2);font:inherit;cursor:pointer;text-align:left}
-.bt-fold-head .bt-section-title{margin-bottom:0}
-.bt-fold-head svg{width:14px;height:14px;transition:rotate .18s ease}
-.bt-fold[data-open] .bt-fold-head svg{rotate:90deg}
-.bt-fold-head:hover{color:var(--bt-ink)}
-.bt-fold-body{padding-top:6px;animation:bt-veil-in .18s ease-out}
 .bt-drawer-look{z-index:3}
 .bt-drawer-look .bt-avatar-trigger{width:auto;height:auto;line-height:0}
-@media (prefers-reduced-motion:reduce){.bt-fold-head svg{transition:none}.bt-fold-body{animation:none}}
+.bt-dsec{align-self:stretch;width:100%;box-sizing:border-box;border-color:var(--bt-line-2);border-radius:10px;box-shadow:none}
+.bt-dsec>.bt-set-row{min-height:36px;padding:7px 8px 7px 10px;gap:8px}
+.bt-dsec .bt-set-copy{gap:2px}
 .bt-drawer-model .bt-note{margin-top:6px}
 .bt-drawer-permission{display:flex;flex-direction:column}
 .bt-seg button.bt-perm-danger,.bt-seg button.bt-perm-danger[aria-pressed=true],.bt-kv span.bt-perm-danger{color:var(--bt-danger)}
@@ -19114,7 +19109,7 @@ var QueueIcon = lineIcon(["M4 6h12", "M4 10h12", "M4 14h8", "M14 12.5l2 1.5-2 1.
 var FilmIcon = lineIcon(["M5 4h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4z", "M7 4v12M13 4v12M3.5 8H7M3.5 12H7M13 8h3.5M13 12h3.5"]);
 var LockIcon = lineIcon(["M6 9V7a4 4 0 0 1 8 0v2", "M5.5 9h9A1.5 1.5 0 0 1 16 10.5v5A1.5 1.5 0 0 1 14.5 17h-9A1.5 1.5 0 0 1 4 15.5v-5A1.5 1.5 0 0 1 5.5 9z"]);
 var SparkIcon = lineIcon(["M10 3c.6 3.6 2.4 5.4 6 6-3.6.6-5.4 2.4-6 6-.6-3.6-2.4-5.4-6-6 3.6-.6 5.4-2.4 6-6z"]);
-var SETTINGS_ICONS = { general: GearIcon, groups: ChatsIcon, im: ImIcon, usage: GaugeIcon };
+var SETTINGS_ICONS = { general: GearIcon, bots: PeopleIcon, groups: ChatsIcon, im: ImIcon, usage: GaugeIcon };
 
 // src/client/avatar-library.js
 var import_react7 = require("react");
@@ -33292,18 +33287,23 @@ function SchedulesPage({ roster, actions, start }) {
     ))
   ];
 }
-function BotSchedules({ bot, roster, actions, frame }) {
+function BotSchedules({ bot, roster, actions, inline = false }) {
   const view = useSchedules(actions);
   if (view === null) return null;
   const tasks = view.available ? view.tasks.filter((task) => task.botId === bot.id) : [];
-  if (frame) {
+  if (inline) {
     if (!view.available) return null;
-    return frame((0, import_react43.createElement)(
+    return (0, import_react43.createElement)(
       "div",
-      { className: "bt-set-card" },
-      ...tasks.map((task) => (0, import_react43.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules })),
-      (0, import_react43.createElement)("button", { key: "new", type: "button", className: "bt-set-row bt-bs-row bt-gs-add", onClick: () => actions.openSettings("schedules", bot.id) }, (0, import_react43.createElement)(PlusIcon), t("New task"))
-    ));
+      { className: "bt-set-card bt-dsec" },
+      (0, import_react43.createElement)(
+        "div",
+        { key: "head", className: "bt-set-row" },
+        (0, import_react43.createElement)("span", { className: "bt-set-copy" }, (0, import_react43.createElement)("span", { className: "bt-bs-label" }, t("Scheduled tasks"))),
+        (0, import_react43.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-with-icon", onClick: () => actions.openSettings("schedules", bot.id) }, (0, import_react43.createElement)(PlusIcon), t("New task"))
+      ),
+      ...tasks.map((task) => (0, import_react43.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules }))
+    );
   }
   return (0, import_react43.createElement)(
     "section",
@@ -34606,21 +34606,7 @@ function BotSessions({ bot, part, roster, run: run2, useSessions, actions, runni
   );
 }
 var rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt);
-function Fold({ title, children }) {
-  const [open, setOpen] = (0, import_react47.useState)(false);
-  return (0, import_react47.createElement)(
-    "section",
-    { className: "bt-fold", "data-open": open || void 0 },
-    (0, import_react47.createElement)(
-      "button",
-      { type: "button", className: "bt-fold-head", "aria-expanded": open, onClick: () => setOpen((value) => !value) },
-      (0, import_react47.createElement)("span", { className: "bt-section-title" }, title),
-      (0, import_react47.createElement)(ChevronRightIcon)
-    ),
-    open ? (0, import_react47.createElement)("div", { className: "bt-fold-body" }, children) : null
-  );
-}
-var Plain = ({ children }) => (0, import_react47.createElement)("div", { className: "bt-set-card" }, children);
+var DetailsCard = ({ children }) => (0, import_react47.createElement)("div", { className: "bt-set-card bt-dsec" }, children);
 function LookPicker({ bot, actions, run: run2, children }) {
   const [editing, setEditing] = (0, import_react47.useState)(false);
   const [shown, leaving] = useLinger(editing, 120);
@@ -34889,10 +34875,10 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
           (0, import_react47.createElement)("div", { className: "bt-section-title" }, t("Usage")),
           (0, import_react47.createElement)("div", { className: "bt-kv" }, (0, import_react47.createElement)("span", null, t("Language model")), (0, import_react47.createElement)("span", null, usage))
         ) : null,
-        // Muse: what the Bot's settings page held beyond the above, folded.
-        roster.readOnly ? null : (0, import_react47.createElement)(Fold, { key: "privacy", title: t("Privacy") }, (0, import_react47.createElement)(Plain, null, (0, import_react47.createElement)(PrivacyRow, { bot, roster, run: run2, actions }))),
-        roster.readOnly ? null : (0, import_react47.createElement)(Fold, { key: "computer", title: t("Computer use") }, (0, import_react47.createElement)(BotComputerCard, { bot, roster, actions, run: run2, Card: Plain, Row })),
-        roster.readOnly ? null : (0, import_react47.createElement)(BotSchedules, { key: "schedules", bot, roster, actions, frame: (list) => (0, import_react47.createElement)(Fold, { title: t("Scheduled tasks") }, list) })
+        // Muse: what the Bot's settings page held beyond the above, always open.
+        roster.readOnly ? null : (0, import_react47.createElement)(DetailsCard, { key: "privacy" }, (0, import_react47.createElement)(PrivacyRow, { bot, roster, run: run2, actions })),
+        roster.readOnly ? null : (0, import_react47.createElement)(BotComputerCard, { key: "computer", bot, roster, actions, run: run2, Card: DetailsCard, Row }),
+        roster.readOnly ? null : (0, import_react47.createElement)(BotSchedules, { key: "schedules", bot, roster, actions, inline: true })
       ] : null,
       bot && tab === "browser" ? (0, import_react47.createElement)(BrowserCards, { bot, sessionId, roster, actions, useBrowserTabs, useBrowserPages }) : null
     )
@@ -42471,9 +42457,9 @@ var COMPANY_CSS = `
 var import_react65 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 var capitalize2 = (word) => word[0].toUpperCase() + word.slice(1);
-var SETTINGS_PAGES = [["account", "Account"], ["company", "Company"], ["general", "General"], ["models", "Models"], ["local-agents", "Local agents"], ["connectors", "Connectors"], ["im", "IM"], ["computer", "Computer use"], ["secrets", "Secrets"], ["usage", "Usage"], ["groups", "Group chats"], ["capabilities", "Skills/MCP"], ["browser", "Browser"], ["schedules", "Scheduled tasks"], ["feedback", "Feedback"], ["about", "About DS Bot"]];
+var SETTINGS_PAGES = [["account", "Account"], ["company", "Company"], ["general", "General"], ["models", "Models"], ["local-agents", "Local agents"], ["connectors", "Connectors"], ["im", "IM"], ["computer", "Computer use"], ["secrets", "Secrets"], ["usage", "Usage"], ["bots", "Bots"], ["groups", "Group chats"], ["capabilities", "Skills/MCP"], ["browser", "Browser"], ["schedules", "Scheduled tasks"], ["feedback", "Feedback"], ["about", "About DS Bot"]];
 var LAST_PAGES = /* @__PURE__ */ new Set(["feedback", "about"]);
-var TEAM_PAGES = /* @__PURE__ */ new Set(["groups", "capabilities", "browser", "schedules"]);
+var TEAM_PAGES = /* @__PURE__ */ new Set(["bots", "groups", "capabilities", "browser", "schedules"]);
 var IM_ROBOT_SECTION = "xmanrui-dsh-im";
 var MERGED_SECTIONS = /* @__PURE__ */ new Set(["general", "models", MUSE_ACCOUNT_SECTION, "jubian"]);
 var LOOK_ITEMS = ["appearance", "font-size"];
@@ -42729,6 +42715,32 @@ function MotionSection({ roster, actions, run: run2 }) {
     )
   );
 }
+function BotsPage({ roster, actions, run: run2 }) {
+  const open = (bot) => {
+    actions.closeSettings();
+    if (bot.hidden) void run2(actions.setFlags(bot.id, { hidden: false }));
+    actions.openSession(bot.id);
+    actions.showDetails(bot.id);
+  };
+  return (0, import_react65.createElement)(
+    SetSection,
+    { title: t("Bots · {count}", { count: roster.bots.length }) },
+    roster.bots.map((bot) => (0, import_react65.createElement)(
+      "button",
+      { key: bot.id, type: "button", className: "bt-set-row", onClick: () => open(bot) },
+      (0, import_react65.createElement)(
+        "span",
+        { className: "bt-set-bot" },
+        (0, import_react65.createElement)(BotAvatar, { bot, size: 28, badge: false, live: false }),
+        (0, import_react65.createElement)("span", { className: "bt-row-title" }, bot.name),
+        bot.role ? (0, import_react65.createElement)("span", { className: "bt-tag" }, bot.role) : null,
+        isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Main Bot")) : null,
+        bot.hidden && !isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Hidden")) : null
+      ),
+      (0, import_react65.createElement)("span", { className: "bt-chevron" }, (0, import_react65.createElement)(ChevronRightIcon))
+    ))
+  );
+}
 function GroupsPage({ roster, actions, run: run2 }) {
   const [creating, setCreating] = (0, import_react65.useState)(false);
   const newGroupBtn = creating ? null : (0, import_react65.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-with-icon", disabled: roster.bots.length < 2, title: roster.bots.length < 2 ? t("A group chat needs at least two Bots") : void 0, onClick: () => setCreating(true) }, (0, import_react65.createElement)(PlusIcon), t("Create group chat"));
@@ -42867,6 +42879,7 @@ function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, leaving =
             section ? (0, import_react65.createElement)("div", { className: "bt-dsh-section" }, dsh.renderSlot("settings.section", { close }, { only: section.id })) : null,
             shown === "local-agents" ? (0, import_react65.createElement)(LocalAgentsPage, { run: run2, Section: SetSection, Row: SetRow }) : null,
             room2 ? (0, import_react65.createElement)("div", { className: "bt-settings-form" }, (0, import_react65.createElement)(GroupSettingsForm, { key: room2.id, room: room2, roster, actions, run: run2 })) : null,
+            shown === "bots" ? (0, import_react65.createElement)(BotsPage, { roster, actions, run: run2 }) : null,
             shown === "groups" && !room2 ? (0, import_react65.createElement)(GroupsPage, { roster, actions, run: run2 }) : null,
             shown === "connectors" ? (0, import_react65.createElement)(ConnectorsPage, { roster, actions, dsh }) : null,
             shown === "im" ? (0, import_react65.createElement)(ImPage, {
