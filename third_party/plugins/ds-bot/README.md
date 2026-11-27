@@ -85,6 +85,7 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     memory: true                    # false turns memory off: no memory tools, section or panel
     memoryReview: true              # false leaves memory to the Bots' own remember calls
     diagnosticsFile: false          # keep the error log in memory only; default <home>/logs/diagnostics.jsonl
+    userReplyReminderMs: 1800000    # time before an unanswered question or view card gets one reminder
     updateCheck: true               # look for a newer DS Bot and a verified DSH when a window opens; default off
     updateRegistry: https://registry.example/   # ask only this npm registry for updates
     github: false                   # hide the GitHub connector; default shown in Connectors
@@ -96,6 +97,8 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
 ```
 
 The chooser groups Muse account models by their maker. Personal model configurations keep their provider names in the chooser.
+
+**Waiting for an answer**. An unanswered question or interactive view appears separately from work running in other conversations. An open card becomes overdue after 30 minutes by default. The writing host records and sends one reminder, and the card stays available for an answer or dismissal in its own conversation. Clients can read open-card status by Bot in `work.userWaits`.
 
 **Approvals in the chat (Muse)**. An approval a Bot's own chat waits for shows at the call that asks, like an `ask_user` card, with the command, path or address in full, and the message box stays usable. Only its two buttons answer it: no letter keys and no Enter. An answered card folds in place for as long as the window stays open. A call the transcript does not draw, such as one in a hidden Bot-to-Bot turn, keeps DSH's card in place of the message box.
 
@@ -154,6 +157,8 @@ When Muse account settings are available, the Main Bot’s setup card offers Mus
 ## Background work
 
 Background work appears as small bubbles around the avatar in Bot and group chat details. A bubble expands over the details view to show progress, the next scheduled run, or available actions. Finished tasks fade out of the details. Bot details include the Bot’s other open conversations. Group details cover the group’s own conversation and each member’s conversation in that group. Stop ends the selected job, command, terminal, or open turn. Pause and Resume control future scheduled deliveries. A run that has already started continues. Use Bot or group settings to add a scheduled task.
+
+When a Bot is waiting for a subagent, its status distinguishes an active run, a result ready for the Bot to read, an incomplete ending, and activity the host cannot confirm. The Bot's context menu can give up an outstanding wait and tell the Bot to proceed with the missing answer recorded.
 
 ## Memory
 

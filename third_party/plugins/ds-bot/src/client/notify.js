@@ -10,19 +10,20 @@ export const NOTIFY_KEY = 'ds-bot:notify'
 /**
  * Whether a session status change deserves a notification.
  * @param {object} state
- * @param {{ running?: boolean, completionUnread?: boolean, pendingInteraction?: unknown }} [state.before]
- * @param {{ running?: boolean, completionUnread?: boolean, pendingInteraction?: unknown }} [state.after]
+ * @param {{ running?: boolean, completionUnread?: boolean, pendingInteraction?: unknown, overdueAnswers?: string[] }} [state.before]
+ * @param {{ running?: boolean, completionUnread?: boolean, pendingInteraction?: unknown, overdueAnswers?: string[] }} [state.after]
  * @param {boolean} state.viewing is the user looking at this conversation right now
  * @param {boolean} state.focused is the window in front
  * @param {boolean} state.enabled the global switch
  * @param {boolean} state.muted this conversation is muted
  * @param {boolean} state.group is this a group chat
- * @returns {'reply' | 'question' | undefined} what to say, or undefined for nothing
+ * @returns {'reply' | 'question' | 'answer-reminder' | undefined} what to say, or undefined for nothing
  */
 export function notifyKind({ before, after, viewing, focused, enabled, muted, group }) {
   if (before === undefined || enabled !== true || muted === true) return undefined
   // The user is looking at this conversation in a focused window: the screen already says it.
   if (viewing === true && focused === true) return undefined
+  if (after?.overdueAnswers?.some(id => !before.overdueAnswers?.includes(id))) return 'answer-reminder'
   const wasPending = before?.pendingInteraction !== undefined
   const isPending = after?.pendingInteraction !== undefined
   if (isPending && (!wasPending || after.pendingInteraction !== before.pendingInteraction)) return 'question'
@@ -36,12 +37,12 @@ export function notifyKind({ before, after, viewing, focused, enabled, muted, gr
 /**
  * What a notification may say: the conversation's name and one short line. The body goes
  * to a lock screen, so it never carries the message itself (#1504).
- * @param {{ title: string, kind: 'reply' | 'question' }} notice
+ * @param {{ title: string, kind: 'reply' | 'question' | 'answer-reminder' }} notice
  * @returns {{ title: string, body: string }}
  */
 export function noticeText({ title, kind }) {
   const name = String(title ?? '').trim().slice(0, 60)
-  const body = t(kind === 'question' ? 'Waiting for your answer' : 'A new reply is waiting')
+  const body = t(kind === 'answer-reminder' ? 'Still waiting for your answer' : kind === 'question' ? 'Waiting for your answer' : 'A new reply is waiting')
   return { title: name === '' ? 'Muse' : name, body }
 }
 
@@ -90,7 +91,7 @@ export function badgeOf(rows) {
 }
 
 
-export function notificationRows({ statuses, roster, approvals = [] }) {
+export function notificationRows({ statuses, roster, approvals = [], userWaits = {} }) {
   const rows = []
   for (const [group, entries] of [[false, roster.bots ?? []], [true, roster.rooms ?? []]]) {
     for (const entry of entries) {
@@ -99,16 +100,18 @@ export function notificationRows({ statuses, roster, approvals = [] }) {
       const question = roster.questions?.[sessionId]
       const waiting = approvals.filter(approval => group ? approval.roomId === entry.id : approval.roomId === undefined && approval.botId === entry.id)
       const interaction = status?.pendingInteraction
+      const cards = group ? [] : userWaits[entry.id] ?? []
+      const overdueAnswers = cards.filter(card => card.overdue).map(card => `${card.sessionId}:${card.id}`)
       const keys = [
         ...(question ? [`question:${question.id}`] : []),
         ...waiting.map(approval => `approval:${approval.id}`),
         ...(interaction !== undefined ? [`interaction:${interaction?.id ?? interaction?.kind ?? 'pending'}`] : []),
       ].sort()
-      if (status === undefined && keys.length === 0) continue
+      if (status === undefined && keys.length === 0 && cards.length === 0) continue
       rows.push({
         id: entry.id, sessionId, name: entry.name, group,
-        unread: status?.completionUnread === true, pending: keys.length > 0,
-        status: { ...status, pendingInteraction: keys.length > 0 ? keys.join('|') : undefined },
+        unread: status?.completionUnread === true, pending: keys.length > 0 || cards.length > 0,
+        status: { ...status, pendingInteraction: keys.length > 0 ? keys.join('|') : undefined, overdueAnswers },
       })
     }
   }

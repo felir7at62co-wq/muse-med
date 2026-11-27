@@ -144,7 +144,6 @@ export const runEndText = (text, reason = '') => {
   if (text === '') return `subagent ended${reason === '' ? '' : ` (${reason})`} without a closing message.`
   return reason === '' || reason === 'completed' ? text : `subagent ended (${reason}) before it finished. What it had written:\n${text}`
 }
-const subEndText = data => runEndText(textOf(data?.lastAssistantMessage), typeof data?.stopReason === 'string' ? data.stopReason : '')
 
 // A settlement notice is all a plugin loaded again has of an ending (#973): its
 // runtime-owned summary names how the child stopped without carrying raw output into
@@ -231,8 +230,9 @@ export function install(rt) {
   const queueRoomMessage = (roomId, item) => roomInbox.set(roomId, [...(roomInbox.get(roomId) ?? []), item])
   // Member turns of a group round the user stopped: what they end with stays out of the group.
   const stoppedRoomTurns = new Set()
-  // Running DSH subagents spawned by each Bot Session: parentSessionId → Map<childId, {childId, label?, since}>.
-  /** @type {Map<string, Map<string, {childId:string, label?:string, since:number}>>} */
+  // Running DSH subagents spawned by each Bot Session. Catalog rows can supply
+  // labels before the lifecycle identifies a run.
+  /** @type {Map<string, Map<string, {childId:string, label?:string, since:number, runId?:string, local?:boolean}>>} */
   const subagentsByParent = new Map()
   /** @type {Map<string, string>} childId → parentSessionId */
   const subagentParent = new Map()
@@ -262,17 +262,20 @@ export function install(rt) {
     }
   }
 
-  const noteSubagentStart = (parentId, childId, label, since = Date.now()) => {
+  const noteSubagentStart = (parentId, childId, label, since = Date.now(), runId, local) => {
     if (typeof parentId !== 'string' || parentId === '' || typeof childId !== 'string' || childId === '') return
     if (stoppedSubagents.has(childId) || (!rt.isBotSession(parentId) && !rt.roomOf(parentId))) return
     subagentParent.set(childId, parentId)
     let map = subagentsByParent.get(parentId)
     if (map === undefined) subagentsByParent.set(parentId, map = new Map())
     const existing = map.get(childId)
+    const continued = runId !== undefined && existing?.runId !== undefined && existing.runId !== runId
     map.set(childId, {
       childId,
       label: label || existing?.label || subagentLabelFromCall(live.get(parentId)),
-      since: existing?.since ?? since,
+      since: continued ? since : existing?.since ?? since,
+      runId: runId ?? existing?.runId,
+      local: local ?? existing?.local,
     })
     if (rt.groupOwners.has(parentId)) rt.workRoomTurn?.(parentId, 'subagent')
   }
@@ -280,12 +283,14 @@ export function install(rt) {
   // The settlement notice can arrive before subagent/end, so the label must outlive the
   // active entry; it is spent when the ending is read (#973).
   const endedSubagentLabels = new Map()
-  const noteSubagentEnd = (childId) => {
+  const noteSubagentEnd = (childId, runId) => {
     if (typeof childId !== 'string' || childId === '') return
     const parentId = subagentParent.get(childId)
     if (parentId === undefined) return
     const map = subagentsByParent.get(parentId)
-    const label = map?.get(childId)?.label
+    const active = map?.get(childId)
+    if (runId !== undefined && active?.runId !== undefined && active.runId !== runId) return
+    const label = active?.label
     if (typeof label === 'string' && label !== '') {
       endedSubagentLabels.set(childId, label)
       while (endedSubagentLabels.size > 100) endedSubagentLabels.delete(endedSubagentLabels.keys().next().value)
@@ -305,6 +310,17 @@ export function install(rt) {
   }
 
   const hasSubagents = id => (subagentsByParent.get(id)?.size ?? 0) > 0
+
+  const subagentRunState = (sessionId, childId, runId) => {
+    const active = subagentsByParent.get(sessionId)?.get(childId)
+    if (active === undefined || active.runId !== runId) return 'unknown'
+    const agents = ctx.get?.('agents')
+    // A provider without a local Agent reports progress through its own lifecycle.
+    if (active.local !== true || typeof agents?.get !== 'function') return 'running'
+    const child = agents.get(childId)
+    if (child === undefined) return 'ended'
+    return child.status === 'running' ? 'running' : 'unknown'
+  }
 
   const subagentDoingOf = (id) => {
     const active = [...(subagentsByParent.get(id)?.values() ?? [])].at(-1)
@@ -803,18 +819,18 @@ export function install(rt) {
   ctx.on?.('subagent/start', (info) => {
     const childId = info?.id
     if (typeof childId !== 'string' || childId === '' || stoppedSubagents.has(childId)) return
-    const parentId = subagentParent.get(childId)
+    const parentId = info.parentSessionId ?? subagentParent.get(childId)
       ?? ctx.get?.('agents')?.get?.(childId)?.session?.header?.parentSession
       ?? [...live.entries()].find(([, entry]) => [...(entry.calls?.values() ?? [])].some(call => call.name === 'subagent'))?.[0]
     if (parentId === undefined) return
     // A child can run again after it settled; its next ending gets its own row.
     notedSubagentFailures.delete(childId)
-    noteSubagentStart(parentId, childId, undefined)
+    noteSubagentStart(parentId, childId, undefined, Date.now(), info.runId, info.local)
   })
   ctx.on?.('subagent/end', function (info) {
-    const parentId = carrierKeyOf(this)?.session?.id ?? subagentParent.get(info?.id)
+    const parentId = info?.parentSessionId ?? carrierKeyOf(this)?.session?.id ?? subagentParent.get(info?.id)
     const helper = subagentsByParent.get(parentId)?.get(info?.id)?.label ?? endedSubagentLabels.get(info?.id)
-    noteSubagentEnd(info?.id)
+    noteSubagentEnd(info?.id, info?.runId)
     endedSubagentLabels.delete(info?.id)
     const owner = rt.groupOwners.get(parentId)
     if (owner === undefined) return
@@ -937,7 +953,7 @@ export function install(rt) {
           // Only settlement ends a child's turn; an intermediate `agent-message` keeps the
           // child active and preserves its label until it actually settles.
           if (source.kind === 'subagent-settled' && childId !== undefined) {
-            noteSubagentEnd(childId)
+            noteSubagentEnd(childId, rt.subWorkRun?.(childId)?.id)
             if (rt.groupOwners.has(id)) void rt.goalSettled?.(rt.roomOf(rt.groupOwners.get(id).roomId)).catch(error => rt.warn('ds-bot: goal settle failed: %s', error))
           }
           if (stoppedSubagentParents.has(id) || (childId !== undefined && stoppedSubagents.has(childId))) {
@@ -1348,11 +1364,9 @@ export function install(rt) {
   // run of the child hangs under the work the turn answers until its settlement
   // notice comes back, and its closing message joins that work's results. A child
   // can be sent more to do once it settled, and that is a fresh run on the same
-  // child id, so the run — not the child — is the sub-work. These are Cordis
-  // events, not Session events: the dispatch keys `this` by the delegating parent
-  // Agent, which `carrierKeyOf` hands back.
+  // child id. The lifecycle carries the run and its direct parent's Session.
   ctx.on('subagent/start', function (info) {
-    const id = carrierKeyOf(this)?.session?.id
+    const id = info?.parentSessionId ?? carrierKeyOf(this)?.session?.id
     const entry = id === undefined ? undefined : live.get(id)
     const work = rt.workOf?.(entry?.info)
     const self = id === undefined ? undefined : rt.selfOf(id)
@@ -1363,7 +1377,10 @@ export function install(rt) {
   // the work it hung under.
   ctx.on('subagent/end', (info) => {
     if (typeof info?.id !== 'string') return
-    rt.settleSubWork?.(typeof info.runId === 'string' ? info.runId : info.id, subEndText(info), info.id)
+    const reason = typeof info.stopReason === 'string' ? info.stopReason : ''
+    const text = textOf(info.lastAssistantMessage)
+    const incomplete = (reason !== '' && reason !== 'completed') || text === ''
+    rt.settleSubWork?.(typeof info.runId === 'string' ? info.runId : info.id, runEndText(text, reason), info.id, incomplete)
   })
   ctx.on('tools/result', (exec, result) => {
     if (!SUBAGENT_TOOLS.has(exec?.name) || result?.isError || typeof result?.value?.subagentId !== 'string') return
@@ -1417,5 +1434,5 @@ export function install(rt) {
     }, 'ds-bot: prompt rejection reasons')
   }
 
-  Object.assign(rt, { live, liveOf, roomWaiters, roomProgress, roomInbox, activityView, workView, roomWorkView, turnsView, completionsView, steeredView, callDetail, doingOf, stopRoomTurn, stopChat, stopOpenPart, releaseBot, unblockBots, resumeBot, markSteerCut, hasSubagents, stopSubagents, adoptLiveWork })
+  Object.assign(rt, { live, liveOf, roomWaiters, roomProgress, roomInbox, activityView, workView, roomWorkView, turnsView, completionsView, steeredView, callDetail, doingOf, stopRoomTurn, stopChat, stopOpenPart, releaseBot, unblockBots, resumeBot, markSteerCut, hasSubagents, subagentRunState, stopSubagents, adoptLiveWork })
 }

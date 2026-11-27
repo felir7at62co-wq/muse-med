@@ -74,8 +74,8 @@ test('a waiting card says how long it has waited', async (t) => {
   })
   t.after(stop)
   const out = await list({}, 'a')
-  assert.match(out, /- Writer \(Write\)\n {2}now: idle; a question card in its own chat has waited for the user's answer for 3 days; a view card in its own chat has waited for the user's answer for 2 hours\n/)
-  assert.match(out, /- Editor \(Edit\)\n {2}now: idle; a question card in its own chat has waited for the user's answer for 5 min\n/)
+  assert.match(out, /- Writer \(Write\)\n {2}now: waiting for the user to answer a question card in its own chat \(for 3 days, answer overdue\); waiting for the user to answer a view card in its own chat \(for 2 hours, answer overdue\)\n/)
+  assert.match(out, /- Editor \(Edit\)\n {2}now: waiting for the user to answer a question card in its own chat \(for 5 min\)\n/)
 })
 
 test('one hour and one day read in the singular, and a new card in less than a minute', async (t) => {
@@ -83,8 +83,8 @@ test('one hour and one day read in the singular, and a new card in less than a m
   const { list, stop } = await start({ questions: { b: card(now - HOUR - MINUTE), c: card(now - DAY - MINUTE) }, views: { c: { id: 'v1', title: 'Pick', view: {}, askedAt: now } } })
   t.after(stop)
   const out = await list({}, 'a')
-  assert.match(out, /Writer[^\n]*\n {2}now: idle; a question card in its own chat has waited for the user's answer for 1 hour\n/)
-  assert.match(out, /Editor[^\n]*\n {2}now: idle; a question card in its own chat has waited for the user's answer for 1 day; a view card in its own chat has waited for the user's answer for less than a minute\n/)
+  assert.match(out, /Writer[^\n]*\n {2}now: waiting for the user to answer a question card in its own chat \(for 1 hour, answer overdue\)\n/)
+  assert.match(out, /Editor[^\n]*\n {2}now: waiting for the user to answer a question card in its own chat \(for 1 day, answer overdue\); waiting for the user to answer a view card in its own chat \(for less than a minute\)\n/)
 })
 
 test('without a filter list_bots lists the whole team and every group the caller can see', async (t) => {

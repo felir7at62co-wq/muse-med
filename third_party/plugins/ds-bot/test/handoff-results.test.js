@@ -34,9 +34,9 @@ const seed = () => ({
 
 // A host over the plugin's own folder. Starting the same folder again is a restart:
 // the first host is closed before the second one starts.
-async function startHost(home, team) {
+async function startHost(home, team, services) {
   if (team !== undefined) writeFileSync(join(home, 'state.json'), JSON.stringify(team))
-  const ctx = fakeContext()
+  const ctx = fakeContext({ services })
   const agents = new Map()
   const agentOf = (sessionId) => {
     if (!agents.has(sessionId)) {
@@ -122,7 +122,7 @@ function bench(t) {
     for (const host of hosts.reverse()) await host.stop()
     rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   })
-  return { home, start: async team => { const host = await startHost(home, team); hosts.push(host); return host } }
+  return { home, start: async (team, services) => { const host = await startHost(home, team, services); hosts.push(host); return host } }
 }
 
 const textBlock = content => [{ type: 'text', text: content }]
@@ -384,8 +384,10 @@ test('a team saved before the result was kept whole still answers, and says what
 
 test('a subagent a Bot delegated to hands its result into the work the turn answered', async (t) => {
   const { start } = bench(t)
-  const first = await start(seed())
-  const { agents, emit, emitScoped, tool } = first
+  const child = { id: 'sub1', status: 'running' }
+  const localAgents = new Map([['sub1', child]])
+  const first = await start(seed(), { agents: localAgents })
+  const { agents, emit, emitScoped, tool, call } = first
   const turns = turnTaker(agents, emit)
   turns.userTurn('a', 'have Writer do it')
   await tool('message_bot', { to: 'Writer', message: 'carry out the plan' }, 'a')
@@ -393,7 +395,9 @@ test('a subagent a Bot delegated to hands its result into the work the turn answ
   turns.take('b')
   // Writer delegates part of the work to a subagent instead of another Bot.
   emit('b', 'tool/call', { callId: 'call1', name: 'subagent', arguments: JSON.stringify({ description: 'deep review', prompt: 'review the plan' }) })
-  emitScoped('b', 'subagent/start', { runId: 'r1', provider: 'spawn', id: 'sub1', local: true })
+  emitScoped('b', 'subagent/start', { runId: 'r1', provider: 'spawn', id: 'sub1', local: true, parentSessionId: 'b' })
+  // The tree root carries both events. The nested run belongs to the direct child.
+  emitScoped('b', 'subagent/start', { runId: 'nested', provider: 'spawn', id: 'sub2', local: true, parentSessionId: 'sub1' })
   emitScoped('b', 'tools/result', { callId: 'call1', name: 'subagent', arguments: { description: 'deep review', prompt: 'review the plan' }, agent: agents.get('b') }, { isError: false, value: { kind: 'activation', subagentId: 'sub1' } })
   emit('b', 'tool/result', { callId: 'call1', message: { callId: 'call1', content: textBlock('started subagent sub1'), isError: false } })
   turns.end('b', 'subagent is on it')
@@ -403,9 +407,19 @@ test('a subagent a Bot delegated to hands its result into the work the turn answ
   const works = await worksIn(first)
   const [work] = Object.values(works).filter(entry => entry.to === 'b')
   assert.deepEqual(work.open, ['r1'])
+  const childStates = async () => (await call('state', {})).value.work.waiting.b?.childRuns?.map(({ id, name, state }) => [id, name, state])
+  assert.deepEqual(await childStates(), [['r1', 'subagent deep review', 'running']])
+  assert.match(rt.statusOf('b'), /still running/)
+  child.status = 'idle'
+  assert.deepEqual(await childStates(), [['r1', 'subagent deep review', 'unknown']])
+  localAgents.delete('sub1')
+  assert.deepEqual(await childStates(), [['r1', 'subagent deep review', 'ended']])
+  assert.match(rt.statusOf('b'), /ended without a complete result/)
   // The child settles; its closing message is the sub-work's result. DSH opens
   // the turn first, then records the notice that filled its inbox.
   emitScoped('b', 'subagent/end', { runId: 'r1', provider: 'spawn', id: 'sub1', local: true, stopReason: 'completed', lastAssistantMessage: textBlock('reviewed: three findings') })
+  assert.deepEqual(await childStates(), [['r1', 'subagent deep review', 'returned']])
+  assert.match(rt.statusOf('b'), /result ready/)
   emit('b', 'turn/start', { turn: 2 })
   emit('b', 'user/message', { content: textBlock('Background subagent sub1 finished.\nIts closing message:\nreviewed: three findings'), source: { kind: 'subagent-settled', form: 'notice', summary: 'Background subagent sub1 finished.', senderSessionId: 'sub1' } })
   emit('b', 'assistant/message', assistantText('all reviewed'))
@@ -417,6 +431,7 @@ test('a subagent a Bot delegated to hands its result into the work the turn answ
   assert.ok(answer.includes('reviewed: three findings'), `result text goes up: ${answer}`)
   const after = await worksIn(first)
   assert.equal(Object.keys(after).length, 0)
+  assert.equal(await childStates(), undefined)
 })
 
 // The user can give up the wait for a subagent run. When the run ends afterwards, its
@@ -479,7 +494,7 @@ test('a subagent started on a turn that answers no work changes nothing', async 
 for (const stopReason of ['aborted', 'error']) test(`a subagent ending with ${stopReason} hands up its partial work and reason`, async (t) => {
   const { start } = bench(t)
   const first = await start(seed())
-  const { agents, emit, emitScoped, tool } = first
+  const { agents, emit, emitScoped, tool, call } = first
   const turns = turnTaker(agents, emit)
   turns.userTurn('a', 'have Writer do it')
   await tool('message_bot', { to: 'Writer', message: 'carry out the plan' }, 'a')
@@ -493,6 +508,8 @@ for (const stopReason of ['aborted', 'error']) test(`a subagent ending with ${st
   // The child was stopped with partial output: the result says so, it does not
   // read like a finished answer.
   emitScoped('b', 'subagent/end', { runId: 'r1', provider: 'spawn', id: 'sub1', local: true, stopReason, lastAssistantMessage: textBlock('two of three findings') })
+  assert.equal((await call('state', {})).value.work.waiting.b.childRuns[0].state, 'ended')
+  assert.match(rt.statusOf('b'), /ended without a complete result/)
   emit('b', 'turn/start', { turn: 2 })
   emit('b', 'user/message', { content: textBlock('Background subagent sub1 was stopped before it finished.'), source: { kind: 'subagent-settled', form: 'notice', summary: 'Background subagent sub1 was stopped before it finished.', senderSessionId: 'sub1' } })
   emit('b', 'assistant/message', assistantText('the review was stopped'))

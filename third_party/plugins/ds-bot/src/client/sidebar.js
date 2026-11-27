@@ -18,6 +18,7 @@ import { quietly } from './diagnostics.js'
 import { frameLayout, dragColumn, RAIL_MIN_WINDOW, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
 import { chatRoom, dshCollapsed } from './frame-watch.js'
 import { CentralMembers } from './central-members.js'
+import { botWaitPreview, botWaitRows } from './wait-status.js'
 
 // -------------------------------------------------------------------------
 // Sidebar
@@ -74,7 +75,11 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   const tile = main
   const im = links?.get(id)
   const approval = useApproval(useWork, entry => entry.botId === id)
-  const alert = roster.questions?.[part] !== undefined || approval
+  const waitsRaw = useWork ? useWork(work => JSON.stringify([work.waiting?.[id] ?? null, work.userWaits?.[id] ?? []])) : '[null,[]]'
+  const [waits, userWaits] = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
+  const waitRows = botWaitRows(waits, userWaits)
+  const waitPreview = botWaitPreview(waitRows)
+  const alert = userWaits.length > 0 || roster.questions?.[part] !== undefined || approval
   const doing = useActivity(map => map[id])
   // Work in a group runs in a Session of its own, so the Bot's chat stays idle meanwhile.
   const groups = useGroupWork(useWork, rooms => Object.entries(rooms).flatMap(([roomId, entries]) => entries.filter(entry => entry.botId === id).map(entry => ({ id: roomId, ...doingOf(entry) }))))
@@ -83,24 +88,26 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   // A Bot running in its own chat previews what it is doing, like a group's row.
   const runningLine = running && doing ? doingLine(doing) : null
   const awayLine = away ? workLine(roster.roomsById[groups[0].id]?.name ?? t('a group chat'), groups[0], groups.length - 1) : null
-  const waitsRaw = useWork ? useWork(work => JSON.stringify(work.waiting?.[id] ?? null)) : 'null'
-  const waits = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
-  const waitsFor = state === 'waiting' ? waitingFor(roster, waits) : ''
+  const waitsFor = !waitPreview && state === 'waiting' ? waitingFor(roster, waits) : ''
   if (bot.hidden && !active && !main) return null
   const onContextMenu = (event) => {
     event.preventDefault()
     actions.openMenu({ kind: 'bot', id, x: event.clientX, y: event.clientY })
   }
   const pinned = bot.pinned === true && !tile
-  const label = [bot.name, main ? t('Main Bot') : '', imLabel(im), pinned ? t('Pinned') : '', running || away ? t('Working') : '', waitsFor, approval ? t('Waiting for your approval') : alert ? t('Waiting for your answer') : '', unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
+  const answer = approval ? t('Waiting for your approval') : alert && userWaits.length === 0 ? t('Waiting for your answer') : ''
+  const label = [bot.name, main ? t('Main Bot') : '', imLabel(im), pinned ? t('Pinned') : '',
+    ...waitRows.map(row => row.label), running || away ? t('Working') : '', waitsFor, answer,
+    unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
   if (tile && wide) {
     return h('div', { className: 'bt-tile-wrap' }, h('button', {
       type: 'button', className: 'bt-tile', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
-      'data-bot-id': id, title: preview || bot.name, onClick: () => actions.openSession(id), onContextMenu,
+      'data-bot-id': id, title: waitPreview || preview || bot.name, onClick: () => actions.openSession(id), onContextMenu,
     },
     h(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
     h('span', { className: 'bt-tile-name' }, bot.name),
-    bot.role ? h('span', { className: 'bt-chip' }, bot.role) : null))
+    bot.role ? h('span', { className: 'bt-chip' }, bot.role) : null,
+    waitPreview ? h('span', { className: 'bt-chip' }, waitPreview) : null))
   }
   return h('button', {
     type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
@@ -113,10 +120,8 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   pinned && !wide ? h(PinMark) : null,
   wide ? h('span', { className: 'bt-row-body' },
     h('span', { className: 'bt-row-name' }, h('span', { className: 'bt-row-title' }, bot.name), bot.engine ? h(AgentBadge, { engine: bot.engine }) : null, pinned ? h(PinMark) : null),
-    runningLine ? h('span', { className: 'bt-row-preview' }, runningLine)
-      : awayLine ? h('span', { className: 'bt-row-preview' }, awayLine)
-        : waitsFor ? h('span', { className: 'bt-row-preview' }, waitsFor)
-          : preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
+    waitPreview || runningLine || awayLine || waitsFor || preview
+      ? h('span', { className: 'bt-row-preview' }, waitPreview || runningLine || awayLine || waitsFor || preview) : null) : null,
   wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })
     : !wide && !active && (alert || unread) ? h('span', { className: `bt-dot${alert ? ' bt-dot-wait' : ''}`, 'aria-hidden': true }) : null)
 }

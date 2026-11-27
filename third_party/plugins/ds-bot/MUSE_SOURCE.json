@@ -61,7 +61,10 @@
     "test/terminal-tabs.test.js",
     "test/thought-fan.test.js",
     "test/update-check-default.test.js",
-    "test/work-files.test.js"
+    "test/work-files.test.js",
+    "src/client/wait-status.js",
+    "src/host/user-waits.js",
+    "test/wait-status.test.js"
   ],
   "modifiedFiles": [
     "README.md",
@@ -212,7 +215,14 @@
     "test/switch-keeps-input.test.js",
     "test/turn-error.test.js",
     "test/turn-tail.test.js",
-    "test/update.test.js"
+    "test/update.test.js",
+    "src/client/notifications.js",
+    "src/host/handoffs.js",
+    "src/host/mobile.js",
+    "test/handoff-results.test.js",
+    "test/list-bots.test.js",
+    "test/questions.test.js",
+    "test/view-reply.test.js"
   ],
   "changes": [
     "The Muse spider in Bot details indicates thinking, work and pending user input. A successful turn plays a short animation in its own conversation. The avatar respects reduced-motion settings",
@@ -307,6 +317,7 @@
     "Settings also leaves out the built-in plugins (`plugins`) and Agent presets (`agent-presets`) pages, which load as configured all the same, and Muse's composition (`cordis.patch.yml`) turns off the Agent Notes service and its page (`agent-notes`, `ui-settings-agent-notes`): they browse the repository's engineering notes, which no Bot, prompt or tool reads",
     "A Bot has no settings page; its details page is the one place for it. The avatar there opens the avatar picker, and Privacy, Computer use and Scheduled tasks sit under it as folded sections (`Fold`, `PrivacyRow`, `BotSchedules` with `frame`); the details gear and settings view stay a group chat's only. The sidebar's right-click menu sets a Bot as Main Bot (not a private one) and deletes it after one question in place; a Bot's menu has no Edit Bot, Duplicate, Pin or Hide from sidebar. Settings has no Bots or Bot models page (`BotSettingsForm`, `RunModeCard`, `BotCapabilitiesCard`, `bot-models-page.js`, `bot-model-batch.js` are gone); Bot animation and the Bots kept private moved to General, the model is picked on the details page, Skills/MCP are team-wide, and who may write to a chat Bot stays on the IM page",
     "On a Bot's details page Privacy, Computer use and Scheduled tasks are always open, as boxes that name themselves in their first row and line up with the memory row (`DetailsCard`, `.bt-dsec`: same edges, 10px radius, 36px rows, 8px gaps); Settings keeps a Bots page listing every Bot, hidden ones tagged, whose rows open the Bot's details and bring a hidden Bot back to the sidebar (`BotsPage`)",
-    "The Bots page in Settings keeps its Main Bot section as before (`MainBotsSection`: the first Main Bot's picker, which hands it the role, the other Main Bots, and Add a Main Bot), above the list of Bots"
+    "The Bots page in Settings keeps its Main Bot section as before (`MainBotsSection`: the first Main Bot's picker, which hands it the role, the other Main Bots, and Add a Main Bot), above the list of Bots",
+    "Bot waits for answers and child handbacks are visible in the sidebar and details. Unanswered cards remind once after the configured deadline and retain the original reply path. Child handbacks use the known run state and keep unresolved waits available for recovery."
   ]
 }
