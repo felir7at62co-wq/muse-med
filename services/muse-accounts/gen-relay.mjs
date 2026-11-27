@@ -51,6 +51,38 @@ const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ints=(list,min,max)=>Array.isArray(list)&&list.length>0&&list.length<=64&&list.every(n=>Number.isSafeInteger(n)&&n>=min&&n<=max)&&new Set(list).size===list.length;
 const subset=(list,allowed)=>Array.isArray(list)&&list.length>0&&list.every(item=>allowed.includes(item))&&new Set(list).size===list.length;
 
+const UNAVAILABLE_REASON=/^[^,=\x00-\x1f\x7f]+$/u;
+const validUnavailable=value=>plain(value)&&Object.keys(value).every(key=>key==='reason')&&typeof value.reason==='string'&&value.reason.trim()===value.reason&&UNAVAILABLE_REASON.test(value.reason)&&[...value.reason].length<=100;
+
+/** Parse `MUSE_GEN_UNAVAILABLE`: comma-separated `<model id>=<reason>` entries that mark table models unavailable.
+ * @param {string|undefined} value Environment value; absent or empty marks nothing.
+ * @returns {Map<string,string>} Model id to reason (1–100 characters without `,`, `=` or control characters).
+ * @throws {Error} A malformed entry or a repeated id.
+ */
+export function parseGenUnavailable(value){
+ const map=new Map();if(value===undefined||value==='')return map;
+ for(const entry of value.split(',')){
+  const at=entry.indexOf('='),id=entry.slice(0,at),reason=entry.slice(at+1);
+  if(at<1||!MODEL_ID.test(id)||map.has(id)||!validUnavailable({reason}))throw Error('Invalid MUSE_GEN_UNAVAILABLE; use <model id>=<reason>[,<model id>=<reason>]');
+  map.set(id,reason);
+ }
+ return map;
+}
+
+/** Mark models of a table unavailable, so they are listed with their reason but never run or offered.
+ * @param {object} table Model table (not yet validated).
+ * @param {Map<string,string>} marks Model id to reason, from `parseGenUnavailable`.
+ * @returns {object} Copy of the table with `unavailable: {reason}` on the named image and video models.
+ * @throws {Error} A named id that is not in the table.
+ */
+export function applyGenUnavailable(table,marks){
+ if(!marks.size)return table;
+ const ids=new Set([...(table?.image?.models??[]),...(table?.video?.models??[])].map(m=>m?.id));
+ for(const id of marks.keys())if(!ids.has(id))throw Error(`MUSE_GEN_UNAVAILABLE names ${id}, which is not in the generation model table`);
+ const mark=list=>list.map(m=>marks.has(m.id)?{...m,unavailable:{reason:marks.get(m.id)}}:m);
+ return {...table,image:{...table.image,models:mark(table.image.models)},video:{...table.video,models:mark(table.video.models)}};
+}
+
 /** Validate a model table (the default or `MUSE_GEN_MODELS_FILE`).
  * @param {object} value Table with `image {chain, cooldownMinutes, moveOn, models}`, `video {models}`, `upscale {resolutions}` and optional `quotaPerYuan`.
  * @returns {object} Frozen copy with id maps.
@@ -69,14 +101,17 @@ export function validateGenModels(value){
   if(m.fenPerImage!==undefined&&(!Number.isSafeInteger(m.fenPerImage)||m.fenPerImage<0))bad('fenPerImage');
   if(m.priceAs!==undefined&&!MODEL_ID.test(m.priceAs))bad('priceAs');
   if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','output','perRef'].every(k=>m.quoteTokens[k]===undefined||Number.isSafeInteger(m.quoteTokens[k])&&m.quoteTokens[k]>=0)))bad('quoteTokens');
+  if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
   image.set(m.id,Object.freeze(structuredClone(m)));
  }
  const chain=value.image.chain;
  if(!Array.isArray(chain)||!chain.length||new Set(chain).size!==chain.length||chain.some(id=>!image.has(id)))bad('image chain');
+ if(chain.every(id=>image.get(id).unavailable))bad('image chain has no available model');
  const cooldownMinutes=value.image.cooldownMinutes??15;if(!Number.isFinite(cooldownMinutes)||cooldownMinutes<0||cooldownMinutes>1440)bad('cooldownMinutes');
  const moveOn=value.image.moveOn??MOVE_KINDS;if(!Array.isArray(moveOn)||moveOn.some(kind=>!MOVE_KINDS.includes(kind)))bad('moveOn');
  for(const m of Array.isArray(value.video.models)?value.video.models:bad('video models')){
   if(!plain(m)||!MODEL_ID.test(m.id)||m.id===VIDEO_LOGICAL||video.has(m.id)||!subset(m.ratios,RATIOS)||!ints(m.durations,1,60)||!subset(m.resolutions,VIDEO_RESOLUTIONS)||typeof m.audio!=='boolean'||!Number.isSafeInteger(m.maxImages)||m.maxImages<0||m.maxImages>9)bad('video model');
+  if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
   video.set(m.id,Object.freeze(structuredClone(m)));
  }
  if(!subset(value.upscale.resolutions,UPSCALE_RESOLUTIONS))bad('upscale resolutions');
@@ -86,17 +121,19 @@ export function validateGenModels(value){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean}} Settings.
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, unavailable?:Map<string,string>}} Settings.
  * @throws {Error} Invalid values.
  */
 export function resolveGenConfig(env,{accountFile}){
  const dbFile=env.MUSE_GEN_DB||join(dirname(accountFile),'generations','generations.sqlite');
  const thumbs=env.MUSE_GEN_THUMBS??'on';if(!['on','off'].includes(thumbs))throw Error('Invalid MUSE_GEN_THUMBS; use on or off');
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on'};
+ const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE);
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',...unavailable.size?{unavailable}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
 const invalid=reason=>new HttpError(400,'invalid_request',reason);
+const notAvailable=(what,entry)=>new HttpError(400,'model_unavailable',`${what}模型 ${entry.id} 暂不可用：${entry.unavailable.reason}`);
 const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':plain(value)?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
 const sha256=text=>createHash('sha256').update(text).digest('hex');
 const yuan=fen=>fen===null||fen===undefined?null:(fen/100).toFixed(2);
@@ -235,8 +272,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    const refBytes=refs.reduce((sum,ref)=>sum+ref.bytes,0);
    const fits=m=>m.ratios.includes(ratio)&&m.counts.includes(count)&&refs.length<=m.maxRefs&&(m.protocol!=='gemini'||refBytes<=GEMINI_REF_BYTES);
    let chain;
-   if(requested===IMAGE_LOGICAL){chain=models.image.chain.filter(id=>fits(models.image.models.get(id)));if(!chain.length)throw invalid('没有出图渠道支持这组比例、张数和参考图');}
-   else{if(!fits(models.image.models.get(requested)))throw invalid('这个模型不支持这组比例、张数或参考图');chain=[requested];}
+   if(requested===IMAGE_LOGICAL){chain=models.image.chain.filter(id=>!models.image.models.get(id).unavailable&&fits(models.image.models.get(id)));if(!chain.length)throw invalid('没有出图渠道支持这组比例、张数和参考图');}
+   else{if(models.image.models.get(requested).unavailable)throw notAvailable('出图',models.image.models.get(requested));if(!fits(models.image.models.get(requested)))throw invalid('这个模型不支持这组比例、张数或参考图');chain=[requested];}
    const first=requested===IMAGE_LOGICAL?imageOrder(chain)[0]:requested,entry=models.image.models.get(first);
    const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length});
    return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,
@@ -246,6 +283,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded']);
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
    const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
+   if(entry.unavailable)throw notAvailable('出视频',entry);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const ratio=body.ratio??'9:16',duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
    if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
@@ -295,10 +333,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   const q=pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0});
   return {unit:'image',yuan_per_unit:q.fen===null?null:q.fen/100,basis:q.basis};
  }
+ const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:healthView(entry.id);
  const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
  function alternatives(model){
   const ids=catalog.ids,out=[];
-  for(const id of models.video.models.keys()){if(id===model||ids&&!ids.has(id)||health.get(id)?.status==='failing')continue;out.push({id,price:videoPrice(id),status:healthView(id).status});}
+  for(const id of models.video.models.keys()){if(id===model||ids&&!ids.has(id)||models.video.models.get(id).unavailable||health.get(id)?.status==='failing')continue;out.push({id,price:videoPrice(id),status:healthView(id).status});}
   return out;
  }
  function jobView(row,{list}){
@@ -595,6 +634,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
    if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
+   if(entry.unavailable){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${entry.unavailable.reason}`;items.push({fen:null,yuan:null,basis:`暂不可用：${entry.unavailable.reason}`,unavailable:{reason:entry.unavailable.reason}});return;}
    const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution});
    if(q.fen===null){missing??=`第 ${index+1} 项（${entry.id}）算不出价：${q.basis}`;items.push({fen:null,yuan:null,basis:q.basis});return;}
    const fen=q.fen*item.shots;total+=fen;
@@ -687,14 +727,14 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
  async function modelList(session,answer){
   rate('models',session.id,60);
   const ids=await jubianCatalog(),visible=id=>!!jubian?.configured()&&(!ids||ids.has(id));
-  const chain=models.image.chain.filter(visible),current=stickyModel()&&visible(stickyModel())?stickyModel():chain[0]??null;
+  const chain=models.image.chain.filter(id=>visible(id)&&!models.image.models.get(id).unavailable),current=stickyModel()&&visible(stickyModel())?stickyModel():chain[0]??null;
   const imageModels=[...models.image.models.values()].filter(entry=>visible(entry.id));
   const union=(list,key)=>[...new Set(list.flatMap(entry=>entry[key]))];
   const inChain=chain.map(id=>models.image.models.get(id));
   answer(200,{
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
-    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...healthView(entry.id),ratios:entry.ratios,counts:entry.counts}))},
-   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...healthView(entry.id),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),ratios:entry.ratios,counts:entry.counts}))},
+   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}}:null,
    erase:mediakit?{price:{unit:'second',yuan_per_unit:null,basis:'字幕擦除还没有定价（火山价格未核对）'}}:null,
   });
@@ -756,7 +796,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
  */
 export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,viewers,tosModule,mediaKitModule,now=Date.now}){
  const config=resolveGenConfig(env,{accountFile});
- const models=validateGenModels(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS);
+ const models=validateGenModels(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()));
  // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
  const optional=(name,build)=>{try{return build();}catch(error){void error;console.error(`[muse-gen] ${name} settings are invalid; that part of generation is off`);return undefined;}};
  const tosConfig=optional('Storage',()=>tosModule?.loadTosConfig(env)),mediaKitConfig=optional('MediaKit',()=>mediaKitModule?.loadMediaKitConfig(env));

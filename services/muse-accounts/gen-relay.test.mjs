@@ -8,7 +8,7 @@ import {realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
-import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig} from './gen-relay.mjs';
+import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable} from './gen-relay.mjs';
 
 const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
 const PRICES={success:true,group_ratio:{default:1},data:[
@@ -44,12 +44,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,now,limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -70,6 +70,16 @@ test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
  assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
  assert.equal(table.image.cooldownMs,900000);
+ const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
+ assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
+ for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
+ assert.throws(()=>validateGenModels(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map(DEFAULT_GEN_MODELS.image.chain.map(id=>[id,'无权限'])))),/no available model/);
+ assert.deepEqual([...parseGenUnavailable('doubao-seedance-2-0-fast-260128=无权限,gpt-image-2-high=停用')],[['doubao-seedance-2-0-fast-260128','无权限'],['gpt-image-2-high','停用']]);
+ assert.equal(parseGenUnavailable(undefined).size,0);assert.equal(parseGenUnavailable('').size,0);
+ for(const bad of ['x','=r','a=','a=b,a=c','a=b=c','a b=c','a=b,'])assert.throws(()=>parseGenUnavailable(bad),/MUSE_GEN_UNAVAILABLE/,bad);
+ assert.throws(()=>applyGenUnavailable(DEFAULT_GEN_MODELS,new Map([['nope','无权限']])),/not in the generation model table/);
+ assert.equal(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map()),DEFAULT_GEN_MODELS);
+ assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
@@ -197,6 +207,31 @@ test('videos must name a model, poll to the end, store the clip and price the re
  const fetched=s.tos.fetches.at(-1);assert.equal(fetched.contentType,'video/mp4');assert.match(fetched.key,/\/0\.mp4$/);
  assert.equal((await s.call('POST','/api/muse/gen/video',{body:{request_id:'v2',model:'doubao-seedance-2-0-fast-260128',prompt:PROMPT,resolution:'1080p',carded:false}})).status,400);
  assert.equal((await s.call('POST','/api/muse/gen/video',{body:{request_id:'v3',model:'doubao-seedance-2-0-260128',prompt:PROMPT,duration_sec:16,carded:false}})).status,400);
+});
+
+test('an unavailable model is listed with its reason, refused at once, priced as unavailable and never tried or offered',async t=>{
+ const models=validateGenModels(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map([['doubao-seedance-2-0-fast-260128','无权限'],['gpt-image-2.6-sunburst','无权限']])));
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});}});
+ const s=await setup(t,{jubian,models});
+ const list=(await s.call('GET','/api/muse/gen/models')).body;
+ const fast=list.video.models.find(m=>m.id==='doubao-seedance-2-0-fast-260128');
+ assert.deepEqual({status:fast.status,reason:fast.reason},{status:'unavailable',reason:'无权限'});
+ const head=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual({status:head.status,reason:head.reason},{status:'unavailable',reason:'无权限'});
+ assert.equal(list.image.logical.chain.includes('gpt-image-2.6-sunburst'),false);assert.equal(list.image.logical.current,'gpt-image-2.5-sunburst');
+ const video=await s.call('POST','/api/muse/gen/video',{body:{request_id:'u1',model:'doubao-seedance-2-0-fast-260128',prompt:PROMPT,carded:false}});
+ assert.equal(video.status,400);assert.deepEqual(video.body,{code:'model_unavailable',reason:'出视频模型 doubao-seedance-2-0-fast-260128 暂不可用：无权限'});
+ const named=await s.call('POST','/api/muse/gen/image',{body:{request_id:'u2',model:'gpt-image-2.6-sunburst',prompt:PROMPT,carded:false}});
+ assert.equal(named.status,400);assert.equal(named.body.code,'model_unavailable');
+ const done=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'u3',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.5-sunburst');
+ assert.deepEqual(s.jubian.calls.filter(c=>c.op==='images').map(c=>c.model),['gpt-image-2.5-sunburst'],'the unavailable channel is never tried');
+ const estimate=(await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-fast-260128',resolution:'480p',duration_sec:5,shots:2}]}})).body;
+ assert.equal(estimate.fen,null);assert.match(estimate.basis,/暂不可用：无权限/);assert.deepEqual(estimate.items[0].unavailable,{reason:'无权限'});
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'u4',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ assert.ok(failed.error.alternatives.length>=1);assert.equal(failed.error.alternatives.some(item=>item.id==='doubao-seedance-2-0-fast-260128'),false);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,1,'only the available model was submitted');
 });
 
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
