@@ -12,7 +12,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { MuseGenerationError } from './generation.ts'
 import { GENERATION_RATIOS, generationFailure, generationProject, generationResult } from './generation-tools.ts'
-import type { MuseVideoBatchEdits, MuseVideoBatchParams, MuseVideoSettings } from './generation-types.ts'
+import type { MuseVideoBatchEdits, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings } from './generation-types.ts'
 import {
   parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, type MuseVideoBatchDraft, type MuseVideoBatches,
 } from './video-batch.ts'
@@ -47,6 +47,21 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
 
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
 const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. Follow it with video_batch get (with episode for each shot\'s job_id and result refs); a notice arrives in this conversation when it ends or stops. generation_job save with a shot\'s job_id saves its clip.'
+const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; a notice arrives when the batch ends.'
+
+/**
+ * Guidance for a result, with what to tell the person about uncertain shots when the batch has any.
+ * @param view - The batch the result shows.
+ * @param base - Guidance the result gives in any case.
+ * @returns A `guidance` field, or nothing when there is nothing to say.
+ */
+function guidance(view: MuseVideoBatchView, base?: string): { guidance?: string } {
+  const count = view.totals.possibly_charged
+  const uncertain = count === 0 ? undefined
+    : `${count} uncertain shot(s) may already have been charged (possibly_charged: true); their result is not known yet. They are only read back, never resubmitted: each time the batch runs (video_batch resume), each one's original request is sent again unchanged under its original key, so it is charged at most once and, if the gateway had accepted it, its original job is followed. Tell the person this plainly.`
+  const text = [base, uncertain].filter(part => part !== undefined).join(' ')
+  return text === '' ? {} : { guidance: text }
+}
 
 /**
  * Build the delivery of a batch's end notice: it is injected into the confirming conversation's next step as logged context,
@@ -92,6 +107,8 @@ function confirmation(draft: MuseVideoBatchDraft, resume: boolean): string {
     ...(resume ? [draft.changes.length === 0 ? '改动 参数不变' : `改动 ${draft.changes.join('；')}`] : []),
     `参数 ${paramsLine(view.params)}`,
     pending.estimate_fen === null ? '预计 价格未知' : `预计 ${money(pending.estimate_fen)}（网关估价）`,
+    ...(pending.read_back === 0 ? [] : [`另有 ${pending.read_back} 镜上次结果不确定：按原编号原样再发一次去查回，已经收下的不会重复扣费；`
+      + `如果当时没送到，这次就会出片，${money(pending.read_back_fen)}，不在上面的预计里`]),
     ...pending.episodes.slice(0, 30).map(episode =>
       `${episodeName(episode.episode)} ${episode.shots} 镜 ${minutes(episode.seconds)} ${money(episode.estimate_fen)}`),
     ...(pending.episodes.length > 30 ? [`…（还有 ${pending.episodes.length - 30} 集）`] : []),
@@ -146,13 +163,13 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     if (draft.needsFolder && draft.record.cwd === null && exec.agent?.session.header.cwd === undefined) {
       throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
     }
-    if (draft.pending.shots > 0) {
+    if (draft.pending.shots > 0 || draft.pending.read_back > 0) {
       const answer = await ask(exec, confirmation(draft, resume))
       if (!answer.go) return generationResult({ state: 'not-confirmed', reason: answer.reason })
       exec.signal.throwIfAborted()
     }
     const view = await batches.start(draft, { sessionId: exec.agent?.session.id, cwd: exec.agent?.session.header.cwd })
-    return generationResult({ state: resume ? 'resumed' : 'started', batch_id: view.batch_id, view, guidance: STARTED })
+    return generationResult({ state: resume ? 'resumed' : 'started', batch_id: view.batch_id, view, ...guidance(view, STARTED) })
   }
 
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
@@ -282,7 +299,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
 
   ctx.tools.register(defineTool({
     name: 'video_batch', deferLoading: true,
-    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their prices); with episode it lists that episode\'s shots with job_id, result refs and cost. list shows this computer\'s batches, newest first. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, uncertain shots are never submitted again; model, resolution, ratio or audio change the remaining shots only when the person chose so. resume asks the person once on the money card. Results are refs; nothing here is a file.',
+    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their prices); with episode it lists that episode\'s shots with job_id, result refs and cost. An uncertain shot is marked possibly_charged: it may already have been charged although its result is not known. list shows this computer\'s batches, newest first. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, and each uncertain shot is only read back by sending its original request unchanged under its original key, never resubmitted; model, resolution, ratio or audio change the remaining shots only when the person chose so. resume asks the person once on the money card. Results are refs; nothing here is a file.',
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'stop', 'resume'], required: true },
       batch_id: batchIdParam,
@@ -298,12 +315,14 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
         if (args.batch_id === undefined) throw new MuseGenerationError('invalid-input', `${args.action} 需要 batch_id。`)
         const id = parseVideoBatchId(args.batch_id)
         switch (args.action) {
-          case 'get': return generationResult({ state: 'ok', view: batches.view(id, args.episode) })
+          case 'get': {
+            const view = batches.view(id, args.episode)
+            return generationResult({ state: 'ok', view, ...guidance(view) })
+          }
           case 'stop': {
             const stopped = await batches.stop(id)
             return generationResult(stopped === 'dropped' ? { state: 'dropped', batch_id: id }
-              : { state: 'ok', view: stopped,
-                guidance: 'Nothing more is submitted. Shots already submitted are followed to their end; a notice arrives when the batch ends.' })
+              : { state: 'ok', view: stopped, ...guidance(stopped, STOPPED) })
           }
           case 'resume': return await confirmAndStart(exec, await batches.replan(id, edits(args), exec.signal), true)
         }

@@ -11,14 +11,14 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationRef, MuseGenerationRequestId, MuseVideoBatchCounts,
-  MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop,
-  MuseVideoBatchView, MuseVideoEstimateItem, MuseVideoRequest,
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId,
+  MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchShot,
+  MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
 
 /** The gateway prices at most this many estimate entries per request. */
 const ESTIMATE_ITEMS = 200
-/** Longest time a changed batch waits before it is written. */
+/** Longest time a batch changed by an upload or a job's progress waits before it is written; submissions are written at once. */
 const WRITE_DELAY_MS = 1000
 /** Rows `list` returns. */
 const LIST_LIMIT = 20
@@ -40,6 +40,12 @@ const stop = z.object({
   alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
     .optional(),
 })
+/** One video request as it was sent; its fields keep the order they were sent in. */
+const sentBody = z.object({
+  prompt: z.string().min(1), refs: z.array(ref).readonly().exactOptional(), first_frame: ref.exactOptional(),
+  duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
+  audio: z.boolean().exactOptional(), project: z.string().exactOptional(),
+})
 const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
   refs: z.array(ref), files: z.array(z.string()), first_frame: ref.optional(), first_frame_file: z.string().optional(),
@@ -48,6 +54,15 @@ const shotRecord = z.object({
   /** Earlier failed attempts; the request key carries `-r<retries>` from the first retry on. */
   retries: z.number().int().nonnegative(),
   job_id: jobId.optional(),
+  /**
+   * The request last sent under the shot's current key, written to the file before it is sent. A loaded shot still `queued`
+   * with it got no answer before the Host stopped and becomes uncertain; an uncertain shot without a job is read back by
+   * sending this request again unchanged under the same key.
+   */
+  sent: z.object({
+    key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/u).transform(value => brandString<MuseGenerationRequestId>(value)),
+    body: sentBody, carded: z.boolean(),
+  }).optional(),
   uploaded: z.object({ refs: z.array(ref), first_frame: ref.optional() }).optional(),
   outputs: z.array(z.object({ ref, sec: z.number().positive().optional() })).optional(),
   cost: z.object({ fen: fen.nullable(), state: z.enum(['exact', 'estimated', 'unpriced']) }).optional(),
@@ -72,6 +87,7 @@ const batchRecord = z.object({
 export type MuseVideoBatchRecord = z.infer<typeof batchRecord>
 type ShotRecord = MuseVideoBatchRecord['episodes'][number]['shots'][number]
 type EpisodeRecord = MuseVideoBatchRecord['episodes'][number]
+type ShotRequest = NonNullable<ShotRecord['sent']>['body']
 
 /** One shot as the agent planned it; references are checked here and working-folder files are uploaded when the batch starts. */
 export interface MuseVideoShotPlan {
@@ -113,6 +129,13 @@ export interface MuseVideoBatchPending {
   readonly estimate_fen: number | null
   /** Shots among them that failed before and are submitted again. */
   readonly retried: number
+  /**
+   * Uncertain shots without a job that a resume sends once more exactly as before, under their original keys. If the gateway
+   * never received the first request this becomes that shot's one submission, so it is part of what the person confirms.
+   */
+  readonly read_back: number
+  /** Their earlier estimate in fen; null when any of them was unpriced. */
+  readonly read_back_fen: number | null
 }
 
 /** A batch as it would be after a start, quote or resume, priced but not saved; it is committed only if nothing changed meanwhile. */
@@ -246,7 +269,8 @@ function shotRow(shot: ShotRecord): MuseVideoBatchShot {
     seconds: shot.duration_sec,
     ...(shot.outputs === undefined ? {} : { outputs: shot.outputs.map(output => ({ ref: output.ref,
       ...(output.sec === undefined ? {} : { sec: output.sec }) })) }),
-    ...(shot.cost?.fen === undefined || shot.cost.fen === null ? {} : { cost_fen: shot.cost.fen }) }
+    ...(shot.cost?.fen === undefined || shot.cost.fen === null ? {} : { cost_fen: shot.cost.fen }),
+    ...(shot.state === 'uncertain' ? { possibly_charged: true as const } : {}) }
 }
 
 function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
@@ -255,9 +279,10 @@ function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
   const spent = all.reduce((total, shot) => total + spentOf(shot), 0)
   const running = all.some(shot => shot.state === 'running')
   const exact = all.every(shot => shot.state !== 'done' || (shot.cost?.state === 'exact' && shot.cost.fen !== null))
+  const tally = counts(all)
   return {
     batch_id: record.batch_id, state: record.state, project: record.project, params: { ...record.params },
-    totals: { episodes: record.episodes.length, ...counts(all) },
+    totals: { episodes: record.episodes.length, ...tally, possibly_charged: tally.uncertain },
     estimate: { fen: estimate, yuan: estimate === null ? null : yuan(estimate), state: estimate === null ? 'unpriced' : 'estimated' },
     spent: { fen: spent, yuan: yuan(spent), state: running ? 'running' : exact ? 'final' : 'partly-unpriced' },
     ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
@@ -281,6 +306,9 @@ function batchView(record: MuseVideoBatchRecord, episode?: string): MuseVideoBat
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
 }
 
+/** An uncertain shot without a job whose exact request is saved, so it can be read back under its original key. */
+const readable = (shot: ShotRecord): boolean => shot.state === 'uncertain' && shot.job_id === undefined && shot.sent !== undefined
+
 function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
   const episodes = record.episodes.map((episode) => {
     const queued = episode.shots.filter(shot => shot.state === 'queued')
@@ -288,8 +316,10 @@ function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
       estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)) }
   }).filter(episode => episode.shots > 0)
   const queued = shotsOf(record).map(entry => entry.shot).filter(shot => shot.state === 'queued')
+  const unread = shotsOf(record).map(entry => entry.shot).filter(readable)
   return { episodes, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
-    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: queued.filter(shot => shot.retries > 0).length }
+    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: queued.filter(shot => shot.retries > 0).length,
+    read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)) }
 }
 
 /** Split one estimate entry's price over its shots in whole fen; an unknown price leaves each shot unknown. */
@@ -338,8 +368,9 @@ export class MuseVideoBatches {
   constructor(private readonly options: MuseVideoBatchOptions) {}
 
   /**
-   * Read every saved batch; one that was running when the Host stopped becomes `interrupted`.
-   * @returns Completion after every readable record is held and every interrupted one is written.
+   * Read every saved batch; one that was running when the Host stopped becomes `interrupted`, and a shot whose request was
+   * saved as sent without an answer becomes uncertain.
+   * @returns Completion after every readable record is held and every changed one is written.
    */
   async load(): Promise<void> {
     let names: string[]
@@ -353,11 +384,14 @@ export class MuseVideoBatches {
       try { record = batchRecord.parse(JSON.parse(await readFile(join(this.options.folder, name), 'utf8'))) }
       catch (error) { this.options.warn(`muse-account: video batch ${name} is unreadable and was left as it is`, error); continue }
       this.records.set(record.batch_id, record)
-      if (record.state === 'running') {
+      const unanswered = shotsOf(record).filter(({ shot }) => shot.state === 'queued' && shot.sent !== undefined)
+      for (const { shot } of unanswered) shot.state = 'uncertain'
+      const running = record.state === 'running'
+      if (running) {
         record.state = 'interrupted'
         record.stop ??= { reason: 'interrupted' }
-        await this.flush(record)
       }
+      if (running || unanswered.length > 0) await this.flush(record)
     }
   }
 
@@ -490,7 +524,8 @@ export class MuseVideoBatches {
 
   /**
    * Plan the rest of a stopped or interrupted batch: shots never submitted keep their keys, shots that definitely failed get
-   * a new key, uncertain shots stay as they are, and shots still in flight are followed. The rest is priced again.
+   * a new key, uncertain shots keep their saved request and key for the runner to read back, and shots still in flight are
+   * followed. Shots to be submitted are priced again; uncertain ones are not among them.
    * @param batchId - The stopped or interrupted batch.
    * @param edits - Parameters for the remaining shots.
    * @param signal - Caller cancellation.
@@ -512,6 +547,7 @@ export class MuseVideoBatches {
       shot.retries += 1
       shot.state = 'queued'
       delete shot.job_id
+      delete shot.sent
       delete shot.cost
       delete shot.outputs
     }
@@ -556,13 +592,13 @@ export class MuseVideoBatches {
     record.notified = false
     delete record.stop
     await this.flush(record)
-    this.launch(record)
+    this.launch(record, true)
     return batchView(record)
   }
 
   /**
    * Stop a batch. An awaiting batch is dropped; a running one stops submitting while its in-flight shots are followed to
-   * their end; an interrupted one has its in-flight shots followed without submitting anything.
+   * their end; an interrupted one has its in-flight shots followed and submits nothing, not even a read-back of an uncertain shot.
    * @param batchId - The batch.
    * @returns `dropped`, or the batch's view.
    */
@@ -587,7 +623,8 @@ export class MuseVideoBatches {
         record.notified = false
       }
       await this.flush(record)
-      if (follow) this.launch(record)
+      // A stop sends nothing new: in-flight shots are followed, uncertain shots are left for a confirmed resume to read back.
+      if (follow) this.launch(record, false)
     }
     return batchView(record)
   }
@@ -694,18 +731,23 @@ export class MuseVideoBatches {
     this.touch(record)
   }
 
-  private launch(record: MuseVideoBatchRecord): void {
+  /** @param readBack - Read back uncertain shots first; only a confirmed start or resume does, never a stop. */
+  private launch(record: MuseVideoBatchRecord, readBack: boolean): void {
     this.live.set(record.batch_id, record)
-    const task = this.options.detach(async () => { await this.drive(record) })
+    const task = this.options.detach(async () => { await this.drive(record, readBack) })
       .catch((error: unknown) => { this.options.warn(`muse-account: the runner of video batch ${record.batch_id} failed`, error) })
     this.tasks.add(task)
     void task.finally(() => { this.tasks.delete(task) })
   }
 
-  /** Upload, submit in plan order within the concurrency, follow in-flight jobs, and end the batch when nothing is in flight. */
-  private async drive(record: MuseVideoBatchRecord): Promise<void> {
+  /**
+   * Read back uncertain submissions, upload, submit in plan order within the concurrency, follow in-flight jobs, and end the
+   * batch when nothing is in flight.
+   */
+  private async drive(record: MuseVideoBatchRecord, readBack: boolean): Promise<void> {
     const signal = this.lifetime.signal
     try {
+      if (readBack) await this.readBack(record, signal)
       await this.uploadFiles(record, signal)
       for (;;) {
         await this.fill(record, signal)
@@ -719,6 +761,29 @@ export class MuseVideoBatches {
       this.halt(record, { reason: 'failed', text: failureText(error) })
     }
     await this.finish(record)
+  }
+
+  /**
+   * Send each uncertain shot without a job once more exactly as it was sent, under its original key. The gateway answers an
+   * accepted request with its original receipt and charges nothing again, and accepts a request it never received as that
+   * shot's one submission; the shot is then followed like any running shot. A conflict, any other refusal or another unclear
+   * answer leaves it uncertain until the batch runs again.
+   */
+  private async readBack(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
+    for (const { shot } of shotsOf(record)) {
+      const { sent } = shot
+      if (shot.state !== 'uncertain' || shot.job_id !== undefined || sent === undefined) continue
+      let receipt: MuseGenerationReceipt
+      try { receipt = await this.options.client.submit('video', sent.key, sent.body, sent.carded, signal) }
+      catch (_error) {
+        // The shot stays uncertain and may have been charged; it is never sent under another key or with another request.
+        signal.throwIfAborted()
+        continue
+      }
+      shot.state = 'running'
+      shot.job_id = receipt.job_id
+      await this.flush(record)
+    }
   }
 
   private async uploadFiles(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
@@ -757,15 +822,19 @@ export class MuseVideoBatches {
     }
   }
 
+  /** Submit one queued shot; its request is written to the file before it is sent and its answer as soon as it arrives. */
   private async submit(record: MuseVideoBatchRecord, episode: EpisodeRecord, shot: ShotRecord, signal: AbortSignal): Promise<void> {
     const { params } = record
     const refs = [...shot.refs, ...(shot.uploaded?.refs ?? [])]
     const first = shot.first_frame ?? shot.uploaded?.first_frame
-    const body: MuseVideoRequest = { prompt: shot.prompt, ...(refs.length === 0 ? {} : { refs }),
+    const body: ShotRequest = { prompt: shot.prompt, ...(refs.length === 0 ? {} : { refs }),
       ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
       ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }) }
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
+    signal.throwIfAborted()
+    shot.sent = { key, body, carded: true }
+    await this.flush(record)
     try {
       const receipt = await this.options.client.submit('video', key, body, true, signal)
       shot.state = 'running'
@@ -774,6 +843,8 @@ export class MuseVideoBatches {
       signal.throwIfAborted()
       // A refusal the gateway names was not accepted, so the same key is sent again after the wait it asked for.
       if (error instanceof MuseGenerationError && error.code === 'rate-limited') {
+        delete shot.sent
+        await this.flush(record)
         await sleep(error.retryAfter === undefined ? this.options.pollMs : error.retryAfter * 1000, undefined, { signal })
         return
       }
@@ -784,7 +855,7 @@ export class MuseVideoBatches {
         ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
         ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }) })
     }
-    this.touch(record)
+    await this.flush(record)
   }
 
   /** Read every in-flight job once; a read that fails is tried again at the next poll. */
@@ -847,9 +918,11 @@ export class MuseVideoBatches {
     await this.flush(record)
     if (record.notified || record.session_id === null) return
     const done = all.filter(({ shot }) => shot.state === 'done').length
+    const uncertain = all.filter(({ shot }) => shot.state === 'uncertain').length
     const where = record.stop?.episode === undefined ? '' : ` at episode ${record.stop.episode}${record.stop.shot === undefined ? '' : ` shot ${record.stop.shot}`}`
     const text = `Video batch ${record.batch_id} ${record.state === 'done' ? 'finished' : 'stopped'}: ${done} of ${all.length} shots done`
-      + `${record.stop === undefined ? '' : `; stop reason ${record.stop.reason}${where}`}. Read it with video_batch get before telling the person.`
+      + (record.stop === undefined ? '' : `; stop reason ${record.stop.reason}${where}`)
+      + `${uncertain === 0 ? '' : `; ${uncertain} uncertain shot(s) may already have been charged`}. Read it with video_batch get before telling the person.`
     try {
       record.notified = await this.options.notify(record.session_id, text, `Video batch ${record.batch_id} ${record.state}`)
     } catch (error) {

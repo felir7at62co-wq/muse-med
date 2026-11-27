@@ -298,11 +298,14 @@ export interface MuseVideoBatchShot {
   readonly outputs?: ReadonlyArray<{ readonly ref: MuseGenerationRef; readonly sec?: number | undefined }> | undefined
   /** Actual cost when the gateway reported one. */
   readonly cost_fen?: number | undefined
+  /** Set on every uncertain shot: the gateway may have accepted and charged it although its result is not known. */
+  readonly possibly_charged?: true | undefined
 }
 
 /**
  * Read model of one batch for tools and cards: identifiers and references only, never a link.
  * `spent.state` is `final` once nothing is in flight and every done shot is exactly priced.
+ * `totals.possibly_charged` counts the uncertain shots, each of which may already have been charged.
  */
 export interface MuseVideoBatchView {
   readonly batch_id: MuseVideoBatchId
@@ -310,7 +313,7 @@ export interface MuseVideoBatchView {
   readonly project: string | null
   readonly params: MuseVideoBatchParams
   readonly episodes: readonly MuseVideoBatchEpisode[]
-  readonly totals: MuseVideoBatchCounts & { readonly episodes: number }
+  readonly totals: MuseVideoBatchCounts & { readonly episodes: number; readonly possibly_charged: number }
   readonly estimate: { readonly fen: number | null; readonly yuan: string | null; readonly state: 'estimated' | 'unpriced' }
   readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
   readonly stop?: MuseVideoBatchStop | undefined

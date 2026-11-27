@@ -9,6 +9,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
+import { MuseGenerationError } from '../src/generation.ts'
 import { MuseVideoBatches } from '../src/video-batch.ts'
 import { mountMuseVideoTools, videoBatchNotifier } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
@@ -204,6 +205,24 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(await f.call('video_batch', { action: 'get', batch_id: quoted.batch_id })).toMatchObject({ state: 'failed', code: 'not-found' })
   expect(await f.call('video_batch', { action: 'get' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect(f.spend.ask).toHaveBeenCalledTimes(2)
+})
+
+it('says plainly that an uncertain shot may already have been charged and is read back on resume, never resubmitted', async () => {
+  const f = await fixture({ saved })
+  f.gateway.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const started = await f.call('video_generate', { episodes: [shots('1', 2, 5)] })
+  expect(await done(f, started.batch_id)).toMatchObject({ state: 'stopped', totals: { uncertain: 1, possibly_charged: 1 } })
+  const read = await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })
+  expect(read.view).toMatchObject({ shots: [{ shot: '1', state: 'uncertain', possibly_charged: true }, { shot: '2', state: 'queued' }] })
+  expect(String(read.guidance)).toMatch(/^1 uncertain shot\(s\) may already have been charged.*only read back, never resubmitted/u)
+  await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
+  expect(JSON.stringify(f.agent.inbox.nextStep.map(message => message.content))).toContain('1 uncertain shot(s) may already have been charged')
+  expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
+  // The resume's money card names the shot read back and what it costs if the first request never arrived.
+  expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('另有 1 镜上次结果不确定') as string }))
+  expect(await done(f, started.batch_id)).toMatchObject({ state: 'done', totals: { done: 2, possibly_charged: 0 } })
+  expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id }))).not.toHaveProperty('guidance')
+  expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-1', '-2'])
 })
 
 it('never puts a link in any result', async () => {

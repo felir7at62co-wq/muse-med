@@ -6,7 +6,9 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
 import type { MuseGenerationRef, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
-import { MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoEpisodePlan } from '../src/video-batch.ts'
+import {
+  MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
+} from '../src/video-batch.ts'
 import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
@@ -43,6 +45,10 @@ const settled = async (batches: MuseVideoBatches, id: MuseVideoBatchId) => {
   return batches.view(id)
 }
 const keys = (submitted: ReadonlyArray<{ key: string }>, id: string) => submitted.map(item => item.key.slice(id.length))
+type ShotsOnDisk = MuseVideoBatchRecord['episodes'][number]['shots']
+/** Every shot of a batch as its file holds it now. */
+const onDisk = async (folder: string, id: string): Promise<ShotsOnDisk> =>
+  (JSON.parse(await readFile(join(folder, `${id}.json`), 'utf8')) as MuseVideoBatchRecord).episodes.flatMap(entry => entry.shots)
 
 it('prices shots per episode grouped by length, splits estimates of more than 200 entries, and keeps an unknown price unknown', async () => {
   const { client } = gateway()
@@ -193,7 +199,7 @@ it('stops submitting when the person stops, follows what is in flight, and drops
   expect(() => batches.view(awaiting.batch_id)).toThrow(MuseGenerationError)
 })
 
-it('resumes with new keys for failed shots only, never submits an uncertain shot again, and prices what is left with the new model', async () => {
+it('resumes with new keys for failed shots only and prices what is left with the new model', async () => {
   let failOnce = true
   const { client, submitted } = gateway((key) => {
     if (key.endsWith('-2') && failOnce) { failOnce = false; return { state: 'failed', error: { kind: 'upstream', text: '额度不足' } } }
@@ -202,6 +208,7 @@ it('resumes with new keys for failed shots only, never submits an uncertain shot
   const { batches, notify } = await setup(client, { concurrency: 1 })
   const start = await started(batches, [episode('1', [5, 5, 5, 5])])
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1, queued: 2 } })
+  await expect(batches.replan(start.batch_id, { from_episode: '1' })).rejects.toMatchObject({ code: 'invalid-input' })
   const draft = await batches.replan(start.batch_id, { model: 'seedance-2.5' })
   expect(draft.changes).toEqual(['模型 seedance-2.0 → seedance-2.5'])
   expect(draft.pending).toMatchObject({ shots: 3, seconds: 15, retried: 1, estimate_fen: 1500 })
@@ -211,19 +218,107 @@ it('resumes with new keys for failed shots only, never submits an uncertain shot
   expect(client.submit.mock.calls.map(call => call[1].slice(start.batch_id.length))).toEqual(['-1', '-2', '-2-r1', '-3', '-4'])
   expect(view).toMatchObject({ state: 'done', params: { model: 'seedance-2.5' }, totals: { done: 4 } })
   await vi.waitFor(() => { expect(notify.mock.calls.map(call => call[0])).toEqual(['session-1', 'session-2']) })
-  // The uncertain shot of another batch stays uncertain through a resume.
-  const second = gateway()
-  second.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
-  const other = await setup(second.client)
-  const b = await started(other.batches, [episode('1', [5, 5])])
-  await settled(other.batches, b.batch_id)
-  const rest = await other.batches.replan(b.batch_id, {})
-  expect(rest.pending).toMatchObject({ shots: 1, retried: 0 })
-  await other.batches.start(rest, { sessionId: 'session-1', cwd: undefined })
-  expect(await settled(other.batches, b.batch_id)).toMatchObject({ state: 'stopped', totals: { uncertain: 1, done: 1 },
-    stop: { reason: 'uncertain', shot: '1' } })
-  expect(second.submitted.map(item => item.key.slice(b.batch_id.length))).toEqual(['-2'])
-  await expect(other.batches.replan(b.batch_id, { from_episode: '1' })).rejects.toMatchObject({ code: 'invalid-input' })
+})
+
+it('writes each request before sending it, and each receipt or uncertain answer as soon as it arrives, without the write delay', async () => {
+  const { client } = gateway(() => undefined)
+  const accept = client.submit.getMockImplementation(), read = client.job.getMockImplementation()
+  if (accept === undefined || read === undefined) throw new Error('the gateway fixture answers submissions and job reads')
+  const { batches, folder } = await setup(client)
+  const batchId = videoBatchId(undefined)
+  const atSubmit: ShotsOnDisk[] = []
+  let atFirstRead: ShotsOnDisk | undefined
+  client.submit.mockImplementation(async (...args) => {
+    atSubmit.push(await onDisk(folder, batchId))
+    if (atSubmit.length === 2) throw new MuseGenerationError('uncertain')
+    return await accept(...args)
+  })
+  client.job.mockImplementation(async (...args) => {
+    atFirstRead ??= await onDisk(folder, batchId)
+    return await read(...args)
+  })
+  await batches.start(await batches.plan({ batchId, project: '雨夜', params: PARAMS, seconds: 'script', episodes: [episode('1', [5, 5])] }),
+    { sessionId: 'session-1', cwd: undefined })
+  await vi.waitFor(() => { expect(atFirstRead).toBeDefined() })
+  const progress = (shots: ShotsOnDisk | undefined) => shots?.map(shot => [shot.state, shot.job_id, shot.sent?.key])
+  expect(atSubmit.map(progress)).toEqual([
+    [['queued', undefined, `${batchId}-1`], ['queued', undefined, undefined]],
+    [['running', `job-${batchId}-1`, `${batchId}-1`], ['queued', undefined, `${batchId}-2`]]])
+  expect(JSON.stringify(atSubmit[0]?.[0]?.sent)).toBe(JSON.stringify({ key: `${batchId}-1`, body: client.submit.mock.calls[0]?.[2], carded: true }))
+  // The first poll comes long before the write delay ends, so only an immediate write can show both answers.
+  expect(progress(atFirstRead)).toEqual([['running', `job-${batchId}-1`, `${batchId}-1`], ['uncertain', undefined, `${batchId}-2`]])
+})
+
+it('reads back an uncertain submission on resume with its exact request and key from the file, then follows its job', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make } = await setup(client)
+  const start = await started(batches, [episode('1', [5, 5])])
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'uncertain', shot: '1' },
+    totals: { uncertain: 1, queued: 1, possibly_charged: 1 } })
+  expect(batches.view(start.batch_id, '1').shots).toEqual([{ shot: '1', seq: 1, state: 'uncertain', seconds: 5, possibly_charged: true },
+    { shot: '2', seq: 2, state: 'queued', seconds: 5 }])
+  // A later Host takes the request from the file; the person changed the model, which applies to the remaining shots only.
+  await batches.dispose()
+  const later = await make()
+  const draft = await later.replan(start.batch_id, { model: 'seedance-2.5' })
+  expect(draft.pending).toMatchObject({ shots: 1, retried: 0, read_back: 1 })
+  expect(draft.pending.read_back_fen).not.toBeUndefined()
+  await later.start(draft, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(later, start.batch_id)).toMatchObject({ state: 'done', totals: { done: 2, uncertain: 0, possibly_charged: 0 } })
+  const [first, again, next] = client.submit.mock.calls.map(call => call.slice(0, 4))
+  expect(JSON.stringify(again)).toBe(JSON.stringify(first))
+  expect(first).toMatchObject(['video', `${start.batch_id}-1`, { model: 'seedance-2.0' }, true])
+  expect(next).toMatchObject(['video', `${start.batch_id}-2`, { model: 'seedance-2.5' }, true])
+  expect(later.view(start.batch_id, '1').shots?.[0]).toMatchObject({ state: 'done', job_id: `job-${start.batch_id}-1` })
+})
+
+it('keeps a shot uncertain when its read-back is refused, never sends it under another key, and retries only failed shots', async () => {
+  const { client } = gateway(key => key.endsWith('-3') ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } } : { state: 'done' })
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+    .mockRejectedValueOnce(new MuseGenerationError('request-conflict', '这个编号已用于别的内容'))
+  const { batches } = await setup(client, { concurrency: 1 })
+  const start = await started(batches, [episode('1', [5, 5, 5])])
+  await settled(batches, start.batch_id)
+  const first = await batches.replan(start.batch_id, {})
+  expect(first.pending).toMatchObject({ shots: 2, retried: 0 })
+  await batches.start(first, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'failed', shot: '3' },
+    totals: { uncertain: 1, done: 1, failed: 1, possibly_charged: 1 } })
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('quota-exhausted', '本月额度已用完'))
+  const second = await batches.replan(start.batch_id, {})
+  expect(second.pending).toMatchObject({ shots: 1, retried: 1 })
+  await batches.start(second, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'uncertain', shot: '1' },
+    totals: { uncertain: 1, done: 2, possibly_charged: 1 } })
+  const calls = client.submit.mock.calls
+  expect(calls.map(call => call[1].slice(start.batch_id.length))).toEqual(['-1', '-1', '-2', '-3', '-1', '-3-r1'])
+  expect(new Set(calls.filter(call => call[1] === `${start.batch_id}-1`).map(call => JSON.stringify(call.slice(0, 4)))).size).toBe(1)
+})
+
+it('makes a request sent without an answer before the Host stopped uncertain, and sends nothing when the person stops the batch', async () => {
+  let release = false
+  const { client } = gateway(() => release ? { state: 'done' } : undefined)
+  const accept = client.submit.getMockImplementation()
+  if (accept === undefined) throw new Error('the gateway fixture answers submissions')
+  client.submit.mockImplementationOnce(accept).mockImplementationOnce(async (_kind, _key, _body, _carded, signal) => {
+    await new Promise((_resolve, reject) => { signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true }) })
+    throw new Error('an aborted submission has no answer')
+  })
+  const { batches, make } = await setup(client)
+  const start = await started(batches, [episode('1', [5, 5])])
+  await vi.waitFor(() => { expect(client.submit).toHaveBeenCalledTimes(2) })
+  await batches.dispose()
+  const later = await make()
+  expect(later.view(start.batch_id)).toMatchObject({ state: 'interrupted', totals: { running: 1, uncertain: 1, possibly_charged: 1 } })
+  expect(later.view(start.batch_id, '1').shots?.[1]).toMatchObject({ shot: '2', state: 'uncertain', possibly_charged: true })
+  release = true
+  await later.stop(start.batch_id)
+  expect(await settled(later, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'stopped-by-person' },
+    totals: { done: 1, uncertain: 1, possibly_charged: 1 } })
+  expect(client.submit).toHaveBeenCalledTimes(2)
+  const draft = await later.replan(start.batch_id, {})
+  expect(draft.pending).toMatchObject({ shots: 0, read_back: 1 })
 })
 
 it('leaves a running batch interrupted at unload and at a restart, and follows its in-flight shots after the person stops it', async () => {
