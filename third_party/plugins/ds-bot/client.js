@@ -34100,13 +34100,15 @@ var PILL_HEIGHT = 28;
 var DEPTH_SCALE = [1, 0.94, 0.89, 0.84];
 var RING_GAP = 5;
 var RING_BLEED = 8;
+var NAME_GAP = 16;
 var CARD_WIDTH = 220;
 var CARD_LABEL_WIDTH = 248;
 var CHEVRON = 18;
 var STAGGER_MS = 60;
 var RING = {
   t: ["middle", -2],
-  b: ["middle", 2],
+  tl: ["left", -2],
+  tr: ["right", -2],
   ul: ["left", -1],
   l: ["left", 0],
   ll: ["left", 1],
@@ -34116,13 +34118,13 @@ var RING = {
 };
 var RINGS = {
   1: ["t"],
-  2: ["l r", "t b", "ul lr"],
-  3: ["t ll lr", "ul ur b"],
-  4: ["ul ur ll lr", "t l r b"],
-  5: ["t ul ur ll lr", "ul ur ll lr b", "t l r ll lr"],
-  6: ["t ul ur ll lr b", "ul ur l r ll lr"],
-  7: ["t ul ur l r ll lr", "ul ur l r ll lr b"],
-  8: ["t ul ur l r ll lr b"]
+  2: ["l r", "ul lr"],
+  3: ["t ll lr", "t l r"],
+  4: ["ul ur ll lr", "tl tr ll lr"],
+  5: ["t ul ur ll lr", "t l r ll lr"],
+  6: ["ul ur l r ll lr", "tl tr ul ur ll lr"],
+  7: ["t ul ur l r ll lr"],
+  8: ["tl tr ul ur l r ll lr"]
 };
 for (const count of Object.keys(RINGS)) RINGS[count] = RINGS[count].map((names) => names.split(" "));
 var FAN_MAX = 8;
@@ -34144,14 +34146,14 @@ function depthsOf(places) {
 function ringPills(width, avatar, places, widths) {
   const rx = avatar.width / 2 + RING_GAP;
   const ry = avatar.height / 2 + RING_GAP;
-  const row = Math.max(PILL_HEIGHT + 3, avatar.height / 2 + 4);
+  const row = PILL_HEIGHT + 3;
   const depths = depthsOf(places);
   return places.map((name, index) => {
     const [side, rows2] = RING[name];
     const scale = DEPTH_SCALE[depths[index]];
     const height = PILL_HEIGHT * scale;
     const beside = places.some((other) => RING[other][1] === Math.sign(rows2));
-    const y = side === "middle" ? Math.sign(rows2) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows2 * row;
+    const y = Math.abs(rows2) > 1 ? Math.sign(rows2) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows2 * row;
     const near = Math.max(0, Math.abs(y) - height / 2);
     const inner = side === "middle" ? 0 : Math.max(4, ry > near ? rx * Math.sqrt(1 - (near / ry) ** 2) : 0);
     const full2 = Math.min(widths[index], side === "middle" ? width : Math.floor((width / 2 - inner + RING_BLEED) / scale));
@@ -34562,7 +34564,7 @@ var LESS_EFFECTS = "body:is([data-bt-effects=reduced],[data-bt-effects=off])";
 var BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px 6px}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{

@@ -3,7 +3,7 @@ import { t } from './i18n.js'
 import { ChevronUpIcon } from './icons.js'
 import { SPRING_SHAPE, reducedEffects, spring, useLinger } from './motion.js'
 import { useEscape } from './overlay-hooks.js'
-import { FAN_MAX, createFanMotion, placeThoughts, ringRoom } from './thought-fan.js'
+import { FAN_MAX, NAME_GAP, createFanMotion, placeThoughts, ringRoom } from './thought-fan.js'
 
 const EXIT_MS = 900
 // The room the stage keeps until the avatar is measured: the details avatar is 64px.
@@ -142,7 +142,7 @@ const LESS_EFFECTS = 'body:is([data-bt-effects=reduced],[data-bt-effects=off])'
 export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px 6px}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
 .bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{

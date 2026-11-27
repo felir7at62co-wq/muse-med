@@ -11,6 +11,8 @@ export const DEPTH_SCALE = [1, 0.94, 0.89, 0.84]
 /** From the avatar's edge to a pill, and how far a pill may reach past the stage into the drawer's padding. */
 const RING_GAP = 5
 export const RING_BLEED = 8
+/** From the details avatar to the name under it, with tasks or without: the ring reaches less far under the avatar. */
+export const NAME_GAP = 16
 const CARD_WIDTH = 220
 /** The widest an open pill grows only to show its label on one line, and the chevron it then shows. */
 const CARD_LABEL_WIDTH = 248
@@ -19,23 +21,24 @@ const STAGGER_MS = 60
 
 /**
  * The places around the avatar: which side of it, and how many rows above (negative) or
- * below its middle. A place in the middle stands over or under the avatar.
+ * below its middle. The row two above stands over the avatar: `t` alone, centred on it,
+ * or `tl` and `tr` side by side. No place stands under the avatar, where its name is.
  */
 export const RING = {
-  t: ['middle', -2], b: ['middle', 2],
+  t: ['middle', -2], tl: ['left', -2], tr: ['right', -2],
   ul: ['left', -1], l: ['left', 0], ll: ['left', 1],
   ur: ['right', -1], r: ['right', 0], lr: ['right', 1],
 }
 /** The ways to stand around the avatar for each count of pills, the preferred first. */
 export const RINGS = {
   1: ['t'],
-  2: ['l r', 't b', 'ul lr'],
-  3: ['t ll lr', 'ul ur b'],
-  4: ['ul ur ll lr', 't l r b'],
-  5: ['t ul ur ll lr', 'ul ur ll lr b', 't l r ll lr'],
-  6: ['t ul ur ll lr b', 'ul ur l r ll lr'],
-  7: ['t ul ur l r ll lr', 'ul ur l r ll lr b'],
-  8: ['t ul ur l r ll lr b'],
+  2: ['l r', 'ul lr'],
+  3: ['t ll lr', 't l r'],
+  4: ['ul ur ll lr', 'tl tr ll lr'],
+  5: ['t ul ur ll lr', 't l r ll lr'],
+  6: ['ul ur l r ll lr', 'tl tr ul ur ll lr'],
+  7: ['t ul ur l r ll lr'],
+  8: ['tl tr ul ur l r ll lr'],
 }
 for (const count of Object.keys(RINGS)) RINGS[count] = RINGS[count].map(names => names.split(' '))
 /** The most pills a ring holds. */
@@ -75,7 +78,7 @@ export function depthsOf(places) {
 /**
  * Where each pill stands. A pill beside the avatar starts at the avatar's edge and runs
  * outward as far as the drawer allows, so the ring is centred on the avatar whatever the
- * labels; one over or under it is centred on it.
+ * labels; `t` over it is centred on it, `tl` and `tr` meet over its middle.
  * @param {number} width - the stage's width
  * @param {{width: number, height: number}} avatar - the avatar's box, centred on the stage
  * @param {string[]} places - the places of one ring, in the pills' order
@@ -86,15 +89,16 @@ export function depthsOf(places) {
 export function ringPills(width, avatar, places, widths) {
   const rx = avatar.width / 2 + RING_GAP
   const ry = avatar.height / 2 + RING_GAP
-  const row = Math.max(PILL_HEIGHT + 3, avatar.height / 2 + 4)
+  // The rows a pill's height apart, so the lowest ends just under the avatar, before its name.
+  const row = PILL_HEIGHT + 3
   const depths = depthsOf(places)
   return places.map((name, index) => {
     const [side, rows] = RING[name]
     const scale = DEPTH_SCALE[depths[index]]
     const height = PILL_HEIGHT * scale
-    // Over and under, clear of the rows beside the avatar as well as of the avatar.
+    // Over the avatar, clear of the row beside it as well as of the avatar.
     const beside = places.some(other => RING[other][1] === Math.sign(rows))
-    const y = side === 'middle' ? Math.sign(rows) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows * row
+    const y = Math.abs(rows) > 1 ? Math.sign(rows) * Math.max(ry + height / 2, beside ? row + PILL_HEIGHT / 2 + height / 2 - 2 : 0) : rows * row
     const near = Math.max(0, Math.abs(y) - height / 2)
     const inner = side === 'middle' ? 0 : Math.max(4, ry > near ? rx * Math.sqrt(1 - (near / ry) ** 2) : 0)
     const full = Math.min(widths[index], side === 'middle' ? width : Math.floor((width / 2 - inner + RING_BLEED) / scale))

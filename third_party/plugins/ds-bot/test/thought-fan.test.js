@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEPTH_SCALE, FAN_MAX, PILL_HEIGHT, RING, RINGS, RING_BLEED, createFanMotion, depthsOf, placeThoughts, ringPills, ringRoom, seatFan, sideOf } from '../src/client/thought-fan.js'
+import { DEPTH_SCALE, FAN_MAX, NAME_GAP, PILL_HEIGHT, RING, RINGS, RING_BLEED, createFanMotion, depthsOf, placeThoughts, ringPills, ringRoom, seatFan, sideOf } from '../src/client/thought-fan.js'
 
 // The background tasks stand around the details avatar. These pin that the avatar stays the
 // ring's middle, that no pill leaves the drawer or covers another, and which place a task keeps.
@@ -100,7 +100,7 @@ test('a running task stands in front of those that wait', () => {
 
 const world = (entries, centers = new Map()) => ({ width: 288, avatar: AVATAR, widths: new Map(entries), centers })
 
-test('a label too long for the side goes over or under the avatar, and a task keeps its place until the count changes', () => {
+test('a label too long for the side goes over the avatar, and a task keeps its place until the count changes', () => {
   const tasks = [['a', 207], ['b', 112], ['c', 90]]
   const first = seatFan(null, ['a', 'b', 'c'], world(tasks))
   assert.equal(sideOf(RINGS[3][first.ring][first.seats.get('a')]), 'middle')
@@ -172,6 +172,17 @@ test('the room around the avatar holds every ring, so it is the same with any ta
     // No more than the fullest ring needs.
     assert.ok(room.lift < PILL_HEIGHT * 2 && room.drop < PILL_HEIGHT * 2)
   }
+})
+
+// The Bot's name stands under the details avatar, as close with eight tasks as with none.
+test('no pill stands under the avatar, and the ring reaches under it less far than its name', () => {
+  for (const [side, row] of Object.values(RING)) assert.ok(side === 'middle' ? row < 0 : row <= 1, `${side} ${row}`)
+  for (let count = 1; count <= FAN_MAX; count += 1) {
+    for (const places of RINGS[count]) {
+      for (const box of ringPills(288, AVATAR, places, LABELS.long.slice(0, count))) assert.ok(box.top + box.height - AVATAR.height < NAME_GAP)
+    }
+  }
+  assert.ok(ringRoom(AVATAR).drop < NAME_GAP)
 })
 
 test('the stage is given that room before any task arrives, and keeps it when one does', () => {
