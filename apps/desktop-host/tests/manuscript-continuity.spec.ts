@@ -200,7 +200,8 @@ it.each(['role', 'quote'] as const)('keeps strict Host %s checks when all three 
     .toMatchObject({ status: 'unknown', reason: 'invalid_evidence', findings: [] })
 })
 
-async function runtime(script: ConstructorParameters<typeof MockAdapter>[0], overrides: Partial<ManuscriptContinuityConfig> = {}) {
+async function runtime(script: ConstructorParameters<typeof MockAdapter>[0], overrides: Partial<ManuscriptContinuityConfig> = {},
+  modelMaxTokens?: number) {
   const fixture = await materialFixture(), ctx = new Context(); contexts.push(ctx)
   ctx.baseUrl = pathToFileURL(fixture.root).href + '/'
   await ctx.plugin(Loader)
@@ -221,7 +222,7 @@ async function runtime(script: ConstructorParameters<typeof MockAdapter>[0], ove
   const removePreset = await installManuscriptContinuityPreset(ctx, { ...config, ...overrides })
   const adapter = new MockAdapter([textResponse('Parent-only history.'), ...script], {
     efforts: [{ id: ReasoningEffortId('high'), name: 'High' }], defaultEffort: ReasoningEffortId('high'),
-  })
+  }, modelMaxTokens)
   ctx.llm.registerAdapter(['mock'], adapter)
   const handle = await ctx.agents.create({ sessionId: SessionId('editing-parent'),
     meta: { cwd: fixture.root, agentPreset: 'editing-parent' }, agentOptions: { provider: 'mock', model: 'old-route' },
@@ -425,6 +426,33 @@ it('does not issue a normal-stop correction for an output-limited response', asy
   const result = await fixture.service.review([{ role: 'current', path: 'current.md' }], '检查', fixture.parent, signal)
   expect(result.status).toBe('unknown')
   expect(result.reviewer.requests).toBe(1)
+})
+
+it('tells the writer plainly when the reviewer reaches its output limit, with the limit, use and next step', async () => {
+  const limited = reasoningResponse('max-tokens')
+  limited.splice(-1, 0, { type: 'usage', usage: { inputTokens: 10, outputTokens: 4096 } })
+  const fixture = await runtime([limited], {}, 8192)
+  const result = await fixture.service.review([{ role: 'current', path: 'current.md' }], '检查', fixture.parent, signal)
+  expect(result).toMatchObject({ status: 'unknown', reason: 'output_limit', reviewer: { requests: 1 } })
+  const explanation = result.unknowns.join(' ')
+  expect(explanation).toContain('reached its 4096-token output limit (used 4096) before submitting a result')
+  expect(explanation).toContain('The selected model allows 8192')
+  expect(explanation).toContain('tell the user the read-through check was not done')
+})
+
+it('never asks the reviewer for more output than the selected model allows', async () => {
+  const fixture = await runtime([toolCallResponse('review-result', 'structured_output',
+    { status: 'consistent', findings: [], unknowns: [] })], {}, 2048)
+  const result = await fixture.service.review([{ role: 'current', path: 'current.md' }], '检查', fixture.parent, signal)
+  expect(result).toMatchObject({ status: 'consistent', reason: 'reviewed' })
+  expect(fixture.adapter.requests.filter(request => request.sessionId !== fixture.parent.id)
+    .map(request => request.maxTokens)).toEqual([2048])
+})
+
+it('says how many requests a reviewer made when it stops without a result', async () => {
+  const fixture = await runtime([reasoningResponse(), textResponse('Still no structured submission.')])
+  const result = await fixture.service.review([{ role: 'current', path: 'current.md' }], '检查', fixture.parent, signal)
+  expect(result.unknowns.join(' ')).toMatch(/the reviewer stopped \(\S+\) after 2 model request\(s\) without submitting a result\. Run this review again/)
 })
 
 it('keeps the total request cap even when a normal-stop correction asks for another submission', async () => {

@@ -48,7 +48,7 @@ export interface ManuscriptContinuityConfig extends ManuscriptMaterialsLimits, M
 
 /** Host-owned outcome; expected failures never depend on parsing a provider error message. */
 export type ContinuityReason = 'reviewed' | 'invalid_result' | 'invalid_evidence' | 'no_model' | 'budget' | 'setup_failed'
-  | 'route_changed' | 'timeout' | 'reviewer_failed' | 'file_changed' | 'file_unavailable' | 'cleanup_failed'
+  | 'route_changed' | 'timeout' | 'reviewer_failed' | 'output_limit' | 'file_changed' | 'file_unavailable' | 'cleanup_failed'
   | 'task_context_limit' | 'task_context_missing' | 'notes_changed' | 'cross_episode_scope' | 'repetition_scan_incomplete' | 'capacity'
   | 'source_scope' | 'source_unavailable' | 'source_changed' | 'source_images_missing' | 'source_image_unsupported'
 /** Grounded judgment or an explicit Host validation failure. */
@@ -92,7 +92,33 @@ export interface EpisodeWindowReview extends EpisodeWindow {
 }
 
 /** Window outcomes that a fresh reviewer run may resolve; unchanged files and notes are verified again on retry. */
-const RETRYABLE_WINDOW_REASONS: ReadonlySet<ContinuityReason> = new Set(['reviewer_failed', 'invalid_result', 'invalid_evidence', 'budget'])
+const RETRYABLE_WINDOW_REASONS: ReadonlySet<ContinuityReason> = new Set(['reviewer_failed', 'output_limit', 'invalid_result', 'invalid_evidence', 'budget'])
+/** What the writer can do after a review that ended without a result. */
+const UNFINISHED_NEXT = ' Run this review again, or review fewer episodes at once; if it still does not finish, tell the user the read-through check was not done.'
+
+/** Per-request output cap for one reviewer and the selected model's own cap when its catalog gives one. */
+interface ReviewOutputLimit { limit: number; model: number | undefined }
+
+/** Plain explanation of a review that ended without a structured result, with the numbers the writer needs.
+ * @param reason - Host-owned failure reason.
+ * @param stopReason - The child run's terminal reason.
+ * @param requests - Model requests the reviewer made.
+ * @param output - Effective and model output caps.
+ * @param used - Largest output-token count one reviewer response reported, or 0 when no response reported usage.
+ * @returns Explanation for the result's unknowns.
+ */
+function unfinishedExplanation(reason: ContinuityReason, stopReason: string, requests: number,
+  output: ReviewOutputLimit, used: number): string {
+  if (reason === 'output_limit') {
+    const room = output.model !== undefined && output.limit < output.model
+      ? ` The selected model allows ${output.model}; raising continuityMaxOutputTokens gives the reviewer more room.` : ''
+    return `The review did not finish: the reviewer reached its ${output.limit}-token output limit`
+      + `${used > 0 ? ` (used ${used})` : ''} before submitting a result.${room}${UNFINISHED_NEXT}`
+  }
+  if (reason === 'budget') return `The review did not finish: the reviewer used all ${requests} allowed model requests without submitting a result.${UNFINISHED_NEXT}`
+  if (reason === 'reviewer_failed') return `The review did not finish: the reviewer stopped (${stopReason}) after ${requests} model request(s) without submitting a result.${UNFINISHED_NEXT}`
+  return 'Reviewer did not submit a completed structured result.'
+}
 
 /** Original cached frames and saved recognition text are compared only within explicit source-to-draft mappings. */
 export interface VideoSourceReviewResult extends Omit<ContinuityResult, 'state' | 'scope'> {
@@ -715,6 +741,24 @@ export class ManuscriptContinuity {
     }
   }
 
+  /** The configured reviewer output cap, lowered to the selected model's own cap when its catalog gives one.
+   * @param selection - Captured parent model route.
+   * @param signal - Review cancellation.
+   * @returns Effective per-request cap and the model's cap when known.
+   */
+  private async reviewOutputLimit(selection: Readonly<ModelSelection>, signal: AbortSignal): Promise<ReviewOutputLimit> {
+    let info: LlmResolvedModelInfo | undefined
+    // The review scope injects no model service, so the catalog comes from the service store when one is loaded.
+    try { info = await this.ctx.get('llm')?.resolveModelInfo(selection.provider, selection.model, signal) }
+    catch (error) {
+      signal.throwIfAborted()
+      // An unresolvable route keeps the configured cap; the reviewer's own request reports the routing failure.
+      void error
+    }
+    const model = info?.defaultMaxTokens, configured = this.config.continuityMaxOutputTokens
+    return { limit: model === undefined ? configured : Math.min(configured, model), model }
+  }
+
   private async runReview(result: ContinuityJudgment & Pick<ContinuityResult, 'reviewer' | 'target'>,
     materials: ManuscriptMaterialsResult, task: string,
     userRequest: ManuscriptTaskRequest,
@@ -762,9 +806,21 @@ export class ManuscriptContinuity {
       })
       childGuardInstalled = true
     })
+    const usage = { largest: 0, stoppedAtLimit: false }
+    const removeUsage = this.ctx.on('session/event', (session, event) => {
+      if (session.id !== childId || event.type !== 'assistant/message') return
+      usage.largest = Math.max(usage.largest, event.data.usage?.outputTokens ?? 0)
+      for (const record of event.data.stream.toReversed()) {
+        if (record.type !== 'chunk' || record.chunk.type !== 'finish') continue
+        if (record.chunk.reason.kind === 'max-tokens') usage.stoppedAtLimit = true
+        break
+      }
+    })
+    let output: ReviewOutputLimit = { limit: this.config.continuityMaxOutputTokens, model: undefined }
     const lifetime = this.ctx.effect(function* () {
       yield removeBudget
       yield removeCreated
+      yield removeUsage
       yield async () => {
         stopped = true
         if (!cleanupFinished) owner.controller.abort(LlmError.fromFailure({ message: 'Continuity review owner was disposed.', code: 'CONTINUITY_OWNER_DISPOSED' }))
@@ -779,10 +835,11 @@ export class ManuscriptContinuity {
     void cancellation.catch(() => { /* The owned race below observes cancellation after setup. */ })
     try {
       operation.throwIfAborted()
+      output = await this.reviewOutputLimit(selection, operation)
       activation = await this.subagents.startActivation({ provider: 'spawn', childId,
         label: 'Manuscript continuity review', delivery: 'caller', signal: operation,
         parent: agent, agentPreset: CONTINUITY_REVIEW_PRESET,
-        agentOptions: { ...selection, maxTokens: this.config.continuityMaxOutputTokens },
+        agentOptions: { ...selection, maxTokens: output.limit },
         maxDepth: delegationDepthOf(agent) + 1,
         outputSchema: strategy?.outputSchema ?? buildContinuityOutputSchema(materials, plan, scan),
         prompt: strategy?.prompt ?? [{ type: 'text', text: JSON.stringify({ task, user_request: userRequest.request,
@@ -812,10 +869,19 @@ export class ManuscriptContinuity {
       this.children.set(childId, activation)
       const reviewed = await Promise.race([activation.result, cancellation])
       operation.throwIfAborted()
-      Object.assign(result, reviewed.stopReason === 'completed'
-        ? strategy?.validate(reviewed.structured)
-          ?? validateContinuityAssessment(reviewed.structured, materials, result.target, this.config.continuityMaxFindings, plan, scan)
-        : unknown(failure.reason, 'Reviewer did not submit a completed structured result.'))
+      if (reviewed.stopReason === 'completed') {
+        Object.assign(result, strategy?.validate(reviewed.structured)
+          ?? validateContinuityAssessment(reviewed.structured, materials, result.target, this.config.continuityMaxFindings, plan, scan))
+      } else {
+        if (failure.reason === 'reviewer_failed' && (reviewed.stopReason === 'max-tokens' || usage.stoppedAtLimit)) {
+          failure.reason = 'output_limit'
+        }
+        this.logger.warn('Manuscript continuity review ended without a result: %o', { child_session_id: childId,
+          reason: failure.reason, stop_reason: reviewed.stopReason, requests: result.reviewer.requests,
+          max_output_tokens: output.limit, model_max_output_tokens: output.model, largest_output_tokens: usage.largest })
+        Object.assign(result, unknown(failure.reason,
+          unfinishedExplanation(failure.reason, reviewed.stopReason, result.reviewer.requests, output, usage.largest)))
+      }
     } catch (error) {
       if (signal.aborted) throw error
       if (!controller.signal.aborted && failure.reason === 'reviewer_failed') {

@@ -53,7 +53,8 @@ export interface Config {
   continuityMaxRequests: number
   /** Logged submission reminders when the reviewer stops without a structured result. */
   continuityMaxCorrections: number
-  /** Per-request completion token limit for the read-only reviewer; reasoning models spend it on reasoning before the structured result. */
+  /** Per-request completion token limit for the read-only reviewer, lowered to the selected model's catalog cap;
+   * reasoning models spend it on reasoning before the structured result. */
   continuityMaxOutputTokens: number
   /** Deadline for one reviewer child, including its correction requests; child cleanup is awaited after cancellation. */
   continuityTimeoutMs: number
