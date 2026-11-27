@@ -127,11 +127,12 @@ export function quotaStates({quotas,spend}){
 /**
  * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,now:number}} input This month's states and time.
- * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>}} File content.
+ * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean}} input This month's states, time, and whether the gateway enforces the list; without enforcement the start times are not recorded, so they mark when stopping really began.
+ * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>}} File content; `blocked` is empty without enforcement.
  */
-export function stopListDocument(db,{states,now}){
+export function stopListDocument(db,{states,now,enforced=true}){
  const month=monthKey(now),stopped=states.filter(state=>state.step===100);
+ if(!enforced)return {version:1,generated_at:now,month,blocked:[]};
  const keep=new Set(stopped.map(state=>state.account));
  for(const row of db.prepare('SELECT account FROM quota_stops WHERE month=?').all(month))if(!keep.has(row.account))db.prepare('DELETE FROM quota_stops WHERE month=? AND account=?').run(month,row.account);
  const blocked=stopped.map(state=>{

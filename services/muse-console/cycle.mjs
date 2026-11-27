@@ -55,7 +55,7 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
  state.exec('BEGIN');
  let document,queued=0;
  try{
-  document=stopListDocument(state,{states,now});
+  document=stopListDocument(state,{states,now,enforced});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));
@@ -64,7 +64,7 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
   state.exec('COMMIT');
  }catch(error){state.exec('ROLLBACK');throw error;}
  // Without gateway enforcement the file lists nobody, so the gateway never stops anyone while reminders say it only reminds.
- if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(enforced?document:{...document,blocked:[]}));
+ if(config.stopListFile)writeAtomic(config.stopListFile,JSON.stringify(document));
  return {stopped:document.blocked.length,queued};
 }
 

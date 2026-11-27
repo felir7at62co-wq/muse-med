@@ -300,7 +300,7 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
   tile('disk','磁盘',worst,used===null||used===undefined?'—':used+'%',`文件数 ${inode??'—'}%`,'#top',
    diskState==='warn'||diskState==='bad'?`磁盘用了 ${used}%`:`文件数用了 ${inode}%`);
   const kills=isList(host.oomKills24h)?host.oomKills24h.length:0;
-  tile('oom','内存不够',kills?'bad':'ok',kills?kills+' 次':'没有',  '24 小时','#top',`24 小时内有 ${kills} 次内存不够被杀`);
+  tile('oom','内存不够',kills?'bad':'ok',kills?kills+' 次':'没有','','#top',`24 小时内有 ${kills} 次内存不够被杀`);
  }else{unreadable('disk','磁盘','#top');unreadable('oom','内存不够','#top');doorProblem=true;}
 
  // gateway memory
@@ -322,9 +322,9 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
   const recent=pattern=>countOf(gateway,pattern,nowHour-HOUR,nowHour);
   const hourMax=pattern=>Math.max(countOf(gateway,pattern,nowHour,nowHour),countOf(gateway,pattern,nowHour-HOUR,nowHour-HOUR));
   const n402=recent('上游402'),n429=hourMax('上游429'),n5xx=recent('上游5xx');
-  tile('quota','额度',n402>0?'bad':'ok',n402>0?'402 × '+n402:'没有 402',n402>0?'上游说钱用完了':'最近一小时','#upstream','上游返回 402，额度可能用完了');
-  tile('rate-limit','限流',n429>t.upstream429PerHour?'warn':'ok','429 × '+n429,'每小时','#upstream',`上游 429 一小时 ${n429} 次`);
-  tile('upstream-5xx','上游出错',n5xx>0?'warn':'ok','5xx × '+n5xx,'最近一小时','#upstream');
+  tile('quota','额度',n402>0?'bad':'ok',n402>0?'402 × '+n402:'没有 402','','#upstream','上游返回 402，额度可能用完了');
+  tile('rate-limit','限流',n429>t.upstream429PerHour?'warn':'ok','429 × '+n429,'','#upstream',`上游 429 一小时 ${n429} 次`);
+  tile('upstream-5xx','上游出错',n5xx>0?'warn':'ok','5xx × '+n5xx,'','#upstream');
   const byRoute=new Map();
   for(const row of breakdowns[gateway].rows??[]){
    const route=str(row?.key?.route)||'—',status=Number(row?.key?.upstream_status),entry=byRoute.get(route)??{name:route,kind:'route',s402:0,s429:0,s5xx:0,other:0,requests:null,failed:null,rate:null,state:'ok'};
@@ -346,7 +346,7 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
    if(requests>=t.routeMinRequests&&(!worst||rate>worst.rate))worst={name:str(route.provider),rate,state};
   }
   const pct=rate=>(rate*100).toFixed(rate<0.01&&rate>0?2:1)+'%';
-  tile('errors','出错率',worst?worst.state:'ok',worst?pct(worst.rate):'没有',worst?worst.name:'24 小时 · 调用 50 次以上的线路','#upstream',worst?`线路 ${worst.name} 出错率 ${pct(worst.rate)}`:'');
+  tile('errors','出错率',worst?worst.state:'ok',worst?pct(worst.rate):'没有',worst?worst.name:'','#upstream',worst?`线路 ${worst.name} 出错率 ${pct(worst.rate)}`:'');
  }else unreadable('errors','出错率','#upstream');
 
  // health alerts
@@ -365,7 +365,7 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
   });
   const gaveUp=alerts.some(a=>a?.status?.gaveUp===true);
   if(gaveUp){state='bad';problems.push({id:'health-gaveup',text:'中央 Muse 体检已放弃拉起',anchor:'#health',state:'bad'});}
-  tile('health','中央 Muse 体检',state,state==='ok'?'没事':WORD[state],text||(health.length?'有记录':'没有记录'),'#health');
+  tile('health','中央 Muse 体检',state,state==='ok'?'没事':WORD[state],text||'','#health');
  }else{unreadable('health','中央 Muse 体检','#health');doorProblem=true;}
 
  // transcription
@@ -385,7 +385,7 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
   }
   const published=hours.reduce((sum,h)=>sum+h.published,0),honggu=countOf(desk,'红果下载失败',nowHour-23*HOUR,nowHour);
   const state=silent>=t.silentHours||honggu>0?'warn':'ok';
-  tile('transcription','转写',state,published+' 上架',honggu?`红果下载失败 ${honggu}`:'24 小时','#transcription');
+  tile('transcription','转写',state,published+' 上架',honggu?`红果下载失败 ${honggu}`:'','#transcription');
   if(silent>=t.silentHours)problems.push({id:'p-transcription-silent',text:`白天已连续 ${silent} 小时没有上架`,anchor:'#transcription',state:'warn'});
   if(honggu>0)problems.push({id:'p-transcription-honggu',text:`红果下载失败 ${honggu} 次`,anchor:'#transcription',state:'warn'});
  }else{unreadable('transcription','转写','#transcription');doorProblem=true;}
@@ -409,9 +409,9 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
  // files written by the console host
  if(files&&typeof files==='object'){
   const stop=files.stopList,viewers=files.viewers;
-  if(stop)tile('stop-list','额度检查',stop.ageMs>t.stopListBadMs?'bad':'ok',ago(stop.ageMs),'停止名单更新','#top','额度检查停了，网关已放行');
+  if(stop)tile('stop-list','额度检查',stop.ageMs>t.stopListBadMs?'bad':'ok',ago(stop.ageMs),'','#top','额度检查停了，网关已放行');
   else tile('stop-list','额度检查','off','没有文件','','#top');
-  if(viewers)tile('viewers','权限名单',level(viewers.ageMs,t.viewersWarnMs,t.viewersBadMs),ago(viewers.ageMs),'名单更新','#top','权限名单过期，组长和管理员暂时只能看自己的');
+  if(viewers)tile('viewers','权限名单',level(viewers.ageMs,t.viewersWarnMs,t.viewersBadMs),ago(viewers.ageMs),'','#top','权限名单过期，组长和管理员暂时只能看自己的');
   else tile('viewers','权限名单','off','没有文件','','#top');
  }else{unreadable('stop-list','额度检查','#top');unreadable('viewers','权限名单','#top');}
 

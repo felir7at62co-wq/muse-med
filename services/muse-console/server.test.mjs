@@ -79,7 +79,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/每人额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/还没上线/);
+  assert.match(quota,/每人额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
  }finally{await app.close();}
 });
 
@@ -94,6 +94,7 @@ test('quota forms need the site origin and the session token; a used-up quota la
   const done=await app.post('own','/console/quota/person',{account:'u3',yuan:'1'});
   assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota');
   assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[],'nobody is listed while the gateway does not enforce');
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'no stop start is recorded before enforcement');
   app.config.quotaEnforced=true;
   assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));

@@ -64,11 +64,11 @@ export function usageBody({base,range,ranges,kind,totals,series,people,models,me
  return `<div class="head"><h1>用量</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 ${seg([{id:'all',label:'全部'},...KINDS].map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id})})),'模型种类')}</div>
 <div class="stats"><div class="stat"><span class="sl">花费</span><span class="sv big">${atLeast(totals.totalFen,totals.unpriced)}</span>${coverage?`<span class="sl">${escape(coverage)}</span>`:''}</div>
-${stat(KINDS[0],fen(totals.languageFen),number(totals.languageCalls)+' 次')}${stat(KINDS[1],media(fen(totals.imageFen)),mediaConnected?number(totals.images)+' 张':'网关生成转发上线后才有')}${stat(KINDS[2],media(fen(totals.videoFen)),mediaConnected?number(totals.videos)+' 条':'网关生成转发上线后才有')}</div>
+${stat(KINDS[0],fen(totals.languageFen),number(totals.languageCalls)+' 次')}${stat(KINDS[1],media(fen(totals.imageFen)),mediaConnected?number(totals.images)+' 张':'')}${stat(KINDS[2],media(fen(totals.videoFen)),mediaConnected?number(totals.videos)+' 条':'')}</div>
 <div class="card chart"><div class="bh" style="padding:0 0 4px"><b>每天花费</b><span class="sp"></span>${legend(showKinds)}</div>${stackedChart(series,{showKinds})}</div>
 <div class="two-col"><div class="card"><div class="bh"><b>按人</b></div><div class="rows">${personLines.length?personLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
 <div class="card"><div class="bh"><b>按模型</b></div><div class="rows">${modelLines.length?modelLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div></div>
-<p class="note">价目 ${escape(priceVersion)} · 数据更新于 ${escape(time(exportedAt))} · 剧变平台在剧变后台管，不在这里</p>`;
+<p class="note">${escape(time(exportedAt))}</p>`;
 }
 
 /**
@@ -120,12 +120,12 @@ export function quotaBody({base,csrf,today,month,rows,departments,defaults,leads
  const noticeRows=notices.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.recipients.map(nameOf).join('、'))} · ${item.state==='pending'?'待发（飞书出口还没接）':item.state==='sent'?'已发':'没发出去'}</span></div>`);
  const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(nameOf(item.actor))}</span></div>`);
  const stale=stopListAgeMs!==null&&stopListAgeMs>600_000;
- return `<div class="head"><h1>用量管理</h1></div>
+ return `<div class="head"><h1>用量管理</h1>${enforced?'':'<span class="tag">只提醒</span>'}</div>
 <div class="stats"><div class="stat"><span class="sl">今天</span><span class="sv">${atLeast(today.totalFen,today.unpriced)}</span></div>
 <div class="stat"><span class="sl">本月</span><span class="sv">${atLeast(month.totalFen,month.unpriced)}</span></div>
 <div class="stat"><span class="sl">额度用完${enforced?'、已停':''}</span><span class="sv${stopped?' bad':''}">${number(stopped)} 人</span></div>
 <div class="stat"><span class="sl">快用完</span><span class="sv">${number(near)} 人</span></div></div>
-${enforced?'':'<p class="note">网关的额度拦截还没上线：现在用完只提醒，不会停。</p>'}${stale?'<p class="note" style="color:var(--danger)">停用名单超过 10 分钟没更新，网关已放行所有人。</p>':''}
+${stale?'<p class="note" style="color:var(--danger)">停用名单 10 分钟没更新，网关已放行</p>':''}
 <div class="card"><div class="bh"><b>每人额度</b></div>
 <div class="tw"><div class="row qrow th"><span>人</span><span style="text-align:right">本月已用</span><span style="text-align:right">本月额度</span><span></span><span>状态</span><span style="text-align:right">改（元）</span></div>${quotaRows.length?quotaRows.join(''):'<div class="row"><span class="note">没有人</span></div>'}</div></div>
 <div class="two-col"><div class="card"><div class="bh"><b>按部门统一设</b></div>
@@ -135,6 +135,6 @@ ${defaultRows.join('')}</div>
 <form class="qf" method="post" action="${escape(base+'/leads')}">${hidden(csrf)}<select name="lead" aria-label="组长">${options(people,'')}</select><select name="department" aria-label="部门">${options(departments,'')}</select>
 <select name="action" aria-label="操作"><option value="add">加上</option><option value="remove">去掉</option></select><button class="btn" type="submit">确定</button></form>
 ${leadRows.join('')}</div></div>
-<div class="card"><div class="bh"><b>提醒</b><span class="sp"></span><span class="note">额度到 80%、95% 提醒本人、上级和主人；用完${enforced?'停用':'提醒'}；没弹审批卡的花费一个人一天超过 ¥4,000 提醒主人</span></div>${noticeRows.length?noticeRows.join(''):'<p class="note" style="padding:10px 16px">还没有提醒</p>'}</div>
+<div class="card"><div class="bh"><b>提醒</b></div>${noticeRows.length?noticeRows.join(''):'<p class="note" style="padding:10px 16px">还没有提醒</p>'}</div>
 <div class="card"><div class="bh"><b>改动记录</b></div>${historyRows.length?historyRows.join(''):'<p class="note" style="padding:10px 16px">还没有改动</p>'}</div>`;
 }

@@ -183,7 +183,7 @@ ${select('department','部门',options.departments,filters.department)}${select(
 <div class="card"><div class="tw"><div class="row rec th"><span>时间</span><span>人</span><span>模型</span><span>用量</span><span style="text-align:right">耗时</span><span style="text-align:right">花费</span><span></span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div>
 ${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
-<p class="note">价目 ${escape(priceVersion)} · 数据更新于 ${escape(time(exportedAt))}</p>`;
+<p class="note">${escape(time(exportedAt))}</p>`;
 }
 
 /**
