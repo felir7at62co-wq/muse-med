@@ -249,3 +249,43 @@ describe('what an attribute puts in', () => {
     warn.mockRestore()
   })
 })
+
+describe('a control that sets a parameter', () => {
+  const opened = (frame: RunningFrame) => frame.posted.filter(message => (message as { type: string; op?: string }).type === DATA_MESSAGE_TYPE)
+    .map(message => message as { op: string; id: number; source?: string; params?: object })
+  const later = (frame: RunningFrame, ms = 10) => new Promise<void>((done) => { frame.window.setTimeout(done, ms) })
+
+  it('is a source and one of its parameters', () => {
+    expect(bindingsOf('<select data-viz-param="board.state"></select><button data-viz-param="shots#2.cursor"></button>').map(({ source }) => [source?.name, source?.nth]))
+      .toEqual([['board', 1], ['shots', 2]])
+    expect(bindingsOf('<input data-viz-param="board"><input data-viz-param="board.State"><input data-viz-param="board.a.b">').map(({ problem }) => problem !== undefined)).toEqual([true, true, true])
+  })
+
+  it('reads its source again with what the user chose, and a button\'s value until a filter changes', async () => {
+    const frame = await show(`<select id="s" data-viz-param="board.state"><option value="">全部</option><option value="done">完成</option></select>
+      <button id="more" data-viz-param="board.cursor" value="c2">更多</button><button id="first" data-viz-param="board.cursor" value="">第一页</button>
+      <p data-viz-text="board.counts.active"></p>`)
+    const select = frame.document.getElementById('s') as HTMLSelectElement
+    select.value = 'done'
+    select.dispatchEvent(new frame.window.Event('change', { bubbles: true }))
+    await later(frame)
+    ;(frame.document.getElementById('more') as HTMLButtonElement).click()
+    await later(frame)
+    select.value = ''
+    select.dispatchEvent(new frame.window.Event('change', { bubbles: true }))
+    await later(frame)
+    expect(opened(frame).map(({ op, params }) => [op, params])).toEqual([
+      ['open', {}], ['close', undefined], ['open', { state: 'done' }], ['close', undefined], ['open', { state: 'done', cursor: 'c2' }],
+      ['close', undefined], ['open', {}],
+    ])
+  })
+
+  it('never changes a parameter the call declared', async () => {
+    const frame = await show('<input id="p" data-viz-param="shots.project"><p data-viz-text="shots.n"></p>', [shots({ at: AT, data: { n: 1 } })])
+    const input = frame.document.getElementById('p') as HTMLInputElement
+    input.value = 'p2'
+    input.dispatchEvent(new frame.window.Event('change', { bubbles: true }))
+    await later(frame)
+    expect(opened(frame).filter(({ op }) => op === 'open').map(({ params }) => params)).toEqual([{ project: 'p1' }, { project: 'p1' }])
+  })
+})

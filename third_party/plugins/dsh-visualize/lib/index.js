@@ -711,6 +711,12 @@ String.raw`
 *   `data-viz-row-done=".finished"` plays the finishing sweep once.
 * - `data-viz-at="SOURCE"` writes when the source was read; `data-viz-failure="SOURCE"`
 *   writes why it could not be, and hides itself otherwise.
+* - `data-viz-param="SOURCE.name"` on an input, select, textarea or button
+*   reads that source again with the parameter `name` set to the control's
+*   value: when an input or select changes (typing waits a moment), or when
+*   a button is pressed (its `value`; an empty one drops the parameter).
+*   Parameters the call declared stay as declared. A change of an input or
+*   select drops what buttons set, so a filter starts from the first page.
 * - `data-viz-ref` sets `ref` on a `<viz-img>` or `<viz-video>` to an output
 *   reference, and `source` to the source it came from (for a path inside a
 *   row, the source of the row's list); the part gets the link itself.
@@ -742,13 +748,16 @@ const PATH_ATTRIBUTES = [
 ];
 /** Attribute names (after `data-viz-`) that name a source. */
 const SOURCE_ATTRIBUTES = ["at", "failure"];
-/** Every attribute the frame reads, with `var` which takes `name:path`. */
+/** Every attribute the frame reads, with `var` which takes `name:path` and `param` which takes `source.name`. */
 const BINDING_ATTRIBUTES = [
 	...PATH_ATTRIBUTES,
 	...SOURCE_ATTRIBUTES,
 	"var",
-	"as"
+	"as",
+	"param"
 ];
+/** A source, which of its declarations, and one parameter name. */
+const PARAM = String.raw`^([a-z][a-z0-9_]*)(?:#([1-9][0-9]?))?\.([a-z][a-z0-9_]{0,39})$`;
 /** One step of a path: `.name` or `[3]`. */
 const STEP = String.raw`\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]{1,4})\]`;
 /** A source name, and which of its declarations. */
@@ -822,6 +831,21 @@ function bindingsOf(fragment) {
 				attribute,
 				value,
 				source
+			};
+		}
+		if (attribute === "param") {
+			const found = new RegExp(PARAM, "u").exec(value);
+			return found === null ? {
+				attribute,
+				value,
+				problem: "a source and one of its parameters, such as board.state or board#2.cursor"
+			} : {
+				attribute,
+				value,
+				source: {
+					name: found[1],
+					nth: found[2] === void 0 ? 1 : Number(found[2])
+				}
 			};
 		}
 		if (attribute === "as") return [
@@ -999,7 +1023,7 @@ String.raw`
     if (el.localName === 'style' || el.localName === 'script') return;
     [].slice.call(el.attributes).forEach(function (a) {
       var m = BIND_ATTR.exec(a.name);
-      if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as') put(el, m[1], a.value, scope);
+      if (m && m[1] !== 'each' && m[1] !== 'key' && m[1] !== 'row-done' && m[1] !== 'as' && m[1] !== 'param') put(el, m[1], a.value, scope);
     });
     if (el.hasAttribute('data-viz-each')) { drawList(el, scope); return; }
     for (var c = el.firstElementChild; c; c = c.nextElementSibling) draw(c, scope);
@@ -1037,9 +1061,55 @@ String.raw`
     ['dragstart', 'dragover', 'drop'].forEach(function (type) { document.addEventListener(type, function (event) { event.preventDefault(); }, true); });
   }
   // The sources are followed from the helper's own script, before any markup of the card exists.
-  USES.forEach(function (use, i) {
-    data(use.source, use.params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
-  });
+  // Each declaration is followed with its own parameters plus what the card's controls set.
+  var unfollow = [], pressedParams = [], paramTimers = [], BIND_PARAM = new RegExp(${JSON.stringify(PARAM)});
+  function followUse(i, extra) {
+    if (unfollow[i]) unfollow[i]();
+    var use = USES[i], params = {}, k;
+    for (k in extra) if (own(extra, k)) params[k] = extra[k];
+    for (k in use.params) if (own(use.params, k)) params[k] = use.params[k];
+    unfollow[i] = data(use.source, params, function (value, info) { latest[i] = { data: value, info: info }; queue(); });
+  }
+  function paramOf(el) {
+    var m = BIND_PARAM.exec(el.getAttribute('data-viz-param') || '');
+    return m === null ? null : { i: useAt(m[1], m[2] ? Number(m[2]) : 1), name: m[3] };
+  }
+  function controlValue(el) {
+    var type = String(el.type || '').toLowerCase();
+    if (type === 'checkbox') return el.checked;
+    if ((type === 'number' || type === 'range') && el.value !== '' && isFinite(Number(el.value))) return Number(el.value);
+    return typeof el.value === 'string' && el.value !== '' && el.value.length <= 200 ? el.value : undefined;
+  }
+  function refollow(i) {
+    var extra = {}, pressed = pressedParams[i] || {}, k;
+    [].slice.call(document.querySelectorAll('[data-viz-param]')).forEach(function (el) {
+      var p = paramOf(el);
+      if (p === null || p.i !== i || el.localName === 'button') return;
+      var v = controlValue(el);
+      if (v !== undefined) extra[p.name] = v;
+    });
+    for (k in pressed) if (own(pressed, k)) extra[k] = pressed[k];
+    followUse(i, extra);
+  }
+  function onParam(event) {
+    var el = event.target && event.target.closest ? event.target.closest('[data-viz-param]') : null, p = el ? paramOf(el) : null;
+    if (p === null || p.i === -1) return;
+    if (event.type === 'click') {
+      if (el.localName !== 'button') return;
+      event.preventDefault();
+      var pressed = pressedParams[p.i] || (pressedParams[p.i] = {});
+      if (el.value === '') delete pressed[p.name]; else pressed[p.name] = String(el.value).slice(0, 200);
+      refollow(p.i);
+      return;
+    }
+    if (el.localName === 'button') return;
+    // Another filter starts from the first page.
+    pressedParams[p.i] = {};
+    clearTimeout(paramTimers[p.i]);
+    paramTimers[p.i] = setTimeout(function () { refollow(p.i); }, event.type === 'change' ? 0 : 400);
+  }
+  if (USES.length > 0) ['click', 'input', 'change'].forEach(function (type) { document.addEventListener(type, onParam, true); });
+  USES.forEach(function (use, i) { followUse(i, {}); });
   document.addEventListener('DOMContentLoaded', function () { if (USES.length > 0) unlink(); bindSeen = true; redraw(); });
   })();
 `;

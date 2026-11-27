@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "33e506ddb27b9e835317e8101fea3ea28b2c4274eee495041155457980ecd943"
+          "sha256": "e749a7464f7244270202e15b7af69e1bc017817180233875f58e81a253f603e3"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -218,7 +218,7 @@
         },
         "lib/index.js": {
           "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
-          "sha256": "1d298d088185f43e6a68e4407b1c061e6d81dd8e3730d40bc6d27eb934f0f181"
+          "sha256": "7179fd667970b59b092887175b5b3c862722296d8ad5c99f291d1baaeb74ef64"
         },
         "package.json": {
           "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
@@ -302,7 +302,7 @@
         },
         "assets/visualize-skill.md": {
           "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
-          "sha256": "538b8e7b732fa2568466ce9c1ea0ae70a75ec63fa0321a8de00904e15fd70ba2"
+          "sha256": "338e47fbdd13cec960714cd207c9ceb2ea64df2a44d6e667c2d8076e7ad7a3e6"
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
@@ -438,11 +438,11 @@
         },
         "src/bind.ts": {
           "upstreamSha256": null,
-          "sha256": "fcdb7edf91fafa11452064b3a6de4f46ba0a0aa080ac58845b160260b0443963"
+          "sha256": "ed20c975529180c8d8aa58878a344197f709b52590405ce8c1f95fff8420d923"
         },
         "tests/bind.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "0648d3ef73fc806f6ca42dd99f85ce112a2628b88bb9e52b26ba1cc1a648f897"
+          "sha256": "50f9f51b6809e7f0786f22e21b7078bd2178b8e13a28c076e7ab9ee4783e310d"
         },
         "tests/style.spec.ts": {
           "upstreamSha256": "296aeb1cb837617cb8eda69595498dfbf902835100d3fbb9f2b8d3db072eb341",

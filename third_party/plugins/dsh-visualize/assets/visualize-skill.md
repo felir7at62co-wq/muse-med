@@ -147,6 +147,13 @@ retrying.
   recipes (Chart.js gives this by default).
 - Before finishing, confirm every element your script queries exists, every
   identifier is defined, and the main interaction visibly changes the output.
+- Stay readable in a narrow chat column (down to about 320px): lay rows out
+  with `display: flex; flex-wrap: wrap` or `grid-template-columns:
+  repeat(auto-fit, minmax(140px, 1fr))`, never a fixed width wider than
+  280px; put label and value on one line only where both fit, else stack
+  them; keep figures whole (`white-space: nowrap` on numbers and money, let
+  labels wrap); stack radio choices one per line and give buttons the full
+  width under about 420px (`@media (max-width: 420px) { … }`).
 
 ## Wiring controls
 
@@ -223,6 +230,15 @@ be read; a step that is not there gives no figure.
 - `data-viz-at="source"` writes when the source was read (`14:05:32`);
   `data-viz-failure="source"` writes why it could not be, and hides itself
   when it could.
+- `data-viz-param="source.name"` on an input, select, textarea or button
+  reads the source again with the parameter `name` set to what the control
+  holds: an input or select when it changes, a button when it is pressed (its
+  `value`; an empty one drops the parameter). Parameters in `uses` stay as
+  declared. Changing an input or select drops what buttons set, so a filter
+  starts from the first page. A next-page button is
+  `<button data-viz-param="gen.cursor" data-viz-value="gen.next" data-viz-show="gen.next">更多</button>`;
+  an estimate that follows the user's choices is a `<select
+  data-viz-param="estimate.episodes">` beside figures read from `estimate`.
 - `data-viz-ref="path"` on a `<viz-img>` or `<viz-video>` shows the output a
   source names by reference (a source's fields say which are references):
   `<viz-img data-viz-ref=".outputs[0].ref"></viz-img>` inside a row. The frame
