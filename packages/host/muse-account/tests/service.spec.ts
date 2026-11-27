@@ -567,7 +567,7 @@ it('reads generations through the clients it was given, and says what failed as 
   const page = { items: [], next: null }
   const media = vi.fn(async () => [])
   const job = vi.fn(async () => { throw new MuseGenerationError('forbidden', '你没有权限看这条生成记录') })
-  const records = vi.fn(async () => { throw new MuseGenerationRecordsError('cursor-mismatch') })
+  const records = vi.fn(async (): Promise<typeof page> => { throw new MuseGenerationRecordsError('cursor-mismatch') })
   await context.plugin(MuseAccountService, { controller, generation: { job, media }, generationRecords: { records } })
   const service = context.get('museAccount') as MuseAccountService
   await expect(service.generationJobs({ cursor: 'c1' })).rejects.toMatchObject({ code: 'muse-gen/cursor-mismatch', details: {} })

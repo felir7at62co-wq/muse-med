@@ -6,8 +6,8 @@ import { readMuseSession } from './session.ts'
 import type { MuseGenerationMediaSize } from './types.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
-  MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels, MuseGenerationOptions,
-  MuseGenerationPage, MuseGenerationQuote,
+  MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
+  MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
 

@@ -12,8 +12,8 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationFailure, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery, MuseGenerationMediaLink,
-  MuseGenerationMediaType, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef,
+  MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
+  MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef,
   MuseGenerationRequestId, MuseGenerationRequests,
 } from './generation-types.ts'
 
@@ -101,7 +101,15 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
  * @param error - The failure a tool call caught.
  * @returns The failed result with its code, the gateway's sentence, hint or alternatives, and fixed guidance.
  */
-export function generationFailure(error: unknown) {
+export function generationFailure(error: unknown): {
+  readonly state: 'failed'
+  readonly code: MuseGenerationFailure | SaveCode
+  readonly reason?: string
+  readonly retryAfter?: number
+  readonly hint?: string
+  readonly alternatives?: readonly MuseGenerationAlternative[]
+  readonly guidance: string
+} {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
   const gateway = error instanceof MuseGenerationError ? error : undefined
   // A named model that failed is never replaced here: the person or the agent decides from the hint or the alternatives.
