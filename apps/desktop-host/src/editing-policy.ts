@@ -43,7 +43,7 @@ export function registerEditingRuntimeSections(ctx: Context): void {
     gui.systemPrompt.section({
       name: 'editing:gui',
       order: gui.systemPrompt.getSectionOrder('WEB_SURFACE'),
-      text: () => `用户通过 Muse 界面和你对话；界面服务在你所在的这台机器上，地址为 http://127.0.0.1:${gui.webServer.port}。`
+      text: () => `Muse 界面服务在你所在的这台机器上，地址为 http://127.0.0.1:${gui.webServer.port}。`
         + '用户未另指目标时，“这个页面／GUI／应用”指当前 Muse。你没有隐式读取到 DOM、路由或截图，需要时使用实际可用的读取工具。'
         + '客户端修改后重新构建受影响产物，按当前运行方式刷新或重启，并验证现有 GUI；未核实构建监听时不承诺自动更新。'
         + '另起服务器不会更新当前 GUI，除非用户要求，不启动替代服务器。当前工作目录与应用安装目录不同，以工作目录提示为准。',

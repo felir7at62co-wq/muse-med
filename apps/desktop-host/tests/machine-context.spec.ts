@@ -94,7 +94,10 @@ it.skipIf(process.platform === 'win32')('probes the system, SSH host aliases and
   onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
   mkdirSync(join(home, '.ssh'))
   writeFileSync(join(home, '.ssh', 'config'), [
-    'Host owner-mac  build-box',
+    'Host owner-mac  build-box # comment words that are not aliases',
+    'Host = equals-form',
+    'Host=compact-form',
+    'Host "quoted-alias"',
     '  HostName 10.0.0.2',
     '  IdentityFile ~/.ssh/id_ed25519',
     'Host *.internal !bastion',
@@ -111,12 +114,14 @@ it.skipIf(process.platform === 'win32')('probes the system, SSH host aliases and
   expect(facts?.user.length).toBeGreaterThan(0)
   expect(facts?.home).toBe(home)
   // Patterns and negations name no computer; the key path on the IdentityFile line is never reported.
-  expect(facts?.ssh).toEqual(['owner-mac', 'build-box', 'lower-case'])
+  expect(facts?.ssh).toEqual(['owner-mac', 'build-box', 'equals-form', 'compact-form', 'quoted-alias', 'lower-case'])
   expect(facts?.tools).toEqual(['sh'])
   expect(facts?.missing).toEqual(['no-such-command-muse'])
   expect(JSON.stringify(facts)).not.toContain('id_ed25519')
   rmSync(join(home, '.ssh'), { recursive: true })
   expect(run({ ...process.env, HOME: home })?.ssh).toEqual([])
+  const multilineHome = home + '\nhost\twrong-host'
+  expect(run({ ...process.env, HOME: multilineHome })).toMatchObject({ host: facts?.host, home: '' })
   expect(MachineContext.probeCommand([])).not.toContain('command -v')
 })
 
@@ -152,13 +157,13 @@ it('words the note first, then the probed facts, and says nothing without either
     '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
     '公司的云上服务器。',
     '系统 Linux x86_64，主机名 cloud-1，登录用户 muse，主目录 /home/muse。',
-    'ssh 配置里的主机：owner-mac。没有替你试连；要用那台电脑上的文件或命令时自己连，连不上再说明。',
+    'ssh 配置里的主机：owner-mac。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。',
     '/Volumes、/mnt、/media 下的目录：无。',
     '已装的命令：ssh；没找到：rsync。',
   ].join('\n'))
   const bare = MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tDarwin arm64\nvolume\t/Volumes/Work\nmissing\tssh\n'))
   expect(bare).toContain('系统 Darwin arm64，主机名 未知，登录用户 未知，主目录 未知。')
-  expect(bare).toContain('ssh 配置里没有主机。')
+  expect(bare).toContain('未探测到 SSH 主机别名。')
   expect(bare).toContain('/Volumes、/mnt、/media 下的目录：/Volumes/Work。')
   expect(bare).toContain('已装的命令：无；没找到：ssh。')
   expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tLinux\n'))).not.toContain('已装的命令')
@@ -207,6 +212,34 @@ it('probes again once the result is old and keeps the previous facts when a prob
   await text()
   await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('machine probe failed: policy rejected the request') })
   expect(await text()).toContain('owner-mac、edit-box')
+
+  delete shell.resolveError
+  delete shell.runError
+  shell.result = runResult(CLOUD.replace('cloud-1', 'replacement-host'), { timedOut: true })
+  const failedProbes = shell.specs.length
+  await text()
+  await vi.waitFor(() => { expect(shell.specs.length).toBeGreaterThan(failedProbes) })
+  expect(await text()).not.toContain('replacement-host')
+
+  shell.result = runResult(CLOUD.replace('cloud-1', 'replacement-host'))
+  await vi.waitFor(async () => { expect(await text()).toContain('replacement-host') })
+})
+
+it('awaits the pending probe after cancelling it during disposal', async () => {
+  const { ctx, shell } = await mount()
+  if (shell === undefined) throw new Error('The fake shell is missing')
+  const result = Promise.withResolvers<ShellRunResult>()
+  shell.result = result.promise
+  const plugin = await ctx.plugin(MachineContext, { firstProbeWaitMs: 0 })
+  let disposed = false
+  const closing = plugin.dispose().then(() => { disposed = true })
+  try {
+    await vi.waitFor(() => { expect(shell.specs[0]?.signal?.aborted).toBe(true) })
+    expect(disposed).toBe(false)
+  } finally {
+    result.resolve(runResult(CLOUD))
+    await closing
+  }
 })
 
 it('lets requests proceed when the first probe is slow or no shell exists', async () => {
@@ -221,8 +254,10 @@ it('lets requests proceed when the first probe is slow or no shell exists', asyn
   await vi.waitFor(async () => { expect(await slow.text()).toContain('主机名 cloud-1') })
 
   const bare = await mount(false)
-  await bare.ctx.plugin(MachineContext, {})
+  await bare.ctx.plugin(MachineContext, { refreshIntervalMs: 0 })
   expect(await bare.text()).toBe('')
+  await bare.ctx.plugin(FakeShell)
+  await vi.waitFor(async () => { expect(await bare.text()).toContain('主机名 cloud-1') })
 })
 
 it('refuses command names and durations that cannot be used at plugin load', async () => {
@@ -231,7 +266,9 @@ it('refuses command names and durations that cannot be used at plugin load', asy
   await expect(ctx.plugin(MachineContext, { tools: ['$(id)'] })).rejects.toThrow('is not a plain command name')
   await expect(ctx.plugin(MachineContext, { refreshIntervalMs: -1 })).rejects.toThrow('refreshIntervalMs must be a non-negative safe integer, got -1')
   await expect(ctx.plugin(MachineContext, { firstProbeWaitMs: 1.5 })).rejects.toThrow('firstProbeWaitMs must be a non-negative safe integer')
-  await expect(ctx.plugin(MachineContext, { probeTimeoutMs: -5 })).rejects.toThrow('probeTimeoutMs must be a non-negative safe integer')
+  for (const probeTimeoutMs of [-5, 0]) {
+    await expect(ctx.plugin(MachineContext, { probeTimeoutMs })).rejects.toThrow('probeTimeoutMs must be a positive safe integer')
+  }
 })
 
 it('reaches the model as a runtime-context snapshot when an agent preset mounts it', async () => {
@@ -265,7 +302,7 @@ it('reaches the model as a runtime-context snapshot when an agent preset mounts 
       '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
       '公司的云上服务器。',
       '系统 Linux x86_64，主机名 cloud-1，登录用户 muse，主目录 /home/muse。',
-      'ssh 配置里的主机：owner-mac。没有替你试连；要用那台电脑上的文件或命令时自己连，连不上再说明。',
+      'ssh 配置里的主机：owner-mac。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。',
       '/Volumes、/mnt、/media 下的目录：无。',
       '已装的命令：ssh；没找到：rsync。',
     ].join('\n'))

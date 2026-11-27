@@ -46,6 +46,9 @@ const REPLACED = [
   // The lean persona replies in DS Bot's short chat style; the grouped status list is kept for the end of multi-step work.
   '直接面向用户时，先简短说明结论，再按事项分组，区分已完成、进行中和待决定。',
   '突出实际产物与下一步，避免重复堆砌。',
+  // The lean persona combines execution, readback, and blocked-work reporting with the file prerequisite.
+  compact('用户要求生成或修改内容时，在授权范围内实际操作并按范围继续；不要把计划或“开始做”当作完成，也不要承诺轮次结束后会自行继续。'),
+  compact('汇报已保存或已修改的内容应以实际工具结果或回读为依据；确有阻塞时列明已完成项和未完成项。'),
   // The lean persona states the preview and paid-submission rules in its own words.
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
@@ -80,7 +83,8 @@ it('leaves the machine to the probed context and keeps the look-first and try-fi
   const persona = compact(prefix(lean))
   expect(persona.startsWith(compact('你是 Muse 里的短剧创作与制作 Agent。# 工作方式'))).toBe(true)
   expect(persona).not.toContain('用户的电脑上工作')
-  expect(persona).toContain(compact('先看用户指的地方再动手；拿不准先试，做不到说清原因。'))
+  expect(persona).toContain(compact('先看用户指的地方；'))
+  expect(persona).toContain(compact('用户要求先读的文件仍未读到时，暂停依赖该文件的操作'))
   const machine = lean.find(row => row.id === 'muse-machine-context')
   expect(machine?.name).toBe('@deepseek-ai/dsh-desktop-host/machine-context')
   // The deployment words the note; the preset only names the commands worth reporting.

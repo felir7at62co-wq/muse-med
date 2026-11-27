@@ -72,15 +72,34 @@ const LIST_LIMIT = 20
  */
 export function probeCommand(tools: readonly string[]): string {
   const lines = [
-    String.raw`printf 'os\t%s\n' "$(uname -sm 2>/dev/null)"`,
-    String.raw`printf 'host\t%s\n' "$(hostname 2>/dev/null)"`,
-    String.raw`printf 'user\t%s\n' "$(id -un 2>/dev/null)"`,
-    String.raw`printf 'home\t%s\n' "$HOME"`,
-    'if [ -r "$HOME/.ssh/config" ]; then',
-    String.raw`  awk 'tolower($1) == "host" { for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) print "ssh\t" $i }' "$HOME/.ssh/config" | head -n ${LIST_LIMIT}`,
+    String.raw`tab=$(printf '\t')
+emit() {
+  case "$2" in
+    *'
+'*|*"$tab"*) return ;;
+  esac
+  printf '%s\t%s\n' "$1" "$2"
+}`,
+    'emit os "$(uname -sm 2>/dev/null)"',
+    'emit host "$(hostname 2>/dev/null)"',
+    'emit user "$(id -un 2>/dev/null)"',
+    'emit home "$HOME"',
+    'if [ -f "$HOME/.ssh/config" ] && [ -r "$HOME/.ssh/config" ]; then',
+    String.raw`  awk 'tolower($0) ~ /^[ \t]*host([ \t]|=)/ {
+    sub(/^[ \t]*[^ \t=]+[ \t]*=?[ \t]*/, "")
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^#/) break
+      alias = $i
+      if (alias ~ /^"[^"]+"$/) alias = substr(alias, 2, length(alias) - 2)
+      if (alias ~ /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/ && !seen[alias]++) {
+        print "ssh\t" alias
+        if (++count >= ${LIST_LIMIT}) exit
+      }
+    }
+  }' "$HOME/.ssh/config"`,
     'fi',
     'for d in /Volumes/* /mnt/* /media/*; do',
-    String.raw`  if [ -d "$d" ] && [ ! -L "$d" ]; then printf 'volume\t%s\n' "$d"; fi`,
+    '  if [ -d "$d" ] && [ ! -L "$d" ]; then emit volume "$d"; fi',
     `done | head -n ${LIST_LIMIT}`,
   ]
   if (tools.length > 0) {
@@ -105,7 +124,7 @@ export function parseFacts(stdout: string): MachineFacts | undefined {
     const tab = line.indexOf('\t')
     if (tab <= 0) continue
     const key = line.slice(0, tab)
-    // Control characters would let a value forge another line of the rendered context.
+    // Strip terminal control characters from captured values.
     const value = line.slice(tab + 1).replaceAll(/\p{Cc}/gu, '').trim().slice(0, VALUE_LIMIT)
     if (value.length === 0) continue
     if (key === 'os' || key === 'host' || key === 'user' || key === 'home') scalar[key] = value
@@ -131,8 +150,8 @@ export function renderMachineContext(note: string, facts: MachineFacts | undefin
     const unknown = (value: string): string => value.length > 0 ? value : '未知'
     lines.push(`系统 ${unknown(facts.os)}，主机名 ${unknown(facts.host)}，登录用户 ${unknown(facts.user)}，主目录 ${unknown(facts.home)}。`)
     lines.push(facts.ssh.length > 0
-      ? `ssh 配置里的主机：${facts.ssh.join('、')}。没有替你试连；要用那台电脑上的文件或命令时自己连，连不上再说明。`
-      : 'ssh 配置里没有主机。')
+      ? `ssh 配置里的主机：${facts.ssh.join('、')}。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。`
+      : '未探测到 SSH 主机别名。')
     lines.push(`/Volumes、/mnt、/media 下的目录：${facts.volumes.length > 0 ? facts.volumes.join('、') : '无'}。`)
     if (facts.tools.length > 0 || facts.missing.length > 0) {
       lines.push(`已装的命令：${facts.tools.length > 0 ? facts.tools.join('、') : '无'}`
@@ -147,10 +166,13 @@ function validate(config: Required<Config>): void {
   for (const tool of config.tools) {
     if (!TOOL_NAME.test(tool)) throw new TypeError(`muse-machine-context: tools entry ${JSON.stringify(tool)} is not a plain command name`)
   }
-  for (const key of ['refreshIntervalMs', 'firstProbeWaitMs', 'probeTimeoutMs'] as const) {
+  for (const key of ['refreshIntervalMs', 'firstProbeWaitMs'] as const) {
     if (!Number.isSafeInteger(config[key]) || config[key] < 0) {
       throw new TypeError(`muse-machine-context: ${key} must be a non-negative safe integer, got ${String(config[key])}`)
     }
+  }
+  if (!Number.isSafeInteger(config.probeTimeoutMs) || config.probeTimeoutMs <= 0) {
+    throw new TypeError(`muse-machine-context: probeTimeoutMs must be a positive safe integer, got ${String(config.probeTimeoutMs)}`)
   }
 }
 
@@ -182,13 +204,15 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
   let running: Promise<void> | undefined
 
   const probe = (): Promise<void> => {
-    running ??= (async () => {
+    running ??= Promise.resolve().then(async () => {
       try {
+        if (disposed.signal.aborted) return
         const shell = ctx.get('shell')
         if (shell === undefined) return
         const spec = shell.resolve({ command, timeoutMs: config.probeTimeoutMs, signal: disposed.signal })
         const result = await (await shell.execute(spec)).result()
-        const next = result.exitCode === 0 ? parseFacts(result.stdout.text) : undefined
+        if (disposed.signal.aborted || result.exitCode !== 0 || result.timedOut || result.aborted || result.stdout.truncated) return
+        const next = parseFacts(result.stdout.text)
         if (next !== undefined) facts = next
       } catch (error: unknown) {
         // Machine facts are optional context: a refused or broken probe keeps the previous facts.
@@ -197,11 +221,14 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
         settledAt = Date.now()
         running = undefined
       }
-    })()
+    })
     return running
   }
 
-  ctx.effect(() => () => { disposed.abort() }, 'muse-machine-context: probe')
+  ctx.effect(() => async () => {
+    disposed.abort()
+    await running
+  }, 'muse-machine-context: probe')
   ctx.effect(() => ctx.systemPrompt.context({
     name: MACHINE_CONTEXT,
     order: ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,

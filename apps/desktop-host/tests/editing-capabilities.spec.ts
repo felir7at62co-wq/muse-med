@@ -35,6 +35,20 @@ it('combines editing delivery guidance with the short-drama production tools', (
   }
 })
 
+it('describes the local Muse UI without claiming the user is chatting through it', async () => {
+  const ctx = new Context()
+  try {
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+    await ctx.plugin({ apply: EditingPolicy.registerEditingRuntimeSections, inject: ['systemPrompt'] })
+    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
+    expect(prompt).toContain(`Muse 界面服务在你所在的这台机器上，地址为 http://127.0.0.1:${ctx.webServer.port}。`)
+    expect(prompt).not.toContain('用户通过 Muse 界面和你对话')
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
 it('keeps general guidance and runtime facts without restricting inherited or later tools', async () => {
   const ctx = new Context()
   try {
@@ -97,7 +111,7 @@ it('keeps general guidance and runtime facts without restricting inherited or la
     expect(prompt).toContain('后续围绕改编方向调整非关键桥段')
     expect(prompt).toContain('100%—110%为提示目标')
     expect(prompt).toContain('不拿纯ASR对白量冒充含动作正文的原稿字数')
-    expect(prompt).toContain(`界面服务在你所在的这台机器上，地址为 http://127.0.0.1:${ctx.webServer.port}。`)
+    expect(prompt).toContain(`Muse 界面服务在你所在的这台机器上，地址为 http://127.0.0.1:${ctx.webServer.port}。`)
     expect(prompt).toContain('你没有隐式读取到 DOM、路由或截图')
     expect(prompt).toContain('不启动替代服务器')
     expect(prompt).toContain('短剧工作间是当前工作目录中的 short-drama/。')
@@ -113,7 +127,7 @@ it('keeps general guidance and runtime facts without restricting inherited or la
     expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: key })))
       .toContain('你是 muse-med 短剧编导 Agent。')
     expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('Global instructions.')
-    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('用户通过 Muse 界面和你对话')
+    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('Muse 界面服务在')
     expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('文件交付默认使用 Word')
     await policy.dispose()
     expect(ctx.tools.get('subagent', key)?.description).toBe('Late local tool')

@@ -1,6 +1,29 @@
 /** Verify the assembled short-drama prompt through the actual preset. */
 import assert from 'node:assert/strict'
+import { importSnapshotModule, importSnapshotPackage } from '../muse-fixture-import.mjs'
 import { apply as mountPreset } from '../muse-editing-tool-catalog/editing-preset-fixture.mjs'
+
+const [MachineContext, { ShellExecutor }] = await Promise.all([
+  importSnapshotModule(new URL('../../../apps/desktop-host/src/machine-context.ts', import.meta.url),
+    new URL('../../../apps/desktop-host/lib/machine-context.js', import.meta.url)),
+  importSnapshotPackage('@deepseek-ai/dsh-shell', new URL('../../../apps/desktop-host/package.json', import.meta.url)),
+])
+
+class SnapshotShell extends ShellExecutor {
+  resolve(request) { return request }
+  async execute() {
+    return {
+      async result() {
+        return {
+          exitCode: 0,
+          timedOut: false,
+          aborted: false,
+          stdout: { text: 'os\tLinux x86_64\nhost\tsnapshot-host\nssh\twriter-mac\ntool\tssh\n', truncated: false },
+        }
+      },
+    }
+  }
+}
 
 export const name = 'snapshot-short-drama-draft-ending'
 export const inject = ['agentPresets', 'tools', 'systemPrompt', 'llm', 'permissionPresets', 'credentials', 'sessionProjections']
@@ -8,14 +31,23 @@ export const inject = ['agentPresets', 'tools', 'systemPrompt', 'llm', 'permissi
 /** Mount the product preset and check the prompt sent to the replay model. */
 export async function apply(ctx) {
   await mountPreset(ctx, { presetId: 'short-drama', hidePlatformShellTools: true })
-  ctx.on('agent/created', ({ agent }) => {
+  ctx.on('agent/created', async ({ agent }) => {
     assert.equal(ctx.permissionPresets.current(agent.session), 'danger-full-access', 'new Muse session uses Full access')
+    const probe = agent.ctx.isolate('shell')
+    await probe.plugin(SnapshotShell)
+    await probe.plugin(MachineContext, { note: '测试用服务器。', tools: ['ssh'] })
   })
   let requests = 0
   ctx.on('llm/stream', async function* (options, next) {
     const system = options.messages.filter(message => message.role === 'system')
       .flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text))
       .join('\n')
+    const runtime = options.messages.filter(message => message.source?.kind === 'runtime-context')
+      .flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text))
+      .join('\n')
+    assert.ok(runtime.includes('测试用服务器。\n系统 Linux x86_64，主机名 snapshot-host'), 'probed facts reach the model as runtime context')
+    assert.ok(runtime.includes('ssh 配置里的主机：writer-mac。'), 'only fixture-owned SSH aliases are recorded')
+    assert.ok(!system.includes('snapshot-host'), 'machine facts stay out of the system prompt')
     assert.ok(system.includes('你是 muse-med 短剧编导 Agent。\n\n'), 'short-drama identity')
     assert.ok(system.includes('符合当前模型实际时长范围'), 'model-specific component durations')
     assert.ok(system.includes('不因提示词长、镜头多、固定秒数机械拆包'), 'content determines package planning')
