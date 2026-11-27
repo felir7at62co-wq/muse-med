@@ -45,23 +45,33 @@ function watchedFile({file,parse,recheckMs,maxBytes,now,onWarn}){
  }};
 }
 
-/** Read the console's stop list: `{version:1, generated_at, month?, blocked:[{account, quota_fen?, used_fen?, since?, reason?}]}`.
+/** Read the console's stop list: `{version:1, generated_at, month?, blocked:[{account, quota_fen?, used_fen?, since?, reason?}], quotas?:{<account>:{quota_fen, used_fen}}}`.
+ * `quotas` lists everyone with a quota this period, blocked or not; a blocked entry's own amounts fill in an account missing there.
  * An invalid file keeps the last good list; a list older than `staleMs` counts as empty while `staleOpen` is on. Checks never read the file on the request path more than once per `recheckMs`.
  * @param {object} options `{file, staleOpen, now?, recheckMs?, staleMs?, maxBytes?, onWarn?}`.
- * @returns {{check:(accountId:string)=>Promise<{reason:string}|null>, status:()=>object}} Asynchronous membership check and a health view without account ids.
+ * @returns {{check:(accountId:string)=>Promise<{reason:string, limitFen?:number, usedFen?:number}|null>, quota:(accountId:string)=>Promise<object>, status:()=>object}} Membership check with the person's amounts, the person's quota view, and a health view without account ids.
  */
 export function createStopList({file,staleOpen=true,now=Date.now,recheckMs=30000,staleMs=600000,maxBytes=2*1024*1024,onWarn=()=>console.error('[muse-gen] Quota stop list is unreadable; the last good list stays in force')}){
  let good;let staleReported=false;
  const parse=value=>{
   if(!plain(value)||value.version!==1||!stamp(value.generated_at)||!Array.isArray(value.blocked)||value.blocked.length>100000)throw Error('format');
-  const entries=new Map();
+  const entries=new Map(),amounts=new Map();
   for(const item of value.blocked){
    if(!plain(item)||typeof item.account!=='string'||!ACCOUNT.test(item.account))throw Error('format');
    const reason=typeof item.reason==='string'&&item.reason.length<=200&&!/[\x00-\x1f\x7f]/.test(item.reason)&&item.reason.trim()?item.reason.trim()
     :Number.isSafeInteger(item.quota_fen)&&Number.isSafeInteger(item.used_fen)&&item.quota_fen>=0&&item.used_fen>=0?`你本月的额度 ${yuan(item.quota_fen)} 已用完（已用 ${yuan(item.used_fen)}），请找主人或管理员在管理台加额度`:QUOTA_DEFAULT_REASON;
    entries.set(item.account,reason);
+   if(Number.isSafeInteger(item.quota_fen)&&Number.isSafeInteger(item.used_fen)&&item.quota_fen>=0&&item.used_fen>=0)amounts.set(item.account,{limitFen:item.quota_fen,usedFen:item.used_fen});
   }
-  good={generatedAt:value.generated_at,entries};return good;
+  if(value.quotas!==undefined){
+   if(!plain(value.quotas)||Object.keys(value.quotas).length>100000)throw Error('format');
+   for(const [account,item] of Object.entries(value.quotas)){
+    if(!ACCOUNT.test(account)||!plain(item)||!Number.isSafeInteger(item.quota_fen)||!Number.isSafeInteger(item.used_fen)||item.quota_fen<0||item.used_fen<0)throw Error('format');
+    amounts.set(account,{limitFen:item.quota_fen,usedFen:item.used_fen});
+   }
+  }
+  const month=typeof value.month==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value.month)?value.month:null;
+  good={generatedAt:value.generated_at,entries,amounts,month};return good;
  };
  const watched=watchedFile({file,parse,recheckMs,maxBytes,now,onWarn});
  const stale=()=>!good||now()-good.generatedAt>staleMs;
@@ -73,7 +83,14 @@ export function createStopList({file,staleOpen=true,now=Date.now,recheckMs=30000
     if(!staleReported){staleReported=true;console.error(staleOpen?'[muse-gen] Quota stop list is stale; quota checks are open':'[muse-gen] Quota stop list is stale; the last list stays in force');}
     if(staleOpen)return null;
    }else staleReported=false;
-   const reason=good.entries.get(accountId);return reason===undefined?null:{reason};
+   const reason=good.entries.get(accountId);return reason===undefined?null:{reason,...good.amounts.get(accountId)};
+  },
+  /** One person's quota as the console last wrote it: `{month, limitFen, usedFen, blocked, reason?, generatedAt, stale}`; amounts are null without a quota or a list. */
+  async quota(accountId){
+   await watched.current();
+   if(!good)return {month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true};
+   const old=stale(),reason=good.entries.get(accountId),own=good.amounts.get(accountId),blocked=reason!==undefined&&!(old&&staleOpen);
+   return {month:good.month,limitFen:own?.limitFen??null,usedFen:own?.usedFen??null,blocked,...blocked?{reason}:{},generatedAt:good.generatedAt,stale:old};
   },
   status(){return {loaded:!!good,generatedAt:good?.generatedAt??null,blocked:good?.entries.size??0,stale:stale(),staleOpen,fileError:watched.state.error??null};},
  };

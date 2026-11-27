@@ -22,7 +22,7 @@ test('stop list answers from memory, rereads at most every recheck interval, kee
  await writeFile(file,JSON.stringify({version:1,generated_at:clock,month:'2026-11',blocked:[{account:'u1',quota_fen:500000,used_fen:501200,since:clock},{account:'u2'},{account:'u3',reason:'组长暂停了你的生成'}]}));
  assert.equal(await list.check('u1'),null,'no reread inside the recheck interval');
  clock+=30000;
- assert.deepEqual(await list.check('u1'),{reason:'你本月的额度 ¥5,000 已用完（已用 ¥5,012），请找主人或管理员在管理台加额度'});
+ assert.deepEqual(await list.check('u1'),{reason:'你本月的额度 ¥5,000 已用完（已用 ¥5,012），请找主人或管理员在管理台加额度',limitFen:500000,usedFen:501200});
  assert.deepEqual(await list.check('u2'),{reason:QUOTA_DEFAULT_REASON});
  assert.deepEqual(await list.check('u3'),{reason:'组长暂停了你的生成'});
  assert.equal(await list.check('u4'),null);
@@ -32,6 +32,27 @@ test('stop list answers from memory, rereads at most every recheck interval, kee
  clock+=600001;
  assert.equal(await list.check('u1'),null,'a list older than ten minutes is treated as empty');
  assert.equal(list.status().stale,true);
+});
+
+test('the stop list carries every quota for the quota view, and a bad quotas section keeps the last good list',async t=>{
+ const root=await dir(t),file=join(root,'blocked.json');let clock=2_000_000;
+ const list=createStopList({file,now:()=>clock,recheckMs:30000,staleMs:600000,onWarn:quiet});
+ assert.deepEqual(await list.quota('u1'),{month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true});
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,month:'2026-11',blocked:[{account:'u1',quota_fen:1000,used_fen:1200}],quotas:{u1:{quota_fen:1000,used_fen:1200},u2:{quota_fen:50000,used_fen:1234}}}));
+ clock+=30000;
+ const reason='你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度';
+ assert.deepEqual(await list.quota('u2'),{month:'2026-11',limitFen:50000,usedFen:1234,blocked:false,generatedAt:2_000_000,stale:false});
+ assert.deepEqual(await list.quota('u1'),{month:'2026-11',limitFen:1000,usedFen:1200,blocked:true,reason,generatedAt:2_000_000,stale:false});
+ assert.deepEqual(await list.quota('u9'),{month:'2026-11',limitFen:null,usedFen:null,blocked:false,generatedAt:2_000_000,stale:false});
+ assert.deepEqual(await list.check('u1'),{reason,limitFen:1000,usedFen:1200});
+ assert.equal(await list.check('u2'),null,'a quota alone never blocks');
+ for(const quotas of [[],{u2:{quota_fen:-1,used_fen:0}},{'bad id':{quota_fen:1,used_fen:0}},{u2:{quota_fen:1}}]){
+  await writeFile(file,JSON.stringify({version:1,generated_at:clock,blocked:[],quotas}));clock+=30000;
+  assert.equal((await list.quota('u2')).limitFen,50000,`a malformed quotas section keeps the last good list: ${JSON.stringify(quotas)}`);
+ }
+ clock+=600001;
+ const old=await list.quota('u1');
+ assert.deepEqual({stale:old.stale,blocked:old.blocked,limitFen:old.limitFen},{stale:true,blocked:false,limitFen:1000},'stale-open blocks nobody but still shows the last amounts');
 });
 
 test('stop list stays in force when stale-open is off',async t=>{

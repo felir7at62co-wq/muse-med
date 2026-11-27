@@ -604,7 +604,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   }
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,body,session,{quote:false});
-  const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason);
+  const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
   const id='gj_'+hex(),time=now();
@@ -724,6 +724,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   store.addInput({ref,account_id:session.id,key,kind:body.kind,mime:body.mime,bytes:body.bytes,sha256:body.sha256});
   answer(200,{ref,put_url:signed.url,headers:signed.headers,expires_at:Math.floor(now()/1000)+900});
  }
+ async function quotaView(session,answer){
+  rate('quota',session.id,60);
+  const q=stopList?await stopList.quota(session.id):{month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true};
+  answer(200,{period:'month',month:q.month,limit_fen:q.limitFen,used_fen:q.usedFen,left_fen:q.limitFen===null?null:Math.max(0,q.limitFen-(q.usedFen??0)),
+   blocked:q.blocked,...q.blocked?{reason:q.reason}:{},as_of:iso(q.generatedAt),stale:q.stale});
+ }
  async function modelList(session,answer){
   rate('models',session.id,60);
   const ids=await jubianCatalog(),visible=id=>!!jubian?.configured()&&(!ids||ids.has(id));
@@ -753,6 +759,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
     const sub=path.slice('/api/muse/gen/'.length),method=req.method,url=new URL(req.url,'http://localhost');
     const expect=verb=>{if(method!==verb)throw new HttpError(405,'method_not_allowed','请求方法不对');};
     if(sub==='models'){expect('GET');await modelList(session,answer);return;}
+    if(sub==='quota'){expect('GET');await quotaView(session,answer);return;}
     if(sub==='jobs'){expect('GET');await listJobs(url.searchParams,session,answer);return;}
     if(sub.startsWith('jobs/')){expect('GET');await getJob(sub.slice(5),session,answer);return;}
     if(sub==='media'){expect('POST');await media(req,session,answer);return;}
