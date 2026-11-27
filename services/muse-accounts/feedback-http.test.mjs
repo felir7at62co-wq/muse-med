@@ -13,6 +13,16 @@ test('feedback HTTP authenticates, fences ownership/CSRF and exports only to adm
  assert.equal((await req('/api/muse.feedback',alice,{method:'POST',headers:{origin:'https://evil.test'},body:'{}'})).status,403);
  assert.equal((await req('/api/muse.feedback/'+item.id,admin,{method:'PATCH',body:JSON.stringify({status:'planned',reply:'已安排',revision:1})})).status,200);
  assert.equal((await(await req('/api/muse.feedback/'+item.id,alice)).json()).reply,'已安排');
+ const adminList=await req('/api/muse.feedback?view=active&status=planned',admin);
+ assert.equal(adminList.status,200);
+ const {items}=await adminList.json();
+ assert.deepEqual(items.map(record=>record.id),[item.id]);
+ assert.equal(Object.hasOwn(items[0],'triage'),false);
+ const archivePath='/api/muse.feedback/'+item.id+'/archive';
+ assert.equal((await req(archivePath,admin,{method:'POST',body:JSON.stringify({revision:2,archived:true})})).status,400);
+ assert.equal((await req('/api/muse.feedback/'+item.id,admin,{method:'PATCH',body:JSON.stringify({status:'resolved',reply:'已修复',revision:2})})).status,200);
+ assert.equal((await req(archivePath,admin,{method:'POST',body:JSON.stringify({revision:3,archived:true})})).status,200);
+ assert.equal((await(await req('/api/muse.feedback?view=archived',admin)).json()).total,1);
  const invalid=await req('/api/muse.feedback',alice,{method:'POST',body:'not-json'});assert.equal(invalid.status,400);
 });
 test('feedback HTTP returns one account-owned receipt for retried submissions and rejects changed content',async t=>{
@@ -25,4 +35,75 @@ test('feedback HTTP returns one account-owned receipt for retried submissions an
  const own=await fetch(base+'/api/muse.feedback/'+receipts[0].id,{headers:{cookie:alice}});assert.equal(own.status,200);assert.equal((await own.json()).requestId,draft.requestId);
  assert.equal((await fetch(base+'/api/muse.feedback/'+receipts[0].id,{headers:{cookie:bob}})).status,404);
  assert.equal((await request(alice,{...draft,requestId:'bad id'})).status,400);
+});
+
+test('feedback HTTP lists unresolved records across legacy statuses before paginating',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-feedback-status-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=await openStore(join(dir,'accounts'));
+ const alice=await store.create('alice','pw');
+ const bob=await store.create('bob','pw');
+ const admin=await store.create('admin','pw',{admin:true});
+ const feedback=await openFeedback(join(dir,'feedback')),origin='https://muse.test';
+ const server=createAccountServer({store,feedback,publicOrigin:origin});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base='http://127.0.0.1:'+server.address().port;
+ const login=async({username})=>(await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'}),redirect:'manual'})).headers.get('set-cookie').split(';')[0];
+ const adminCookie=await login(admin),aliceCookie=await login(alice);
+ const request=(suffix,cookie,options={})=>fetch(base+'/api/muse.feedback'+suffix,{...options,headers:{origin,cookie,'content-type':'application/json'}});
+ const create=owner=>feedback.create(owner,{title:'意见',body:'说明',category:'suggestion'});
+ const update=(item,status)=>feedback.update(admin,item.id,{revision:item.revision,status});
+ const pending=await create(alice);
+ const reviewing=await update(await create(bob),'reviewing');
+ const planned=await update(await create(alice),'planned');
+ const closed=await update(await create(alice),'closed');
+ const resolved=await update(await create(bob),'resolved');
+ await feedback.setArchived(admin,resolved.id,{revision:resolved.revision,archived:true});
+
+ const unresolved=await request('?status=unresolved',adminCookie);
+ assert.equal(unresolved.status,200);
+ const {total,items}=await unresolved.json();
+ assert.equal(total,3);
+ assert.deepEqual(new Map(items.map(({id,status})=>[id,status])),new Map([
+  [pending.id,'new'],[reviewing.id,'reviewing'],[planned.id,'planned'],
+ ]));
+ const page=await (await request('?status=unresolved&offset=1&limit=1',adminCookie)).json();
+ assert.deepEqual(page,{total,items:items.slice(1,2)});
+ const owned=await (await request('?status=unresolved',aliceCookie)).json();
+ assert.deepEqual(owned,{total:2,items:items.filter(item=>item.ownerId===alice.id)});
+ assert.deepEqual((await(await request('?status=closed',aliceCookie)).json()).items.map(item=>item.id),[closed.id]);
+ assert.deepEqual((await(await request('?status=resolved',adminCookie)).json()).items.map(item=>item.id),[resolved.id]);
+ assert.equal((await(await request('?status=resolved&view=active',adminCookie)).json()).total,0);
+ const invalidUpdate=await request('/'+pending.id,adminCookie,{method:'PATCH',body:JSON.stringify({revision:pending.revision,status:'unresolved'})});
+ assert.equal(invalidUpdate.status,400);
+ assert.deepEqual(await feedback.get(admin,pending.id),pending);
+});
+
+test('feedback HTTP rejects the retired inspection, duplicate and package operations',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-feedback-manual-http-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=await openStore(join(dir,'accounts'));
+ await store.create('admin','pw',{admin:true});
+ const feedback=await openFeedback(join(dir,'feedback')),origin='https://muse.test';
+ const server=createAccountServer({store,feedback,publicOrigin:origin});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base='http://127.0.0.1:'+server.address().port;
+ const login=await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'admin',password:'pw'}),redirect:'manual'});
+ const cookie=login.headers.get('set-cookie').split(';')[0],api=base+'/api/muse.feedback';
+ const request=(suffix,method='GET',input)=>fetch(api+suffix,{method,headers:{origin,cookie,'content-type':'application/json'},body:input===undefined?undefined:JSON.stringify(input)});
+ const created=await request('','POST',{title:'意见',body:'保留此条意见',category:'suggestion'});
+ assert.equal(created.status,201);
+ const original=await created.json();
+ for(const path of ['/automation','/packages'])assert.equal((await request(path)).status,404,path);
+ for(const view of ['review','duplicates','needs_info','failed'])assert.equal((await request('?view='+view)).status,400,view);
+ for(const [method,path,input] of [
+  ['PATCH','/automation',{enabled:true}],
+  ['POST','/automation/run',{}],
+  ['POST','/'+original.id+'/triage',{action:'accept'}],
+  ['POST','/packages/2026-11-27/download',{}],
+  ['POST','/packages/2026-11-27/confirm-download',{receipt:'retired'}],
+ ])assert.equal((await request(path,method,input)).status,405,path);
+ assert.deepEqual(await (await request('/'+original.id)).json(),original);
 });

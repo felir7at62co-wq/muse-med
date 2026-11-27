@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 const alice={id:'aaaaaaaaaaaaaaaa',username:'编辑甲'},bob={id:'bbbbbbbbbbbbbbbb',username:'编辑乙'},admin={id:'cccccccccccccccc',username:'管理员',admin:true};
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=';
 test('feedback persists raw user text with ownership, attachments and administrator workflow',async t=>{
@@ -42,4 +42,40 @@ test('feedback without request IDs retains independent submissions and rejects m
  const first=await store.create(alice,draft),second=await store.create(alice,draft);assert.notEqual(first.id,second.id);assert.equal(first.requestId,undefined);
  for(const requestId of ['',null,1,'../bad','bad key','x'.repeat(129)])await assert.rejects(store.create(alice,{...draft,requestId}),error=>error.status===400);
  const reopened=await openFeedback(root);assert.equal((await reopened.list(alice)).total,2);assert.deepEqual(await reopened.get(alice,first.id),first);
+});
+test('feedback retains package-era records and screenshots for manual review',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-history-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const original=await (await openFeedback(root)).create(alice,{title:'原有反馈',body:'继续维护这条意见',category:'bug',attachments:[{name:'截图.png',data:png}]});
+ const packageDate=original.createdAt.slice(0,10),at=original.createdAt;
+ const packageEvent={at,by:'每日意见包',reply:'',packageDate};
+ const previous={...original,status:'resolved',revision:4,archivedAt:at,history:[
+  ...original.history,
+  {...packageEvent,status:'planned',action:'package_planned'},
+  {...packageEvent,status:'resolved',action:'package_resolved'},
+  {...packageEvent,status:'resolved',action:'archive'},
+ ]};
+ const record=join(root,original.id,'record.json');
+ const automation=join(root,'.automation');
+ const state=join(automation,'state.json');
+ await writeFile(record,JSON.stringify(previous));
+ await mkdir(automation);
+ const oldState=JSON.stringify({settings:{enabled:true}});
+ await writeFile(state,oldState);
+
+ const feedback=await openFeedback(root);
+ assert.deepEqual(await feedback.list(admin,{archive:'archived'}),{total:1,items:[previous]});
+ assert.deepEqual(await feedback.get(alice,original.id),previous);
+ assert.deepEqual((await feedback.export(admin)).items,[previous]);
+ assert.deepEqual((await feedback.attachment(alice,original.id,0)).data,Buffer.from(png,'base64'));
+ assert.deepEqual(await readFile(record,'utf8'),JSON.stringify(previous));
+
+ const restored=await feedback.setArchived(admin,original.id,{revision:4,archived:false});
+ const reopened=await feedback.update(admin,original.id,{revision:restored.revision,status:'reviewing',reply:'重新核验'});
+ assert.equal(Object.hasOwn(reopened,'archivedAt'),false);
+ assert.equal(reopened.status,'reviewing');
+ assert.equal(reopened.reply,'重新核验');
+ assert.deepEqual(reopened.history.slice(0,previous.history.length),previous.history);
+ assert.equal(await readFile(state,'utf8'),oldState);
 });

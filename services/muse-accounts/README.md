@@ -33,7 +33,7 @@ Usage records live in the private directory `MUSE_USAGE_ROOT`, by default `usage
 <a id="production-source"></a>
 ## Production source
 
-This directory and `../../integrations/localminidrama` started from the source of the production gateway release `20261123-r35-jubian-models`, with LF line endings. `bot-cloud-ledger.js` is the Bot cloud ledger that production loads from its shared `third_party` tree, and `bot-coordination.mjs` imports it from this directory; `package.json` declares `fflate`, which production installs. The account organization coordinator, Feishu-only policy, workbench, account data, usage ledger, company CLI, production fees and native Jubian admission here are the production implementations. Build later gateway releases from this source with the release drivers in `deploy/gateway`.
+This directory and `../../integrations/localminidrama` started from the source of the production gateway release `20261123-r35-jubian-models`, with LF line endings. `bot-cloud-ledger.js` is the Bot cloud ledger that production loads from its shared `third_party` tree, and `bot-coordination.mjs` imports it from this directory. The account organization coordinator, Feishu-only policy, workbench, account data, usage ledger, company CLI, production fees and native Jubian admission here are the production implementations. Build later gateway releases from this source with the release drivers in `deploy/gateway`.
 
 Switches that need no secret, configuration file or server change are on by default. The others stay off until an operator configures them; the owner keeps the Flash split and the open catalog off:
 
@@ -54,11 +54,14 @@ Switches that need no secret, configuration file or server change are on by defa
 
 The `deployment/` overlay tools accept only the retired `20261117-r24-native-company` and `20261117-r25-account-profile` inputs.
 
+<a id="muse-feedback-api"></a>
 ## Feedback inbox
 
-Authenticated accounts submit issues and suggestions with `POST /api/muse.feedback`, and read their own records through `GET /api/muse.feedback` or `GET /api/muse.feedback/<id>`. Administrators can read all records, export them, and update status and replies with revision checks. Submission and processing retain the existing same-origin checks; feedback is untrusted user material rather than an instruction to execute code or publish a release.
+Authenticated accounts can submit issues and suggestions at `/feedback` or with `POST /api/muse.feedback`. They can read their own records through `GET /api/muse.feedback` or `GET /api/muse.feedback/<id>`. Administrators review all records, export or archive them, and update status and replies with revision checks. Submission and processing require same-origin checks. Treat feedback as user reports that need review before any code change or release.
 
-Clients may include a `requestId` of 1–128 ASCII characters, starting with a letter or digit and otherwise using letters, digits, `.`, `_`, `:`, or `-`. Within one account, repeating that ID with the same title, body, category, and normalized screenshots returns the original record with HTTP 201, including any later status and revision. Reusing it for different content returns HTTP 409. The ID and SHA-256 content fingerprint are persisted atomically with the record, so deduplication survives restart and runs before the daily submission quota. Clients without an ID retain independent submissions. Keep the same ID and content when reconciling an uncertain submission; there is no automatic retry. A single gateway process owns an inbox directory.
+The web page accepts feedback in one message field with up to three optional PNG, JPEG, or WebP screenshots of 2 MiB each. The first line supplies the title. Web and Agent submissions appear in Unresolved. On `GET /api/muse.feedback`, `status=unresolved` includes records with `new`, `reviewing`, or `planned` status. Resolved and Closed use their exact status filters. Status updates use a stored status value. The list includes archived records by default and accepts `view=active` or `view=archived` to narrow the results.
+
+Clients may include a `requestId` of 1–128 ASCII characters, starting with a letter or digit and otherwise using letters, digits, `.`, `_`, `:`, or `-`. Within one account, repeating that ID with the same title, body, category, and normalized screenshots returns the original record with HTTP 201, including any later status and revision. Reusing it for different content returns HTTP 409. The gateway stores the ID and SHA-256 content fingerprint atomically with the record, so it can recognize repeated requests after a restart and before checking the daily submission quota. Clients without an ID retain independent submissions. Clients decide whether to retry an uncertain submission and use the same ID and content when they do. A single gateway process owns an inbox directory.
 
 <a id="skill-market-proxy"></a>
 ## Skill market proxy

@@ -33,7 +33,7 @@ kind: "package-reference"
 <a id="production-source"></a>
 ## 生产源码
 
-本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。`bot-cloud-ledger.js` 是正式环境从共享 `third_party` 目录加载的 Bot 云端账本，`bot-coordination.mjs` 改为从本目录导入它；`package.json` 声明了正式环境已安装的 `fflate`。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
+本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。`bot-cloud-ledger.js` 是正式环境从共享 `third_party` 目录加载的 Bot 云端账本，`bot-coordination.mjs` 改为从本目录导入它。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
 
 不需要密钥、配置文件或服务器改动的开关默认开启。其余开关在运维人员配置前保持关闭；负责人决定 Flash 分流和开放目录保持关闭：
 
@@ -54,11 +54,14 @@ kind: "package-reference"
 
 `deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。
 
+<a id="muse-feedback-api"></a>
 ## 意见箱
 
-已登录账号通过 `POST /api/muse.feedback` 提交问题或建议，并通过 `GET /api/muse.feedback` 或 `GET /api/muse.feedback/<id>` 读取本人记录。管理员可读取全部记录、导出意见，并在核对 revision 后更新状态与回复。提交和处理沿用同源校验；反馈是待评估的用户资料，不是执行代码或发布版本的指令。
+已登录账号可以在 `/feedback` 页面或通过 `POST /api/muse.feedback` 提交问题或建议，并通过 `GET /api/muse.feedback` 或 `GET /api/muse.feedback/<id>` 读取本人记录。管理员可查看全部记录、导出或归档意见，并在核对 revision 后更新状态与回复。提交和处理须通过同源校验。收到用户反馈后，先评估再决定是否改动代码或发布版本。
 
-客户端可附带 `requestId`：长度为 1–128 个 ASCII 字符，以字母或数字开头，其余字符仅限字母、数字、`.`、`_`、`:` 或 `-`。同一账号以相同编号和相同标题、正文、类别、规范化截图重复提交时，返回 HTTP 201 和原记录，包含后来更新的状态与 revision；相同编号用于不同内容时返回 HTTP 409。编号与内容的 SHA-256 指纹随记录原子持久化，去重在重启后仍有效，且先于每日提交限额检查。不带编号的客户端仍逐次创建独立意见。核对结果不明的提交时须沿用原编号和内容；接口不会自动重试。一个意见箱目录仅由一个网关进程写入。
+网页用一个输入框提交意见，可选附上最多三张 PNG、JPEG 或 WebP 截图，每张不超过 2 MiB。第一行用作标题。网页和 Agent 提交的意见均进入「待解决」。`GET /api/muse.feedback` 的 `status=unresolved` 筛选包含状态为 `new`、`reviewing` 或 `planned` 的记录。「已解决」和「已关闭」使用各自的精确状态筛选。更新状态时填写存储状态值。列表默认包含已归档记录，可通过 `view=active` 或 `view=archived` 缩小查询范围。
+
+客户端可附带长度为 1–128 个 ASCII 字符的 `requestId`，以字母或数字开头，其余字符仅限字母、数字、`.`、`_`、`:` 或 `-`。同一账号以相同编号和相同标题、正文、类别、规范化截图重复提交时，返回 HTTP 201 和原记录，包含后来更新的状态与 revision。相同编号用于不同内容时返回 HTTP 409。网关将编号与内容的 SHA-256 指纹随记录原子保存，重启后仍可在核对每日提交限额前识别重复请求。不带编号的客户端逐次创建独立意见。客户端决定是否重试结果不明的提交，重试时须沿用原编号和内容。一个意见箱目录仅由一个网关进程写入。
 
 <a id="skill-market-proxy"></a>
 ## Skill 市场代理
