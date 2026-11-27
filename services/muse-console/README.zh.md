@@ -24,7 +24,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 - 主人和角色文件里的全权管理员看全部，管额度、组长和意见。只有主人改这个文件。
 - 组长看用量管理页给他配的部门里的人；网关的组织视图带上 `managerAccountId` 以后，也看飞书上级关系里他下面的所有人。
-- 其他人看自己的用量、生成记录和生成任务，以及共用的剧本、数据、技能和意见页。
+- 其他人看自己的用量、生成记录和生成任务，以及共用的剧本、数据、技能和意见页。`MUSE_CONSOLE_SCRIPTS_DEPARTMENTS` 写了飞书部门（编号或名字）时，剧本榜和它的接口只给这些部门及下级部门的人，加上主人和全权管理员。
 
 每次表单提交都要带主站自己的 `Origin`、跟本人登录绑定的令牌，内容不超过 16 KB。每次改动都记下是谁改的。
 
@@ -47,7 +47,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 `export.mjs` 以网关用户身份由每分钟一次的定时器运行。它从网关的 `requests.sqlite` 复印请求元数据，每次重读最近 30 分钟，保留按天汇总表和 120 天数据。加 `--gen-source` 时也按 `updated_at` 复印网关的生成任务，往前多读 2 分钟，按任务编号覆盖。语言模型的花费按带版本的价格表估算；生成任务用网关自己算的价。没定价的单独计数，不算成 0。
 
-组织副本（名字、部门、上级关系）在管理员使用管理台时最多每 5 分钟从网关刷新一次，存在 `MUSE_CONSOLE_ORGANIZATION_FILE`。剧本每 10 分钟从 `MUSE_CONSOLE_SCRIPTS_ROOT/<剧名>/`（`第NNN集.md` 和 `说明.json`，格式见 `scripts.mjs`）同步进状态库，内容变了才多一个版本。`workshop-import.mjs` 从旧剧本工坊两张剧本表导出的 NDJSON 一次导入定稿剧本，任何校验码对不上就不写。
+组织副本（名字、部门、上级关系）在管理员使用管理台时最多每 5 分钟从网关刷新一次，存在 `MUSE_CONSOLE_ORGANIZATION_FILE`。剧本每 10 分钟从 `MUSE_CONSOLE_SCRIPTS_ROOT/<剧名>/`（`第N集.md`，集数补不补到三位都行；加上 `说明.json`，没有时读云上 Muse 写的 `README.md`；格式见 `scripts.mjs`）同步进状态库，内容变了才多一个版本。只有 `README.md` 的剧是交付副本，算定稿。`workshop-import.mjs` 从旧剧本工坊两张剧本表导出的 NDJSON 一次导入定稿剧本，任何校验码对不上就不写。
 
 服务器状态读只读巡查窗的 socket：打开页面时读总览（缓存 30 秒）；每小时的日志计数由后台每 10 分钟收一次，一个服务一个服务地读。
 
@@ -58,7 +58,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 ## Deployment
 
 1. 建 `/var/lib/muse-console/state`（0700，`muse-console`），以及 `/var/lib/muse-console/quota`、`/var/lib/muse-console/access`（2750，`muse-console:muse-gateway`，setgid 让新文件保持网关的组）。原来的复印目录不动。
-2. 装新的环境文件、`/etc/muse-console/` 下的角色文件（0640 `root:muse-console`）和更新后的 unit。管理台要能读剧本库目录和巡查窗 socket（socket 的组设成 `muse-console`）。改意见、看技能待审由网关自己的管理员标记决定，所以三位全权管理员在网关里也要是管理员。数据站走主站读时，要确认 nginx 只给数据站自己认可的已登录请求加钥匙，匿名访问 `/data/` 的人拿不到。
+2. 装新的环境文件、`/etc/muse-console/` 下的角色文件（0640 `root:muse-console`）和更新后的 unit。管理台要能读剧本库目录和巡查窗 socket（socket 的组设成 `muse-console`）。云上 Muse 的工作区只给它自己读，所以由 `muse-console-scripts-copy.timer` 每 5 分钟把交付的剧本复制到 `/var/lib/muse-console/scripts`（组 `muse-console`，管理台只读），`MUSE_CONSOLE_SCRIPTS_ROOT` 指向那里。改意见、看技能待审由网关自己的管理员标记决定，所以三位全权管理员在网关里也要是管理员。数据站走主站读时，要确认 nginx 只给数据站自己认可的已登录请求加钥匙，匿名访问 `/data/` 的人拿不到。
 3. 重启 `muse-console.service`，网关不动。检查 `/console/healthz`、匿名访问回 401、员工能看自己的页、管理员能看用量、用量管理和服务器状态页，两个给网关的文件都出现了。
 
 回退：换回上一个发布和环境文件。状态库留着，旧版本不会用它。

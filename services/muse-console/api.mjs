@@ -46,11 +46,13 @@ const answers={
   return {services:await serviceStates(ctx.config.services),routes:routeHealth(ctx)};
  },
  scripts(ctx){
+  if(!ctx.readsScripts)throw fail('forbidden',403);
   const status={final:'final',transcribing:'transcribing',checking:'checking'}[ctx.params.get('status')];
   const listing=listScripts(ctx.state,{status,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,...row})=>row),next:listing.next};
  },
  script(ctx){
+  if(!ctx.readsScripts)throw fail('forbidden',403);
   const id=Number(ctx.params.get('id'));
   const found=Number.isInteger(id)?getScript(ctx.state,id):null;
   if(!found)throw fail('not_found',404);

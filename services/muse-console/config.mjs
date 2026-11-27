@@ -65,6 +65,14 @@ function dataOrigin(env){
  return loopbackOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN');
 }
 
+function departmentList(env,name){
+ const value=env[name]?.trim();
+ if(!value)return null;
+ const items=value.split(',').map(item=>item.trim()).filter(Boolean);
+ if(!items.length||items.length>20||items.some(item=>item.length>128||/[\x00-\x1f\x7f]/.test(item)))fail(name+' must list 1-20 Feishu department ids or names, separated by commas');
+ return Object.freeze(items);
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -132,6 +140,7 @@ export function loadConfig(env=process.env){
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
+  scriptsDepartments:departmentList(env,'MUSE_CONSOLE_SCRIPTS_DEPARTMENTS'),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),

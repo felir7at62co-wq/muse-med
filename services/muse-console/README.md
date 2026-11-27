@@ -24,7 +24,7 @@ The Muse console is a separately deployed web service at `/console` on the Muse 
 
 - The owner and the full administrators listed in the roles file see everything and manage quotas, leads and feedback. Only the owner changes that file.
 - A lead sees the members of the departments assigned to them on the quota page and, once the gateway's organization view carries `managerAccountId`, everyone below them in that tree.
-- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages.
+- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. When `MUSE_CONSOLE_SCRIPTS_DEPARTMENTS` names Feishu departments (ids or names), the script board and its answers are only for people in those departments or below them, plus the owner and the full administrators.
 
 Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB. Every change is recorded with who made it.
 
@@ -47,7 +47,7 @@ Reminders at 80 %, 95 % and 100 % of a quota, and the owner's reminder for more 
 
 `export.mjs` runs as the gateway user from a one-minute timer. It copies request metadata from the gateway's `requests.sqlite`, re-reading the last 30 minutes, keeps a per-day table and 120 days. With `--gen-source` it also copies the gateway's generation jobs by `updated_at`, re-reading 2 extra minutes and overwriting by job id. Spend of language models is estimated from the versioned price table; generation jobs carry the gateway's own cost. Unpriced requests are counted apart, never as zero.
 
-The organization copy (names, departments, manager links) is refreshed from the gateway at most every 5 minutes while an administrator uses the console and kept in `MUSE_CONSOLE_ORGANIZATION_FILE`. Scripts are mirrored every 10 minutes from `MUSE_CONSOLE_SCRIPTS_ROOT/<title>/` (`第NNN集.md` and `说明.json`, see `scripts.mjs`) into the state database, adding a version only when the content changed. `workshop-import.mjs` imports the old Script Workshop's finalized scripts once from NDJSON exports of its two script tables and refuses to write on any checksum mismatch.
+The organization copy (names, departments, manager links) is refreshed from the gateway at most every 5 minutes while an administrator uses the console and kept in `MUSE_CONSOLE_ORGANIZATION_FILE`. Scripts are mirrored every 10 minutes from `MUSE_CONSOLE_SCRIPTS_ROOT/<title>/` (`第N集.md` padded to three digits or not, plus `说明.json`, or the cloud Muse's `README.md` when there is no `说明.json`, see `scripts.mjs`) into the state database, adding a version only when the content changed. A folder described only by `README.md` is a delivered copy and counts as final. `workshop-import.mjs` imports the old Script Workshop's finalized scripts once from NDJSON exports of its two script tables and refuses to write on any checksum mismatch.
 
 Server status reads the read-only patrol door's socket: the overview when the page opens (cached 30 seconds), and per-hour log counts collected in the background every 10 minutes, one unit at a time.
 
@@ -58,7 +58,7 @@ Server status reads the read-only patrol door's socket: the overview when the pa
 ## Deployment
 
 1. Create `/var/lib/muse-console/state` (0700, `muse-console`), `/var/lib/muse-console/quota` and `/var/lib/muse-console/access` (2750, `muse-console:muse-gateway`, setgid so new files keep the gateway's group). Keep the existing export directory.
-2. Install the new environment file, the roles file under `/etc/muse-console/` (0640 `root:muse-console`) and the updated units. The console needs read access to the scripts root and to the patrol door's socket (socket group `muse-console`). Feedback changes and the skills review list are decided by the gateway's own administrator flag, so the full administrators must also be gateway administrators. When the data station is read through the site, check that nginx adds the station's key only for signed-in requests the station itself accepts, never for anonymous `/data/` callers.
+2. Install the new environment file, the roles file under `/etc/muse-console/` (0640 `root:muse-console`) and the updated units. The console needs read access to the scripts root and to the patrol door's socket (socket group `muse-console`). The cloud Muse keeps its workspace private, so `muse-console-scripts-copy.timer` copies its delivered scripts every 5 minutes into `/var/lib/muse-console/scripts` (group `muse-console`, read-only for the console); point `MUSE_CONSOLE_SCRIPTS_ROOT` there. Feedback changes and the skills review list are decided by the gateway's own administrator flag, so the full administrators must also be gateway administrators. When the data station is read through the site, check that nginx adds the station's key only for signed-in requests the station itself accepts, never for anonymous `/data/` callers.
 3. Restart `muse-console.service`; the gateway is not touched. Verify `/console/healthz`, an anonymous 401, a member's own page, an administrator's usage, quota and server pages, and that both gateway files appear.
 
 Rollback restores the previous release and environment file; the state database stays and is ignored by the old release.

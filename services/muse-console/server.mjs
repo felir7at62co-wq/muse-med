@@ -20,7 +20,7 @@ import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
 import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
-import {scopeOf,manages,setLeadDepartment} from './access.mjs';
+import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
@@ -52,14 +52,16 @@ export function contextOf(viewer,deps){
  const names=directory(copy),leads=currentLeads({org:deps.org,state:deps.state});
  const scope=scopeOf(viewer.account.id,{roles:deps.config.roles,leads});
  const listed=copy.members.find(member=>member.id===viewer.account.id);
- return {...deps,viewer,names,leads,scope,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
+ // With MUSE_CONSOLE_SCRIPTS_DEPARTMENTS set, scripts are for those departments plus the owner and full administrators.
+ const departments=deps.config.scriptsDepartments,readsScripts=scope.all||!departments||inDepartments(copy,viewer.account.id,departments);
+ return {...deps,viewer,names,leads,scope,readsScripts,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
 }
 
 function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:path.startsWith('/')&&!path.startsWith(base)?path:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
-  [...ctx.library||ctx.state?[item('scripts','/scripts','剧本榜')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
+  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本榜')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
   admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[],
  ];
 }
@@ -193,6 +195,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
     page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
    }
+   if((path==='/scripts'||path.startsWith('/scripts/'))&&!ctx.readsScripts)throw status('forbidden',403);
    if(path==='/scripts'){
     const statusParam={final:'final',transcribing:'transcribing',review:'checking',checking:'checking'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);

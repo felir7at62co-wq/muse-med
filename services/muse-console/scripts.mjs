@@ -74,8 +74,35 @@ export function charsPerMinute(info){
  return Number.isFinite(chars)&&Number.isFinite(seconds)&&seconds>0?chars/(seconds/60):null;
 }
 
-const orderOf=name=>{const match=/^第(\d{3,5})集\.md$/.exec(name);return match?Number(match[1]):null;};
+/**
+ * Read the `README.md` the cloud Muse writes into each delivered drama folder, used when the folder has no `说明.json`.
+ * Recognised lines, in any order and with a full-width or ASCII colon: `# <title>`, `<platform> 编号：<platform>:<id>`,
+ * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>` and `入库日期：YYYY-MM-DD`.
+ * Folders in the library are delivered copies, so the status is final.
+ * @param {string} text README text.
+ * @param {string} folder Folder name, used as the title when the README has no heading.
+ * @returns {object} Object with every INFO_FIELDS key; unrecognised fields are null.
+ */
+export function parseReadme(text,folder){
+ const find=pattern=>pattern.exec(text)?.[1]?.trim()??null;
+ const info=Object.fromEntries(INFO_FIELDS.map(field=>[field.key,null]));
+ const heading=find(/^#[ \t]+(.+)$/m),workId=find(/编号[ \t]*[：:][ \t]*([a-z]{1,32}:[A-Za-z0-9_-]{1,64})/);
+ const done=find(/完成集数[ \t]*[：:][ \t]*(\d{1,5})/),by=find(/转写[ \t]*Bot[ \t]*[：:][ \t]*([^\s，,（(]{1,64})/i),day=find(/入库日期[ \t]*[：:][ \t]*(\d{4}-\d{2}-\d{2})/);
+ info.title=textOk(heading,200)?heading:folder.slice(0,200);
+ info.platform=workId?workId.split(':')[0]:null;
+ info.workId=workId;
+ info.episodesDone=done===null?null:Number(done);
+ if(done!==null&&/完成集数[^\n]*全剧/.test(text))info.episodesTotal=Number(done);
+ info.by=textOk(by,64)?by:null;
+ info.finalizedAt=day&&Number.isFinite(Date.parse(day+'T00:00:00+08:00'))?day+'T00:00:00+08:00':null;
+ info.status='final';
+ return info;
+}
+
+// Episode files are `第N集.md` with the number padded to three digits or not padded at all.
+const orderOf=name=>{const match=/^第(\d{1,5})集\.md$/.exec(name);return match&&Number(match[1])>0?Number(match[1]):null;};
 const plainDir=path=>{try{const stat=lstatSync(path);return stat.isDirectory()&&!stat.isSymbolicLink()?stat:null;}catch{return null;}};
+const newest=(path,since)=>{let latest=since;try{for(const name of readdirSync(path)){try{latest=Math.max(latest,lstatSync(join(path,name)).mtimeMs);}catch{/* removed while listing: its folder time already changed */}}}catch{/* unreadable folder: keep the folder time */}return latest;};
 function readSmall(path,max){
  let stat;
  try{stat=lstatSync(path);}catch{return null;}
@@ -85,7 +112,7 @@ function readSmall(path,max){
 }
 
 /**
- * Read-only view of the folder library `<root>/<剧名>/{说明.json,第NNN集.md}`.
+ * Read-only view of the folder library `<root>/<剧名>/{说明.json|README.md,第N集.md}`.
  * @param {{root:string,now?:()=>number,ttlMs?:number,maxDramas?:number}} options Library root, clock, cache lifetime (default 10 minutes) and cap on listed dramas.
  * @returns {{list:()=>{folder:string,info:object|null,mtime:number}[],orders:(folder:string)=>number[]|null,episodes:(folder:string,from:number,count:number)=>{order:number,title:string,content:string,chars:number}[]|null}} `list` reads only the first level (directories, no symlinks, no dot names) and is cached, newest first; `orders` returns the usable episode numbers (regular files up to 200 KB); `episodes` returns up to 20 episodes with order >= from, read on demand (unreadable files are skipped). Unknown folder names give null.
  */
@@ -100,8 +127,9 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
    if(name.startsWith('.')||name.includes('/')||name.includes('\0'))continue;
    const stat=plainDir(join(root,name));
    if(!stat)continue;
-   const file=readSmall(join(root,name,'说明.json'),INFO_MAX);
-   rows.push({folder:name,info:file?parseInfo(file.text):null,mtime:Math.max(stat.mtimeMs,file?.mtime??0)});
+   const file=readSmall(join(root,name,'说明.json'),INFO_MAX),readme=file?null:readSmall(join(root,name,'README.md'),INFO_MAX);
+   // Episode files may be rewritten in place, which leaves the folder's own time unchanged, so take the newest file time.
+   rows.push({folder:name,info:file?parseInfo(file.text):readme?parseReadme(readme.text,name):null,mtime:newest(join(root,name),stat.mtimeMs)});
   }
   rows.sort((a,b)=>b.mtime-a.mtime||(a.folder<b.folder?-1:1));
   cache={at:now(),rows:rows.slice(0,maxDramas)};
@@ -110,16 +138,24 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
  const known=folder=>typeof folder==='string'&&list().some(row=>row.folder===folder);
  function orders(folder){
   if(!known(folder))return null;
+  return [...files(folder).keys()].sort((a,b)=>a-b);
+ }
+ // Order to file name; when both `第1集.md` and `第001集.md` exist, the padded name wins.
+ function files(folder){
   const usable=name=>{try{const stat=lstatSync(join(root,folder,name));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=EPISODE_MAX;}catch{return false;}};
-  try{return readdirSync(join(root,folder)).filter(name=>orderOf(name)!==null&&usable(name)).map(orderOf).sort((a,b)=>a-b);}catch{return [];}
+  const map=new Map();
+  let names=[];
+  try{names=readdirSync(join(root,folder));}catch{return map;}
+  for(const name of names){const order=orderOf(name);if(order!==null&&usable(name)&&(map.get(order)?.length??0)<name.length)map.set(order,name);}
+  return map;
  }
  function episodes(folder,from,count){
-  const all=orders(folder);
-  if(!all)return null;
-  const wanted=all.filter(order=>order>=(Number(from)||0)).slice(0,Math.min(Math.max(Math.floor(Number(count))||PAGE_MAX,1),PAGE_MAX));
+  if(!known(folder))return null;
+  const names=files(folder);
+  const wanted=[...names.keys()].sort((a,b)=>a-b).filter(order=>order>=(Number(from)||0)).slice(0,Math.min(Math.max(Math.floor(Number(count))||PAGE_MAX,1),PAGE_MAX));
   const out=[];
   for(const order of wanted){
-   const file=readSmall(join(root,folder,`第${String(order).padStart(3,'0')}集.md`),EPISODE_MAX);
+   const file=readSmall(join(root,folder,names.get(order)),EPISODE_MAX);
    if(file)out.push({order,title:`第${order}集`,content:file.text,chars:[...file.text].length});
   }
   return out;

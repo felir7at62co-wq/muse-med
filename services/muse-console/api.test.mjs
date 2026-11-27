@@ -27,7 +27,7 @@ function gatewayTable(path){
  return db;
 }
 
-async function serve(){
+async function serve({scriptsDepartments=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
  const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -39,7 +39,7 @@ async function serve(){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state)}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -119,4 +119,14 @@ test('generation copy keeps the purpose and episode tags and refuses a table mis
   assert.throws(()=>exportGenerations(broken,target,{retentionMs:1e12,now:2}),/generation_columns_missing/);
   source.close();broken.close();target.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('script answers follow the script departments',async()=>{
+ const app=await serve({scriptsDepartments:['d1']});
+ try{
+  assert.equal((await app.api('tok-c','scripts')).status,200);
+  assert.equal((await app.api('tok-d','scripts')).status,403);
+  assert.equal((await app.api('tok-d','script?id=1')).status,403);
+  assert.equal((await app.api('tok-own','scripts')).status,200);
+ }finally{await app.close();}
 });

@@ -27,7 +27,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve(){
+async function serve({scriptsDepartments=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -39,7 +39,7 @@ async function serve(){
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
  const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
@@ -190,6 +190,23 @@ test('the stop sentence names the direct manager first and the tick reports acco
   assert.deepEqual(tick.skipped,['bad id!']);
   assert.equal(blocked().lead_name,'丁');
  }finally{await app.close();}
+});
+
+test('with script departments set, scripts are for those departments and their sub-departments plus the owner and administrators',async()=>{
+ const app=await serve({scriptsDepartments:['d1']});
+ try{
+  assert.equal((await app.get('c','/console/scripts')).status,200);
+  assert.equal((await app.get('c','/console/scripts/1')).status,404,'past the gate an unknown script is not found');
+  assert.equal((await app.get('d','/console/scripts')).status,403);
+  assert.equal((await app.get('d','/console/scripts/1')).status,403);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/剧本榜/);
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/剧本榜/);
+  for(const who of ['own','adm'])assert.equal((await app.get(who,'/console/scripts')).status,200,who);
+ }finally{await app.close();}
+ for(const [departments,who,code] of [[['一组'],'c',200],[['制作部'],'d',200],[['制作部 / 一组'],'c',403]]){
+  const other=await serve({scriptsDepartments:departments});
+  try{assert.equal((await other.get(who,'/console/scripts')).status,code,departments[0]);}finally{await other.close();}
+ }
 });
 
 test('the data station is only read through the site itself or loopback, since reads carry the viewer\'s session',()=>{

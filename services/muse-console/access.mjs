@@ -59,6 +59,18 @@ export function scopeOf(accountId,{roles,leads}){
 export const canSee=(scope,accountId)=>scope.all||scope.sees.has(accountId);
 
 /**
+ * Whether an account is in one of the named Feishu departments or a department below one, by the organization copy.
+ * @param {{members?:Array<{id:string,departmentPaths?:Array<Array<{id:string,name:string}>>|null}>}|null} org Organization copy.
+ * @param {string} accountId Account in question.
+ * @param {ReadonlyArray<string>} departments Department ids (`od-…`) or names.
+ * @returns {boolean} False when the account is not in the copy or its departments are unknown.
+ */
+export function inDepartments(org,accountId,departments){
+ const wanted=new Set(departments),member=(org?.members??[]).find(item=>item.id===accountId);
+ return (member?.departmentPaths??[]).some(path=>path.some(node=>wanted.has(node.id)||wanted.has(node.name)));
+}
+
+/**
  * Whether a scope may change quotas, leads and projects and handle feedback.
  * @param {{role:string}} scope Viewer scope.
  * @returns {boolean} True for the owner and full administrators.

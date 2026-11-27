@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,utimesSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {parseInfo,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {parseInfo,parseReadme,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 
 const tmp=()=>mkdtempSync(join(tmpdir(),'muse-scripts-'));
@@ -152,4 +152,29 @@ test('pages escape values and show warnings',()=>{
   const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes,total:page.total});
   assert.ok(!detail.includes('<i>')&&!/<script/i.test(detail));assert.ok(detail.includes('&lt;u&gt;'));assert.ok(detail.includes('/console/scripts/1/1?version=1'));
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+const README='# 盛夏芬德拉\n\n- hongguo 编号：hongguo:7550544718799588376\n- 完成集数：82 集（全剧）\n- 转写 Bot：转写1\n- 入库日期：2026-11-26\n- 说明：按集定稿的分场剧本。\n';
+
+test('a cloud library folder with README.md and unpadded episode names is listed as final and read in order',()=>{
+ const root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),README);
+  for(const name of ['第1集.md','第2集.md','第10集.md','第9集.md','第002集.md','第0集.md'])writeFileSync(join(root,'盛夏芬德拉',name),name);
+  const lib=createFolderLibrary({root});
+  const [row]=lib.list();
+  assert.deepEqual({title:row.info.title,platform:row.info.platform,workId:row.info.workId,episodesDone:row.info.episodesDone,episodesTotal:row.info.episodesTotal,by:row.info.by,status:row.info.status},
+   {title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:7550544718799588376',episodesDone:82,episodesTotal:82,by:'转写1',status:'final'});
+  assert.equal(Date.parse(row.info.finalizedAt),Date.parse('2026-11-25T16:00:00Z'));
+  assert.deepEqual(lib.orders('盛夏芬德拉'),[1,2,9,10]);
+  assert.deepEqual(lib.episodes('盛夏芬德拉',0,20).map(item=>item.content),['第1集.md','第002集.md','第9集.md','第10集.md'],'the padded name wins when both exist');
+  const before=row.mtime;
+  utimesSync(join(root,'盛夏芬德拉','第9集.md'),new Date(before+60_000),new Date(before+60_000));
+  assert.ok(createFolderLibrary({root}).list()[0].mtime>before,'rewriting an episode in place counts as a change');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('parseReadme falls back to the folder name and leaves unknown fields empty',()=>{
+ const info=parseReadme('没有标题的说明\n- 完成集数：12 集\n',"家里家外");
+ assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'final']);
 });

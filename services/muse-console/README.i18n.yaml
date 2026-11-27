@@ -15,8 +15,8 @@
   en: 58c212d35f177617
   zh: f0aeda785c6a09d1
 /muse-console/roles:
-  en: 117e1c75adbcab99
-  zh: 591bf2d13654f070
+  en: c382654d1ca4e092
+  zh: 00fa3b69aac97821
 /muse-console/muse-interface:
   en: 5156cce9ec56a12b
   zh: 1531cf9b9fe1fd2d
@@ -24,14 +24,14 @@
   en: 970255f7d81c6563
   zh: 7524ef02cf5a3250
 /muse-console/data:
-  en: dc63ec9db895fff6
-  zh: 8adf9ea7393f6c5c
+  en: 0120d6c91d6ab809
+  zh: 482781a32d29283a
 /muse-console/configuration:
   en: 8d1039ca02e1b0fa
   zh: c78e6fb90fe31868
 /muse-console/deployment:
-  en: f727c74931d300d0
-  zh: f315ce420a376747
+  en: 420f7368887b8979
+  zh: 7e6ae7004088fd42
 /muse-console/tests:
   en: 815d7a864dbfd80b
   zh: 55ec2ccbf34173d0
