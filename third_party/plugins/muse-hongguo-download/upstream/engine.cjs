@@ -21541,8 +21541,27 @@ var require_app_source = __commonJS({
         request.dispose();
       }
     }
-    async function resolveSdkAppPlayUrl() {
-      return null;
+    async function resolveSdkAppPlayUrl(vid, options, onFailure) {
+      const resolve = globalThis.__museHongguoSdkPlayback;
+      if (typeof resolve !== "function") return null;
+      const sdkResult = await resolve(vid, {
+        signal: options.signal,
+        contentType: options.contentType,
+        onError: onFailure,
+        sdkPriority: options.sdkPriority === true,
+        sdkBatchVids: options.sdkBatchVids,
+        sdkFresh: options.sdkFresh === true
+      });
+      if (!sdkResult) return null;
+      try {
+        const parsed = parseAppPlayModel(sdkResult.model, vid, { ...options, sourceProvider: "sdk" }, false);
+        parsed.userAgent = sdkResult.userAgent;
+        for (const variant of parsed.variants || []) variant.userAgent = sdkResult.userAgent;
+        return parsed;
+      } catch (error) {
+        onFailure?.({ code: error.code || "SDK_INVALID_RESPONSE", message: error.message });
+        return null;
+      }
     }
     function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata = inline, minimumPixels = 0) {
       const requestedQuality = normalizeDownloadQuality2(options.quality);
@@ -23115,6 +23134,16 @@ function classifySourceFailure(source, error) {
   if (code === "BUSINESS_REJECTED") return { source, code, message: "\u63A5\u53E3\u6682\u65F6\u62D2\u7EDD\u672C\u6B21\u8BF7\u6C42" };
   if (code === "MISSING_MODEL" || /未返回目录数据/.test(message)) return { source, code: "MISSING_MODEL", message: "\u63A5\u53E3\u672A\u8FD4\u56DE\u672C\u96C6\u7247\u6E90\u6A21\u578B" };
   if (code === "INVALID_RESPONSE" || /空响应|有效数据|目录数据不完整|JSON/.test(message)) return { source, code: "INVALID_RESPONSE", message: "\u7247\u6E90\u6570\u636E\u65E0\u6CD5\u89E3\u6790" };
+  if (code.startsWith("SDK_")) {
+    const sdkMessages = {
+      SDK_TIMEOUT: "\u672C\u673A SDK \u53D6\u6E90\u8D85\u65F6\uFF0C\u53EF\u91CD\u8BD5",
+      SDK_HELPER_FAILED: "\u672C\u673A SDK \u53D6\u6E90\u8FDB\u7A0B\u5931\u8D25\uFF0C\u53EF\u91CD\u8BD5",
+      SDK_SPAWN_FAILED: "\u672C\u673A SDK \u6267\u884C\u6587\u4EF6\u65E0\u6CD5\u542F\u52A8",
+      SDK_INVALID_RESPONSE: "\u672C\u673A SDK \u8FD4\u56DE\u6570\u636E\u65E0\u6CD5\u89E3\u6790",
+      SDK_UNAVAILABLE: "\u672C\u673A\u6CA1\u6709\u53EF\u7528\u7684 SDK \u53D6\u6E90\u7EC4\u4EF6"
+    };
+    return { source, code, message: Object.hasOwn(sdkMessages, code) ? sdkMessages[code] : "\u672C\u673A SDK \u53D6\u6E90\u5931\u8D25" };
+  }
   return { source, code: "NO_PLAYABLE_SOURCE", message: "\u6682\u672A\u53D6\u5F97\u6709\u6548\u7247\u6E90" };
 }
 function unavailableSources(sources, quality = "auto") {
@@ -23171,7 +23200,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = "a
     }
     return null;
   };
-  const providerBudgets = { openhongguo: 9e3, sdk: 2e4, app: 12e3, web: 8e3 };
+  const providerBudgets = { openhongguo: 9e3, sdk: globalThis.__museHongguoProviderBudgets?.sdk || 6e4, app: 12e3, web: 8e3 };
   for (const provider of order) {
     throwIfAborted(signal);
     const budget = boundedSignal(signal, providerBudgets[provider] || 15e3);

@@ -10,6 +10,7 @@ const ranges = {
   v2ShutdownTimeoutMs: [100, 60000], v2MaxLineBytes: [1024, 33554432], v2MaxPendingRequests: [2, 64],
   v2MaxEpisodesPerJob: [1, 10000], v2EpisodesAtOnce: [1, 8], v2ConnectionsPerFile: [1, 4],
   requestTimeoutMs: [100, 120000], downloadTimeoutMs: [100, 3600000], callTimeoutMs: [100, 86400000],
+  sdkSourceBudgetMs: [5000, 300000],
   maxResponseBytes: [1024, 33554432], maxEpisodeBytes: [1024, 8589934592], maxSeries: [1, 20],
   concurrency: [1, 8], retries: [0, 4],
   mediaProcessGraceMs: [1, 10000], bytevc2Concurrency: [1, 8], bytevc2Threads: [1, 16],
@@ -28,7 +29,7 @@ const defaults = {
   mergePreset: 'veryfast', mergeFrameRate: 30, mergeThreads: 2, mergeCrf: 23, mergeAudioBitrate: 128000, mergeDurationToleranceMs: 2000,
   taskDirectory: '.muse-downloads/hongguo', taskMaxRecords: 1000, taskMaxStateBytes: 1048576,
   taskPollIntervalMs: 250, taskControlWaitMs: 10000, taskLockWaitMs: 1000,
-  quality: 'auto', legacyBackend: 'v1', v2RuntimeDir: '', v2StateDir: '', v2Quality: '720p',
+  quality: 'auto', sdkMaxHeight: null, sdkSourceBudgetMs: 60000, legacyBackend: 'v1', v2RuntimeDir: '', v2StateDir: '', v2Quality: '720p',
   v2PollIntervalMs: 1000, v2RequestTimeoutMs: 120000, v2StartupTimeoutMs: 30000,
   v2ShutdownTimeoutMs: 10000, v2MaxLineBytes: 1048576, v2MaxPendingRequests: 8, v2MaxEpisodesPerJob: 10000, v2EpisodesAtOnce: 1, v2ConnectionsPerFile: 1,
   sourceMode: 'legacy', legacyAppDir: '', signServer: '', signTokenEnv: 'MUSE_HONGGUO_SIGN_TOKEN',
@@ -60,6 +61,8 @@ export function resolveConfig(value = {}) {
       if (!Number.isSafeInteger(entry) || entry < range[0] || entry > range[1]) throw new TypeError(`${key} 必须是 ${range[0]}–${range[1]} 的整数`);
     } else if (key === 'bootstrapDevices') {
       if (typeof entry !== 'boolean') throw new TypeError('bootstrapDevices 必须是布尔值');
+    } else if (key === 'sdkMaxHeight') {
+      if (entry !== null && (!Number.isSafeInteger(entry) || entry < 144 || entry > 4320)) throw new TypeError('sdkMaxHeight 必须是 null 或 144–4320 的整数');
     } else if (key === 'mediaHosts') {
       if (!Array.isArray(entry) || !entry.length || entry.length > 40 || entry.some(host => typeof host !== 'string'
         || !/^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(host))) throw new TypeError('mediaHosts 必须是有效的 HTTPS 媒体域名列表');

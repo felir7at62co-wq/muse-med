@@ -10,9 +10,11 @@ description: "使用固定版本的 GPL 引擎和 Muse 会话权限下载红果�
 <a id="use"></a>
 ## 使用
 
-本插件使用 [jackotom/hongguo-drama 8.5](https://github.com/jackotom/hongguo-drama/releases/tag/v8.5)，固定提交为 `f31d87437a77e9b1b3fa8dfd81c9cecee52296eb`。Node 引擎包含 openhongguo SDK、App 片源以及网页和旧接口的回退。Muse 提供 JavaScript 引擎。上游桌面 SDK helper 及其批量模式属于独立的桌面集成。自动画质可使用通过校验的网页完整分集。指定画质时须满足所选分辨率。对应源码、GPL-3.0 许可和原始声明位于 `upstream/`。
+本插件使用 [jackotom/hongguo-drama 8.5](https://github.com/jackotom/hongguo-drama/releases/tag/v8.5)，固定提交为 `d71d6472056969493a2aedff05d5e8662369efbe`。Node 引擎包含 openhongguo SDK、App 片源以及网页和旧接口的回退。Muse 提供 JavaScript 引擎，并在加载引擎前注入 SDK 取源钩子：本机存在红果短剧 App 时，只有 App 通道才能取到的片源由 App 包内的 `hongguo-sdk-playback` 解析；没有可用执行文件时钩子返回空，引擎保持原有的无 SDK 行为。上游桌面 SDK helper 的 `--serve` 会话和批量模式未启用。自动画质可使用通过校验的网页完整分集。指定画质时须满足所选分辨率。对应源码、GPL-3.0 许可和原始声明位于 `upstream/`。
 
-创作预设按会话启用插件。部署配置 `quality` 默认 `auto`，也可固定为 `1080p` 或 `720p`；`ffmpegExecutable`、`ffprobeExecutable`、`bytevc2Executable` 必须是绝对路径。ByteVC2 片源保持分辨率转换为 H.264/AAC；`bytevc2Concurrency` 限制并行转换数（默认 1），`bytevc2Threads` 限制解码及编码线程数（默认 2）。ByteVC2 密钥只在线程内传递，不进入进程参数。`decryptionConcurrency` 默认 1，`maxDecryptionBytes` 默认 256 MiB，`decryptionWorkerHeapMb` 默认 128。桌面预设使用内置媒体工具。新下载引擎不需要旧 Java 签名器、原 Python 模块或 v2 授权服务。共享 Python 准备仍供独立的番茄下载使用。
+创作预设按会话启用插件。部署配置 `quality` 默认 `auto`，也可固定为 `1080p` 或 `720p`；`sdkMaxHeight` 默认 `null`，设为整数（例如 `480`）时 SDK 取源只保留短边不超过该像素的最高一档（竖屏源的 `vheight` 是长边，口径与 `quality` 的清晰度一致），过滤后为空则不过滤；`sdkSourceBudgetMs` 默认 `60000`（5–300 秒），是引擎给 SDK 来源的取源预算，执行文件超时始终比该预算小 5 秒，保证超时由执行文件先报 `SDK_TIMEOUT`；`ffmpegExecutable`、`ffprobeExecutable`、`bytevc2Executable` 必须是绝对路径。ByteVC2 片源保持分辨率转换为 H.264/AAC；`bytevc2Concurrency` 限制并行转换数（默认 1），`bytevc2Threads` 限制解码及编码线程数（默认 2）。ByteVC2 密钥只在线程内传递，不进入进程参数。`decryptionConcurrency` 默认 1，`maxDecryptionBytes` 默认 256 MiB，`decryptionWorkerHeapMb` 默认 128。桌面预设使用内置媒体工具。新下载引擎不需要旧 Java 签名器、原 Python 模块或 v2 授权服务。共享 Python 准备仍供独立的番茄下载使用。
+
+SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对路径）、插件包内 `native/sdk-playback/<平台目录>/`、环境变量 `MUSE_SDK_PLAYBACK_PY`（源码 `resolve_cli.py`，用 `MUSE_SDK_PYTHON` 或 `python3` 运行）、macOS 上红果短剧 App 包内的执行文件；都不满足时不做 SDK 取源。超时默认 90 秒，`MUSE_SDK_TIMEOUT_MS` 可调（钳 5–300 秒）；缓存目录默认在系统用户缓存目录下的 `hongguo-drama/sdk-playback`，`MUSE_SDK_CACHE` 可覆盖。执行文件体积较大，不随 npm 包分发。
 
 下载参数为十进制字符串 `seriesIds`，可选正整数集号 `episodes`、`quality`（`1080p`、`720p`、`auto`）和 `outputDir`。每次请求固定所选画质，并发请求和重试不会改变其他请求的来源。开源引擎省略 `quality` 时采用部署配置；官网公开播放器和授权媒体目录则默认 `auto`，保持原有的源文件语义。固定画质要求实际短边至少达到对应像素数，不会暗降级；更高分辨率保留原样。`auto` 沿用上游兼容优先的选源规则。
 
@@ -48,4 +50,4 @@ description: "使用固定版本的 GPL 引擎和 Muse 会话权限下载红果�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
-ByteVC2 使用内置 Librempeg 解码组件；组件缺失或不兼容时停止操作。转换结果同样经过完整解码和校验，保留独立的原始传输哈希。上游可能变化或拒绝请求。超时、网络失败或 5xx 响应会重新取源，最多重试 `sourceRetries` 次（默认 2），每次等待 `sourceRetryDelayMs`（默认 2000）乘以重试序号。网页只提供预览且其余来源返回空的播放信息时，也按暂时失败重试。下载需要完整片源。App 或设备明确拒绝时立即停止取源。开源引擎模式下，重试后仍暂时失败的集会延后：先下载其余集，等待 `deferredSourceCooldownMs`（默认 60000）后对每个延后集再执行一轮取源，沿用同一个重试上限。仍缺的集列在可重试的错误中，重复同一请求即可续下载。取源失败会在 `sourceFailures` 中报告标准化的上游错误码。App 注册有明确的失败原因时，同时返回标准化的 `registrationFailure`。媒体重定向被拒时报告目标主机，确认是官方 CDN 后可加入 `mediaHosts`。尚未验收所有剧目、集数、地区和平台。旧进度文件保留，但不同引擎标识或清晰度不复用。组合插件以 GPL-3.0 分发，并附带上游和所打包依赖的对应源码。
+ByteVC2 使用内置 Librempeg 解码组件；组件缺失或不兼容时停止操作。转换结果同样经过完整解码和校验，保留独立的原始传输哈希。上游可能变化或拒绝请求。超时、网络失败或 5xx 响应会重新取源，最多重试 `sourceRetries` 次（默认 2），每次等待 `sourceRetryDelayMs`（默认 2000）乘以重试序号。网页只提供预览且其余来源返回空的播放信息时，也按暂时失败重试。下载需要完整片源。App 或设备明确拒绝时立即停止取源。开源引擎模式下，重试后仍暂时失败的集会延后：先下载其余集，等待 `deferredSourceCooldownMs`（默认 60000）后对每个延后集再执行一轮取源，沿用同一个重试上限。仍缺的集列在可重试的错误中，重复同一请求即可续下载。取源失败会在 `sourceFailures` 中报告标准化的上游错误码；本机 SDK 的 `TIMEOUT`、`SDK_TIMEOUT`、`SDK_HELPER_FAILED` 按可重试超时处理，`SDK_SPAWN_FAILED`、`SDK_INVALID_RESPONSE` 与平台明确拒绝一样立即停止，不再合并成 `NO_PLAYABLE_SOURCE`。App 注册有明确的失败原因时，同时返回标准化的 `registrationFailure`。媒体重定向被拒时报告目标主机，确认是官方 CDN 后可加入 `mediaHosts`。尚未验收所有剧目、集数、地区和平台。旧进度文件保留，但不同引擎标识或清晰度不复用。组合插件以 GPL-3.0 分发，并附带上游和所打包依赖的对应源码。

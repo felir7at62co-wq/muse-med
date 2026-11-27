@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DownloadError } from './errors.js';
+import { installSdkPlayback } from './sdk-playback.js';
 const require = createRequire(import.meta.url);
 const { revision } = require('../SOURCE.json');
 const sourceNames = { web: '网页', app: 'App', api: '旧接口', sdk: 'SDK', openhongguo: 'openhongguo' };
@@ -31,7 +32,9 @@ function transientFailure(info, failures) {
   const emptyOrMissing = item => item.code === 'EMPTY_RESPONSE' || item.source === 'web' && /^HTTP_(?:404|410)$/.test(item.code);
   const onlyEmptyOrPreview = failures.some(emptyOrMissing)
     && failures.every(item => emptyOrMissing(item) || item.source === 'web' && item.code === 'PREVIEW_ONLY');
-  return info?.code === 'ETIMEDOUT' || onlyEmptyOrPreview
+  // A local SDK helper that times out or exits early is a retryable source problem, not a platform refusal.
+  const sdkRetryable = item => item.source === 'sdk' && /^(?:TIMEOUT|SDK_TIMEOUT|SDK_HELPER_FAILED)$/.test(item.code);
+  return info?.code === 'ETIMEDOUT' || onlyEmptyOrPreview || failures.some(sdkRetryable)
     || failures.some(item => emptyOrMissing(item) && item.source === 'web' || /^(?:TIMEOUT|NETWORK_ERROR|HTTP_(?:408|5\d\d))$/.test(item.code));
 }
 
@@ -51,7 +54,12 @@ export class JackotomSource {
     this.engine = engine;
     this.identity = `jackotom:${revision}:${config.quality}`;
   }
-  load() { return this.engine ??= require('../upstream/engine.cjs'); }
+  /** Install the SDK hook before the engine loads; without a helper the engine keeps its no-SDK behaviour. */
+  load() {
+    if (!this.engine) installSdkPlayback({ sdkMaxHeight: this.config.sdkMaxHeight,
+      sdkSourceBudgetMs: this.config.sdkSourceBudgetMs });
+    return this.engine ??= require('../upstream/engine.cjs');
+  }
   /** Return an independent request source without changing the engine or another request's quality. */
   withQuality(quality) { return new JackotomSource(Object.freeze({ ...this.config, quality }), this.engine); }
   async episodes(id, signal) {
