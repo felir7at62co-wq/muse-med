@@ -107,6 +107,38 @@ class ManagedFontTests(unittest.TestCase):
             self.fonts.family_names(link)
 
 
+class SharedVerifierTests(unittest.TestCase):
+    """Both draft backends verify saved spans with the same library-independent check."""
+
+    def setUp(self):
+        self.fonts = load('test_shared_font_verifier', 'draft_fonts.py')
+        temporary = tempfile.TemporaryDirectory(prefix='draft-font-verifier-')
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        managed_font(root / 'media/fonts')
+        with patch.dict(os.environ, {'MUSE_FONTS_DIR': str(root / 'media/fonts')}):
+            choice = self.fonts.resolve_managed_font('Managed Test Font')
+        choice.update(requested='Managed Test Font', resolved='Managed Test Font', resource_id=None, required=True,
+                      binding='local_file', warnings=[])
+        self.selected = self.fonts.retain_managed_font(choice, root / 'draft')
+
+    def content(self, notice_track):
+        bound = {'font': {'id': '', 'path': self.selected['path']}}
+        return {'tracks': [{'type': 'text', 'name': '', 'segments': [{'material_id': 'caption'}]},
+                           {'type': 'text', 'name': notice_track, 'segments': [{'material_id': 'notice'}]}],
+                'materials': {'texts': [
+                    {'id': 'caption', 'content': json.dumps({'styles': [bound], 'text': '测试'})},
+                    {'id': 'notice', 'content': json.dumps({'styles': [{'size': 7}], 'text': '内容由AI生成'})}]}}
+
+    def test_named_notice_track_is_excluded_and_unnamed_one_is_counted(self):
+        verify = self.fonts.verify_saved_subtitle_font
+        checked = verify(self.content(self.fonts.WATERMARK_TRACK), self.selected, expected_subtitle_count=1)
+        self.assertEqual((checked['status'], checked['delivery_ready']), ('localFileBound', True))
+        unnamed = verify(self.content(''), self.selected, expected_subtitle_count=1)
+        self.assertEqual((unnamed['status'], unnamed['delivery_ready']), ('readbackMismatch', False))
+        self.assertFalse(verify(self.content(''), self.selected)['delivery_ready'])
+
+
 class SavedFontTests(ManagedFontTests):
     @classmethod
     def setUpClass(cls):

@@ -174,7 +174,9 @@ try {
   $fontCapability = [ordered]@{ status = 'backendUnsupported'; requested = $plan.subtitle_font.requested;
     help_font_lines = @($fontHelp -split "`r?`n" | Where-Object { $_ -match '(?i)font|字体' }) }
   # Unimplemented font arguments must not be guessed from a family name or catalog ID.
-  if ($plan.subtitle_font.required) { $warnings.Add('Requested subtitle font has no verified native binding; editable candidate requires repair before delivery') }
+  # A bundled local file is bound in the saved project after this process exits, then read back.
+  if ($plan.subtitle_font.binding -ceq 'local_file') { $fontCapability.status = 'postSaveLocalFile' }
+  elseif ($plan.subtitle_font.required) { $warnings.Add('Requested subtitle font has no verified native binding; editable candidate requires repair before delivery') }
   Require-Flags @('draft','text','translate') @('--ref','--seg-id','--x','--y')
   $configHelp = Invoke-Native @('draft','config','--help') -HelpText
   if ($configHelp -notmatch '--ratio') { throw 'Installed Jianying cannot set the draft aspect ratio' }
