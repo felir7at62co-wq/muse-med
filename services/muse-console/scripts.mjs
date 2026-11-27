@@ -267,14 +267,14 @@ const SORTS=['heat','finished','chars'];
  * List scripts (no episode bodies).
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>}} [options] `status` filters ('final','transcribing','checking','missing'); `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
- * @returns {{rows:object[],next:string|null}} Rows with `cpm` and `heat`, at most 50 per page, and the cursor of the next page.
+ * @returns {{rows:object[],next:string|null}} Rows with `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
  */
 export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat}={}){
  const clauses=[],params=[];
  const statuses=[status].flat().filter(Boolean);
  if(statuses.length){clauses.push(`status IN (${statuses.map(()=>'?').join(',')})`);params.push(...statuses);}
  if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
   .map(row=>({...row,cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id

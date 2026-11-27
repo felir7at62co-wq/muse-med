@@ -199,8 +199,8 @@ test('with script departments set, scripts are for those departments and their s
   assert.equal((await app.get('c','/console/scripts/1')).status,404,'past the gate an unknown script is not found');
   assert.equal((await app.get('d','/console/scripts')).status,403);
   assert.equal((await app.get('d','/console/scripts/1')).status,403);
-  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/剧本榜/);
-  assert.match(await (await app.get('c','/console/usage/person')).text(),/剧本榜/);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/剧本库/);
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/剧本库/);
   for(const who of ['own','adm'])assert.equal((await app.get(who,'/console/scripts')).status,200,who);
  }finally{await app.close();}
  for(const [departments,who,code] of [[['一组'],'c',200],[['制作部'],'d',200],[['制作部 / 一组'],'c',403]]){

@@ -61,7 +61,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:path.startsWith('/')&&!path.startsWith(base)?path:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
-  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本榜')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
+  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[]],
   admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[],
  ];
 }
@@ -200,7 +200,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const statusParam={final:'final',transcribing:'transcribing',review:'checking',checking:'checking'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
     const listing=listScripts(state,{status:statusParam||undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
-    page(res,ctx,{active:'scripts',title:'剧本榜',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:params.get('status')??'',sort,q,next:listing.next})});return;
+    page(res,ctx,{active:'scripts',title:'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:params.get('status')??'',sort,q,next:listing.next})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){

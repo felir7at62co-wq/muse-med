@@ -149,8 +149,10 @@ test('pages escape values and show warnings',()=>{
   assert.ok(!html.includes('<b>薄</b>'));assert.ok(html.includes('&lt;b&gt;薄'));assert.ok(html.includes('偏薄'));assert.ok(html.includes('#3'));assert.ok(html.includes('/console/scripts/1/download'));
   assert.ok(!/<script/i.test(html));
   const one=getScript(db,1),page=getEpisodes(db,1,null,0,20);
-  const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes,total:page.total});
-  assert.ok(!detail.includes('<i>')&&!/<script/i.test(detail));assert.ok(detail.includes('&lt;u&gt;'));assert.ok(detail.includes('/console/scripts/1/1?version=1'));
+  const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes});
+  assert.ok(!detail.includes('<i>')&&!/<script/i.test(detail));assert.ok(detail.includes('&lt;u&gt;'));
+  assert.match(detail,/<details class="ep" id="e1"><summary[^>]*>[\s\S]*<\/summary><div class="text">&lt;script&gt;x<\/div><\/details>/,'an episode opens in place with its full text');
+  assert.ok(html.includes('&lt;u&gt;'),'the list names who handed the script in');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 

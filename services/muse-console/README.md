@@ -16,7 +16,7 @@ The Muse console is a separately deployed web service at `/console` on the Muse 
 - **Usage** (`/console/usage`): spend for today, 7 days, this month or last month, split into language, image and video; spend per day; ranking by person and by model. Members land on their own page (`/console/usage/person`).
 - **Generation records** (`/console/records`): one row per model request, with filters and CSV export of up to 10,000 rows. Cells that start like a spreadsheet formula are prefixed with `'`.
 - **Usage management** (`/console/quota`): one monthly quota in yuan per person for language, image and video together (empty means no limit, 0 means any spend reaches it), department defaults, which departments each lead sees, queued reminders and the change record.
-- **Script board** (`/console/scripts`): finalized scripts with episode progress, characters, characters per minute (under 450 is flagged), versions, episodes and download.
+- **Script library** (`/console/scripts`): scripts with episode progress, characters, characters per minute (under 450 is flagged), versions and download; each episode opens in place to read.
 - **Data board** (`/console/data`), **Skills market** (`/console/skills`), **Feedback** (`/console/feedback`): read from the data station, the market and the gateway with the viewer's own sign-in. Feedback details show the attachment count. Managers can change feedback status and reply.
 - **Server status** (`/console/server`): problems first, then services, gateway memory, error rates, upstream 402/429, disk and inodes, central Muse health events, transcription output, sign-in and certificate expiry, and the age of the two files the gateway reads. Display only; it sends no alerts.
 
@@ -24,7 +24,7 @@ The Muse console is a separately deployed web service at `/console` on the Muse 
 
 - The owner and the full administrators listed in the roles file see everything and manage quotas, leads and feedback. Only the owner changes that file.
 - A lead sees the members of the departments assigned to them on the quota page and, once the gateway's organization view carries `managerAccountId`, everyone below them in that tree.
-- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. When `MUSE_CONSOLE_SCRIPTS_DEPARTMENTS` names Feishu departments (ids or names), the script board and its answers are only for people in those departments or below them, plus the owner and the full administrators.
+- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. When `MUSE_CONSOLE_SCRIPTS_DEPARTMENTS` names Feishu departments (ids or names), the script library and its answers are only for people in those departments or below them, plus the owner and the full administrators.
 
 Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB. Every change is recorded with who made it.
 
