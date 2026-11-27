@@ -4,8 +4,9 @@
  * The bundled engine keeps its own no-SDK behaviour unless this module installs the
  * `globalThis.__museHongguoSdkPlayback` hook before `upstream/engine.cjs` is required.
  * Helper stdout carries one JSON line; helper stderr carries progress logs and never reaches the model.
+ * The helper is third-party code, so it starts only through the managed `subprocess` service, which gives it the
+ * scrubbed parent environment (no credential-shaped or `DSH_*` variables) and owns its process group.
  */
-import { spawn } from 'node:child_process';
 import { mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -20,6 +21,7 @@ const DEFAULT_TIMEOUT_MS = 90000;
 const MIN_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 300000;
 const TERMINATE_GRACE_MS = 1500;
+const MAX_STDERR_BYTES = 4096;
 /** The helper deadline stays this far inside the engine's SDK source budget so the helper reports first. */
 const BUDGET_GUARD_MS = 5000;
 const DEFAULT_BUDGET_MS = 60000;
@@ -27,11 +29,7 @@ const MIN_BUDGET_MS = 5000;
 const MAX_BUDGET_MS = 300000;
 const DEFAULT_CONTENT_TYPE = '1004';
 const PLATFORM_DIRECTORIES = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64'];
-/** POSIX helpers are spawned detached so termination can signal the whole process group. */
-const PROCESS_GROUP = process.platform !== 'win32';
 const MAC_APP_HELPER = '/Applications/红果短剧.app/Contents/Resources/app.asar.unpacked/build/sdk-playback/darwin-arm64/hongguo-sdk-playback';
-const liveChildren = new Set();
-let exitCleanupRegistered = false;
 let lastResolution = null;
 let installed = null;
 let publishedBudget = false;
@@ -244,120 +242,55 @@ function parsePayload(stdout) {
 }
 
 /**
- * The reviewed helper forks a child with the same argv, so a parent-only kill leaves the grandchild behind.
- * Every helper is detached into its own process group and termination signals that whole group.
+ * Run one helper invocation in the managed process range and settle on exit, timeout, abort or spawn failure.
+ * The reviewed helper forks a child with the same argv, so the range is terminated and joined after every run.
  */
-function terminateGroup(child) {
-    const signal = name => {
-        try {
-            if (PROCESS_GROUP && child.pid) process.kill(-child.pid, name);
-            else child.kill(name);
-        } catch {
-            try {
-                child.kill(name);
-            } catch {}
-        }
-    };
-    signal('SIGTERM');
-    const force = setTimeout(() => signal('SIGKILL'), TERMINATE_GRACE_MS);
-    force.unref?.();
-    child.once('close', () => clearTimeout(force));
-}
-
-function killGroupNow(child) {
+async function runHelper(source, args, { signal, timeoutMs, subprocess }) {
+    if (signal?.aborted) throw sdkError('SDK 取源已取消', 'ERR_CANCELED');
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    const active = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+    const cause = () => (signal?.aborted ? sdkError('SDK 取源已取消', 'ERR_CANCELED') : sdkError('SDK 取源超时', 'SDK_TIMEOUT'));
+    let handle;
     try {
-        if (PROCESS_GROUP && child.pid) process.kill(-child.pid, 'SIGKILL');
-        else child.kill('SIGKILL');
-    } catch {}
-}
-
-function trackChild(child) {
-    liveChildren.add(child);
-    child.once('close', () => liveChildren.delete(child));
-    if (exitCleanupRegistered) return;
-    exitCleanupRegistered = true;
-    process.once('exit', () => {
-        for (const item of liveChildren) killGroupNow(item);
-        liveChildren.clear();
-    });
-}
-
-/** Run one helper invocation and settle on exit, timeout, abort or spawn failure; never on helper stderr. */
-function runHelper(source, args, { signal, timeoutMs }) {
-    return new Promise((resolvePromise, rejectPromise) => {
-        if (signal?.aborted) {
-            rejectPromise(sdkError('SDK 取源已取消', 'ERR_CANCELED'));
-            return;
-        }
-        let settled = false;
-        let stdout = '';
-        let stderr = '';
-        let child;
-        const finish = callback => value => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', onAbort);
-            callback(value);
-        };
-        const succeed = finish(resolvePromise);
-        const fail = finish(rejectPromise);
-        const abandon = error => {
-            terminateGroup(child);
-            fail(error);
-        };
-        const onAbort = () => abandon(sdkError('SDK 取源已取消', 'ERR_CANCELED'));
-        const timer = setTimeout(() => abandon(sdkError('SDK 取源超时', 'SDK_TIMEOUT')), timeoutMs);
+        let executable;
         try {
-            child = spawn(source.executable, args, {
-                detached: PROCESS_GROUP,
-                shell: false,
-                windowsHide: true,
-                stdio: ['ignore', 'pipe', 'pipe'],
+            executable = await subprocess.resolveExecutable(source.executable, undefined, active);
+            handle = subprocess.spawn({
+                argv: [executable, ...args], cwd: process.cwd(), graceMs: TERMINATE_GRACE_MS, signal: active,
+                stdio: { stdin: 'ignore', stdout: { maxBytes: MAX_STDOUT_BYTES }, stderr: { maxBytes: MAX_STDERR_BYTES } },
             });
         } catch {
-            fail(sdkError('SDK 执行文件启动失败', 'SDK_SPAWN_FAILED'));
-            return;
+            if (active.aborted) throw cause();
+            throw sdkError('SDK 执行文件启动失败', 'SDK_SPAWN_FAILED');
         }
-        trackChild(child);
-        signal?.addEventListener('abort', onAbort, { once: true });
-        if (signal?.aborted) {
-            onAbort();
-            return;
+        let outcome;
+        try {
+            outcome = await handle.done;
+        } catch {
+            if (active.aborted) throw cause();
+            throw sdkError('SDK 执行文件启动失败', 'SDK_SPAWN_FAILED');
         }
-        child.stdout.on('data', chunk => {
-            if (settled) return;
-            stdout += chunk.toString('utf8');
-            if (stdout.length > MAX_STDOUT_BYTES) {
-                stdout = '';
-                abandon(sdkError('SDK 返回数据过长', 'SDK_INVALID_RESPONSE'));
-            }
-        });
-        child.stderr.on('data', chunk => {
-            if (stderr.length < 4096) stderr = (stderr + chunk.toString('utf8')).slice(-4096);
-        });
-        child.on('error', () => abandon(sdkError('SDK 执行文件启动失败', 'SDK_SPAWN_FAILED')));
-        child.on('close', code => {
-            if (settled) return;
-            if (code !== 0) {
-                terminateGroup(child);
-                fail(sdkError(`SDK 取源失败（退出码 ${code}）`, 'SDK_HELPER_FAILED'));
-                return;
-            }
-            try {
-                succeed(parsePayload(stdout));
-            } catch (error) {
-                fail(error);
-            }
-        });
-    });
+        if (active.aborted) throw cause();
+        if (outcome.exitCode !== 0) throw sdkError(`SDK 取源失败（退出码 ${outcome.exitCode ?? outcome.signal}）`, 'SDK_HELPER_FAILED');
+        const stdout = handle.collected.stdout?.readFrom(0);
+        if (typeof stdout?.text !== 'string' || stdout.lossy || stdout.truncated) throw sdkError('SDK 返回数据过长', 'SDK_INVALID_RESPONSE');
+        return parsePayload(stdout.text);
+    } finally {
+        clearTimeout(timer);
+        if (handle) {
+            handle.terminate();
+            await handle.waitForExit();
+        }
+    }
 }
 
 /**
  * Resolve one episode through the helper.
  * @param {string} vid Decimal episode video id.
- * @param {object} [options] `signal`, `contentType`, `maxHeight`, `onError`, `timeoutMs` and the resolution seams.
- * @returns {Promise<{model: object, userAgent: string} | null>} `null` when no helper exists on this host.
+ * @param {object} [options] `signal`, `contentType`, `maxHeight`, `onError`, `timeoutMs`, the resolution seams and the
+ *   managed `subprocess` service that runs the helper; without a service no helper is run.
+ * @returns {Promise<{model: object, userAgent: string} | null>} `null` when no helper can run on this host.
  */
 export async function resolveSdkPlayback(vid, options = {}) {
     const key = String(vid ?? '');
@@ -368,9 +301,9 @@ export async function resolveSdkPlayback(vid, options = {}) {
     try {
         if (!/^[1-9]\d{0,29}$/u.test(key)) throw sdkError('分集编号无效', 'SDK_INVALID_VIDEO');
         if (options.signal?.aborted) throw sdkError('SDK 取源已取消', 'ERR_CANCELED');
-        const source = resolveSdkPlaybackExecutable(options);
+        const source = options.subprocess ? resolveSdkPlaybackExecutable(options) : null;
         if (!source) {
-            debug(options.env ?? process.env, 'no helper on this host; the engine keeps its no-SDK behaviour');
+            debug(options.env ?? process.env, 'no helper can run on this host; the engine keeps its no-SDK behaviour');
             return null;
         }
         const cacheDir = sdkPlaybackCacheDir(options);
@@ -383,6 +316,7 @@ export async function resolveSdkPlayback(vid, options = {}) {
         const payload = await runHelper(source, args, {
             signal: options.signal,
             timeoutMs: sdkPlaybackDeadline(options.budgetMs, options.timeoutMs, options.env ?? process.env),
+            subprocess: options.subprocess,
         });
         return { model: limitSdkModelHeight(payload.model, options.maxHeight), userAgent: payload.userAgent };
     } catch (error) {
@@ -395,7 +329,7 @@ export async function resolveSdkPlayback(vid, options = {}) {
 /**
  * Install the engine hook. Idempotent: repeated calls keep one function, refresh the cap and seams,
  * and never stack handlers.
- * @param {object} [options] `sdkMaxHeight` cap plus the resolution seams used by every later call.
+ * @param {object} [options] `sdkMaxHeight` cap, the managed `subprocess` service plus the resolution seams used by every later call.
  */
 export function installSdkPlayback(options = {}) {
     const state = {

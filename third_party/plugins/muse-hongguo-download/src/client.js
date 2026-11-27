@@ -109,7 +109,7 @@ export class HongguoDownloadClient {
   constructor(config = {}, dependencies = {}) {
     this.config = resolveConfig(config);
     this.request = dependencies.request ?? officialRequest;
-    this.source = dependencies.source ?? dependencies.sourceFactory?.(this.config) ?? new JackotomSource(this.config, dependencies.engine);
+    this.source = dependencies.source ?? dependencies.sourceFactory?.(this.config) ?? new JackotomSource(this.config, dependencies.engine, dependencies.subprocess);
     this.sourceFactory = dependencies.sourceFactory ?? (config => this.source.withQuality?.(config.quality) ?? this.source);
     this.processMedia = dependencies.processMedia ?? (dependencies.subprocess ? createMediaProcessor(dependencies.subprocess, this.config) : null);
     this.manifest = new ManifestCatalog(this.config);

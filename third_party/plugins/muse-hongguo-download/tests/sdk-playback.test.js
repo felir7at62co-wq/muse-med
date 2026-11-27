@@ -1,10 +1,11 @@
-/** SDK playback bridge: helper resolution, payload parsing, process-group cancellation and rendition capping. */
+/** SDK playback bridge: helper resolution, payload parsing, scrubbed environment, process-group cancellation and rendition capping. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Context } from '@deepseek-ai/cordis';
 import {
   SDK_HOOK, installSdkPlayback, limitSdkModelHeight, resolveSdkPlayback, resolveSdkPlaybackExecutable,
   sdkPlaybackBudget, sdkPlaybackCacheDir, sdkPlaybackDeadline, sdkPlaybackDiagnostics, sdkPlaybackRowSize,
@@ -12,9 +13,25 @@ import {
 } from '../src/sdk-playback.js';
 
 const absent = join(tmpdir(), 'hongguo-sdk-absent-helper');
-
 function emptySeams(directory) {
   return { env: {}, platform: 'darwin', arch: 'arm64', packageRoot: join(directory, 'package'), macAppHelper: absent };
+}
+
+/** The real local provider (build output of `packages/subprocess/subprocess-local`), found by package name or in this repository. */
+async function localProvider() {
+  try {
+    return (await import('@deepseek-ai/dsh-subprocess-local')).default;
+  } catch {
+    return (await import(new URL('../../../../packages/subprocess/subprocess-local/lib/index.js', import.meta.url))).default;
+  }
+}
+
+/** Seams whose helper runs in the real provider's managed process range with the scrubbed parent environment. */
+async function managedSeams(t, directory) {
+  const host = new Context();
+  await host.plugin(await localProvider()).await();
+  t.after(() => host.fiber.dispose());
+  return { ...emptySeams(directory), subprocess: host.subprocess };
 }
 
 async function scratch(t) {
@@ -87,6 +104,7 @@ test('returns null instead of failing when this host has no helper', async t => 
 
 test('parses the helper payload when progress logs share stdout', async t => {
   const directory = await scratch(t);
+  const managed = await managedSeams(t, directory);
   const helper = await script(directory, 'logging-helper.sh', [
     "echo '[sdk-playback] cfg-check'",
     "echo 'not json at all'",
@@ -94,7 +112,7 @@ test('parses the helper payload when progress logs share stdout', async t => {
     "echo '[sdk-playback] done'",
   ].join('\n'));
   const result = await resolveSdkPlayback('7513853095802047513', {
-    ...emptySeams(directory), env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') },
+    ...managed, env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') },
   });
   assert.equal(result.userAgent, 'com.phoenix.read/74332');
   assert.equal(result.model.video_duration, 104.662);
@@ -105,16 +123,17 @@ test('parses the helper payload when progress logs share stdout', async t => {
     `echo '${payload({ video_list: tiers(360) })}'`,
   ].join('\n'));
   const second = await resolveSdkPlayback('7513853095802047513', {
-    ...emptySeams(directory), env: { MUSE_SDK_PLAYBACK_BIN: fromStderr, MUSE_SDK_CACHE: join(directory, 'cache') },
+    ...managed, env: { MUSE_SDK_PLAYBACK_BIN: fromStderr, MUSE_SDK_CACHE: join(directory, 'cache') },
   });
   assert.equal(sdkPlaybackRowSize(second.model.video_list[0]), 360);
 });
 
 test('reports helper, payload, argument and timeout failures with reviewed codes', async t => {
   const directory = await scratch(t);
+  const managed = await managedSeams(t, directory);
   const failures = [];
   const run = (helper, options = {}) => resolveSdkPlayback('7513853095802047513', {
-    ...emptySeams(directory),
+    ...managed,
     env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') },
     onError: error => failures.push(error),
     ...options,
@@ -145,7 +164,7 @@ test('cancellation rejects and kills the helper process group, not only its pare
   ].join('\n'));
   const controller = new AbortController();
   const pending = resolveSdkPlayback('7513853095802047513', {
-    ...emptySeams(directory),
+    ...await managedSeams(t, directory),
     env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') },
     signal: controller.signal,
   });
@@ -165,6 +184,63 @@ test('cancellation rejects and kills the helper process group, not only its pare
   await assert.rejects(pending, error => error.code === 'ERR_CANCELED');
   for (let attempt = 0; attempt < 150 && alive(); attempt++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(alive(), false, 'the detached helper grandchild must be terminated with its group');
+});
+
+test('starts the helper with the scrubbed parent environment, never with credentials or DSH_ variables', async t => {
+  const directory = await scratch(t);
+  const secrets = {
+    HONGGUO_TEST_TOKEN: 'token-value-9f31', HONGGUO_TEST_API_KEY: 'key-value-4c77', MUSE_HONGGUO_SIGN_TOKEN: 'sign-value-2b08',
+    HONGGUO_TEST_PASSWORD: 'password-value-71d5', DSH_HONGGUO_TEST_FLAG: 'dsh-value-3e90',
+  };
+  const saved = Object.fromEntries(Object.keys({ ...secrets, HONGGUO_TEST_VISIBLE: 1 }).map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, secrets, { HONGGUO_TEST_VISIBLE: 'visible-value' });
+  const seen = join(directory, 'child-env.txt');
+  const helper = await script(directory, 'env-helper.sh', [
+    `env > '${seen}'`,
+    `echo '${payload({ video_id: 'v1', video_list: tiers(480) })}'`,
+  ].join('\n'));
+  const result = await resolveSdkPlayback('7513853095802047513', {
+    ...await managedSeams(t, directory), env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') },
+  });
+  assert.equal(result.model.video_list.length, 1);
+  const environment = await readFile(seen, 'utf8');
+  for (const [name, value] of Object.entries(secrets)) {
+    assert.doesNotMatch(environment, new RegExp(name, 'u'), `${name} must not reach the helper`);
+    assert.equal(environment.includes(value), false, `the value of ${name} must not reach the helper`);
+  }
+  assert.match(environment, /^HONGGUO_TEST_VISIBLE=visible-value$/mu);
+  assert.match(environment, /^PATH=/mu);
+});
+
+test('runs no helper when no managed subprocess service is available', async t => {
+  const directory = await scratch(t);
+  const marker = join(directory, 'helper-ran');
+  const helper = await script(directory, 'marker-helper.sh', [
+    `echo ran > '${marker}'`,
+    `echo '${payload({ video_list: tiers(480) })}'`,
+  ].join('\n'));
+  const seams = { ...emptySeams(directory), env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') } };
+  assert.equal(await resolveSdkPlayback('7513853095802047513', seams), null);
+  installSdkPlayback(seams);
+  assert.equal(await globalThis[SDK_HOOK]('7513853095802047513', {}), null);
+  uninstallSdkPlayback();
+  assert.equal(existsSync(marker), false);
+});
+
+test('reports a helper file that cannot be started with the reviewed spawn code', async t => {
+  const directory = await scratch(t);
+  const notExecutable = join(directory, 'not-executable');
+  await writeFile(notExecutable, '#!/bin/sh\necho hi\n');
+  await chmod(notExecutable, 0o644);
+  await assert.rejects(resolveSdkPlayback('7513853095802047513', {
+    ...await managedSeams(t, directory), env: { MUSE_SDK_PLAYBACK_BIN: notExecutable, MUSE_SDK_CACHE: join(directory, 'cache') },
+  }), error => error.code === 'SDK_SPAWN_FAILED');
 });
 
 test('keeps only the tallest rendition within the cap and never empties the source', () => {
@@ -205,7 +281,7 @@ test('installs one global hook that applies the cap and disappears on uninstall'
   const helper = await script(directory, 'hooked.sh',
     `echo '${payload({ video_id: 'v1', video_list: tiers(360, 480, 1080) })}'`);
   const seams = {
-    ...emptySeams(directory), env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') }, sdkMaxHeight: 480,
+    ...await managedSeams(t, directory), env: { MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') }, sdkMaxHeight: 480,
   };
   const first = installSdkPlayback(seams);
   const second = installSdkPlayback(seams);
@@ -221,11 +297,12 @@ test('installs one global hook that applies the cap and disappears on uninstall'
 
 test('the installed hook resolves null when the helper is missing or fails', async t => {
   const directory = await scratch(t);
-  const hook = installSdkPlayback(emptySeams(directory));
+  const managed = await managedSeams(t, directory);
+  const hook = installSdkPlayback(managed);
   t.after(() => uninstallSdkPlayback());
   assert.equal(await globalThis[SDK_HOOK]('7513853095802047513', {}), null);
   const refusing = await script(directory, 'refuse.sh', 'exit 4');
-  const failing = installSdkPlayback({ ...emptySeams(directory), env: { MUSE_SDK_PLAYBACK_BIN: refusing, MUSE_SDK_CACHE: join(directory, 'cache') } });
+  const failing = installSdkPlayback({ ...managed, env: { MUSE_SDK_PLAYBACK_BIN: refusing, MUSE_SDK_CACHE: join(directory, 'cache') } });
   assert.equal(failing, hook);
   assert.equal(await globalThis[SDK_HOOK]('7513853095802047513', {}), null);
   assert.equal(sdkPlaybackDiagnostics().source.level, 'env-bin');
@@ -277,4 +354,35 @@ test('the pinned source installs the hook with its configured cap and budget bef
   assert.equal(typeof engine.fetchPlayUrlSingle, 'function');
   assert.equal(typeof globalThis[SDK_HOOK], 'function');
   assert.deepEqual(globalThis.__museHongguoProviderBudgets, { sdk: 70000 });
+});
+
+test('the pinned source and the download client hand their subprocess service to the hook, so the helper gets no credentials', async t => {
+  const { JackotomSource } = await import('../src/jackotom.js');
+  const { HongguoDownloadClient } = await import('../src/client.js');
+  const { resolveConfig } = await import('../src/config.js');
+  const directory = await scratch(t);
+  const { subprocess } = await managedSeams(t, directory);
+  const saved = { token: process.env.HONGGUO_WIRING_TOKEN, bin: process.env.MUSE_SDK_PLAYBACK_BIN, cache: process.env.MUSE_SDK_CACHE };
+  t.after(() => {
+    uninstallSdkPlayback();
+    for (const [name, value] of [['HONGGUO_WIRING_TOKEN', saved.token], ['MUSE_SDK_PLAYBACK_BIN', saved.bin], ['MUSE_SDK_CACHE', saved.cache]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const seen = join(directory, 'wired-env.txt');
+  const helper = await script(directory, 'wired-helper.sh', [
+    `env > '${seen}'`,
+    `echo '${payload({ video_id: 'v1', video_list: tiers(480) })}'`,
+  ].join('\n'));
+  Object.assign(process.env, { HONGGUO_WIRING_TOKEN: 'wiring-secret-5d12', MUSE_SDK_PLAYBACK_BIN: helper, MUSE_SDK_CACHE: join(directory, 'cache') });
+  const client = new HongguoDownloadClient({}, { subprocess });
+  t.after(() => client.dispose());
+  assert.equal(client.source.subprocess, subprocess);
+  assert.equal(client.source.withQuality('720p').subprocess, subprocess);
+  client.source.load();
+  const resolved = await globalThis[SDK_HOOK]('7513853095802047513', {});
+  assert.equal(resolved.model.video_list.length, 1);
+  assert.equal((await readFile(seen, 'utf8')).includes('wiring-secret-5d12'), false);
+  assert.equal(new JackotomSource(resolveConfig({})).subprocess, undefined);
 });

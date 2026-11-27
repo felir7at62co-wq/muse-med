@@ -49,19 +49,20 @@ function unavailable(info, failures, transient) {
 
 /** Adapt the upstream catalog to Muse's validated download and recovery pipeline. */
 export class JackotomSource {
-  constructor(config, engine) {
+  constructor(config, engine, subprocess) {
     this.config = config;
     this.engine = engine;
+    this.subprocess = subprocess;
     this.identity = `jackotom:${revision}:${config.quality}`;
   }
   /** Install the SDK hook before the engine loads; without a helper the engine keeps its no-SDK behaviour. */
   load() {
     if (!this.engine) installSdkPlayback({ sdkMaxHeight: this.config.sdkMaxHeight,
-      sdkSourceBudgetMs: this.config.sdkSourceBudgetMs });
+      sdkSourceBudgetMs: this.config.sdkSourceBudgetMs, subprocess: this.subprocess });
     return this.engine ??= require('../upstream/engine.cjs');
   }
   /** Return an independent request source without changing the engine or another request's quality. */
-  withQuality(quality) { return new JackotomSource(Object.freeze({ ...this.config, quality }), this.engine); }
+  withQuality(quality) { return new JackotomSource(Object.freeze({ ...this.config, quality }), this.engine, this.subprocess); }
   async episodes(id, signal) {
     signal.throwIfAborted();
     const data = await this.load().fetchEpisodeList(id, { signal, deadline: Date.now() + this.config.requestTimeoutMs });
