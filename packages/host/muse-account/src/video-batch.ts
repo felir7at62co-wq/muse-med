@@ -307,9 +307,41 @@ function batchView(record: MuseVideoBatchRecord, episode?: string): MuseVideoBat
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
 }
 
-/** The episode number the gateway records, when the episode label is a whole number from 1 to 10000. */
-function episodeNumber(label: string): { episode?: number } {
-  const number = /^\d{1,5}$/u.test(label) ? Number(label) : 0
+const CHINESE_DIGITS: Readonly<Record<string, number>> = {
+  零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+}
+const CHINESE_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1000 }
+
+/** A Chinese numeral from 1 to 10000, such as 十二 or 一百零三; anything else is undefined. */
+function chineseNumber(text: string): number | undefined {
+  if (text === '一万' || text === '万') return 10_000
+  let value = 0, digit = -1
+  for (const char of text) {
+    const next = CHINESE_DIGITS[char]
+    if (next !== undefined) {
+      // Two digits in a row are only valid after 零, as in 一百零三.
+      if (digit > 0) return undefined
+      digit = next
+      continue
+    }
+    const unit = CHINESE_UNITS[char]
+    if (unit === undefined || digit === 0) return undefined
+    value += (digit === -1 ? (unit === 10 && value === 0 ? 1 : Number.NaN) : digit) * unit
+    digit = -1
+  }
+  if (digit > 0) value += digit
+  return Number.isInteger(value) && value >= 1 ? value : undefined
+}
+
+/**
+ * The episode number the gateway records, read from an episode label such as 12, 第012集 or 第十二集; nothing when the
+ * label is not a number from 1 to 10000.
+ * @param label - The episode label the agent planned.
+ * @returns `{ episode }`, or nothing.
+ */
+export function episodeNumber(label: string): { episode?: number } {
+  const core = label.trim().replace(/^第\s*/u, '').replace(/\s*集$/u, '')
+  const number = /^\d{1,5}$/u.test(core) ? Number(core) : chineseNumber(core) ?? 0
   return number >= 1 && number <= 10_000 ? { episode: number } : {}
 }
 
