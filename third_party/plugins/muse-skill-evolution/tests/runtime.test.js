@@ -97,6 +97,21 @@ test('review evidence and catalog keep the complete authored input inside the bu
   assert.doesNotMatch(text, /Y{20}/)
 })
 
+test('catalog summaries take priority over the full text of earlier Skills', () => {
+  const config = Config({ inputMaxChars: 4000 })
+  const job = { source: { sessionId: 's', turn: 1 }, lines: ['User: Keep the correction.'] }
+  const first = { name: 'first-workflow', description: 'Use this workflow.', content: 'Keep evidence. '.repeat(54), owned: true }
+  const second = { name: 'other-workflow', description: 'Other coverage. '.repeat(20), owned: false }
+  const alone = JSON.parse(reviewInput(job, [first], config))
+  assert.equal(alone.skills[0].content, first.content)
+
+  const evidence = JSON.parse(reviewInput(job, [first, second], config))
+  assert.deepEqual(evidence.skills.map(skill => skill.name), [first.name, second.name])
+  assert.equal(evidence.catalogCoverage, 'complete')
+  assert.equal(evidence.omittedSkills, 0)
+  assert.equal(evidence.skills[0].content, undefined)
+})
+
 test('completed root tool work creates a native logged reviewer with the original route and no tools', async t => {
   const f = fixture(); t.after(() => f.runtime.dispose())
   await f.runtime.start(); f.completed(); await f.settle()
@@ -113,6 +128,26 @@ test('completed root tool work creates a native logged reviewer with the origina
   assert.equal(f.proposals.length, 1)
   assert.equal(f.applied.length, 1)
   assert.equal([...f.records.values()][0].state, 'applied')
+})
+
+test('a partially listed catalog cannot support creating a Skill', async t => {
+  const discoveredSkills = Array.from({ length: 12 }, (_, index) => ({
+    name: `catalog-skill-${index}`,
+    description: 'Review source evidence before editing. '.repeat(8),
+    content: 'Read the original evidence.',
+  }))
+  const f = fixture({ inputMaxChars: 4000, discoveredSkills })
+  t.after(() => f.runtime.dispose())
+  await f.runtime.start(); f.completed(); await f.settle()
+
+  const evidence = JSON.parse(f.modelCalls[0].input.content[0].text)
+  assert.ok(evidence.skills.length > 0)
+  assert.equal(evidence.omittedSkills, discoveredSkills.length - evidence.skills.length)
+  assert.ok(evidence.omittedSkills > 0)
+  assert.equal(evidence.catalogCoverage, 'partial')
+  assert.deepEqual(f.proposals, [])
+  assert.deepEqual(f.applied, [])
+  assert.equal([...f.records.values()][0].validation.code, 'incomplete-skill-catalog')
 })
 
 test('pure chat, failed or cancelled work and reviewer children do not trigger paid review', async t => {
@@ -162,11 +197,16 @@ test('reviewer admission refuses a second step after a hallucinated tool call', 
   assert.deepEqual(await admit({ step: 3 }, next), { kind: 'reject' })
 })
 
-test('existing external Skills receive a baseline-bound proposal without automatic application', async t => {
-  const f = fixture({ discoveredSkills: [{ name: 'existing-workflow', description: 'Use this workflow', content: 'Keep the original user requirement.' }],
+test('partial coverage permits a baseline-bound update to a fully included external Skill', async t => {
+  const discoveredSkills = [
+    { name: 'existing-workflow', description: 'Use this workflow', content: 'Keep the original user requirement.' },
+    { name: 'omitted-workflow', description: 'Other coverage. '.repeat(100), content: 'Check other coverage.' },
+  ]
+  const f = fixture({ inputMaxChars: 4000, discoveredSkills,
     reply: JSON.stringify({ action: 'update', name: 'existing-workflow', description: 'Use this workflow', content: 'Keep the original user requirement and verify the final output.', why: 'The user required a final comparison.' }) })
   t.after(() => f.runtime.dispose())
   await f.runtime.start(); f.completed(); await f.settle()
+  assert.equal(JSON.parse(f.modelCalls[0].input.content[0].text).catalogCoverage, 'partial')
   assert.match(f.proposals[0].baseHash, /^[a-f0-9]{64}$/u)
   assert.equal(f.applied.length, 0)
   assert.equal([...f.records.values()][0].state, 'proposed')
