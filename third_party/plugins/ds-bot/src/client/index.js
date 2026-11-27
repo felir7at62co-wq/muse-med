@@ -992,6 +992,19 @@ export function apply(ctx) {
     const result = await remote.describe()
     return result.ok ? result.value : null
   }
+  // Muse: the gateway's connectors (消耗, 剧壳). Their tokens are saved on the web console and stay on the gateway;
+  // this Muse reads only whether each one works and the page that saves it. The last answer is kept for the next
+  // time Settings → Connectors opens.
+  let gatewayConnectors = null
+  actions.gatewayConnectorStates = () => gatewayConnectors
+  actions.gatewayConnectors = async () => {
+    const remote = ctx.get('remote.museAccount')
+    if (remote === undefined || typeof remote.connectorStates !== 'function') return null
+    const result = await remote.connectorStates()
+    if (!result.ok) return null
+    gatewayConnectors = result.value.connectors
+    return gatewayConnectors
+  }
   // Muse: a card for a connection's own key hands the value to the connection's plugin, over the
   // namespace its Settings form writes through. Nothing here keeps the value, and no method reads one back.
   const KEY_NAMESPACES = { jubian: 'remote.jubianToken' }

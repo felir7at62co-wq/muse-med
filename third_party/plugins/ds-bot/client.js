@@ -1070,6 +1070,10 @@ var JA = {
   "Download conversation log": "会話ログをダウンロード",
   "Jubian": "Jubian",
   "Jubian projects, assets and generation tasks": "Jubian のプロジェクト、素材、生成タスク",
+  "Drama spend": "消耗",
+  "Drama shell": "剧壳",
+  "Token expired": "トークンの期限切れ",
+  "Reconnect": "再接続",
   "Open terminal": "ターミナルを開く",
   "New terminal": "新しいターミナル",
   "Close terminal": "ターミナルを閉じる",
@@ -3672,6 +3676,10 @@ var KO = {
   "Download conversation log": "대화 로그 다운로드",
   "Jubian": "Jubian",
   "Jubian projects, assets and generation tasks": "Jubian 프로젝트, 소재, 생성 작업",
+  "Drama spend": "소진",
+  "Drama shell": "剧壳",
+  "Token expired": "토큰 만료",
+  "Reconnect": "다시 연결",
   "Open terminal": "터미널 열기",
   "New terminal": "새 터미널",
   "Close terminal": "터미널 닫기",
@@ -6290,6 +6298,10 @@ var ES = {
   "Download conversation log": "Descargar el registro de la conversación",
   "Jubian": "Jubian",
   "Jubian projects, assets and generation tasks": "Proyectos, recursos y tareas de generación de Jubian",
+  "Drama spend": "Gasto",
+  "Drama shell": "Drama shell",
+  "Token expired": "Token caducado",
+  "Reconnect": "Reconectar",
   "Open terminal": "Abrir terminal",
   "New terminal": "Nueva terminal",
   "Close terminal": "Cerrar terminal",
@@ -8882,6 +8894,10 @@ var FR = {
   "Download conversation log": "Télécharger le journal de la discussion",
   "Jubian": "Jubian",
   "Jubian projects, assets and generation tasks": "Projets, ressources et tâches de génération Jubian",
+  "Drama spend": "Dépenses",
+  "Drama shell": "Drama shell",
+  "Token expired": "Jeton expiré",
+  "Reconnect": "Reconnecter",
   "Open terminal": "Ouvrir le terminal",
   "New terminal": "Nouveau terminal",
   "Close terminal": "Fermer le terminal",
@@ -11484,6 +11500,10 @@ var DE = {
   "Download conversation log": "Chatprotokoll herunterladen",
   "Jubian": "Jubian",
   "Jubian projects, assets and generation tasks": "Jubian-Projekte, Assets und Generierungsaufgaben",
+  "Drama spend": "Ausgaben",
+  "Drama shell": "Drama shell",
+  "Token expired": "Token abgelaufen",
+  "Reconnect": "Neu verbinden",
   "Open terminal": "Terminal öffnen",
   "New terminal": "Neues Terminal",
   "Close terminal": "Terminal schließen",
@@ -14179,6 +14199,10 @@ var ZH = {
   "Download conversation log": "下载会话日志",
   "Jubian": "剧变",
   "Jubian projects, assets and generation tasks": "剧变的项目、素材和生成任务",
+  "Drama spend": "消耗",
+  "Drama shell": "剧壳",
+  "Token expired": "token 已过期",
+  "Reconnect": "重新连接",
   "Open terminal": "打开终端",
   "New terminal": "新建终端",
   "Close terminal": "关闭终端",
@@ -37849,7 +37873,8 @@ button.bt-us-row:hover{background:var(--bt-hover)}
 var import_react54 = require("react");
 var CATEGORIES = [["dev", "Developer"], ["docs", "Docs & files"], ["work", "Work"], ["design", "Design"], ["data", "Data"], ["commerce", "Commerce"], ["search", "Search"]];
 var JUBIAN_SECTION = "jubian";
-var FEATURED = ["jubian", "github", "mail", "notion", "linear", "figma", "slack"];
+var FEATURED = ["jubian", "nexus", "drama-shell", "github", "mail", "notion", "linear", "figma", "slack"];
+var GATEWAY_NAMES = { nexus: "Drama spend", "drama-shell": "Drama shell" };
 var PREVIEW = 6;
 var matches = (query, ...texts2) => query === "" || texts2.join(" ").toLowerCase().includes(query.toLowerCase());
 function useJustConnected(state) {
@@ -37882,10 +37907,39 @@ function useJubian(actions, dsh, view) {
   if (!present) return null;
   return { id: "jubian", name: t("Jubian"), category: "work", about: t("Jubian projects, assets and generation tasks"), state: configured ? "ready" : "off", account: null };
 }
+function useGatewayConnectors(actions, view) {
+  const [states, setStates] = (0, import_react54.useState)(() => actions.gatewayConnectorStates?.() ?? null);
+  (0, import_react54.useEffect)(() => {
+    if (!actions.gatewayConnectors) return void 0;
+    let current2 = true;
+    const read = () => {
+      Promise.resolve(actions.gatewayConnectors()).then((list) => {
+        if (current2 && list) setStates(list);
+      }, () => {
+      });
+    };
+    read();
+    window.addEventListener?.("focus", read);
+    return () => {
+      current2 = false;
+      window.removeEventListener?.("focus", read);
+    };
+  }, [view]);
+  return (states ?? []).filter((entry) => Object.hasOwn(GATEWAY_NAMES, entry.id)).map((entry) => ({
+    id: entry.id,
+    name: t(GATEWAY_NAMES[entry.id]),
+    category: "data",
+    page: entry.page,
+    account: null,
+    state: entry.state === "ready" ? "ready" : entry.state === "none" ? "off" : "error",
+    error: entry.state === "expired" ? t("Token expired") : entry.reason ?? null
+  }));
+}
 function AppIcon({ app, size = 36 }) {
   return (0, import_react54.createElement)("span", { className: "bt-app-icon", style: { width: size, height: size } }, (0, import_react54.createElement)(ConnectorMark, { connector: app }));
 }
 function tileStatus(app) {
+  if (app.page !== void 0 && app.state === "error") return app.error;
   if (app.state === "ready") return app.account ?? null;
   if (app.state === "connecting") return app.pending ? t("Waiting for sign-in…") : t("Connecting…");
   if (app.state === "needs-sign-in") return t("Sign in again");
@@ -37906,6 +37960,7 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
     }).finally(() => setBusy(false));
   };
   const connect = () => {
+    if (app.page !== void 0) return void openPage(app.page);
     const auth = app.auth ?? {};
     if (app.id === "mail" || app.id === "jubian" || auth.kind === "key" || auth.kind === "oauth" && auth.token && !auth.client?.id) return onOpen();
     if (auth.kind === "oauth") {
@@ -37918,9 +37973,9 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
   const ready = app.state === "ready";
   const off = app.state === "off";
   const status = error ? hostText(error) : tileStatus(app);
-  const label = busy ? t("Connecting…") : ready ? t("Connected") : off ? t("Connect") : app.state === "error" ? t("Try again") : app.state === "needs-sign-in" ? t("Sign in again") : t("Open");
+  const label = busy ? t("Connecting…") : ready ? t("Connected") : off ? t("Connect") : app.state === "error" ? app.page !== void 0 ? t("Reconnect") : t("Try again") : app.state === "needs-sign-in" ? t("Sign in again") : t("Open");
   const press = () => {
-    if (off) return connect();
+    if (off || app.page !== void 0 && app.state === "error") return connect();
     if (app.state === "error") return void run2(actions.connectorRetry(app.id));
     return onOpen();
   };
@@ -38022,11 +38077,16 @@ function ConnectorsPage({ roster, actions, dsh }) {
     account: accounts.length === 1 ? accounts[0].address : accounts.length > 1 ? t("{count} accounts", { count: accounts.length }) : null
   };
   const jubian = useJubian(actions, dsh, view);
-  const apps = [mailbox, ...jubian ? [jubian] : [], ...(data.connectors ?? []).filter((c) => c.id !== "mail")];
+  const gateway = useGatewayConnectors(actions, view);
+  const apps = [mailbox, ...jubian ? [jubian] : [], ...gateway, ...(data.connectors ?? []).filter((c) => c.id !== "mail" && !Object.hasOwn(GATEWAY_NAMES, c.id))];
   const connected = apps.filter((app) => app.state !== "off" || app.pending);
   const marks = [...accounts.map((account) => ({ id: `mail-${account.provider}`, name: account.address })), ...connected.filter((app) => app.id !== "mail")];
   const count = accounts.length + connected.filter((app) => app.id !== "mail").length;
-  const open = (id) => setView({ app: id });
+  const open = (id) => {
+    const page = gateway.find((app) => app.id === id)?.page;
+    if (page !== void 0) return void openPage(page);
+    setView({ app: id });
+  };
   const back = () => setView(null);
   const banner = error ? (0, import_react54.createElement)("div", { className: "bt-connector-error bt-connector-banner", role: "alert" }, hostText(error)) : null;
   if (view?.app === "mail") {
@@ -38061,7 +38121,7 @@ function ConnectorsPage({ roster, actions, dsh }) {
     );
   }
   if (view === "connected") {
-    const rows2 = connected.filter((app) => app.id !== "mail" && app.id !== "jubian");
+    const rows2 = connected.filter((app) => app.id !== "mail" && app.id !== "jubian" && app.page === void 0);
     return (0, import_react54.createElement)(
       Subview,
       { title: t("Connected"), onBack: back },
@@ -38071,6 +38131,7 @@ function ConnectorsPage({ roster, actions, dsh }) {
         { className: "bt-set-card bt-connectors-card" },
         count === 0 ? (0, import_react54.createElement)("div", { className: "bt-set-row" }, (0, import_react54.createElement)("span", { className: "bt-set-hint" }, t("No connectors connected"))) : null,
         jubian?.state === "ready" ? (0, import_react54.createElement)(AppTile, { key: "jubian", app: jubian, actions, onOpen: () => open("jubian") }) : null,
+        gateway.filter((app) => app.state !== "off").map((app) => (0, import_react54.createElement)(AppTile, { key: app.id, app, actions, onOpen: () => open(app.id) })),
         rows2.map((app) => (0, import_react54.createElement)(ConnectorRow, { key: app.id, connector: app, actions })),
         accounts.map((account) => (0, import_react54.createElement)(MailAccount, { key: account.id, account, actions, run: run2 })),
         (mail.pending ?? []).map((p) => (0, import_react54.createElement)(MailPending, { key: p.address ?? "google", pending: p })),
@@ -49617,6 +49678,16 @@ function apply(ctx) {
     if (remote === void 0) return null;
     const result = await remote.describe();
     return result.ok ? result.value : null;
+  };
+  let gatewayConnectors = null;
+  actions.gatewayConnectorStates = () => gatewayConnectors;
+  actions.gatewayConnectors = async () => {
+    const remote = ctx.get("remote.museAccount");
+    if (remote === void 0 || typeof remote.connectorStates !== "function") return null;
+    const result = await remote.connectorStates();
+    if (!result.ok) return null;
+    gatewayConnectors = result.value.connectors;
+    return gatewayConnectors;
   };
   const KEY_NAMESPACES = { jubian: "remote.jubianToken" };
   actions.connectionKeySet = async (connection, value) => {

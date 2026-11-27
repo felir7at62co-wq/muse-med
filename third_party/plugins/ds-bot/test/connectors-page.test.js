@@ -371,3 +371,21 @@ test('the Jubian tile leads the page where its plugin runs and opens the plugin\
   assert.ok(pageText().includes('jubian form'))
   assert.equal(tiles().length, 0, 'the form replaces the catalog')
 })
+
+// Muse: the gateway's connectors keep their tokens on the gateway. Their tiles show only the state and open the web
+// page where the token is saved; nothing on this page takes a token.
+test('the gateway connector tiles show their state and open the web page', () => {
+  const page = id => `https://muse.test/console/connectors?c=${id}`
+  const states = [{ id: 'nexus', state: 'none', page: page('nexus') }, { id: 'drama-shell', state: 'expired', page: page('drama-shell') }, { id: 'other', state: 'ready', page: page('other') }]
+  slots.length = 0
+  opened.length = 0
+  renderPage(pageWith(github({}), { gatewayConnectorStates: () => states }))
+  const tile = name => has('bt-app').find(node => flatten(node).join(' ').includes(name))
+  assert.equal(sectionOf(tile('Drama spend')), 'Recommended')
+  assert.equal(has('bt-app').some(node => flatten(node).join(' ').includes('other')), false, 'only known gateway connectors are listed')
+  assert.ok(flatten(tile('Drama shell')).join(' ').includes('Token expired'))
+  assert.equal(collect(n => n.type === 'input' && n.props?.type === 'password').length, 0, 'no token field on this page')
+  click('Connect')
+  click('Reconnect')
+  assert.deepEqual(opened, [page('nexus'), page('drama-shell')])
+})

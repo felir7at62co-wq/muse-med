@@ -7,7 +7,7 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { ConnectorMark, ConnectorRow, MailAccount, MailCatalogRow, MailPending, MailRules, AddMenu, openSignIn, SignInPanel } from './connectors.js'
 import { useMorph } from './motion.js'
-import { reserveWindow } from './open-window.js'
+import { openPage, reserveWindow } from './open-window.js'
 import { ChevronLeftIcon, ChevronRightIcon, CheckIcon, PlusIcon, SearchIcon } from './icons.js'
 import { hostText, t } from './i18n.js'
 
@@ -15,7 +15,10 @@ const CATEGORIES = [['dev', 'Developer'], ['docs', 'Docs & files'], ['work', 'Wo
 // Muse: Jubian is a production channel, not an MCP server. Its tile opens the token form the
 // Jubian plugin registers as a DSH settings section, and the page lists it only where that plugin runs.
 const JUBIAN_SECTION = 'jubian'
-const FEATURED = ['jubian', 'github', 'mail', 'notion', 'linear', 'figma', 'slack']
+const FEATURED = ['jubian', 'nexus', 'drama-shell', 'github', 'mail', 'notion', 'linear', 'figma', 'slack']
+// Muse: the gateway's connectors. Their tokens are saved on the web console and stay on the gateway; a tile only
+// shows whether one works and opens that page in the browser.
+const GATEWAY_NAMES = { nexus: 'Drama spend', 'drama-shell': 'Drama shell' }
 const PREVIEW = 6
 
 const matches = (query, ...texts) => query === '' || texts.join(' ').toLowerCase().includes(query.toLowerCase())
@@ -51,11 +54,31 @@ function useJubian(actions, dsh, view) {
   return { id: 'jubian', name: t('Jubian'), category: 'work', about: t('Jubian projects, assets and generation tasks'), state: configured ? 'ready' : 'off', account: null }
 }
 
+// The gateway connectors' tiles. The states are read again when the page comes back into view or the window
+// regains focus, which is when the person returns from the web page.
+function useGatewayConnectors(actions, view) {
+  const [states, setStates] = useState(() => actions.gatewayConnectorStates?.() ?? null)
+  useEffect(() => {
+    if (!actions.gatewayConnectors) return undefined
+    let current = true
+    const read = () => { Promise.resolve(actions.gatewayConnectors()).then((list) => { if (current && list) setStates(list) }, () => {}) }
+    read()
+    window.addEventListener?.('focus', read)
+    return () => { current = false; window.removeEventListener?.('focus', read) }
+  }, [view])
+  return (states ?? []).filter(entry => Object.hasOwn(GATEWAY_NAMES, entry.id)).map(entry => ({
+    id: entry.id, name: t(GATEWAY_NAMES[entry.id]), category: 'data', page: entry.page, account: null,
+    state: entry.state === 'ready' ? 'ready' : entry.state === 'none' ? 'off' : 'error',
+    error: entry.state === 'expired' ? t('Token expired') : entry.reason ?? null,
+  }))
+}
+
 function AppIcon({ app, size = 36 }) {
   return h('span', { className: 'bt-app-icon', style: { width: size, height: size } }, h(ConnectorMark, { connector: app }))
 }
 
 function tileStatus(app) {
+  if (app.page !== undefined && app.state === 'error') return app.error
   if (app.state === 'ready') return app.account ?? null
   if (app.state === 'connecting') return app.pending ? t('Waiting for sign-in…') : t('Connecting…')
   if (app.state === 'needs-sign-in') return t('Sign in again')
@@ -75,6 +98,7 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
   // Connects in place when no form is needed; a browser sign-in gets its window
   // inside the click so it is not blocked.
   const connect = () => {
+    if (app.page !== undefined) return void openPage(app.page)
     const auth = app.auth ?? {}
     if (app.id === 'mail' || app.id === 'jubian' || auth.kind === 'key' || (auth.kind === 'oauth' && auth.token && !auth.client?.id)) return onOpen()
     if (auth.kind === 'oauth') {
@@ -87,9 +111,9 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
   const ready = app.state === 'ready'
   const off = app.state === 'off'
   const status = error ? hostText(error) : tileStatus(app)
-  const label = busy ? t('Connecting…') : ready ? t('Connected') : off ? t('Connect') : app.state === 'error' ? t('Try again') : app.state === 'needs-sign-in' ? t('Sign in again') : t('Open')
+  const label = busy ? t('Connecting…') : ready ? t('Connected') : off ? t('Connect') : app.state === 'error' ? (app.page !== undefined ? t('Reconnect') : t('Try again')) : app.state === 'needs-sign-in' ? t('Sign in again') : t('Open')
   const press = () => {
-    if (off) return connect()
+    if (off || (app.page !== undefined && app.state === 'error')) return connect()
     if (app.state === 'error') return void run(actions.connectorRetry(app.id))
     return onOpen()
   }
@@ -159,11 +183,16 @@ export function ConnectorsPage({ roster, actions, dsh }) {
     account: accounts.length === 1 ? accounts[0].address : accounts.length > 1 ? t('{count} accounts', { count: accounts.length }) : null,
   }
   const jubian = useJubian(actions, dsh, view)
-  const apps = [mailbox, ...(jubian ? [jubian] : []), ...(data.connectors ?? []).filter(c => c.id !== 'mail')]
+  const gateway = useGatewayConnectors(actions, view)
+  const apps = [mailbox, ...(jubian ? [jubian] : []), ...gateway, ...(data.connectors ?? []).filter(c => c.id !== 'mail' && !Object.hasOwn(GATEWAY_NAMES, c.id))]
   const connected = apps.filter(app => app.state !== 'off' || app.pending)
   const marks = [...accounts.map(account => ({ id: `mail-${account.provider}`, name: account.address })), ...connected.filter(app => app.id !== 'mail')]
   const count = accounts.length + connected.filter(app => app.id !== 'mail').length
-  const open = id => setView({ app: id })
+  const open = (id) => {
+    const page = gateway.find(app => app.id === id)?.page
+    if (page !== undefined) return void openPage(page)
+    setView({ app: id })
+  }
   const back = () => setView(null)
   const banner = error ? h('div', { className: 'bt-connector-error bt-connector-banner', role: 'alert' }, hostText(error)) : null
 
@@ -186,11 +215,12 @@ export function ConnectorsPage({ roster, actions, dsh }) {
       shown.about ? h('p', { className: 'bt-app-about' }, t(shown.about)) : null)
   }
   if (view === 'connected') {
-    const rows = connected.filter(app => app.id !== 'mail' && app.id !== 'jubian')
+    const rows = connected.filter(app => app.id !== 'mail' && app.id !== 'jubian' && app.page === undefined)
     return h(Subview, { title: t('Connected'), onBack: back }, banner,
       h('div', { className: 'bt-set-card bt-connectors-card' },
         count === 0 ? h('div', { className: 'bt-set-row' }, h('span', { className: 'bt-set-hint' }, t('No connectors connected'))) : null,
         jubian?.state === 'ready' ? h(AppTile, { key: 'jubian', app: jubian, actions, onOpen: () => open('jubian') }) : null,
+        gateway.filter(app => app.state !== 'off').map(app => h(AppTile, { key: app.id, app, actions, onOpen: () => open(app.id) })),
         rows.map(app => h(ConnectorRow, { key: app.id, connector: app, actions })),
         accounts.map(account => h(MailAccount, { key: account.id, account, actions, run })),
         (mail.pending ?? []).map(p => h(MailPending, { key: p.address ?? 'google', pending: p })),
