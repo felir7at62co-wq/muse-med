@@ -34,6 +34,9 @@ import { mountMuseSecretRedaction } from './secret-redaction.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
+import { MuseNexusSpend } from './nexus.ts'
+import { MuseConnectorClient } from './connectors.ts'
+import { mountMuseConnectorTools } from './connector-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { bindUrlHost, normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
@@ -221,6 +224,27 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
+  /**
+   * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
+   * `drama_spend_query`, `drama_script_search` and `drama_script_download` tools. Tokens stay on the gateway.
+   */
+  readonly connectors: boolean
+  /** Deadline for one connector read and its complete reply. */
+  readonly connectorRequestTimeoutMs: number
+  /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
+  readonly connectorMaxReplyBytes: number
+  /** How long a cached settled day of drama spend is used before the gateway is asked again. */
+  readonly nexusSettledTtlMs: number
+  /** Most days one `drama_spend_query` call asks the gateway for. */
+  readonly nexusFetchDaysPerQuery: number
+  /** Slash-separated folder inside the Session working directory that `drama_script_download` saves scripts under, one folder per drama. */
+  readonly connectorScriptDirectory: string
+  /** Largest script file one download accepts. */
+  readonly connectorMaxScriptBytes: number
+  /** Most script files one download saves. */
+  readonly connectorMaxScriptFiles: number
+  /** Deadline for downloading one script file. */
+  readonly connectorDownloadTimeoutMs: number
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */
@@ -320,6 +344,15 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   generationRecords: Schema.boolean().default(true),
+  connectors: Schema.boolean().default(false),
+  connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  connectorMaxReplyBytes: Schema.number().step(1).min(1024).max(67_108_864).default(16_777_216),
+  nexusSettledTtlMs: Schema.number().step(1).min(0).max(2_592_000_000).default(86_400_000),
+  nexusFetchDaysPerQuery: Schema.number().step(1).min(1).max(92).default(31),
+  connectorScriptDirectory: Schema.string().pattern(/^[^/\\.][^/\\]*(?:\/[^/\\.][^/\\]*)*$/u).default('剧本库/剧壳'),
+  connectorMaxScriptBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(52_428_800),
+  connectorMaxScriptFiles: Schema.number().step(1).min(1).max(2000).default(300),
+  connectorDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(300_000),
   administrators: Schema.boolean().default(true),
   maskSignInToken: Schema.boolean().default(true),
   maskCredentialRefs: Schema.array(Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u)).default([]),
@@ -531,6 +564,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { reads.dispose() }, 'muse-account: stop generation reads')
     generationRecords = reads
   }
+  let connectors: MuseConnectorClient | undefined
+  if (config.connectors) {
+    const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
+    ctx.effect(() => () => { client.dispose() }, 'muse-account: stop connector reads')
+    const spend = new MuseNexusSpend(client, { directory: join(accountHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs, fetchDaysPerQuery: config.nexusFetchDaysPerQuery })
+    mountMuseConnectorTools(ctx, spend, client, {
+      scriptDirectory: config.connectorScriptDirectory, maxScriptBytes: config.connectorMaxScriptBytes,
+      maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs })
+    connectors = client
+  }
   let administrators: MuseAdministratorsClient | undefined
   if (config.administrators) {
     const roles = new MuseAdministratorsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.adminRequestTimeoutMs })
@@ -541,6 +585,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     browserLogin, asr, models, feedback, voiceSlots,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
-    ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }) })
+    ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
+    ...(connectors === undefined ? {} : { connectors }) })
   await service.await()
 }

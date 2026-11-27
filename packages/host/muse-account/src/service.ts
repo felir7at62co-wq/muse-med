@@ -13,6 +13,7 @@ import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
 import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { MuseConnectorError, MUSE_CONNECTORS, type MuseConnectorClient, type MuseConnectorId } from './connectors.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
@@ -27,7 +28,7 @@ import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAd
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
 type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details'>
@@ -62,6 +63,8 @@ export interface MuseAccountServiceOptions {
   readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'estimate' | 'models'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
+  /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
+  readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
 }
 
 /** Ratios a video batch takes (the gateway's list). */
@@ -90,6 +93,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly generationRecords: MuseAccountServiceOptions['generationRecords']
   private readonly generation: MuseAccountServiceOptions['generation']
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
+  private readonly connectors: MuseAccountServiceOptions['connectors']
 
   /**
    * @param ctx - Host context owning the service.
@@ -112,6 +116,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.generationRecords = options.generationRecords
     this.generation = options.generation
     this.videoBatches = options.videoBatches
+    this.connectors = options.connectors
     ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
 
@@ -203,6 +208,26 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('dataCollector')
   async dataCollector(): Promise<MuseDataCollector> {
     return await this.withData(data => data.collector())
+  }
+
+  /**
+   * Whether this person's gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.
+   * @returns One state per connector, each with the web page where its token is saved.
+   */
+  @Remote('connectorStates')
+  async connectorStates(): Promise<MuseConnectorStates> {
+    if (!this.connectors) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
+    const client = this.connectors
+    try {
+      const listed = new Map((await client.states()).map(entry => [entry.id, entry]))
+      return { connectors: MUSE_CONNECTORS.map((id: MuseConnectorId) => {
+        const entry = listed.get(id)
+        return { id, state: entry?.state ?? 'none', page: client.pageUrl(id), ...entry?.reason == null ? {} : { reason: entry.reason } }
+      }) }
+    } catch (error) {
+      const code = error instanceof MuseConnectorError ? error.code : 'unavailable'
+      throw new RemoteError(`muse-connector/${code}`, `Muse connectors: ${code}`, {})
+    }
   }
 
   private async withData<Result>(read: (data: NonNullable<MuseAccountServiceOptions['data']>) => Promise<Result>): Promise<Result> {

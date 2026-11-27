@@ -539,6 +539,18 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/unavailable': { readonly reason?: string }
     'muse-gen/upload-failed': { readonly reason?: string }
     'muse-gen/file-too-large': { readonly reason?: string }
+    'muse-connector/sign-in-required': {}
+    'muse-connector/not-connected': {}
+    'muse-connector/expired': {}
+    'muse-connector/not-configured': {}
+    'muse-connector/upstream-failed': {}
+    'muse-connector/rate-limited': {}
+    'muse-connector/invalid-input': {}
+    'muse-connector/forbidden': {}
+    'muse-connector/not-found': {}
+    'muse-connector/invalid-response': {}
+    'muse-connector/timeout': {}
+    'muse-connector/unavailable': {}
     'muse-admin/sign-in-required': {}
     'muse-admin/administrator-required': {}
     'muse-admin/console-unavailable': {}
@@ -912,4 +924,18 @@ export interface MuseAdministratorConfirmRequest {
 export interface MuseAdministratorChange {
   readonly id: string
   readonly admin: boolean
+}
+
+/** The gateway's connectors for this person, as Settings → Connectors shows them. */
+export interface MuseConnectorStates {
+  readonly connectors: ReadonlyArray<{
+    /** `nexus` (消耗) or `drama-shell` (剧壳). */
+    readonly id: 'nexus' | 'drama-shell'
+    /** `none` no token saved, `ready` working, `expired` the upstream refused it, `failed` the last test failed. */
+    readonly state: 'none' | 'ready' | 'expired' | 'failed'
+    /** The web console page where this person saves the token. */
+    readonly page: string
+    /** The gateway's short Chinese reason for `failed`. */
+    readonly reason?: string
+  }>
 }

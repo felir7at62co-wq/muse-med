@@ -1,0 +1,200 @@
+/**
+ * Connector reads through the company gateway: 消耗 (nexus drama ad spend) and 剧壳 (the Jubian drama-shell library).
+ * Each person saves their own connector token on the web console; the gateway keeps it encrypted, attaches it to the
+ * upstream call and records the call. This client only carries the signed-in Muse login, so the desktop never holds
+ * a connector token and no reply carries one.
+ */
+import { z } from 'zod'
+import { museGatewayOrigin } from './gateway.ts'
+import { readMuseSession } from './session.ts'
+
+/** Connectors the gateway proxies. */
+export const MUSE_CONNECTORS = ['nexus', 'drama-shell'] as const
+/** One connector id. */
+export type MuseConnectorId = typeof MUSE_CONNECTORS[number]
+
+/** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. */
+export type MuseConnectorFailure =
+  | 'sign-in-required' | 'not-connected' | 'expired' | 'not-configured' | 'upstream-failed' | 'rate-limited'
+  | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable'
+
+/** Coded connector failure with the gateway's reason where it gave one. */
+export class MuseConnectorError extends Error {
+  /**
+   * @param code - Fixed failure category.
+   * @param reason - The gateway's short Chinese sentence, when it gave one.
+   */
+  constructor(readonly code: MuseConnectorFailure, readonly reason?: string) {
+    super(`Muse connector: ${code}`)
+  }
+}
+
+/** Gateway origin, private session file and request bounds. */
+export interface MuseConnectorClientOptions {
+  readonly baseUrl: string
+  readonly sessionFile: string
+  readonly requestTimeoutMs: number
+  readonly maxReplyBytes: number
+  readonly fetcher?: typeof fetch
+}
+
+const text = (max: number) => z.string().max(max)
+const instant = z.union([z.number().int().nonnegative(), z.string().max(40)]).nullish()
+const money = z.number()
+const state = z.object({ id: text(40), state: z.enum(['none', 'ready', 'expired', 'failed']), checked_at: instant, reason: text(200).nullish() })
+const states = z.object({ connectors: z.array(state).max(20) })
+const row = z.object({
+  drama: text(200), online: text(200), type: text(200), total: money,
+  sphd: money, sphmp: money, sphgx: money, adq: money, jl: money,
+})
+const day = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u), rows: z.array(row).max(200_000),
+  summary: z.object({ matches: z.boolean().nullable(), detail_total: money.nullish(), summary_total: money.nullish() }).nullish(),
+  fetched_at: instant, intraday: z.boolean(), cached: z.boolean().nullish(),
+})
+const id = z.union([z.number().int().nonnegative(), text(64)])
+const shellDrama = z.object({ id, name: text(300), episodes: z.number().int().nonnegative().nullish(), status: text(60).nullish(),
+  market: text(60).nullish(), summary: text(4000).nullish(), group: text(200).nullish() })
+const search = z.object({ items: z.array(shellDrama).max(200), page: z.number().int().positive(), has_more: z.boolean() })
+const script = z.object({ id, name: text(300), bytes: z.number().int().nonnegative().nullish(), episode: z.number().int().nullish() })
+const scripts = z.object({ items: z.array(script).max(2000) })
+const link = z.object({ url: z.url().max(8192), expires_at: instant })
+
+/** One connector's state for this person. */
+export type MuseConnectorState = z.infer<typeof state>
+/** One day of nexus drama spend. */
+export type MuseNexusDay = z.infer<typeof day>
+/** One drama in the 剧壳 library. */
+export type MuseShellDrama = z.infer<typeof shellDrama>
+/** One 剧壳 search page. */
+export type MuseShellSearch = z.infer<typeof search>
+/** Script files of one 剧壳 drama. */
+export type MuseShellScripts = z.infer<typeof scripts>
+/** A signed link to one script file. */
+export type MuseShellLink = z.infer<typeof link>
+
+const CODES: Record<string, MuseConnectorFailure> = {
+  connector_expired: 'expired', connector_not_connected: 'not-connected', connector_upstream_failed: 'upstream-failed',
+  rate_limited: 'rate-limited', connector_not_configured: 'not-configured', invalid_request: 'invalid-input', forbidden: 'forbidden', not_found: 'not-found',
+}
+
+function byStatus(status: number): MuseConnectorFailure {
+  if (status === 401 || status === 303) return 'sign-in-required'
+  if (status === 400) return 'invalid-input'
+  if (status === 403) return 'forbidden'
+  if (status === 404) return 'not-found'
+  if (status === 429) return 'rate-limited'
+  if (status === 503) return 'not-configured'
+  return 'unavailable'
+}
+
+/** Reads of the gateway's connector proxy as the account whose Muse login is saved on this computer. */
+export class MuseConnectorClient {
+  private readonly origin: string
+  private readonly stop = new AbortController()
+
+  /** @param options - Product origin, private account file and request bounds. */
+  constructor(private readonly options: MuseConnectorClientOptions) {
+    this.origin = museGatewayOrigin(options.baseUrl)
+  }
+
+  /**
+   * The web console page where this person saves a connector's token.
+   * @param connector - Connector to open, or all of them.
+   * @returns Absolute page address on the product origin.
+   */
+  pageUrl(connector?: MuseConnectorId | 'jubian'): string {
+    return `${this.origin}/console/connectors${connector === undefined ? '' : `?c=${connector}`}`
+  }
+
+  /**
+   * Whether each connector holds a working token for this person.
+   * @returns One state per connector the gateway offers.
+   */
+  async states(): Promise<MuseConnectorState[]> {
+    return (await this.read('/api/muse/connectors', states)).connectors
+  }
+
+  /**
+   * Every drama's spend on one Beijing date.
+   * @param date - `YYYY-MM-DD`.
+   * @returns The day's rows, nexus' own summary check and when it was fetched.
+   */
+  async nexusDay(date: string): Promise<MuseNexusDay> {
+    const value = await this.read(`/api/muse/connectors/nexus/day?${new URLSearchParams({ date })}`, day)
+    if (value.date !== date) throw new MuseConnectorError('invalid-response')
+    return value
+  }
+
+  /**
+   * Search the 剧壳 library by drama name.
+   * @param keyword - Words in the drama name.
+   * @param page - Page from 1.
+   * @returns One page of dramas.
+   */
+  async shellSearch(keyword: string, page: number): Promise<MuseShellSearch> {
+    return await this.read(`/api/muse/connectors/drama-shell/search?${new URLSearchParams({ keyword, page: String(page) })}`, search)
+  }
+
+  /**
+   * Script files of one 剧壳 drama.
+   * @param dramaId - 剧壳 drama id.
+   * @returns The drama's script files.
+   */
+  async shellScripts(dramaId: string): Promise<MuseShellScripts> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/scripts`, scripts)
+  }
+
+  /**
+   * A short-lived signed link to one script file; the gateway refuses files that are not scripts.
+   * @param fileId - 剧壳 file id.
+   * @returns The link and when it expires.
+   */
+  async shellFileUrl(fileId: string): Promise<MuseShellLink> {
+    return await this.read(`/api/muse/connectors/drama-shell/files/${encodeURIComponent(fileId)}/url`, link)
+  }
+
+  /** Abort requests still running. */
+  dispose(): void {
+    this.stop.abort()
+  }
+
+  private async read<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+    let session
+    try { session = await readMuseSession(this.options.sessionFile, this.origin) }
+    catch (_error) { throw new MuseConnectorError('unavailable') }
+    if (session === null) throw new MuseConnectorError('sign-in-required')
+    const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
+    let response: Response
+    try {
+      response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
+        redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
+        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json' },
+      })
+    } catch (_error) {
+      throw new MuseConnectorError(timeout.aborted ? 'timeout' : 'unavailable')
+    }
+    let value: unknown
+    try {
+      const declared = Number(response.headers.get('content-length'))
+      if (Number.isFinite(declared) && declared > this.options.maxReplyBytes) throw new MuseConnectorError('invalid-response')
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength > this.options.maxReplyBytes) throw new MuseConnectorError('invalid-response')
+      value = bytes.byteLength === 0 ? undefined : JSON.parse(new TextDecoder().decode(bytes))
+    } catch (error) {
+      if (!response.ok) throw new MuseConnectorError(byStatus(response.status))
+      if (error instanceof MuseConnectorError) throw error
+      throw new MuseConnectorError(timeout.aborted ? 'timeout' : 'invalid-response')
+    }
+    if (!response.ok) {
+      const body = value as { code?: unknown; reason?: unknown } | undefined
+      const named = typeof body?.code === 'string' ? CODES[body.code] : undefined
+      const reason = typeof body?.reason === 'string' && body.reason.length <= 200 ? body.reason : undefined
+      throw new MuseConnectorError(named ?? byStatus(response.status), reason)
+    }
+    const parsed = schema.safeParse(value)
+    if (!parsed.success) throw new MuseConnectorError('invalid-response')
+    if (JSON.stringify(parsed.data).includes(session.cookie.slice(session.cookie.indexOf('=') + 1))) throw new MuseConnectorError('invalid-response')
+    return parsed.data
+  }
+}

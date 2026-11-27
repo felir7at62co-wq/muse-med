@@ -599,7 +599,7 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
     return Response.json({ state: 'online', label: '已连接', message: '' })
   }))
   ctx.loader.builtins['data-account'] = { inject: accountInject, Config, apply }
-  const id = await ctx.loader.create({ name: 'cordis:data-account', config: { baseUrl, accountHome: home, dataStation: true, dataStationPath: '/station/data' } })
+  const id = await ctx.loader.create({ name: 'cordis:data-account', config: { baseUrl, accountHome: home, dataStation: true, dataStationPath: '/station/data', connectors: true } })
   await ctx.loader.await()
   const plugin = ctx.loader.resolve(id).fiber
   if (plugin === undefined) throw Error('Account plugin fiber was not created')
@@ -611,9 +611,12 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   expect(requests[0]?.headers.has('origin')).toBe(false)
   expect(ctx.tools.get('data_station_search')?.deferLoading).toBe(true)
   expect(ctx.tools.get('data_station_requeue')?.deferLoading).toBe(true)
+  for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download']) expect(ctx.tools.get(name)?.deferLoading).toBe(true)
+  expect(Config({ baseUrl }).connectors).toBe(false)
   await plugin.dispose()
   expect(ctx.tools.get('data_station_search')).toBeUndefined()
   expect(ctx.tools.get('data_station_requeue')).toBeUndefined()
+  for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download']) expect(ctx.tools.get(name)).toBeUndefined()
 })
 
 it('keeps the data-station Douyin tool opt-in and validates its route prefix and bounds', () => {

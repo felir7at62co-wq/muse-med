@@ -13,6 +13,7 @@ import { MuseAdministratorError } from '../src/administrators.ts'
 import { MuseDataError } from '../src/data-station.ts'
 import { MuseGenerationError } from '../src/generation.ts'
 import { MuseGenerationRecordsError } from '../src/generation-records.ts'
+import { MuseConnectorError } from '../src/connectors.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
@@ -277,7 +278,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -317,7 +318,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'connectorStates', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -645,4 +646,24 @@ it.each([
   expect(changes).not.toHaveBeenCalled()
   if (failure === undefined) expect(warn).not.toHaveBeenCalled()
   else expect(warn).toHaveBeenCalledWith('Muse login could not be confirmed after the desktop connection was refused', expect.objectContaining({ code: 'muse-account/gateway-unavailable' }))
+})
+
+it('reports the gateway connectors with their web pages, and maps refusals to fixed codes', async () => {
+  const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
+    details: async () => { throw new Error('Unused fixture details') } }
+  const states = vi.fn(async () => [{ id: 'drama-shell', state: 'expired' as const, checked_at: 1 }, { id: 'jubian', state: 'ready' as const }])
+  const connectors = { states, pageUrl: (id?: string) => `https://muse.test/console/connectors?c=${id}` }
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, connectors })
+  const service = context.get('museAccount') as MuseAccountService
+  expect(await service.connectorStates()).toEqual({ connectors: [
+    { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
+    { id: 'drama-shell', state: 'expired', page: 'https://muse.test/console/connectors?c=drama-shell' },
+  ] })
+  states.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
+  await expect(service.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/sign-in-required', details: {} })
+  const without = new Context(); contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
 })

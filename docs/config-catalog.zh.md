@@ -3016,7 +3016,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:66`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:69`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3178,6 +3178,27 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
+  /**
+   * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
+   * `drama_spend_query`, `drama_script_search` and `drama_script_download` tools. Tokens stay on the gateway.
+   */
+  readonly connectors: boolean
+  /** Deadline for one connector read and its complete reply. */
+  readonly connectorRequestTimeoutMs: number
+  /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
+  readonly connectorMaxReplyBytes: number
+  /** How long a cached settled day of drama spend is used before the gateway is asked again. */
+  readonly nexusSettledTtlMs: number
+  /** Most days one `drama_spend_query` call asks the gateway for. */
+  readonly nexusFetchDaysPerQuery: number
+  /** Slash-separated folder inside the Session working directory that `drama_script_download` saves scripts under, one folder per drama. */
+  readonly connectorScriptDirectory: string
+  /** Largest script file one download accepts. */
+  readonly connectorMaxScriptBytes: number
+  /** Most script files one download saves. */
+  readonly connectorMaxScriptFiles: number
+  /** Deadline for downloading one script file. */
+  readonly connectorDownloadTimeoutMs: number
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */

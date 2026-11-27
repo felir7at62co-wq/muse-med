@@ -2781,6 +2781,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Its state, label and message.',
       },
       {
+        signature: '@Remote(\'connectorStates\') async connectorStates(): Promise<MuseConnectorStates>',
+        description: 'Whether this person\'s gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.',
+        parameters: [],
+        returns: 'One state per connector, each with the web page where its token is saved.',
+      },
+      {
         signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
         description: 'Company services and model routes, as the signed-in administrator.',
         parameters: [],
@@ -9478,6 +9484,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseBrowserLoginResult',
     declaration: 'export type MuseBrowserLoginResult = {\n    readonly state: \'pending\' | \'expired\' | \'cancelled\';\n} | {\n    readonly state: \'signed-in\';\n    readonly status: Extract<MuseAccountStatus, {\n        readonly state: \'signed-in\';\n    }>;\n};',
+  },
+  {
+    name: 'MuseConnectorStates',
+    declaration: 'export interface MuseConnectorStates {\n    readonly connectors: ReadonlyArray<{\n        readonly id: \'nexus\' | \'drama-shell\';\n        readonly state: \'none\' | \'ready\' | \'expired\' | \'failed\';\n        readonly page: string;\n        readonly reason?: string;\n    }>;\n}',
   },
   {
     name: 'MuseDataBoards',

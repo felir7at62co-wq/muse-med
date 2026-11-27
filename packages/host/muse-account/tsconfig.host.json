@@ -48,7 +48,10 @@
     "src/generation-tools.ts",
     "src/video-batch.ts",
     "src/video-tools.ts",
-    "src/generation-records.ts"
+    "src/generation-records.ts",
+    "src/connectors.ts",
+    "src/nexus.ts",
+    "src/connector-tools.ts"
   ],
   "references": [
     {

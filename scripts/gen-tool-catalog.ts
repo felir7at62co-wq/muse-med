@@ -96,6 +96,7 @@ import * as ToolVideoInspect from '@deepseek-ai/dsh-tool-video-inspect'
 import { Config as MuseAccountConfig, mountMuseFeedbackTools, type MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { mountMuseDouyinTools } from '../packages/host/muse-account/src/douyin-tools.ts'
 import { mountMuseDataTools } from '../packages/host/muse-account/src/data-tools.ts'
+import { mountMuseConnectorTools } from '../packages/host/muse-account/src/connector-tools.ts'
 import * as ToolShotScript from '@deepseek-ai/dsh-tool-shot-script'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
 import SettingsForms from '@deepseek-ai/dsh-settings'
@@ -263,8 +264,11 @@ const TOOL_PACKAGES: ToolPackage[] = [
       douyin_download: 'packages/host/muse-account/src/douyin-tools.ts',
       data_station_search: 'packages/host/muse-account/src/data-tools.ts',
       data_station_requeue: 'packages/host/muse-account/src/data-tools.ts',
+      drama_spend_query: 'packages/host/muse-account/src/connector-tools.ts',
+      drama_script_search: 'packages/host/muse-account/src/connector-tools.ts',
+      drama_script_download: 'packages/host/muse-account/src/connector-tools.ts',
     },
-    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search and data_station_requeue'],
+    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search and data_station_requeue', 'connector tokens saved on the web console for drama_spend_query, drama_script_search and drama_script_download'],
     writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member'],
     mount(ctx) {
       // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
@@ -279,9 +283,13 @@ const TOOL_PACKAGES: ToolPackage[] = [
       const offline = () => Promise.reject(new Error('Catalog collection cannot reach the data station'))
       mountMuseDataTools(ctx, { works: offline, rush: offline },
         { pageSize: defaults.dataSearchPageSize })
+      const gateway = () => Promise.reject(new Error('Catalog collection cannot reach the gateway connectors'))
+      mountMuseConnectorTools(ctx, { query: gateway }, { shellSearch: gateway, shellScripts: gateway, shellFileUrl: gateway },
+        { scriptDirectory: defaults.connectorScriptDirectory, maxScriptBytes: defaults.connectorMaxScriptBytes,
+          maxScriptFiles: defaults.connectorMaxScriptFiles, downloadTimeoutMs: defaults.connectorDownloadTimeoutMs })
       return Promise.resolve()
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member.',
+    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',

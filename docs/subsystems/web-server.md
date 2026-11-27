@@ -253,6 +253,12 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('dataCollector') async dataCollector(): Promise<MuseDataCollector>
 
 /**
+ * Whether this person's gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.
+ * @returns One state per connector, each with the web page where its token is saved.
+ */
+@Remote('connectorStates') async connectorStates(): Promise<MuseConnectorStates>
+
+/**
  * Company services and model routes, as the signed-in administrator.
  * @returns Service states and the last 24 hours of each model route.
  */

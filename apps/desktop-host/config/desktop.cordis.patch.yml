@@ -237,6 +237,8 @@
         douyinDownloadTool: true
         # The 数据 drawer tab reads rankings and the 储备看板 as the signed-in member.
         dataStation: true
+        # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
+        connectors: true
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
         # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.

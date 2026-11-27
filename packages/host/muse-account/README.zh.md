@@ -122,6 +122,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `generationRecords` 后，`museAccount` 远程方法 `generationJobs` 从公司管理台 `adminConsolePath` + `/generations` 读一页已登录账号的图片和视频生成记录，令牌放在 `X-Muse-Account-Token` 中；它原样转交筛选参数 `state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`，该账号能看谁的记录由管理台判定。启用 `generationTools` 后，`generationJob` 读一个任务的实时状态，`generationMedia` 要 1–120 个产出的链接（`size` 为 `thumb` 或 `full`），每个链接只对一个文件有效，最长一小时；两者都经过与工具相同的网关客户端。记录行只带产出编号，不带链接；链接只出现在 `generationMedia` 的回答里，从不保存。来自他人 Peer 的调用得到 `muse-gen/forbidden`，产品没有提供的读取得到 `muse-gen/not-offered`；其他失败以固定的 `muse-gen/*` 代码返回，服务器给了中文短句时放在 `reason` 中。启用 `generationTools` 后，`videoModels` 列出网关的视频模型及其价格、状态和可选项，`videoEstimate` 按标量改动（模型、清晰度、画幅、声音、集数范围）给一个待确认的视频批次重新估价，不保存也不询问，`videoBatch` 按集读一个批次（指定一集时带该集的镜头和产出编号）；三者读的是和工具同一份视频批次，失败同样是 `muse-gen/*` 代码。
 
+启用 `connectors` 后，`museAccount` 远程方法 `connectorStates` 报告这个人在网关上的连接器：消耗（`nexus`，nexus 后台的剧目投放消耗）和剧壳（`drama-shell`，剧变的剧壳资源库），状态是 `none`、`ready`、`expired` 或 `failed`，每个带上存 token 的管理台网页（`/console/connectors?c=<id>`）；设置 → 连接器显示它们并打开那个网页。每个人的 token 在那个网页上存，由网关加密保管，网关代调上游时带上它并记下每一次调用；这个包只带 Muse 登录（会话 cookie 加主站 `Origin`，跟生成一样），从不保存、记录或返回连接器 token。同一个开关注册三个延迟加载的工具。`drama_spend_query` 用网关的逐日回答（`/api/muse/connectors/nexus/day`）拼出最长 92 个北京日的时间段，每次最多向网关要 `nexusFetchDaysPerQuery` 天，昨天以前的已结算日存在账号目录里 `nexusSettledTtlMs`，之后再取到的不一样时把旧的挪到一边，遇到第一个拒绝就停；它报告各渠道、两组渠道和受众（微信系是下沉熟龄男女，巨量是全年龄段）、各剧目类型的合计，每天一条（今天标盘中），排好的剧，没读到的日子和原因，以及跟 nexus 汇总的核对。`drama_script_search` 按剧名在剧壳里找剧。`drama_script_download` 把一部剧的剧本文件（只下剧本）存到工作区的 `connectorScriptDirectory/<剧名>/`，不覆盖已有文件，受 `connectorMaxScriptFiles`、`connectorMaxScriptBytes` 和 `connectorDownloadTimeoutMs` 限制；签名链接只在工具里用。上游回 401 时网关把连接器标成已过期，工具回复请用户到 设置 → 连接器 重新连接。
+
 `action: download` 按 URL、分享文本或 `aweme_id` 排队一个作品，或按 `mix_id`、`douyin.com/collection/<编号>` 链接排队一个合集的全部剧集。`v.douyin.com` 分享短链在 `douyinLinkTimeoutMs` 内读取一次重定向解析，不读取正文，也不携带任何账号凭据。`action: query` 只读取已有记录、不提交；`action: quota` 报告可用状态以及数据站网页与 Muse 共用的每日额度。`wait_seconds` 取 0 至 `douyinMaxWaitSeconds`，按 `douyinPollIntervalMs` 轮询记录，直到每个作品为 `done` 或 `failed`；取消会结束等待。一次查询最多请求 `douyinListLimit` 条记录。结果列出每个作品的状态，完成时附公开存储地址；私有模式的记录会读取签名地址与 `expiresAt`。这些地址不是本地文件。数据站不会重复下载已排队或已保存的作品，再次提交失败的作品会重新排队。固定代码报告登录、成员名单、每日额度、数据站可用性、账号变化、提交未确认、超时与取消，不包含数据站响应文本。每次请求都会复核调用开始时捕获的登录修订。
 
 ### 共享声线登记
@@ -223,6 +225,15 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |
 | `generationRecords` | `true` | 提供 `generationJobs`：从管理台副本读已登录账号的生成记录，时限为 `adminRequestTimeoutMs`。 |
+| `connectors` | `false` | 通过 `connectorStates` 报告网关连接器，并注册 `drama_spend_query`、`drama_script_search` 和 `drama_script_download`；桌面启用。 |
+| `connectorRequestTimeoutMs` | 60000 | 一次连接器读取及其完整回复的时限。 |
+| `connectorMaxReplyBytes` | 16777216 | 一次连接器读取（比如一天的剧目消耗）接受的最大完整 JSON 回复。 |
+| `nexusSettledTtlMs` | 86400000 | 缓存的已结算日剧目消耗用多久后再问网关。 |
+| `nexusFetchDaysPerQuery` | 31 | 一次 `drama_spend_query` 最多向网关要几天，范围 1–92。 |
+| `connectorScriptDirectory` | `剧本库/剧壳` | 剧本存到工作区里的哪个文件夹（斜杠分隔），每部剧一个子文件夹。 |
+| `connectorMaxScriptBytes` | 52428800 | 一次下载接受的最大剧本文件。 |
+| `connectorMaxScriptFiles` | 300 | 一次下载最多存几个剧本文件。 |
+| `connectorDownloadTimeoutMs` | 300000 | 下载一个剧本文件的时限。 |
 | `maskSignInToken` | `true` | 在每个工具结果被记录或发送给模型之前，替换保存的 Muse 登录令牌。 |
 | `maskSignInToken` | `true` | 在每个工具结果被记录或发送给模型之前，替换保存的 Muse 登录令牌和保存的密钥。 |
 | `maskCredentialRefs` | `[]` | 其保存值也要遮掉的凭据引用。为某个产品功能保存的引用，由挂载该功能的 profile 在这里列出。 |
@@ -294,7 +305,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### What the model sees
 
-模型请求使用选定的账号提供方与模型。可选账号搜索通过原有 `web_search` 工具返回校验过的来源。启用 `douyinDownloadTool` 时，延迟加载的 [`douyin_download`](../../../docs/tool-catalog.zh.md#deepseek-aidsh-muse-account) schema 以中文描述数据站抖音下载；结果包含作品状态、公开存储地址和固定失败代码。启用 `dataStation` 时，延迟加载的 `data_station_search` schema 以中文描述全收录搜索；一页结果是最多 `dataSearchPageSize` 部作品的紧凑 JSON。本包不提供账号状态或知识库工具 schema。密码和 cookie 不进入工具参数及结果。模型图片预算超出时，已组合的图片卸载执行器会记录最早图片的占位文字；模型仍可重新读取原附件。
+模型请求使用选定的账号提供方与模型。可选账号搜索通过原有 `web_search` 工具返回校验过的来源。启用 `douyinDownloadTool` 时，延迟加载的 [`douyin_download`](../../../docs/tool-catalog.zh.md#deepseek-aidsh-muse-account) schema 以中文描述数据站抖音下载；结果包含作品状态、公开存储地址和固定失败代码。启用 `dataStation` 时，延迟加载的 `data_station_search` schema 以中文描述全收录搜索；一页结果是最多 `dataSearchPageSize` 部作品的紧凑 JSON。本包不提供账号状态或知识库工具 schema。密码和 cookie 不进入工具参数及结果。模型图片预算超出时，已组合的图片卸载执行器会记录最早图片的占位文字；模型仍可重新读取原附件。启用 `connectors` 时，延迟加载的 `drama_spend_query`、`drama_script_search` 和 `drama_script_download` 用中文描述剧目消耗查询和剧壳剧本的搜索与下载，写明渠道和受众；结果是紧凑 JSON，`notes` 里写明时间段、取数时间、盘中和没读到的日子以及下一步，从不包含连接器 token 或签名链接。
 
 #### Token effect
 
