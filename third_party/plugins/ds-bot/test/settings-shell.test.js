@@ -304,10 +304,29 @@ test('Settings lists every Bot, a row opens its details and un-hides it; no Bot 
   }
   const tree = SettingsDialog({ page: 'bots', id: 'b2', roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
   const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
-  const rows = walk(page.type(page.props), node => node.type === 'button')
+  const drawn = page.type(page.props)
+  assert.equal(drawn[0].type.name, 'MainBotsSection')
+  const rows = walk(drawn[1], node => node.type === 'button')
   assert.deepEqual(rows.map(row => textOf(row)), ['Writer', 'EditorHidden'])
   rows[1].props.onClick()
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), ['close', ['flags', 'b2', { hidden: false }], ['open', 'b2'], ['details', 'b2']])
+})
+
+// The Main Bot section stays as it was on the Bots page: the first Main Bot's picker, which
+// hands it the role, and the row that adds another Main Bot.
+test('the Bots page keeps its Main Bot section: the Main Bot picker and Add a Main Bot', () => {
+  const team = { ...roster, bots: [{ id: 'b1', name: 'Writer' }, { id: 'b2', name: 'Editor' }], byId: { b1: { id: 'b1', name: 'Writer' }, b2: { id: 'b2', name: 'Editor' } }, mainBotIds: ['b1'] }
+  const calls = []
+  const actions = { closeSettings() {}, openSettings() {}, providers: () => {}, setMain: (...args) => { calls.push(args); return Promise.resolve() } }
+  const tree = SettingsDialog({ page: 'bots', id: null, roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
+  const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
+  const section = page.type(page.props)[0]
+  const rows = walk(section.type(section.props), node => node.props?.label !== undefined && typeof node.type === 'function')
+  assert.deepEqual(rows.map(row => row.props.label), ['Main Bot', 'Add a Main Bot'])
+  const [pick, add] = walk(section.type(section.props), node => node.type === 'select')
+  pick.props.onChange({ target: { value: 'b2' } })
+  add.props.onChange({ target: { value: 'b2' } })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['b2', true, { replace: 'b1' }], ['b2', true]])
 })
 
 // Muse: the visualize plugin's 「可视化」 page is not in the client; its cards still draw in chats.

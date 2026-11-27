@@ -42715,6 +42715,46 @@ function MotionSection({ roster, actions, run: run2 }) {
     )
   );
 }
+function MainBotsSection({ roster, actions, run: run2 }) {
+  const mains = (roster.mainBotIds ?? []).map((id) => roster.byId[id]).filter(Boolean);
+  const [first, ...others] = mains;
+  const candidates = roster.bots.filter((bot) => !isMainOf(roster, bot.id));
+  return (0, import_react65.createElement)(
+    SetSection,
+    { title: t("Main Bot") },
+    (0, import_react65.createElement)(
+      SetRow,
+      {
+        label: t("Main Bot"),
+        hint: first ? t("First in the sidebar. Pick another Bot to hand it the role; {name} then stops being a Main Bot.", { name: first.name }) : void 0
+      },
+      (0, import_react65.createElement)("select", {
+        className: "bt-select",
+        "aria-label": t("Main Bot"),
+        value: first?.id ?? "",
+        onChange: (event) => run2(actions.setMain(event.target.value, true, first ? { replace: first.id } : {}))
+      }, first ? null : (0, import_react65.createElement)("option", { value: "" }, t("Choose a Bot…")), roster.bots.map((bot) => (0, import_react65.createElement)("option", { key: bot.id, value: bot.id }, bot.name)))
+    ),
+    others.map((bot) => (0, import_react65.createElement)(
+      SetRow,
+      { key: bot.id, label: bot.name, hint: t("Also a Main Bot.") },
+      (0, import_react65.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => run2(actions.setMain(bot.id, true, { primary: true })) }, t("Move to first")),
+      (0, import_react65.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => run2(actions.setMain(bot.id, false)) }, t("Remove Main Bot role"))
+    )),
+    candidates.length > 0 ? (0, import_react65.createElement)(
+      SetRow,
+      { label: t("Add a Main Bot"), hint: t("Main Bots can create and change Bots, and run every group chat.") },
+      (0, import_react65.createElement)("select", {
+        className: "bt-select",
+        "aria-label": t("Add a Main Bot"),
+        value: "",
+        onChange: (event) => {
+          if (event.target.value) void run2(actions.setMain(event.target.value, true));
+        }
+      }, (0, import_react65.createElement)("option", { value: "" }, t("Choose a Bot…")), candidates.map((bot) => (0, import_react65.createElement)("option", { key: bot.id, value: bot.id }, bot.name)))
+    ) : null
+  );
+}
 function BotsPage({ roster, actions, run: run2 }) {
   const open = (bot) => {
     actions.closeSettings();
@@ -42722,24 +42762,27 @@ function BotsPage({ roster, actions, run: run2 }) {
     actions.openSession(bot.id);
     actions.showDetails(bot.id);
   };
-  return (0, import_react65.createElement)(
-    SetSection,
-    { title: t("Bots · {count}", { count: roster.bots.length }) },
-    roster.bots.map((bot) => (0, import_react65.createElement)(
-      "button",
-      { key: bot.id, type: "button", className: "bt-set-row", onClick: () => open(bot) },
-      (0, import_react65.createElement)(
-        "span",
-        { className: "bt-set-bot" },
-        (0, import_react65.createElement)(BotAvatar, { bot, size: 28, badge: false, live: false }),
-        (0, import_react65.createElement)("span", { className: "bt-row-title" }, bot.name),
-        bot.role ? (0, import_react65.createElement)("span", { className: "bt-tag" }, bot.role) : null,
-        isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Main Bot")) : null,
-        bot.hidden && !isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Hidden")) : null
-      ),
-      (0, import_react65.createElement)("span", { className: "bt-chevron" }, (0, import_react65.createElement)(ChevronRightIcon))
-    ))
-  );
+  return [
+    (0, import_react65.createElement)(MainBotsSection, { key: "main", roster, actions, run: run2 }),
+    (0, import_react65.createElement)(
+      SetSection,
+      { key: "bots", title: t("Bots · {count}", { count: roster.bots.length }) },
+      roster.bots.map((bot) => (0, import_react65.createElement)(
+        "button",
+        { key: bot.id, type: "button", className: "bt-set-row", onClick: () => open(bot) },
+        (0, import_react65.createElement)(
+          "span",
+          { className: "bt-set-bot" },
+          (0, import_react65.createElement)(BotAvatar, { bot, size: 28, badge: false, live: false }),
+          (0, import_react65.createElement)("span", { className: "bt-row-title" }, bot.name),
+          bot.role ? (0, import_react65.createElement)("span", { className: "bt-tag" }, bot.role) : null,
+          isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Main Bot")) : null,
+          bot.hidden && !isMainOf(roster, bot.id) ? (0, import_react65.createElement)("span", { className: "bt-tag" }, t("Hidden")) : null
+        ),
+        (0, import_react65.createElement)("span", { className: "bt-chevron" }, (0, import_react65.createElement)(ChevronRightIcon))
+      ))
+    )
+  ];
 }
 function GroupsPage({ roster, actions, run: run2 }) {
   const [creating, setCreating] = (0, import_react65.useState)(false);
