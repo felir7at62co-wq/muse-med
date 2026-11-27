@@ -52,6 +52,8 @@ const REPLACED = [
   // The lean persona states the preview and paid-submission rules in its own words.
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
+  // 2026-11-27: 换梗、洗稿 load muse-retrope; the refine skill points there instead of the shared writing method.
+  compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗或洗稿先读 screenplay-format 写作品质，再动稿。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
@@ -173,4 +175,19 @@ it('lets one launch start new sessions on a selectable trial preset and refuses 
   expect(defaultPresetLayer(config, 'short-drama-v2')).toEqual([{ id: 'agent-preset-registry', config: { ...config, default: 'short-drama-v2' } }])
   expect(() => defaultPresetLayer(config, 'creation')).toThrow('MUSE_DEFAULT_PRESET "creation" is not a selectable preset (short-drama, short-drama-v2)')
   expect(() => defaultPresetLayer(undefined, 'short-drama-v2')).toThrow('is not a selectable preset')
+})
+
+// 2026-11-27 real script-editing run: refine left transcription bloat alone, and 换梗 had no skill of its own.
+it('gives the lean preset a data-first 换梗 skill and a refine skill that cleans transcribed scripts', () => {
+  const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill]))
+  const retrope = skills.get('muse-retrope')
+  expect(retrope?.description).toMatch(/换梗、洗稿、融梗、二创、仿写/u)
+  expect(retrope?.content).toMatch(/用 tool_search 找能用的数据工具.*`hongguo_rankings`/su)
+  expect(retrope?.content).toMatch(/用 ask_user_question 弹一张卡问一次.*「按这个写」「我要改」/su)
+  expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
+  const refine = skills.get('muse-script-refine')
+  expect(refine?.description).toMatch(/换梗、洗稿、二创用 muse-retrope/u)
+  expect(refine?.content).toMatch(/## 转写稿先处理这几样.*只留第一次出场或明显变化时的一句.*泛称.*能从本集或前后集认出是谁就写名字.*衣着、配饰前后集不一致：放过，不问/su)
+  expect(refine?.content).toMatch(/只动了一两成通常是改少了/u)
+  expect(refine?.content).toMatch(/continuity 拿原稿作 current、精修稿作 candidate 通读一次/u)
 })
