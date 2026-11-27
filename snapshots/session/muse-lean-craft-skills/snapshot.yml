@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-lean-craft-skills
+profile: headless
+composition: muse-lean-craft-skills
+recording: authored
+header:
+  class: muse-lean-craft-skills
+  pin: true

@@ -52,8 +52,9 @@ const REPLACED = [
   // The lean persona states the preview and paid-submission rules in its own words.
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
-  // 2026-11-27: 换梗、洗稿 load muse-retrope; the refine skill points there instead of the shared writing method.
+  // The lean skills route premise rewrites separately and confine refinement edits to the candidate.
   compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗或洗稿先读 screenplay-format 写作品质，再动稿。'),
+  compact('在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
@@ -105,7 +106,7 @@ it('mounts the craft skills instead of the resident guidance rows and keeps them
   const others = (list: Row[]): string[] => list.map(row => row.id).filter(id => !['short-drama-guidance', 'editing-policy', 'muse-craft', 'muse-machine-context'].includes(id))
   expect(others(lean)).toEqual(others(full))
   const names = Craft.readCraftSkills().map(skill => skill.name)
-  expect(names).toContain('muse-script-refine')
+  expect(names).toEqual(expect.arrayContaining(['muse-script-refine', 'muse-retrope']))
   const skills = lean.find(row => row.id === 'tool-skill')?.config
   expect(skills).toMatchObject({ taskSkills: ['*'], taskSkillLimit: 8 })
   // Each production tool family names a craft skill of this preset.
@@ -149,11 +150,15 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     ] })
     ctx.effect(() => remove)
     await ctx.loader.await()
-    const adapter = new MockAdapter([toolCallResponse('refine', 'skill', { name: 'muse-script-refine' }), textResponse('已加载精修技能。')])
+    const adapter = new MockAdapter([
+      toolCallResponse('refine', 'skill', { name: 'muse-script-refine' }),
+      toolCallResponse('retrope', 'skill', { name: 'muse-retrope' }),
+      textResponse('已加载精修和换梗技能。'),
+    ])
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(SessionId('lean-refine'), { provider: 'mock', model: 'mock' }, { cwd: home })
     await ctx.agentPresets.mount(agent.ctx, 'lean')
-    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '把第2集精修一下，去掉AI味。' }] }))
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '分别说明第2集精修和换梗要怎么做。先不改稿。' }] }))
     await agent.whenIdle()
     const system = adapter.requests[0]!.messages.filter(message => message.role === 'system')
       .flatMap(message => message.content).filter(part => part.type === 'text').map(part => part.text).join('\n')
@@ -164,7 +169,14 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     expect(loaded).toContain('去 AI 味的第一动作是删，不是换')
     expect(loaded).toContain('清单里的问题逐条改到')
     expect(loaded).toContain('新增、删除或补写的台词，以及新增的短动作')
-    expect((await ctx.skills.list({ cwd: home })).map(skill => skill.name)).not.toContain('muse-script-refine')
+    expect(loaded).toContain('在不同路径保存精修稿作 candidate')
+    expect(loaded).toContain('改过候选稿就按对应范围重新核对')
+    const retrope = JSON.stringify(adapter.requests[2]!.messages)
+    expect(retrope).toContain('原文章节和起止位置')
+    expect(retrope).toContain('若只选「我要改」、改法还不明确或没有收到答复，保留方案，等用户说明后再写分集')
+    const ambient = (await ctx.skills.list({ cwd: home })).map(skill => skill.name)
+    expect(ambient).not.toContain('muse-script-refine')
+    expect(ambient).not.toContain('muse-retrope')
   } finally { await ctx.fiber.dispose() }
 })
 
@@ -188,6 +200,6 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   const refine = skills.get('muse-script-refine')
   expect(refine?.description).toMatch(/换梗、洗稿、二创用 muse-retrope/u)
   expect(refine?.content).toMatch(/## 转写稿先处理这几样.*只留第一次出场或明显变化时的一句.*泛称.*能从本集或前后集认出是谁就写名字.*衣着、配饰前后集不一致：放过，不问/su)
-  expect(refine?.content).toMatch(/只动了一两成通常是改少了/u)
-  expect(refine?.content).toMatch(/continuity 拿原稿作 current、精修稿作 candidate 通读一次/u)
+  expect(refine?.content).toMatch(/用户要求“没有问题的地方保持原样”或明确指定保留项时，按其要求保留原文/u)
+  expect(refine?.content).toMatch(/无法判断时保留原标记/u)
 })

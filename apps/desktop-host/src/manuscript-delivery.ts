@@ -693,7 +693,8 @@ export class ManuscriptDelivery {
 
   /** Bind an explicit final output version and its honest reviewed range or draft label.
    * @param candidatePaths - Explicit final file paths, relative to the owning Session workspace.
-   * @param mode - Reviewed revisions require a consistent comparison of selected original and final files; draft is explicitly unreviewed.
+   * @param mode - Reviewed revisions require a consistent comparison of selected original and final files.
+   * Draft records unverified scope or unresolved issues.
    * @param note - Required nonblank explanation for draft delivery, separate from the mandatory label.
    * @param agent - Owning Session; no other Session's receipts are consulted.
    * @param signal - Caller cancellation.
@@ -722,7 +723,7 @@ export class ManuscriptDelivery {
         const videoComplete = videoCheck !== undefined && formatGaps(videoCheck).length === 0 && frameGaps(videoCheck).length === 0
         let label = videoComplete ? `转写完成：${videoLabel(videoCheck)}，格式检查无误；未做独立来源与语义复核`
           : videoCheck !== undefined ? `草稿：${videoLabel(videoCheck)}；当前版本尚未完成来源与语义复核`
-            : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '初稿：还没做通读审校'
+            : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '草稿：这版还没完成通读审校'
         let reviewScope: ManuscriptDeliveryScope | null = null
         let dependencies: DeliveryFile['dependencies'] = []
         let sourceBindings: SourceBinding[] | undefined

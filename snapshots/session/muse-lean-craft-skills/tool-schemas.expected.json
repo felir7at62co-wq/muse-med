@@ -1,0 +1,37 @@
+{
+  "initial": [
+    {
+      "name": "end_task_skill",
+      "description": "Release a task skill when its task is complete or cancelled. Up to 8 task skills stay in effect together and are restored after the conversation is condensed; loading one more releases the oldest.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the task skill being released."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "skill",
+      "description": "Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The exact skill name from the available skills list."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  ],
+  "changes": []
+}
