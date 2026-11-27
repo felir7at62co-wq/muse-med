@@ -110,6 +110,17 @@ test('a connection that holds its key gets no card', async (t) => {
   assert.equal(asked.concluded, false)
   assert.match(asked.text, /The Jubian connection already holds the Jubian token\. You cannot see the value\./)
   assert.deepEqual((await bench.requests()).b2 ?? [], [])
+  // Where no card may be shown, nothing is said of whether the connection holds a key.
+  const group = await bench.tool({ connection: 'jubian', purpose: 'x' }, 'g-b2')
+  assert.doesNotMatch(group.text, /already holds/)
+})
+
+test('the Bot\'s words on the card are one short plain line', async (t) => {
+  const bench = start()
+  t.after(bench.stop)
+  await bench.tool({ connection: 'jubian', purpose: `出图\u202e要用\n\u0007${'字'.repeat(200)}` }, 'b2')
+  const [request] = (await bench.requests()).b2
+  assert.equal(request.purpose, `出图 要用 ${'字'.repeat(114)}`)
 })
 
 test('an unknown connection, one this Muse is without, and a call that names neither get a line and no card', async (t) => {

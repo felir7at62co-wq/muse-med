@@ -25728,7 +25728,8 @@ var NONE = {};
 var CONNECTIONS = {
   jubian: { title: () => t("Jubian"), key: () => t("Jubian token") }
 };
-var connectionOf = (request) => typeof request.connection === "string" && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : void 0;
+var isConnectionCard = (request) => request.kind === "connection";
+var connectionOf = (request) => isConnectionCard(request) && typeof request.connection === "string" && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : void 0;
 var KeyIcon = () => (0, import_react17.createElement)(
   "svg",
   { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
@@ -25840,12 +25841,14 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
     await actions.secretConnectionSaved(request.id);
   };
   const save = () => {
-    if (long && !busy) void run2(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }));
+    if (!long || busy || isConnectionCard(request) && !connection) return;
+    void run2(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }));
   };
   const allow = () => {
     if (!busy) void run2(() => actions.secretAllow(request.id));
   };
-  const filling = request.kind !== "allow" || replacing;
+  const unknown = isConnectionCard(request) && !connection;
+  const filling = !unknown && (request.kind !== "allow" || replacing);
   const warn = insecure() ? (0, import_react17.createElement)("div", { className: "bt-secret-warn", role: "note" }, (0, import_react17.createElement)(WarnIcon), t("This page is not on HTTPS: the key crosses the network unencrypted.")) : null;
   return (0, import_react17.createElement)(
     "div",
@@ -25873,7 +25876,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
     (0, import_react17.createElement)(
       "div",
       { className: "bt-secret-note", id: noteId },
-      connection ? t("{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.", { bot: bot.name, connection: connection.title() }) : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), (0, import_react17.createElement)("code", { key: "env" }, `$DSH_SECRET_${request.name}`), "."],
+      unknown ? t("This connection is not part of this Muse.") : connection ? t("{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.", { bot: bot.name, connection: connection.title() }) : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), (0, import_react17.createElement)("code", { key: "env" }, `$DSH_SECRET_${request.name}`), "."],
       filling && value !== "" && !long ? t(" At least {count} characters.", { count: MIN_VALUE }) : ""
     ),
     warn,
@@ -25886,7 +25889,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
         setReplacing(true);
       } }, t("Replace value")) : null,
       (0, import_react17.createElement)("button", { type: "button", className: "bt-q-btn", disabled: busy, onClick: cancel }, t("Cancel")),
-      filling ? (0, import_react17.createElement)("button", { type: "button", className: "bt-q-submit", disabled: !long || busy, onClick: save }, busy ? t("Saving…") : t("Save")) : (0, import_react17.createElement)("button", { type: "button", className: "bt-q-submit", disabled: busy, onClick: allow }, busy ? t("Allowing…") : t("Allow"))
+      unknown ? null : filling ? (0, import_react17.createElement)("button", { type: "button", className: "bt-q-submit", disabled: !long || busy, onClick: save }, busy ? t("Saving…") : t("Save")) : (0, import_react17.createElement)("button", { type: "button", className: "bt-q-submit", disabled: busy, onClick: allow }, busy ? t("Allowing…") : t("Allow"))
     )
   );
 }

@@ -6,8 +6,8 @@
  */
 
 import {
-  ACTION_NOT_SENT, ACTION_ROUTE_PATH, DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE, REFUSED_TEXT, dataKey, dataReadingFrom, mediaItemsFrom, refusedReading,
-  type ActionArgs, type ActionOutcome, type DataParams, type DataReading, type MediaItem, type MediaSize,
+  DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, MEDIA_UNAVAILABLE, REFUSED_TEXT, dataKey, dataReadingFrom, mediaItemsFrom, refusedReading,
+  type DataParams, type DataReading, type MediaItem, type MediaSize,
 } from '../data-protocol.ts'
 
 /** Wait after a reading that changed, one that did not, and one nobody sees. */
@@ -195,46 +195,6 @@ export async function readMediaThroughRoute(request: MediaWatch, hosts: readonly
     // Offline, timed out, or not JSON: each output says it cannot be opened now.
   }
   return request.refs.map(ref => ({ ref, failure: MEDIA_UNAVAILABLE }))
-}
-
-/** One press to hand to the conversation. */
-export interface ActionPress {
-  readonly sessionId: string
-  readonly callId: string
-  readonly action: string
-  readonly args: ActionArgs
-  readonly label: string
-}
-
-/** Text where the Host has no such card, or the tool is not offered. */
-const PRESS_REFUSED = '这张卡上的按钮在这里不能用'
-
-/**
- * Hand a press to the plugin's route.
- * @param press - the call that made the card, the tool, the form's values and the button's words.
- * @param fetchImpl - the fetch to use.
- * @returns what became of it; an unreachable Host is a failure.
- */
-export async function pressThroughRoute(press: ActionPress, fetchImpl: typeof fetch = (...args) => fetch(...args)): Promise<ActionOutcome> {
-  try {
-    const response = await fetchImpl(new URL(ACTION_ROUTE_PATH.slice(1), document.baseURI).href, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(press),
-      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-    })
-    if (response.ok) {
-      const answer = await response.json() as { outcome?: unknown; text?: unknown }
-      if (answer.outcome === 'sent') return { outcome: 'sent' }
-      if ((answer.outcome === 'refused' || answer.outcome === 'failed') && typeof answer.text === 'string') return { outcome: answer.outcome, text: answer.text.slice(0, 200) }
-    } else if (response.status === REFUSED_STATUS || response.status === 404) {
-      return { outcome: 'refused', text: PRESS_REFUSED }
-    }
-  } catch {
-    // Offline, timed out, or not JSON: the reader may press again.
-  }
-  return { outcome: 'failed', text: ACTION_NOT_SENT }
 }
 
 /**

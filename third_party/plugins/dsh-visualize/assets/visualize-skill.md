@@ -249,9 +249,10 @@ be read; a step that is not there gives no figure.
 
 Where this host lists tools a form can ask for (end of this skill), a card
 with live data can hold a form the user edits and presses to ask you for one
-of them. The card never calls the tool: a press puts the user's request into
-this conversation as their own message, naming the tool and the form's
-values, and you make the call as usual, with every check the tool has.
+of them. The card never calls the tool and sends nothing: a press writes the
+request, naming the tool and the form's values, into the message box as a
+draft; the user reads it and sends it, and you make the call as usual, with
+every check the tool has.
 
 ```html
 <form data-viz-call="video_generate">
@@ -271,11 +272,12 @@ values, and you make the call as usual, with every check the tool has.
   own `name` and `value` count too: inside a row of a list, `<button
   name="based_on" data-viz-value=".outputs[0].ref">改一版</button>` asks for a
   new version of that output with the form's other values.
-- Write in the form what the user should see and change: what it asks for
-  and with which values is theirs to check before they press.
+- Every value the user sends is one they can see: a card with such a form has
+  no hidden inputs and no `form=` attribute, and a control the page does not
+  show is left out of the draft.
 - While a press is under way the form has `data-viz-busy`; afterwards
-  `data-viz-call-state` is `sent`, `refused` or `failed`, and a
-  `[data-viz-call-status]` element inside says why where it was not sent.
+  `data-viz-call-state` is `drafted`, `refused` or `failed`, and a
+  `[data-viz-call-status]` element inside says which.
 - When the message arrives, call the tool with those values unchanged, put
   into its own arguments (one item per thing asked for).
   To show what it starts, update the card (`uses` may follow it with the

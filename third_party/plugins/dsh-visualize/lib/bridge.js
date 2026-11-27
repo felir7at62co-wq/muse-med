@@ -1,4 +1,4 @@
-import { A as refusedReading, C as followable, D as mediaHostsFrom, O as mediaItemsFrom, S as dataParamsFrom, T as isDataName, _ as MEDIA_ROUTE_PATH, g as DATA_ROUTE_PATH, h as ACTION_ROUTE_PATH, k as mediaRefsFrom, m as ACTION_NOT_SENT, s as visualizeMetaFrom, v as MEDIA_UNAVAILABLE, w as grantedParams, x as dataKey, y as actionArgsFrom } from "./shared-fragment.js";
+import { C as isDataName, D as mediaRefsFrom, E as mediaItemsFrom, O as refusedReading, S as grantedParams, T as mediaHostsFrom, b as dataParamsFrom, g as MEDIA_UNAVAILABLE, h as MEDIA_ROUTE_PATH, m as DATA_ROUTE_PATH, s as visualizeMetaFrom, x as followable, y as dataKey } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 //#region src/bridge.ts
 /** Cordis plugin name. */
@@ -13,8 +13,6 @@ const Config = z.object({
 });
 /** Failure text where a source gave none for the reader. */
 const UNAVAILABLE = "暂时读不到";
-/** Where a press asks for a tool no card may ask for here. */
-const ACTION_UNOFFERED = "这张卡上的按钮在这里不能用";
 /** Readings kept for sharing. */
 const KEPT_READINGS = 100;
 /** Cards whose call is remembered, and how long an unknown one stays unknown. */
@@ -56,7 +54,6 @@ var VisualizeBridge = class {
 	watchers = /* @__PURE__ */ new Set();
 	readings = /* @__PURE__ */ new Map();
 	cards = /* @__PURE__ */ new Map();
-	actor;
 	/**
 	* @param config - validated deployment configuration.
 	* @param now - the clock.
@@ -89,63 +86,11 @@ var VisualizeBridge = class {
 		};
 	}
 	/**
-	* Take presses on cards' forms. One actor at a time.
-	* @param actor - who hands a press to its conversation.
-	* @returns its removal.
-	*/
-	registerActor(actor) {
-		if (this.actor !== void 0) throw new Error("dsh-visualize: a card actor is already registered");
-		this.actor = actor;
-		this.changed();
-		return () => {
-			if (this.actor !== actor) return;
-			this.actor = void 0;
-			this.changed();
-		};
-	}
-	/**
-	* The tools a card's form may ask for now.
-	* @returns the deployment's list where an actor takes presses, else none.
+	* The tools a card's form may ask for, by name: the deployment's list.
+	* @returns the listed names that are names.
 	*/
 	actions() {
-		return this.actor === void 0 ? [] : this.config.actions.filter(isDataName);
-	}
-	/**
-	* Hand a reader's press to its conversation, for a caller the actor admits.
-	* @param caller - the conversation of the card.
-	* @param action - the tool asked for, with the form's values and the button's words.
-	* @returns whether it was handed on, or why not.
-	*/
-	async act(caller, { action, args, label }) {
-		const actor = this.actor;
-		if (actor === void 0 || !this.actions().includes(action) || caller.sessionId === void 0) return {
-			outcome: "refused",
-			text: ACTION_UNOFFERED
-		};
-		let admitted = false;
-		try {
-			admitted = await actor.admits(caller);
-		} catch {
-			admitted = false;
-		}
-		if (!admitted) return {
-			outcome: "refused",
-			text: actor.rule
-		};
-		try {
-			await actor.act({
-				sessionId: caller.sessionId,
-				action,
-				args,
-				label
-			});
-			return { outcome: "sent" };
-		} catch (error) {
-			return {
-				outcome: "failed",
-				text: failureText(error) === "暂时读不到" ? ACTION_NOT_SENT : failureText(error)
-			};
-		}
+		return this.config.actions.filter(isDataName);
 	}
 	/**
 	* Hear when a source is offered or withdrawn, so that what tells the model
@@ -424,42 +369,6 @@ async function handleMediaRequest(bridge, request) {
 }
 /** Largest media request body the route reads: 120 references of 200 characters, and the rest. */
 const MAX_MEDIA_REQUEST_CHARS = 32768;
-/** Largest press body the route reads: the form's values, and the rest. */
-const MAX_ACTION_REQUEST_CHARS = 12288;
-/**
-* Hand one press from a card's browser half to its conversation. The page
-* names a call; a press counts only for a card the Host recorded in that
-* conversation, for a tool the deployment lists.
-* @param bridge - the registry.
-* @param request - an authenticated request from the owner's dsh web page.
-* @returns the outcome, or an error status.
-*/
-async function handleActionRequest(bridge, request) {
-	const text = await request.text();
-	if (text.length > MAX_ACTION_REQUEST_CHARS) return reply({ code: "invalid" }, 400);
-	let body;
-	try {
-		const parsed = JSON.parse(text);
-		if (typeof parsed !== "object" || parsed === null) return reply({ code: "invalid" }, 400);
-		body = parsed;
-	} catch {
-		return reply({ code: "invalid" }, 400);
-	}
-	const args = actionArgsFrom(body["args"]);
-	const label = typeof body["label"] === "string" ? body["label"].slice(0, 40) : "";
-	if (!isDataName(body["action"]) || args === void 0) return reply({ code: "invalid" }, 400);
-	if (!bridge.actions().includes(body["action"])) return reply({ code: "not-offered" }, 404);
-	const short = (value) => typeof value === "string" && value !== "" && value.length <= MAX_PARAM_TEXT ? value : void 0;
-	const sessionId = short(body["sessionId"]);
-	const callId = short(body["callId"]);
-	if (sessionId === void 0 || callId === void 0) return reply({ code: "invalid" }, 400);
-	if (await bridge.card(sessionId, callId) === void 0) return reply({ code: "no-card" }, 403);
-	return reply(await bridge.act({ sessionId }, {
-		action: body["action"],
-		args,
-		label
-	}));
-}
 /**
 * Find a call's card in the record of its conversation.
 * @param events - the conversation's events, in log order.
@@ -514,13 +423,7 @@ function apply(ctx, config) {
 			requestBody: "buffered",
 			fetch: async (request) => await handleMediaRequest(bridge, request)
 		}), "dsh-visualize: output links route");
-		scope.effect(() => register({
-			path: ACTION_ROUTE_PATH,
-			methods: ["POST"],
-			requestBody: "buffered",
-			fetch: async (request) => await handleActionRequest(bridge, request)
-		}), "dsh-visualize: card press route");
 	});
 }
 //#endregion
-export { ACTION_UNOFFERED, Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleActionRequest, handleDataRequest, handleMediaRequest, name, recordedCard };
+export { Config, UNAVAILABLE, VisualizeBridge, apply, boundData, handleDataRequest, handleMediaRequest, name, recordedCard };

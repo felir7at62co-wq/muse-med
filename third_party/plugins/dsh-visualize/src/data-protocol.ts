@@ -328,23 +328,20 @@ export function mediaHostsOf(data: readonly CardData[] | undefined): string[] {
   return [...new Set(followable(data ?? []).flatMap(entry => entry.mediaHosts ?? []))]
 }
 
-/** Exact route on the host's authenticated `/api` channel that hands a reader's press on a card to its conversation. */
-export const ACTION_ROUTE_PATH = '/api/dsh-visualize/act'
-
-/** Wire type of the frame→card press of a form that asks for a tool. */
+/** Wire type of the frame→card press of a form that asks for a tool; the card drafts the request into the composer. */
 export const ACTION_MESSAGE_TYPE = 'dsh-visualize:act'
 
 /** Wire type of the card→frame answer to that press. */
 export const ACTION_REPLY_TYPE = 'dsh-visualize:act-reply'
 
-/** Values one press may carry, the longest text of one, the longest list, and the whole as JSON. */
+/** Values one press may carry, the longest text of one, the longest list, and the whole as JSON (within one composer draft). */
 export const MAX_ACTION_ARGS = 16
-export const MAX_ACTION_TEXT = 4000
+export const MAX_ACTION_TEXT = 1500
 export const MAX_ACTION_LIST = 12
-export const MAX_ACTION_JSON = 8000
+export const MAX_ACTION_JSON = 1800
 
-/** Where a press was not handed on, or no answer came, and nothing more is known. */
-export const ACTION_NOT_SENT = '没有送出，请再按一次'
+/** Where no answer came to a press, and nothing more is known. */
+export const ACTION_NOT_SENT = '没有放进输入框，请再按一次'
 
 /** One value of a form: text, a number, a switch, or several choices. */
 export type ActionValue = string | number | boolean | string[]
@@ -352,8 +349,8 @@ export type ActionValue = string | number | boolean | string[]
 /** The values of a form, by control name. */
 export type ActionArgs = Record<string, ActionValue>
 
-/** What became of a press: handed to the conversation, or why not. */
-export type ActionOutcome = { outcome: 'sent' } | { outcome: 'refused' | 'failed'; text: string }
+/** What became of a press: drafted into the composer for the reader to send, or why not; the text is for the reader. */
+export interface ActionOutcome { outcome: 'drafted' | 'refused' | 'failed'; text: string }
 
 /**
  * Narrow a form's values.
@@ -413,6 +410,6 @@ export function readActionMessage(data: unknown, token: string): ActionRequest |
  * @returns each name once, in order; a value that is not a name is kept as it is, for the caller to refuse.
  */
 export function actionsOf(fragment: string): string[] {
-  const found = [...fragment.matchAll(/(?<![A-Za-z0-9_-])data-viz-call\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gu)]
+  const found = [...fragment.matchAll(/(?<![A-Za-z0-9_-])data-viz-call\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/giu)]
   return [...new Set(found.map(match => (match[1] ?? match[2] ?? match[3] ?? '').trim()))]
 }

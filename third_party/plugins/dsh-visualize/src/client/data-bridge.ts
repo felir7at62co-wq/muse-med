@@ -13,18 +13,25 @@
  * card asks the Host for them whether or not it follows, a few requests at a
  * time, and only for a source the call declared with media origins.
  *
- * A press of a form that asks for a tool is handed to the Host only while the
- * reader is pressing inside this very frame, one at a time and not twice in
- * quick succession; the frame is told what became of it either way.
+ * A press of a form that asks for a tool never reaches the Host or the
+ * conversation from here: while the reader is pressing inside this very frame,
+ * the card writes the request (the tool and every value) into the composer as
+ * a draft, which the reader reads and sends or not. It never replaces a draft
+ * of the reader's own, and the frame is told what became of the press.
+ *
+ * The token a frame's messages carry is random, and a frame whose document
+ * loaded a second page is answered no more.
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import {
   ACTION_REPLY_TYPE, dataKey, followable, grantedParams, MAX_SUBSCRIPTIONS, MEDIA_REPLY_TYPE, MEDIA_UNAVAILABLE, READING_MESSAGE_TYPE, readActionMessage,
-  readDataMessage, readMediaMessage, type ActionOutcome, type ActionRequest, type CardData, type DataParams, type DataReading, type MediaRequest,
+  readDataMessage, readMediaMessage, type ActionArgs, type ActionOutcome, type ActionRequest, type ActionValue, type CardData, type DataParams,
+  type DataReading, type MediaRequest,
 } from '../data-protocol.ts'
-import { pressThroughRoute, readMediaThroughRoute, type DataFeed, type DataHold } from './data-feed.ts'
-import { readerIsInFrame } from './prompt-bridge.ts'
+import { readMediaThroughRoute, type DataFeed, type DataHold } from './data-feed.ts'
+import { readerIsInFrame, type PromptSink } from './prompt-bridge.ts'
+import { translator, type SettingsLang } from './settings-locale.ts'
 
 /** Where a card stands among the mounted cards of its group. */
 export interface LiveCards {
@@ -117,9 +124,6 @@ export function useFollowingPath(live: LiveData | undefined, sessionId: string |
   return useSyncExternalStore(live?.paths.subscribe ?? NEVER, () => key === undefined || live === undefined || live.paths.newest(key, seq))
 }
 
-/** Distinguishes the documents one frame loads over time. */
-let documents = 0
-
 /**
  * A token for one frame document. A reloaded frame numbers its subscriptions
  * from one again, so requests and readings name the document they belong to.
@@ -128,7 +132,7 @@ let documents = 0
  * @returns the token, or undefined where nothing answers.
  */
 export function useDataToken(deps: readonly unknown[], answered: boolean): string | undefined {
-  return useMemo(() => answered ? `data:${String(++documents)}` : undefined, [...deps, answered])
+  return useMemo(() => answered ? `data:${globalThis.crypto.randomUUID()}` : undefined, [...deps, answered])
 }
 
 /**
@@ -141,12 +145,35 @@ export function withLatest(data: readonly CardData[] | undefined, latest: Latest
   return data?.map(entry => ({ ...entry, reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading }))
 }
 
-/** Shortest gap between two presses of one card that are handed on. */
+/** Shortest gap between two presses of one card that are drafted. */
 export const PRESS_INTERVAL_MS = 1500
 
-/** What the frame is told where a press was not the reader's, or came too soon. */
-const NOT_PRESSED = '要在卡上亲手按一下才会送出'
-const TOO_SOON = '刚送出过，稍等一下再按'
+/** What a press may draft into the composer, and how. */
+export interface PressDrafting {
+  /** The session's composer sink, or undefined where this card fills no composer. */
+  readonly prompt: PromptSink | undefined
+  /** The language of the draft and of what the frame is told. */
+  readonly lang: SettingsLang
+  /** Whether the frame's document has loaded a page other than its own. */
+  readonly navigated: () => boolean
+}
+
+/**
+ * Every value of a press, one plain line each, as the reader will read it in
+ * the draft: text as typed (quoted where it spans lines, so the lines stay the
+ * draft's own), numbers, yes or no, and choices joined.
+ * @param args - the form's values.
+ * @param t - the reader's language.
+ * @returns the lines.
+ */
+export function pressValues(args: ActionArgs, t: ReturnType<typeof translator>): string {
+  const entries = Object.entries(args)
+  if (entries.length === 0) return t('pressNone')
+  const shown = (value: ActionValue): string => typeof value === 'boolean' ? t(value ? 'pressYes' : 'pressNo')
+    : Array.isArray(value) ? value.join(t('pressListJoin'))
+      : typeof value === 'string' && /[\r\n]/u.test(value) ? JSON.stringify(value) : String(value)
+  return entries.map(([name, value]) => t('pressLine', { name, value: shown(value) })).join('\n')
+}
 
 /** Media requests of one frame under way at once, and waiting behind them. */
 const MEDIA_AT_ONCE = 2
@@ -169,11 +196,16 @@ interface Subscription {
  * @param following - whether the card follows its sources now.
  * @param data - the sources the card declared.
  * @param latest - where readings are kept.
+ * @param pressing - where a press of a form that asks for a tool is drafted, and whether the frame left its document.
  */
 export function useDataRelay(
   frameRef: RefObject<HTMLIFrameElement | null>, token: string | undefined, { live, sessionId, callId }: LivePlace,
   following: boolean, data: readonly CardData[] | undefined, latest: LatestReadings,
+  pressing: PressDrafting = { prompt: undefined, lang: 'zh', navigated: () => false },
 ): void {
+  // Read at the moment of a press: the sink and the language arrive as new objects on renders.
+  const drafting = useRef(pressing)
+  drafting.current = pressing
   // The same declaration arrives as a new object on every render.
   const declared = useRef(data)
   declared.current = data
@@ -218,25 +250,26 @@ export function useDataRelay(
         })
       }
     }
-    let pressing = false
     let lastPress = -Infinity
     const answerPress = (press: ActionRequest, outcome: ActionOutcome): void => {
       frameRef.current?.contentWindow?.postMessage({ type: ACTION_REPLY_TYPE, token, id: press.id, ...outcome }, '*')
     }
     const onMessage = (event: MessageEvent): void => {
       const frame = frameRef.current
-      if (frame === null || event.source !== frame.contentWindow) return
+      if (frame === null || event.source !== frame.contentWindow || drafting.current.navigated()) return
       const press = readActionMessage(event.data, token)
       if (press !== undefined) {
-        if (!readerIsInFrame(frame)) { answerPress(press, { outcome: 'refused', text: NOT_PRESSED }); return }
+        const { prompt, lang } = drafting.current
+        const t = translator(lang)
+        if (!readerIsInFrame(frame)) { answerPress(press, { outcome: 'refused', text: t('pressNotPressed') }); return }
         const now = performance.now()
-        if (pressing || now - lastPress < PRESS_INTERVAL_MS) { answerPress(press, { outcome: 'refused', text: TOO_SOON }); return }
-        pressing = true
+        if (now - lastPress < PRESS_INTERVAL_MS) { answerPress(press, { outcome: 'refused', text: t('pressTooSoon') }); return }
         lastPress = now
-        void pressThroughRoute({ sessionId, callId, action: press.action, args: press.args, label: press.label }).then((outcome) => {
-          pressing = false
-          if (!stopped) answerPress(press, outcome)
-        })
+        const text = t('pressDraft', { label: press.label === '' ? t('pressButton') : press.label, tool: press.action, values: pressValues(press.args, t) })
+        const drafted = prompt === undefined ? 'unavailable' : prompt(text)
+        answerPress(press, drafted === 'drafted'
+          ? { outcome: 'drafted', text: t('pressDrafted') }
+          : drafted === 'kept-draft' ? { outcome: 'refused', text: t('keptDraft') } : { outcome: 'failed', text: t('pressUnavailable') })
         return
       }
       const asked = readMediaMessage(event.data, token)

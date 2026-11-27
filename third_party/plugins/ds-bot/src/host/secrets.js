@@ -711,9 +711,10 @@ export function install(rt) {
     const connection = connectionOf(connectionId)
     if (!Object.hasOwn(KEY_CONNECTIONS, connectionId)) return `No connection "${connectionId}" takes a key through a card. Connections: ${connectionList()}.`
     if (connection === undefined) return `The ${KEY_CONNECTIONS[connectionId].title} connection is not part of this Muse, so there is nothing to save its key to.`
-    if (await connection.configured()) return `The ${connection.title} connection already holds ${connection.key}. You cannot see the value. If its tools still refuse it, tell the user that the saved one is not accepted, and that Settings → Connectors replaces it.`
+    // Where no card may be shown, nothing is said of the connection either, not even whether it holds a key.
     const refusal = noCardHere(id)
     if (refusal !== undefined) return refusal
+    if (await connection.configured()) return `The ${connection.title} connection already holds ${connection.key}. You cannot see the value. If its tools still refuse it, tell the user that the saved one is not accepted, and that Settings → Connectors replaces it.`
     const list = requestsOf(bot.id)
     const now = Date.now()
     for (const request of list) {
@@ -728,7 +729,8 @@ export function install(rt) {
       sessionId: id,
       name: connectionRequestName(connectionId),
       connection: connectionId,
-      purpose: String(args.purpose ?? '').trim().slice(0, 300),
+      // The Bot's words on a card the user types a key into: one plain line, no control or direction characters.
+      purpose: [...String(args.purpose ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/gu, ' ').trim()].slice(0, 120).join(''),
       kind: 'connection',
       status: 'pending',
       askedAt: now,

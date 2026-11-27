@@ -10,11 +10,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ACTION_MESSAGE_TYPE, ACTION_REPLY_TYPE, ACTION_ROUTE_PATH, DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
+import { ACTION_MESSAGE_TYPE, ACTION_REPLY_TYPE, DATA_MESSAGE_TYPE, MAX_SUBSCRIPTIONS, READING_MESSAGE_TYPE, REFUSED_TEXT, type CardData, type DataReading } from '../src/data-protocol.ts'
 import type { VisualizeMeta } from '../src/fragment.ts'
-import { createLiveCards, type LiveData } from '../src/client/data-bridge.ts'
+import { createLiveCards, pressValues, type LiveData } from '../src/client/data-bridge.ts'
+import { translator } from '../src/client/settings-locale.ts'
 import type { DataWatch } from '../src/client/data-feed.ts'
 import { Frame, openInWindow } from '../src/client/VisualizeCard.tsx'
+import type { PromptSink } from '../src/client/prompt-bridge.ts'
 
 const DATA: CardData[] = [
   { source: 'board', label: '转写', params: {}, reading: { at: 1_764_000_000_000, data: { n: 3 } } },
@@ -51,11 +53,11 @@ describe('around the frame', () => {
   })
 
   const meta = (data: CardData[] | undefined, path = 'a'): VisualizeMeta => ({ kind: 'visualize', fragment: '<p>x</p>', title: 'Board', mode: 'inline', path, style: 'whale', ...data === undefined ? {} : { data } })
-  function mount(data: CardData[] | undefined, seq: number, { session = 's', path = `card-${seq}` }: { session?: string | null; path?: string } = {}) {
+  function mount(data: CardData[] | undefined, seq: number, { session = 's', path = `card-${seq}`, prompt }: { session?: string | null; path?: string; prompt?: PromptSink } = {}) {
     const at = document.body.appendChild(document.createElement('div'))
     const root = createRoot(at)
     roots.push(root)
-    const draw = () => act(() => root.render(<Frame meta={meta(data, path)} callId={`call-${seq}`} place={{ live, sessionId: session ?? undefined, seq, callId: `call-${seq}` }} lang="zh" />))
+    const draw = () => act(() => root.render(<Frame meta={meta(data, path)} callId={`call-${seq}`} prompt={prompt} place={{ live, sessionId: session ?? undefined, seq, callId: `call-${seq}` }} lang="zh" />))
     draw()
     const frame = () => at.querySelector('iframe')!
     const token = () => /var DATA_TOKEN = "([^"]+)"/u.exec(frame().getAttribute('srcdoc')!)?.[1]
@@ -95,27 +97,52 @@ describe('around the frame', () => {
     expect(watched).toHaveLength(MAX_SUBSCRIPTIONS)
   })
 
-  it('hands a press on only while the reader presses inside the frame, and not twice in a moment', async () => {
-    const fetched: { url: string; body: unknown }[] = []
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-      fetched.push({ url, body: JSON.parse(String(init.body)) })
-      return Response.json({ outcome: 'sent' })
-    }))
-    const card = mount(DATA, 1)
+  it('drafts a press into the composer only while the reader presses inside the frame, and not twice in a moment', async () => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    const drafts: string[] = []
+    const card = mount(DATA, 1, { prompt: (text) => { drafts.push(text); return 'drafted' } })
     card.listen()
     const press = { type: ACTION_MESSAGE_TYPE, id: 5, action: 'video_generate', args: { prompt: '雨夜' }, label: '生成' }
     card.send(press)
-    expect(card.posted).toEqual([{ type: ACTION_REPLY_TYPE, token: card.token(), id: 5, outcome: 'refused', text: '要在卡上亲手按一下才会送出' }])
-    expect(fetched).toEqual([])
+    expect(card.posted).toEqual([{ type: ACTION_REPLY_TYPE, token: card.token(), id: 5, outcome: 'refused', text: '要在卡上亲手按一下' }])
     card.frame().focus()
     card.send({ ...press, id: 6 })
     card.send({ ...press, id: 7 })
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    expect(fetched).toEqual([{ url: expect.stringContaining(ACTION_ROUTE_PATH.slice(1)) as unknown as string, body: { sessionId: 's', callId: 'call-1', action: 'video_generate', args: { prompt: '雨夜' }, label: '生成' } }])
+    expect(drafts).toEqual(['（在卡片上按了「生成」）请用这些值调用 video_generate，值不要改：\n- prompt：雨夜'])
     expect(card.posted.slice(1)).toEqual([
-      { type: ACTION_REPLY_TYPE, token: card.token(), id: 7, outcome: 'refused', text: '刚送出过，稍等一下再按' },
-      { type: ACTION_REPLY_TYPE, token: card.token(), id: 6, outcome: 'sent' },
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 6, outcome: 'drafted', text: '已放进输入框，看过后按发送' },
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 7, outcome: 'refused', text: '刚放进去过，稍等一下再按' },
     ])
+    // Nothing reaches the Host or the conversation from the card.
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('keeps the reader\'s own draft, and says so where it cannot fill the composer', () => {
+    const kept = mount(DATA, 1, { prompt: () => 'kept-draft' })
+    kept.listen()
+    kept.frame().focus()
+    kept.send({ type: ACTION_MESSAGE_TYPE, id: 1, action: 'video_generate', args: {}, label: '' })
+    expect(kept.posted).toEqual([{ type: ACTION_REPLY_TYPE, token: kept.token(), id: 1, outcome: 'refused', text: '输入框里已有草稿、引用或附件，卡片的内容没有写入' }])
+    const none = mount(DATA, 2)
+    none.listen()
+    none.frame().focus()
+    none.send({ type: ACTION_MESSAGE_TYPE, id: 1, action: 'video_generate', args: {}, label: '' })
+    expect(none.posted).toEqual([{ type: ACTION_REPLY_TYPE, token: none.token(), id: 1, outcome: 'failed', text: '这里的卡没法往输入框放字' }])
+  })
+
+  it('writes every value of a press as a plain line the reader can read', () => {
+    expect(pressValues({ prompt: '雨夜街头\n女主回头', duration_sec: 5, audio: true, hd: false, refs: ['o1', 'o2'] }, translator('zh'))).toBe(
+      '- prompt："雨夜街头\\n女主回头"\n- duration_sec：5\n- audio：是\n- hd：否\n- refs：o1、o2')
+    expect(pressValues({}, translator('zh'))).toBe('（没有填值）')
+    expect(pressValues({ ratio: '9:16' }, translator('en'))).toBe('- ratio: 9:16')
+  })
+
+  it('gives each document a token no frame can guess', () => {
+    const one = mount(DATA, 1)
+    const two = mount(DATA, 2)
+    expect(one.token()).toMatch(/^data:[0-9a-f-]{36}$/u)
+    expect(one.token()).not.toBe(two.token())
   })
 
   it('asks nothing more of a source its call was refused, and nothing without the call', () => {

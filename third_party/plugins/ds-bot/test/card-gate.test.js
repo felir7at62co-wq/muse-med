@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { pressGate, typedInMuse } from '../src/host/card-gate.js'
+import { typedInMuse } from '../src/host/card-gate.js'
 import { cardSources } from '../src/host/card-sources.js'
 import { fakeContext } from './fake-ctx.js'
 
@@ -192,16 +192,4 @@ test('a host that does not own the team, or cannot load it, gives nothing', asyn
   await assert.rejects(sources[0].admits({ sessionId: 'a', messages: () => [TYPED] }), /unreadable/)
   rt.load = load
   assert.deepEqual(await call('a', TYPED), ALL)
-})
-
-test('a press on a card counts in the owner\'s own chats alone, not in one a chat app shares or a group', async (t) => {
-  const { rt, session, stop } = await start({ im: chats({ g: { kind: 'group', target: { botId: 'b' } } }) })
-  t.after(stop)
-  session('plain')
-  const gate = pressGate(rt)
-  assert.equal(await gate.admits({ sessionId: 'a' }), true)
-  assert.equal(await gate.admits({ sessionId: 'plain' }), true)
-  assert.equal(await gate.admits({ sessionId: 'b' }), false)
-  assert.equal(await gate.admits({ sessionId: 'r-a' }), false)
-  assert.equal(await gate.admits({ sessionId: undefined }), false)
 })

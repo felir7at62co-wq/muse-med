@@ -35,7 +35,7 @@ import { FragmentLintGate } from './lint-gate.ts'
 import { DEFAULT_STYLE, STYLE_IDS, type StyleId } from './style.ts'
 import { styleToolNote } from './style-guide.ts'
 import type { BridgeReading, DataCaller, DataSource, VisualizeBridge } from './bridge.ts'
-import { actionsOf, dataKey, dataParamsFrom, isDataName, isRefused, mediaHostsFrom, type CardData, type DataParams, type DataReading } from './data-protocol.ts'
+import { actionsOf, cardDataFrom, dataKey, dataParamsFrom, isDataName, isRefused, mediaHostsFrom, type CardData, type DataParams, type DataReading } from './data-protocol.ts'
 import {
   applyFragmentPatch,
   isVisualizeMode,
@@ -218,6 +218,7 @@ export function visualizeTool(
                 label: { type: 'string', required: true },
                 params: { type: 'object', required: true, additionalProperties: true },
                 reading: { type: 'object', required: true, additionalProperties: true },
+                mediaHosts: { type: 'array', items: { type: 'string' } },
               },
             },
           },
@@ -363,7 +364,6 @@ export function visualizeTool(
         source: source.name, label: source.label, params, reading: bridge()?.recorded(source, readings[index]!.reading) ?? readings[index]!.reading,
         ...mediaHostsOf(source, readings[index]!.reading),
       }))
-      if (sessionId !== undefined && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data)
       return {
         action,
         path: target.displayPath,
@@ -454,9 +454,10 @@ function assertBindings(fragment: string, uses: readonly DeclaredUse[]): void {
 }
 
 /**
- * Refuse a form that asks for a tool no card may ask for here, and a form in
- * a card that declares no live source: only such a card runs no script of its
- * own, so only there is a press the reader's alone.
+ * Refuse a form that asks for a tool no card may ask for here, a form in a
+ * card that declares no live source (only such a card runs no script of its
+ * own, so only there is a press the reader's alone), and values the reader
+ * would not see: hidden inputs, and controls attached to a form from outside it.
  * @param fragment - the linted fragment.
  * @param uses - the declared sources.
  * @param bridge - the registry, where this host has one.
@@ -471,6 +472,10 @@ function assertActions(fragment: string, uses: readonly DeclaredUse[], bridge: V
   for (const name of asked) {
     if (!isDataName(name) || !offered.includes(name)) throw new Error(`invalid visualization: data-viz-call="${name}" is no tool a card may ask for; offered: ${offered.join(', ')}`)
   }
+  if (/<input\b[^>]*\btype\s*=\s*["']?hidden\b/iu.test(fragment)) {
+    throw new Error('invalid visualization: a card whose form asks for a tool has no hidden inputs; show every value the user sends, or put it on the pressed button as its name and value')
+  }
+  if (/<[a-z][^>]*\sform\s*=/iu.test(fragment)) throw new Error('invalid visualization: put every control inside its form; a form= attribute attaches one from elsewhere')
 }
 
 /**
@@ -617,4 +622,24 @@ function contentHash(text: string): string {
 function mediaHostsOf(source: DataSource, reading: DataReading): Pick<CardData, 'mediaHosts'> {
   const hosts = isRefused(reading) ? undefined : mediaHostsFrom(source.media?.hosts)
   return hosts === undefined ? {} : { mediaHosts: hosts }
+}
+
+/**
+ * Tell the bridge of a card once its result passed the tool's output check and
+ * was committed (`tools/result`), so the live routes never know a card the
+ * record does not hold.
+ * @param bridge - the registry, where this host has one.
+ * @param exec - the call: its tool name, id and agent.
+ * @param result - its committed outcome.
+ */
+export function noteCommittedCard(
+  bridge: VisualizeBridge | undefined,
+  exec: { readonly name: string; readonly callId: string; readonly agent?: { readonly session: { readonly header?: { readonly id?: string } | undefined } } | undefined },
+  result: { readonly isError: boolean; readonly value?: unknown },
+): void {
+  if (bridge === undefined || exec.name !== VISUALIZE_TOOL_NAME || result.isError) return
+  const sessionId = exec.agent?.session.header?.id
+  const { value } = result
+  const declared = typeof value === 'object' && value !== null && !Array.isArray(value) ? cardDataFrom((value as { data?: unknown }).data) : []
+  if (sessionId !== undefined && declared.length > 0) bridge.noteCard(sessionId, exec.callId, declared)
 }

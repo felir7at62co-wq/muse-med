@@ -349,11 +349,13 @@ interface FrameProps {
 const NO_PLACE: LivePlace = { live: undefined, sessionId: undefined, seq: undefined }
 
 /** The sandboxed frame, sized to its content's reported height up to the mode's cap. */
-function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared }: FrameProps) {
+function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared, lang = documentLang() }: FrameProps) {
   const own = useRef<LatestReadings>(new Map()).current
   const latest = shared ?? own
   const [height, setHeight] = useState(MIN_HEIGHT)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
+  // Loads of the frame per document: a second one under the same document is a page the card did not make.
+  const loads = useRef<{ doc: string | undefined; count: number }>({ doc: undefined, count: 0 })
   usePromptRelay(frameRef, callId, prompt)
   useStateRelay(frameRef, callId, stateKey)
   useEffect(() => {
@@ -372,7 +374,9 @@ function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, followin
   const { doc, colorScheme, dataToken } = useFrameDoc(
     meta, callId, variantOf(meta), prompt !== undefined, stateKey === undefined ? undefined : { key: stateKey, saves: true }, place.live === undefined ? undefined : latest,
   )
-  useDataRelay(frameRef, dataToken, place, following, meta.data, latest)
+  useDataRelay(frameRef, dataToken, place, following, meta.data, latest, {
+    prompt, lang, navigated: () => loads.current.doc === doc && loads.current.count > 1,
+  })
   return (
     <iframe
       ref={frameRef}
@@ -380,6 +384,7 @@ function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, followin
       sandbox={FRAME_SANDBOX}
       referrerPolicy="no-referrer"
       title={meta.title}
+      onLoad={() => { loads.current = loads.current.doc === doc ? { doc, count: loads.current.count + 1 } : { doc, count: 1 } }}
       srcDoc={doc}
       style={{ ...frameStyle, height, colorScheme }}
     />
@@ -418,7 +423,7 @@ export function Frame({ meta: persisted, callId, prompt, stateKey, place = NO_PL
           <OpenIcon />
         </button>}
       </div>
-      <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} latest={latest} />
+      <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} latest={latest} lang={lang} />
     </div>
   )
 }
@@ -580,7 +585,7 @@ function PageLauncher({ meta, callId, prompt, stateKey, place = NO_PLACE, follow
   return (
     <div style={launcherStyle} data-visualize-launcher="">
       {expanded
-        ? <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} {...latest === undefined ? {} : { latest }} />
+        ? <SizedFrame meta={meta} callId={callId} prompt={prompt} stateKey={stateKey} place={place} following={following} lang={lang} {...latest === undefined ? {} : { latest }} />
         : <PageThumbnail meta={meta} callId={callId} stateKey={stateKey} onOpen={open} />}
       <div style={launcherBarStyle}>
         <div style={launcherTextStyle} title={meta.path === '' ? meta.title : meta.path}>

@@ -294,14 +294,12 @@ window.__ModuleLoader__.load({
 		function mediaHostsOf(data) {
 			return [...new Set(followable(data ?? []).flatMap((entry) => entry.mediaHosts ?? []))];
 		}
-		/** Exact route on the host's authenticated `/api` channel that hands a reader's press on a card to its conversation. */
-		const ACTION_ROUTE_PATH = "/api/dsh-visualize/act";
-		/** Wire type of the frame→card press of a form that asks for a tool. */
+		/** Wire type of the frame→card press of a form that asks for a tool; the card drafts the request into the composer. */
 		const ACTION_MESSAGE_TYPE = "dsh-visualize:act";
 		/** Wire type of the card→frame answer to that press. */
 		const ACTION_REPLY_TYPE = "dsh-visualize:act-reply";
-		/** Where a press was not handed on, or no answer came, and nothing more is known. */
-		const ACTION_NOT_SENT = "没有送出，请再按一次";
+		/** Where no answer came to a press, and nothing more is known. */
+		const ACTION_NOT_SENT = "没有放进输入框，请再按一次";
 		/**
 		* Narrow a form's values.
 		* @param value - the raw value.
@@ -315,7 +313,7 @@ window.__ModuleLoader__.load({
 			for (const [name, entry] of entries) {
 				if (!isDataName(name)) return void 0;
 				if (typeof entry === "string") {
-					if (entry.length > 4e3) return void 0;
+					if (entry.length > 1500) return void 0;
 				} else if (typeof entry === "number") {
 					if (!Number.isFinite(entry)) return void 0;
 				} else if (Array.isArray(entry)) {
@@ -323,7 +321,7 @@ window.__ModuleLoader__.load({
 				} else if (typeof entry !== "boolean") return;
 				args[name] = entry;
 			}
-			return JSON.stringify(args).length <= 8e3 ? args : void 0;
+			return JSON.stringify(args).length <= 1800 ? args : void 0;
 		}
 		/**
 		* Read one frame message as a press.
@@ -2054,13 +2052,19 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
       });
     });
   }
-  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's.
+  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's,
+  // and what it hands on goes into the composer as a draft the reader reads before sending.
   var acting = Object.create(null), nextAct = 0, ACT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+  // What the reader sees: inside the form, and drawn (where the browser can tell).
+  function shown(form, el) {
+    if (!form.contains(el) || String(el.type || '').toLowerCase() === 'hidden') return false;
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }
   function formArgs(form, submitter) {
     var args = {}, lists = {};
     [].slice.call(form.elements).forEach(function (el) {
       var name = el.name, type = String(el.type || '').toLowerCase();
-      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image') return;
+      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image' || !shown(form, el)) return;
       if ((el.localName === 'button' || type === 'submit' || type === 'button') && el !== submitter) return;
       if (type === 'checkbox' && !el.hasAttribute('value')) { args[name] = el.checked; return; }
       if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
@@ -2085,6 +2089,7 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
       var action = form.getAttribute('data-viz-call') || '';
       if (!ACT_NAME.test(action) || form.hasAttribute('data-viz-busy')) return;
       var submitter = event.submitter || null, id = ++nextAct;
+      if (submitter && !shown(form, submitter)) return;
       var label = submitter ? String(submitter.textContent || submitter.value || '').trim().slice(0, 40) : '';
       acting[id] = form;
       callState(form, 'busy', '');
@@ -2092,7 +2097,7 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
         if (acting[id] !== form) return;
         delete acting[id];
         callState(form, 'failed', ${JSON.stringify(ACTION_NOT_SENT)});
-      }, 20000);
+      }, 5000);
       parent.postMessage({ type: ${JSON.stringify(ACTION_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, action: action, args: formArgs(form, submitter), label: label }, '*');
     }, true);
     addEventListener('message', function (event) {
@@ -2101,8 +2106,8 @@ viz-img, viz-video { display: block; position: relative; overflow: hidden; borde
       var form = acting[m.id];
       if (!form) return;
       delete acting[m.id];
-      var state = m.outcome === 'sent' || m.outcome === 'refused' ? m.outcome : 'failed';
-      callState(form, state, state === 'sent' ? '' : String(m.text || '').slice(0, 200));
+      var state = m.outcome === 'drafted' || m.outcome === 'refused' ? m.outcome : 'failed';
+      callState(form, state, String(m.text || '').slice(0, 200));
     });
   }
   ${KIT_SCRIPT}
@@ -2463,6 +2468,17 @@ ${live ? "" : `<script>${heightReporter(options.reportToken)}<\/script>\n`}</bod
 			composing: "Visualize · composing…",
 			streamingTitle: "Visualization streaming preview",
 			keptDraft: "The composer already has a draft, reference, or attachment, so the card’s text was not inserted",
+			pressDraft: "(Pressed {label} on the card) Call {tool} with these values, unchanged:\n{values}",
+			pressLine: "- {name}: {value}",
+			pressNone: "(no values)",
+			pressYes: "yes",
+			pressNo: "no",
+			pressListJoin: ", ",
+			pressButton: "a button",
+			pressDrafted: "It is in the message box: read it, then send it.",
+			pressNotPressed: "Press it in the card yourself.",
+			pressTooSoon: "Just put in. Wait a moment before pressing again.",
+			pressUnavailable: "This card cannot fill the message box here.",
 			styleHeading: "Card style",
 			styleIntro: "New cards use this style. Cards already in a conversation keep the style they were made in.",
 			"style.whale": "Whale",
@@ -2519,6 +2535,17 @@ ${live ? "" : `<script>${heightReporter(options.reportToken)}<\/script>\n`}</bod
 			composing: "可视化 · 正在生成…",
 			streamingTitle: "可视化实时预览",
 			keptDraft: "输入框里已有草稿、引用或附件，卡片的内容没有写入",
+			pressDraft: "（在卡片上按了「{label}」）请用这些值调用 {tool}，值不要改：\n{values}",
+			pressLine: "- {name}：{value}",
+			pressNone: "（没有填值）",
+			pressYes: "是",
+			pressNo: "否",
+			pressListJoin: "、",
+			pressButton: "卡上的按钮",
+			pressDrafted: "已放进输入框，看过后按发送",
+			pressNotPressed: "要在卡上亲手按一下",
+			pressTooSoon: "刚放进去过，稍等一下再按",
+			pressUnavailable: "这里的卡没法往输入框放字",
 			styleHeading: "卡片风格",
 			styleIntro: "新生成的卡片用这个风格。对话里已有的卡片保持它生成时的风格。",
 			"style.whale": "鲸蓝",
@@ -3382,40 +3409,6 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				failure: MEDIA_UNAVAILABLE
 			}));
 		}
-		/** Text where the Host has no such card, or the tool is not offered. */
-		const PRESS_REFUSED = "这张卡上的按钮在这里不能用";
-		/**
-		* Hand a press to the plugin's route.
-		* @param press - the call that made the card, the tool, the form's values and the button's words.
-		* @param fetchImpl - the fetch to use.
-		* @returns what became of it; an unreachable Host is a failure.
-		*/
-		async function pressThroughRoute(press, fetchImpl = (...args) => fetch(...args)) {
-			try {
-				const response = await fetchImpl(new URL(ACTION_ROUTE_PATH.slice(1), document.baseURI).href, {
-					method: "POST",
-					credentials: "same-origin",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify(press),
-					signal: AbortSignal.timeout(READ_TIMEOUT_MS)
-				});
-				if (response.ok) {
-					const answer = await response.json();
-					if (answer.outcome === "sent") return { outcome: "sent" };
-					if ((answer.outcome === "refused" || answer.outcome === "failed") && typeof answer.text === "string") return {
-						outcome: answer.outcome,
-						text: answer.text.slice(0, 200)
-					};
-				} else if (response.status === REFUSED_STATUS || response.status === 404) return {
-					outcome: "refused",
-					text: PRESS_REFUSED
-				};
-			} catch {}
-			return {
-				outcome: "failed",
-				text: ACTION_NOT_SENT
-			};
-		}
 		/**
 		* The feed of one plugin activation on this page.
 		* @returns the feed.
@@ -3450,9 +3443,14 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* card asks the Host for them whether or not it follows, a few requests at a
 		* time, and only for a source the call declared with media origins.
 		*
-		* A press of a form that asks for a tool is handed to the Host only while the
-		* reader is pressing inside this very frame, one at a time and not twice in
-		* quick succession; the frame is told what became of it either way.
+		* A press of a form that asks for a tool never reaches the Host or the
+		* conversation from here: while the reader is pressing inside this very frame,
+		* the card writes the request (the tool and every value) into the composer as
+		* a draft, which the reader reads and sends or not. It never replaces a draft
+		* of the reader's own, and the frame is told what became of the press.
+		*
+		* The token a frame's messages carry is random, and a frame whose document
+		* loaded a second page is answered no more.
 		*/
 		/**
 		* Build a register of mounted cards by group.
@@ -3526,8 +3524,6 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			]);
 			return (0, react.useSyncExternalStore)(live?.paths.subscribe ?? NEVER$1, () => key === void 0 || live === void 0 || live.paths.newest(key, seq));
 		}
-		/** Distinguishes the documents one frame loads over time. */
-		let documents = 0;
 		/**
 		* A token for one frame document. A reloaded frame numbers its subscriptions
 		* from one again, so requests and readings name the document they belong to.
@@ -3536,7 +3532,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @returns the token, or undefined where nothing answers.
 		*/
 		function useDataToken(deps, answered) {
-			return (0, react.useMemo)(() => answered ? `data:${String(++documents)}` : void 0, [...deps, answered]);
+			return (0, react.useMemo)(() => answered ? `data:${globalThis.crypto.randomUUID()}` : void 0, [...deps, answered]);
 		}
 		/**
 		* The declared sources with the newest reading of each.
@@ -3550,9 +3546,23 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				reading: latest.get(dataKey(entry.source, entry.params)) ?? entry.reading
 			}));
 		}
-		/** What the frame is told where a press was not the reader's, or came too soon. */
-		const NOT_PRESSED = "要在卡上亲手按一下才会送出";
-		const TOO_SOON = "刚送出过，稍等一下再按";
+		/**
+		* Every value of a press, one plain line each, as the reader will read it in
+		* the draft: text as typed (quoted where it spans lines, so the lines stay the
+		* draft's own), numbers, yes or no, and choices joined.
+		* @param args - the form's values.
+		* @param t - the reader's language.
+		* @returns the lines.
+		*/
+		function pressValues(args, t) {
+			const entries = Object.entries(args);
+			if (entries.length === 0) return t("pressNone");
+			const shown = (value) => typeof value === "boolean" ? t(value ? "pressYes" : "pressNo") : Array.isArray(value) ? value.join(t("pressListJoin")) : typeof value === "string" && /[\r\n]/u.test(value) ? JSON.stringify(value) : String(value);
+			return entries.map(([name, value]) => t("pressLine", {
+				name,
+				value: shown(value)
+			})).join("\n");
+		}
 		/** Media requests of one frame under way at once, and waiting behind them. */
 		const MEDIA_AT_ONCE = 2;
 		const MEDIA_WAITING = 16;
@@ -3566,8 +3576,15 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param following - whether the card follows its sources now.
 		* @param data - the sources the card declared.
 		* @param latest - where readings are kept.
+		* @param pressing - where a press of a form that asks for a tool is drafted, and whether the frame left its document.
 		*/
-		function useDataRelay(frameRef, token, { live, sessionId, callId }, following, data, latest) {
+		function useDataRelay(frameRef, token, { live, sessionId, callId }, following, data, latest, pressing = {
+			prompt: void 0,
+			lang: "zh",
+			navigated: () => false
+		}) {
+			const drafting = (0, react.useRef)(pressing);
+			drafting.current = pressing;
 			const declared = (0, react.useRef)(data);
 			declared.current = data;
 			const active = (0, react.useRef)(following);
@@ -3632,7 +3649,6 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 						});
 					}
 				};
-				let pressing = false;
 				let lastPress = -Infinity;
 				const answerPress = (press, outcome) => {
 					frameRef.current?.contentWindow?.postMessage({
@@ -3644,35 +3660,42 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				};
 				const onMessage = (event) => {
 					const frame = frameRef.current;
-					if (frame === null || event.source !== frame.contentWindow) return;
+					if (frame === null || event.source !== frame.contentWindow || drafting.current.navigated()) return;
 					const press = readActionMessage(event.data, token);
 					if (press !== void 0) {
+						const { prompt, lang } = drafting.current;
+						const t = translator(lang);
 						if (!readerIsInFrame(frame)) {
 							answerPress(press, {
 								outcome: "refused",
-								text: NOT_PRESSED
+								text: t("pressNotPressed")
 							});
 							return;
 						}
 						const now = performance.now();
-						if (pressing || now - lastPress < 1500) {
+						if (now - lastPress < 1500) {
 							answerPress(press, {
 								outcome: "refused",
-								text: TOO_SOON
+								text: t("pressTooSoon")
 							});
 							return;
 						}
-						pressing = true;
 						lastPress = now;
-						pressThroughRoute({
-							sessionId,
-							callId,
-							action: press.action,
-							args: press.args,
-							label: press.label
-						}).then((outcome) => {
-							pressing = false;
-							if (!stopped) answerPress(press, outcome);
+						const text = t("pressDraft", {
+							label: press.label === "" ? t("pressButton") : press.label,
+							tool: press.action,
+							values: pressValues(press.args, t)
+						});
+						const drafted = prompt === void 0 ? "unavailable" : prompt(text);
+						answerPress(press, drafted === "drafted" ? {
+							outcome: "drafted",
+							text: t("pressDrafted")
+						} : drafted === "kept-draft" ? {
+							outcome: "refused",
+							text: t("keptDraft")
+						} : {
+							outcome: "failed",
+							text: t("pressUnavailable")
 						});
 						return;
 					}
@@ -4095,11 +4118,15 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 			seq: void 0
 		};
 		/** The sandboxed frame, sized to its content's reported height up to the mode's cap. */
-		function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared }) {
+		function SizedFrame({ meta, callId, prompt, stateKey, place = NO_PLACE, following = false, latest: shared, lang = documentLang() }) {
 			const own = (0, react.useRef)(/* @__PURE__ */ new Map()).current;
 			const latest = shared ?? own;
 			const [height, setHeight] = (0, react.useState)(MIN_HEIGHT);
 			const frameRef = (0, react.useRef)(null);
+			const loads = (0, react.useRef)({
+				doc: void 0,
+				count: 0
+			});
 			usePromptRelay(frameRef, callId, prompt);
 			useStateRelay(frameRef, callId, stateKey);
 			(0, react.useEffect)(() => {
@@ -4119,12 +4146,25 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 				key: stateKey,
 				saves: true
 			}, place.live === void 0 ? void 0 : latest);
-			useDataRelay(frameRef, dataToken, place, following, meta.data, latest);
+			useDataRelay(frameRef, dataToken, place, following, meta.data, latest, {
+				prompt,
+				lang,
+				navigated: () => loads.current.doc === doc && loads.current.count > 1
+			});
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("iframe", {
 				ref: frameRef,
 				sandbox: FRAME_SANDBOX,
 				referrerPolicy: "no-referrer",
 				title: meta.title,
+				onLoad: () => {
+					loads.current = loads.current.doc === doc ? {
+						doc,
+						count: loads.current.count + 1
+					} : {
+						doc,
+						count: 1
+					};
+				},
 				srcDoc: doc,
 				style: {
 					...frameStyle$1,
@@ -4197,7 +4237,8 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					stateKey,
 					place,
 					following,
-					latest
+					latest,
+					lang
 				})]
 			});
 		}
@@ -4385,6 +4426,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 					stateKey,
 					place,
 					following,
+					lang,
 					...latest === void 0 ? {} : { latest }
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PageThumbnail, {
 					meta,

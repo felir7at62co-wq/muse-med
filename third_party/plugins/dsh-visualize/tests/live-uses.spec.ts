@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
 import { sourcesSection, visualizeSkillProvider } from '../src/skill.ts'
-import { visualizeTool } from '../src/tool.ts'
+import { noteCommittedCard, visualizeTool } from '../src/tool.ts'
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { visualizeMetaFrom } from '../src/fragment.ts'
 import { REFUSED_TEXT } from '../src/data-protocol.ts'
 
@@ -75,8 +76,21 @@ describe('uses', () => {
     expect(tool.output!.render!({} as never, value as never)).toContainEqual({ type: 'text', text: 'Live sources now:\n- board: 在做 3 部\n- library: refused. It is only for the owner.' })
     expect(JSON.stringify([value, tool.output!.presentationMeta!({} as never, value as never)])).not.toContain('87')
     expect(read).not.toHaveBeenCalled()
-    // Later reads: the source it was given, and not the one it was refused.
+    // Later reads know the card once its result is committed: the source it was given, and not the one it was refused.
+    expect(await bridge.card('conversation', 'call-1')).toBeUndefined()
+    const exec = { name: 'visualize', callId: 'call-1', agent: { session: { header: { id: 'conversation' } } } }
+    noteCommittedCard(bridge, exec, { isError: true })
+    expect(await bridge.card('conversation', 'call-1')).toBeUndefined()
+    noteCommittedCard(bridge, exec, { isError: false, value })
     expect(await bridge.card('conversation', 'call-1')).toMatchObject([{ source: 'board' }])
+  })
+
+  it('gives a result the pipeline\'s output check takes, also for a source whose outputs the card may show', async () => {
+    const bridge = offered({ ...board, media: { hosts: ['https://muse.tos-cn-beijing.volces.com'], read: async () => [] } })
+    const { tool, call } = setup(bridge)
+    const value = await call({ fragment: CARD, uses: { data: [{ source: 'board' }] } })
+    expect((value['data'] as { mediaHosts?: unknown }[])[0]!.mediaHosts).toEqual(['https://muse.tos-cn-beijing.volces.com'])
+    expect(validateJsonSchemaValue(tool.output!.schema, value, 'value')).toEqual([])
   })
 
   it('is asked again on an update, whatever the card was given before', async () => {

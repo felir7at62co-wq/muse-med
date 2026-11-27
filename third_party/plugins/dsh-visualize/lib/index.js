@@ -1,4 +1,4 @@
-import { D as mediaHostsFrom, E as isRefused, S as dataParamsFrom, T as isDataName, a as applyFragmentPatch, b as actionsOf, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES, x as dataKey } from "./shared-fragment.js";
+import { C as isDataName, T as mediaHostsFrom, _ as actionsOf, a as applyFragmentPatch, b as dataParamsFrom, c as DEFAULT_STYLE, d as STYLE_FILES_PATH, f as STYLE_IDS, i as VISUALIZE_TOOL_NAME, l as PAGE_CONFIG_GLOBAL, n as IMAGE_ROUTE_PATH, o as isVisualizeMode, p as styleIdFrom, r as VISUALIZE_MODES, s as visualizeMetaFrom, t as CARD_IMAGE_TYPES, u as STYLES, v as cardDataFrom, w as isRefused, y as dataKey } from "./shared-fragment.js";
 import z from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -3790,6 +3790,10 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 									type: "object",
 									required: true,
 									additionalProperties: true
+								},
+								mediaHosts: {
+									type: "array",
+									items: { type: "string" }
 								}
 							}
 						}
@@ -3906,7 +3910,6 @@ function visualizeTool(ctx, maxFragmentBytes, style = DEFAULT_STYLE, images = { 
 				reading: bridge()?.recorded(source, readings[index].reading) ?? readings[index].reading,
 				...mediaHostsOf(source, readings[index].reading)
 			}));
-			if (sessionId !== void 0 && data.length > 0) bridge()?.noteCard(sessionId, exec.callId, data);
 			return {
 				action,
 				path: target.displayPath,
@@ -3993,9 +3996,10 @@ function assertBindings(fragment, uses) {
 	if (uses.length > 0 && !bindings.some(({ source }) => source !== void 0)) throw new Error("invalid visualization: the card declares live sources but reads none of them; put a figure in with data-viz-text, data-viz-value or data-viz-each");
 }
 /**
-* Refuse a form that asks for a tool no card may ask for here, and a form in
-* a card that declares no live source: only such a card runs no script of its
-* own, so only there is a press the reader's alone.
+* Refuse a form that asks for a tool no card may ask for here, a form in a
+* card that declares no live source (only such a card runs no script of its
+* own, so only there is a press the reader's alone), and values the reader
+* would not see: hidden inputs, and controls attached to a form from outside it.
 * @param fragment - the linted fragment.
 * @param uses - the declared sources.
 * @param bridge - the registry, where this host has one.
@@ -4008,6 +4012,8 @@ function assertActions(fragment, uses, bridge) {
 	if (offered.length === 0) throw new Error("invalid visualization: no card here may ask for a tool; drop data-viz-call");
 	if (uses.length === 0) throw new Error("invalid visualization: a form with data-viz-call needs a live source in `uses.data`, so that the card runs no script of its own");
 	for (const name of asked) if (!isDataName(name) || !offered.includes(name)) throw new Error(`invalid visualization: data-viz-call="${name}" is no tool a card may ask for; offered: ${offered.join(", ")}`);
+	if (/<input\b[^>]*\btype\s*=\s*["']?hidden\b/iu.test(fragment)) throw new Error("invalid visualization: a card whose form asks for a tool has no hidden inputs; show every value the user sends, or put it on the pressed button as its name and value");
+	if (/<[a-z][^>]*\sform\s*=/iu.test(fragment)) throw new Error("invalid visualization: put every control inside its form; a form= attribute attaches one from elsewhere");
 }
 /**
 * The model-facing lines on the live sources: what each one reported when the
@@ -4126,6 +4132,21 @@ function contentHash(text) {
 function mediaHostsOf(source, reading) {
 	const hosts = isRefused(reading) ? void 0 : mediaHostsFrom(source.media?.hosts);
 	return hosts === void 0 ? {} : { mediaHosts: hosts };
+}
+/**
+* Tell the bridge of a card once its result passed the tool's output check and
+* was committed (`tools/result`), so the live routes never know a card the
+* record does not hold.
+* @param bridge - the registry, where this host has one.
+* @param exec - the call: its tool name, id and agent.
+* @param result - its committed outcome.
+*/
+function noteCommittedCard(bridge, exec, result) {
+	if (bridge === void 0 || exec.name !== "visualize" || result.isError) return;
+	const sessionId = exec.agent?.session.header?.id;
+	const { value } = result;
+	const declared = typeof value === "object" && value !== null && !Array.isArray(value) ? cardDataFrom(value.data) : [];
+	if (sessionId !== void 0 && declared.length > 0) bridge.noteCard(sessionId, exec.callId, declared);
 }
 //#endregion
 //#region src/style-setting.ts
@@ -4832,6 +4853,9 @@ function apply(ctx, config) {
 	registerStyleFiles(ctx);
 	declineGeneratedSettingsPage(ctx);
 	if (config.selfRepair !== false) installSelfRepair(ctx);
+	ctx.on("tools/result", (exec, result) => {
+		noteCommittedCard(bridge(), exec, result);
+	});
 }
 /**
 * Tell the browser half the configured style through the web server's index

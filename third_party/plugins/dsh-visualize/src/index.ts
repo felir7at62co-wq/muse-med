@@ -21,6 +21,7 @@ import { IMAGE_ROUTE_PATH } from './fragment.ts'
 import { handleImageRequest, storeRoot } from './storage.ts'
 import { installSelfRepair } from './self-repair.ts'
 import type { VisualizeBridge } from './bridge.ts'
+import { noteCommittedCard } from './tool.ts'
 
 export { VISUALIZE_TOOL_NAME } from './tool.ts'
 export { visualizeMetaFrom, type VisualizeMeta, type VisualizeMode } from './fragment.ts'
@@ -110,6 +111,9 @@ export function apply(ctx: Context, config: Config): void {
   registerStyleFiles(ctx)
   declineGeneratedSettingsPage(ctx)
   if (config.selfRepair !== false) installSelfRepair(ctx)
+  // The live routes know a card once its result passed the tool's output check and was committed, not before:
+  // a result the pipeline refuses leaves no card in the record for them to find either.
+  ctx.on('tools/result', (exec, result) => { noteCommittedCard(bridge(), exec, result) })
 }
 
 /** The structured index row this plugin contributes (see `@deepseek-ai/dsh-host-webserver`). */

@@ -59,15 +59,18 @@
  *   media parts get their links through this script, which asks the card
  *   around the frame for references a declared source named, in batches;
  *   a link is kept until shortly before it expires.
- * - In a card with live data, a `<form data-viz-call="tool">` is the
- *   reader's request for that tool: a press of one of its submit buttons
- *   hands the card its values (each control by its `name`: text, a number
- *   for number and range inputs, a switch for a checkbox without `value`,
- *   a list for checked boxes and multiple selects that share a name, and the
- *   pressed button's own `name` and `value`), and the card hands them to the
- *   conversation. While it is under way the form has `data-viz-busy`;
- *   afterwards `data-viz-call-state` is `sent`, `refused` or `failed`, and a
- *   `[data-viz-call-status]` element inside says why where it was not sent.
+ * - In a card with live data, a `<form data-viz-call="tool">` drafts the
+ *   reader's request for that tool: a press of one of its visible submit
+ *   buttons hands the card the values of the form's own visible controls
+ *   (each by its `name`: text, a number for number and range inputs, a switch
+ *   for a checkbox without `value`, a list for checked boxes and multiple
+ *   selects that share a name, and the pressed button's own `name` and
+ *   `value`), and the card writes the request into the composer for the
+ *   reader to send. Hidden inputs, controls the page does not show, and ones
+ *   attached from outside the form are left out. While a press is under way
+ *   the form has `data-viz-busy`; afterwards `data-viz-call-state` is
+ *   `drafted`, `refused` or `failed`, and `[data-viz-call-status]` elements
+ *   inside say which.
  * - `.viz-tabs` work without script: a click selects its `.viz-tab`, and a
  *   tab's `aria-controls` panel shows while the others hide; a `.viz-tabs`
  *   with an id, marked or inside a `data-viz-keep` container, keeps the pick.
@@ -598,13 +601,19 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       });
     });
   }
-  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's.
+  // Forms that ask for a tool, in a card with live data alone: there no script of the card runs, so a press is the reader's,
+  // and what it hands on goes into the composer as a draft the reader reads before sending.
   var acting = Object.create(null), nextAct = 0, ACT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+  // What the reader sees: inside the form, and drawn (where the browser can tell).
+  function shown(form, el) {
+    if (!form.contains(el) || String(el.type || '').toLowerCase() === 'hidden') return false;
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }
   function formArgs(form, submitter) {
     var args = {}, lists = {};
     [].slice.call(form.elements).forEach(function (el) {
       var name = el.name, type = String(el.type || '').toLowerCase();
-      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image') return;
+      if (!name || el.disabled || !ACT_NAME.test(name) || type === 'file' || type === 'reset' || type === 'image' || !shown(form, el)) return;
       if ((el.localName === 'button' || type === 'submit' || type === 'button') && el !== submitter) return;
       if (type === 'checkbox' && !el.hasAttribute('value')) { args[name] = el.checked; return; }
       if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
@@ -629,6 +638,7 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       var action = form.getAttribute('data-viz-call') || '';
       if (!ACT_NAME.test(action) || form.hasAttribute('data-viz-busy')) return;
       var submitter = event.submitter || null, id = ++nextAct;
+      if (submitter && !shown(form, submitter)) return;
       var label = submitter ? String(submitter.textContent || submitter.value || '').trim().slice(0, 40) : '';
       acting[id] = form;
       callState(form, 'busy', '');
@@ -636,7 +646,7 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
         if (acting[id] !== form) return;
         delete acting[id];
         callState(form, 'failed', ${JSON.stringify(ACTION_NOT_SENT)});
-      }, 20000);
+      }, 5000);
       parent.postMessage({ type: ${JSON.stringify(ACTION_MESSAGE_TYPE)}, token: DATA_TOKEN, id: id, action: action, args: formArgs(form, submitter), label: label }, '*');
     }, true);
     addEventListener('message', function (event) {
@@ -645,8 +655,8 @@ export function vizHelperScript(style: StyleId, chart: ChartPreset, promptToken?
       var form = acting[m.id];
       if (!form) return;
       delete acting[m.id];
-      var state = m.outcome === 'sent' || m.outcome === 'refused' ? m.outcome : 'failed';
-      callState(form, state, state === 'sent' ? '' : String(m.text || '').slice(0, 200));
+      var state = m.outcome === 'drafted' || m.outcome === 'refused' ? m.outcome : 'failed';
+      callState(form, state, String(m.text || '').slice(0, 200));
     });
   }
   ${KIT_SCRIPT}

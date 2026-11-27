@@ -342,6 +342,23 @@ test('a connection card saves to the connection first, then says so, and keeps t
   card.unmount()
 })
 
+// Muse: the Host says a card is for a connection; one this page does not know takes no value at all, so nothing can
+// fall back to the Bot's own key store.
+test('a card for a connection this page does not know offers no field and no save', () => {
+  const { actions } = lease()
+  const calls = []
+  actions.secretSet = (payload) => { calls.push(['store', payload]) }
+  actions.connectionKeySet = async () => { calls.push(['connection']) }
+  const request = { id: 'request', kind: 'connection', connection: 'newer', name: 'connection:newer', purpose: 'x' }
+  const card = mount(SecretCard, { actions, sessionId: 'chief', bot: { id: 'chief', name: 'Chief' }, request, roster: { secrets: [] } })
+  const out = card.render()
+  assert.equal(find(out, node => node.type?.name === 'MaskedInput'), undefined)
+  assert.equal(find(out, node => node.props?.className === 'bt-q-submit'), undefined)
+  assert.ok(JSON.stringify(plain(find(out, node => node.props?.className === 'bt-secret-note').props.children)).includes('This connection is not part of this Muse.'))
+  assert.deepEqual(calls, [])
+  card.unmount()
+})
+
 const pendingView = () => ({ id: 'view-1', callId: 'call-1', title: 'Pick', view: { type: 'options', id: 'pick', options: [{ label: 'A' }, { label: 'B' }] } })
 
 test('a pending view stays visible and busy while its request is in flight', async () => {

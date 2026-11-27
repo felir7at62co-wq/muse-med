@@ -20,7 +20,10 @@ const NONE = {}
 const CONNECTIONS = {
   jubian: { title: () => t('Jubian'), key: () => t('Jubian token') },
 }
-const connectionOf = request => (typeof request.connection === 'string' && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : undefined)
+// The Host says which cards are for a connection (`kind`); this page knows only some connections, and a card for
+// one it does not know takes no value here, so a value never goes to the Bot's own store by mistake.
+const isConnectionCard = request => request.kind === 'connection'
+const connectionOf = request => (isConnectionCard(request) && typeof request.connection === 'string' && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : undefined)
 
 export const KeyIcon = () => h('svg', { width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
   h('path', { d: 'M7 9.5a3.5 3.5 0 1 1 0 .01z' }), h('path', { d: 'M10.4 10.6L17 10.6M14.5 10.6v2.4M16.6 10.6v1.8' }))
@@ -117,9 +120,14 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
     await actions.connectionKeySet(request.connection, value.trim())
     await actions.secretConnectionSaved(request.id)
   }
-  const save = () => { if (long && !busy) void run(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope })) }
+  const save = () => {
+    if (!long || busy || (isConnectionCard(request) && !connection)) return
+    void run(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }))
+  }
   const allow = () => { if (!busy) void run(() => actions.secretAllow(request.id)) }
-  const filling = request.kind !== 'allow' || replacing
+  // A connection this page does not know: the card can only be closed.
+  const unknown = isConnectionCard(request) && !connection
+  const filling = !unknown && (request.kind !== 'allow' || replacing)
   const warn = insecure() ? h('div', { className: 'bt-secret-warn', role: 'note' }, h(WarnIcon), t('This page is not on HTTPS: the key crosses the network unencrypted.')) : null
   return h('div', { className: 'bt-q bt-secret', role: 'group', 'aria-describedby': noteId, 'data-kind': request.kind, onFocusCapture: hold, onPointerDownCapture: hold },
     h(SecretHead, {
@@ -135,7 +143,8 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
       h('label', { className: 'bt-q-field bt-secret-field' }, h(MaskedInput, { value, onChange: next => { hold(); setValue(next) }, onEnter: save, label: t('Value of {name}', { name: connection ? connection.key() : request.name }), autoFocus: replacing })),
       request.kind === 'fill' ? h(ScopeSwitch, { value: scope, onChange: next => { hold(); setScope(next) }, bot }) : null) : null,
     h('div', { className: 'bt-secret-note', id: noteId },
-      connection
+      unknown ? t('This connection is not part of this Muse.')
+      : connection
         ? t('{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.', { bot: bot.name, connection: connection.title() })
         : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), h('code', { key: 'env' }, `$DSH_SECRET_${request.name}`), '.'],
       filling && value !== '' && !long ? t(' At least {count} characters.', { count: MIN_VALUE }) : ''),
@@ -144,7 +153,8 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
     h('div', { className: 'bt-q-foot' },
       request.kind === 'allow' && !replacing ? h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: () => { hold(); setReplacing(true) } }, t('Replace value')) : null,
       h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: cancel }, t('Cancel')),
-      filling
+      unknown ? null
+      : filling
         ? h('button', { type: 'button', className: 'bt-q-submit', disabled: !long || busy, onClick: save }, busy ? t('Saving…') : t('Save'))
         : h('button', { type: 'button', className: 'bt-q-submit', disabled: busy, onClick: allow }, busy ? t('Allowing…') : t('Allow'))))
 }

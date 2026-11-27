@@ -224,40 +224,13 @@ function cardDataFrom(value) {
 		}];
 	});
 }
-/** Exact route on the host's authenticated `/api` channel that hands a reader's press on a card to its conversation. */
-const ACTION_ROUTE_PATH = "/api/dsh-visualize/act";
-/** Where a press was not handed on, or no answer came, and nothing more is known. */
-const ACTION_NOT_SENT = "没有送出，请再按一次";
-/**
-* Narrow a form's values.
-* @param value - the raw value.
-* @returns the values, or undefined when one is malformed or they are too many or too long.
-*/
-function actionArgsFrom(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
-	const entries = Object.entries(value);
-	if (entries.length > 16) return void 0;
-	const args = {};
-	for (const [name, entry] of entries) {
-		if (!isDataName(name)) return void 0;
-		if (typeof entry === "string") {
-			if (entry.length > 4e3) return void 0;
-		} else if (typeof entry === "number") {
-			if (!Number.isFinite(entry)) return void 0;
-		} else if (Array.isArray(entry)) {
-			if (entry.length > 12 || !entry.every((item) => typeof item === "string" && item.length <= 200)) return void 0;
-		} else if (typeof entry !== "boolean") return;
-		args[name] = entry;
-	}
-	return JSON.stringify(args).length <= 8e3 ? args : void 0;
-}
 /**
 * The tools a card's forms ask for, by their `data-viz-call` attribute.
 * @param fragment - the card's markup.
 * @returns each name once, in order; a value that is not a name is kept as it is, for the caller to refuse.
 */
 function actionsOf(fragment) {
-	const found = [...fragment.matchAll(/(?<![A-Za-z0-9_-])data-viz-call\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/gu)];
+	const found = [...fragment.matchAll(/(?<![A-Za-z0-9_-])data-viz-call\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/giu)];
 	return [...new Set(found.map((match) => (match[1] ?? match[2] ?? match[3] ?? "").trim()))];
 }
 //#endregion
@@ -676,4 +649,4 @@ function summaryField(summary) {
 	return typeof summary === "string" && summary.trim().length > 0 ? { summary: summary.trim() } : {};
 }
 //#endregion
-export { refusedReading as A, followable as C, mediaHostsFrom as D, isRefused as E, mediaItemsFrom as O, dataParamsFrom as S, isDataName as T, MEDIA_ROUTE_PATH as _, applyFragmentPatch as a, actionsOf as b, DEFAULT_STYLE as c, STYLE_FILES_PATH as d, STYLE_IDS as f, DATA_ROUTE_PATH as g, ACTION_ROUTE_PATH as h, VISUALIZE_TOOL_NAME as i, mediaRefsFrom as k, PAGE_CONFIG_GLOBAL as l, ACTION_NOT_SENT as m, IMAGE_ROUTE_PATH as n, isVisualizeMode as o, styleIdFrom as p, VISUALIZE_MODES as r, visualizeMetaFrom as s, CARD_IMAGE_TYPES as t, STYLES as u, MEDIA_UNAVAILABLE as v, grantedParams as w, dataKey as x, actionArgsFrom as y };
+export { isDataName as C, mediaRefsFrom as D, mediaItemsFrom as E, refusedReading as O, grantedParams as S, mediaHostsFrom as T, actionsOf as _, applyFragmentPatch as a, dataParamsFrom as b, DEFAULT_STYLE as c, STYLE_FILES_PATH as d, STYLE_IDS as f, MEDIA_UNAVAILABLE as g, MEDIA_ROUTE_PATH as h, VISUALIZE_TOOL_NAME as i, PAGE_CONFIG_GLOBAL as l, DATA_ROUTE_PATH as m, IMAGE_ROUTE_PATH as n, isVisualizeMode as o, styleIdFrom as p, VISUALIZE_MODES as r, visualizeMetaFrom as s, CARD_IMAGE_TYPES as t, STYLES as u, cardDataFrom as v, isRefused as w, followable as x, dataKey as y };

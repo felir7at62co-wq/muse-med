@@ -19,6 +19,9 @@ import { createFeishuTurn } from './feishu-turn.js'
 import { checkWorkFile, readWorkFile } from './work-files.js'
 import { nameProblem } from '../../shared/mentions.js'
 
+// Names of the keys connections take through a card (secrets.js KEY_CONNECTIONS), per chat language.
+const CONNECTION_KEY_NAMES = { jubian: { zh: '剧变 token', 'zh-TW': '劇變 token', default: 'Jubian token' } }
+
 const RECONCILE_MS = 15_000
 // Unused chat Bots are looked for this long after the host starts (the schedule service
 // and the Session list are up by then) and then this often.
@@ -82,6 +85,11 @@ export function install(rt) {
     if (label.startsWith('German')) return 'de'
     return 'en'
   }
+  // The key a connection's card asks for, as a chat app names it to the user.
+  const connectionKeyName = (connection, lang) => {
+    const names = CONNECTION_KEY_NAMES[connection] ?? { default: `${connection} token` }
+    return names[lang] ?? names.default
+  }
   const text = (key, values = {}) => {
     const lang = langKey()
     const feishu = lang === 'zh' || lang === 'zh-TW'
@@ -123,6 +131,7 @@ export function install(rt) {
         question: `${values.bot} asks: `,
         approval: `${values.bot} asks for approval: `,
         secretAsk: `${values.bot} needs the key ${values.name} — fill it on the computer or the phone app.`,
+        secretAskConnection: `${values.bot} needs the ${values.name} — fill it in Muse on the computer.`,
         viewShow: `${values.bot} shared a card — answer it on the computer or the phone app.`,
         answered: 'answered',
         numbers: 'reply with the number',
@@ -150,6 +159,7 @@ export function install(rt) {
         question: `${values.bot} 问你：`,
         approval: `${values.bot} 请你审批：`,
         secretAsk: `${values.bot} 要密钥 ${values.name}，请在电脑或手机 App 上填。`,
+        secretAskConnection: `${values.bot} 要${values.name}，请到电脑上的 Muse 里填。`,
         viewShow: `${values.bot} 发了一个卡片，请在电脑或手机 App 上回复。`,
         answered: '已答',
         numbers: '回复编号',
@@ -177,6 +187,7 @@ export function install(rt) {
         question: `${values.bot} 問你：`,
         approval: `${values.bot} 請你審批：`,
         secretAsk: `${values.bot} 要金鑰 ${values.name}，請在電腦或手機 App 上填。`,
+        secretAskConnection: `${values.bot} 要${values.name}，請到電腦上的 Muse 裡填。`,
         viewShow: `${values.bot} 發了一個卡片，請在電腦或手機 App 上回覆。`,
         answered: '已答',
         numbers: '回覆編號',
@@ -204,6 +215,7 @@ export function install(rt) {
         question: `${values.bot} からの質問：`,
         approval: `${values.bot} からの承認リクエスト：`,
         secretAsk: `${values.bot} がシークレット ${values.name} を必要としています。PC またはスマホアプリで入力してください。`,
+        secretAskConnection: `${values.bot} が${values.name}を必要としています。PC の Muse で入力してください。`,
         viewShow: `${values.bot} がカードを共有しました。PC またはスマホアプリで回答してください。`,
         answered: '回答済み',
         numbers: '番号を返信',
@@ -231,6 +243,7 @@ export function install(rt) {
         question: `${values.bot}의 질문: `,
         approval: `${values.bot}의 승인 요청: `,
         secretAsk: `${values.bot}에서 시크릿 ${values.name}이(가) 필요합니다. 컴퓨터나 휴대폰 앱에서 입력해 주세요.`,
+        secretAskConnection: `${values.bot}에서 ${values.name}이(가) 필요합니다. 컴퓨터의 Muse에서 입력해 주세요.`,
         viewShow: `${values.bot}에서 카드를 보냈습니다. 컴퓨터나 휴대폰 앱에서 응답해 주세요.`,
         answered: '응답함',
         numbers: '번호로 답장',
@@ -258,6 +271,7 @@ export function install(rt) {
         question: `${values.bot} pregunta: `,
         approval: `${values.bot} pide aprobación: `,
         secretAsk: `${values.bot} necesita la clave ${values.name} — rellénala en el ordenador o en la app móvil.`,
+        secretAskConnection: `${values.bot} necesita el ${values.name} — rellénalo en Muse en el ordenador.`,
         viewShow: `${values.bot} compartió una tarjeta — respóndela en el ordenador o en la app móvil.`,
         answered: 'respondido',
         numbers: 'responde con el número',
@@ -285,6 +299,7 @@ export function install(rt) {
         question: `${values.bot} demande : `,
         approval: `${values.bot} demande une approbation : `,
         secretAsk: `${values.bot} a besoin de la clé ${values.name} — renseignez-la sur l’ordinateur ou l’application mobile.`,
+        secretAskConnection: `${values.bot} a besoin du ${values.name} — renseignez-le dans Muse sur l’ordinateur.`,
         viewShow: `${values.bot} a partagé une carte — répondez-y sur l’ordinateur ou l’application mobile.`,
         answered: 'répondu',
         numbers: 'répondez avec le numéro',
@@ -312,6 +327,7 @@ export function install(rt) {
         question: `${values.bot} fragt: `,
         approval: `${values.bot} bittet um Freigabe: `,
         secretAsk: `${values.bot} benötigt den Schlüssel ${values.name} — gib ihn am Computer oder in der Smartphone-App ein.`,
+        secretAskConnection: `${values.bot} benötigt das ${values.name} — gib es in Muse am Computer ein.`,
         viewShow: `${values.bot} hat eine Karte geteilt — beantworte sie am Computer oder in der Smartphone-App.`,
         answered: 'beantwortet',
         numbers: 'mit der Nummer antworten',
@@ -1522,7 +1538,11 @@ export function install(rt) {
           if (request.status !== 'pending') continue
           const origin = originOf(chatOfBot(botId))
           if (origin === undefined || origin.conn.id !== conn.id) continue
-          await sendCard(conn, cardKey, [{ chatKey: origin.chatKey, chat: origin.chat }], text('secretAsk', { bot: bot.name, name: request.name }))
+          // A connection's key is named as the user knows it, never by the card's internal name.
+          const said = request.kind === 'connection'
+            ? text('secretAskConnection', { bot: bot.name, name: connectionKeyName(request.connection, langKey()) })
+            : text('secretAsk', { bot: bot.name, name: request.name })
+          await sendCard(conn, cardKey, [{ chatKey: origin.chatKey, chat: origin.chat }], said)
         }
       }
       // Views awaiting a reply: text form only.
