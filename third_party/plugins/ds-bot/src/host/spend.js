@@ -85,9 +85,14 @@ export function install(rt) {
   }
 
   rt.spend = { limits, confirm, ask, setLimits }
-  // The tools of other plugins that buy paid work reach the same rule through this service.
+  // The tools of other plugins that buy paid work reach the same rule through this service. `confirm` applies
+  // the owner's limit; `ask` always puts the question on the money card, whatever the cost, for work the owner
+  // confirms every time (a video batch), and is refused at once where nobody can answer.
   if (typeof ctx.provide === 'function') {
-    ctx.effect(() => ctx.provide('museSpend', Object.freeze({ confirm: request => confirm({ ...request, kind: 'spend' }) })), 'ds-bot: spending rule')
+    ctx.effect(() => ctx.provide('museSpend', Object.freeze({
+      confirm: request => confirm({ ...request, kind: 'spend' }),
+      ask: ({ exec, tool, reason, nothing }) => ask({ exec, tool, reason, nothing }),
+    })), 'ds-bot: spending rule')
   }
 
   // Muse's own tools whose requests are asked under every permission mode.

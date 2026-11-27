@@ -146,10 +146,28 @@ test('the other plugins reach the rule through one service that only ever asks a
   const museSpend = provided.museSpend
   assert.ok(museSpend)
   assert.equal(Object.isFrozen(museSpend), true)
-  assert.deepEqual(Object.keys(museSpend), ['confirm'])
+  assert.deepEqual(Object.keys(museSpend), ['confirm', 'ask'])
   const answer = await museSpend.confirm({ exec: exec('b'), kind: 'other', tool: 'paid_image', fen: 500_000, reason: 'r', nothing: 'n' })
   assert.deepEqual(answer, { go: true, asked: true })
   assert.equal(questions.length, 1)
+})
+
+test('ask puts every request on the money card, whatever the cost, and refuses at once where nobody can answer', async (t) => {
+  const outcome = { value: 'allowed-once' }
+  const { provided, questions, exec, stop } = await start({ answer: async () => outcome.value })
+  t.after(stop)
+  const ask = request => provided.museSpend.ask({ tool: 'video_generate', reason: '出片确认 · 剧\n预计 ¥0.00', nothing: '没有提交', ...request })
+  assert.deepEqual(await ask({ exec: exec('b'), fen: 0, kind: 'other' }), { go: true })
+  assert.equal(questions.length, 1)
+  assert.deepEqual([questions[0].toolName, questions[0].reason], ['video_generate', '出片确认 · 剧\n预计 ¥0.00'])
+  outcome.value = 'rejected'
+  assert.deepEqual(await ask({ exec: exec('b') }), { go: false, state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
+  const away = await ask({ exec: exec('b', [{ role: 'user', source: { kind: 'schedule' } }]) })
+  assert.equal(away.go, false)
+  assert.equal(away.state, 'refused')
+  assert.match(away.reason, /^需要你本人确认.*没有人能确认，没有提交/)
+  assert.equal((await ask({ exec: exec('child') })).state, 'refused')
+  assert.equal(questions.length, 2)
 })
 
 test('both lists of owner-only confirmations name the same tools, and the limit tool is one of them', async () => {
