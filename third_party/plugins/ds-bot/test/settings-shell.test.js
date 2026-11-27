@@ -274,6 +274,14 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
   assert.equal(labels.filter(label => label === 'Models').length, 1)
 })
 
+// Muse: the visualize plugin's 「可视化」 page is not in the client; its cards still draw in chats.
+test('Settings lists no 可视化 page, and a way in that names it opens General', () => {
+  const sections = [{ id: 'general', order: 0, label: 'General' }, { id: 'models', order: 10, label: 'Models' }, { id: 'dsh-visualize', order: 50, label: '可视化' }, { id: 'plugins', order: 15, label: 'Plugins' }]
+  assert.ok(!navLabels(dialog({ sections }).tree).includes('可视化'))
+  const { drawn } = dialog({ page: 'dsh', id: 'dsh-visualize', sections })
+  assert.ok(!drawn.some(([, only]) => only === 'dsh-visualize'))
+})
+
 // Muse: balance, costs and usage are one page, Usage; its overview holds the spending rule.
 test('Usage is the one page for spending: a way in that names Balance and costs opens it', () => {
   for (const page of ['usage', 'balance']) {
