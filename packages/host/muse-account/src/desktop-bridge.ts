@@ -9,10 +9,12 @@ export type MuseDesktopDeviceId = Branded<'muse-desktop-device-id'>
 /** Observed state of the authenticated desktop control connection. */
 export type MuseDesktopConnectionState = 'connecting' | 'online' | 'offline' | 'rejected'
 
-/** Account-authenticated control connection and private loopback target. */
+/** Account-authenticated control connection and the private local Host target. */
 export interface MuseDesktopTunnelOptions {
   readonly serverUrl: string
   readonly headers: Readonly<Record<string, string>>
+  /** Canonical IPv4 or IPv6 literal the local Host listens on; forwarded requests connect there and name it in Host and Origin. */
+  readonly localHost: string
   readonly localPort: number
   readonly loopbackCookie: string
   readonly deviceId: MuseDesktopDeviceId

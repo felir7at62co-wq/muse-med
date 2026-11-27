@@ -5,15 +5,23 @@ import { dirname } from 'node:path'
 import { hostname } from 'node:os'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { MuseDesktopBridge, MuseDesktopConnectionState, MuseDesktopDeviceId, MuseDesktopTunnel } from './desktop-bridge.ts'
-import { readMuseSession } from './session.ts'
+import { readMuseSession, type MuseStoredSession } from './session.ts'
 
-/** Product-resolved files, provider and authenticated loopback access. */
+/** Product-resolved files, provider and authenticated local Host access. */
 export interface MuseDesktopRemoteOptions {
   readonly baseUrl: string
   readonly sessionFile: string
   readonly deviceFile: string
   readonly bridge: Pick<MuseDesktopBridge, 'createTunnel'>
-  readonly localAuthorization: () => Promise<{ readonly port: number; readonly cookie: string }>
+  /** Address, port and browser cookie of the local Host, obtained once per connected login. */
+  readonly localAuthorization: () => Promise<{ readonly host: string; readonly port: number; readonly cookie: string }>
+  /**
+   * Decide whether a saved login may connect this installation; called once per saved revision before connecting.
+   * A rejection leaves the installation unconnected until the next refresh.
+   */
+  readonly admit: (session: MuseStoredSession) => Promise<boolean>
+  /** Computer name shown in the account's computer list; omission uses the operating-system host name. */
+  readonly deviceName?: string
   readonly chunkBytes: number
   readonly ackTimeoutMs: number
   readonly reconnectMaxIntervalMs: number
@@ -38,6 +46,7 @@ export class MuseDesktopRemote {
       if (session?.revision === this.current?.revision && this.current !== undefined) return
       await this.detach()
       if (session === null || session.revision === this.pausedRevision) return
+      if (!await this.options.admit(session)) return
       const deviceId = await deviceIdentity(this.options.deviceFile)
       const authorization = await this.options.localAuthorization()
       const latest = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
@@ -48,10 +57,11 @@ export class MuseDesktopRemote {
       const tunnel = this.options.bridge.createTunnel({
         serverUrl: serverUrl.href,
         headers: { cookie: session.cookie, origin: this.options.baseUrl },
+        localHost: authorization.host,
         localPort: authorization.port,
         loopbackCookie: authorization.cookie,
         deviceId,
-        deviceName: hostname().replace(/[\x00-\x1f\x7f]/gu, '').trim().slice(0, 80) || `Muse · ${deviceId.slice(0, 8)}`,
+        deviceName: this.options.deviceName ?? (hostname().replace(/[\x00-\x1f\x7f]/gu, '').trim().slice(0, 80) || `Muse · ${deviceId.slice(0, 8)}`),
         platform: process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux' ? process.platform : 'unknown',
         chunkBytes: this.options.chunkBytes,
         ackTimeoutMs: this.options.ackTimeoutMs,

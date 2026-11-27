@@ -11,7 +11,7 @@ import { WebSocketServer } from '../toolchain/node_modules/ws/wrapper.mjs'
 
 const compatibility = join(import.meta.dirname, 'bridge-desktop.mjs')
 
-async function fixture(t, serve, options = {}) {
+async function fixture(t, serve, options = {}, localHost = '127.0.0.1') {
   let tunnel
   assert.ok(existsSync(compatibility), 'the audited upstream adaptation is required')
   const { applyBridgeDesktopCompatibility } = await import(pathToFileURL(compatibility).href)
@@ -22,7 +22,7 @@ async function fixture(t, serve, options = {}) {
   symlinkSync(join(import.meta.dirname, '../toolchain/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   const { createMuseDesktopTunnel } = await import(pathToFileURL(join(root, 'lib/muse-desktop-tunnel.mjs')).href)
   const local = createServer(serve)
-  local.listen(0, '127.0.0.1')
+  local.listen(0, localHost)
   await once(local, 'listening')
   t.after(async () => { await tunnel?.stop(); local.closeAllConnections(); await new Promise(resolve => local.close(resolve)) })
   const relay = createServer()
@@ -33,7 +33,7 @@ async function fixture(t, serve, options = {}) {
   const connected = once(wss, 'connection')
   tunnel = createMuseDesktopTunnel({
     serverUrl: `ws://127.0.0.1:${relay.address().port}/api/desktop/connect`,
-    headers: { cookie: 'muse_session=synthetic-session' }, localPort: local.address().port,
+    headers: { cookie: 'muse_session=synthetic-session' }, localHost, localPort: local.address().port,
     loopbackCookie: 'host-session=synthetic-host', deviceId: 'synthetic-device',
     chunkBytes: 32768, ackTimeoutMs: 5000,
     reconnectMaxIntervalMs: 20,
@@ -208,7 +208,7 @@ test('stops reconnection when the Muse account or device is rejected', async t =
   t.after(async () => { await tunnel?.stop(); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); await new Promise(resolve => relay.close(resolve)) })
   wss.on('connection', ws => ws.once('message', () => { ws.send(JSON.stringify({ type: 'rejected', reason: 'device-conflict' })); ws.close(1008, 'Device conflict') }))
   const states = []
-  tunnel = createMuseDesktopTunnel({ serverUrl: `ws://127.0.0.1:${relay.address().port}/api/desktop/connect`, headers: { cookie: 'muse_session=synthetic-session' }, localPort: 1, loopbackCookie: 'host-session=synthetic-host', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 20, onState: state => states.push(state) })
+  tunnel = createMuseDesktopTunnel({ serverUrl: `ws://127.0.0.1:${relay.address().port}/api/desktop/connect`, headers: { cookie: 'muse_session=synthetic-session' }, localHost: '127.0.0.1', localPort: 1, loopbackCookie: 'host-session=synthetic-host', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 20, onState: state => states.push(state) })
   await assert.rejects(tunnel.start())
   assert.deepEqual(states, ['connecting', 'rejected'])
 })
@@ -282,4 +282,46 @@ test('reports an aborted Host response without closing the control connection', 
   response.destroy()
   assert.deepEqual(await failed, { type: 'response-error', id: 'aborted-response', error: 'host-unavailable' })
   assert.equal(f.control.readyState, f.control.OPEN)
+})
+
+test('forwards HTTP and WebSocket requests to a Host that listens on a non-loopback-style address', async t => {
+  // ::1 stands in for a cloud Host's private address: nothing listens on 127.0.0.1 here.
+  const seen = []
+  const f = await fixture(t, (req, res) => { seen.push({ host: req.headers.host, origin: req.headers.origin }); res.end('ok') }, {}, '::1')
+  const port = f.local.address().port
+  f.send({ type: 'request-start', id: 'v6', method: 'GET', url: '/api/ping', headers: { host: 'muse.invalid', origin: 'https://muse.invalid' } })
+  f.send({ type: 'request-end', id: 'v6' })
+  assert.equal((await f.next(msg => msg.type === 'response-start' && msg.id === 'v6')).status, 200)
+  await f.next(msg => msg.type === 'response-chunk' && msg.id === 'v6' && msg.seq === 0)
+  f.send({ type: 'response-ack', id: 'v6', seq: 0 })
+  await f.next(msg => msg.type === 'response-end' && msg.id === 'v6')
+  assert.deepEqual(seen, [{ host: `[::1]:${port}`, origin: `http://[::1]:${port}` }])
+  let upgrade
+  f.local.on('upgrade', (req, socket) => {
+    upgrade = { host: req.headers.host, origin: req.headers.origin, cookie: req.headers.cookie }
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+    socket.on('end', () => socket.destroy())
+  })
+  f.send({ type: 'ws-open', wsId: 'v6-mux', path: '/api/remote.mux', headers: {
+    connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13', host: 'muse.invalid',
+  } })
+  assert.equal((await f.next(msg => msg.type === 'ws-accept' && msg.wsId === 'v6-mux')).statusCode, 101)
+  assert.deepEqual(upgrade, { host: `[::1]:${port}`, origin: `http://[::1]:${port}`, cookie: 'host-session=synthetic-host' })
+  f.send({ type: 'ws-close', wsId: 'v6-mux' })
+  await f.next(msg => msg.type === 'ws-close' && msg.wsId === 'v6-mux')
+})
+
+test('refuses a tunnel without a local Host address literal', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-bridge-address-'))
+  cpSync(join(import.meta.dirname, '../dsh-bridge'), root, { recursive: true })
+  const { applyBridgeDesktopCompatibility } = await import(pathToFileURL(compatibility).href)
+  applyBridgeDesktopCompatibility(root)
+  symlinkSync(join(import.meta.dirname, '../toolchain/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  t.after(() => { unlinkSync(join(root, 'node_modules')); rmSync(root, { recursive: true, force: true }) })
+  const { createMuseDesktopTunnel } = await import(pathToFileURL(join(root, 'lib/muse-desktop-tunnel.mjs')).href)
+  const base = { serverUrl: 'ws://127.0.0.1:1/api/desktop/connect', headers: { cookie: 'muse_session=synthetic-session' }, localPort: 1, loopbackCookie: 'host-session=synthetic-host', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 20 }
+  for (const localHost of [undefined, 'localhost', '[::1]', '']) {
+    assert.throws(() => createMuseDesktopTunnel({ ...base, localHost }), /local Host address literal/)
+  }
 })

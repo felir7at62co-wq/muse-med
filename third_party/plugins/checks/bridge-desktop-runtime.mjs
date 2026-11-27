@@ -13,7 +13,7 @@ test('mounts the typed account remote provider and stops an unused tunnel', asyn
     assert.equal(typeof ctx.museDesktopBridge.createTunnel, 'function')
     const tunnel = ctx.museDesktopBridge.createTunnel({
       serverUrl: 'ws://127.0.0.1:1/api/desktop/connect', headers: { cookie: 'muse_session=synthetic' },
-      localPort: 1, loopbackCookie: 'host=synthetic', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 1000, reconnectMaxIntervalMs: 1000,
+      localHost: '127.0.0.1', localPort: 1, loopbackCookie: 'host=synthetic', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 1000, reconnectMaxIntervalMs: 1000,
     })
     await tunnel.stop()
     assert.equal(ctx.get('feishu'), undefined)

@@ -204,6 +204,80 @@ it('returns the replacement login when an older successful verification finishes
   expect(await checking).toEqual({ state: 'signed-in', username: 'new', verified: false })
 })
 
+const PIN = 'a1b2c3d4e5f60718'
+
+async function pinnedFixture(identity: { username: string; accountId?: string }, pin: string | null) {
+  const home = await accountHome()
+  const pinFile = join(home, 'pin')
+  if (pin !== null) await writeFile(pinFile, pin)
+  const signedOut: string[] = []
+  const gateway: MuseAccountGateway = { details: async () => { throw new Error('Unused fixture details') },
+    signIn: async () => '__Host-muse=pinned-cookie', register: async () => '',
+    identity: async () => identity, signOut: async (cookie) => { signedOut.push(cookie) } }
+  const file = join(home, 'session.json')
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway, accountPinFile: pinFile })
+  return { account, file, signedOut, pinFile }
+}
+
+it('saves the session when the gateway account matches the pin and keeps the id off the result', async () => {
+  const f = await pinnedFixture({ username: 'writer', accountId: PIN }, PIN + '\n')
+  const result = await f.account.login({ username: 'writer', password: 'pw', registerIfMissing: false })
+  expect(result.status).toEqual({ state: 'signed-in', username: 'writer', verified: true })
+  expect(JSON.stringify(result)).not.toContain(PIN)
+  expect((await readMuseSession(f.file, 'https://muse.example'))?.cookie).toBe('__Host-muse=pinned-cookie')
+})
+
+it.each([
+  ['a different account', { username: 'owner', accountId: 'ffffffffffffffff' }, PIN],
+  ['a missing pin file', { username: 'writer', accountId: PIN }, null],
+  ['a malformed pin file', { username: 'writer', accountId: PIN }, 'not-an-id'],
+  ['an empty pin file', { username: 'writer', accountId: PIN }, ''],
+  ['an identity without an account id', { username: 'writer' }, PIN],
+] as const)('refuses %s, signs the cookie out and saves nothing', async (_name, identity, pin) => {
+  const f = await pinnedFixture(identity, pin)
+  await expect(f.account.login({ username: 'writer', password: 'pw', registerIfMissing: false }))
+    .rejects.toMatchObject({ code: 'account-not-allowed' })
+  expect(f.signedOut).toEqual(['__Host-muse=pinned-cookie'])
+  expect(await readMuseSession(f.file, 'https://muse.example')).toBeNull()
+})
+
+it('still refuses when the sign-out of the refused cookie fails', async () => {
+  const f = await pinnedFixture({ username: 'owner', accountId: 'ffffffffffffffff' }, PIN)
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: f.file, accountPinFile: f.pinFile,
+    gateway: { details: async () => { throw new Error('unused') }, signIn: async () => '__Host-muse=c', register: async () => '',
+      identity: async () => ({ username: 'owner', accountId: 'ffffffffffffffff' }), signOut: async () => { throw new MuseGatewayError('gateway-unavailable') } } })
+  await expect(account.login({ username: 'owner', password: 'pw', registerIfMissing: false })).rejects.toMatchObject({ code: 'account-not-allowed' })
+})
+
+it('reads the pin fresh, so a pin written after start applies at the next sign-in', async () => {
+  const f = await pinnedFixture({ username: 'writer', accountId: PIN }, null)
+  await expect(f.account.login({ username: 'writer', password: 'pw', registerIfMissing: false })).rejects.toMatchObject({ code: 'account-not-allowed' })
+  await writeFile(f.pinFile, PIN)
+  await expect(f.account.login({ username: 'writer', password: 'pw', registerIfMissing: false })).resolves.toMatchObject({ outcome: 'signed-in' })
+})
+
+it('behaves as before when no pin option is set, even for an identity without an account id', async () => {
+  const home = await accountHome()
+  const file = join(home, 'session.json')
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway: { details: async () => { throw new Error('unused') },
+    signIn: async () => '__Host-muse=c', register: async () => '', identity: async () => ({ username: 'writer' }), signOut: async () => {} } })
+  await expect(account.login({ username: 'writer', password: 'pw', registerIfMissing: false })).resolves.toMatchObject({ outcome: 'signed-in' })
+})
+
+it('clears a stored session whose verified identity is not the pinned account', async () => {
+  const f = await pinnedFixture({ username: 'owner', accountId: 'ffffffffffffffff' }, PIN)
+  await writeMuseSession(f.file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'owner' })
+  expect(await f.account.status({ verify: true })).toEqual({ state: 'signed-out' })
+  expect(await readMuseSession(f.file, 'https://muse.example')).toBeNull()
+})
+
+it('keeps a stored session that matches the pin on verification', async () => {
+  const f = await pinnedFixture({ username: 'writer', accountId: PIN }, PIN)
+  await writeMuseSession(f.file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'writer' })
+  expect(await f.account.status({ verify: true })).toEqual({ state: 'signed-in', username: 'writer', verified: true })
+  expect(await readMuseSession(f.file, 'https://muse.example')).not.toBeNull()
+})
+
 it('derives a private login identity that changes when the saved session is replaced', async () => {
   const home = await accountHome()
   const file = join(home, 'session.json')
@@ -220,4 +294,41 @@ it('derives a private login identity that changes when the saved session is repl
   expect(await account.loginIdentity()).toBe(first)
   await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=first', username: 'writer' })
   expect(await account.loginIdentity()).not.toBe(first)
+})
+
+it('admits a saved login without a network request when no pin is set', async () => {
+  const home = await accountHome()
+  const file = join(home, 'session.json')
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway: { details: async () => { throw new Error('unused') },
+    signIn: async () => '', register: async () => '', identity: async () => { throw new Error('No identity request without a pin') }, signOut: async () => {} } })
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'writer' })
+  const stored = await readMuseSession(file, 'https://muse.example')
+  if (stored === null) throw new Error('Missing fixture session')
+  expect(await account.admits(stored)).toBe(true)
+})
+
+it.each([
+  ['the pinned account', PIN, true],
+  ['another account', 'ffffffffffffffff', false],
+] as const)('admits a saved login of %s only, removing the other', async (_name, accountId, admitted) => {
+  const f = await pinnedFixture({ username: 'writer', accountId }, PIN)
+  await writeMuseSession(f.file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'writer' })
+  const stored = await readMuseSession(f.file, 'https://muse.example')
+  if (stored === null) throw new Error('Missing fixture session')
+  expect(await f.account.admits(stored)).toBe(admitted)
+  expect(await readMuseSession(f.file, 'https://muse.example') !== null).toBe(admitted)
+})
+
+it('keeps a pinned saved login when the gateway cannot confirm it', async () => {
+  const home = await accountHome()
+  const file = join(home, 'session.json'), pinFile = join(home, 'pin')
+  await writeFile(pinFile, PIN)
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, accountPinFile: pinFile,
+    gateway: { details: async () => { throw new Error('unused') }, signIn: async () => '', register: async () => '',
+      identity: async () => { throw new MuseGatewayError('gateway-unavailable') }, signOut: async () => {} } })
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'writer' })
+  const stored = await readMuseSession(file, 'https://muse.example')
+  if (stored === null) throw new Error('Missing fixture session')
+  await expect(account.admits(stored)).rejects.toMatchObject({ code: 'gateway-unavailable' })
+  expect(await readMuseSession(file, 'https://muse.example')).not.toBeNull()
 })

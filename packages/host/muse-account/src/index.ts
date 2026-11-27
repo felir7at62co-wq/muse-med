@@ -36,7 +36,7 @@ import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import { bindUrlHost, normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
 
 export { MuseAccountService } from './service.ts'
 export { MuseAccountController } from './account.ts'
@@ -90,6 +90,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
+  readonly accountPinFile?: string
   /** Timeout for account gateway requests in milliseconds. */
   readonly requestTimeoutMs: number
   /** Register account-authorized search when a web service is present. Muse Desktop enables it. */
@@ -227,6 +229,8 @@ export interface Config {
   readonly activityRequestTimeoutMs: number
   /** Enable the product's account-bound desktop connector; requires its three Host providers. */
   readonly remoteAccess: boolean
+  /** Computer name shown in the account's computer list; omission uses the operating-system host name. */
+  readonly remoteDeviceName?: string
   /** Largest acknowledged chunk forwarded over the desktop connection, in bytes. */
   readonly remoteChunkBytes: number
   /** Deadline for a handshake or chunk acknowledgement, in milliseconds. */
@@ -251,6 +255,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
     modelId: Schema.string().min(1).max(200).required(),
   })).default([]),
   accountHome: Schema.string(),
+  accountPinFile: Schema.string(),
   requestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(15_000),
   webSearch: Schema.boolean().default(false),
   searchRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
@@ -315,6 +320,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
   activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
   remoteAccess: Schema.boolean().default(false),
+  remoteDeviceName: Schema.string().pattern(/^(?=.*\S)[^\x00-\x1f\x7f]{1,80}$/u),
   remoteChunkBytes: Schema.number().step(1).min(1024).max(32768).default(32768),
   remoteAckTimeoutMs: Schema.number().step(1).min(1000).max(120_000).default(15_000),
   remoteReconnectMaxIntervalMs: Schema.number().step(1).min(1000).max(300_000).default(60_000),
@@ -330,6 +336,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const baseUrl = museGatewayOrigin(config.baseUrl)
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
+  if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
   if (config.maskSignInToken) {
     mountMuseSecretRedaction(ctx, {
       sessionFile: join(accountHome, 'session.json'),
@@ -348,6 +355,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     baseUrl,
     sessionFile: join(accountHome, 'session.json'),
     gateway: createMuseAccountGateway(baseUrl, config.requestTimeoutMs),
+    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }),
   })
   mountMuseActivity(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'),
     reportIntervalMs: config.activityReportIntervalMs, requestTimeoutMs: config.activityRequestTimeoutMs })
@@ -443,15 +451,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       baseUrl, sessionFile: join(accountHome, 'session.json'), deviceFile: join(accountHome, 'desktop-device.json'), bridge,
       chunkBytes: config.remoteChunkBytes, ackTimeoutMs: config.remoteAckTimeoutMs,
       reconnectMaxIntervalMs: config.remoteReconnectMaxIntervalMs,
+      ...(config.remoteDeviceName === undefined ? {} : { deviceName: config.remoteDeviceName }),
+      admit: session => controller.admits(session),
       localAuthorization: async () => {
         const port = webServer.port
         if (port === undefined) throw Error('muse-account: local Host is not listening')
-        const bootstrap = connection.authenticatedUrl(`http://127.0.0.1:${port}`)
+        // Connect where the Host listens: loopback on a desktop, a private network address on a cloud host.
+        if (webServer.protocol !== 'http:') throw Error('muse-account: remoteAccess requires a plain HTTP local Host')
+        const urlHost = bindUrlHost(webServer.host)
+        if (urlHost === undefined) throw Error('muse-account: the local Host address cannot be named in a URL')
+        const bootstrap = connection.authenticatedUrl(`http://${urlHost}:${port}`)
         const response = await fetch(bootstrap, { redirect: 'manual', signal: AbortSignal.timeout(config.requestTimeoutMs) })
         const cookie = response.headers.getSetCookie().map(header => header.split(';', 1)[0]).join('; ')
         await response.body?.cancel()
         if (response.status >= 400 || cookie.length === 0) throw Error('muse-account: local Host authorization failed')
-        return { port, cookie }
+        return { host: normalizeBindAddress(webServer.host), port, cookie }
       },
       onState: (state) => {
         if (state === 'rejected') ctx.logger.warn('Muse desktop connection was rejected; verify your account and connected computer.')
@@ -479,7 +493,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     { timeoutMs: config.requestTimeoutMs, graceMs: config.mediaCommandGraceMs })
   const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
-  const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
+  const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
+    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }) })
   ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
   let data: MuseDataStationClient | undefined
   if (config.dataStation) {

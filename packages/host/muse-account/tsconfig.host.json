@@ -7,6 +7,7 @@
   },
   "files": [
     "src/account.ts",
+    "src/account-pin.ts",
     "src/account-details.ts",
     "src/account-history.ts",
     "src/account-relay-details.ts",

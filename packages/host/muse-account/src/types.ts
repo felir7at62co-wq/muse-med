@@ -565,6 +565,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-account/invalid-credentials': {}
     'muse-account/rate-limited': {}
     'muse-account/registration-disabled': {}
+    'muse-account/account-not-allowed': {}
     'muse-account/gateway-unavailable': {}
     'muse-account/gateway-rejected': {}
     'muse-account/unsupported-period': {}

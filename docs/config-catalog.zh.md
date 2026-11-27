@@ -3047,6 +3047,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Absolute file whose content is the only account id this host accepts; read on every sign-in and connection, omission accepts any account. */
+  readonly accountPinFile?: string
   /** Timeout for account gateway requests in milliseconds. */
   readonly requestTimeoutMs: number
   /** Register account-authorized search when a web service is present. Muse Desktop enables it. */
@@ -3184,6 +3186,8 @@ export interface Config {
   readonly activityRequestTimeoutMs: number
   /** Enable the product's account-bound desktop connector; requires its three Host providers. */
   readonly remoteAccess: boolean
+  /** Computer name shown in the account's computer list; omission uses the operating-system host name. */
+  readonly remoteDeviceName?: string
   /** Largest acknowledged chunk forwarded over the desktop connection, in bytes. */
   readonly remoteChunkBytes: number
   /** Deadline for a handshake or chunk acknowledgement, in milliseconds. */

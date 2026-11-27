@@ -7,7 +7,7 @@ import type { MuseAccountIdentity } from '../src/gateway.ts'
 import { readMuseSession } from '../src/session.ts'
 import type { MuseBrowserLoginId } from '../src/types.ts'
 
-async function fixture(identity: MuseAccountIdentity = { username: 'writer' }) {
+async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, pin?: string | null) {
   const home = await mkdtemp(join(tmpdir(), 'muse-browser-host-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const sessionFile = join(home, 'session.json'), baseUrl = 'https://muse.test'
@@ -37,7 +37,11 @@ async function fixture(identity: MuseAccountIdentity = { username: 'writer' }) {
     if (url.pathname === '/logout') return new Response(null, { status: 303 })
     throw new Error('Unexpected fixture route')
   })
-  const login = new MuseBrowserLogin({ baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher })
+  const pinFile = join(home, 'pin')
+  if (typeof pin === 'string') await writeFile(pinFile, pin)
+  const login = new MuseBrowserLogin({
+    baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher, ...(pin === undefined ? {} : { accountPinFile: pinFile }),
+  })
   onTestFinished(() => login.dispose())
   return { login, id, secret, attempt, sessionFile, baseUrl, fetcher, approve: () => { approved = true } }
 }
@@ -193,5 +197,31 @@ it('revokes an issued credential after a local save failure even when revocation
     return await original(input, init)
   })
   await expect(login.check(f.id)).rejects.toThrow()
+  expect(f.fetcher.mock.calls.some(([input]) => new URL(input instanceof Request ? input.url : input).pathname === '/logout')).toBe(true)
+})
+
+const PIN = 'a1b2c3d4e5f60718'
+
+it('saves a Feishu session for the pinned account without exposing the account id', async () => {
+  const f = await fixture({ username: 'writer', accountId: PIN }, PIN + '\n')
+  await f.login.start()
+  f.approve()
+  const result = await f.login.check(f.id)
+  expect(result).toEqual({ state: 'signed-in', status: { state: 'signed-in', username: 'writer', verified: true } })
+  expect(JSON.stringify(result)).not.toContain(PIN)
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toMatchObject({ username: 'writer' })
+})
+
+it.each([
+  ['a different account', { username: 'owner', accountId: 'ffffffffffffffff' }, PIN],
+  ['a missing pin file', { username: 'writer', accountId: PIN }, null],
+  ['a malformed pin file', { username: 'writer', accountId: PIN }, 'zz'],
+  ['an identity without an account id', { username: 'writer' }, PIN],
+] as const)('refuses a Feishu login for %s, signs out and saves nothing', async (_name, identity, pin) => {
+  const f = await fixture(identity, pin)
+  await f.login.start()
+  f.approve()
+  await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'account-not-allowed' })
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toBeNull()
   expect(f.fetcher.mock.calls.some(([input]) => new URL(input instanceof Request ? input.url : input).pathname === '/logout')).toBe(true)
 })

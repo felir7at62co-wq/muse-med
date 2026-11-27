@@ -1,7 +1,8 @@
 /** Account operations shared by the Desktop Remote service and status-only MCP child. */
 
 import { createHash } from 'node:crypto'
-import { clearMuseSessionIfUnchanged, readMuseSession, writeMuseSession } from './session.ts'
+import { clearMuseSessionIfUnchanged, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
+import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
@@ -20,6 +21,8 @@ export interface MuseAccountControllerOptions {
   readonly baseUrl: string
   readonly sessionFile: string
   readonly gateway: MuseAccountGateway
+  /** Absolute file holding the only account id this host accepts; omitted accepts any account. */
+  readonly accountPinFile?: string
 }
 
 /** One signed-in status projected from a confirmed or locally stored identity. */
@@ -70,6 +73,10 @@ export class MuseAccountController {
     if (request.verify !== true) return signedIn(stored, false)
     try {
       const identity = await this.options.gateway.identity(stored.cookie)
+      if (!await museAccountAllowed(this.options.accountPinFile, identity)) {
+        await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
+        return await this.status()
+      }
       const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
       return current?.revision === stored.revision ? signedIn(identity, true) : await this.status()
     } catch (error) {
@@ -108,6 +115,10 @@ export class MuseAccountController {
       }
     }
     const identity = await this.options.gateway.identity(cookie)
+    if (!await museAccountAllowed(this.options.accountPinFile, identity)) {
+      await this.options.gateway.signOut(cookie).catch(() => undefined)
+      throw new MuseGatewayError('account-not-allowed')
+    }
     await writeMuseSession(this.options.sessionFile, {
       username: identity.username,
       ...(identity.environment === undefined ? {} : { environment: identity.environment }),
@@ -115,6 +126,21 @@ export class MuseAccountController {
       cookie, baseUrl: this.options.baseUrl,
     })
     return { outcome, status: signedIn(identity, true) }
+  }
+
+  /**
+   * Decide whether a saved login may connect this host to the account's computer list.
+   * @param stored - Saved login the caller is about to connect.
+   * @returns True without a pin, without a network request. With a pin: true when the gateway confirms the pinned
+   * account; false after removing a saved login that the gateway names as another account.
+   * @throws MuseGatewayError when the gateway cannot confirm the identity; the saved login stays for a later attempt.
+   */
+  async admits(stored: MuseStoredSession): Promise<boolean> {
+    if (this.options.accountPinFile === undefined) return true
+    const identity = await this.options.gateway.identity(stored.cookie)
+    if (await museAccountAllowed(this.options.accountPinFile, identity)) return true
+    await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
+    return false
   }
 
   /**

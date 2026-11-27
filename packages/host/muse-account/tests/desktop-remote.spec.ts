@@ -27,7 +27,8 @@ async function fixture() {
   const options = {
     baseUrl: 'https://muse.example', sessionFile: join(home, 'session.json'), deviceFile: join(home, 'device.json'),
     chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 60_000,
-    localAuthorization: async () => ({ port: 32145, cookie: 'host=private-local' }),
+    localAuthorization: async () => ({ host: '127.0.0.1', port: 32145, cookie: 'host=private-local' }),
+    admit: async () => true,
     bridge: { createTunnel: (settings: MuseDesktopTunnelOptions) => {
       const index = calls.push(settings) - 1
       return { start: async () => {}, stop: async () => {stopped.push(index)} }
@@ -49,7 +50,7 @@ it('connects a restored account once and keeps its installation identity across 
   await f.owner.refresh()
   expect(f.calls).toHaveLength(1)
   expect(f.calls[0]).toMatchObject({ serverUrl: 'wss://muse.example/api/desktop/connect',
-    headers: { cookie: '__Host-muse=alice', origin: 'https://muse.example' }, localPort: 32145, loopbackCookie: 'host=private-local' })
+    headers: { cookie: '__Host-muse=alice', origin: 'https://muse.example' }, localHost: '127.0.0.1', localPort: 32145, loopbackCookie: 'host=private-local' })
   expect(f.calls[0]?.serverUrl).not.toContain('alice')
   expect(f.calls[0]?.deviceName).toBe(hostname().replace(/[\x00-\x1f\x7f]/gu, '').trim().slice(0, 80))
   expect(f.calls[0]?.platform).toBe(process.platform)
@@ -88,7 +89,7 @@ it('does not connect an account removed while obtaining local Host authorization
   const owner = new MuseDesktopRemote({ ...f.options, localAuthorization: async () => {
     entered()
     await gate
-    return { port: 32145, cookie: 'host=private-local' }
+    return { host: '127.0.0.1', port: 32145, cookie: 'host=private-local' }
   } })
   owners.push(owner)
   await f.login('alice')
@@ -167,7 +168,7 @@ it('does not publish a connection after disposal while local authorization is pe
   const waiting = new Promise<void>((resolve) => { entered = resolve })
   const gate = new Promise<void>((resolve) => { release = resolve })
   const owner = new MuseDesktopRemote({ ...f.options, localAuthorization: async () => {
-    entered(); await gate; return { port: 32145, cookie: 'host=private-local' }
+    entered(); await gate; return { host: '127.0.0.1', port: 32145, cookie: 'host=private-local' }
   } })
   owners.push(owner)
   await f.login('alice')
@@ -209,4 +210,43 @@ it('uses a ws relay when the configured account gateway is loopback HTTP', async
   await writeMuseSession(f.options.sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=alice' })
   await owner.refresh()
   expect(f.calls[0]?.serverUrl).toBe('ws://127.0.0.1:19388/api/desktop/connect')
+})
+
+it('connects to the address the local Host reports and uses a configured computer name', async () => {
+  const f = await fixture()
+  const owner = new MuseDesktopRemote({ ...f.options, deviceName: '云上 Muse',
+    localAuthorization: async () => ({ host: '100.64.0.7', port: 19490, cookie: 'host=private-local' }) })
+  owners.push(owner)
+  await f.login('alice'); await owner.refresh()
+  expect(f.calls[0]).toMatchObject({ localHost: '100.64.0.7', localPort: 19490, deviceName: '云上 Muse' })
+})
+
+it('admits each saved login once before connecting it and stays unconnected when it is refused', async () => {
+  const f = await fixture(), admitted: string[] = []
+  let allow = false
+  const owner = new MuseDesktopRemote({ ...f.options, admit: async (session) => { admitted.push(session.username); return allow } })
+  owners.push(owner)
+  await f.login('mallory'); await owner.refresh()
+  expect(f.calls).toHaveLength(0)
+  allow = true
+  await f.login('alice'); await owner.refresh(); await owner.refresh()
+  expect(admitted).toEqual(['mallory', 'alice'])
+  expect(f.calls).toHaveLength(1)
+  expect(f.calls[0]?.headers.cookie).toBe('__Host-muse=alice')
+})
+
+it('does not connect and keeps retrying while admission cannot be decided', async () => {
+  const f = await fixture()
+  let attempts = 0
+  const owner = new MuseDesktopRemote({ ...f.options, admit: async () => {
+    attempts++
+    if (attempts === 1) throw new Error('gateway unavailable')
+    return true
+  } })
+  owners.push(owner)
+  await f.login('alice')
+  await expect(owner.refresh()).rejects.toThrow('gateway unavailable')
+  expect(f.calls).toHaveLength(0)
+  await owner.refresh()
+  expect(f.calls).toHaveLength(1)
 })

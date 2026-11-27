@@ -31,10 +31,10 @@ export async function fixture(t,desktopRelayOptions={},browserOrigin=false,serve
  const alice=await login('alice'),bob=await login('bob');
  async function desktop(cookie,handler,deviceId=randomUUID(),metadata={}){
   const host=http.createServer(handler);servers.push(host);await listen(host);
-  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localPort:host.address().port,loopbackCookie:'host=local-private',deviceId,chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000,...metadata});tunnels.push(tunnel);await tunnel.start();return {tunnel,host,deviceId};
+  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localHost:'127.0.0.1',localPort:host.address().port,loopbackCookie:'host=local-private',deviceId,chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000,...metadata});tunnels.push(tunnel);await tunnel.start();return {tunnel,host,deviceId};
  }
  async function connect(cookie,hostUrl,loopbackCookie,deviceId=randomUUID(),metadata={}){
-  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localPort:Number(new URL(hostUrl).port),loopbackCookie,deviceId,chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000,...metadata});tunnels.push(tunnel);await tunnel.start();return {tunnel,deviceId};
+  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localHost:'127.0.0.1',localPort:Number(new URL(hostUrl).port),loopbackCookie,deviceId,chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000,...metadata});tunnels.push(tunnel);await tunnel.start();return {tunnel,deviceId};
  }
  return {base,origin,alice,bob,store,desktop,connect,wsServers,login};
 }

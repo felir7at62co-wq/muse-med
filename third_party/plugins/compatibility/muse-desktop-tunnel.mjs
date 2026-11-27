@@ -1,19 +1,20 @@
 /** Authenticated Muse transport using the pinned upstream CustomTunnelClient. */
 import { request } from 'node:http'
+import { isIP } from 'node:net'
 import { WebSocket } from 'ws'
 import { CustomTunnelClient } from './upstream/tunnel-client.mjs'
 
 const forbiddenHeaders = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'cookie', 'authorization', 'origin', 'host', 'x-dsh-internal-tunnel'])
 
-function headersForHost(headers, cookie, port, websocket = false) {
+function headersForHost(headers, cookie, authority, websocket = false) {
   const result = {}
   for (const [name, value] of Object.entries(headers ?? {})) {
     const lower = name.toLowerCase()
     if ((!forbiddenHeaders.has(lower) || (websocket && ['connection', 'upgrade'].includes(lower))) && (typeof value === 'string' || typeof value === 'number' || Array.isArray(value))) result[lower] = value
   }
-  result.host = `127.0.0.1:${port}`
+  result.host = authority
   result.cookie = cookie
-  result.origin = `http://127.0.0.1:${port}`
+  result.origin = `http://${authority}`
   return result
 }
 
@@ -36,6 +37,9 @@ class MuseTunnelClient extends CustomTunnelClient {
     }
     super({ serverUrl: options.serverUrl, localPort: options.localPort, signal: controller.signal, onStateChange: state => reportState(state.phase === 'ready' ? 'online' : ['connecting', 'reconnecting'].includes(state.phase) ? 'connecting' : previousState === 'rejected' ? 'rejected' : 'offline') })
     this.options = options
+    // The upstream WebSocket path reads both fields; see bridge-desktop.mjs.
+    this.localHost = options.localHost
+    this.localAuthority = `${isIP(options.localHost) === 6 ? `[${options.localHost}]` : options.localHost}:${options.localPort}`
     this.controller = controller
     this.reportState = reportState
     this.authenticationRejected = false
@@ -139,7 +143,7 @@ class MuseTunnelClient extends CustomTunnelClient {
     const state = { req: null, res: null, cancelled: false, upload: Promise.resolve(), nextUploadSeq: 0, acks: new Map() }
     this.requests.set(message.id, state)
     try {
-      state.req = request({ hostname: '127.0.0.1', port: this.localPort, method: message.method, path: message.url, headers: headersForHost(message.headers, this.options.loopbackCookie, this.localPort) }, res => {
+      state.req = request({ hostname: this.localHost, port: this.localPort, method: message.method, path: message.url, headers: headersForHost(message.headers, this.options.loopbackCookie, this.localAuthority) }, res => {
         state.res = res
         this._track(this._streamResponse(message.id, state, res).catch(() => {
           if (!state.cancelled) this._sendMessage({ type: 'response-error', id: message.id, error: 'host-unavailable' })
@@ -217,7 +221,7 @@ class MuseTunnelClient extends CustomTunnelClient {
     if (typeof message.wsId !== 'string' || this.localWsSockets.has(message.wsId) || !validPath(message.path)) { this.ws?.close(1008, 'Invalid WebSocket request'); return }
     this.wsSequences.set(message.wsId, 0)
     this.wsUploadSequences.set(message.wsId, 0)
-    const mapped = { ...message, headers: headersForHost(message.headers, this.options.loopbackCookie, this.localPort, true) }
+    const mapped = { ...message, headers: headersForHost(message.headers, this.options.loopbackCookie, this.localAuthority, true) }
     super._handleWsOpen(mapped)
     const socket = this.localWsSockets.get(message.wsId)
     const closed = new Promise(resolve => socket.once('close', resolve))
@@ -308,13 +312,14 @@ class MuseTunnelClient extends CustomTunnelClient {
 
 /**
  * Create one outbound account-authenticated connection to the Muse desktop relay.
- * @param {object} options Muse credentials, loopback browser cookie and transport limits.
+ * @param {object} options Muse credentials, the local Host address, port and browser cookie, and transport limits.
  * @returns {{ start(): Promise<void>, stop(): Promise<void> }} Transport whose stop waits for owned work.
  */
 export function createMuseDesktopTunnel(options) {
   const url = new URL(options.serverUrl)
   if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Desktop relay requires a credential-free WebSocket URL')
-  if (!Number.isSafeInteger(options.localPort) || options.localPort < 1 || options.localPort > 65535) throw new Error('Desktop relay requires a loopback Host port')
+  if (typeof options.localHost !== 'string' || isIP(options.localHost) === 0) throw new Error('Desktop relay requires the local Host address literal')
+  if (!Number.isSafeInteger(options.localPort) || options.localPort < 1 || options.localPort > 65535) throw new Error('Desktop relay requires the local Host port')
   if (!Number.isSafeInteger(options.chunkBytes) || options.chunkBytes < 1 || options.chunkBytes > 32768 || !Number.isSafeInteger(options.ackTimeoutMs) || options.ackTimeoutMs < 1) throw new Error('Desktop relay requires validated transfer limits')
   if (!Number.isSafeInteger(options.reconnectMaxIntervalMs) || options.reconnectMaxIntervalMs < 1) throw new Error('Desktop relay requires a configured reconnect interval')
   if (!options.loopbackCookie || !options.deviceId || !options.headers?.cookie) throw new Error('Desktop relay requires Muse and Host credentials')

@@ -10,6 +10,7 @@ export type MuseGatewayFailure =
   | 'username-taken'
   | 'rate-limited'
   | 'registration-disabled'
+  | 'account-not-allowed'
   | 'gateway-unavailable'
   | 'gateway-rejected'
   | 'unsupported-period'
@@ -25,6 +26,8 @@ export class MuseGatewayError extends Error {
 /** Gateway fields the account UI may report. */
 export interface MuseAccountIdentity {
   readonly username: string
+  /** Stable 16-hex gateway account id; used only for the host account pin and never sent over Remote. */
+  readonly accountId?: string
   readonly environment?: string
   readonly workspaceLabel?: string
   readonly admin?: boolean
@@ -216,6 +219,7 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
       }
       return {
         username: fields.username,
+        ...(typeof fields.accountId === 'string' && /^[0-9a-f]{16}$/u.test(fields.accountId) ? { accountId: fields.accountId } : {}),
         ...(typeof fields.environment === 'string' ? { environment: fields.environment } : {}),
         ...(typeof fields.workspaceLabel === 'string' ? { workspaceLabel: fields.workspaceLabel } : {}),
         ...(fields.admin === true && fields.adminUrl === '/admin' ? { admin: true, adminUrl: origin + '/admin' } : {}),

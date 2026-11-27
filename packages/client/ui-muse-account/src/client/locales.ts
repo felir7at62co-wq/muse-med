@@ -128,6 +128,7 @@ export const zh = {
   'error.gatewayUnavailable': '暂时无法连接 MUSE 服务，请稍后重试。',
   'error.gatewayRejected': 'MUSE 服务拒绝了这次请求，请稍后重试。',
   'error.storageFailed': '无法在此设备保存登录状态。',
+  'error.accountNotAllowed': '这台 Muse 只能登录开通时锁定的那个账号，请用那个账号登录。',
   'error.generic': '操作未完成，请重试。',
 } satisfies Record<string, string>
 
@@ -267,6 +268,7 @@ export const en = {
   'error.gatewayUnavailable': 'MUSE is unavailable. Try again later.',
   'error.gatewayRejected': 'MUSE rejected the request. Try again later.',
   'error.storageFailed': 'Could not save the sign-in on this device.',
+  'error.accountNotAllowed': 'This Muse only accepts the account it was opened for. Sign in with that account.',
   'error.generic': 'The operation did not complete. Try again.',
 } satisfies Record<MuseAccountLocaleKey, string>
 
@@ -291,6 +293,7 @@ export const ja = {
   'error.rateLimited': '試行回数が多すぎます。後で再試行してください。',
   'error.registrationDisabled': 'Feishu ログインを利用できません。管理者にお問い合わせください。',
   'error.storageFailed': 'このデバイスにログイン状態を保存できませんでした。',
+  'error.accountNotAllowed': 'この Muse は、開設時に指定されたアカウントでのみログインできます。そのアカウントでログインしてください。',
   'feedback': 'フィードバック',
   'loading': 'アカウント状態を確認中…',
   'nav': 'MUSE',
@@ -329,6 +332,7 @@ export const es = {
   'error.rateLimited': 'Demasiados intentos. Inténtalo más tarde.',
   'error.registrationDisabled': 'El acceso con Feishu no está disponible. Contacta con el administrador.',
   'error.storageFailed': 'No se pudo guardar la sesión en este dispositivo.',
+  'error.accountNotAllowed': 'Este Muse solo acepta la cuenta para la que se abrió. Inicia sesión con esa cuenta.',
   'feedback': 'Comentarios',
   'loading': 'Consultando el estado de la cuenta…',
   'nav': 'MUSE',
@@ -367,6 +371,7 @@ export const fr = {
   'error.rateLimited': 'Trop de tentatives. Réessayez plus tard.',
   'error.registrationDisabled': 'La connexion Feishu est indisponible. Contactez votre administrateur.',
   'error.storageFailed': 'Impossible d’enregistrer la connexion sur cet appareil.',
+  'error.accountNotAllowed': 'Ce Muse n’accepte que le compte pour lequel il a été ouvert. Connectez-vous avec ce compte.',
   'feedback': 'Commentaires',
   'loading': 'Lecture de l’état du compte…',
   'nav': 'MUSE',
@@ -405,6 +410,7 @@ export const de = {
   'error.rateLimited': 'Zu viele Versuche. Versuchen Sie es später erneut.',
   'error.registrationDisabled': 'Die Feishu-Anmeldung ist nicht verfügbar. Wenden Sie sich an Ihre Administration.',
   'error.storageFailed': 'Die Anmeldung konnte auf diesem Gerät nicht gespeichert werden.',
+  'error.accountNotAllowed': 'Dieses Muse akzeptiert nur das Konto, für das es eingerichtet wurde. Melden Sie sich mit diesem Konto an.',
   'feedback': 'Feedback senden',
   'loading': 'Kontostatus wird gelesen…',
   'nav': 'MUSE',
@@ -443,6 +449,7 @@ export const ru = {
   'error.rateLimited': 'Слишком много попыток. Попробуйте позже.',
   'error.registrationDisabled': 'Вход через Feishu недоступен. Обратитесь к администратору.',
   'error.storageFailed': 'Не удалось сохранить вход на этом устройстве.',
+  'error.accountNotAllowed': 'Этот Muse принимает только тот аккаунт, для которого он был открыт. Войдите с этим аккаунтом.',
   'feedback': 'Обратная связь',
   'loading': 'Чтение состояния учётной записи…',
   'nav': 'MUSE',
@@ -481,6 +488,7 @@ export const pt = {
   'error.rateLimited': 'Demasiadas tentativas. Tente mais tarde.',
   'error.registrationDisabled': 'O início de sessão com o Feishu está indisponível. Contacte o administrador.',
   'error.storageFailed': 'Não foi possível guardar a sessão neste dispositivo.',
+  'error.accountNotAllowed': 'Este Muse só aceita a conta para a qual foi aberto. Inicie sessão com essa conta.',
   'feedback': 'Comentários',
   'loading': 'A ler o estado da conta…',
   'nav': 'MUSE',

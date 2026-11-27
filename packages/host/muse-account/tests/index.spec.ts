@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -13,7 +13,7 @@ import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop
 import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
 import { apply, Config, inject as accountInject } from '../src/index.ts'
-import { writeMuseSession } from '../src/session.ts'
+import { readMuseSession, writeMuseSession } from '../src/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
@@ -44,7 +44,7 @@ async function fixture() {
   await ctx.plugin(LlmRuntime)
   return { ctx, home, sessionFile: join(home, 'session.json') }
 }
-async function host(ctx: Context, parts: 'bridge' | 'connection' | 'complete' = 'complete') {
+async function host(ctx: Context, parts: 'bridge' | 'connection' | 'complete' = 'complete', listen = '127.0.0.1') {
   const tunnels: MuseDesktopTunnelOptions[] = [], stops: MuseDesktopTunnelOptions[] = []
   class Bridge extends MuseDesktopBridge {
     createTunnel(options: MuseDesktopTunnelOptions) {
@@ -59,7 +59,7 @@ async function host(ctx: Context, parts: 'bridge' | 'connection' | 'complete' = 
     await ctx.plugin({ apply: (scope: Context) => { new HostConnectionService(scope, ['127.0.0.1'], auth) } })
   }
   if (parts === 'complete') {
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0, compression: 'none' })
+    await ctx.plugin(WebServer, { host: listen, port: 0, compression: 'none' })
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/', handler: async (request, response) => {
       if (ctx.connection.authorizeIndex(request, response)) response.end('Host')
     } }))
@@ -347,6 +347,7 @@ it('exchanges the real loopback Host token for a cookie and stops the account tu
   expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
   expect(tunnels).toHaveLength(1)
   expect(tunnels[0]?.localPort).toBe(ctx.webServer.port)
+  expect(tunnels[0]?.localHost).toBe('127.0.0.1')
   expect(tunnels[0]?.loopbackCookie).toMatch(/^dsh-auth-/)
   expect(tunnels[0]?.serverUrl).toBe('wss://muse.example/api/desktop/connect')
   tunnels[0]?.onState('online')
@@ -669,4 +670,77 @@ it('loads the data-station Douyin tool through Loader, sends only the account to
   expect(JSON.stringify(result)).not.toContain(token)
   await plugin.dispose()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(previous)
+})
+
+it('authorizes and connects a Host listening on an address other than 127.0.0.1, and names the computer from config', async () => {
+  // ::1 stands in for a cloud Host's private address: nothing listens on 127.0.0.1 in this test.
+  const { ctx, home, sessionFile } = await fixture()
+  const { tunnels } = await host(ctx, 'complete', '::1')
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  const fetchHost = fetch, local: string[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.origin === 'https://muse.example') return Response.json(catalog)
+    local.push(url.host)
+    return await fetchHost(input, init)
+  }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, remoteAccess: true, remoteDeviceName: '云上 Muse' }))
+  expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
+  expect(local).toEqual([`[::1]:${ctx.webServer.port}`])
+  expect(tunnels).toHaveLength(1)
+  expect(tunnels[0]).toMatchObject({ localHost: '::1', localPort: ctx.webServer.port, deviceName: '云上 Muse' })
+  expect(tunnels[0]?.loopbackCookie).toMatch(/^dsh-auth-/)
+})
+
+it.each(['', ' ', 'name\nwith a line break', 'x'.repeat(81)])('rejects an unusable computer name %j at load', (remoteDeviceName) => {
+  expect(() => Config({ baseUrl, remoteDeviceName })).toThrow()
+})
+
+it('refuses a relative account pin file at load', async () => {
+  const { ctx, home } = await fixture()
+  await expect(apply(ctx, Config({ baseUrl, accountHome: home, accountPinFile: 'owner-account' })))
+    .rejects.toThrow('accountPinFile must be absolute')
+})
+
+it.each([
+  ['the pinned account', 'a1b2c3d4e5f60718', 1, true],
+  ['another account', 'ffffffffffffffff', 0, false],
+] as const)('connects a pinned Host to the computer list only for %s', async (_name, accountId, connections, kept) => {
+  const { ctx, home, sessionFile } = await fixture()
+  const { tunnels } = await host(ctx)
+  const pinFile = join(home, 'owner-account')
+  await writeFile(pinFile, 'a1b2c3d4e5f60718\n')
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  const fetchHost = fetch, identities: string[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname === '127.0.0.1') return await fetchHost(input, init)
+    if (url.pathname === '/api/muse.account') { identities.push(url.pathname); return Response.json({ username: 'alice', accountId }) }
+    return Response.json(catalog)
+  }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, remoteAccess: true, accountPinFile: pinFile }))
+  await vi.waitFor(() => { expect(identities.length).toBeGreaterThan(0) })
+  await account(ctx).status({})
+  expect(tunnels).toHaveLength(connections)
+  expect(await readMuseSession(sessionFile, baseUrl) !== null).toBe(kept)
+})
+
+it('leaves a pinned Host unconnected while the gateway cannot confirm the saved account', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  const { tunnels } = await host(ctx)
+  const pinFile = join(home, 'owner-account')
+  await writeFile(pinFile, 'a1b2c3d4e5f60718')
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  const fetchHost = fetch
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname === '127.0.0.1') return await fetchHost(input, init)
+    if (url.pathname === '/api/muse.account') return new Response('unavailable', { status: 503 })
+    return Response.json(catalog)
+  }))
+  const warn = vi.spyOn(ctx.logger, 'warn')
+  await apply(ctx, Config({ baseUrl, accountHome: home, remoteAccess: true, accountPinFile: pinFile }))
+  await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('Muse desktop connection is unavailable; open account settings to retry.') })
+  expect(tunnels).toEqual([])
+  expect(await readMuseSession(sessionFile, baseUrl)).not.toBeNull()
 })

@@ -18,6 +18,16 @@ export const bridgeDesktopCompatibility = {
   sourceNormalization,
 }
 
+// Exact upstream lines replaced in staging. The WebSocket proxy connects to the address the Muse Host listens on
+// (`localHost` and `localAuthority` are set by muse-desktop-tunnel.mjs), not to a fixed loopback address.
+const adaptations = {
+  'tunnel-client.mjs': [
+    ["this._sendMessage({ type: 'ws-frame', wsId, data: Buffer.from(rest, 'binary').toString('base64') });", "wsFrameBuf = this._processWsFrames(wsId, Buffer.from(rest, 'binary'), sock);"],
+    ["const sock = netConnect({ host: '127.0.0.1', port: this.localPort });", "const sock = netConnect({ host: this.localHost, port: this.localPort });"],
+    ["const reqHeaders = { ...headers, host: `127.0.0.1:${this.localPort}` };", "const reqHeaders = { ...headers, host: this.localAuthority };"],
+  ],
+}
+
 /**
  * Replace upstream activation with reviewed Muse entry points in private build staging.
  * @param {string} directory Private copied source root; never the retained snapshot.
@@ -45,7 +55,10 @@ export function applyBridgeDesktopCompatibility(directory) {
   for (const [path, original] of retained) {
     mkdirSync(join(source, 'upstream', path, '..'), { recursive: true })
     let text = original
-    if (path === 'tunnel-client.mjs') text = text.replace("this._sendMessage({ type: 'ws-frame', wsId, data: Buffer.from(rest, 'binary').toString('base64') });", "wsFrameBuf = this._processWsFrames(wsId, Buffer.from(rest, 'binary'), sock);")
+    for (const [from, to] of adaptations[path] ?? []) {
+      if (text.split(from).length !== 2) throw new Error(`community plugins: bridge ${path} adaptation requires source review`)
+      text = text.replace(from, () => to)
+    }
     writeFileSync(join(source, 'upstream', path), text)
   }
   cpSync(join(import.meta.dirname, 'muse-desktop-tunnel.mjs'), join(source, 'muse-desktop-tunnel.mjs'))

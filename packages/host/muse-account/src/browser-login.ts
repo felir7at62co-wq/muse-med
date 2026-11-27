@@ -1,4 +1,5 @@
 /** Browser-approved Desktop login. Redemption secrets stay in the Host until completion or cancellation. */
+import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
 import { writeMuseSession } from './session.ts'
 import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from './types.ts'
@@ -13,6 +14,8 @@ export interface MuseBrowserLoginOptions {
   readonly baseUrl: string
   readonly sessionFile: string
   readonly requestTimeoutMs: number
+  /** Absolute file holding the only account id this host accepts; omitted accepts any account. */
+  readonly accountPinFile?: string
   readonly fetcher?: typeof fetch
 }
 
@@ -101,7 +104,12 @@ export class MuseBrowserLogin {
       const cookie = response.headers.getSetCookie().find(header => header.startsWith('__Host-muse='))?.split(';', 1)[0]
       if (cookie === undefined || !/^__Host-muse=[A-Za-z0-9_-]+$/u.test(cookie)) throw new MuseGatewayError('gateway-rejected')
       const gateway = createMuseAccountGateway(this.origin, this.options.requestTimeoutMs, this.options.fetcher)
-      const identity = await gateway.identity(cookie)
+      // The account id serves only the pin check; it never reaches the saved session or the Remote result.
+      const { accountId, ...identity } = await gateway.identity(cookie)
+      if (!await museAccountAllowed(this.options.accountPinFile, { ...identity, ...(accountId === undefined ? {} : { accountId }) })) {
+        await gateway.signOut(cookie).catch(() => undefined)
+        throw new MuseGatewayError('account-not-allowed')
+      }
       try {
         await writeMuseSession(this.options.sessionFile, {
           username: identity.username,

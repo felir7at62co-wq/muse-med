@@ -580,6 +580,8 @@ function remoteFailure(error: unknown): RemoteError {
         return new RemoteError('muse-account/rate-limited', 'MUSE account requests are temporarily limited', {})
       case 'registration-disabled':
         return new RemoteError('muse-account/registration-disabled', 'MUSE registration is unavailable', {})
+      case 'account-not-allowed':
+        return new RemoteError('muse-account/account-not-allowed', 'MUSE account is not the one this host accepts', {})
       case 'gateway-unavailable':
         return new RemoteError('muse-account/gateway-unavailable', 'MUSE account gateway is unavailable', {})
       case 'gateway-rejected':

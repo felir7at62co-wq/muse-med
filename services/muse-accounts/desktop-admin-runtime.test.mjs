@@ -98,7 +98,7 @@ for(const launch of ['factory','executable'])test(`desktop ${launch} preserves e
  const {createMuseDesktopTunnel}=await import(pathToFileURL(join(plugin,'lib/muse-desktop-tunnel.mjs')).href);
  for(const [account,cookie]of [[alice,ac],[bob,bc]]){
   const host=http.createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({owner:account.id,cookie:req.headers.cookie,origin:req.headers.origin}));});servers.push(host);await listen(host);
-  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localPort:host.address().port,loopbackCookie:'desktop='+account.id,deviceId:randomUUID(),chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000});tunnels.push(tunnel);await tunnel.start();
+  const tunnel=createMuseDesktopTunnel({serverUrl:base.replace('http:','ws:')+'/api/desktop/connect',headers:{cookie,origin},localHost:'127.0.0.1',localPort:host.address().port,loopbackCookie:'desktop='+account.id,deviceId:randomUUID(),chunkBytes:32768,ackTimeoutMs:5000,reconnectMaxIntervalMs:1000});tunnels.push(tunnel);await tunnel.start();
   const result=await(await request('/api/session/list?accountId='+bob.id,cookie)).json();assert.equal(result.owner,account.id);assert.equal(result.cookie,'desktop='+account.id);assert.equal(result.origin,`http://127.0.0.1:${host.address().port}`);
  }
  const stillAuthorized=await request('/api/session/list?muse_admin='+grant,administrator);assert.equal(stillAuthorized.status,200);assert.equal((await stillAuthorized.json()).kind,'administrator-runtime');

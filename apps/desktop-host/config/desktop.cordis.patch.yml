@@ -260,6 +260,10 @@
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
         remoteAccess: true
+        # Set only on the cloud host that serves its owner: sign-in and the computer-list connection accept that account only,
+        # and the computer list shows the configured name instead of the server's host name.
+        accountPinFile: !!js process.env.MUSE_ACCOUNT_PIN_FILE
+        remoteDeviceName: !!js process.env.MUSE_DESKTOP_DEVICE_NAME
 
     # Discard tool-less replies with unexplained prompt usage on the affected Yunying route
     # before committing them. The model retry policy above permits a single consecutive retry.

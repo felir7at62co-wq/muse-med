@@ -41,6 +41,7 @@ const ERROR_COPY: Record<string, MuseAccountLocaleKey> = {
   'muse-account/invalid-credentials': 'error.invalidCredentials',
   'muse-account/rate-limited': 'error.rateLimited',
   'muse-account/registration-disabled': 'error.registrationDisabled',
+  'muse-account/account-not-allowed': 'error.accountNotAllowed',
   'muse-account/gateway-unavailable': 'error.gatewayUnavailable',
   'muse-account/gateway-rejected': 'error.gatewayRejected',
   'muse-account/storage-failed': 'error.storageFailed',

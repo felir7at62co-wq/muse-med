@@ -178,3 +178,13 @@ it('dispatches account credentials only in POST bodies through the default Node 
     })
   }
 })
+
+it.each([
+  ['a 16-hex id', 'a1b2c3d4e5f60718', { accountId: 'a1b2c3d4e5f60718' }],
+  ['an uppercase id', 'A1B2C3D4E5F60718', {}],
+  ['a short id', 'abc', {}],
+  ['a non-string id', 42, {}],
+] as const)('reads the account id only when it is %s', async (_name, accountId, expected) => {
+  const gateway = createMuseAccountGateway('https://muse.example', 1000, async () => Response.json({ username: 'writer', accountId }))
+  expect(await gateway.identity('__Host-muse=private')).toEqual({ username: 'writer', ...expected })
+})

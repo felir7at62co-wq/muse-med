@@ -373,6 +373,19 @@ it.each(['muse-account/rate-limited', 'future-refusal', 'transport'])(
   },
 )
 
+it('maps the locked-account refusal from a browser login check to its own copy', async () => {
+  const id = 'attempt' as import('@deepseek-ai/dsh-muse-account/types').MuseBrowserLoginId
+  vi.spyOn(window, 'open').mockReturnValue(null)
+  const startBrowserLogin = vi.fn<MuseAccountInjected['startBrowserLogin']>().mockResolvedValue({ ok: true,
+    value: { id, code: 'A1B2C3D4', authorizeUrl: 'https://muse.test/', expiresAt: Date.now() + 60_000, pollIntervalMs: 2000 } })
+  const checkBrowserLogin = vi.fn<MuseAccountInjected['checkBrowserLogin']>()
+    .mockResolvedValue({ ok: false, code: 'muse-account/account-not-allowed' })
+  render(<MuseAccountSection {...props({ startBrowserLogin, checkBrowserLogin })} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'browserSignIn' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'browserCheck' }))
+  expect(await screen.findByText('error.accountNotAllowed')).toBeDefined()
+})
+
 it.each(['muse-account/storage-failed', 'future-refusal', 'transport'])(
   'keeps the identity when logout returns %s and allows a retry', async (code) => {
     const logout = vi.fn<MuseAccountInjected['logout']>()
