@@ -240,7 +240,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       batch_key: { type: 'string', description: 'Optional stable key of 1–40 letters, digits, - or _. In this conversation the same key always names the same batch, so a repeated call never starts a second one.' },
       batch_id: { type: 'string', description: 'An awaiting batch from quote:true to start instead of episodes.' },
       quote: { type: 'boolean', description: 'Plan and price only, saved as an awaiting batch.' },
-      project: { type: 'string', description: 'Project name recorded with the jobs. Defaults to the conversation\'s working folder name.' },
+      project: { type: 'string', description: 'Drama title recorded with the jobs, written the same way every time for one drama. Omission records no project.' },
       episodes: { type: 'array', description: 'Episodes in production order; a single clip is one episode with one shot.', items: {
         type: 'object', additionalProperties: false, properties: {
           episode: { type: 'string', required: true, description: 'Episode label, at most 20 characters, unique in the batch.' },
@@ -284,7 +284,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
         }
         const params: MuseVideoBatchParams = { model: chosen, resolution: args.resolution ?? defaults?.resolution ?? null,
           ratio: args.ratio ?? defaults?.ratio ?? null, audio: args.audio ?? defaults?.audio ?? null }
-        const project = generationProject(exec, args.project).project ?? null
+        const project = generationProject(args.project).project ?? null
         const draft = await batches.plan({ batchId: videoBatchId(sessionId, args.batch_key), project, params,
           seconds: defaults?.seconds ?? 'script', episodes: args.episodes }, exec.signal)
         if (args.quote === true) {

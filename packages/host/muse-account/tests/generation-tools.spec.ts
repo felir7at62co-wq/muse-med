@@ -352,3 +352,18 @@ it('names the current image channel and the failing models when models are liste
     '出图默认 muse-image，现在从 gpt-image-2.5-sunburst 开始，顺序 gpt-image-2.6-sunburst → gpt-image-2.5-sunburst',
     'gpt-image-2.6-sunburst 最近出错（余额不足）'])
 })
+
+it('records the drama title written one way and never a folder name in its place', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  f.client.quote.mockResolvedValue({ fen: 10, basis: '按张' })
+  f.client.submit.mockResolvedValue(receipt('job-8', 'title'))
+  await f.callAs('image_generate', { request_id: 'title', project: ' 《盛夏　芬德拉》  ＥＰ ', items: [{ prompt: 'a' }] })
+  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ project: '盛夏 芬德拉 EP' })
+  await f.callAs('image_generate', { request_id: 'untitled', items: [{ prompt: 'a' }] })
+  expect(f.client.submit.mock.calls[1]![2]).not.toHaveProperty('project')
+  await f.callAs('image_generate', { request_id: 'marks', project: '《》', items: [{ prompt: 'a' }] })
+  expect(f.client.submit.mock.calls[2]![2]).not.toHaveProperty('project')
+  f.client.list.mockResolvedValue({ items: [], next: null })
+  await f.call('generation_job', { action: 'list', project: '《盛夏芬德拉》' })
+  expect(f.client.list.mock.calls[0]![0]).toEqual({ project: '盛夏芬德拉' })
+})

@@ -197,15 +197,17 @@ function refs(values: readonly string[] | undefined): MuseGenerationRef[] {
 }
 
 /**
- * The project label recorded with a job: the named one, else the conversation's working folder name, at most 100 characters.
- * @param exec - The tool call.
+ * The project label recorded with a job: the drama title the agent named, written one way so that the gateway, which shares
+ * a project's images by exact name, and the web console see one project per drama. Book-title marks 《》 and 〈〉 go,
+ * full-width forms become half-width (NFKC), runs of white space become one space, ends are trimmed, and at most 100
+ * characters stay. Nothing named, or nothing left, records no project; a folder name is never used in its place.
  * @param value - The project the agent named.
  * @returns `{ project }`, or nothing when there is no name.
  */
-export function generationProject(exec: ToolRunContext, value: string | undefined): { project?: string } {
-  const cwd = exec.agent?.session.header.cwd
-  const name = value ?? (cwd === undefined ? undefined : basename(cwd))
-  return name === undefined || name === '' ? {} : { project: name.slice(0, 100) }
+export function generationProject(value: string | undefined): { project?: string } {
+  if (value === undefined) return {}
+  const name = Array.from(value.normalize('NFKC').replace(/[《》〈〉]/gu, '').replace(/\s+/gu, ' ').trim()).slice(0, 100).join('')
+  return name === '' ? {} : { project: name }
 }
 
 /**
@@ -572,7 +574,7 @@ export function mountMuseGenerationTools(ctx: Context,
     })
   }
 
-  const project = { type: 'string', description: 'Project folder name recorded with the job. Defaults to the conversation\'s working folder name.' } as const
+  const project = { type: 'string', description: 'Drama title recorded with the job, written the same way every time for one drama; people on the same project see each other\'s results by it. Omission records no project.' } as const
   const requestId = { type: 'string', description: 'Stable submission key of 1–60 letters, digits, - or _. Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
   const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them.' } as const
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
@@ -601,7 +603,7 @@ export function mountMuseGenerationTools(ctx: Context,
           return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
             ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
             ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
-            model: args.model ?? options.imageModel, ...generationProject(exec, args.project) },
+            model: args.model ?? options.imageModel, ...generationProject(args.project) },
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
         return await run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
@@ -633,7 +635,7 @@ export function mountMuseGenerationTools(ctx: Context,
         const input = source(args)
         return await run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
           ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
-          ...generationProject(exec, args.project) } }], args.quote === true)
+          ...generationProject(args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
@@ -658,7 +660,7 @@ export function mountMuseGenerationTools(ctx: Context,
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
         return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...generationProject(exec, args.project) } }], args.quote === true)
+          ...(region === undefined ? {} : { region }), ...generationProject(args.project) } }], args.quote === true)
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
@@ -706,7 +708,7 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.kind === undefined ? {} : { kind: args.kind }),
           ...(args.from === undefined ? {} : { from: args.from }), ...(args.to === undefined ? {} : { to: args.to }),
           ...(args.cursor === undefined ? {} : { cursor: args.cursor }), ...(args.q === undefined ? {} : { q: args.q }),
-          ...(args.who === undefined ? {} : { who: args.who }), ...(args.project === undefined ? {} : { project: args.project }),
+          ...(args.who === undefined ? {} : { who: args.who }), ...generationProject(args.project),
           ...(args.limit === undefined ? {} : { limit: args.limit }) }
         const page = await client.list(query, exec.signal)
         return generationResult({ state: 'ok', ...page, items: page.items.map((row) => {
