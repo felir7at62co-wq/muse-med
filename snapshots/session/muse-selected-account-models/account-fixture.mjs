@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { importSnapshotModule, importSnapshotPackage } from '../muse-fixture-import.mjs'
 import { selectedModelProviders } from '../../../services/muse-accounts/selected-models.mjs'
 import { desktopModelCatalog } from '../../../services/muse-accounts/desktop-models.mjs'
+import { PUBLIC_MODEL_IDS } from '../../../services/muse-accounts/public-model-catalog.mjs'
 
 const owner = new URL('../../../packages/host/muse-account/package.json', import.meta.url)
 const account = await importSnapshotModule(new URL('../../../packages/host/muse-account/src/index.ts', import.meta.url),
@@ -27,6 +28,22 @@ class PersonalAdapter extends LlmAdapter {
     throw new Error('The personal catalog fixture must not receive model requests')
   }
 }
+
+/** The gateway's private directory as production holds it: one `jubian` route that carries the published company models among others. Capacities are fixture values. */
+function companyDirectory() {
+  const deepseek = (id, name) => ({ id, name, contextWindow: 1048576, maxTokens: 393216, input: ['text', 'image'],
+    reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' }, defaultReasoningEffort: 'low' })
+  const claude = (id, name) => ({ id, name, contextWindow: 200000, maxTokens: 32000, input: ['text'], reasoningEfforts: false })
+  return { jubian: { displayName: 'Jubian', baseURL: 'https://gw.jubianai.net/v1', api: 'openai-completions', apiKeyEnv: 'MUSE_JUBIAN_API_KEY', models: [
+    claude('claude-opus-4-8', 'Claude Opus 4.8'),
+    deepseek('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'), deepseek('deepseek-v4.1-flash-abliterated', 'DeepSeek V4.1 Flash Abliterated'),
+    claude('claude-opus-5-5', 'Claude Opus 5.5'), claude('claude-fable-5-2', 'Claude Fable 5.2'),
+    { id: 'gpt-6-astra', name: 'gpt-6-astra', contextWindow: 1050000, maxTokens: 128000, input: ['text'], reasoningEfforts: { low: 'low' }, defaultReasoningEffort: 'low' },
+  ] } }
+}
+
+/** The ids the public catalog publishes by default, in its order; the directory's other models stay unlisted. */
+const companyModelIds = [...PUBLIC_MODEL_IDS]
 
 /** Loader name for the account-backed model recording. */
 export const name = 'snapshot-selected-account-models'
@@ -57,7 +74,8 @@ export async function apply(ctx) {
   const providerFailover = process.env.DSH_SNAPSHOT_PROVIDER_FAILOVER === 'true'
   const earlyLogin = process.env.DSH_SNAPSHOT_EARLY_ACCOUNT_LOGIN === 'true'
   const officialGlm = process.env.DSH_SNAPSHOT_GLM_TOOL_STREAM === 'true'
-  for (const retired of ['DSH_SNAPSHOT_DIRECT_ACCOUNT_ACCESS', 'DSH_SNAPSHOT_ZHIPU_POOL_RELAY', 'DSH_SNAPSHOT_ZHIPU_POOL_DIRECT', 'DSH_SNAPSHOT_ADMISSION_FAILURE']) {
+  for (const retired of ['DSH_SNAPSHOT_DIRECT_ACCOUNT_ACCESS', 'DSH_SNAPSHOT_ZHIPU_POOL_RELAY', 'DSH_SNAPSHOT_ZHIPU_POOL_DIRECT', 'DSH_SNAPSHOT_ADMISSION_FAILURE',
+    'DSH_SNAPSHOT_EXCLUDED_YUNYING_MODELS', 'DSH_SNAPSHOT_YUNYING_GEMINI_VISIBLE']) {
     assert.equal(process.env[retired], undefined, `${retired} selected the removed supplier-direct transport`)
   }
   assert.ok(!contentRefusal || !refusal)
@@ -68,20 +86,31 @@ export async function apply(ctx) {
   const excludedProvider = process.env.DSH_SNAPSHOT_EXCLUDED_ACCOUNT_PROVIDER
   assert.ok(excludedProvider === undefined || excludedProvider === 'aa')
   const excludesStandaloneAa = excludedProvider === 'aa'
-  const excludedYunying = process.env.DSH_SNAPSHOT_EXCLUDED_YUNYING_MODELS
-  assert.ok(excludedYunying === undefined || excludedYunying === 'true')
-  const excludesYunyingModels = excludedYunying === 'true'
-  const visibleGemini = process.env.DSH_SNAPSHOT_YUNYING_GEMINI_VISIBLE
-  assert.ok(visibleGemini === undefined || visibleGemini === 'true')
-  const onlyYunyingGemini = visibleGemini === 'true'
-  const hiddenYunyingModelIds = ['claude-opus-5-5', 'claude-fable-5-1', 'gpt-6-astra', 'glm-5.3-flash']
+  const excludedModels = process.env.DSH_SNAPSHOT_EXCLUDED_ACCOUNT_MODELS
+  assert.ok(excludedModels === undefined || excludedModels === 'true')
+  const excludesAccountModels = excludedModels === 'true'
+  const oneVisible = process.env.DSH_SNAPSHOT_ONE_VISIBLE_ACCOUNT_MODEL
+  assert.ok(oneVisible === undefined || oneVisible === 'true')
+  const onlyOneVisible = oneVisible === 'true'
+  const excludedModelIds = ['deepseek-v4.1-flash-abliterated']
+  const visibleModelId = 'gpt-6-astra'
+  const newerDefaultId = 'gpt-6-astra'
+  for (const id of ['deepseek-v4.1-flash', newerDefaultId, visibleModelId, ...excludedModelIds]) assert.ok(companyModelIds.includes(id), id)
   const defaultRace = process.env.DSH_SNAPSHOT_DEFAULT_SELECTION_RACE
   assert.ok(defaultRace === undefined || defaultRace === 'preserve-newer')
   const preservesNewerDefault = defaultRace === 'preserve-newer'
   assert.ok(!excludesStandaloneAa || !preservesNewerDefault)
   const home = await mkdtemp(join(tmpdir(), 'muse-selected-snapshot-'))
   ctx.effect(() => () => rm(home, { recursive: true, force: true }))
-  const catalog = desktopModelCatalog({ metadata: () => ({ providers: selectedModelProviders('https://wy6688.token6688.com/v1') }) })
+  // Provider failover, the GLM tool stream and the DeepSeek cache prefix (a second system message) are client capabilities the
+  // five-model catalog does not reach: one route, no GLM, and no mid-conversation system messages on the company route.
+  // Those cases read a multi-route catalog of their own through the gateway's `all` policy: 不是线上公开目录.
+  const capabilityCatalog = providerFailover || officialGlm || promptUpdate
+  const catalog = capabilityCatalog
+    ? desktopModelCatalog({ metadata: () => ({ providers: selectedModelProviders('https://wy6688.token6688.com/v1') }) }, undefined, undefined, 'all')
+    : desktopModelCatalog({ metadata: () => ({ providers: companyDirectory() }) })
+  if (!capabilityCatalog) assert.deepEqual(catalog.providers.map(provider => [provider.id, provider.models.map(model => model.id)]), [['jubian', companyModelIds]])
+  assert.ok(flashModelId === 'deepseek-flash' || promptUpdate)
   if (flashModelId !== 'deepseek-flash') {
     const official = catalog.providers.find(provider => provider.id === 'deepseek-official')
     assert.ok(official)
@@ -93,10 +122,14 @@ export async function apply(ctx) {
   }] })
   const recorded = (await readFile(process.env.DSH_SNAPSHOT_FILE, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   const selection = recorded.find(event => event.type === 'request/header')?.data.header.config
-  const selectedModel = officialGlm ? { provider: 'muse-cloud-zhipu-official', model: 'glm-5.3-flash' } : preservesNewerDefault
-    ? { provider: 'muse-cloud-yunying', model: 'gemini-3.1-pro' }
-    : { provider: 'muse-cloud-deepseek-official', model: flashModelId }
+  const selectedModel = officialGlm ? { provider: 'muse-cloud-zhipu-official', model: 'glm-5.3-flash' }
+    : providerFailover || promptUpdate ? { provider: 'muse-cloud-deepseek-official', model: flashModelId }
+      : preservesNewerDefault ? { provider: 'muse-cloud-jubian', model: newerDefaultId }
+        : { provider: 'muse-cloud-jubian', model: 'deepseek-v4.1-flash' }
   assert.deepEqual({ provider: selection?.provider, model: selection?.model }, selectedModel)
+  // The account models the client lists under the company route after the configured filters.
+  const listedModelIds = onlyOneVisible ? [visibleModelId]
+    : companyModelIds.filter(id => !excludesAccountModels || !excludedModelIds.includes(id))
   if (refusal) catalog.providers = catalog.providers.filter(provider => `muse-cloud-${provider.id}` === selectedModel.provider)
   const completionPath = `/api/desktop-models/${selectedModel.provider.slice('muse-cloud-'.length)}/chat/completions`
   const fallbackModel = { provider: 'muse-cloud-yunying', model: 'gpt-6-sol' }
@@ -153,17 +186,22 @@ export async function apply(ctx) {
             assert.deepEqual(payload.thinking, { type: 'enabled', clear_thinking: false })
             assert.equal(payload.tool_stream, true)
           } else if (preservesNewerDefault) {
-            assert.equal(payload.max_tokens, 65536)
-            assert.equal(payload.reasoning_effort, undefined)
+            assert.equal(payload.max_tokens, 128000)
+            assert.equal(payload.reasoning_effort, 'low')
             assert.equal(payload.thinking, undefined)
           } else if (fallback) {
             assert.equal(payload.max_tokens, 128000)
             assert.equal(payload.reasoning_effort, 'low')
             assert.equal(payload.thinking, undefined)
-          } else {
+          } else if (capabilityCatalog) {
             assert.equal(payload.max_tokens, 393216)
             assert.equal(payload.reasoning_effort, 'low')
             assert.deepEqual(payload.thinking, { type: 'enabled' })
+          } else {
+            // The account route carries the company DeepSeek model without the native DeepSeek thinking format.
+            assert.equal(payload.max_tokens, 393216)
+            assert.equal(payload.reasoning_effort, 'low')
+            assert.equal(payload.thinking, undefined)
           }
           requests.push(payload)
           if (promptUpdate && requests.length === 2) {
@@ -202,20 +240,16 @@ export async function apply(ctx) {
           }
           if ((providerFailover ? fallbackRequests.length : requests.length) === 2) {
             const result = payload.messages.find(message => message.role === 'tool')
-            assert.ok(result?.content.includes('gemini-3.1-pro'))
-            assert.ok(result?.content.includes('deepseek-v4-pro'))
+            for (const id of capabilityCatalog ? ['gemini-3.1-pro', 'deepseek-v4-pro'] : listedModelIds) assert.ok(result?.content.includes(`"${id}"`), id)
             if (excludesStandaloneAa) {
               assert.ok(result?.content.includes('"provider":"personal"'))
               assert.ok(result?.content.includes('gemini-personal'))
               assert.ok(!result?.content.includes('"provider":"muse-cloud-aa"'))
             }
-            if (excludesYunyingModels) {
+            if (excludesAccountModels) {
               const available = JSON.parse(result.content).available
-              assert.deepEqual(available.find(row => row.provider === 'muse-cloud-yunying')?.models.map(model => model.id),
-                onlyYunyingGemini ? ['gemini-3.1-pro'] : ['gpt-6-sol', 'claude-sonnet-5-5', 'gemini-3.1-pro'])
-              assert.deepEqual(available.find(row => row.provider === 'muse-cloud-zhipu-official')?.models.map(model => model.id), [
-                'glm-5.3-flashx', 'glm-5.3-flash',
-              ])
+              assert.deepEqual(available.find(row => row.provider === 'muse-cloud-jubian')?.models.map(model => model.id), listedModelIds)
+              for (const id of excludedModelIds) assert.ok(!result.content.includes(`"${id}"`), id)
             }
             if (preservesNewerDefault) {
               const catalogResult = JSON.parse(result.content)
@@ -286,8 +320,8 @@ export async function apply(ctx) {
   if (excludesStandaloneAa) ctx.effect(() => ctx.llm.registerAdapter(['personal'], new PersonalAdapter()))
   const mounted = ctx.plugin(account, { baseUrl: `http://127.0.0.1:${address.port}`, accountHome: home, remoteAccess: false,
     ...(excludesStandaloneAa ? { excludedProviderIds: ['aa'] } : {}),
-    ...(excludesYunyingModels ? { excludedModels: hiddenYunyingModelIds.map(modelId => ({ providerId: 'yunying', modelId })) } : {}),
-    ...(onlyYunyingGemini ? { hiddenProviderIds: ['yunying'], visibleModels: [{ providerId: 'yunying', modelId: 'gemini-3.1-pro' }] } : {}) })
+    ...(excludesAccountModels ? { excludedModels: excludedModelIds.map(modelId => ({ providerId: 'jubian', modelId })) } : {}),
+    ...(onlyOneVisible ? { hiddenProviderIds: ['jubian'], visibleModels: [{ providerId: 'jubian', modelId: visibleModelId }] } : {}) })
   await mounted.await()
   const service = ctx.get('museAccount')
   assert.ok(service instanceof account.MuseAccountService)
@@ -315,9 +349,8 @@ export async function apply(ctx) {
     async execute() {
       const available = []
       const providerIds = ctx.llm.listProviders().map(provider => provider.id)
-      assert.deepEqual(providerIds.filter(provider => provider.startsWith('muse-cloud-')), [
-        'muse-cloud-deepseek-official', 'muse-cloud-yunying', 'muse-cloud-zhipu-official',
-      ])
+      assert.deepEqual(providerIds.filter(provider => provider.startsWith('muse-cloud-')), capabilityCatalog
+        ? ['muse-cloud-deepseek-official', 'muse-cloud-yunying', 'muse-cloud-zhipu-official'] : ['muse-cloud-jubian'])
       for (const provider of catalog.providers) {
         if (!providerIds.includes(`muse-cloud-${provider.id}`)) continue
         const models = (await ctx.llm.listModels(`muse-cloud-${provider.id}`)).filter(model => model.selectable !== false)
@@ -328,10 +361,8 @@ export async function apply(ctx) {
           return { id: model.id, name: model.name, contextWindow: resolved.context.contextWindow, maxTokens: configured.maxTokens }
         })) })
       }
-      assert.deepEqual(available.flatMap(provider => provider.models.map(model => model.id)), onlyYunyingGemini
-        ? [flashModelId, 'deepseek-v4-pro', 'gemini-3.1-pro', 'glm-5.3-flashx', 'glm-5.3-flash'] : excludesYunyingModels
-        ? [flashModelId, 'deepseek-v4-pro', 'gpt-6-sol', 'claude-sonnet-5-5', 'gemini-3.1-pro', 'glm-5.3-flashx', 'glm-5.3-flash']
-        : [flashModelId, 'deepseek-v4-pro', 'gpt-6-sol', 'gpt-6-astra', 'claude-opus-5-5', 'claude-fable-5-1', 'claude-sonnet-5-5', 'gemini-3.1-pro', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flash'])
+      assert.deepEqual(available.flatMap(provider => provider.models.map(model => model.id)), capabilityCatalog
+        ? catalog.providers.flatMap(provider => provider.models.map(model => model.id)) : listedModelIds)
       if (excludesStandaloneAa) {
         assert.equal(catalog.providers[0].id, 'aa')
         assert.ok(!providerIds.includes('muse-cloud-aa'))
@@ -390,7 +421,7 @@ export async function apply(ctx) {
       })), [fallbackModel])
     }
     const config = agent.session.requestHeader()?.config
-    assert.equal(config.reasoningEffort, officialGlm ? 'max' : preservesNewerDefault ? undefined : 'low')
+    assert.equal(config.reasoningEffort, officialGlm ? 'max' : 'low')
     assert.deepEqual({ provider: config.provider, model: config.model }, providerFailover ? fallbackModel : selectedModel)
     assert.ok(!JSON.stringify(agent.session.snapshotEvents()).includes('snapshot-session'))
     assert.ok(!JSON.stringify(agent.session.snapshotEvents()).includes('s'.repeat(43)))
