@@ -1,22 +1,23 @@
-import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, runStatsOf, usageOf } from './text.js'
-import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
+import { AlertIcon, PlusIcon, CloseIcon, ChevronLeftIcon, ChevronRightIcon, GearIcon, ShareIcon, SideIcon, TerminalIcon, FolderIcon, MonitorIcon } from './icons.js'
 import { BotMark } from './mark.js'
 import { DetailsAvatar } from './details-avatar.js'
 import { GlobeIcon, Favicon } from './browser-pane.js'
 import { useEscape } from './overlay-hooks.js'
-import { BotSettingsForm, InlineText } from './bot-settings.js'
+import { AvatarEditor, InlineText, PrivacyRow, Row } from './bot-settings.js'
 import { GroupSettingsForm, ROOM_MODES, roomSubtitle, shownMode } from './group-settings.js'
 import { ModelMenu, modelOf } from './model-menu.js'
 import { FolderMenu } from './folder-menu.js'
 import { MemoryRow } from './memory-panel.js'
-import { useGlide, useMorph } from './motion.js'
+import { useGlide, useLinger, useMorph } from './motion.js'
 import { MemberApprovals, MemberState, StopMemberWork, StopRoomWork, useMemberWork, workState } from './member-status.js'
 import { canSetGoal, goalView, hasGoalAdmin } from './goal.js'
 import { PermissionPicker, presetDanger, presetName } from './permission-picker.js'
 import { TaskBoard } from './task-board.js'
-import { ComputerView } from './computer.js'
+import { BotComputerCard, ComputerView } from './computer.js'
+import { BotSchedules } from './schedules.js'
 import { t } from './i18n.js'
 import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, platformOfTab, terminalOfTab } from './side-model.js'
 import { TerminalCards } from './terminal-cards.js'
@@ -284,6 +285,27 @@ function BotSessions({ bot, part, roster, run, useSessions, actions, running, re
 }
 const rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt)
 
+// Muse: a section of the details page that opens on its title, closed until then.
+function Fold({ title, children }) {
+  const [open, setOpen] = useState(false)
+  return h('section', { className: 'bt-fold', 'data-open': open || undefined },
+    h('button', { type: 'button', className: 'bt-fold-head', 'aria-expanded': open, onClick: () => setOpen(value => !value) },
+      h('span', { className: 'bt-section-title' }, title), h(ChevronRightIcon)),
+    open ? h('div', { className: 'bt-fold-body' }, children) : null)
+}
+// A card with no title: the fold's own title names it.
+const Plain = ({ children }) => h('div', { className: 'bt-set-card' }, children)
+
+// Muse: the avatar on the details page opens the avatar picker.
+function LookPicker({ bot, actions, run, children }) {
+  const [editing, setEditing] = useState(false)
+  const [shown, leaving] = useLinger(editing, 120)
+  const close = useCallback(() => setEditing(false), [])
+  return h('div', { className: 'bt-avatar-anchor bt-drawer-look' },
+    h('button', { type: 'button', className: 'bt-avatar-trigger', 'aria-label': t('Edit Bot avatar'), 'aria-expanded': editing, onClick: () => setEditing(value => !value) }, children),
+    shown ? h(AvatarEditor, { bot, actions, run, onClose: close, leaving }) : null)
+}
+
 export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
   const owner = roster.byId[sessionId]
   const part = owner ? currentPart(owner) : sessionId
@@ -297,8 +319,9 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   const terminal = terminals.find(entry => entry.key === terminalOfTab(tab))
   useEffect(() => { if (terminalOfTab(tab) !== null && terminal === undefined) setTab('terminal') }, [tab, terminal])
   const room = roster.roomsById[sessionId]
-  // The info pane swaps its overview for the Bot or group settings view in place.
-  const [view, setView] = useState(startTab === 'settings' && (owner || room) ? 'settings' : 'overview')
+  // The info pane swaps its overview for the group settings view in place. A Bot has no
+  // settings view: what it had sits on its details page.
+  const [view, setView] = useState(startTab === 'settings' && room ? 'settings' : 'overview')
   const [editing, setEditing] = useState(Boolean(startRenaming && (roster.byId[sessionId] || roster.roomsById[sessionId])))
   const [draftName, setDraftName] = useState(roster.byId[sessionId]?.name ?? (roster.roomsById[sessionId]?.named ? roster.roomsById[sessionId].name : ''))
   const [error, setError] = useState('')
@@ -322,14 +345,14 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
     .then(() => { setError(''); return true })
     .catch(failure => { setError(failure?.message ?? String(failure)); return false })
   const errorLine = error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null
-  if ((bot || room) && view === 'settings') {
+  if (room && view === 'settings') {
     return [
       h('div', { key: 'head', className: 'bt-subhead', 'data-move': move },
         h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': t('Back to details'), onClick: () => setView('overview') }, h(ChevronLeftIcon)),
-        h('span', { className: 'bt-subhead-title' }, bot ? t('Settings') : t('Group settings')),
+        h('span', { className: 'bt-subhead-title' }, t('Group settings')),
         hasStrip ? null : h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': t('Close details'), onClick: close }, h(CloseIcon))),
       h('div', { key: 'set-body', className: 'bt-drawer-body bt-set-body', 'data-move': move }, errorLine,
-        bot ? h(BotSettingsForm, { bot, roster, actions, run, lean: true }) : h(GroupSettingsForm, { room, roster, actions, run, onDeleted: close })),
+        h(GroupSettingsForm, { room, roster, actions, run, onDeleted: close })),
     ]
   }
   // An open data platform or terminal takes the whole drawer; every row tab keeps the Bot's top.
@@ -343,7 +366,7 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
         key, type: 'button', className: 'bt-round bt-dtool', 'data-tool-key': key, 'aria-label': t(DRAWER_TAB_LABELS[key]), title: t(DRAWER_TAB_LABELS[key]),
         'aria-pressed': listTabOf(tab) === key, onClick: pickTool(key),
       }, h(TOOL_ICONS[key])))) : null,
-    bot || room ? h('button', { type: 'button', className: 'bt-round', 'aria-label': bot ? t('Edit Bot') : t('Group settings'), title: bot ? t('Edit Bot') : t('Group settings'), 'data-info-row': 'settings', onClick: () => setView('settings') }, h(GearIcon)) : null,
+    room ? h('button', { type: 'button', className: 'bt-round', 'aria-label': t('Group settings'), title: t('Group settings'), 'data-info-row': 'settings', onClick: () => setView('settings') }, h(GearIcon)) : null,
     // Muse: the export button downloads the conversation's Session log, where DSH's log export runs.
     (bot || room) && actions.canDownloadLog?.() === true ? h('button', {
       type: 'button', className: 'bt-round', 'aria-label': t('Download conversation log'), title: t('Download conversation log'), 'data-info-row': 'log',
@@ -381,9 +404,10 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   const pick = key => (elsewhere[key]
     ? () => { void Promise.resolve(elsewhere[key]()).catch(failure => setError(failure?.message ?? String(failure))) }
     : () => setTab(key))
-  const avatar = bot ? h(DetailsAvatar, { bot, main: isMainBot, running, activity: doing,
-    awaitingInput: awaitingInput || roster.questions?.[part] !== undefined, completedAt })
-    : h(MemberPile, { room, roster })
+  const face = bot ? h(DetailsAvatar, { bot, main: isMainBot, running, activity: doing,
+    awaitingInput: awaitingInput || roster.questions?.[part] !== undefined, completedAt }) : null
+  const avatar = !bot ? h(MemberPile, { room, roster })
+    : roster.readOnly ? face : h(LookPicker, { bot, actions, run }, face)
   const identity = h(Fragment, null,
       editing
         ? h('input', {
@@ -453,6 +477,10 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
         roster.memory === false ? null : h(MemoryRow, { key: 'memory', owner: { id: bot.id, name: bot.name }, actions }),
         usage ? h('div', { key: 'usage' }, h('div', { className: 'bt-section-title' }, t('Usage')),
           h('div', { className: 'bt-kv' }, h('span', null, t('Language model')), h('span', null, usage))) : null,
+        // Muse: what the Bot's settings page held beyond the above, folded.
+        roster.readOnly ? null : h(Fold, { key: 'privacy', title: t('Privacy') }, h(Plain, null, h(PrivacyRow, { bot, roster, run, actions }))),
+        roster.readOnly ? null : h(Fold, { key: 'computer', title: t('Computer use') }, h(BotComputerCard, { bot, roster, actions, run, Card: Plain, Row })),
+        roster.readOnly ? null : h(BotSchedules, { key: 'schedules', bot, roster, actions, frame: list => h(Fold, { title: t('Scheduled tasks') }, list) }),
       ] : null,
       bot && tab === 'browser' ? h(BrowserCards, { bot, sessionId, roster, actions, useBrowserTabs, useBrowserPages }) : null)]
 }

@@ -70,7 +70,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const created = (bot) => {
     close()
     actions.openSession(bot.id)
-    actions.showDetails(bot.id, 'settings')
+    actions.showDetails(bot.id)
   }
   // The admin and at least one more Bot make a group; a message typed below goes with it,
   // else the admin opens by asking what the group is for.

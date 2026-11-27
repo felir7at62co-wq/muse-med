@@ -17856,6 +17856,16 @@ html[data-windows-titlebar]:not([data-fullscreen]) :is(.bt-pane,.bt-panel)::befo
 .bt-icon-btn:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-set-body{gap:20px}
 .bt-drawer-model{display:flex;flex-direction:column}
+.bt-fold{display:flex;flex-direction:column}
+.bt-fold-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0;border:0;background:none;color:var(--bt-ink-2);font:inherit;cursor:pointer;text-align:left}
+.bt-fold-head .bt-section-title{margin-bottom:0}
+.bt-fold-head svg{width:14px;height:14px;transition:rotate .18s ease}
+.bt-fold[data-open] .bt-fold-head svg{rotate:90deg}
+.bt-fold-head:hover{color:var(--bt-ink)}
+.bt-fold-body{padding-top:6px;animation:bt-veil-in .18s ease-out}
+.bt-drawer-look{z-index:3}
+.bt-drawer-look .bt-avatar-trigger{width:auto;height:auto;line-height:0}
+@media (prefers-reduced-motion:reduce){.bt-fold-head svg{transition:none}.bt-fold-body{animation:none}}
 .bt-drawer-model .bt-note{margin-top:6px}
 .bt-drawer-permission{display:flex;flex-direction:column}
 .bt-seg button.bt-perm-danger,.bt-seg button.bt-perm-danger[aria-pressed=true],.bt-kv span.bt-perm-danger{color:var(--bt-danger)}
@@ -23923,10 +23933,19 @@ function SchedulesPage({ roster, actions, start }) {
     ))
   ];
 }
-function BotSchedules({ bot, roster, actions }) {
+function BotSchedules({ bot, roster, actions, frame }) {
   const view = useSchedules(actions);
   if (view === null) return null;
   const tasks = view.available ? view.tasks.filter((task) => task.botId === bot.id) : [];
+  if (frame) {
+    if (!view.available) return null;
+    return frame((0, import_react21.createElement)(
+      "div",
+      { className: "bt-set-card" },
+      ...tasks.map((task) => (0, import_react21.createElement)(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })),
+      (0, import_react21.createElement)("button", { key: "new", type: "button", className: "bt-set-row bt-bs-row bt-gs-add", onClick: () => actions.openSettings("schedules", bot.id) }, (0, import_react21.createElement)(PlusIcon), t("New task"))
+    ));
+  }
   return (0, import_react21.createElement)(
     "section",
     { className: "bt-set-section" },
@@ -25501,6 +25520,13 @@ function AvatarEditor({ bot, actions, run: run2, onClose, leaving = false }) {
       onPick: (entry) => run2(actions.updateBot(bot.id, { avatar: { ...bot.avatar, image: entry.image } }))
     }) : null
   );
+}
+function PrivacyRow({ bot, roster, run: run2, actions }) {
+  const isMainBot = isMainOf(roster, bot.id);
+  const inGroup = (roster.rooms ?? []).some((room2) => room2.members?.includes(bot.id));
+  const blocked = bot.private !== true && (isMainBot || inGroup || !bot.workDir);
+  const hint = !blocked ? void 0 : isMainBot ? t("A Main Bot cannot be private.") : inGroup ? t("Leave its group chats before making it private.") : t("Choose a working folder of its own first.");
+  return (0, import_react25.createElement)(SwitchRow, { label: t("Private"), hint, on: bot.private === true, disabled: blocked, onChange: (value) => run2(actions.updateBot(bot.id, { private: value })) });
 }
 function MemoryCard({ bot, actions }) {
   const count = useMemoryCount(bot.id, actions);
@@ -35232,6 +35258,32 @@ function BotSessions({ bot, part, roster, run: run2, useSessions, actions, runni
   );
 }
 var rowsEqual = (a, b) => a.length === b.length && a.every((row, index) => row?.title === b[index]?.title && row?.updatedAt === b[index]?.updatedAt && row?.createdAt === b[index]?.createdAt);
+function Fold({ title, children }) {
+  const [open, setOpen] = (0, import_react50.useState)(false);
+  return (0, import_react50.createElement)(
+    "section",
+    { className: "bt-fold", "data-open": open || void 0 },
+    (0, import_react50.createElement)(
+      "button",
+      { type: "button", className: "bt-fold-head", "aria-expanded": open, onClick: () => setOpen((value) => !value) },
+      (0, import_react50.createElement)("span", { className: "bt-section-title" }, title),
+      (0, import_react50.createElement)(ChevronRightIcon)
+    ),
+    open ? (0, import_react50.createElement)("div", { className: "bt-fold-body" }, children) : null
+  );
+}
+var Plain = ({ children }) => (0, import_react50.createElement)("div", { className: "bt-set-card" }, children);
+function LookPicker({ bot, actions, run: run2, children }) {
+  const [editing, setEditing] = (0, import_react50.useState)(false);
+  const [shown, leaving] = useLinger(editing, 120);
+  const close = (0, import_react50.useCallback)(() => setEditing(false), []);
+  return (0, import_react50.createElement)(
+    "div",
+    { className: "bt-avatar-anchor bt-drawer-look" },
+    (0, import_react50.createElement)("button", { type: "button", className: "bt-avatar-trigger", "aria-label": t("Edit Bot avatar"), "aria-expanded": editing, onClick: () => setEditing((value) => !value) }, children),
+    shown ? (0, import_react50.createElement)(AvatarEditor, { bot, actions, run: run2, onClose: close, leaving }) : null
+  );
+}
 function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS2, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
   const owner = roster.byId[sessionId];
   const part = owner ? currentPart(owner) : sessionId;
@@ -35246,7 +35298,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
     if (terminalOfTab(tab) !== null && terminal === void 0) setTab("terminal");
   }, [tab, terminal]);
   const room2 = roster.roomsById[sessionId];
-  const [view, setView] = (0, import_react50.useState)(startTab === "settings" && (owner || room2) ? "settings" : "overview");
+  const [view, setView] = (0, import_react50.useState)(startTab === "settings" && room2 ? "settings" : "overview");
   const [editing, setEditing] = (0, import_react50.useState)(Boolean(startRenaming && (roster.byId[sessionId] || roster.roomsById[sessionId])));
   const [draftName, setDraftName] = (0, import_react50.useState)(roster.byId[sessionId]?.name ?? (roster.roomsById[sessionId]?.named ? roster.roomsById[sessionId].name : ""));
   const [error, setError] = (0, import_react50.useState)("");
@@ -35272,20 +35324,20 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
     return false;
   });
   const errorLine = error ? (0, import_react50.createElement)("div", { className: "bt-error", role: "alert", style: { padding: 0 } }, error) : null;
-  if ((bot || room2) && view === "settings") {
+  if (room2 && view === "settings") {
     return [
       (0, import_react50.createElement)(
         "div",
         { key: "head", className: "bt-subhead", "data-move": move },
         (0, import_react50.createElement)("button", { type: "button", className: "bt-icon-btn", "aria-label": t("Back to details"), onClick: () => setView("overview") }, (0, import_react50.createElement)(ChevronLeftIcon)),
-        (0, import_react50.createElement)("span", { className: "bt-subhead-title" }, bot ? t("Settings") : t("Group settings")),
+        (0, import_react50.createElement)("span", { className: "bt-subhead-title" }, t("Group settings")),
         hasStrip ? null : (0, import_react50.createElement)("button", { type: "button", className: "bt-icon-btn", "aria-label": t("Close details"), onClick: close }, (0, import_react50.createElement)(CloseIcon))
       ),
       (0, import_react50.createElement)(
         "div",
         { key: "set-body", className: "bt-drawer-body bt-set-body", "data-move": move },
         errorLine,
-        bot ? (0, import_react50.createElement)(BotSettingsForm, { bot, roster, actions, run: run2, lean: true }) : (0, import_react50.createElement)(GroupSettingsForm, { room: room2, roster, actions, run: run2, onDeleted: close })
+        (0, import_react50.createElement)(GroupSettingsForm, { room: room2, roster, actions, run: run2, onDeleted: close })
       )
     ];
   }
@@ -35311,7 +35363,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
         onClick: pickTool(key)
       }, (0, import_react50.createElement)(TOOL_ICONS[key])))
     ) : null,
-    bot || room2 ? (0, import_react50.createElement)("button", { type: "button", className: "bt-round", "aria-label": bot ? t("Edit Bot") : t("Group settings"), title: bot ? t("Edit Bot") : t("Group settings"), "data-info-row": "settings", onClick: () => setView("settings") }, (0, import_react50.createElement)(GearIcon)) : null,
+    room2 ? (0, import_react50.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("Group settings"), title: t("Group settings"), "data-info-row": "settings", onClick: () => setView("settings") }, (0, import_react50.createElement)(GearIcon)) : null,
     // Muse: the export button downloads the conversation's Session log, where DSH's log export runs.
     (bot || room2) && actions.canDownloadLog?.() === true ? (0, import_react50.createElement)("button", {
       type: "button",
@@ -35358,14 +35410,15 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
   const pick2 = (key) => elsewhere[key] ? () => {
     void Promise.resolve(elsewhere[key]()).catch((failure2) => setError(failure2?.message ?? String(failure2)));
   } : () => setTab(key);
-  const avatar = bot ? (0, import_react50.createElement)(DetailsAvatar, {
+  const face = bot ? (0, import_react50.createElement)(DetailsAvatar, {
     bot,
     main: isMainBot,
     running,
     activity: doing,
     awaitingInput: awaitingInput || roster.questions?.[part] !== void 0,
     completedAt
-  }) : (0, import_react50.createElement)(MemberPile, { room: room2, roster });
+  }) : null;
+  const avatar = !bot ? (0, import_react50.createElement)(MemberPile, { room: room2, roster }) : roster.readOnly ? face : (0, import_react50.createElement)(LookPicker, { bot, actions, run: run2 }, face);
   const identity = (0, import_react50.createElement)(
     import_react50.Fragment,
     null,
@@ -35487,7 +35540,11 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
           { key: "usage" },
           (0, import_react50.createElement)("div", { className: "bt-section-title" }, t("Usage")),
           (0, import_react50.createElement)("div", { className: "bt-kv" }, (0, import_react50.createElement)("span", null, t("Language model")), (0, import_react50.createElement)("span", null, usage))
-        ) : null
+        ) : null,
+        // Muse: what the Bot's settings page held beyond the above, folded.
+        roster.readOnly ? null : (0, import_react50.createElement)(Fold, { key: "privacy", title: t("Privacy") }, (0, import_react50.createElement)(Plain, null, (0, import_react50.createElement)(PrivacyRow, { bot, roster, run: run2, actions }))),
+        roster.readOnly ? null : (0, import_react50.createElement)(Fold, { key: "computer", title: t("Computer use") }, (0, import_react50.createElement)(BotComputerCard, { bot, roster, actions, run: run2, Card: Plain, Row })),
+        roster.readOnly ? null : (0, import_react50.createElement)(BotSchedules, { key: "schedules", bot, roster, actions, frame: (list) => (0, import_react50.createElement)(Fold, { title: t("Scheduled tasks") }, list) })
       ] : null,
       bot && tab === "browser" ? (0, import_react50.createElement)(BrowserCards, { bot, sessionId, roster, actions, useBrowserTabs, useBrowserPages }) : null
     )
@@ -46274,7 +46331,7 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const created = (bot) => {
     close();
     actions.openSession(bot.id);
-    actions.showDetails(bot.id, "settings");
+    actions.showDetails(bot.id);
   };
   const makeGroup = async () => {
     if (admin === null || picked.length === 0) return;

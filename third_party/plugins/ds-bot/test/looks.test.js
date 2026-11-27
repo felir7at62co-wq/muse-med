@@ -40,7 +40,8 @@ test('Bot settings is the only settings entry; nothing is called Team settings',
   assert.match(text('palette.js'), /title: t\('Settings'\), run: \(\) => actions\.openSettings\('general'\)/)
   // One Bot's own entries open that Bot, so they read Edit Bot instead.
   assert.match(text('context-menu.js'), /\[t\('Edit Bot'\), GearIcon, \(\) => actions\.openSettings\('bots', bot\.id\)\]/)
-  assert.match(text('details-drawer.js'), /'aria-label': bot \? t\('Edit Bot'\) : t\('Group settings'\), title: bot \? t\('Edit Bot'\) : t\('Group settings'\)/)
+  // Muse: a Bot has no settings page; only a group's details keep the gear.
+  assert.match(text('details-drawer.js'), /room \? h\('button', \{ type: 'button', className: 'bt-round', 'aria-label': t\('Group settings'\), title: t\('Group settings'\)/)
   // A group chat's entries open its own settings the same way.
   assert.match(text('context-menu.js'), /\[t\('Group settings'\), GearIcon, \(\) => actions\.openSettings\('groups', room\.id\)\]/)
   assert.ok(!text('mark.js').includes('WhaleLogo'))

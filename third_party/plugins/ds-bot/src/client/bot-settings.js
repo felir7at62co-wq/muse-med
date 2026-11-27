@@ -123,7 +123,7 @@ export function CharacterGrid({ look, hasPhoto = false, onShape, onColor }) {
 // The avatar editor: the Bot tab picks a character (every click saves), the
 // Upload tab takes a photo, the Library tab picks one the user imported before, and
 // Reset returns to the look the Bot id gives.
-function AvatarEditor({ bot, actions, run, onClose, leaving = false }) {
+export function AvatarEditor({ bot, actions, run, onClose, leaving = false }) {
   const look = lookOf(bot)
   const [tab, setTab] = useState(look.image ? 'upload' : 'bot')
   const [over, setOver] = useState(false)
@@ -185,6 +185,15 @@ function AvatarEditor({ bot, actions, run, onClose, leaving = false }) {
       actions,
       onPick: entry => run(actions.updateBot(bot.id, { avatar: { ...bot.avatar, image: entry.image } })),
     }) : null)
+}
+
+// Muse: the Private switch, which the details page shows. Its hint says why it cannot turn on.
+export function PrivacyRow({ bot, roster, run, actions }) {
+  const isMainBot = isMainOf(roster, bot.id)
+  const inGroup = (roster.rooms ?? []).some(room => room.members?.includes(bot.id))
+  const blocked = bot.private !== true && (isMainBot || inGroup || !bot.workDir)
+  const hint = !blocked ? undefined : isMainBot ? t('A Main Bot cannot be private.') : inGroup ? t('Leave its group chats before making it private.') : t('Choose a working folder of its own first.')
+  return h(SwitchRow, { label: t('Private'), hint, on: bot.private === true, disabled: blocked, onChange: value => run(actions.updateBot(bot.id, { private: value })) })
 }
 
 function MemoryCard({ bot, actions }) {

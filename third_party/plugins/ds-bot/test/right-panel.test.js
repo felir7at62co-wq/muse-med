@@ -152,6 +152,22 @@ test('the row under the Bot\'s name lists the details, browser and data; side ch
   assert.equal(identityOf(tree).props.hidden, undefined)
 })
 
+// Muse: a Bot has no settings page. Its details page folds what that page held (privacy,
+// computer use, scheduled tasks), its avatar opens the avatar picker, and only a group keeps a gear.
+test('a Bot\'s details fold privacy, computer use and scheduled tasks, its avatar opens the picker, and it has no gear', () => {
+  const tree = drawer('a', {}, roster)
+  assert.deepEqual(find(tree, node => node.type?.name === 'Fold').map(node => node.props.title), ['Privacy', 'Computer use'])
+  const schedules = find(tree, node => node.type?.name === 'BotSchedules')[0]
+  assert.equal(typeof schedules.props.frame, 'function')
+  assert.equal(find(tree, node => node.props?.['data-info-row'] === 'settings').length, 0)
+  assert.equal(find(identityOf(tree), node => node.type?.name === 'BackgroundAvatar')[0].props.avatar.type.name, 'LookPicker')
+  assert.equal(find(drawer('g', {}, roster), node => node.props?.['data-info-row'] === 'settings').length, 1)
+  // Read-only, the avatar is only drawn and nothing folds open.
+  const readOnly = drawer('a', {}, { ...roster, readOnly: 'read-only' })
+  assert.equal(find(readOnly, node => node.type?.name === 'Fold').length, 0)
+  assert.equal(find(identityOf(readOnly), node => node.type?.name === 'BackgroundAvatar')[0].props.avatar.type.name, 'DetailsAvatar')
+})
+
 test('a Bot without the terminal or the plugins still gets Details and Browser, with Side chat and Files as tools', () => {
   assert.deepEqual(tabKeys(drawer('a', {})), ['details', 'browser'])
   assert.deepEqual(toolKeys(drawer('a', {})), ['side', 'files'])
@@ -501,7 +517,8 @@ test('the avatar shows its conversation’s tasks and opens the exact stop contr
   const block = keyed(identityOf(tree), 'background:a')
   const shown = block.type(block.props)
   const { props } = shown
-  assert.equal(props.avatar.type.name, 'DetailsAvatar')
+  assert.equal(props.avatar.type.name, 'LookPicker')
+  assert.equal(props.avatar.children[0].type.name, 'DetailsAvatar')
   assert.deepEqual(Array.from(props.rows, row => [row.label, row.state]), [
     ['render episode 3', 'running'], ['on its way out', 'stopping'], ['ffmpeg -i ep05.mp4', 'running'], ['Terminal', 'running'],
   ])
@@ -528,7 +545,8 @@ test('the idle avatar has no task bubbles, with or without the jobs plugin', () 
   for (const actions of [{ backgroundJobs: () => jobsOf({}) }, {}]) {
     const block = keyed(identityOf(drawer('a', actions)), 'background:a')
     const shown = block.type(block.props)
-    assert.equal(shown.props.avatar.type.name, 'DetailsAvatar')
+    assert.equal(shown.props.avatar.type.name, 'LookPicker')
+    assert.equal(shown.props.avatar.children[0].type.name, 'DetailsAvatar')
     assert.equal(shown.props.rows.length, 0)
     assert.ok(buttonsOf(shown).every(button => !button.props['aria-expanded']))
     assert.doesNotMatch(textOf(shown), /Background jobs|No live jobs/)

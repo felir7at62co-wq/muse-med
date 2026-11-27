@@ -225,11 +225,18 @@ export function SchedulesPage({ roster, actions, start }) {
   ]
 }
 
-// A Bot's tasks in its settings form, with the way to add one.
-export function BotSchedules({ bot, roster, actions }) {
+// A Bot's tasks, with the way to add one. `frame` puts the list in a place of its own (the
+// details page's fold); there nothing shows while scheduled tasks are unavailable.
+export function BotSchedules({ bot, roster, actions, frame }) {
   const view = useSchedules(actions)
   if (view === null) return null
   const tasks = view.available ? view.tasks.filter(task => task.botId === bot.id) : []
+  if (frame) {
+    if (!view.available) return null
+    return frame(h('div', { className: 'bt-set-card' },
+      ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })),
+      h('button', { key: 'new', type: 'button', className: 'bt-set-row bt-bs-row bt-gs-add', onClick: () => actions.openSettings('schedules', bot.id) }, h(PlusIcon), t('New task'))))
+  }
   return h('section', { className: 'bt-set-section' },
     h('h3', null, t('Scheduled tasks')),
     h('div', { className: 'bt-set-card' },
