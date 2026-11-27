@@ -706,6 +706,21 @@ function feishuDelivery(rest, env) {
           body: { msg_type: 'interactive', content: card(toFeishuMarkdown(text).slice(0, TEXT_LIMIT), buttons) },
         })
       },
+      // An emoji reaction on one message, the mark that the Bot is working on it. It needs
+      // the app's im:message.reactions:write_only scope; the id it returns takes it off.
+      addReaction: async (messageId, emoji, { signal } = {}) => {
+        const added = await rest(`/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, {
+          method: 'POST', body: { reaction_type: { emoji_type: emoji } }, signal,
+        })
+        const reactionId = added?.data?.reaction_id
+        if (typeof reactionId !== 'string' || reactionId === '') throw new Error('Feishu did not confirm the reaction')
+        return reactionId
+      },
+      removeReaction: async (messageId, reactionId, { signal } = {}) => {
+        await rest(`/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(reactionId)}`, {
+          method: 'DELETE', signal,
+        })
+      },
       // The groups the bot is in, up to CHAT_LIST_PAGES pages of 100.
       chats: async () => {
         const out = []

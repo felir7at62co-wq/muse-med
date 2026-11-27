@@ -16,6 +16,7 @@ import { adapters } from './platforms/index.js'
 import { connectDshImFeishu, feishuDshImConfig } from './platforms/feishu-dsh-im.js'
 import { connectDshIm, consumable, dshImConfig, isDshImBotId } from './platforms/dsh-im.js'
 import { createFeishuTurn } from './feishu-turn.js'
+import { beginStatusReaction } from './status-reaction.js'
 import { checkWorkFile, readWorkFile } from './work-files.js'
 import { nameProblem } from '../../shared/mentions.js'
 
@@ -43,6 +44,8 @@ const SEND_ATTEMPTS = 4
 // The tool can report queued delivery before the send queue's own retries finish.
 const FILE_WAIT_MS = 60_000
 const TYPING_MS = 4_000
+// The reaction a platform that can react (Feishu) shows on a message while its Bot works on it.
+const WORKING_REACTION = 'OnIt'
 // How often a connected platform's chat list is read again, so a group the bot joined
 // without an event still gets registered.
 const CHAT_SYNC_MS = 10 * 60_000
@@ -583,6 +586,34 @@ export function install(rt) {
     feishuTurns.get(sessionId)?.cancel()
     feishuTurns.delete(sessionId)
   }
+  // Session id → the working reactions on the messages its running turn answers, taken off
+  // when the turn ends. A reaction is only a mark: it never waits for a send queue, and a
+  // refusal (Feishu without the reactions scope, say) is logged once and costs nothing else.
+  const workMarks = new Map()
+  const markFailures = new Set()
+  const markWorking = (conn, msg) => {
+    const handle = runners.get(conn.id)?.handle
+    if (typeof handle?.addReaction !== 'function' || typeof handle.removeReaction !== 'function' || !msg.messageId) return undefined
+    return beginStatusReaction({
+      add: signal => handle.addReaction(msg.messageId, WORKING_REACTION, { signal }),
+      remove: (reactionId, signal) => handle.removeReaction(msg.messageId, reactionId, { signal }),
+      warn: (kind, error) => {
+        const reason = `${kind}:${error?.status ?? ''}:${error?.code ?? ''}`
+        if (markFailures.has(reason)) return
+        markFailures.add(reason)
+        rt.warn('ds-bot: %s working reaction %s failed (HTTP %s, code %s): %s', conn.platform, kind, error?.status ?? 'none', error?.code ?? 'none', String(error?.message ?? error).slice(0, 200))
+      },
+    })
+  }
+  const holdWorkMark = (sessionId, mark) => {
+    const held = workMarks.get(sessionId) ?? new Set()
+    held.add(mark)
+    workMarks.set(sessionId, held)
+  }
+  const clearWorkMarks = sessionId => {
+    for (const mark of workMarks.get(sessionId) ?? []) void mark.clear()
+    workMarks.delete(sessionId)
+  }
 
   // The target a chat currently points at, as a comparable string.
   const bindingOf = (conn, chatKey) => {
@@ -675,10 +706,10 @@ export function install(rt) {
   const originOf = sessionId => resolveOrigin(origins.get(sessionId))
   // Muse: the chat this Session's current turn answers, if a chat app asked for it.
   rt.imOriginOf = originOf
-  const rememberRequest = (requestId, conn, chatKey, senderId, reply, feishu) => {
+  const rememberRequest = (requestId, conn, chatKey, senderId, reply, feishu, mark) => {
     // The binding is captured when the message arrives, not when it is admitted: a chat
     // rebound while the message waits in the queue still answers the target that asked.
-    requests.set(requestId, { connId: conn.id, chatKey, senderId, binding: bindingOf(conn, chatKey), reply, feishu, at: Date.now() })
+    requests.set(requestId, { connId: conn.id, chatKey, senderId, binding: bindingOf(conn, chatKey), reply, feishu, mark, at: Date.now() })
   }
   // The Session a Bot writes into now, for a card that carries no Session of its own.
   const chatOfBot = botId => rt.botOf(botId) === undefined ? undefined : rt.chatOf(botId)
@@ -1253,7 +1284,9 @@ export function install(rt) {
     return undefined
   }
 
-  const onMessage = (conn) => async (msg) => {
+  // `working` is the message's working reaction while it is being admitted: `onMessage`
+  // takes it off again unless the message reached the Bot.
+  const handleMessage = (conn, working) => async (msg) => {
     msg.signal?.throwIfAborted()
     if (!mayTalk(conn, msg.chat.kind, msg.sender.id)) {
       if (msg.chat.kind === 'group' && !msg.mentioned) return
@@ -1363,6 +1396,9 @@ export function install(rt) {
       await sendText(conn, msg.chat, text(msg.chat.kind === 'group' ? 'unboundGroup' : 'unbound'))
       return
     }
+    // From here the message is for the Bot, a group's relay turn excepted (it ends while the
+    // members keep working): the reaction shows while a voice message or file is read too.
+    if (target.botId !== undefined) working.mark = markWorking(conn, msg)
     if (msg.voice !== undefined) {
       try {
         body = (await msg.voice?.transcribe())?.trim() ?? ''
@@ -1422,12 +1458,25 @@ export function install(rt) {
     // The turn this starts belongs to this chat: its replies go back here and nowhere else.
     msg.signal?.throwIfAborted()
     rememberRequest(requestId, conn, msg.chat.key, msg.sender.id, msg.chat.reply,
-      target.botId !== undefined && (msg.stepPushMode || msg.voice) ? { mode: msg.stepPushMode, voice: msg.voice } : undefined)
+      target.botId !== undefined && (msg.stepPushMode || msg.voice) ? { mode: msg.stepPushMode, voice: msg.voice } : undefined,
+      working.mark)
+    working.handedOver = true
     try {
       await rt.sendUser({ sessionId, content, requestId })
     } catch (error) {
       requests.delete(requestId)
+      working.handedOver = false
       throw error
+    }
+  }
+  const onMessage = (conn) => async (msg) => {
+    const working = { mark: undefined, handedOver: false }
+    try {
+      await handleMessage(conn, working)(msg)
+    } finally {
+      // A message that never started a turn (nothing readable, an unavailable voice message, a
+      // stale binding, a failed hand-over) has nothing to end the mark, so it comes off here.
+      if (!working.handedOver) void working.mark?.clear()
     }
   }
 
@@ -2254,6 +2303,7 @@ export function install(rt) {
         else {
           claimOrigin(session.id, asked.connId, asked.chatKey, asked.senderId, asked.binding, asked.reply)
           cancelFeishuTurn(session.id)
+          if (asked.mark !== undefined) holdWorkMark(session.id, asked.mark)
           const runner = runners.get(asked.connId)
           if (asked.feishu && !mixed.has(session.id) && asked.reply && runner?.handle?.progress) {
             const { mode, voice } = asked.feishu
@@ -2281,6 +2331,8 @@ export function install(rt) {
       }
     }
     if (event.type === 'turn/end') {
+      // Whether the turn completed, failed or was stopped, the Bot is no longer working on these messages.
+      clearWorkMarks(session.id)
       const feishu = feishuTurns.get(session.id)
       feishuTurns.delete(session.id)
       const reason = event.data?.reason?.kind

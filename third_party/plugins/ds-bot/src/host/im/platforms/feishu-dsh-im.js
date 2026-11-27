@@ -153,6 +153,7 @@ export async function connectDshImFeishu(service, botId, conn, fields, env, onMe
     rich,
     ...(rich ? {
       edit: http.edit, progress: http.progress, fileLimit: http.fileLimit,
+      addReaction: http.addReaction, removeReaction: http.removeReaction,
       sendFile: (chat, file) => http.sendFile(chat, file, signal),
     } : {}),
     chats: http.chats,

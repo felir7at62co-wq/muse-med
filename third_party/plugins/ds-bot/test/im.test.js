@@ -3528,3 +3528,160 @@ test('the first check runs ten minutes after the host starts, and nothing runs o
   first[0].fn()
   assert.ok(await until(() => s.rt.state.bots[bot.id] === undefined), 'the check deleted the unused Bot')
 })
+
+// A Feishu connection through dsh-im's rich consumer, with the REST calls recorded. `reactions`
+// answers each call on a message's reactions; the default creates one numbered reaction.
+async function reactionFixture(t, { reactions } = {}) {
+  const connId = 'im_55667788'
+  const legacyBot = 'bot_react'
+  const identity = { provider: 'feishu', domain: 'feishu', appId: 'cli_react', botOpenId: 'ou_bot' }
+  const fingerprint = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
+  const seed = TEAM()
+  seed.im = { connections: { [connId]: {
+    id: connId, platform: 'feishu', enabled: true, botId: 'a', account: { id: 'ou_bot' },
+    settings: { domain: 'feishu', appId: identity.appId }, secrets: {},
+    paired: [{ id: 'ou_actor', name: 'Mei' }], requests: [], chats: {},
+  } } }
+  let onEvent
+  const replies = []
+  const service = {
+    inboundVersion: 1,
+    describeBot: async () => ({ channel: 'feishu', account: { fingerprint },
+      capabilities: ['exclusive-text-consumer', 'reply-text-checked', 'muse-rich-consumer'] }),
+    async consumeInbound(botId, options) {
+      onEvent = options.onEvent
+      return () => {}
+    },
+    async replyChecked(botId, route, text) {
+      replies.push({ route, text })
+      return { sent: true, messageId: `om_text_${replies.length}` }
+    },
+  }
+  const rest = []
+  let created = 0
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const { pathname } = new URL(url)
+    if (pathname === '/open-apis/auth/v3/tenant_access_token/internal') return Response.json({ code: 0, tenant_access_token: 'fixture', expire: 7200 })
+    const call = { method: init.method ?? 'GET', path: pathname, body: init.body === undefined ? undefined : JSON.parse(init.body) }
+    rest.push(call)
+    if (pathname.includes('/reactions')) {
+      if (reactions !== undefined) return reactions(call)
+      return call.method === 'DELETE' ? Response.json({ code: 0 }) : Response.json({ code: 0, data: { reaction_id: `reaction_${++created}` } })
+    }
+    if (pathname === '/open-apis/im/v1/chats') return Response.json({ code: 0, data: { items: [], has_more: false } })
+    if (pathname.endsWith('/members')) return Response.json({ code: 0, data: { items: [{ member_id: 'ou_actor', name: 'Mei' }] } })
+    return Response.json({ code: 0, data: { name: 'Studio group' } })
+  })
+  const s = await start({ platform: 'feishu', seed, config: { feishuDshIm: { [connId]: legacyBot } }, services: { dshIm: service } })
+  t.after(s.stop)
+  const warnings = []
+  s.ctx.logger.warn = (...args) => warnings.push(format(...args))
+  await s.rt.load()
+  await s.flush()
+  const event = (messageId, messageType = 'text', extra = {}) => ({
+    version: 1, channel: 'feishu', botId: legacyBot, fingerprint, messageId, messageType,
+    conversation: { id: 'oc_dm', kind: 'dm' }, actor: { id: 'ou_actor' }, text: 'hello', mentions: [], mentionedAccount: false,
+    reply: { messageId, conversationId: 'oc_dm', actorId: 'ou_actor' }, ...extra,
+  })
+  const inbound = { signal: new AbortController().signal }
+  const receive = async (...args) => { await onEvent(event(...args), inbound) }
+  const marks = method => rest.filter(call => call.method === method && call.path.includes('/reactions')).map(call => call.path)
+  // What the host does for the prompt the last message made: it starts the turn and echoes the message.
+  const startTurn = () => {
+    const asked = s.prompts.at(-1)
+    s.emitEvent(asked.sessionId, 'turn/start', {})
+    s.emitEvent(asked.sessionId, 'user/message', { source: { kind: 'user', rpcId: asked.requestId }, content: [] })
+    return asked.sessionId
+  }
+  return { s, rest, replies, warnings, receive, marks, startTurn }
+}
+
+test('Feishu marks the message its Bot works on with the OnIt reaction and takes it off when the turn ends, completed, stopped or failed', async (t) => {
+  const { s, rest, replies, marks, receive, startTurn } = await reactionFixture(t)
+  for (const [index, kind] of ['completed', 'aborted', 'error'].entries()) {
+    const messageId = `om_${kind}`
+    await receive(messageId)
+    // The reaction goes on as the message is admitted; the Bot has not answered yet.
+    assert.ok(await until(() => marks('POST').length === index + 1))
+    const added = rest.filter(call => call.method === 'POST' && call.path.includes('/reactions')).at(-1)
+    assert.equal(added.path, `/open-apis/im/v1/messages/${messageId}/reactions`)
+    assert.deepEqual(added.body, { reaction_type: { emoji_type: 'OnIt' } })
+    const sessionId = startTurn()
+    await s.flush()
+    assert.equal(marks('DELETE').length, index, 'the mark stays while the turn runs')
+    s.emitEvent(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: `answer ${index}` }] } })
+    s.emitEvent(sessionId, 'turn/end', { reason: { kind } })
+    assert.ok(await until(() => marks('DELETE').length === index + 1))
+    assert.equal(marks('DELETE').at(-1), `/open-apis/im/v1/messages/${messageId}/reactions/reaction_${index + 1}`)
+  }
+  assert.deepEqual(replies.map(reply => reply.text), ['answer 0', 'answer 1', 'answer 2'])
+  // Two messages that join one turn lose their marks together, each its own.
+  await receive('om_first', 'text', { text: 'one' })
+  await receive('om_second', 'text', { text: 'two' })
+  assert.ok(await until(() => marks('POST').length === 5))
+  const [first, second] = s.prompts.slice(-2)
+  for (const asked of [first, second]) s.emitEvent(asked.sessionId, 'user/message', { source: { kind: 'user', rpcId: asked.requestId }, content: [] })
+  await s.flush()
+  assert.equal(marks('DELETE').length, 3)
+  s.emitEvent(first.sessionId, 'turn/end', { reason: { kind: 'completed' } })
+  assert.ok(await until(() => marks('DELETE').length === 5))
+  assert.deepEqual(marks('DELETE').slice(3).sort(), [
+    '/open-apis/im/v1/messages/om_first/reactions/reaction_4',
+    '/open-apis/im/v1/messages/om_second/reactions/reaction_5',
+  ])
+  // A turn ending once more has nothing left to take off.
+  s.emitEvent(first.sessionId, 'turn/end', { reason: { kind: 'completed' } })
+  await s.flush()
+  assert.equal(marks('DELETE').length, 5)
+})
+
+test('a Feishu message that never reaches the Bot does not keep the working reaction', async (t) => {
+  const { s, replies, marks, receive } = await reactionFixture(t)
+  const prompts = s.prompts.length
+  // A sticker is answered once and starts no turn, so nothing would end its reaction later.
+  await receive('om_sticker', 'sticker', { text: '' })
+  assert.ok(await until(() => marks('DELETE').length === 1))
+  assert.equal(marks('POST').length, 1)
+  assert.equal(marks('DELETE')[0], '/open-apis/im/v1/messages/om_sticker/reactions/reaction_1')
+  assert.equal(s.prompts.length, prompts)
+  assert.equal(replies.length, 1)
+  // A message the Bot could not be given comes off too.
+  s.rt.sendUser = async () => { throw new Error('the Bot is gone') }
+  await receive('om_lost').catch(() => {})
+  assert.ok(await until(() => marks('DELETE').length === 2))
+  assert.equal(marks('DELETE')[1], '/open-apis/im/v1/messages/om_lost/reactions/reaction_2')
+})
+
+test('a refused Feishu reaction is logged once and never holds back or loses the answer', async (t) => {
+  const refusal = () => Response.json({ code: 99991672, msg: 'Access denied: the app lacks im:message.reactions:write_only' }, { status: 403 })
+  const { s, rest, replies, warnings, marks, receive, startTurn } = await reactionFixture(t, { reactions: refusal })
+  for (const [index, messageId] of ['om_one', 'om_two'].entries()) {
+    await receive(messageId)
+    assert.ok(await until(() => marks('POST').length === index + 1))
+    assert.equal(s.prompts.length, index + 1, 'the message reached the Bot')
+    const sessionId = startTurn()
+    s.emitEvent(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: `answer ${index}` }] } })
+    s.emitEvent(sessionId, 'turn/end', { reason: { kind: 'completed' } })
+  }
+  await s.flush()
+  assert.deepEqual(replies.map(reply => reply.text), ['answer 0', 'answer 1'])
+  // No reaction was made, so none is taken off, and the refusal is told once.
+  assert.equal(marks('DELETE').length, 0)
+  assert.equal(rest.filter(call => call.path.includes('/reactions')).length, 2)
+  const told = warnings.filter(line => line.includes('working reaction'))
+  assert.equal(told.length, 1)
+  assert.match(told[0], /feishu working reaction add failed \(HTTP 403, code 99991672\): Access denied/)
+})
+
+test('a Feishu reaction that never answers does not hold back the reply or the end of the turn', async (t) => {
+  const { s, replies, marks, receive, startTurn } = await reactionFixture(t, { reactions: () => new Promise(() => {}) })
+  await receive('om_slow')
+  assert.ok(await until(() => marks('POST').length === 1))
+  assert.equal(s.prompts.length, 1, 'the message reached the Bot while the reaction call hangs')
+  const sessionId = startTurn()
+  s.emitEvent(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: 'answered anyway' }] } })
+  s.emitEvent(sessionId, 'turn/end', { reason: { kind: 'completed' } })
+  await s.flush()
+  assert.deepEqual(replies.map(reply => reply.text), ['answered anyway'])
+  assert.equal(marks('DELETE').length, 0)
+})

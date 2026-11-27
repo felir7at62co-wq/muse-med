@@ -885,3 +885,34 @@ test('a card refused for the app\'s access is not retried as text', async (t) =>
   await assert.rejects(handle.send({ key: 'oc_1', kind: 'direct' }, { text: '**结论**：可以' }), /Access denied/)
   assert.deepEqual(sentMessages(fake).map(message => message.msg_type), ['interactive'])
 })
+
+test('Feishu puts an emoji reaction on a message and takes it off by the id it was given', async () => {
+  const calls = []
+  const client = createFeishuHttp(FIELDS, { async fetch(url, request) {
+    const path = new URL(url).pathname
+    if (path.includes('tenant_access_token')) return Response.json({ tenant_access_token: 'test-token' })
+    assert.equal(request.headers.authorization, 'Bearer test-token')
+    calls.push({ method: request.method, path, body: request.body === undefined ? undefined : JSON.parse(request.body), signal: request.signal })
+    return request.method === 'POST' ? Response.json({ code: 0, data: { reaction_id: 'reaction/1' } }) : Response.json({ code: 0 })
+  } })
+  const signal = AbortSignal.timeout(5_000)
+  assert.equal(await client.addReaction('om_msg 1', 'OnIt', { signal }), 'reaction/1')
+  await client.removeReaction('om_msg 1', 'reaction/1', { signal })
+  assert.deepEqual(calls.map(({ signal: sent, ...call }) => call), [
+    { method: 'POST', path: '/open-apis/im/v1/messages/om_msg%201/reactions', body: { reaction_type: { emoji_type: 'OnIt' } } },
+    { method: 'DELETE', path: '/open-apis/im/v1/messages/om_msg%201/reactions/reaction%2F1', body: undefined },
+  ])
+  assert.ok(calls.every(call => call.signal !== undefined && call.signal !== null), 'the caller can end each request')
+})
+
+test('a Feishu reaction the service refuses, or does not confirm, is an error that carries its status and code', async () => {
+  let answer
+  const client = createFeishuHttp(FIELDS, { async fetch(url) {
+    if (new URL(url).pathname.includes('tenant_access_token')) return Response.json({ tenant_access_token: 'test-token' })
+    return answer()
+  } })
+  answer = () => Response.json({ code: 99991672, msg: 'Access denied' }, { status: 403 })
+  await assert.rejects(client.addReaction('om_msg', 'OnIt'), error => error.status === 403 && error.code === 99991672 && /Access denied/.test(error.message))
+  answer = () => Response.json({ code: 0, data: {} })
+  await assert.rejects(client.addReaction('om_msg', 'OnIt'), /did not confirm the reaction/)
+})
