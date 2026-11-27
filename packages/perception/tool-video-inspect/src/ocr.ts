@@ -613,26 +613,31 @@ export async function recognizeStillImages(ctx: Context, config: Config, policy:
   }
   const lines = new Map<string, string[]>()
   let languageUsed: string | undefined, failed = false
-  for (let offset = 0; offset < images.length; offset += config.ocrBatchFrames) {
-    const batch = images.slice(offset, offset + config.ocrBatchFrames)
-    let result: BridgeResult
-    try {
-      result = await runBridge(ctx, config, policy, signal, executable, script, language,
-        batch.map(image => ({ id: image.id, requested_seconds: 0, timestamp_seconds: 0, bytes: image.bytes })))
-    } catch {
-      signal.throwIfAborted()
-      failed = true
-      continue
-    }
-    if (!result.ok) {
-      if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
-        return { status: 'unavailable', failure_code: result.code }
+  const bridge = openBridge(ctx, config, policy, signal, executable, script)
+  try {
+    for (let offset = 0; offset < images.length; offset += config.ocrBatchFrames) {
+      const batch = images.slice(offset, offset + config.ocrBatchFrames)
+      let result: BridgeResult
+      try {
+        result = await bridge.run(language,
+          batch.map(image => ({ id: image.id, requested_seconds: 0, timestamp_seconds: 0, bytes: image.bytes })))
+      } catch {
+        signal.throwIfAborted()
+        failed = true
+        continue
       }
-      failed = true
-      continue
+      if (!result.ok) {
+        if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
+          return { status: 'unavailable', failure_code: result.code }
+        }
+        failed = true
+        continue
+      }
+      languageUsed = result.language_used
+      for (const frame of result.frames) lines.set(frame.id, frame.lines.map(item => item.text))
     }
-    languageUsed = result.language_used
-    for (const frame of result.frames) lines.set(frame.id, frame.lines.map(item => item.text))
+  } finally {
+    await bridge.close()
   }
   if (lines.size === 0 && images.length > 0) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
   return { status: failed || lines.size < images.length ? 'partial' : 'ok', lines,

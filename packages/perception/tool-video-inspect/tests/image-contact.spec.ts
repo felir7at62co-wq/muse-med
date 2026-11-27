@@ -115,16 +115,22 @@ it('refuses more images than maxContactImages and oversized source files', async
 it('returns bounded recognized text per image and reports an unavailable engine without failing', async () => {
   const h = await setup({ maxContactOcrCharacters: 8 })
   vi.mocked(Os.platform).mockReturnValue('darwin')
-  const run = vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
-    const input = JSON.parse(args[4].stdin ?? '{}') as { frames: { id: string; timestamp_seconds: number }[] }
-    return { bytes: Buffer.from(JSON.stringify({ ok: true, language_used: 'en-US', frames: input.frames.map((frame, index) => ({
-      ...frame, image_width: 40, image_height: 30, lines: index === 0
-        ? [{ text: 'HELLO', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] },
-          { text: 'WORLD AGAIN', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] }]
-        : [] })) })), diagnostic: '' }
-  })
+  // The RapidOCR engine keeps one worker per call; its fake answers each request line and counts the worker's close.
+  const worker = { closed: 0 }
+  const open = vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+    request: async (line: string) => {
+      const input = JSON.parse(line) as { frames: { id: string; timestamp_seconds: number }[] }
+      return Buffer.from(JSON.stringify({ ok: true, language_used: 'en-US', frames: input.frames.map((frame, index) => ({
+        ...frame, image_width: 40, image_height: 30, lines: index === 0
+          ? [{ text: 'HELLO', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] },
+            { text: 'WORLD AGAIN', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] }]
+          : [] })) }))
+    },
+    close: async () => { worker.closed += 1 },
+  }))
   const result = await h.sheet({ file_paths: h.images.slice(0, 2) })
-  expect(run).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledOnce()
+  expect(worker.closed).toBe(1)
   const value = result.value as unknown as ImageContactSheet
   expect(value.ocr).toMatchObject({ status: 'ok', language_used: 'en-US' })
   expect(value.items[0]).toMatchObject({ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true })
