@@ -104,6 +104,8 @@ Use each child's `storyboard_id` to match it to the original card when a generat
 
 ### Building a request body
 
+Image selections follow the order in which their keys first appear in the saved storyboard prompt. If a key is out of order, missing or extra, the builder reports the first differing position and refuses the save.
+
 Builders accept caller input and the live catalogue, and return the body to submit. Build a subtitle erasure:
 
 ```ts

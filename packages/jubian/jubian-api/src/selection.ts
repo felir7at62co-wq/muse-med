@@ -171,7 +171,7 @@ export interface SubjectSelectionInput {
  * @param input - Live storyboard, ordered selections, active subject rows and their parent assets.
  * @returns The before/after state and the exact `isGenerate=0` PUT body.
  * @throws {JubianError} `CONTRACT_CHANGED` when any identity, order or status rule fails.
- * @throws {JubianError} `INVALID_ARGUMENT` when prompt keys disagree or an image selection uses an audio marker.
+ * @throws {JubianError} `INVALID_ARGUMENT` for an audio marker or the first difference from the prompt's image key order.
  */
 export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSelectionPlan {
   const storyboard = input.storyboard
@@ -211,8 +211,14 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
       && /^音频(?:[0-9]+)?(?:\s|[（(]|$)/u.test(String(match[1]).trim()))
   if (namedAudio !== undefined) rejectAudioSelection(String(namedAudio[2]))
   const promptKeys = markers.map(marker => marker.key).filter(key => !preservedKeys.includes(key))
-  if (promptKeys.join('\u0000') !== keys.join('\u0000')) {
-    throw new JubianError('INVALID_ARGUMENT', `PRE_PUT_MARKER_MISMATCH: prompt keys=${JSON.stringify(promptKeys)}, selection keys=${JSON.stringify(keys)}; no PUT sent`)
+  const difference = promptKeys.findIndex((key, index) => key !== keys[index])
+  if (difference !== -1 || promptKeys.length !== keys.length) {
+    const index = difference === -1 ? promptKeys.length : difference
+    const expected = promptKeys[index] === undefined ? 'end of list' : JSON.stringify(promptKeys[index])
+    const actual = keys[index] === undefined ? 'end of list' : JSON.stringify(keys[index])
+    throw new JubianError('INVALID_ARGUMENT',
+      `PRE_PUT_MARKER_MISMATCH: prompt keys=${JSON.stringify(promptKeys)}, selection keys=${JSON.stringify(keys)}. `
+      + `Image selections must follow the keys’ first appearance in the saved prompt. At position ${index + 1}: expected ${expected}, received ${actual}; no PUT sent`)
   }
 
   const rowsByParent = new Map<string, Record<string, unknown>[]>()
