@@ -107,7 +107,7 @@ it('refuses more images than maxContactImages and oversized source files', async
   expect((await h.sheet({ file_paths: h.images.slice(0, 3) })).isError).toBe(true)
   expect((await h.sheet({ file_paths: [] })).isError).toBe(true)
   const small = await setup({ maxContactImageBytes: 1024 })
-  await sharp({ create: { width: 512, height: 512, channels: 3, noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).png().toFile(join(small.root, 'big.png'))
+  await sharp({ create: { width: 512, height: 512, channels: 3, background: '#000000', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).png().toFile(join(small.root, 'big.png'))
   const result = await small.sheet({ file_paths: [small.images[0], 'big.png'], ocr: false })
   expect((result.value as unknown as ImageContactSheet).items[1]?.error).toContain('maxContactImageBytes')
 })

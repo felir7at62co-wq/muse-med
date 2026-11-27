@@ -77,7 +77,7 @@ it('keeps the default model hint after a named model failed, and reads quotes, c
   await expect(video.client.submit('video', key, { prompt: 'p', model: 'seedance-2.0' }, true))
     .rejects.toMatchObject({ code: 'upstream-unavailable', alternatives: [{ id: 'seedance-2.5' }] })
   expect(await priced.client.quote('image', { prompt: 'p' })).toEqual({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
-  expect((await priced.client.models()).image.logical.current).toBe('gpt-image-2.6')
+  expect((await priced.client.models()).image.logical?.current).toBe('gpt-image-2.6')
   expect(await priced.client.job(brandString<MuseGenerationJobId>('job-3'))).toMatchObject({ model: 'gpt-image-2.5',
     outputs: [{ ref: 'out-3', type: 'image' }], cost: { yuan: '0.40', basis: '按张' }, attempts: [{ model: 'gpt-image-2.6' }] })
 })

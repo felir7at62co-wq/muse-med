@@ -9,8 +9,8 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 79505cc4beac50a0
-  zh: 874d954f0dd2c9ae
+  en: bc99fb68e32fc363
+  zh: ee595dad7a1973fb
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
@@ -119,6 +119,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-video-inspect:
   en: dfdadcaad7b5ae07
   zh: dfdadcaad7b5ae07
+/tool-schema-catalog/deepseek-ai-dsh-tool-video-inspect/image-contact-sheet:
+  en: 355ad3f5dcf60483
+  zh: a27b4c948d4f5544
 /tool-schema-catalog/deepseek-ai-dsh-tool-video-inspect/video-contact-sheet:
   en: a3dbe1d47b47aee5
   zh: 6175fa92db34f77b
