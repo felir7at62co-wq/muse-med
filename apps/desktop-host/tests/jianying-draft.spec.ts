@@ -10,13 +10,15 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdtemp, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as Draft from '../src/jianying-draft.ts'
+import { withDraftLibrary } from '../src/jianying-batch.ts'
+import { jianyingDraftLibraryMismatch } from '../src/jianying-draft-library.ts'
 import { runDramaBgm } from '@deepseek-ai/dsh-tool-bgm-compose'
 import { createSubprocessChannel } from '@deepseek-ai/dsh-tool-bgm-compose/src/media.ts'
 
@@ -415,6 +417,95 @@ it('runs the draft bridge directly with managed argv and removes its tool on dis
     spy.mockRestore()
     await f.dispose()
   }
+})
+
+it('reads the saved custom draft root without treating case or separators as a mismatch', async () => {
+  const f = await fixture()
+  try {
+    const settings = join(f.root, 'JianyingPro', 'User Data', 'Config')
+    await mkdir(settings, { recursive: true })
+    const path = join(settings, 'globalSetting')
+    const contents = '\uFEFF[General]\r\ncurrentCustomDraftPath=D:\\\\剪映草稿\\\\草稿箱\r\n'
+      + '[Other]\r\ncurrentCustomDraftPath=E:/other\r\n'
+    await writeFile(path, contents)
+    await expect(jianyingDraftLibraryMismatch('d:/剪映草稿/草稿箱/', f.root)).resolves.toBeUndefined()
+    await expect(jianyingDraftLibraryMismatch('C:/候选', f.root)).resolves.toEqual({
+      active_root: 'D:\\剪映草稿\\草稿箱', saved_root: 'C:/候选',
+    })
+    expect(await readFile(path, 'utf8')).toBe(contents)
+  } finally { await f.dispose() }
+})
+
+it('only reports a different library for an unambiguous absolute setting', async () => {
+  const f = await fixture()
+  try {
+    const settings = join(f.root, 'JianyingPro', 'User Data', 'Config')
+    const path = join(settings, 'globalSetting')
+    await expect(jianyingDraftLibraryMismatch('C:/候选', '')).resolves.toBeUndefined()
+    await expect(jianyingDraftLibraryMismatch('C:/候选', 'relative')).resolves.toBeUndefined()
+    await mkdir(settings, { recursive: true })
+    await expect(jianyingDraftLibraryMismatch('C:/候选', f.root)).resolves.toBeUndefined()
+    await mkdir(path)
+    await expect(jianyingDraftLibraryMismatch('C:/候选', f.root)).resolves.toBeUndefined()
+    await rmdir(path)
+    for (const contents of [
+      '[General]\ncurrentCustomDraftPath=relative/drafts\n',
+      '[General]\ncurrentCustomDraftPath=D:/drafts\ncurrentCustomDraftPath=E:/drafts\n',
+      '[General]\ncurrentCustomDraftPath=D:/drafts\ncurrentCustomDraftPath=\n',
+      '[Other]\ncurrentCustomDraftPath=D:/drafts\n',
+      `[General]\ncurrentCustomDraftPath=D:/drafts\n${'#'.repeat(256 * 1024)}`,
+    ]) {
+      await writeFile(path, contents)
+      await expect(jianyingDraftLibraryMismatch('C:/候选', f.root)).resolves.toBeUndefined()
+    }
+    const share = '\\\\server\\share\\草稿'
+    for (const root of [share, share.replaceAll('\\', '\\\\')]) {
+      await writeFile(path, `[General]\ncurrentCustomDraftPath=${root}\n`)
+      await expect(jianyingDraftLibraryMismatch('C:/候选', f.root)).resolves.toEqual({ active_root: share, saved_root: 'C:/候选' })
+    }
+  } finally { await f.dispose() }
+})
+
+it.runIf(process.platform === 'win32')('reports that a saved candidate targets another draft library', async () => {
+  const f = await fixture()
+  const spawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
+  const readyDraft = fakePython.replaceAll("quality:'needs_review'", "quality:'ready'")
+  const spy = vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation(spec => spawn({ ...spec,
+    argv: [process.execPath, '-e', readyDraft, f.input.request_file, f.input.drafts_dir] }))
+  vi.stubEnv('LOCALAPPDATA', f.root)
+  try {
+    const settings = join(f.root, 'JianyingPro', 'User Data', 'Config')
+    const editorRoot = join(f.root, '剪映 自定义库')
+    await mkdir(settings, { recursive: true })
+    await mkdir(editorRoot)
+    const settingFile = join(settings, 'globalSetting')
+    const setting = `[General]\r\ncurrentCustomDraftPath=${editorRoot.replaceAll('\\', '\\\\')}\r\n`
+    await writeFile(settingFile, setting)
+    const result = await Draft.generateJianyingDraft(f.ctx.subprocess, f.input, f.config)
+    expect(result).toMatchObject({ success: true, drafts_created: 1, editor_open_verified: false, quality: 'needs_review',
+      drafts: [{ quality: 'needs_review' }],
+      draft_library: { status: 'different_root', active_root: editorRoot, saved_root: f.input.drafts_dir } })
+    expect(result.warnings).toContainEqual(expect.stringContaining('当前候选可能不会出现在草稿箱'))
+    expect(await readFile(settingFile, 'utf8')).toBe(setting)
+    expect(await readFile(join(result.drafts[0]!.path, 'draft_content.json'), 'utf8')).toBe('{}\n')
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllEnvs()
+    spy.mockRestore()
+    await f.dispose()
+  }
+})
+
+it('adds the shared library warning to batch results that saved or reused a candidate', () => {
+  const mismatch = { active_root: 'D:\\剪映草稿\\草稿箱', saved_root: 'C:/候选' }
+  const saved = { created: [{ episode: 1, path: 'C:/候选/项目-01' }], existing: [], refused: [], needs_review: [],
+    music_missing: [], not_started: [] }
+  expect(withDraftLibrary(saved, undefined)).toBe(saved)
+  const reported = withDraftLibrary(saved, mismatch)
+  expect(reported).toMatchObject({ ...saved, draft_library: { status: 'different_root', ...mismatch } })
+  expect(reported.warnings).toEqual([expect.stringContaining('当前候选可能不会出现在草稿箱')])
+  expect(reported.warnings).toEqual([expect.stringContaining('drama_draft_dir')])
+  expect(saved).not.toHaveProperty('draft_library')
 })
 
 it('forwards forced product visual to the managed editor backend without altering the request', async () => {

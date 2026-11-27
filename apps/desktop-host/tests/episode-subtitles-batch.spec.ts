@@ -75,6 +75,7 @@ it.runIf(hasMedia && draftPython !== undefined)('refuses a stale episode by chan
     expect(await subtitles()).toMatchObject({ status: 'ready', next: { tool: 'jianying_draft' } })
     const first = await draft()
     expect(first).toMatchObject({ created: [{ episode: 1 }], refused: [], music_missing: [1] })
+    expect(first).not.toHaveProperty('draft_library')
     const path = (first.created as { path: string }[])[0]!.path
     expect((await stat(join(path, 'draft_content.json'))).isFile()).toBe(true)
     expect(await draft()).toMatchObject({ created: [], existing: [{ episode: 1, path }] })

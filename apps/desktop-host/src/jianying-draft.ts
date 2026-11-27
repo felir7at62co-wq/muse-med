@@ -15,6 +15,7 @@ import { cutDraftRequest } from './muse-cut-jianying.ts'
 import { cutDirectory, cutFilePath, projectIn } from './muse-cut-project.ts'
 import { deliveryOf, withProjectSources } from './muse-cut-sources.ts'
 import { loadCut, type CutState } from './muse-cut-state.ts'
+import { draftLibraryWarning, jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
 
 /** Deployment-owned interpreter, process limits and bundled resource location. */
 export interface Config {
@@ -226,37 +227,18 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     || (backend.library === 'aa-jianying' && row.backend !== 'aa-jianying')) {
     throw new Error('Draft generator returned inconsistent saved-draft results')
   }
-  return { result, row }
-}
-
-/**
- * Build one episode with its selected backend and verify the reported saved-project identity.
- * @param subprocess - Managed process provider owning cancellation and teardown.
- * @param input - Bounded episode JSON file and saved editor root.
- * @param config - Bundled runtime and deployment limits.
- * @param signal - Calling tool cancellation.
- * @returns Saved draft paths and library identity; editor compatibility remains unverified.
- */
-export async function generateJianyingDraft(subprocess: SubprocessRuntime, input: DraftInput,
-  config: Config, signal?: AbortSignal) {
-  if (!isAbsolute(input.request_file) || !isAbsolute(input.drafts_dir)
-    || !(await stat(input.drafts_dir)).isDirectory()) throw new Error('Use an absolute request file and existing editor draft root')
-  const requestStat = await stat(input.request_file)
-  if (!requestStat.isFile() || requestStat.size > config.maxInputBytes) throw new Error('Draft request must be a regular file within the input limit')
-  const requestBytes = await readFile(input.request_file)
-  if (requestBytes.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
-  const request = resolveDraftRequest(requestBytes)
-  const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
-  const { result } = await runDraftScript(subprocess, input, backend, config, signal)
-  if (request.musicReminder !== undefined) {
-    result.warnings = [...new Set([...result.warnings, request.musicReminder])]
+  const libraryMismatch = process.platform === 'win32' ? await jianyingDraftLibraryMismatch(input.drafts_dir) : undefined
+  const libraryWarning = libraryMismatch === undefined ? undefined : draftLibraryWarning(libraryMismatch)
+  const pending = [request.musicReminder, libraryWarning].filter((note): note is string => note !== undefined)
+  if (pending.length) {
+    result.warnings = [...new Set([...result.warnings, ...pending])]
     result.quality = 'needs_review'
     for (const draft of result.drafts) {
-      draft.warnings = [...new Set([...draft.warnings, request.musicReminder])]
+      draft.warnings = [...new Set([...draft.warnings, ...pending])]
       draft.quality = 'needs_review'
     }
   }
-  return result
+  return libraryMismatch === undefined ? result : { ...result, draft_library: { status: 'different_root', ...libraryMismatch } }
 }
 
 /** Model-facing description: the batch call first, then the single-episode request file mode. */
@@ -400,6 +382,7 @@ export function apply(ctx: Context, config: Config): void {
         ...(config.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: config.defaultSubtitleVisual }),
         ...(config.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: config.enforceSubtitleVisual }),
         ...(config.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: config.landscapeSubtitleVisual }),
+        ...(process.platform === 'win32' ? { draftLibrary: jianyingDraftLibraryMismatch } : {}),
         generate: async (requestFile, root, signal) => {
           const result = await generateJianyingDraft(ctx.subprocess, { request_file: requestFile, drafts_dir: root }, config, signal)
           const [draft] = result.drafts
