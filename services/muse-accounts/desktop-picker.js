@@ -1,4 +1,4 @@
-/** Poll account-owned devices; an offline selection reconnects only to that installation. */
+/** Poll account-owned devices and list only those online now; an offline selection reconnects only to that installation. */
 (() => {
  const list=document.getElementById('computer-list'),status=document.getElementById('computer-status');
  const selected=list.dataset.selected;
@@ -8,20 +8,19 @@
  let pending,timer,stopped=false;
  function render(devices){
   const fragment=document.createDocumentFragment();
-  for(const device of devices){
+  for(const device of devices.filter(d=>d.state==='online')){
    const row=document.createElement('li');row.className='computer';
    const detail=document.createElement('div'),name=document.createElement('span'),meta=document.createElement('span');
    name.className='computer-name';name.textContent=device.name;
-   meta.className='computer-meta';meta.textContent=platforms[device.platform]+' · '+(device.state==='online'?'在线':'离线');
+   meta.className='computer-meta';meta.textContent=platforms[device.platform]+' · 在线';
    detail.append(name,meta);
    if(device.lastSeenAt!==null){const seen=document.createElement('span');seen.className='computer-meta';seen.textContent='最近连接：'+new Date(device.lastSeenAt).toLocaleString();detail.append(seen);}
-   const action=document.createElement(device.state==='online'?'a':'button');
-   if(device.state==='online'){action.className='computer-open';action.href=desktopUrl(device.id);action.textContent='进入';}
-   else {action.className='computer-open';action.type='button';action.disabled=true;action.textContent='离线';}
+   const action=document.createElement('a');
+   action.className='computer-open';action.href=desktopUrl(device.id);action.textContent='进入';
    row.append(detail,action);fragment.append(row);
   }
   // Keep the focused action while an unchanged list is refreshed.
-  const fingerprint=JSON.stringify(devices);
+  const fingerprint=JSON.stringify(devices.filter(d=>d.state==='online'));
   if(list.dataset.fingerprint!==fingerprint){list.replaceChildren(fragment);list.dataset.fingerprint=fingerprint;}
  }
  async function check(){

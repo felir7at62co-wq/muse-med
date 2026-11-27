@@ -78,5 +78,5 @@ test('computer selection and an offline mobile entry preserve mobile mode withou
  const waiting=await(await fetch(f.base+desktopPrefix(one.deviceId)+'?mobile=1',{headers:{cookie:f.alice}})).text();
  assert.match(waiting,/data-mobile="true"/);assert.ok(waiting.includes(`data-selected="${one.deviceId}"`));
  assert.ok(waiting.includes(`href="${desktopPrefix(two.deviceId)}?mobile=1"`));
- assert.match(waiting,/连接恢复后会返回这台电脑/);
+ assert.match(waiting,/连接恢复后会返回这台电脑/);assert.equal(waiting.match(/<li class="computer">/g).length,1);
 });

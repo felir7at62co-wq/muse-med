@@ -38,8 +38,12 @@ test('mounts preserve request queries and cannot normalize out of the selected d
  for(const raw of ['/desktop/not-a-device/',prefix+'../../api/write','/desktop/'+id+'/../../../login','/desktop/%2f/'])assert.throws(()=>desktopRoute(raw),/Invalid desktop mount/);
 });
 
-test('computer names render as text and offline devices cannot be entered',()=>{
- const id=randomUUID(),markup=desktopPicker([{id,name:'<script>computer</script>',platform:'darwin',state:'offline',lastSeenAt:null}]);
+test('computer names render as text and only computers online now are listed',()=>{
+ const online=randomUUID(),offline=randomUUID(),old={id:offline,name:'旧电脑',platform:'win32',state:'offline',lastSeenAt:1};
+ const markup=desktopPicker([{id:online,name:'<script>computer</script>',platform:'darwin',state:'online',lastSeenAt:null},old]);
  assert.match(markup,/&lt;script&gt;computer&lt;\/script&gt;/);assert.doesNotMatch(markup,/<script>computer/);
- assert.match(markup,/disabled/);assert.doesNotMatch(markup,new RegExp('href="'+desktopPrefix(id)));
+ assert.ok(markup.includes(`href="${desktopPrefix(online)}"`));
+ assert.doesNotMatch(markup,/旧电脑|离线|disabled/);assert.ok(!markup.includes(offline));
+ const waiting=desktopPicker([old],offline);
+ assert.match(waiting,/旧电脑 当前离线/);assert.doesNotMatch(waiting,/<li/);assert.match(waiting,/您的电脑上的 Muse 未启动/);
 });
