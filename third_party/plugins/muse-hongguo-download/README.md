@@ -19,7 +19,7 @@ Pass decimal-string `seriesIds`, optional positive `episodes`, optional `quality
 
 The default destination is the Session workspace's `downloads` directory. Read-only Sessions cannot download; workspace-write Sessions stay inside the workspace. Only full-access Sessions may select an external absolute directory. Symlinked destination components are rejected.
 
-The pipeline checks complete ordered catalogs, transfers, decrypted MP4 structure, expected dimensions and duration, requested resolution, full video/audio decoding and SHA256 before publishing a success receipt. Cancellation and failures preserve verified episodes and the recovery journal; repeat the same request to resume. Only a verified complete declared episode list sets `complete: true`. Catalog inspection alone never confirms media availability. Plugin disposal aborts calls and waits for cleanup.
+The pipeline checks complete ordered catalogs, transfers, decrypted MP4 structure, expected dimensions and duration, requested resolution, full video/audio decoding and SHA256 before publishing a success receipt. Cancellation and failures preserve verified episodes and the recovery journal; repeat the same request to resume. A complete receipt from an earlier engine revision serves a request of the same quality once its files verify again; interrupted downloads and tasks resume only under the same engine revision. Only a verified complete declared episode list sets `complete: true`. Catalog inspection alone never confirms media availability. Plugin disposal aborts calls and waits for cleanup.
 
 ## Download tasks
 

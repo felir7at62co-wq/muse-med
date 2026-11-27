@@ -10,6 +10,20 @@ import { validateMp4 } from './media.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const within = (root, path) => { const part = relative(root, path); return part === '' || !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`); };
+/** A pinned-engine identity, `jackotom:<engine revision>:<quality>`. */
+const ENGINE_IDENTITY = /^jackotom:[0-9a-f]{7,64}:(1080p|720p|auto)$/;
+/**
+ * Whether a complete receipt's source may serve this request. A receipt of another engine revision with the same
+ * quality qualifies: an upgraded engine must not download finished series again, and every reused file is still
+ * checked against its own hash, full-decode record and quality before reuse. Interrupted checkpoints and tasks keep
+ * the exact identity.
+ */
+const receiptSourceMatches = (prior, current) => {
+  if (prior === current) return true;
+  const before = typeof prior === 'string' ? ENGINE_IDENTITY.exec(prior) : null;
+  const now = typeof current === 'string' ? ENGINE_IDENTITY.exec(current) : null;
+  return before !== null && now !== null && before[1] === now[1];
+};
 const completeList = item => Number.isSafeInteger(item.episodeCount) && item.episodeCount > 0
   && Array.isArray(item.episodes) && item.episodes.length === item.episodeCount
   && item.episodes.every((episode, index) => record(episode) && episode.index === index + 1);
@@ -73,7 +87,8 @@ export async function verifiedEpisode(root, episode, config, signal, quality = '
  * @param mode - Source mode required in each receipt.
  * @param config - Resolved search-depth, entry and response-size limits.
  * @param signal - Cancellation for directory traversal.
- * @param sourceIdentity - Engine identity or manifest digest required for receipt reuse.
+ * @param sourceIdentity - Engine identity or manifest digest required for receipt reuse; a pinned-engine receipt of
+ *   another engine revision with the same quality also qualifies.
  * @param quality - Frozen request quality; older source-preserving receipts may only satisfy auto.
  * @returns Complete series metadata and whether the search limit was reached.
  */
@@ -93,7 +108,8 @@ export async function discoverReceipts(root, mode, config, signal, sourceIdentit
       if (entry.isDirectory() && depth < config.resumeSearchDepth && !entry.name.startsWith('.')) queue.push([path, depth + 1]);
       if (!entry.isFile() || entry.name !== 'download-manifest.json') continue;
       const value = await privateJson(path, config.maxResponseBytes);
-      if (!record(value) || value.ok !== true || value.sourceMode !== mode || value.sourceIdentity !== sourceIdentity || !Array.isArray(value.items)) continue;
+      if (!record(value) || value.ok !== true || value.sourceMode !== mode || !receiptSourceMatches(value.sourceIdentity, sourceIdentity)
+        || !Array.isArray(value.items)) continue;
       const priorQuality = value.requestedQuality;
       const pinnedQuality = mode === 'legacy' && typeof sourceIdentity === 'string'
         && sourceIdentity.startsWith('jackotom:') && sourceIdentity.endsWith(`:${quality}`);

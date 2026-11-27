@@ -189,6 +189,27 @@ test('public auto preserves the previous pinned-source checkpoint id and reuses 
   assert.equal(recovered.items[0].episodes[0].quality, null);
 });
 
+test('an engine upgrade reuses a verified complete download of the same quality and downloads another quality', async t => {
+  const f = await fixture(t);
+  const earlierEngine = `jackotom:${'0'.repeat(40)}`;
+  const earlier = new HongguoDownloadClient(f.client.config, { ...f.dependencies,
+    sourceFactory: config => Object.assign(new JackotomSource(config, f.dependencies.engine), { identity: `${earlierEngine}:${config.quality}` }) });
+  t.after(() => earlier.dispose());
+  const first = await earlier.download({ seriesIds: ['101'] });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const receipt = JSON.parse(await readFile(join(first.path, 'download-manifest.json'), 'utf8'));
+  assert.equal(receipt.sourceIdentity, `${earlierEngine}:1080p`);
+  const fetched = f.requests.length;
+  const upgraded = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(upgraded.ok, true, JSON.stringify(upgraded));
+  assert.equal(upgraded.reusedEpisodeCount, 1);
+  assert.equal(f.requests.length, fetched);
+  const other = await f.client.download({ seriesIds: ['101'], quality: '720p' });
+  assert.equal(other.ok, true, JSON.stringify(other));
+  assert.equal(other.reusedEpisodeCount, 0);
+  assert.equal(f.requests.length, fetched + 1);
+});
+
 test('a prior public partial checkpoint resumes without source access or invented dimensions', async t => {
   const f = await fixture(t);
   f.client.player = async () => ({ info: { title: 'public partial', episodeCount: 2, accessibleEpisodeCount: 2,
