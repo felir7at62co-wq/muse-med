@@ -12,7 +12,7 @@ import {dirname} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Readable} from 'node:stream';
-import {readModelFailure,modelFailure} from './model-errors.mjs';
+import {readModelRefusal,modelFailure} from './model-errors.mjs';
 import {createModelKeyPool,resolveModelKeyPoolPolicy,ModelKeyPoolError} from './model-key-pool.mjs';
 import {closeModelUpstream,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
 import {createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
@@ -171,7 +171,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
   if(response.statusCode<200||response.statusCode>=300){
    metadata?.failed('upstream_http');metadata?.client(response.statusCode>=400&&response.statusCode<500?response.statusCode:502);
    console.error('[muse-model-relay] upstream status',response.statusCode);
-   const failure=await readModelFailure(response);
+   const {failure,detail}=await readModelRefusal(response);metadata?.upstreamError(detail);
    const retryAfter=response.headers['retry-after'];
    res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
     ...(response.statusCode===429&&typeof retryAfter==='string'&&/^\d{1,5}$/.test(retryAfter)?{'retry-after':retryAfter}:{})});

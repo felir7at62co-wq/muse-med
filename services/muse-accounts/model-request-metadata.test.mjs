@@ -145,6 +145,19 @@ for(const mode of ['cloud','desktop'])test(mode+' invalid requests retain no raw
  assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|Bearer/);assert.equal(f.written.length,1);
 });
 
+test('an upstream invalid request keeps the provider reason in the server record only, with the supplier key redacted',async t=>{
+ const f=await relay(t,'cloud',res=>{res.writeHead(400,{'content-type':'application/json'});
+  res.end(JSON.stringify({error:{message:'The content field is a required field. key PRIVATE_PROVIDER_KEY',type:'invalid_request_error',code:'invalid_parameter_error'}}));});
+ const response=await f.post(JSON.stringify({model:'catalog-model',messages:[],stream:true}));assert.equal(response.status,400);
+ const body=await response.json();assert.equal(body.error.code,'invalid_request_error');assert.equal(body.error.reason,'empty_content');
+ assert.doesNotMatch(JSON.stringify(body),/required field|PRIVATE_/);
+ // The terminal record may land just after the body completes.
+ let record;for(let tries=0;tries<100&&!(record=f.records.find(item=>item.upstream_status===400));tries++)await new Promise(resolve=>setTimeout(resolve,20));
+ assert.ok(record);assert.equal(record.error_kind,'upstream_http');
+ assert.deepEqual(record.upstream_error,{code:'invalid_parameter_error',type:'invalid_request_error',message:'The content field is a required field. key <redacted>'});
+ assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|Bearer/);
+});
+
 test('a supplier UUID key is never recorded when reused as the valid client correlation id',async()=>{
  const {metadata,records}=fixture();metadata.forwarded({model:'wire-model',bytes:10,stream:true,secret:client});
  await observed([Buffer.from(event({id:client,model:'reflected-'+client,choices:[{index:0,finish_reason:'reason-'+client}]})+'data: [DONE]\n\n')],metadata);

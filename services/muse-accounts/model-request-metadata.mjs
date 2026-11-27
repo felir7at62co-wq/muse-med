@@ -73,7 +73,9 @@ function metadataParser({stream,accept,done,truncated}){
 
 /** Create one metadata record for an actual incoming model HTTP request.
  * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
- * `connect_retries` and `connect_retry_error_code` after a pre-connection retry.
+ * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, and `upstream_error` after an upstream refusal:
+ * the provider's own `code`, `type` and first 120 characters of `message`, with every supplier key replaced by `<redacted>`.
+ * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
  */
@@ -143,6 +145,15 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
+  upstreamError(detail){
+   if(!object(detail))return;
+   const text=(value,limit)=>{
+    if(typeof value!=='string'||!value.length)return null;
+    let result=value;for(const secret of secrets)result=result.split(secret).join('<redacted>');
+    return result.slice(0,limit);
+   };
+   record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
+  },
   connectRetry(error){
    record.connect_retries=(record.connect_retries??0)+1;
    const code=object(error)?error.code:undefined;record.connect_retry_error_code=ERROR_CODES.has(code)?code:null;

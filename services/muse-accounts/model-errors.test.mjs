@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {modelFailure,readModelFailure} from './model-errors.mjs';
+import {modelFailure,readModelFailure,readModelRefusal,upstreamRefusalDetail} from './model-errors.mjs';
 
 test('provider refusals preserve distinct recovery codes without echoing private diagnostics',()=>{
  const cases=[
@@ -31,4 +31,34 @@ test('a 403 that reports an exhausted upstream balance is a quota failure, not a
  assert.equal(modelFailure(403,'{"error":{"message":"余额不足"}}').error.code,'insufficient_quota');
  assert.equal(modelFailure(403,'{"error":{"code":"invalid_api_key"}}').error.code,'authentication_error');
  assert.equal(modelFailure(401,'').error.code,'authentication_error');
+});
+
+test('an invalid request names a fixed reason the caller can act on, never the provider text',()=>{
+ const cases=[
+  [{message:'The content field is a required field.',type:'invalid_request_error',code:'invalid_parameter_error'},'empty_content'],
+  [{message:'Content Exists Risk',type:'invalid_request_error'},'content_risk'],
+  [{message:'An assistant message with tool_calls must be followed by tool messages'},'tool_sequence'],
+  [{message:'Image format not supported'},'image'],
+  [{message:'Range of n should be [1, 1]',param:'n',code:'integer_below_min_value'},'parameter'],
+ ];
+ for(const [error,reason]of cases){
+  const failure=modelFailure(400,JSON.stringify({error:{...error,message:error.message+' synthetic-private-text'}}));
+  assert.equal(failure.error.code,'invalid_request_error');assert.equal(failure.error.reason,reason);
+  assert.doesNotMatch(JSON.stringify(failure),/synthetic-private-text|Content Exists|required field/);
+ }
+ const plain=modelFailure(400,JSON.stringify({error:{message:'检查配置 synthetic-private-text'}}));
+ assert.equal(plain.error.reason,undefined);assert.equal(plain.error.message,'Upstream invalid_request. 请联系管理员检查模型参数。');
+ assert.equal(modelFailure(429,JSON.stringify({error:{message:'Content Exists Risk'}})).error.reason,undefined);
+});
+
+test('the server-side refusal detail keeps the provider code, type and at most 120 message characters',async()=>{
+ assert.deepEqual(upstreamRefusalDetail(JSON.stringify({error:{code:'invalid_parameter_error',type:'invalid_request_error',message:'The content field\n is   required. '+'x'.repeat(200)}})),
+  {code:'invalid_parameter_error',type:'invalid_request_error',message:('The content field is required. '+'x'.repeat(200)).slice(0,120)});
+ assert.deepEqual(upstreamRefusalDetail(JSON.stringify({error:{code:503,message:'No available channel'}})),{code:'503',type:null,message:'No available channel'});
+ assert.deepEqual(upstreamRefusalDetail('<html> bad gateway </html>'),{code:null,type:null,message:'<html> bad gateway </html>'});
+ assert.deepEqual(upstreamRefusalDetail(''),{code:null,type:null,message:null});
+ const big=Readable.from([Buffer.alloc(65536,32),Buffer.from('{"error":{"message":"late"}}')]);big.statusCode=400;
+ assert.deepEqual((await readModelRefusal(big)).detail,{code:null,type:null,message:null,oversized:true});
+ const ordinary=Readable.from([Buffer.from('{"error":{"message":"The content field is a required field."}}')]);ordinary.statusCode=400;
+ const read=await readModelRefusal(ordinary);assert.equal(read.failure.error.reason,'empty_content');assert.equal(read.detail.message,'The content field is a required field.');
 });
