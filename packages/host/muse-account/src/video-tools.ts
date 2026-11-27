@@ -46,8 +46,8 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
   seconds: z.union([z.literal('script'), z.number().positive()]), audio: z.boolean().optional(), saved_at: z.string() })
 
 const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
-const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. Follow it with video_batch get (with episode for each shot\'s job_id and result refs); a notice arrives in this conversation when it ends or stops. generation_job save with a shot\'s job_id saves its clip.'
-const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; a notice arrives when the batch ends.'
+const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. When it ends or stops, a notice with its cost and next steps is added to this conversation; the notice does not start a turn, so it is read with the next message here. To follow the batch before that, read video_batch get (with episode for each shot\'s job_id and result refs), or tell the person to come back and ask. generation_job save with a shot\'s job_id saves its clip.'
+const STOPPED = 'Nothing more is submitted. Shots already submitted are followed to their end; then a notice is added to this conversation without starting a turn.'
 
 /**
  * Guidance for a result, with what to tell the person about uncertain shots when the batch has any.
@@ -61,6 +61,12 @@ function guidance(view: MuseVideoBatchView, base?: string): { guidance?: string 
     : `${count} uncertain shot(s) may already have been charged (possibly_charged: true); their result is not known yet. They are only read back, never resubmitted: each time the batch runs (video_batch resume), each one's original request is sent again unchanged under its original key, so it is charged at most once and, if the gateway had accepted it, its original job is followed. Tell the person this plainly.`
   const text = [base, uncertain].filter(part => part !== undefined).join(' ')
   return text === '' ? {} : { guidance: text }
+}
+
+/** A batch notice as the logged message the conversation reads at its next step. */
+function noticeMessage(text: string, summary: string) {
+  return createUserMessage({ content: [{ type: 'text', text }],
+    source: { kind: 'muse-video-batch', form: 'notice', summary: boundContextSummary(summary) } })
 }
 
 /**
@@ -78,10 +84,32 @@ export function videoBatchNotifier(ctx: Context): (sessionId: string, text: stri
       if (resolved === undefined || 'error' in resolved) return false
       agent = resolved.agent
     }
-    agent.inject(createUserMessage({ content: [{ type: 'text', text }],
-      source: { kind: 'muse-video-batch', form: 'notice', summary: boundContextSummary(summary) } }))
+    agent.inject(noticeMessage(text, summary))
     return true
   }
+}
+
+/**
+ * Tell each conversation about its batches that a Host stop interrupted, when it is opened, and now for conversations
+ * already open. The notice is injected as logged context and does not start a turn.
+ * @param ctx - Plugin scope; the listener is removed with it, and `agents` is read for conversations already open.
+ * @param batches - The Host's video batches, loaded.
+ * @returns Completion after conversations already open were told.
+ */
+export async function tellInterruptedVideoBatches(ctx: Context, batches: MuseVideoBatches): Promise<void> {
+  ctx.on('agent/created', async ({ agent }) => {
+    await batches.noticeInterrupted((sessionId, text, summary) => {
+      if (sessionId !== agent.session.id) return false
+      agent.inject(noticeMessage(text, summary))
+      return true
+    })
+  })
+  await batches.noticeInterrupted((sessionId, text, summary) => {
+    const agent = ctx.get('agents')?.get(SessionId(sessionId))
+    if (agent === undefined) return false
+    agent.inject(noticeMessage(text, summary))
+    return true
+  })
 }
 
 const episodeName = (label: string): string => /^\d+$/u.test(label) ? `第 ${label} 集` : label

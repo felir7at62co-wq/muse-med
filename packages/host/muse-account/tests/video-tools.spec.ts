@@ -10,8 +10,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
-import { MuseVideoBatches } from '../src/video-batch.ts'
-import { mountMuseVideoTools, videoBatchNotifier } from '../src/video-tools.ts'
+import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
 
 const contexts: Context[] = [], roots: string[] = [], open: MuseVideoBatches[] = []
@@ -56,7 +56,7 @@ async function fixture(setup: Setup = {}) {
       ...(withAgent ? { agent } : {}) })
     return JSON.parse(JSON.stringify((result as { value: unknown }).value)) as Record<string, unknown> & { view?: Record<string, unknown> }
   }
-  return { ctx, fiber, agent, batches, gateway, spend, settings, call, stored: () => stored }
+  return { ctx, fiber, agent, driver, cwd, folder, batches, gateway, spend, settings, call, stored: () => stored }
 }
 
 const shots = (label: string, count: number, seconds?: number) => ({ episode: label,
@@ -189,7 +189,7 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
   const notice = f.agent.inbox.nextStep.find(message => message.source.kind === 'muse-video-batch')!
   expect(notice.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
-  expect(JSON.stringify(notice.content)).toContain(`Video batch ${String(started.batch_id)} stopped: 1 of 3 shots done; stop reason failed at episode 1 shot 2`)
+  expect(JSON.stringify(notice.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
   expect(f.agent.session.ownEvents().some(event => event.type === 'agent/inbox/spliced' && JSON.stringify(event.data).includes('muse-video-batch'))).toBe(true)
   const resumed = await f.call('video_batch', { action: 'resume', batch_id: started.batch_id, model: 'seedance-2.5' })
   expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
@@ -216,7 +216,7 @@ it('says plainly that an uncertain shot may already have been charged and is rea
   expect(read.view).toMatchObject({ shots: [{ shot: '1', state: 'uncertain', possibly_charged: true }, { shot: '2', state: 'queued' }] })
   expect(String(read.guidance)).toMatch(/^1 uncertain shot\(s\) may already have been charged.*only read back, never resubmitted/u)
   await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(1) })
-  expect(JSON.stringify(f.agent.inbox.nextStep.map(message => message.content))).toContain('1 uncertain shot(s) may already have been charged')
+  expect(JSON.stringify(f.agent.inbox.nextStep.map(message => message.content))).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
   // The resume's money card names the shot read back and what it costs if the first request never arrived.
   expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('另有 1 镜上次结果不确定') as string }))
@@ -233,4 +233,27 @@ it('never puts a link in any result', async () => {
   await done(f, started.batch_id)
   results.push(await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' }))
   expect(JSON.stringify(results)).not.toMatch(/https?:|sig=secret/u)
+})
+
+it('tells a conversation about its batch that a restart interrupted, when it is open and when it is opened later', async () => {
+  const f = await fixture({ saved, decide: () => undefined })
+  const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 2, 5)] })
+  const elsewhere = `video-${randomUUID()}`
+  const draft = await f.batches.plan({ batchId: videoBatchId(undefined), project: '雨夜',
+    params: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', audio: true }, seconds: 'script', episodes: [shots('1', 1, 5)] })
+  const other = await f.batches.start(draft, { sessionId: elsewhere, cwd: f.cwd })
+  await vi.waitFor(() => { expect(f.gateway.client.submit).toHaveBeenCalledTimes(3) })
+  await f.batches.dispose()
+  const later = new MuseVideoBatches({ client: f.gateway.client, folder: f.folder, maxEpisodes: 3, maxShots: 8, concurrency: 2, pollMs: 2,
+    overrun: 0.2, upload: vi.fn(), notify: videoBatchNotifier(f.ctx), detach: async (operation) => { await operation() }, warn: vi.fn() })
+  open.push(later)
+  await later.load()
+  await tellInterruptedVideoBatches(f.ctx, later)
+  const notices = (inbox: typeof f.agent.inbox) => inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')
+  expect(notices(f.agent.inbox)).toHaveLength(1)
+  expect(JSON.stringify(notices(f.agent.inbox)[0]?.content)).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
+  const opened = await f.driver.create(SessionId(elsewhere), {}, { cwd: f.cwd })
+  expect(notices(opened.inbox)).toHaveLength(1)
+  expect(JSON.stringify(notices(opened.inbox)[0]?.content)).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
+  expect(notices(f.agent.inbox)).toHaveLength(1)
 })

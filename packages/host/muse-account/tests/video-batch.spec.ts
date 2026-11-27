@@ -116,7 +116,9 @@ it('submits in plan order within the concurrency, follows every job to its end, 
     { shot: '2', seq: 5, state: 'done', job_id: `job-${start.batch_id}-5`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-5`, sec: 4 }], cost_fen: 400 }])
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   expect(notify.mock.calls[0]![0]).toBe('session-1')
-  expect(notify.mock.calls[0]![1]).toContain(`Video batch ${start.batch_id} finished: 5 of 5 shots done`)
+  expect(notify.mock.calls[0]![1].split('\n')).toEqual([`视频批次 ${start.batch_id}（雨夜）出完了：5 镜全部完成。`, '已花 ¥23.00（预计 ¥23.00）。',
+    expect.stringMatching(/^下一步：video_batch get 加 episode .*generation_job save 存到本机/u) as string])
+  expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）出完了`)
   await batches.dispose()
   const saved = JSON.parse(await readFile(join(folder, `${start.batch_id}.json`), 'utf8')) as { state: string; notified: boolean }
   expect([saved.state, saved.notified]).toEqual(['done', true])
@@ -139,7 +141,10 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
     stop: { reason: 'failed', episode: '1', shot: '1', job_id: `job-${start.batch_id}-1`, text: 'seedance-2.0 的供应商额度不足 …', alternatives } })
   expect(JSON.stringify(view)).not.toMatch(/https?:/u)
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
-  expect(notify.mock.calls[0]![1]).toContain('stop reason failed at episode 1 shot 1')
+  const told = notify.mock.calls[0]![1]
+  expect(told).toContain(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/4 镜。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。`)
+  expect(told).toContain('已花 ¥')
+  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；要换模型就在 resume 里给 model，网关提到的其他模型有 seedance-2.5')
 })
 
 it('marks a submission without a clear answer uncertain and stops, and stops at a refused submission with its reason', async () => {
@@ -339,6 +344,14 @@ it('leaves a running batch interrupted at unload and at a restart, and follows i
   const later = await make()
   expect(later.view(start.batch_id)).toMatchObject({ state: 'interrupted', stop: { reason: 'interrupted' }, totals: { running: 2, queued: 1 } })
   expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ state: 'interrupted' })
+  // The confirming conversation is told once, when it is open; another conversation hears nothing.
+  const deliver = vi.fn((sessionId: string, _text: string, _summary: string) => sessionId === 'session-1')
+  await later.noticeInterrupted(deliver)
+  await later.noticeInterrupted(deliver)
+  expect(deliver).toHaveBeenCalledTimes(1)
+  expect(deliver.mock.calls[0]![1]).toContain(`视频批次 ${start.batch_id}（雨夜）中断了：出完 0/3 镜。原因：本机 Muse 重启时这一批还在出。`)
+  expect(deliver.mock.calls[0]![1]).toContain('中断时有 2 镜已提交、还没拿到结果，没人在跟')
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ state: 'interrupted', notified: true })
   release = true
   expect(await later.stop(start.batch_id)).toMatchObject({ state: 'running', stop: { reason: 'stopped-by-person' } })
   expect(await settled(later, start.batch_id)).toMatchObject({ state: 'stopped', totals: { done: 2, queued: 1 } })

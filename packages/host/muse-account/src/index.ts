@@ -24,7 +24,7 @@ import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
 import { MuseVideoBatches } from './video-batch.ts'
-import { mountMuseVideoTools, videoBatchNotifier } from './video-tools.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
@@ -416,6 +416,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     await batches.load()
     videoBatches = batches
     ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
+    await tellInterruptedVideoBatches(ctx, batches)
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {

@@ -383,6 +383,45 @@ function failureText(error: unknown): string {
   return texts[error.code] ?? `没有完成（${error.code}）。`
 }
 
+/** Why a batch stopped, in the words of the notice the confirming conversation receives. */
+const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], string>> = {
+  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了预计的保护线', 'stopped-by-person': '被叫停',
+  interrupted: '本机 Muse 重启时这一批还在出',
+}
+
+const episodeWords = (label: string): string => /^\d+$/u.test(label) ? `第 ${label} 集` : `「${label}」`
+
+/**
+ * The notice told to the confirming conversation when a batch ends, stops, or was interrupted by a Host stop: what
+ * happened and why, what it cost against the estimate, the shots that may have been charged, and what can be done next.
+ * @param record - A batch that is done, stopped or interrupted.
+ * @returns The notice text and its one-line summary.
+ */
+function noticeOf(record: MuseVideoBatchRecord): { text: string; summary: string } {
+  const all = shotsOf(record).map(entry => entry.shot)
+  const { estimate, spent, totals } = summary(record)
+  const name = `视频批次 ${record.batch_id}${record.project === null ? '' : `（${record.project}）`}`
+  const { stop: halted } = record
+  const where = halted?.episode === undefined ? '' : `，${episodeWords(halted.episode)}${halted.shot === undefined ? '' : `「${halted.shot}」`}`
+  const said = halted?.text === undefined ? '' : `：${halted.text.replace(/[。.!！]+$/u, '')}`
+  const why = halted === undefined ? '' : `原因：${STOP_WORDS[halted.reason]}${where}${said}。`
+  const head = record.state === 'done' ? `${name}出完了：${all.length} 镜全部完成。`
+    : `${name}${record.state === 'interrupted' ? '中断了' : '停了'}：出完 ${totals.done}/${all.length} 镜。${why}`
+  const priced = spent.state === 'partly-unpriced' ? '，有镜头未定价，没算进去' : ''
+  const money = `已花 ¥${spent.yuan}${priced}（预计 ${estimate.yuan === null ? '价格未知' : `¥${estimate.yuan}`}）。`
+  const flying = record.state === 'interrupted' && totals.running > 0
+    ? `中断时有 ${totals.running} 镜已提交、还没拿到结果，没人在跟；video_batch resume 或 stop 都会接着跟到底，stop 不再提交新的镜头。` : ''
+  const unsure = totals.possibly_charged === 0 ? ''
+    : `${totals.possibly_charged} 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。`
+  const others = halted?.alternatives === undefined || halted.alternatives.length === 0 ? ''
+    : `；要换模型就在 resume 里给 model，网关提到的其他模型有 ${halted.alternatives.map(model => model.id).join('、')}（价格见 video_batch get）`
+  const next = record.state === 'done'
+    ? '下一步：video_batch get 加 episode 拿每镜的 job_id 和结果编号，generation_job save 存到本机；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
+    : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
+  const state = record.state === 'done' ? '出完了' : record.state === 'interrupted' ? '中断了' : '停了'
+  return { text: [head, money, flying, unsure, next].filter(line => line !== '').join('\n'), summary: `${name}${state}` }
+}
+
 /** Pending write of one batch file: the debounce timer and the chain of writes. */
 interface Writer {
   timer: ReturnType<typeof setTimeout> | undefined
@@ -475,6 +514,24 @@ export class MuseVideoBatches {
     return [...this.records.values()]
       .sort((left, right) => right.created_at.localeCompare(left.created_at) || right.batch_id.localeCompare(left.batch_id))
       .slice(0, LIST_LIMIT).map(summary)
+  }
+
+  /**
+   * Tell conversations about their batches that a Host stop interrupted and that they have not been told about. A batch
+   * counts as told once `deliver` accepts its notice, until it is started or stopped again.
+   * @param deliver - Puts one notice into a conversation that is open now; returns false when that conversation is not.
+   * @returns Completion after every delivered batch is written.
+   */
+  async noticeInterrupted(deliver: (sessionId: string, text: string, summary: string) => boolean): Promise<void> {
+    const told: MuseVideoBatchRecord[] = []
+    for (const record of this.records.values()) {
+      if (record.state !== 'interrupted' || record.notified || record.session_id === null || this.live.has(record.batch_id)) continue
+      const notice = noticeOf(record)
+      if (!deliver(record.session_id, notice.text, notice.summary)) continue
+      record.notified = true
+      told.push(record)
+    }
+    await Promise.all(told.map(async (record) => { await this.flush(record) }))
   }
 
   /**
@@ -957,14 +1014,9 @@ export class MuseVideoBatches {
     this.live.delete(record.batch_id)
     await this.flush(record)
     if (record.notified || record.session_id === null) return
-    const done = all.filter(({ shot }) => shot.state === 'done').length
-    const uncertain = all.filter(({ shot }) => shot.state === 'uncertain').length
-    const where = record.stop?.episode === undefined ? '' : ` at episode ${record.stop.episode}${record.stop.shot === undefined ? '' : ` shot ${record.stop.shot}`}`
-    const text = `Video batch ${record.batch_id} ${record.state === 'done' ? 'finished' : 'stopped'}: ${done} of ${all.length} shots done`
-      + (record.stop === undefined ? '' : `; stop reason ${record.stop.reason}${where}`)
-      + `${uncertain === 0 ? '' : `; ${uncertain} uncertain shot(s) may already have been charged`}. Read it with video_batch get before telling the person.`
+    const notice = noticeOf(record)
     try {
-      record.notified = await this.options.notify(record.session_id, text, `Video batch ${record.batch_id} ${record.state}`)
+      record.notified = await this.options.notify(record.session_id, notice.text, notice.summary)
     } catch (error) {
       this.options.warn(`muse-account: the end of video batch ${record.batch_id} could not be told to its conversation`, error)
     }
