@@ -97,6 +97,52 @@ test('marks a transient failure retryable after the configured retries are spent
   assert.equal(calls, 2);
 });
 
+test('retries a local SDK timeout instead of treating it as a platform refusal', async () => {
+  let calls = 0;
+  const engine = { fetchPlayUrlSingle: async () => {
+    calls++;
+    return { url: null, code: 'SOURCE_UNAVAILABLE', sources: [{ source: 'sdk', code: 'SDK_TIMEOUT', message: '/Applications/private helper path' }] };
+  } };
+  const source = new JackotomSource(resolveConfig({ sourceRetries: 1, sourceRetryDelayMs: 0 }), engine);
+  await assert.rejects(source.videoUrls([vid], signal(), id), error => {
+    assert.equal(error.code, 'source_unavailable');
+    assert.equal(error.retryable, true);
+    assert.deepEqual(error.sourceFailures, [{ source: 'sdk', code: 'SDK_TIMEOUT' }]);
+    assert.ok(!error.message.includes('/Applications'));
+    return true;
+  });
+  assert.equal(calls, 2);
+});
+
+test('retries a helper process failure and succeeds on the fresh lookup', async () => {
+  const calls = [];
+  const engine = { fetchPlayUrlSingle: async (_vid, _id, options) => {
+    calls.push(options.force === true);
+    return calls.length < 2
+      ? { url: null, code: 'SOURCE_UNAVAILABLE', sources: [{ source: 'sdk', code: 'SDK_HELPER_FAILED' }] }
+      : { vid, url: 'https://a.qznovelvod.com/video', width: 480, height: 854 };
+  } };
+  const source = new JackotomSource(resolveConfig({ sourceRetryDelayMs: 0 }), engine);
+  assert.equal((await source.videoUrls([vid], signal(), id)).get(vid).url, 'https://a.qznovelvod.com/video');
+  assert.deepEqual(calls, [false, true]);
+});
+
+test('reports an engine SDK budget timeout as retryable and a missing helper as final', async () => {
+  const budget = new JackotomSource(resolveConfig({ sourceRetries: 1, sourceRetryDelayMs: 0 }), {
+    fetchPlayUrlSingle: async () => ({ url: null, code: 'SOURCE_UNAVAILABLE', sources: [{ source: 'sdk', code: 'TIMEOUT' }] }) });
+  await assert.rejects(budget.videoUrls([vid], signal(), id), { code: 'source_unavailable', retryable: true });
+  let calls = 0;
+  const missing = new JackotomSource(resolveConfig({ sourceRetries: 1, sourceRetryDelayMs: 0 }), {
+    fetchPlayUrlSingle: async () => { calls++; return { url: null, code: 'SOURCE_UNAVAILABLE',
+      sources: [{ source: 'sdk', code: 'SDK_SPAWN_FAILED' }, { source: 'sdk', code: 'SDK_INVALID_RESPONSE' }] }; } });
+  await assert.rejects(missing.videoUrls([vid], signal(), id), error => {
+    assert.equal(error.retryable, false);
+    assert.deepEqual(error.sourceFailures, [{ source: 'sdk', code: 'SDK_SPAWN_FAILED' }, { source: 'sdk', code: 'SDK_INVALID_RESPONSE' }]);
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
 test('cancellation during a retry wait stops further lookups', async () => {
   const controller = new AbortController(); let calls = 0;
   const engine = { fetchPlayUrlSingle: async () => { calls++; setTimeout(() => controller.abort(), 5); return { url: null, sources: [{ source: 'app', code: 'TIMEOUT' }] }; } };

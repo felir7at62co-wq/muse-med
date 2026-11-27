@@ -2,33 +2,38 @@
 +++ b/src/native/app-source.js
 @@ -13 +12,0 @@
 -const sdkPlayback = require('./sdk-playback');
-@@ -818,18 +817,2 @@
--async function resolveSdkAppPlayUrl(vid, options, onFailure) {
+@@ -819 +818,3 @@
 -    const sdkResult = await sdkPlayback.resolveSdkPlayback(vid, {
--        signal: options.signal, contentType: options.contentType, onError: onFailure,
++    const resolve = globalThis.__museHongguoSdkPlayback;
++    if (typeof resolve !== 'function') return null;
++    const sdkResult = await resolve(vid, {
+@@ -821,3 +822 @@
 -        priority: options.sdkPriority === true,
 -        batchVids: options.sdkBatchVids,
 -        fresh: options.sdkFresh === true,
--    });
++        sdkPriority: options.sdkPriority === true, sdkBatchVids: options.sdkBatchVids, sdkFresh: options.sdkFresh === true,
+@@ -825 +823,0 @@
 -    throwIfAborted(options.signal);
--    if (!sdkResult) return null;
--    try {
--        const parsed = parseAppPlayModel(sdkResult.model, vid, { ...options, sourceProvider: 'sdk' }, false);
--        parsed.userAgent = sdkResult.userAgent;
--        for (const variant of parsed.variants || []) variant.userAgent = sdkResult.userAgent;
--        return parsed;
--    } catch (error) {
--        onFailure?.({ code: error.code || 'SDK_INVALID_RESPONSE', message: error.message });
--        return null;
--    }
-+async function resolveSdkAppPlayUrl() {
-+    return null;
 --- a/src/native/hongguo.js
 +++ b/src/native/hongguo.js
-@@ -1080 +1080 @@
+@@ -997,0 +998,6 @@
++  if (code.startsWith('SDK_')) {
++    const sdkMessages = { SDK_TIMEOUT: '本机 SDK 取源超时，可重试', SDK_HELPER_FAILED: '本机 SDK 取源进程失败，可重试',
++      SDK_SPAWN_FAILED: '本机 SDK 执行文件无法启动', SDK_INVALID_RESPONSE: '本机 SDK 返回数据无法解析',
++      SDK_UNAVAILABLE: '本机没有可用的 SDK 取源组件' };
++    return { source, code, message: Object.hasOwn(sdkMessages, code) ? sdkMessages[code] : '本机 SDK 取源失败' };
++  }
+@@ -1060,3 +1066,3 @@
+-  // Per-provider timeout budgets prevent stalled early providers from exhausting the 30s outer deadline.
+-  // SDK retains 20s to accommodate Windows PyInstaller/Unicorn cold-start on first episode.
+-  const providerBudgets = { openhongguo: 9000, sdk: 20000, app: 12000, web: 8000 };
++  // Per-provider timeout budgets prevent stalled early providers from exhausting the outer deadline.
++  // SDK keeps 60s: the local helper needs 11-15s per episode, and Muse may publish its own budget.
++  const providerBudgets = { openhongguo: 9000, sdk: globalThis.__museHongguoProviderBudgets?.sdk || 60000, app: 12000, web: 8000 };
+@@ -1080 +1086 @@
 -          return result;
 +          if (result?.url) return result;
-@@ -1104,0 +1105,3 @@
+@@ -1104,0 +1111,3 @@
 +          if (error.code === 'DEVICE_REJECTED' && !attemptSignal.aborted) {
 +            throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
 +          }
