@@ -1,10 +1,10 @@
-/** Offline OCR process bytes retain Unicode through the real tool and filesystem. */
+/** Offline OCR process bytes retain Unicode through the real tool and filesystem, over the one-process-per-call bridge protocol. */
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { basename, join } from 'node:path'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable, Writable } from 'node:stream'
 import { importSnapshotPackage } from '../muse-fixture-import.mjs'
 
 const [{ SubprocessRuntime }, { FsVersion }] = await Promise.all([
@@ -53,6 +53,46 @@ export function apply(ctx) {
     }
   })
 
+  /** A fake `ocr_bridge.py --serve`: answers each request line with one response line and exits when stdin closes. */
+  const recognizer = () => {
+    const handle = { terminated: false }
+    running.add(handle)
+    const stdout = new PassThrough(), exited = Promise.withResolvers()
+    let pending = ''
+    const stdin = new Writable({
+      write(chunk, _encoding, done) {
+        pending += chunk.toString('utf8')
+        for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
+          const input = JSON.parse(pending.slice(0, end))
+          pending = pending.slice(end + 1)
+          assert.equal(input.language, 'auto')
+          assert.equal(input.frames.length, 1)
+          assert.equal(input.frames[0].id, `frame-${FRAME_UUID}`)
+          stdout.write(Buffer.from(JSON.stringify({ ok: true, language_used: 'auto', frames: [{
+            id: input.frames[0].id, timestamp_seconds: input.frames[0].timestamp_seconds,
+            image_width: 640, image_height: 360,
+            lines: TEXT.map((text, index) => ({ text,
+              bounding_box: { x: 10, y: 20 + index * 40, width: 300, height: 30 }, words: [] })),
+          }] }), 'utf8'))
+          stdout.write('\n')
+        }
+        done()
+      },
+      final(done) {
+        assert.equal(pending, '', 'Every request line is complete')
+        stdout.end()
+        exited.resolve({ exitCode: 0, signal: null })
+        done()
+      },
+    })
+    return { stdin, stdout, stderr: undefined, control: undefined,
+      collected: { stderr: { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) } },
+      done: exited.promise,
+      terminate() { handle.terminated = true },
+      async waitForExit() { assert.ok(handle.terminated); running.delete(handle); return true },
+    }
+  }
+
   class OcrMedia extends SubprocessRuntime {
     async resolveExecutable(command) { return command }
     async terminalEnvironment() { return { platform: 'posix' } }
@@ -83,17 +123,10 @@ export function apply(ctx) {
           frameEntropy = false
           assert.deepEqual(spec.argv.slice(1, 5), ['-I', '-B', '-X', 'utf8'], 'Python must select UTF-8 despite a legacy host code page')
           assert.equal(basename(spec.argv[5]), 'ocr_bridge.py')
-          const input = JSON.parse(spec.stdio.stdin.data)
-          assert.equal(input.language, 'auto')
-          assert.equal(input.frames.length, 1)
-          assert.equal(input.frames[0].id, `frame-${FRAME_UUID}`)
-          bytes = Buffer.from(JSON.stringify({ ok: true, language_used: 'auto', frames: [{
-            id: input.frames[0].id, timestamp_seconds: input.frames[0].timestamp_seconds,
-            image_width: 640, image_height: 360,
-            lines: TEXT.map((text, index) => ({ text,
-              bounding_box: { x: 10, y: 20 + index * 40, width: 300, height: 30 }, words: [] })),
-          }] }), 'utf8')
-          break
+          assert.equal(spec.argv[6], '--serve', 'The RapidOCR bridge stays loaded for the whole call')
+          assert.equal(spec.argv.length, 7)
+          assert.equal(spec.stdio.stdin, 'pipe')
+          return recognizer()
         }
         default: throw new Error(`Unexpected external command: ${spec.argv[0]}`)
       }
