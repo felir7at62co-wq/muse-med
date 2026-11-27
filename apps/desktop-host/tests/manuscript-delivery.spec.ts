@@ -308,6 +308,25 @@ it('blocks unreviewed direct present, accepts explicit draft and rejects a stale
   expect(await f.present(declaration.files[0]!.label)).toMatchObject({ isError: true, error: { info: { code: 'MANUSCRIPT_DELIVERY_STALE' } } })
 })
 
+it('names the call that clears each refusal at declaration and at present', async () => {
+  const f = await runtime()
+  await expect(f.declare('reviewed')).rejects.toThrow('下一步：「final.md」的当前版本还没有 continuity 审校结果')
+  await expect(f.declare('reviewed')).rejects.toThrow('manuscript_revision {"action":"continuity","task":')
+  const direct = JSON.stringify((await f.present()).content)
+  expect(direct).toContain('MANUSCRIPT_DELIVERY_REQUIRED')
+  expect(direct).toContain('「final.md」当前版本还没有 continuity 审校结果')
+  expect(direct).toContain('candidate_paths')
+  await f.review('issues')
+  await expect(f.declare('reviewed')).rejects.toThrow('审校还有未解决的问题')
+  await f.review('consistent')
+  expect(JSON.stringify((await f.present()).content)).toContain('当前版本已有一致的审校，调用 manuscript_revision')
+  const declaration = await f.declare('reviewed')
+  await writeFile(join(f.root, 'final.md'), body + '\n甲：稍等。')
+  const stale = JSON.stringify((await f.present(declaration.files[0]!.label)).content)
+  expect(stale).toContain('MANUSCRIPT_DELIVERY_STALE')
+  expect(stale).toContain('重新调用 manuscript_revision delivery')
+})
+
 it('requires fresh review dependencies and canonical uniqueness before declaring reviewed delivery', async () => {
   const f = await runtime()
   await expect(f.declare('reviewed')).rejects.toThrow('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED')

@@ -192,7 +192,7 @@ it('refuses a tool until its task skill is in effect, adds that skill to the con
     await turn(agent, 'Run the studio operation.')
     const [early, free, ready, end, late, again] = results(agent)
     expect(early).toEqual({ error: true,
-      text: 'Error: studio_run has not run: its working method is in the "craft-a" skill, now added to this conversation. Read it, then repeat the call.' })
+      text: 'Error: studio_run has not run: its working method is in the "craft-a" skill, now added to this conversation. Read it, then repeat this same call with the same arguments. The skill text arrives with your next step, so calls sent together with this one are refused the same way; send them again after reading.' })
     expect(free).toEqual({ error: false, text: 'looked up' })
     expect(ready).toEqual({ error: false, text: 'studio ran' })
     expect(end).toMatchObject({ error: false })
@@ -231,7 +231,7 @@ it('requires every skill whose rule matches a call, and a rule that names argume
     expect(plainAgain).toEqual({ error: false, text: 'studio ran' })
     expect(unnamed).toEqual({ error: false, text: 'studio ran' })
     expect(video).toEqual({ error: true,
-      text: 'Error: studio_run has not run: its working method is in the "craft-b" and "craft-c" skills, now added to this conversation. Read them, then repeat the call.' })
+      text: 'Error: studio_run has not run: its working method is in the "craft-b" and "craft-c" skills, now added to this conversation. Read them, then repeat this same call with the same arguments. The skill text arrives with your next step, so calls sent together with this one are refused the same way; send them again after reading.' })
     expect(videoAgain).toEqual({ error: false, text: 'studio ran' })
     expect(invoked(agent)).toEqual(['craft-a', 'craft-b', 'craft-c'])
     // Skills the Host added are restored after compaction like the ones the model loads.
@@ -312,8 +312,8 @@ it('leaves a skill it cannot add to the model, and adds it once it can', async (
     const [first, second] = results(agent)
     expect(first?.text).toContain('the "craft-later" and "craft-user" skills, now added to this conversation. Read them,')
     expect(second).toEqual({ error: true, text: 'Error: studio_run has not run: its working method is in the "craft-later" and "craft-user" skills, '
-      + 'which could not be added to this conversation. Load them with the skill tool if the skill catalog lists them, then repeat the call; '
-      + 'otherwise tell the user that studio_run cannot run.' })
+      + 'which could not be added to this conversation. Load them with the skill tool (name "craft-later" and name "craft-user") if the skill catalog lists them, '
+      + 'then repeat this same call with the same arguments; otherwise tell the user that studio_run cannot run.' })
     expect(invoked(agent)).toEqual([])
 
     ctx.skills.register({ name: 'craft-later', source: 'runtime', description: 'Arrives later.', content: 'Rule L: arrived later.' })
@@ -328,7 +328,7 @@ it('leaves a skill it cannot add to the model, and adds it once it can', async (
     await turn(agent, 'Look something up.')
     const [modelOnly, modelOnlyAgain, , modelOnlyReady] = results(agent).slice(-4)
     expect(modelOnly?.text).toContain('the "craft-model" skill, now added to this conversation. Read it,')
-    expect(modelOnlyAgain?.text).toContain('the "craft-model" skill, which could not be added to this conversation. Load it with the skill tool if the skill catalog lists it,')
+    expect(modelOnlyAgain?.text).toContain('the "craft-model" skill, which could not be added to this conversation. Load it with the skill tool (name "craft-model") if the skill catalog lists it,')
     expect(modelOnlyReady).toEqual({ error: false, text: 'looked up' })
     expect(invoked(agent)).toEqual(['craft-later', 'craft-user'])
   } finally {

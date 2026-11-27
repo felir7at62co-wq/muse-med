@@ -266,12 +266,12 @@ export async function installTaskSkillRecovery(
       if (gone.length > 0) {
         const them = gone.length === 1 ? 'it' : 'them'
         return {
-          reason: `${exec.name} has not run: its working method is in ${listed(gone)}, which could not be added to this conversation. Load ${them} with the skill tool if the skill catalog lists ${them}, then repeat the call; otherwise tell the user that ${exec.name} cannot run.`,
+          reason: `${exec.name} has not run: its working method is in ${listed(gone)}, which could not be added to this conversation. Load ${them} with the skill tool (${gone.map(name => `name "${name}"`).join(' and ')}) if the skill catalog lists ${them}, then repeat this same call with the same arguments; otherwise tell the user that ${exec.name} cannot run.`,
           info: { name: 'TaskSkillUnavailable', code: 'TASK_SKILL_UNAVAILABLE' },
         }
       }
       return {
-        reason: `${exec.name} has not run: its working method is in ${listed(load)}, now added to this conversation. Read ${load.length === 1 ? 'it' : 'them'}, then repeat the call.`,
+        reason: `${exec.name} has not run: its working method is in ${listed(load)}, now added to this conversation. Read ${load.length === 1 ? 'it' : 'them'}, then repeat this same call with the same arguments. The skill text arrives with your next step, so calls sent together with this one are refused the same way; send them again after reading.`,
         info: { name: 'TaskSkillRequired', code: 'TASK_SKILL_REQUIRED' },
       }
     }), 'tool-skill: tool calls that require task skills')

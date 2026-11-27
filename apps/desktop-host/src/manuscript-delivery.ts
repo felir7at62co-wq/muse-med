@@ -12,6 +12,8 @@ import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
 import { z } from 'zod'
 import { continuityFilesUnchanged, manuscriptReviewNotesUnchanged, CONTINUITY_REVIEW_PRESET } from './manuscript-continuity.ts'
+import { declareNext, mappingNext, redeclareNext, reviewNext, sourceNext, sourceRecheckNext, type ReviewGap, type SourceGap }
+  from './manuscript-delivery-hints.ts'
 import { isManuscript, readManuscript, type DocumentLimits, type ManuscriptDocument } from './manuscript-document.ts'
 import { manuscriptDeliveryIntent, manuscriptTaskRequest, ManuscriptTaskContextLimitError,
   type ManuscriptTaskRequest } from './manuscript-task-intent.ts'
@@ -481,15 +483,42 @@ function sourceCoverageProblem(bindings: readonly SourceBinding[], scope: Manusc
   const textHash = createHash('sha256').update(document.text).digest('hex')
   if (scope === null || bindings.some(binding => binding.source_manifest.target.path !== document.path
     || binding.source_manifest.target.file_sha256 !== document.sha256 || binding.source_manifest.target.text_sha256 !== textHash)) {
-    return failure('MANUSCRIPT_DELIVERY_SOURCE_REQUIRED', '来源核对没有绑定当前最终稿路径及正文版本，请重新核对。')
+    return failure('MANUSCRIPT_DELIVERY_SOURCE_REQUIRED', `来源核对没有绑定当前最终稿路径及正文版本，请重新核对。${sourceRecheckNext(document.path)}`)
   }
   const mapped = bindings.flatMap(binding => binding.source_manifest.mapped_ranges)
   const missing = document.text.split(/\r\n|\r|\n/u).flatMap((text, index) => text.trim().length > 0
     && scope.coverage.read_ranges.some(range => range.start <= index + 1 && range.end >= index + 1)
     && !mapped.some(range => range.start <= index + 1 && range.end >= index + 1) ? [index + 1] : [])
   return missing.length === 0 ? undefined : failure('MANUSCRIPT_DELIVERY_SOURCE_REQUIRED',
-    `已审正文仍有非空行缺少来源对应：${missing.join('、')}。请补充来源核对，或缩小正文审校范围后以局部范围交付。`)
+    `已审正文仍有非空行缺少来源对应：${missing.join('、')}。请补充来源核对，或缩小正文审校范围后以局部范围交付。${mappingNext(missing.join('、'))}`)
 }
+
+function sourceGap(row: Row | undefined, overflow: boolean): SourceGap | undefined {
+  if (overflow || row?.source_overflow === true) return { kind: 'overflow' }
+  if (row === undefined || row.source_reviews.length === 0) return { kind: 'missing' }
+  const failing = row.source_reviews.filter(record => !sourcePassing(record.review))
+  if (failing.length === 0) return undefined
+  const describe = ({ review }: SourceRecord): string => {
+    const parts = [`${review.status}/${review.reason}`]
+    if (review.unknowns.length > 0) parts.push(`${review.unknowns.length} 项未知`)
+    const unmapped = review.source_manifest?.unmapped_lines.length ?? 0
+    if (unmapped > 0) parts.push(`${unmapped} 处正文行未对应来源`)
+    return parts.join('，')
+  }
+  return { kind: 'failing', reasons: failing.slice(0, 3).map(describe) }
+}
+
+/** The review problem a present check sees; the review itself was accepted when the file was declared. */
+function presentReviewGap(row: Row): ReviewGap {
+  if (row.unresolved_overflow || row.unresolved.length > 0) {
+    return { kind: 'issues', overflow: row.unresolved_overflow }
+  }
+  if (row.review === null) return { kind: 'missing' }
+  if (row.review.status === 'issues' || row.review.findings.length > 0) return { kind: 'issues', overflow: false }
+  if (row.review.status !== 'consistent') return { kind: 'unfinished', reason: row.review.reason, unknowns: row.review.unknowns.length }
+  return { kind: 'stale' }
+}
+
 function failure(code: string, reason: string): Error {
   return Object.assign(new Error(`${code}: ${reason}`), { code })
 }
@@ -635,6 +664,21 @@ export class ManuscriptDelivery {
     if (pending?.size === 0) this.commits.delete(session)
   }
 
+  /** What keeps the row's review from backing a `reviewed` declaration, or undefined when it can. */
+  private async reviewGap(row: Row | undefined, review: Review | null | undefined, agent: Agent,
+    signal: AbortSignal): Promise<ReviewGap | undefined> {
+    if (row === undefined || review === null || review === undefined) return { kind: 'missing' }
+    if (review.status === 'issues' || review.findings.length > 0 || row.unresolved.length > 0 || row.unresolved_overflow) {
+      return { kind: 'issues', overflow: row.unresolved_overflow }
+    }
+    if (review.status !== 'consistent' || review.reason !== 'reviewed' || review.unknowns.length > 0) {
+      return { kind: 'unfinished', reason: review.reason, unknowns: review.unknowns.length }
+    }
+    if (review.file_verification !== 'verified' || !await continuityFilesUnchanged(review.documents, this.config, signal)
+      || !await manuscriptReviewNotesUnchanged(review, agent, this.config, signal)) return { kind: 'stale' }
+    return undefined
+  }
+
   private reviewBasisProblem(review: Review | null | undefined, agent: Agent): Error | undefined {
     let task: ManuscriptTaskRequest
     try { task = manuscriptTaskRequest(agent.session.deriveMessages(), this.config.maxTextChars) }
@@ -651,13 +695,11 @@ export class ManuscriptDelivery {
     return failure('MANUSCRIPT_DELIVERY_BASELINE_REQUIRED', '本轮是修订已有剧本。只审最终稿不足以交付为已复核；请用 continuity 同时明确所选原稿 current 和不同路径的最终稿 candidate，核对原要求及改动后再声明。也可明确标为草稿。')
   }
 
-  private sourceProblem(row: Row | undefined, required: boolean, overflow: boolean): Error | undefined {
+  private sourceProblem(row: Row | undefined, required: boolean, overflow: boolean, path: string): Error | undefined {
     if (!required) return undefined
-    if (overflow || row?.source_overflow || row === undefined || row.source_reviews.length === 0
-      || row.source_reviews.some(record => !sourcePassing(record.review))) {
-      return failure('MANUSCRIPT_DELIVERY_SOURCE_REQUIRED', '视频转剧本缺少有效来源核对，或仍有来源遗漏、未知项及超限记录；请对照同一原片重新核对。记录超限时在新任务分批重新核对，或明确交付草稿。')
-    }
-    return undefined
+    const gap = sourceGap(row, overflow)
+    return gap === undefined ? undefined : failure('MANUSCRIPT_DELIVERY_SOURCE_REQUIRED',
+      `视频转剧本缺少有效来源核对，或仍有来源遗漏、未知项及超限记录；请对照同一原片重新核对。记录超限时在新任务分批重新核对，或明确交付草稿。${sourceNext(path, gap)}`)
   }
 
   private async videoCheck(current: ManuscriptDocument, agent: Agent, videoDir: string | undefined,
@@ -728,12 +770,10 @@ export class ManuscriptDelivery {
         let dependencies: DeliveryFile['dependencies'] = []
         let sourceBindings: SourceBinding[] | undefined
         if (mode === 'reviewed') {
-          if (row === undefined || review === null || review.status !== 'consistent' || review.reason !== 'reviewed'
-            || review.file_verification !== 'verified' || review.findings.length > 0 || review.unknowns.length > 0
-            || row.unresolved.length > 0 || row.unresolved_overflow
-            || !await continuityFilesUnchanged(review.documents, this.config, checkSignal)
-            || !await manuscriptReviewNotesUnchanged(review, agent, this.config, checkSignal)) {
-            throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '最终文件缺少有效的一致性审校，或仍有未解决的问题；请重新审校或明确标为草稿。')
+          const gap = await this.reviewGap(row, review, agent, checkSignal)
+          if (gap !== undefined || row === undefined || review === null) {
+            throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED',
+              `最终文件缺少有效的一致性审校，或仍有未解决的问题；请重新审校或明确标为草稿。${reviewNext(path, gap ?? { kind: 'missing' })}`)
           }
           const basisProblem = this.reviewBasisProblem(review, agent)
           if (basisProblem !== undefined) throw basisProblem
@@ -742,7 +782,7 @@ export class ManuscriptDelivery {
           label = labelOf(review)
           reviewScope = { selection: target.selection, coverage: target.coverage }
           dependencies = review.documents
-          const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow)
+          const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow, path)
           if (sourceProblem !== undefined) throw sourceProblem
           if (sourceRequired) {
             const bindings: SourceBinding[] = row.source_reviews.flatMap(record => sourcePassing(record.review) ? [{
@@ -752,7 +792,7 @@ export class ManuscriptDelivery {
             const coverageProblem = sourceCoverageProblem(bindings, reviewScope, current)
             if (coverageProblem !== undefined) throw coverageProblem
             if (!await this.sourceBindingsUnchanged(bindings, agent, checkSignal)) {
-              throw failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', '来源视频、保存ASR、缓存原帧、稿件或批注已变化，或来源读取器不可用；请重新核对或明确交付草稿。')
+              throw failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', `来源视频、保存ASR、缓存原帧、稿件或批注已变化，或来源读取器不可用；请重新核对或明确交付草稿。${sourceRecheckNext(path)}`)
             }
             sourceBindings = bindings
             label += sourceLabel(bindings)
@@ -801,27 +841,32 @@ export class ManuscriptDelivery {
         if (!hasDeclaration && (!(state.writing || state.source_required) || !hasManuscriptDeliveryStructure(current.text))) continue
         const declaration = row?.declaration, bound = declaration?.files.find(item => item.path === current.path)
         if (bound === undefined || declaration === null || declaration === undefined || row === undefined) {
-          return denial(failure('MANUSCRIPT_DELIVERY_REQUIRED', '请先通过 manuscript_revision delivery 声明已复核范围或草稿，再交付此剧本文件。'))
+          const consistent = row?.sha === current.sha256 && row.review?.status === 'consistent' && row.unresolved.length === 0
+          return denial(failure('MANUSCRIPT_DELIVERY_REQUIRED',
+            `请先通过 manuscript_revision delivery 声明已复核范围或草稿，再交付此剧本文件。${declareNext(file.path, consistent, state.source_required)}`))
         }
-        if (bound.file_sha256 !== current.sha256) return denial(failure('MANUSCRIPT_DELIVERY_STALE', '文件字节已变化，旧交付声明失效；请重新核对最终文件或声明草稿。'))
+        if (bound.file_sha256 !== current.sha256) {
+          return denial(failure('MANUSCRIPT_DELIVERY_STALE',
+            `文件字节已变化，旧交付声明失效；请重新核对最终文件或声明草稿。${redeclareNext(file.path, state.source_required || bound.source_reviews !== undefined)}`))
+        }
         if (declaration.mode === 'reviewed' && (!await continuityFilesUnchanged(bound.dependencies, this.config, signal)
           || row.unresolved.length > 0 || row.unresolved_overflow || row.review?.status !== 'consistent'
           || !await manuscriptReviewNotesUnchanged({ notes_sha256: bound.notes_sha256, documents: bound.dependencies },
             agent, this.config, signal))) {
-          return denial(failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '审校材料已变化或仍有待解决问题，请重新审校或声明草稿。'))
+          return denial(failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', `审校材料已变化或仍有待解决问题，请重新审校或声明草稿。${reviewNext(file.path, presentReviewGap(row))}`))
         }
         if (declaration.mode === 'reviewed') {
           const basisProblem = this.reviewBasisProblem(row.review, agent)
           if (basisProblem !== undefined) return denial(basisProblem)
           const sourceRequired = state.source_required || declaration.source_mode === 'video' || bound.source_reviews !== undefined
-          const sourceProblem = this.sourceProblem(row.sha === current.sha256 ? row : undefined, sourceRequired, state.overflow)
+          const sourceProblem = this.sourceProblem(row.sha === current.sha256 ? row : undefined, sourceRequired, state.overflow, file.path)
           if (sourceProblem !== undefined) return denial(sourceProblem)
           if (sourceRequired) {
             const coverageProblem = sourceCoverageProblem(bound.source_reviews ?? [], bound.review_scope, current)
             if (coverageProblem !== undefined) return denial(coverageProblem)
           }
           if (sourceRequired && !await this.sourceBindingsUnchanged(bound.source_reviews ?? [], agent, signal)) {
-            return denial(failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', '来源视频、保存ASR、缓存原帧或来源审校依赖已变化；请重新核对后声明交付，或明确交付草稿。'))
+            return denial(failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', `来源视频、保存ASR、缓存原帧或来源审校依赖已变化；请重新核对后声明交付，或明确交付草稿。${sourceRecheckNext(file.path)}`))
           }
           reviewedFiles.push(current.path)
         }
@@ -929,7 +974,7 @@ export class ManuscriptDelivery {
         }
         const sourceRequired = state.source_required || file.source_reviews !== undefined
         const row = state.rows.find(row => row.path === file.path && row.sha === file.file_sha256)
-        const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow)
+        const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow, file.path)
         if (sourceProblem !== undefined) throw sourceProblem
         if (sourceRequired) {
           const current = await readManuscript(file.path, state.cwd, this.config, signal)
