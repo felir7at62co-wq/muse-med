@@ -33,8 +33,11 @@ test('on the account page an administrator manages members, and only the owner d
  assert.equal(f.store.get(f.xu.id).disabled,true);assert.deepEqual(f.store.get(f.li.id).groups.map(group=>group.name),['技术']);
 });
 
-test('without a configured owner no administrator account can be changed by another administrator',async t=>{
- const f=await fixture(t,{owner:false}),li=f.page(await f.login('li'));
+test('without a configured owner no administrator account can be changed, not even by the account that would be the owner',async t=>{
+ const f=await fixture(t,{owner:false}),li=f.page(await f.login('li')),ylk=f.page(await f.login('ylk'));
+ assert.equal((await ylk('/admin/disable',{id:f.xu.id,disabled:'true'})).status,400);
+ assert.equal((await ylk('/admin/reset',{id:f.li.id,password:'taken-over'})).status,400);
+ assert.equal((await ylk('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''})).status,400);
  assert.equal((await li('/admin/disable',{id:f.ylk.id,disabled:'true'})).status,400);
  assert.equal((await li('/admin/disable',{id:f.xu.id,disabled:'true'})).status,400);
  assert.equal(f.store.get(f.ylk.id).disabled,false);assert.equal(f.store.get(f.xu.id).disabled,false);

@@ -82,6 +82,7 @@ function checkAdministrator(rows,find,{actorId,targetId,admin,expected,ownerId,f
  return target;
 }
 // Whether `actorId` may change `target`'s access, groups or password: nobody but the owner changes the owner or an administrator.
+// Without a configured owner nobody is the owner, so no administrator account can be changed through an actor at all.
 // A caller without an actor (setup and maintenance scripts) is not judged here.
 function checkManaged(rows,find,{actorId,target,ownerId}){
  if(actorId===undefined)return;
