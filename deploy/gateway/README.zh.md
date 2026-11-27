@@ -49,3 +49,11 @@
 ## 发布可能需要的配置
 
 网关新功能大多在配置前保持关闭，但有几项默认开启：查停用名单、供应商余额类拒绝改回 503、连接重试和地址缓存、启动时建生成库；[生产源码表](../../services/muse-accounts/README.zh.md#production-source)列出了每项设置及默认值。`activate` 之前，把该单元的环境文件与 S 中网关启动时会拒绝的设置对照：移除供应商直连后，`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，以及已退役的 `MUSE_ZHIPU_DIRECT_*` 和 `MUSE_USAGE_RATE_PER_MINUTE` 变量，都会阻止启动，`switch.py` 随后自动回滚。除非飞书登录配置把 `organizationSync` 设为 `false`，否则登录时会查询飞书部门；首次发布含此功能的版本前，确认飞书应用已开通并发布三项用户身份通讯录权限，或设为 `false`，或在单元里设 `MUSE_FEISHU_ORGANIZATION_SYNC=off`。环境文件和配置文件的修改与发布版放在同一次重启中，并记录这次修改。
+
+## r40 发布脚本
+
+2026-11-28 的 r40 发布改动的不只是上面脚本替换的两个目录：它还新增了一个模型目录，以及一个自带公开模型设置的 drop-in。它的服务器脚本放在 [`r40-20261127/`](r40-20261127/)；提交、路径、模型 ID 和 drop-in 名称都按那次发布写死在脚本里。
+
+- `r40-build.sh` 在 r38 发布版（全是实文件）的副本上，从脚本里写定的 `main` 提交构建 `<发布根目录>/20261127-r40`；写入目标解析到新目录之外或是链接时就停止。
+- `make-models-1128.py`（root）写出模型目录 `models-1128`：在 `models-1126` 的基础上加 `deepseek-v4.1-flash-abliterated`、`kimi-k3.1-pro` 和 `kimi-k3.1-pro-highspeed`。只打印 ID、数量和摘要。
+- `r40.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after` 和 `undo` 几种模式。试跑用单独的 `muse-r40-staging.service`，监听 `127.0.0.1:19395`，有自己的测试账号和目录。没有通过的 `stage-check` 记录时 `activate` 拒绝执行；它只重启一次，健康检查失败就回到上一发布版；`undo` 删除 r40 的 drop-in 并重启一次。
