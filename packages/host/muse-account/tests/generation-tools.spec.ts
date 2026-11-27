@@ -57,7 +57,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   if (gate !== undefined) ctx.provide('museSpend', gate)
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
-    media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>() }
+    media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(), quota: vi.fn<MuseGenerationClient['quota']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
@@ -461,4 +461,28 @@ it('reads and saves several jobs at once, and lists short rows with notes shared
   expect(saved).toMatchObject({ state: 'partial', summary: '2 个任务：1 个全部存好，共 1 个文件；1 个没存全', jobs: [
     { job_id: 'job-1', state: 'saved', files: [{ path: 'source/media/generated/job-1/1.png' }] }, { job_id: 'job-3', state: 'failed', code: 'not-ready' }] })
   expect(await f.save({ job_ids: ['job-1'], job_id: 'job-1' })).toMatchObject({ code: 'invalid-input' })
+})
+
+it('names this month\'s quota with the models, what a quote would leave of it, and what is left when it runs out', async () => {
+  const f = await fixture()
+  const quota = { month: '2026-11', limit_fen: 50_000, used_fen: 38_000, left_fen: 12_000, unpriced: 2, enforced: true, blocked: false,
+    as_of: '2026-11-27T12:00:00.000Z', stale: false }
+  f.client.quota.mockResolvedValue(quota)
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] }, video: { models: [] } })
+  const models = await f.call('generation_job', { action: 'models' })
+  expect(models).toMatchObject({ quota: { left_fen: 12_000 }, notes: ['本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）；另有 2 次没定价的调用没算进去'] })
+  f.client.quote.mockResolvedValue({ fen: 13_000, basis: '按秒' })
+  expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ quota: { left_fen: 12_000, after_fen: -1000,
+    note: '报价超过本月剩余额度 ¥120.00，提交会被拒' } })
+  f.client.quota.mockResolvedValue({ ...quota, enforced: false })
+  expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('quota')
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）；另有 2 次没定价的调用没算进去；额度还没开始拦'])
+  f.client.quota.mockRejectedValue(new MuseGenerationError('unavailable'))
+  expect(await f.call('generation_job', { action: 'models' })).not.toHaveProperty('quota')
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true }) }
+  const spender = await fixture(gate)
+  spender.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
+  spender.client.submit.mockRejectedValue(new MuseGenerationError('quota-exhausted', '本月额度已用完', undefined, undefined, undefined, { limit_fen: 50_000, left_fen: 0 }))
+  expect(await spender.call('image_generate', { request_id: 'q', items: [{ prompt: 'a' }] })).toMatchObject({ state: 'failed',
+    jobs: [{ code: 'quota-exhausted', quota_limit_fen: 50_000, quota_left_fen: 0 }] })
 })

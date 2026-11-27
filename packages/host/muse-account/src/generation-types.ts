@@ -357,6 +357,24 @@ export interface MuseVideoBatchEdits {
   readonly to_episode?: string | undefined
 }
 
+/** The signed-in person's generation quota this month, as the gateway's stop list last reported it. */
+export interface MuseGenerationQuota {
+  readonly month: string | null
+  /** Null when no quota is set for this person or no stop list is loaded. */
+  readonly limit_fen: number | null
+  readonly used_fen: number | null
+  readonly left_fen: number | null
+  /** Calls without a price this month; `used_fen` does not count them. */
+  readonly unpriced: number | null
+  /** Whether the gateway stops generation at the quota now; false until the console enforces quotas. */
+  readonly enforced: boolean
+  readonly blocked: boolean
+  readonly reason?: string | undefined
+  readonly as_of: string | null
+  /** The stop list is older than the gateway accepts; nobody is stopped meanwhile. */
+  readonly stale: boolean
+}
+
 /** Models each operation offers. */
 export interface MuseGenerationModels {
   readonly image: MuseGenerationModelFamily

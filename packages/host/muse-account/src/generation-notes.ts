@@ -1,5 +1,5 @@
 /** Short Chinese lines that tell the agent which model really made a result, why the gateway changed channels, and the cost. */
-import type { MuseGenerationJob, MuseGenerationModels } from './generation-types.ts'
+import type { MuseGenerationJob, MuseGenerationModels, MuseGenerationQuota } from './generation-types.ts'
 
 /** The gateway's channel-failure kinds, as the agent reads them. Unknown kinds read as a channel error. */
 const REASONS: Readonly<Record<string, string>> = {
@@ -99,4 +99,18 @@ export function modelNotes(models: MuseGenerationModels): string[] {
     if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)
   }
   return notes
+}
+
+/**
+ * This month's generation quota in one line: what is left, whether the gateway stops at it now, and calls not priced yet.
+ * @param quota - The quota the gateway reported.
+ * @returns For example 「本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）」.
+ */
+export function quotaNote(quota: MuseGenerationQuota): string {
+  const blocked = quota.blocked ? `；现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : ''
+  if (quota.limit_fen === null) return `没有给你设生成额度${quota.stale ? '，额度名单也读不到或已过期' : ''}${blocked}`
+  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次没定价的调用没算进去`
+  const stop = quota.stale ? '；额度名单已过期，现在不按额度拦' : quota.enforced ? '' : '；额度还没开始拦'
+  return `本月生成额度还剩 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用 ¥${yuanText(quota.used_fen ?? 0)}）`
+    + `${unpriced}${stop}${blocked}`
 }

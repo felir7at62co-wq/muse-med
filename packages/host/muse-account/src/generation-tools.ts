@@ -12,11 +12,11 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
-import { jobNotes, modelNotes } from './generation-notes.ts'
+import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
-  MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef,
-  MuseGenerationRequestId, MuseGenerationRequests,
+  MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuota, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt,
+  MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
 } from './generation-types.ts'
 
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
@@ -93,7 +93,7 @@ class SaveError extends Error {
 const SIGNING_REFUSALS: Readonly<Record<string, SaveCode>> = { gone: 'gone', forbidden: 'forbidden', not_found: 'not-found' }
 
 const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string>>> = {
-  'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console.',
+  'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console; quota_left_fen, when given, is what is left this month.',
   'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
   uncertain: 'Acceptance is unknown. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work.',
   'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
@@ -141,6 +141,7 @@ export function generationFailure(error: unknown): {
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
     ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
+    ...(gateway?.quota === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen, quota_left_fen: gateway.quota.left_fen }),
     guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
 }
 
@@ -580,7 +581,7 @@ function withNotes(rows: readonly object[], notes: ReadonlyArray<readonly string
  * @returns The save the video tools use for whole batches, guarded like the tools' own saves.
  */
 export function mountMuseGenerationTools(ctx: Context,
-  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models'>, uploads: MuseGenerationUploads,
+  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models' | 'quota'>, uploads: MuseGenerationUploads,
   options: MuseGenerationToolOptions): MuseGenerationSaver {
   // Unload aborts active saves and waits until their downloads and child processes have settled.
   const stop = new AbortController()
@@ -598,6 +599,24 @@ export function mountMuseGenerationTools(ctx: Context,
     const allowed = approval !== undefined && exec.agent !== undefined && await approval.request({
       agent: exec.agent, callId: exec.callId, toolName: exec.name, reason, signal: exec.signal }) === 'allowed-once'
     return allowed ? { carded: true } : { refused: '这次生成没有得到确认，没有提交。' }
+  }
+
+  /** This month's quota, or nothing when the gateway cannot say. */
+  async function readQuota(signal: AbortSignal): Promise<MuseGenerationQuota | undefined> {
+    try { return await client.quota(signal) }
+    catch (_error) {
+      // The quota only adds a line; prices and models stay useful without it, and a submission still meets the gateway's own check.
+      signal.throwIfAborted()
+      return undefined
+    }
+  }
+
+  /** What is left of this month's quota, and after a price, when the gateway stops at the quota now. */
+  function quotaAfter(quota: MuseGenerationQuota | undefined, fen: number | null): object {
+    if (quota === undefined || quota.left_fen === null || !quota.enforced || quota.stale) return {}
+    const after = fen === null ? null : quota.left_fen - fen
+    return { quota: { left_fen: quota.left_fen, after_fen: after,
+      ...(after !== null && after < 0 ? { note: `报价超过本月剩余额度 ¥${(quota.left_fen / 100).toFixed(2)}，提交会被拒` } : {}) } }
   }
 
   /** Whether submitting at this price would ask the owner now, as the spending rule sees it; nothing when it cannot say. */
@@ -632,7 +651,7 @@ export function mountMuseGenerationTools(ctx: Context,
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
     if (quoteOnly) {
       return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
-        ...cardPreview(exec, total) })
+        ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
     }
     const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
     const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
@@ -794,7 +813,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   const project = { type: 'string', description: 'Drama title recorded with the job, written the same way every time for one drama; people on the same project see each other\'s results by it. Omission records no project.' } as const
   const requestId = { type: 'string', description: 'Stable submission key of 1–60 letters, digits, - or _. Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
-  const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them.' } as const
+  const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would ask the owner on the money card, and what this month\'s quota would have left.' } as const
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
   const ratio = { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
@@ -894,7 +913,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, and for images the default model's channel order. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, for images the default model's channel order, and this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
       job_id: { type: 'string', description: 'One job for get or save.' },
@@ -926,9 +945,9 @@ export function mountMuseGenerationTools(ctx: Context,
           return generationResult({ ...saved, guidance: SAVED })
         }
         if (args.action === 'models') {
-          const models = await client.models(exec.signal)
-          const notes = modelNotes(models)
-          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models })
+          const models = await client.models(exec.signal), quota = await readQuota(exec.signal)
+          const notes = [...modelNotes(models), ...(quota === undefined ? [] : [quotaNote(quota)])]
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models, ...(quota === undefined ? {} : { quota }) })
         }
         if (args.action === 'get') {
           if (args.job_ids !== undefined) {

@@ -175,3 +175,18 @@ it('reads running and project-less jobs with nulls, keeps error alternatives, an
   const bare = await fixture(() => Response.json({ image: { models: [] }, video: { models: [] }, upscale: null, erase: null }))
   expect(await bare.client.models()).toMatchObject({ upscale: null, erase: null })
 })
+
+it('reads this month\'s quota, reads a gateway without the quota route as not knowing, and keeps the quota a refusal names', async () => {
+  const read = await fixture(() => Response.json({ period: 'month', month: '2026-11', limit_fen: 50_000, used_fen: 38_000, left_fen: 12_000,
+    unpriced: null, enforced: true, blocked: false, as_of: '2026-11-27T12:00:00.000Z', stale: false }))
+  expect(await read.client.quota()).toEqual({ month: '2026-11', limit_fen: 50_000, used_fen: 38_000, left_fen: 12_000, unpriced: null,
+    enforced: true, blocked: false, as_of: '2026-11-27T12:00:00.000Z', stale: false })
+  const unset = await fixture(() => Response.json({ period: 'month', month: null, limit_fen: null, used_fen: null, left_fen: null, blocked: false,
+    as_of: null, stale: true }))
+  expect(await unset.client.quota()).toMatchObject({ limit_fen: null, enforced: false, unpriced: null, stale: true })
+  const older = await fixture(() => Response.json({ code: 'not_found' }, { status: 404 }))
+  expect(await older.client.quota()).toBeUndefined()
+  const spent = await fixture(() => Response.json({ code: 'quota_exhausted', reason: '本月额度已用完', limit_fen: 50_000, left_fen: 0 }, { status: 402 }))
+  await expect(spent.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'quota-exhausted',
+    quota: { limit_fen: 50_000, left_fen: 0 } })
+})

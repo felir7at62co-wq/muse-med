@@ -7,7 +7,7 @@ import type { MuseGenerationMediaSize } from './types.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
-  MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuote,
+  MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseVideoEstimate, MuseVideoEstimateItem,
 } from './generation-types.ts'
 
@@ -81,7 +81,13 @@ const media = z.object({ items: z.array(z.union([
   z.object({ ref, ok: z.literal(false), code: text(32), reason: text(200).optional() }),
 ])).max(120) })
 const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional(),
-  hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional() })
+  hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional(),
+  limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional() })
+const amount = z.number().int().nonnegative().nullish().transform(value => value ?? null)
+const quotaView = z.object({ month: z.string().max(16).nullish().transform(value => value ?? null), limit_fen: amount, used_fen: amount,
+  left_fen: amount, unpriced: amount, enforced: z.boolean().optional().transform(value => value === true), blocked: z.boolean(),
+  reason: z.string().max(400).optional().transform(value => value?.slice(0, 160)),
+  as_of: z.string().max(40).nullish().transform(value => value ?? null), stale: z.boolean() })
 
 /** Gateway refusal codes mapped to product failures; unknown codes are not trusted. */
 const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
@@ -98,9 +104,11 @@ export class MuseGenerationError extends Error {
    * @param retryAfter - Optional server delay in seconds.
    * @param hint - Logical model the gateway suggests after a named image model's supplier failed.
    * @param alternatives - Other video models usable now, after a video model's supplier failed; the gateway never switches itself.
+   * @param quota - This month's quota and what is left of it, with a `quota-exhausted` refusal that names them.
    */
   constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number, readonly hint?: string,
-    readonly alternatives?: readonly MuseGenerationAlternative[]) {
+    readonly alternatives?: readonly MuseGenerationAlternative[],
+    readonly quota?: { readonly limit_fen: number; readonly left_fen: number }) {
     super(`Muse generation: ${code}`)
   }
 }
@@ -149,7 +157,11 @@ export class MuseGenerationClient {
     const hintValid = body.hint !== undefined && /^[a-z][a-z0-9.-]{0,63}$/u.test(body.hint)
     const hint = known === 'upstream-unavailable' && hintValid ? body.hint : undefined
     const alternatives = known === 'upstream-unavailable' ? body.alternatives : undefined
-    if (known !== undefined) return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives), named: true }
+    const quota = known === 'quota-exhausted' && body.limit_fen !== undefined && body.left_fen !== undefined
+      ? { limit_fen: body.limit_fen, left_fen: body.left_fen } : undefined
+    if (known !== undefined) {
+      return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota), named: true }
+    }
     const unnamed = (code: MuseGenerationFailure, after?: number) =>
       ({ error: new MuseGenerationError(code, undefined, after), named: false })
     if (response.status === 402) return unnamed('quota-exhausted')
@@ -261,6 +273,19 @@ export class MuseGenerationClient {
    */
   async models(signal?: AbortSignal): Promise<MuseGenerationModels> {
     return await this.request('GET', '/api/muse/gen/models', undefined, models, signal)
+  }
+
+  /**
+   * Read the signed-in person's generation quota for this month.
+   * @param signal - Caller cancellation.
+   * @returns The quota, or undefined from a gateway that has no quota route yet.
+   */
+  async quota(signal?: AbortSignal): Promise<MuseGenerationQuota | undefined> {
+    try { return await this.request('GET', '/api/muse/gen/quota', undefined, quotaView, signal) }
+    catch (error) {
+      if (error instanceof MuseGenerationError && (error.code === 'not-found' || error.code === 'server-not-configured')) return undefined
+      throw error
+    }
   }
 
   /**
