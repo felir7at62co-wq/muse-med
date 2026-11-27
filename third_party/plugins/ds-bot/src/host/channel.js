@@ -279,13 +279,6 @@ export function install(rt) {
       if (body.memoryAutoRecall === false) state.prefs.memoryAutoRecall = false
       else delete state.prefs.memoryAutoRecall
     }
-    if (body.animatedAvatars !== undefined) {
-      // Muse: on unless turned off, stored like `enterToSend`: only `false` is kept. Turning
-      // it on also drops a `true` stored while off was the default; a value this version does
-      // not know changes nothing.
-      if (body.animatedAvatars === false) state.prefs.animatedAvatars = false
-      else if (body.animatedAvatars === true || body.animatedAvatars === null) delete state.prefs.animatedAvatars
-    }
     // Muse: when spending money needs the owner's own yes (spend.js). `null` returns every part to its default.
     if (body.spendLimit !== undefined) {
       await rt.spend.setLimits(body.spendLimit === null ? { limitYuan: null, creditLimitYuan: null, windowMinutes: null } : body.spendLimit)

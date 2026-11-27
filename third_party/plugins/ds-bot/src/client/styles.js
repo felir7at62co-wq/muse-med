@@ -4,7 +4,6 @@ import { MENTION_ORIGIN } from './text.js'
 import { SPRING_SHAPE, SPRING_TAP, SPRING_STRETCH, SPRING_POP, spring } from './motion.js'
 import { SPIDER_DETAIL_CSS } from './details-avatar.js'
 import { SPIDER_MOTION_CSS } from './spider-motion.js'
-import { ANIMATED_AVATAR_CSS } from './animated-avatar.js'
 
 // The pill stretches for "Memory updated" on SPRING_STRETCH, and its icon pops on
 // SPRING_POP; it closes on SPRING_SHAPE.
@@ -105,7 +104,6 @@ body[data-bt-motion=quiet] .bt-mark[data-poke]{cursor:default}
 @media (prefers-reduced-motion:reduce){.bt-mark *{animation:none!important;transition:none!important}}
 ${SPIDER_DETAIL_CSS}
 ${SPIDER_MOTION_CSS}
-${ANIMATED_AVATAR_CSS}
 .bt-badge{position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;corner-shape:round;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 1.5px var(--bt-sidebar)}
 /* Muse: the chat app a Bot is linked to, on the avatar's right edge above the state, Main
    and admin badge. The app's mark sits on white, the IM marks' ink, in both themes. */
