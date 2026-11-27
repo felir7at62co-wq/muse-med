@@ -102,15 +102,16 @@ export function modelNotes(models: MuseGenerationModels): string[] {
 }
 
 /**
- * This month's generation quota in one line: what is left, whether the gateway stops at it now, and calls not priced yet.
+ * This month's generation quota in one line, or nothing when there is no quota information: no quota set, or quotas not
+ * enforced yet. Amounts are approximate, because the console counts spending a minute or two behind the gateway.
  * @param quota - The quota the gateway reported.
- * @returns For example 「本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）」.
+ * @returns For example 「本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）」.
  */
-export function quotaNote(quota: MuseGenerationQuota): string {
-  const blocked = quota.blocked ? `；现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : ''
-  if (quota.limit_fen === null) return `没有给你设生成额度${quota.stale ? '，额度名单也读不到或已过期' : ''}${blocked}`
-  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次没定价的调用没算进去`
-  const stop = quota.stale ? '；额度名单已过期，现在不按额度拦' : quota.enforced ? '' : '；额度还没开始拦'
-  return `本月生成额度还剩 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用 ¥${yuanText(quota.used_fen ?? 0)}）`
-    + `${unpriced}${stop}${blocked}`
+export function quotaNote(quota: MuseGenerationQuota): string | undefined {
+  const blocked = quota.blocked ? `现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : undefined
+  if (quota.limit_fen === null || quota.enforced === false) return blocked
+  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次未计价`
+  const stale = quota.stale ? '；额度名单已过期，现在不按额度拦' : ''
+  return `本月生成额度还剩约 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用约 ¥${yuanText(quota.used_fen ?? 0)}，`
+    + `最近一两分钟的花费可能还没算进去）${unpriced}${stale}${blocked === undefined ? '' : `；${blocked}`}`
 }

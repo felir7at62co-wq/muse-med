@@ -613,10 +613,10 @@ export function mountMuseGenerationTools(ctx: Context,
 
   /** What is left of this month's quota, and after a price, when the gateway stops at the quota now. */
   function quotaAfter(quota: MuseGenerationQuota | undefined, fen: number | null): object {
-    if (quota === undefined || quota.left_fen === null || !quota.enforced || quota.stale) return {}
+    if (quota === undefined || quota.left_fen === null || quota.enforced === false || quota.stale) return {}
     const after = fen === null ? null : quota.left_fen - fen
     return { quota: { left_fen: quota.left_fen, after_fen: after,
-      ...(after !== null && after < 0 ? { note: `报价超过本月剩余额度 ¥${(quota.left_fen / 100).toFixed(2)}，提交会被拒` } : {}) } }
+      ...(after !== null && after < 0 ? { note: `报价超过本月剩余额度（约 ¥${(quota.left_fen / 100).toFixed(2)}），提交会被拒` } : {}) } }
   }
 
   /** Whether submitting at this price would ask the owner now, as the spending rule sees it; nothing when it cannot say. */
@@ -946,8 +946,11 @@ export function mountMuseGenerationTools(ctx: Context,
         }
         if (args.action === 'models') {
           const models = await client.models(exec.signal), quota = await readQuota(exec.signal)
-          const notes = [...modelNotes(models), ...(quota === undefined ? [] : [quotaNote(quota)])]
-          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models, ...(quota === undefined ? {} : { quota }) })
+          // Without a quota or before quotas are enforced the gateway has no quota information, so nothing is shown.
+          const line = quota === undefined ? undefined : quotaNote(quota)
+          const notes = [...modelNotes(models), ...(line === undefined ? [] : [line])]
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models,
+            ...(quota === undefined || line === undefined ? {} : { quota }) })
         }
         if (args.action === 'get') {
           if (args.job_ids !== undefined) {

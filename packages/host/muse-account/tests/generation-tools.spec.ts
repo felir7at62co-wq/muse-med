@@ -470,13 +470,23 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   f.client.quota.mockResolvedValue(quota)
   f.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] }, video: { models: [] } })
   const models = await f.call('generation_job', { action: 'models' })
-  expect(models).toMatchObject({ quota: { left_fen: 12_000 }, notes: ['本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）；另有 2 次没定价的调用没算进去'] })
+  expect(models).toMatchObject({ quota: { left_fen: 12_000 },
+    notes: ['本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未计价'] })
   f.client.quote.mockResolvedValue({ fen: 13_000, basis: '按秒' })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ quota: { left_fen: 12_000, after_fen: -1000,
-    note: '报价超过本月剩余额度 ¥120.00，提交会被拒' } })
+    note: '报价超过本月剩余额度（约 ¥120.00），提交会被拒' } })
   f.client.quota.mockResolvedValue({ ...quota, enforced: false })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('quota')
-  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['本月生成额度还剩 ¥120.00（共 ¥500.00，已用 ¥380.00）；另有 2 次没定价的调用没算进去；额度还没开始拦'])
+  // Before quotas are enforced, and for a person without a quota, there is no quota information to show.
+  for (const silent of [{ ...quota, enforced: false }, { ...quota, limit_fen: null, used_fen: null, left_fen: null, enforced: false }]) {
+    f.client.quota.mockResolvedValue(silent)
+    const listed = await f.call('generation_job', { action: 'models' })
+    expect(listed).not.toHaveProperty('quota')
+    expect(listed).not.toHaveProperty('notes')
+  }
+  f.client.quota.mockResolvedValue({ ...quota, blocked: true, reason: '组长已停用' })
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
+    '本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未计价；现在已停用：组长已停用'])
   f.client.quota.mockRejectedValue(new MuseGenerationError('unavailable'))
   expect(await f.call('generation_job', { action: 'models' })).not.toHaveProperty('quota')
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true }) }

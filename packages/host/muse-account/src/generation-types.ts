@@ -366,8 +366,11 @@ export interface MuseGenerationQuota {
   readonly left_fen: number | null
   /** Calls without a price this month; `used_fen` does not count them. */
   readonly unpriced: number | null
-  /** Whether the gateway stops generation at the quota now; false until the console enforces quotas. */
-  readonly enforced: boolean
+  /**
+   * Whether the console enforces quotas now; false means no quota information to show and nothing is stopped for it, and
+   * null means the gateway does not say.
+   */
+  readonly enforced: boolean | null
   readonly blocked: boolean
   readonly reason?: string | undefined
   readonly as_of: string | null

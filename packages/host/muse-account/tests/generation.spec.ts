@@ -183,7 +183,7 @@ it('reads this month\'s quota, reads a gateway without the quota route as not kn
     enforced: true, blocked: false, as_of: '2026-11-27T12:00:00.000Z', stale: false })
   const unset = await fixture(() => Response.json({ period: 'month', month: null, limit_fen: null, used_fen: null, left_fen: null, blocked: false,
     as_of: null, stale: true }))
-  expect(await unset.client.quota()).toMatchObject({ limit_fen: null, enforced: false, unpriced: null, stale: true })
+  expect(await unset.client.quota()).toMatchObject({ limit_fen: null, enforced: null, unpriced: null, stale: true })
   const older = await fixture(() => Response.json({ code: 'not_found' }, { status: 404 }))
   expect(await older.client.quota()).toBeUndefined()
   const spent = await fixture(() => Response.json({ code: 'quota_exhausted', reason: '本月额度已用完', limit_fen: 50_000, left_fen: 0 }, { status: 402 }))

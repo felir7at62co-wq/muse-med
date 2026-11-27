@@ -85,7 +85,7 @@ const failure = z.object({ code: z.string().max(64).optional(), reason: z.string
   limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional() })
 const amount = z.number().int().nonnegative().nullish().transform(value => value ?? null)
 const quotaView = z.object({ month: z.string().max(16).nullish().transform(value => value ?? null), limit_fen: amount, used_fen: amount,
-  left_fen: amount, unpriced: amount, enforced: z.boolean().optional().transform(value => value === true), blocked: z.boolean(),
+  left_fen: amount, unpriced: amount, enforced: z.boolean().nullish().transform(value => value ?? null), blocked: z.boolean(),
   reason: z.string().max(400).optional().transform(value => value?.slice(0, 160)),
   as_of: z.string().max(40).nullish().transform(value => value ?? null), stale: z.boolean() })
 
