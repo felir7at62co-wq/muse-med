@@ -4,14 +4,17 @@ import { join } from 'node:path'
 
 export const name = 'storyboard-model-readback-fixture'
 
-/** @param {import('@deepseek-ai/cordis').Context} ctx - owning snapshot context. */
-export function apply(ctx) {
+/**
+ * @param {import('@deepseek-ai/cordis').Context} ctx - Owning snapshot context.
+ * @param {{ stalePlatform?: boolean }} config - Whether the saved card has a retired platform.
+ */
+export function apply(ctx, config = {}) {
   const image = 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture/approved.png'
   const material = { assetId: 'approved-actor', materialAssetId: 11, fileName: 'Approved actor',
     materialKey: 'lead', materialType: 'image', materialUrl: image, sortOrder: 1 }
   const storyboard = { id: 916953, scriptId: 2708, episodeId: 9, isGenerate: 1,
     storyboardName: 'EP09-P1', storyboardMaterialList: [material], modelConfig: JSON.stringify({
-      modelId: 'doubao-seedance-2.5', platformId: 'YU_DIAN', standardId: '93', resolution: '720p',
+      modelId: 'doubao-seedance-2.5', platformId: config.stalePlatform ? 'RETIRED' : 'YU_DIAN', standardId: '93', resolution: '720p',
       genType: 3, modelGenerationTypeId: 71, videoStandardId: 91, duration: 8, ratio: '9:16', genNum: 1,
       prompt: '@[Approved actor](lead) enters an empty room', materialList: [material],
     }) }

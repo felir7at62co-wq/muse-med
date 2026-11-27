@@ -381,6 +381,19 @@ describe('model and identity readers', () => {
     ] }], MODEL_CONFIG)).toThrow()
   })
 
+  it.each([
+    { field: 'modelId', value: 'stale-model', options: '["doubao-seedance-2-0-260128","doubao-seedance-2-0-mini-260128"]' },
+    { field: 'platformId', value: 'RETIRED', options: '["YU_DIAN"]' },
+    { field: 'genType', value: 4, options: '[3]' },
+    { field: 'ratio', value: '1:1', options: '["9:16"]' },
+    { field: 'resolution', value: '1080p', options: '["720p"]' },
+  ])('identifies unsupported $field and reports live alternatives', ({ field, value, options }) => {
+    expect(() => resolveVideoModel(CATALOGUE, { ...MODEL_CONFIG, [field]: value })).toThrow(expect.objectContaining({
+      code: 'CONTRACT_CHANGED',
+      detail: expect.stringContaining(`${field} does not match. Current ${field} options ${options}`),
+    }))
+  })
+
   it('rejects foreign model ids on matching generation and video-standard rows', () => {
     const row = CATALOGUE[0]!
     expect(() => resolveVideoModel([{ ...row,
