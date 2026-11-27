@@ -458,7 +458,7 @@ it('clears a session rejected by explicit identity verification even when follow
     }, models: { refresh: async () => { throw new MuseGatewayError('gateway-unavailable') } } })
     const service = context.get('museAccount') as MuseAccountService
 
-    await expect(service.status({ verify: true })).resolves.toEqual({ state: 'signed-out' })
+    await expect(service.status({ verify: true })).resolves.toEqual({ state: 'signed-out', expired: true })
     expect(await readMuseSession(sessionFile, 'https://muse.test')).toBeNull()
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -606,4 +606,43 @@ it('reads video batches, their estimates and the video models through the batche
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).videoModels()).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+})
+
+it.each([
+  ['a refused login is removed, reported as expired and announced once', new MuseGatewayError('invalid-credentials')],
+  ['an accepted login stays saved without an announcement', undefined],
+  ['an unconfirmed login stays saved and the failure is only logged', new MuseGatewayError('gateway-unavailable')],
+] as const)('after the relay refuses the desktop connection, %s', async (_name, failure) => {
+  const context = new Context(), home = await mkdtemp(join(tmpdir(), 'muse-account-refusal-'))
+  contexts.push(context); homes.push(home)
+  const baseUrl = 'https://muse.example', sessionFile = join(home, 'session.json')
+  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: { details: async () => { throw new Error('Unused fixture details') },
+    signIn: async () => { throw new Error('Unused fixture sign-in') }, register: async () => { throw new Error('Unused fixture registration') },
+    signOut: async () => {}, identity: async () => { if (failure !== undefined) throw failure; return { username: 'writer' } },
+  } })
+  const refresh = vi.fn(async () => {})
+  await context.plugin(MuseAccountService, { controller, remote: { refresh, pause: async () => {} } })
+  const service = context.get('museAccount') as MuseAccountService
+  await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=saved', username: 'writer' })
+  await service.status({ verify: false })
+  const changes = vi.fn()
+  context.on('muse-account/session-changed', changes)
+  const warn = vi.spyOn(context.logger, 'warn').mockImplementation(() => undefined)
+  refresh.mockClear()
+
+  context.emit('muse-account/desktop-refused')
+  await vi.waitFor(() => { expect(failure?.code === 'gateway-unavailable' ? warn : refresh).toHaveBeenCalled() })
+
+  if (failure?.code === 'invalid-credentials') {
+    expect(await readMuseSession(sessionFile, baseUrl)).toBeNull()
+    expect(await service.status({ verify: false })).toEqual({ state: 'signed-out', expired: true })
+    expect(changes).toHaveBeenCalledOnce()
+    expect(refresh).toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    return
+  }
+  expect(await readMuseSession(sessionFile, baseUrl)).toMatchObject({ cookie: '__Host-muse=saved' })
+  expect(changes).not.toHaveBeenCalled()
+  if (failure === undefined) expect(warn).not.toHaveBeenCalled()
+  else expect(warn).toHaveBeenCalledWith('Muse login could not be confirmed after the desktop connection was refused', expect.objectContaining({ code: 'muse-account/gateway-unavailable' }))
 })

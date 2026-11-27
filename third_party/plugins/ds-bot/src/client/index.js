@@ -58,7 +58,7 @@ import { noteClientError, quietly } from './diagnostics.js'
 import { steerQueued } from './enter-steer.js'
 import { installCommandActions } from './command-actions.js'
 import { RIGHTBAR_ATTRIBUTES, columnOpened, createSwitchWindow, drawerOpened, rightColumnOpen } from './right-panel.js'
-import { ErrorToast, FEEDBACK_CSS } from './feedback.js'
+import { ErrorToast, FEEDBACK_CSS, signInExpiry } from './feedback.js'
 import { ABOUT_CSS } from './about.js'
 import { MEMBER_CSS, MemberDock } from './member-status.js'
 import { FILES_TREE_CSS } from './files-tree.js'
@@ -724,12 +724,18 @@ export function apply(ctx) {
   ctx.inject(['remote', 'remote.museAccount'], (scope) => {
     let live = true
     museAccount = scope.remote.museAccount
+    let expiryAnnounced = false
     const read = () => {
       void scope.remote.museAccount.status({}).then(
         (result) => {
           if (!live) return
           const name = result.ok && result.value.state === 'signed-in' ? result.value.username : ''
-          ui.set(state => (state.museUser === name ? state : { ...state, museUser: name }))
+          const expiry = signInExpiry(result, expiryAnnounced)
+          expiryAnnounced = expiry.announced
+          ui.set((state) => {
+            const named = state.museUser === name ? state : { ...state, museUser: name }
+            return expiry.toast === null ? named : { ...named, toast: expiry.toast }
+          })
         },
         // The capsule keeps the name it shows until a later read works.
         quietly('muse account name'),

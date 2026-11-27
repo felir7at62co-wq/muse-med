@@ -740,6 +740,21 @@ Source: [`packages/client/connection/src/index.ts`](../../packages/client/connec
 
 ### `muse-account/*` events
 
+<a id="muse-accountdesktop-refused--emit"></a>
+
+#### `muse-account/desktop-refused` — emit
+
+The account relay refused this Host's desktop connection; the account service then confirms the saved login once.
+
+```ts cordis-catalog
+/** The account relay refused this Host's desktop connection; the account service then confirms the saved login once.
+ * @mode emit
+ */
+'muse-account/desktop-refused'(): void
+```
+
+Source: [`packages/host/muse-account/src/types.ts`](../../packages/host/muse-account/src/types.ts)
+
 <a id="muse-accountsession-changed--emit"></a>
 
 #### `muse-account/session-changed` — emit

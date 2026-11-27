@@ -1151,6 +1151,7 @@ var JA = {
   "Choose all that apply": "複数選択可",
   "Dismiss question": "質問を閉じる",
   "Dismiss": "閉じる",
+  "Your sign-in expired. Sign in again.": "ログインの期限が切れました。再度ログインしてください。",
   "Dismissed": "閉じました",
   "Answered by message": "メッセージで回答済み",
   "Your answer": "あなたの回答",
@@ -3754,6 +3755,7 @@ var KO = {
   "Choose all that apply": "해당하는 항목 모두 선택",
   "Dismiss question": "질문 닫기",
   Dismiss: "닫기",
+  "Your sign-in expired. Sign in again.": "로그인이 만료되었습니다. 다시 로그인하세요.",
   Dismissed: "닫힘",
   "Answered by message": "메시지로 답변함",
   "Your answer": "내 답변",
@@ -6371,6 +6373,7 @@ var ES = {
   "Choose all that apply": "Selecciona todas las que correspondan",
   "Dismiss question": "Descartar pregunta",
   Dismiss: "Descartar",
+  "Your sign-in expired. Sign in again.": "Tu sesión ha caducado. Inicia sesión de nuevo.",
   Dismissed: "Descartado",
   "Answered by message": "Respondido por mensaje",
   "Your answer": "Tu respuesta",
@@ -8960,6 +8963,7 @@ var FR = {
   "Choose all that apply": "Plusieurs choix possibles",
   "Dismiss question": "Fermer la question",
   "Dismiss": "Fermer",
+  "Your sign-in expired. Sign in again.": "Votre connexion a expiré. Reconnectez-vous.",
   "Dismissed": "Fermé",
   "Answered by message": "Répondu par message",
   "Your answer": "Votre réponse",
@@ -11563,6 +11567,7 @@ var DE = {
   "Choose all that apply": "Mehrfachauswahl möglich",
   "Dismiss question": "Frage schließen",
   Dismiss: "Schließen",
+  "Your sign-in expired. Sign in again.": "Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an.",
   Dismissed: "Geschlossen",
   "Answered by message": "Per Nachricht beantwortet",
   "Your answer": "Deine Antwort",
@@ -14257,6 +14262,7 @@ var ZH = {
   "Choose all that apply": "可多选",
   "Dismiss question": "关闭问题",
   Dismiss: "关闭",
+  "Your sign-in expired. Sign in again.": "登录已过期，请重新登录",
   Dismissed: "已关闭",
   "Answered elsewhere or withdrawn": "已在别处答复或已撤回",
   "Answered by message": "已用消息回答",
@@ -41102,6 +41108,11 @@ function FeedbackPage({ actions, run: run2, Section: Section2, Row: Row4 }) {
   ];
 }
 var TOAST_MS = 6e3;
+function signInExpiry(result, announced) {
+  if (!result.ok) return { announced, toast: null };
+  const expired2 = result.value.state === "signed-out" && result.value.expired === true;
+  return { announced: expired2, toast: expired2 && !announced ? { text: t("Your sign-in expired. Sign in again."), token: Date.now(), target: "account" } : null };
+}
 function ErrorToast({ useUi, actions }) {
   const toast = useUi((state) => state.toast);
   const [leaving, setLeaving] = (0, import_react59.useState)(false);
@@ -41120,10 +41131,14 @@ function ErrorToast({ useUi, actions }) {
     "div",
     { className: "bt-toast", role: "alert", "data-leaving": leaving || void 0 },
     (0, import_react59.createElement)("span", { className: "bt-toast-text" }, toast.text),
-    (0, import_react59.createElement)("button", { type: "button", className: "bt-toast-link", onClick: () => {
-      actions.dismissToast(toast.token);
-      actions.openSettings("feedback");
-    } }, t("Details")),
+    (0, import_react59.createElement)(
+      "button",
+      { type: "button", className: "bt-toast-link", onClick: () => {
+        actions.dismissToast(toast.token);
+        actions.openSettings(toast.target === "account" ? "account" : "feedback");
+      } },
+      t(toast.target === "account" ? "Sign in" : "Details")
+    ),
     (0, import_react59.createElement)("button", { type: "button", className: "bt-icon-btn bt-toast-close", "aria-label": t("Dismiss"), onClick: () => actions.dismissToast(toast.token) }, (0, import_react59.createElement)(CloseIcon))
   );
 }
@@ -49346,12 +49361,18 @@ function apply(ctx) {
   ctx.inject(["remote", "remote.museAccount"], (scope) => {
     let live2 = true;
     museAccount = scope.remote.museAccount;
+    let expiryAnnounced = false;
     const read = () => {
       void scope.remote.museAccount.status({}).then(
         (result) => {
           if (!live2) return;
           const name = result.ok && result.value.state === "signed-in" ? result.value.username : "";
-          ui2.set((state) => state.museUser === name ? state : { ...state, museUser: name });
+          const expiry = signInExpiry(result, expiryAnnounced);
+          expiryAnnounced = expiry.announced;
+          ui2.set((state) => {
+            const named = state.museUser === name ? state : { ...state, museUser: name };
+            return expiry.toast === null ? named : { ...named, toast: expiry.toast };
+          });
         },
         // The capsule keeps the name it shows until a later read works.
         quietly("muse account name")

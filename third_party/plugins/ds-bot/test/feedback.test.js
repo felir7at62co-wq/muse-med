@@ -76,3 +76,47 @@ test('without a published https or loopback address there is no suggestion box',
   const { tree } = page({ open: () => null }, { __MUSE_FEEDBACK_CONFIG__: { feedbackUrl: 'http://127.0.0.1:8080/feedback' } })
   assert.equal(nodes(tree, node => node.props?.label === 'Suggestion box').length, 1)
 })
+
+// The failure toast with React reduced to element trees.
+function toastModule() {
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+    Fragment: 'fragment', useState: initial => [initial, () => {}], useEffect: () => {}, useRef: current => ({ current }), useLayoutEffect: () => {},
+    useMemo: make => make(), useCallback: fn => fn, createContext: value => ({ value }), useContext: ctx => ctx.value, useId: () => 'dv-id',
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+  }
+  const module = { exports: {} }
+  runInNewContext(bundle.outputFiles[0].text, {
+    module, exports: module.exports, window: {}, URL, URLSearchParams, setTimeout, clearTimeout, navigator: {},
+    require: name => (name === 'react' ? react : {}),
+  })
+  return module.exports
+}
+
+test('the expired sign-in toast opens the account page, and other failures open the problem report', () => {
+  const { ErrorToast } = toastModule()
+  const press = (toast) => {
+    const opened = [], dismissed = []
+    const tree = ErrorToast({ useUi: select => select({ toast }), actions: { openSettings: page => opened.push(page), dismissToast: token => dismissed.push(token) } })
+    const [link] = nodes(tree, node => node.props?.className === 'bt-toast-link')
+    link.props.onClick()
+    return { label: link.children[0], opened, dismissed }
+  }
+  assert.deepEqual(press({ text: 'Your sign-in expired. Sign in again.', token: 1, target: 'account' }), { label: 'Sign in', opened: ['account'], dismissed: [1] })
+  assert.deepEqual(press({ text: 'Model failed', token: 2 }), { label: 'Details', opened: ['feedback'], dismissed: [2] })
+})
+
+test('an expired Muse sign-in is announced once until a read finds it no longer expired', () => {
+  const { signInExpiry: inBundle } = toastModule()
+  // The bundle runs in its own realm; its objects are compared as plain data.
+  const signInExpiry = (result, announced) => JSON.parse(JSON.stringify(inBundle(result, announced)))
+  const expired = { ok: true, value: { state: 'signed-out', expired: true } }
+  const first = signInExpiry(expired, false)
+  assert.equal(first.announced, true)
+  assert.deepEqual({ ...first.toast, token: 0 }, { text: 'Your sign-in expired. Sign in again.', token: 0, target: 'account' })
+  assert.deepEqual(signInExpiry(expired, true), { announced: true, toast: null })
+  assert.deepEqual(signInExpiry({ ok: false, error: { code: 'muse-account/gateway-unavailable' } }, true), { announced: true, toast: null })
+  assert.deepEqual(signInExpiry({ ok: true, value: { state: 'signed-out' } }, true), { announced: false, toast: null })
+  assert.deepEqual(signInExpiry({ ok: true, value: { state: 'signed-in', username: 'writer', verified: false } }, false), { announced: false, toast: null })
+  assert.notEqual(signInExpiry(expired, false).toast, null)
+})

@@ -1127,6 +1127,7 @@ const ZH = {
   'Choose all that apply': '可多选',
   'Dismiss question': '关闭问题',
   Dismiss: '关闭',
+  'Your sign-in expired. Sign in again.': '登录已过期，请重新登录',
   Dismissed: '已关闭',
   'Answered elsewhere or withdrawn': '已在别处答复或已撤回',
   'Answered by message': '已用消息回答',

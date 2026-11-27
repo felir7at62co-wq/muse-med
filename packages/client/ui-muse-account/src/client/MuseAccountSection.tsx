@@ -231,6 +231,9 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
             </div>
           </div>
           : <div className={css.group}>
+            {account.expired === true && browserAttempt === undefined && notice === undefined
+              ? <p className={css.status} role="status">{t('loginExpired')}</p>
+              : null}
             {browserAttempt === undefined
               ? <div className={css.actions}>
                 <Button variant="primary" disabled={busy} onClick={() => { void browserSignIn() }}>{t('browserSignIn')}</Button>

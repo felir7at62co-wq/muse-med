@@ -1039,6 +1039,7 @@ export const ES = {
   'Choose all that apply': 'Selecciona todas las que correspondan',
   'Dismiss question': 'Descartar pregunta',
   Dismiss: 'Descartar',
+  'Your sign-in expired. Sign in again.': 'Tu sesión ha caducado. Inicia sesión de nuevo.',
   Dismissed: 'Descartado',
   'Answered by message': 'Respondido por mensaje',
   'Your answer': 'Tu respuesta',

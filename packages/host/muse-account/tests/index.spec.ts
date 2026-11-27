@@ -752,3 +752,31 @@ it('reports no computer list on a Host that does not connect to it', async () =>
   await apply(ctx, Config({ baseUrl, accountHome: home }))
   expect(await account(ctx).status({})).toEqual({ state: 'signed-in', username: 'alice', verified: false })
 })
+
+it('confirms the saved login once after the desktop connection is refused and detaches a login the gateway no longer accepts', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  const { tunnels, stops } = await host(ctx)
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  let identityChecks = 0
+  const fetchHost = fetch
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname === '127.0.0.1') return await fetchHost(input, init)
+    if (url.pathname === '/api/muse.account') { identityChecks += 1; return new Response(null, { status: 401 }) }
+    return Response.json(catalog)
+  }))
+  vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+  await apply(ctx, Config({ baseUrl, accountHome: home, remoteAccess: true }))
+  expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
+  expect(tunnels).toHaveLength(1)
+  tunnels[0]?.onState('connecting')
+  tunnels[0]?.onState('online')
+  expect(identityChecks).toBe(0)
+  const changed = new Promise<void>((resolve) => { ctx.on('muse-account/session-changed', () => { resolve() }) })
+  tunnels[0]?.onState('rejected')
+  await changed
+  expect(identityChecks).toBe(1)
+  expect(await account(ctx).status({})).toEqual({ state: 'signed-out', expired: true })
+  expect(stops).toEqual(tunnels)
+  expect(tunnels).toHaveLength(1)
+})

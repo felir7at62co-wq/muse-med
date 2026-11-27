@@ -332,3 +332,49 @@ it('keeps a pinned saved login when the gateway cannot confirm it', async () => 
   await expect(account.admits(stored)).rejects.toMatchObject({ code: 'gateway-unavailable' })
   expect(await readMuseSession(file, 'https://muse.example')).not.toBeNull()
 })
+
+it('reports a saved login the gateway refused as expired until a login is saved again or the user signs out', async () => {
+  const file = join(await accountHome(), 'session.json')
+  let accepted = false
+  const gateway: MuseAccountGateway = { details: async () => { throw new MuseGatewayError('invalid-credentials') },
+    signIn: async () => '__Host-muse=fresh', register: async () => { throw new Error('unused') },
+    identity: async () => { if (!accepted) throw new MuseGatewayError('invalid-credentials'); return { username: 'writer' } },
+    signOut: async () => {} }
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway })
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=dead', username: 'writer' })
+
+  expect(await account.status({ verify: true })).toEqual({ state: 'signed-out', expired: true })
+  expect(await readMuseSession(file, 'https://muse.example')).toBeNull()
+  expect(await account.status()).toEqual({ state: 'signed-out', expired: true })
+  accepted = true
+  await account.login({ username: 'writer', password: 'password', registerIfMissing: false })
+  expect(await account.status()).toMatchObject({ state: 'signed-in', username: 'writer' })
+
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=dead-again', username: 'writer' })
+  await expect(account.details({})).rejects.toMatchObject({ code: 'invalid-credentials' })
+  expect(await account.status()).toEqual({ state: 'signed-out', expired: true })
+  expect(await account.logout()).toEqual({ state: 'signed-out' })
+  expect(await account.status()).toEqual({ state: 'signed-out' })
+})
+
+it('does not report expiry when a newer login replaced the refused one', async () => {
+  const file = join(await accountHome(), 'session.json')
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=old', username: 'old' })
+  let signalEntered!: () => void
+  let finishCheck!: () => void
+  const entered = new Promise<void>((resolve) => { signalEntered = resolve })
+  const paused = new Promise<void>((resolve) => { finishCheck = resolve })
+  const gateway: MuseAccountGateway = { details: async () => { throw new Error('Unused fixture details') },
+    signIn: async () => { throw new Error('unused') }, register: async () => { throw new Error('unused') },
+    identity: async () => { signalEntered(); await paused; throw new MuseGatewayError('invalid-credentials') },
+    signOut: async () => {} }
+  const account = new MuseAccountController({ baseUrl: 'https://muse.example', sessionFile: file, gateway })
+
+  const verifying = account.status({ verify: true })
+  await entered
+  await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=new', username: 'new' })
+  finishCheck()
+  await verifying
+  await rm(file)
+  expect(await account.status()).toEqual({ state: 'signed-out' })
+})

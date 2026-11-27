@@ -185,6 +185,24 @@ describe('MuseAccountSection', () => {
     expect(screen.queryByText('accountNamed')).toBeNull()
   })
 
+  it('says the saved login expired above Feishu sign-in until a sign-in starts', async () => {
+    const status = vi.fn<MuseAccountInjected['status']>().mockResolvedValue({ ok: true, value: { state: 'signed-out', expired: true } })
+    const startBrowserLogin = vi.fn<MuseAccountInjected['startBrowserLogin']>().mockResolvedValue({ ok: true, value: ATTEMPT })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    render(<MuseAccountSection {...props({ status, startBrowserLogin })} />)
+
+    expect(await screen.findByText('loginExpired')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'browserSignIn' }))
+    expect(await screen.findByText('browserWaiting')).toBeDefined()
+    expect(screen.queryByText('loginExpired')).toBeNull()
+  })
+
+  it('does not say a login expired after an ordinary sign-out', async () => {
+    render(<MuseAccountSection {...props()} />)
+    expect(await screen.findByRole('button', { name: 'browserSignIn' })).toBeDefined()
+    expect(screen.queryByText('loginExpired')).toBeNull()
+  })
+
   it('shows fixed copy when browser authorization is refused', async () => {
     const startBrowserLogin = vi.fn<MuseAccountInjected['startBrowserLogin']>()
       .mockResolvedValue({ ok: false, code: 'muse-account/gateway-rejected' })

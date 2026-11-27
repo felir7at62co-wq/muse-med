@@ -213,6 +213,52 @@ test('stops reconnection when the Muse account or device is rejected', async t =
   assert.deepEqual(states, ['connecting', 'rejected'])
 })
 
+async function refusingRelay(t, status) {
+  const root = mkdtempSync(join(tmpdir(), 'muse-bridge-refusal-'))
+  cpSync(join(import.meta.dirname, '../dsh-bridge'), root, { recursive: true })
+  const { applyBridgeDesktopCompatibility } = await import(pathToFileURL(compatibility).href)
+  applyBridgeDesktopCompatibility(root)
+  symlinkSync(join(import.meta.dirname, '../toolchain/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  t.after(() => { unlinkSync(join(root, 'node_modules')); rmSync(root, { recursive: true, force: true }) })
+  const { createMuseDesktopTunnel } = await import(pathToFileURL(join(root, 'lib/muse-desktop-tunnel.mjs')).href)
+  const relay = createServer()
+  let upgrades = 0
+  const second = Promise.withResolvers()
+  relay.on('upgrade', (_req, socket) => {
+    // The tunnel aborts a refused handshake, which can reset this socket before the response is read.
+    socket.on('error', () => {})
+    upgrades += 1
+    if (upgrades === 2) second.resolve()
+    socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  })
+  relay.listen(0, '127.0.0.1')
+  await once(relay, 'listening')
+  const states = []
+  const tunnel = createMuseDesktopTunnel({ serverUrl: `ws://127.0.0.1:${relay.address().port}/api/desktop/connect`, headers: { cookie: 'muse_session=synthetic-session' }, localHost: '127.0.0.1', localPort: 1, loopbackCookie: 'host-session=synthetic-host', deviceId: 'synthetic-device', chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 20, onState: state => states.push(state) })
+  t.after(async () => { await tunnel.stop(); relay.closeAllConnections(); await new Promise(resolve => relay.close(resolve)) })
+  return { tunnel, states, upgrades: () => upgrades, second: second.promise }
+}
+
+for (const status of [401, 403]) {
+  test(`stops reconnection when the relay refuses the upgrade with HTTP ${status}`, async t => {
+    const relay = await refusingRelay(t, status)
+    await assert.rejects(relay.tunnel.start(), new RegExp(`HTTP ${status}`))
+    await relay.tunnel.controlClose
+    assert.equal(relay.tunnel.reconnectTimer, null)
+    assert.equal(relay.upgrades(), 1)
+    assert.deepEqual(relay.states, ['connecting', 'rejected'])
+  })
+}
+
+for (const status of [429, 503]) {
+  test(`keeps reconnecting when the relay answers the upgrade with HTTP ${status}`, async t => {
+    const relay = await refusingRelay(t, status)
+    await assert.rejects(relay.tunnel.start(), new RegExp(`HTTP ${status}`))
+    await relay.second
+    assert.equal(relay.states.includes('rejected'), false)
+  })
+}
+
 test('cancels the response ACK when the control send fails', async t => {
   const f = await fixture(t, (_req, res) => res.end(Buffer.alloc(40000, 1)))
   const failed = Promise.withResolvers()

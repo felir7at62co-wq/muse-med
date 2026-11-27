@@ -42,6 +42,9 @@ function signedIn(identity: MuseAccountIdentity, verified: boolean, computersUrl
 
 /** Product-home MUSE account controller. No method returns a password or cookie. */
 export class MuseAccountController {
+  /** True after this process removed a saved login that the gateway refused, until a saved login is read again or the user signs out. */
+  private loginExpired = false
+
   constructor(private readonly options: MuseAccountControllerOptions) {}
 
   /**
@@ -58,9 +61,7 @@ export class MuseAccountController {
       if (current?.revision !== stored.revision) throw new MuseGatewayError('invalid-credentials')
       return result
     } catch (error) {
-      if (error instanceof MuseGatewayError && error.code === 'invalid-credentials') {
-        await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
-      }
+      if (error instanceof MuseGatewayError && error.code === 'invalid-credentials') await this.expire(stored)
       throw error
     }
   }
@@ -69,10 +70,12 @@ export class MuseAccountController {
    * Read local identity or verify the saved cookie with the gateway.
    * @param request - Whether to make a network request.
    * @returns Account identity, or signed-out after absence or a confirmed rejection.
+   * Signed-out carries `expired: true` while the last saved login was removed because the gateway refused it.
    */
   async status(request: MuseAccountStatusRequest = {}): Promise<MuseAccountStatus> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
-    if (stored === null) return { state: 'signed-out' }
+    if (stored === null) return this.loginExpired ? { state: 'signed-out', expired: true } : { state: 'signed-out' }
+    this.loginExpired = false
     if (request.verify !== true) return signedIn(stored, false, this.options.computersUrl)
     try {
       const identity = await this.options.gateway.identity(stored.cookie)
@@ -84,11 +87,16 @@ export class MuseAccountController {
       return current?.revision === stored.revision ? signedIn(identity, true, this.options.computersUrl) : await this.status()
     } catch (error) {
       if (error instanceof MuseGatewayError && error.code === 'invalid-credentials') {
-        await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
+        await this.expire(stored)
         return await this.status()
       }
       throw error
     }
+  }
+
+  /** Remove a refused saved login unless another login replaced it meanwhile. */
+  private async expire(stored: MuseStoredSession): Promise<void> {
+    if (await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)) this.loginExpired = true
   }
 
   /**
@@ -128,6 +136,7 @@ export class MuseAccountController {
       ...(identity.workspaceLabel === undefined ? {} : { workspaceLabel: identity.workspaceLabel }),
       cookie, baseUrl: this.options.baseUrl,
     })
+    this.loginExpired = false
     return { outcome, status: signedIn(identity, true, this.options.computersUrl) }
   }
 
@@ -162,6 +171,7 @@ export class MuseAccountController {
    */
   async logout(): Promise<MuseAccountStatus> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
+    this.loginExpired = false
     if (stored === null) return { state: 'signed-out' }
     await this.options.gateway.signOut(stored.cookie)
     await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)

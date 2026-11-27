@@ -1039,6 +1039,7 @@ export const DE = {
   'Choose all that apply': 'Mehrfachauswahl möglich',
   'Dismiss question': 'Frage schließen',
   Dismiss: 'Schließen',
+  'Your sign-in expired. Sign in again.': 'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an.',
   Dismissed: 'Geschlossen',
   'Answered by message': 'Per Nachricht beantwortet',
   'Your answer': 'Deine Antwort',

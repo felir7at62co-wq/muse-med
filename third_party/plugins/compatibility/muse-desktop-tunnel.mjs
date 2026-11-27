@@ -102,6 +102,14 @@ class MuseTunnelClient extends CustomTunnelClient {
         if (ready && !this.signal.aborted) this._handleMessage(message)
       })
       ws.on('error', error => { if (!ready) reject(error) })
+      ws.on('unexpected-response', (_request, response) => {
+        response.resume()
+        // 401 and 403 refuse the saved login or its origin, so the same request cannot succeed; 429 and 5xx keep the backoff.
+        if (response.statusCode === 401 || response.statusCode === 403) { this.authenticationRejected = true; this.reportState('rejected') }
+        reject(new Error(`Desktop tunnel refused: HTTP ${response.statusCode}`))
+        // With this listener installed, ws no longer aborts the handshake itself.
+        ws.terminate()
+      })
       ws.on('close', code => {
         clearTimeout(deadline)
         this.signal.removeEventListener('abort', abort)

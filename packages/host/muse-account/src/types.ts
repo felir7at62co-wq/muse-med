@@ -286,7 +286,11 @@ export interface MuseAccountStatusRequest {
 
 /** Account identity available to the Settings page and the read-only MCP tool. */
 export type MuseAccountStatus =
-  | { readonly state: 'signed-out' }
+  | {
+    readonly state: 'signed-out'
+    /** Present when this Host removed the saved login because the gateway no longer accepted it; a new sign-in clears it. */
+    readonly expired?: true
+  }
   | {
     readonly state: 'signed-in'
     readonly username: string
@@ -581,6 +585,10 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'muse-account/session-changed'(): void
+    /** The account relay refused this Host's desktop connection; the account service then confirms the saved login once.
+     * @mode emit
+     */
+    'muse-account/desktop-refused'(): void
   }
 }
 

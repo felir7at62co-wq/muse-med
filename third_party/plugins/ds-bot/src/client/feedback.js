@@ -125,7 +125,16 @@ export function FeedbackPage({ actions, run, Section, Row }) {
 
 const TOAST_MS = 6000
 
-// One failure at a time, bottom center; a newer one replaces it.
+// Muse: a Muse account read announces a login the Host removed as expired once, until a read finds it
+// no longer expired. A failed read changes nothing.
+export function signInExpiry(result, announced) {
+  if (!result.ok) return { announced, toast: null }
+  const expired = result.value.state === 'signed-out' && result.value.expired === true
+  return { announced: expired, toast: expired && !announced ? { text: t('Your sign-in expired. Sign in again.'), token: Date.now(), target: 'account' } : null }
+}
+
+// One failure at a time, bottom center; a newer one replaces it. Its link opens the problem report,
+// or the account page for an expired sign-in (`target: 'account'`).
 export function ErrorToast({ useUi, actions }) {
   const toast = useUi(state => state.toast)
   const [leaving, setLeaving] = useState(false)
@@ -139,7 +148,8 @@ export function ErrorToast({ useUi, actions }) {
   if (!toast) return null
   return h('div', { className: 'bt-toast', role: 'alert', 'data-leaving': leaving || undefined },
     h('span', { className: 'bt-toast-text' }, toast.text),
-    h('button', { type: 'button', className: 'bt-toast-link', onClick: () => { actions.dismissToast(toast.token); actions.openSettings('feedback') } }, t('Details')),
+    h('button', { type: 'button', className: 'bt-toast-link', onClick: () => { actions.dismissToast(toast.token); actions.openSettings(toast.target === 'account' ? 'account' : 'feedback') } },
+      t(toast.target === 'account' ? 'Sign in' : 'Details')),
     h('button', { type: 'button', className: 'bt-icon-btn bt-toast-close', 'aria-label': t('Dismiss'), onClick: () => actions.dismissToast(toast.token) }, h(CloseIcon)))
 }
 

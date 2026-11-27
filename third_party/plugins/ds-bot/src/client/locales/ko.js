@@ -1039,6 +1039,7 @@ export const KO = {
   'Choose all that apply': '해당하는 항목 모두 선택',
   'Dismiss question': '질문 닫기',
   Dismiss: '닫기',
+  'Your sign-in expired. Sign in again.': '로그인이 만료되었습니다. 다시 로그인하세요.',
   Dismissed: '닫힘',
   'Answered by message': '메시지로 답변함',
   'Your answer': '내 답변',

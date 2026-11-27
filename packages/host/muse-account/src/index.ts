@@ -471,7 +471,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return { host: normalizeBindAddress(webServer.host), port, cookie }
       },
       onState: (state) => {
-        if (state === 'rejected') ctx.logger.warn('Muse desktop connection was rejected; verify your account and connected computer.')
+        if (state !== 'rejected') return
+        ctx.logger.warn('Muse desktop connection was rejected; verify your account and connected computer.')
+        ctx.emit('muse-account/desktop-refused')
       },
     })
     const owned = remote

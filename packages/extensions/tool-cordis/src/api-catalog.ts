@@ -6464,6 +6464,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'name', description: 'the configured `servers` key or registered name.' }, { name: 'status', description: 'the status now current for that server.' }],
   },
   {
+    name: 'muse-account/desktop-refused',
+    mode: 'emit',
+    signature: '\'muse-account/desktop-refused\'(): void',
+    summary: 'The account relay refused this Host\'s desktop connection; the account service then confirms the saved login once.',
+    description: 'The account relay refused this Host\'s desktop connection; the account service then confirms the saved login once.',
+    parameters: [],
+  },
+  {
     name: 'muse-account/session-changed',
     mode: 'emit',
     signature: '\'muse-account/session-changed\'(): void',
@@ -9365,7 +9373,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAccountStatus',
-    declaration: 'export type MuseAccountStatus = {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'signed-in\';\n    readonly username: string;\n    readonly verified: boolean;\n    readonly environment?: string;\n    readonly workspaceLabel?: string;\n    readonly admin?: boolean;\n    readonly adminUrl?: string;\n    readonly computersUrl?: string;\n};',
+    declaration: 'export type MuseAccountStatus = {\n    readonly state: \'signed-out\';\n    readonly expired?: true;\n} | {\n    readonly state: \'signed-in\';\n    readonly username: string;\n    readonly verified: boolean;\n    readonly environment?: string;\n    readonly workspaceLabel?: string;\n    readonly admin?: boolean;\n    readonly adminUrl?: string;\n    readonly computersUrl?: string;\n};',
   },
   {
     name: 'MuseAccountStatusRequest',

@@ -1027,6 +1027,7 @@ export const FR = {
   "Choose all that apply": "Plusieurs choix possibles",
   "Dismiss question": "Fermer la question",
   "Dismiss": "Fermer",
+  'Your sign-in expired. Sign in again.': 'Votre connexion a expiré. Reconnectez-vous.',
   "Dismissed": "Fermé",
   "Answered by message": "Répondu par message",
   "Your answer": "Votre réponse",

@@ -1027,6 +1027,7 @@ export const JA = {
   "Choose all that apply": "複数選択可",
   "Dismiss question": "質問を閉じる",
   "Dismiss": "閉じる",
+  'Your sign-in expired. Sign in again.': 'ログインの期限が切れました。再度ログインしてください。',
   "Dismissed": "閉じました",
   "Answered by message": "メッセージで回答済み",
   "Your answer": "あなたの回答",

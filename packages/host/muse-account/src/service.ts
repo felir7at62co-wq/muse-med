@@ -112,6 +112,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.generationRecords = options.generationRecords
     this.generation = options.generation
     this.videoBatches = options.videoBatches
+    ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
 
   /**
@@ -456,6 +457,17 @@ export class MuseAccountService extends TypertRemoteService {
     } catch (error) {
       throw remoteFailure(error)
     }
+  }
+
+  /**
+   * Confirm the saved login once after the gateway refused the desktop connection.
+   * A login the gateway no longer accepts is removed and reported as expired, which also detaches the connection and announces
+   * the account change; a login it still accepts stays saved and the refused connection stays stopped until the next sign-in or restart.
+   * A failed confirmation is logged and leaves the saved login unchanged.
+   */
+  private async confirmLoginAfterRejection(): Promise<void> {
+    try { await this.status({ verify: true }) }
+    catch (error) { this.logger.warn('Muse login could not be confirmed after the desktop connection was refused', error) }
   }
 
   /**
