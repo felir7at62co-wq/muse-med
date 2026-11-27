@@ -1,0 +1,10 @@
+version: 1
+scenario: muse-drama-connectors
+profile: headless
+composition: muse-drama-connectors
+recording: authored
+header:
+  class: muse-drama-connectors
+  pin: true
+workspace:
+  final: true
