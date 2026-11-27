@@ -41,7 +41,9 @@
     "src/douyin-tools.ts",
     "src/generation.ts",
     "src/generation-types.ts",
-    "src/generation-tools.ts"
+    "src/generation-tools.ts",
+    "src/video-batch.ts",
+    "src/video-tools.ts"
   ],
   "references": [
     {

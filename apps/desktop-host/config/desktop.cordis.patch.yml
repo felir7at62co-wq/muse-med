@@ -340,7 +340,9 @@
           load_workspace_dependencies: [Word, docx, Office, 文档处理, 工作间依赖]
           muse_skill_evolution: [技能进化, 技能学习, 经验复盘, 技能提案, 技能版本, 撤回技能]
           image_generate: [生图, 出图, 批量生图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图]
-          video_generate: [生视频, 出片, 视频生成, 镜头视频, 重出一版, 首帧]
+          video_generate: [生视频, 出片, 视频生成, 镜头视频, 重出一版, 首帧, 批量出片, 按集出片, 出片报价]
+          video_batch: [出片进度, 出片批次, 批次进度, 接着出, 续出, 停止出片]
+          video_settings: [视频参数, 视频模型, 出片参数, 清晰度, 画幅, 每镜秒数]
           video_upscale: [画质提升, 超分, 高清, 放大视频]
           subtitle_erase: [字幕擦除, 去字幕, 擦字幕]
           generation_job: [生成进度, 生成记录, 任务状态, 我生成的, 出图结果, 出片结果]
@@ -352,8 +354,8 @@
             tools: ['jubian_*']
           - id: generation
             title: 图片视频生成
-            description: 生图、生视频、画质提升、字幕擦除，按人记账；查看生成任务和结果。
-            tools: [image_generate, video_generate, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
+            description: 生图、按集批量出片、画质提升、字幕擦除，按人记账；每个 Bot 的视频参数；查看生成任务、出片批次和结果。
+            tools: [image_generate, video_generate, video_batch, video_settings, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
             description: 展示交互卡片、收集选择与表单，提交和查询本人的产品反馈。

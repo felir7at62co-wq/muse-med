@@ -1,0 +1,898 @@
+/**
+ * Video batches: a plan of many episodes' shots with the gateway's free estimate, a background runner that submits and
+ * follows every shot of a confirmed batch, the durable record under the account home, and the read model for tools and cards.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { readdir, readFile, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { z } from 'zod'
+import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import type {
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationRef, MuseGenerationRequestId, MuseVideoBatchCounts,
+  MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop,
+  MuseVideoBatchView, MuseVideoEstimateItem, MuseVideoRequest,
+} from './generation-types.ts'
+
+/** The gateway prices at most this many estimate entries per request. */
+const ESTIMATE_ITEMS = 200
+/** Longest time a changed batch waits before it is written. */
+const WRITE_DELAY_MS = 1000
+/** Rows `list` returns. */
+const LIST_LIMIT = 20
+/** Longest shot the gateway accepts, in seconds. */
+const MAX_SHOT_SECONDS = 60
+
+const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
+const batchIdPattern = /^vb[0-9a-f]{10}$/u
+const ref = z.string().regex(token).transform(value => brandString<MuseGenerationRef>(value))
+const jobId = z.string().regex(token).transform(value => brandString<MuseGenerationJobId>(value))
+const fen = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const ratio = z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'])
+const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
+  basis: z.string().optional() })
+const stop = z.object({
+  reason: z.enum(['failed', 'uncertain', 'over-estimate', 'stopped-by-person', 'interrupted']),
+  episode: z.string().optional(), shot: z.string().optional(), job_id: jobId.optional(), text: z.string().optional(),
+  hint: z.string().optional(),
+  alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
+    .optional(),
+})
+const shotRecord = z.object({
+  shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
+  refs: z.array(ref), files: z.array(z.string()), first_frame: ref.optional(), first_frame_file: z.string().optional(),
+  duration_sec: z.number().positive(), estimate_fen: fen.nullable(),
+  state: z.enum(['queued', 'running', 'done', 'failed', 'uncertain']),
+  /** Earlier failed attempts; the request key carries `-r<retries>` from the first retry on. */
+  retries: z.number().int().nonnegative(),
+  job_id: jobId.optional(),
+  uploaded: z.object({ refs: z.array(ref), first_frame: ref.optional() }).optional(),
+  outputs: z.array(z.object({ ref, sec: z.number().positive().optional() })).optional(),
+  cost: z.object({ fen: fen.nullable(), state: z.enum(['exact', 'estimated', 'unpriced']) }).optional(),
+  /** Known cost of earlier failed attempts. */
+  earlier_fen: fen,
+})
+const batchRecord = z.object({
+  version: z.literal(1),
+  batch_id: z.string().regex(batchIdPattern).transform(value => brandString<MuseVideoBatchId>(value)),
+  revision: z.number().int().nonnegative(),
+  state: z.enum(['awaiting', 'running', 'stopped', 'done', 'interrupted']),
+  session_id: z.string().nullable(), cwd: z.string().nullable(), project: z.string().nullable(),
+  params: z.object({ model: z.string().min(1), resolution: z.string().nullable(), ratio: ratio.nullable(), audio: z.boolean().nullable() }),
+  episodes: z.array(z.object({ episode: z.string().min(1).max(20), shots: z.array(shotRecord).min(1) })).min(1),
+  stop: stop.optional(),
+  created_at: z.string(), started_at: z.string(), finished_at: z.string().nullable(),
+  /** Whether the end notice reached the confirming conversation. */
+  notified: z.boolean(),
+})
+
+/** Durable record of one batch, kept as `<batch_id>.json`; Host-internal. */
+export type MuseVideoBatchRecord = z.infer<typeof batchRecord>
+type ShotRecord = MuseVideoBatchRecord['episodes'][number]['shots'][number]
+type EpisodeRecord = MuseVideoBatchRecord['episodes'][number]
+
+/** One shot as the agent planned it; references are checked here and working-folder files are uploaded when the batch starts. */
+export interface MuseVideoShotPlan {
+  readonly shot: string
+  readonly prompt: string
+  readonly refs?: readonly string[] | undefined
+  readonly files?: readonly string[] | undefined
+  readonly first_frame?: string | undefined
+  readonly first_frame_file?: string | undefined
+  readonly duration_sec?: number | undefined
+}
+
+/** One episode as the agent planned it. */
+export interface MuseVideoEpisodePlan {
+  readonly episode: string
+  readonly shots: readonly MuseVideoShotPlan[]
+}
+
+/** A new batch to plan: its identity, project label, parameters, default shot length and episodes. */
+export interface MuseVideoBatchPlanInput {
+  readonly batchId: MuseVideoBatchId
+  readonly project: string | null
+  readonly params: MuseVideoBatchParams
+  /** Seconds for a shot without its own `duration_sec`; `script` requires every shot to carry its own. */
+  readonly seconds: 'script' | number
+  readonly episodes: readonly MuseVideoEpisodePlan[]
+}
+
+/** Shots a confirmation is about, with the seconds and estimate they add up to. */
+export interface MuseVideoBatchPending {
+  readonly episodes: ReadonlyArray<{
+    readonly episode: string
+    readonly shots: number
+    readonly seconds: number
+    readonly estimate_fen: number | null
+  }>
+  readonly shots: number
+  readonly seconds: number
+  readonly estimate_fen: number | null
+  /** Shots among them that failed before and are submitted again. */
+  readonly retried: number
+}
+
+/** A batch as it would be after a start, quote or resume, priced but not saved; it is committed only if nothing changed meanwhile. */
+export interface MuseVideoBatchDraft {
+  readonly view: MuseVideoBatchView
+  /** The shots a start or resume submits. */
+  readonly pending: MuseVideoBatchPending
+  /** Parameters a resume changes, as `name: before → after` lines. */
+  readonly changes: readonly string[]
+  /** Whether some shot names working-folder files, which need the starting conversation's working folder. */
+  readonly needsFolder: boolean
+  /** Host-internal record the draft commits. */
+  readonly record: MuseVideoBatchRecord
+  /** Revision of the saved record the draft was made from; undefined for a batch not saved before. */
+  readonly base: number | undefined
+}
+
+/** The conversation that confirmed a start or resume, which receives the end notice, and its working folder. */
+export interface MuseVideoBatchOrigin {
+  readonly sessionId: string | undefined
+  readonly cwd: string | undefined
+}
+
+/** One row of `list`: a batch without its episodes. */
+export type MuseVideoBatchSummary = Omit<MuseVideoBatchView, 'episodes' | 'shots'>
+
+/** Gateway calls, uploads, Session notices, limits and background ownership of the runner. */
+export interface MuseVideoBatchOptions {
+  readonly client: Pick<MuseGenerationClient, 'videoEstimate' | 'submit' | 'job' | 'models'>
+  /** Folder holding one `<batch_id>.json` per batch. */
+  readonly folder: string
+  /** Most episodes in one batch. */
+  readonly maxEpisodes: number
+  /** Most shots in one batch. */
+  readonly maxShots: number
+  /** Shots of one batch submitted and not yet finished at once. */
+  readonly concurrency: number
+  /** Pause between two reads of a batch's in-flight jobs. */
+  readonly pollMs: number
+  /** Fraction by which spending may pass the estimate before the batch stops. */
+  readonly overrun: number
+  /** Upload one image named relative to a working folder; identical bytes reuse their reference. */
+  readonly upload: (cwd: string, path: string, signal: AbortSignal) => Promise<MuseGenerationRef>
+  /** Put the end notice into the confirming conversation; resolves whether it was delivered. */
+  readonly notify: (sessionId: string, text: string, summary: string) => Promise<boolean>
+  /** Run background work outside any initiating Agent. */
+  readonly detach: (operation: () => Promise<void>) => Promise<void>
+  readonly warn: (message: string, error: unknown) => void
+}
+
+/**
+ * Make a batch identity: random, or derived from the conversation and the agent's batch key so a repeated call names the
+ * same batch and its shots keep the same request keys.
+ * @param sessionId - The conversation of the call, when there is one.
+ * @param key - The agent's stable batch key.
+ * @returns `vb` and 10 hexadecimal digits.
+ */
+export function videoBatchId(sessionId: string | undefined, key?: string): MuseVideoBatchId {
+  const digits = key === undefined ? randomBytes(5).toString('hex')
+    : createHash('sha256').update(`${sessionId ?? ''}\n${key}`).digest('hex').slice(0, 10)
+  return brandString<MuseVideoBatchId>(`vb${digits}`)
+}
+
+/**
+ * Accept a batch identity the agent or a card named.
+ * @param value - The identity text.
+ * @returns The branded identity.
+ * @throws {MuseGenerationError} `invalid-input` for text that is not a batch identity.
+ */
+export function parseVideoBatchId(value: string): MuseVideoBatchId {
+  if (!batchIdPattern.test(value)) throw new MuseGenerationError('invalid-input', 'batch_id 是 video_generate 返回的 vb 开头编号。')
+  return brandString<MuseVideoBatchId>(value)
+}
+
+/**
+ * Check video parameters against the gateway's model list: the model must be listed, and resolution, ratio and sound must
+ * be among the model's own choices when the gateway names them.
+ * @param models - The gateway's video models.
+ * @param params - The parameters to check.
+ * @returns What is wrong, in a sentence for the person, or undefined.
+ */
+export function videoParamsProblem(models: readonly MuseGenerationModel[], params: MuseVideoBatchParams): string | undefined {
+  const model = models.find(entry => entry.id === params.model)
+  if (model === undefined) {
+    return `网关现在没有视频模型 ${params.model}。能用的：${models.map(entry => entry.id).join('、') || '没有'}。`
+  }
+  if (params.resolution !== null && model.resolutions !== undefined && !model.resolutions.includes(params.resolution)) {
+    return `${model.id} 没有 ${params.resolution}，可选 ${model.resolutions.join('、')}。`
+  }
+  if (params.ratio !== null && model.ratios !== undefined && !model.ratios.includes(params.ratio)) {
+    return `${model.id} 没有 ${params.ratio} 画幅，可选 ${model.ratios.join('、')}。`
+  }
+  if (params.audio === true && model.audio === false) return `${model.id} 不能带声音。`
+  return undefined
+}
+
+/**
+ * The shortest and longest shot a model takes, from the lengths the gateway lists for it.
+ * @param models - The gateway's video models.
+ * @param id - The model.
+ * @returns The range, or undefined when the gateway lists no lengths.
+ */
+export function videoDurationRange(models: readonly MuseGenerationModel[], id: string): { min: number; max: number } | undefined {
+  const durations = models.find(entry => entry.id === id)?.durations
+  return durations === undefined || durations.length === 0 ? undefined : { min: Math.min(...durations), max: Math.max(...durations) }
+}
+
+const round = (value: number): number => Math.round(value * 1000) / 1000
+const yuan = (amount: number): string => (amount / 100).toFixed(2)
+const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
+const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
+  values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+/** What a shot has cost so far: its job's reported cost and earlier failed attempts. */
+const spentOf = (shot: ShotRecord): number => (shot.cost?.fen ?? 0) + shot.earlier_fen
+/** Gateway text without any link, for a stop reason the person and the model read. */
+const unlinked = (text: string): string => text.replace(/https?:\/\/\S+/gu, '…').slice(0, 320)
+
+function counts(shots: readonly ShotRecord[]): MuseVideoBatchCounts {
+  const of = (state: ShotRecord['state']) => shots.filter(shot => shot.state === state).length
+  return { shots: shots.length, seconds: round(shots.reduce((total, shot) => total + shot.duration_sec, 0)),
+    done: of('done'), running: of('running'), queued: of('queued'), failed: of('failed'), uncertain: of('uncertain') }
+}
+
+function episodeRow(episode: EpisodeRecord): MuseVideoBatchEpisode {
+  return { episode: episode.episode, ...counts(episode.shots), estimate_fen: sumOrNull(episode.shots.map(shot => shot.estimate_fen)),
+    spent_fen: episode.shots.reduce((total, shot) => total + spentOf(shot), 0) }
+}
+
+function shotRow(shot: ShotRecord): MuseVideoBatchShot {
+  return { shot: shot.shot, seq: shot.seq, state: shot.state, ...(shot.job_id === undefined ? {} : { job_id: shot.job_id }),
+    seconds: shot.duration_sec,
+    ...(shot.outputs === undefined ? {} : { outputs: shot.outputs.map(output => ({ ref: output.ref,
+      ...(output.sec === undefined ? {} : { sec: output.sec }) })) }),
+    ...(shot.cost?.fen === undefined || shot.cost.fen === null ? {} : { cost_fen: shot.cost.fen }) }
+}
+
+function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
+  const all = shotsOf(record).map(entry => entry.shot)
+  const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
+  const spent = all.reduce((total, shot) => total + spentOf(shot), 0)
+  const running = all.some(shot => shot.state === 'running')
+  const exact = all.every(shot => shot.state !== 'done' || (shot.cost?.state === 'exact' && shot.cost.fen !== null))
+  return {
+    batch_id: record.batch_id, state: record.state, project: record.project, params: { ...record.params },
+    totals: { episodes: record.episodes.length, ...counts(all) },
+    estimate: { fen: estimate, yuan: estimate === null ? null : yuan(estimate), state: estimate === null ? 'unpriced' : 'estimated' },
+    spent: { fen: spent, yuan: yuan(spent), state: running ? 'running' : exact ? 'final' : 'partly-unpriced' },
+    ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
+    started_at: record.started_at, finished_at: record.finished_at,
+  }
+}
+
+/**
+ * The read model of one batch record.
+ * @param record - The batch.
+ * @param episode - An episode label whose shots are listed one by one.
+ * @returns The view; it carries identifiers and references only.
+ */
+function batchView(record: MuseVideoBatchRecord, episode?: string): MuseVideoBatchView {
+  const { totals, ...rest } = summary(record)
+  const chosen = episode === undefined ? undefined : record.episodes.find(entry => entry.episode === episode)
+  if (episode !== undefined && chosen === undefined) throw new MuseGenerationError('invalid-input', `这一批没有「${episode}」这一集。`)
+  return { batch_id: rest.batch_id, state: rest.state, project: rest.project, params: rest.params,
+    episodes: record.episodes.map(episodeRow), totals, estimate: rest.estimate, spent: rest.spent,
+    ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, finished_at: rest.finished_at,
+    ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
+}
+
+function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
+  const episodes = record.episodes.map((episode) => {
+    const queued = episode.shots.filter(shot => shot.state === 'queued')
+    return { episode: episode.episode, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
+      estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)) }
+  }).filter(episode => episode.shots > 0)
+  const queued = shotsOf(record).map(entry => entry.shot).filter(shot => shot.state === 'queued')
+  return { episodes, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
+    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: queued.filter(shot => shot.retries > 0).length }
+}
+
+/** Split one estimate entry's price over its shots in whole fen; an unknown price leaves each shot unknown. */
+function share(amount: number | null, shots: readonly ShotRecord[]): void {
+  const base = amount === null ? 0 : Math.floor(amount / shots.length), extra = amount === null ? 0 : amount % shots.length
+  shots.forEach((shot, index) => { shot.estimate_fen = amount === null ? null : base + (index < extra ? 1 : 0) })
+}
+
+function jobCost(job: MuseGenerationJob): NonNullable<ShotRecord['cost']> {
+  return job.cost === undefined ? { fen: null, state: 'unpriced' } : { fen: job.cost.fen, state: job.cost.state }
+}
+
+/** Short fixed account of a failure that has no gateway sentence. */
+function failureText(error: unknown): string {
+  if (!(error instanceof MuseGenerationError)) return '出片后台出错。'
+  if (error.reason !== undefined) return unlinked(error.reason)
+  const texts: Partial<Record<MuseGenerationError['code'], string>> = {
+    'quota-exhausted': '生成额度用完了。', 'upstream-unavailable': '供应商暂时不可用。', 'invalid-input': '网关不接受这个镜头。',
+    'sign-in-required': 'Muse 登录失效了。', uncertain: '提交后没有拿到明确回答，可能已经受理。', 'request-conflict': '这个镜头的提交编号已用于别的内容。',
+    'upload-failed': '本机文件上传失败。', 'file-too-large': '本机文件太大。',
+  }
+  return texts[error.code] ?? `没有完成（${error.code}）。`
+}
+
+/** Pending write of one batch file: the debounce timer and the chain of writes. */
+interface Writer {
+  timer: ReturnType<typeof setTimeout> | undefined
+  chain: Promise<void>
+}
+
+/**
+ * This Host's video batches: durable records under the account home, the background runner of each confirmed batch, and
+ * the read model. A batch found running when the Host starts, or running when it unloads, becomes `interrupted`.
+ */
+export class MuseVideoBatches {
+  private readonly records = new Map<string, MuseVideoBatchRecord>()
+  /** Batches whose runner submits or follows shots; they become interrupted at unload. */
+  private readonly live = new Map<string, MuseVideoBatchRecord>()
+  /** Every runner until it settled, including one that is writing its end or telling its conversation. */
+  private readonly tasks = new Set<Promise<void>>()
+  private readonly writers = new Map<string, Writer>()
+  private readonly lifetime = new AbortController()
+  private closed = false
+
+  /** @param options - Gateway calls, uploads, notices, folder, limits and background ownership. */
+  constructor(private readonly options: MuseVideoBatchOptions) {}
+
+  /**
+   * Read every saved batch; one that was running when the Host stopped becomes `interrupted`.
+   * @returns Completion after every readable record is held and every interrupted one is written.
+   */
+  async load(): Promise<void> {
+    let names: string[]
+    try { names = await readdir(this.options.folder) }
+    catch (_error) {
+      // No batch was saved yet, or the folder cannot be read: there is nothing to take over.
+      return
+    }
+    for (const name of names.filter(entry => /^vb[0-9a-f]{10}\.json$/u.test(entry)).sort()) {
+      let record: MuseVideoBatchRecord
+      try { record = batchRecord.parse(JSON.parse(await readFile(join(this.options.folder, name), 'utf8'))) }
+      catch (error) { this.options.warn(`muse-account: video batch ${name} is unreadable and was left as it is`, error); continue }
+      this.records.set(record.batch_id, record)
+      if (record.state === 'running') {
+        record.state = 'interrupted'
+        record.stop ??= { reason: 'interrupted' }
+        await this.flush(record)
+      }
+    }
+  }
+
+  /**
+   * Stop polling and submitting; every running batch becomes `interrupted` and every record is written.
+   * @returns Completion after the runners settled and the files were written.
+   */
+  async dispose(): Promise<void> {
+    this.closed = true
+    this.lifetime.abort()
+    await Promise.allSettled([...this.tasks])
+    const unwritten = new Set(this.live.values())
+    for (const record of unwritten) {
+      record.state = 'interrupted'
+      record.stop ??= { reason: 'interrupted' }
+    }
+    this.live.clear()
+    for (const [batchId, writer] of this.writers) {
+      const record = this.records.get(batchId)
+      if (writer.timer !== undefined && record !== undefined) unwritten.add(record)
+    }
+    await Promise.allSettled([...unwritten].map(async (record) => { await this.flush(record) }))
+    await Promise.allSettled([...this.writers.values()].map(writer => writer.chain))
+  }
+
+  /**
+   * Read one batch.
+   * @param batchId - The batch.
+   * @param episode - An episode label whose shots are listed one by one.
+   * @returns The read model: identifiers and references only.
+   * @throws {MuseGenerationError} `not-found` for an unknown batch, `invalid-input` for an unknown episode.
+   */
+  view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView {
+    return batchView(this.find(batchId), episode)
+  }
+
+  /**
+   * This Host's batches, awaiting ones included, newest first.
+   * @returns At most 20 rows without episodes.
+   */
+  list(): MuseVideoBatchSummary[] {
+    return [...this.records.values()]
+      .sort((left, right) => right.created_at.localeCompare(left.created_at) || right.batch_id.localeCompare(left.batch_id))
+      .slice(0, LIST_LIMIT).map(summary)
+  }
+
+  /**
+   * The gateway's video models with prices, status and choices.
+   * @param signal - Caller cancellation.
+   * @returns The models.
+   */
+  async models(signal?: AbortSignal): Promise<readonly MuseGenerationModel[]> {
+    return (await this.options.client.models(signal)).video.models
+  }
+
+  /**
+   * Recompute an awaiting batch with scalar edits, without saving or asking.
+   * @param batchId - The awaiting batch.
+   * @param edits - Parameters and an episode range.
+   * @param signal - Caller cancellation.
+   * @returns The view the batch would have.
+   */
+  async estimate(batchId: MuseVideoBatchId, edits: MuseVideoBatchEdits, signal?: AbortSignal): Promise<MuseVideoBatchView> {
+    return (await this.edit(batchId, edits, signal)).view
+  }
+
+  /**
+   * Plan and price a new batch, or a new plan for an awaiting batch with the same identity.
+   * @param input - Identity, project, parameters, default shot length and episodes.
+   * @param signal - Caller cancellation.
+   * @returns The priced draft.
+   * @throws {MuseGenerationError} `invalid-input` for a plan outside the limits or the model's choices, or an identity already started.
+   */
+  async plan(input: MuseVideoBatchPlanInput, signal?: AbortSignal): Promise<MuseVideoBatchDraft> {
+    const existing = this.records.get(input.batchId)
+    if (existing !== undefined && existing.state !== 'awaiting') {
+      throw new MuseGenerationError('invalid-input', `这个 batch_key 已经开过批次 ${existing.batch_id}（${existing.state}）：用 video_batch get 看进度，或 video_batch resume 接着出。`)
+    }
+    const { episodes } = input
+    if (episodes.length === 0 || episodes.length > this.options.maxEpisodes) {
+      throw new MuseGenerationError('invalid-input', `一批要有 1–${this.options.maxEpisodes} 集。`)
+    }
+    const total = episodes.reduce((sum, episode) => sum + episode.shots.length, 0)
+    if (total > this.options.maxShots) throw new MuseGenerationError('invalid-input', `一批最多 ${this.options.maxShots} 个镜头，这次有 ${total} 个。`)
+    const labels = new Set<string>()
+    let seq = 0
+    const planned: EpisodeRecord[] = episodes.map((episode) => {
+      if (episode.episode.trim() === '' || episode.episode.length > 20) throw new MuseGenerationError('invalid-input', '集名要有，最多 20 个字。')
+      if (labels.has(episode.episode)) throw new MuseGenerationError('invalid-input', `「${episode.episode}」出现了两次，集名要各不相同。`)
+      labels.add(episode.episode)
+      if (episode.shots.length === 0) throw new MuseGenerationError('invalid-input', `「${episode.episode}」没有镜头。`)
+      return { episode: episode.episode, shots: episode.shots.map(shot => this.shotRecord(episode.episode, shot, ++seq, input.seconds)) }
+    })
+    const now = new Date().toISOString()
+    const record: MuseVideoBatchRecord = { version: 1, batch_id: input.batchId, revision: existing?.revision ?? 0, state: 'awaiting',
+      session_id: null, cwd: null, project: input.project, params: { ...input.params }, episodes: planned, created_at: now,
+      started_at: now, finished_at: null, notified: false }
+    await this.checkParams(record, signal)
+    await this.price(record, () => true, signal)
+    return this.draft(record, existing?.revision, [])
+  }
+
+  /**
+   * Apply scalar edits to an awaiting batch and price it again, without saving.
+   * @param batchId - The awaiting batch.
+   * @param edits - Parameters and an episode range in plan order.
+   * @param signal - Caller cancellation.
+   * @returns The priced draft.
+   */
+  async edit(batchId: MuseVideoBatchId, edits: MuseVideoBatchEdits, signal?: AbortSignal): Promise<MuseVideoBatchDraft> {
+    const saved = this.find(batchId)
+    if (saved.state !== 'awaiting') {
+      throw new MuseGenerationError('invalid-input', `批次 ${batchId} 已经开始过（${saved.state}），不能再开一次；接着出用 video_batch resume。`)
+    }
+    const record = structuredClone(saved)
+    record.params = this.edited(record.params, edits)
+    const index = (label: string | undefined, fallback: number) => {
+      if (label === undefined) return fallback
+      const found = record.episodes.findIndex(episode => episode.episode === label)
+      if (found < 0) throw new MuseGenerationError('invalid-input', `这一批没有「${label}」这一集。`)
+      return found
+    }
+    const from = index(edits.from_episode, 0), to = index(edits.to_episode, record.episodes.length - 1)
+    if (from > to) throw new MuseGenerationError('invalid-input', `「${edits.from_episode ?? ''}」在「${edits.to_episode ?? ''}」后面。`)
+    record.episodes = record.episodes.slice(from, to + 1)
+    await this.checkParams(record, signal)
+    await this.price(record, () => true, signal)
+    return this.draft(record, saved.revision, [])
+  }
+
+  /**
+   * Plan the rest of a stopped or interrupted batch: shots never submitted keep their keys, shots that definitely failed get
+   * a new key, uncertain shots stay as they are, and shots still in flight are followed. The rest is priced again.
+   * @param batchId - The stopped or interrupted batch.
+   * @param edits - Parameters for the remaining shots.
+   * @param signal - Caller cancellation.
+   * @returns The priced draft with what changed.
+   */
+  async replan(batchId: MuseVideoBatchId, edits: MuseVideoBatchEdits, signal?: AbortSignal): Promise<MuseVideoBatchDraft> {
+    const saved = this.find(batchId)
+    if (saved.state === 'awaiting') throw new MuseGenerationError('invalid-input', `批次 ${batchId} 还没开始，用 video_generate batch_id 开始。`)
+    if (saved.state === 'running') throw new MuseGenerationError('invalid-input', `批次 ${batchId} 还在出，不用接着出。`)
+    if (saved.state === 'done') throw new MuseGenerationError('invalid-input', `批次 ${batchId} 已经全部出完。`)
+    if (edits.from_episode !== undefined || edits.to_episode !== undefined) {
+      throw new MuseGenerationError('invalid-input', 'resume 接着出剩下的全部镜头，不能选集。')
+    }
+    const record = structuredClone(saved)
+    record.params = this.edited(record.params, edits)
+    for (const { shot } of shotsOf(record)) {
+      if (shot.state !== 'failed') continue
+      shot.earlier_fen = spentOf(shot)
+      shot.retries += 1
+      shot.state = 'queued'
+      delete shot.job_id
+      delete shot.cost
+      delete shot.outputs
+    }
+    const shown = (value: string | boolean | null) => value === null ? '默认' : value === true ? '带声音' : value === false ? '不带声音' : value
+    const names: ReadonlyArray<[keyof MuseVideoBatchParams, string]> = [['model', '模型'], ['resolution', '清晰度'], ['ratio', '画幅'],
+      ['audio', '声音']]
+    const changes = names.filter(([key]) => record.params[key] !== saved.params[key])
+      .map(([key, name]) => `${name} ${shown(saved.params[key])} → ${shown(record.params[key])}`)
+    if (changes.length > 0) await this.checkParams(record, signal)
+    await this.price(record, shot => shot.state === 'queued', signal)
+    return this.draft(record, saved.revision, changes)
+  }
+
+  /**
+   * Save a draft as an awaiting batch; nothing is asked, uploaded or submitted.
+   * @param draft - A draft from `plan`.
+   * @returns The saved batch's view.
+   */
+  async quote(draft: MuseVideoBatchDraft): Promise<MuseVideoBatchView> {
+    const record = this.commit(draft)
+    await this.flush(record)
+    return batchView(record)
+  }
+
+  /**
+   * Save a confirmed draft as running and start its runner.
+   * @param draft - A draft from `plan`, `edit` or `replan` the person confirmed.
+   * @param origin - The confirming conversation and its working folder.
+   * @returns The batch's view at its start.
+   */
+  async start(draft: MuseVideoBatchDraft, origin: MuseVideoBatchOrigin): Promise<MuseVideoBatchView> {
+    if (draft.needsFolder && draft.record.cwd === null && origin.cwd === undefined) {
+      throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
+    }
+    const record = this.commit(draft)
+    const now = new Date().toISOString()
+    if (draft.base === undefined || draft.record.state === 'awaiting') record.started_at = now
+    record.state = 'running'
+    record.session_id = origin.sessionId ?? record.session_id
+    record.cwd ??= origin.cwd ?? null
+    record.finished_at = null
+    record.notified = false
+    delete record.stop
+    await this.flush(record)
+    this.launch(record)
+    return batchView(record)
+  }
+
+  /**
+   * Stop a batch. An awaiting batch is dropped; a running one stops submitting while its in-flight shots are followed to
+   * their end; an interrupted one has its in-flight shots followed without submitting anything.
+   * @param batchId - The batch.
+   * @returns `dropped`, or the batch's view.
+   */
+  async stop(batchId: MuseVideoBatchId): Promise<'dropped' | MuseVideoBatchView> {
+    const record = this.find(batchId)
+    if (record.state === 'awaiting') {
+      this.records.delete(batchId)
+      const writer = this.writers.get(batchId)
+      if (writer !== undefined) { clearTimeout(writer.timer); await writer.chain }
+      this.writers.delete(batchId)
+      try { await unlink(this.file(batchId)) }
+      catch (_error) { /* An awaiting batch whose file is already gone is dropped all the same. */ }
+      return 'dropped'
+    }
+    if (record.state === 'running' || record.state === 'interrupted') {
+      record.revision += 1
+      if (record.stop?.reason === 'interrupted') delete record.stop
+      this.halt(record, { reason: 'stopped-by-person' })
+      const follow = record.state === 'interrupted'
+      if (follow) {
+        record.state = 'running'
+        record.notified = false
+      }
+      await this.flush(record)
+      if (follow) this.launch(record)
+    }
+    return batchView(record)
+  }
+
+  private find(batchId: MuseVideoBatchId): MuseVideoBatchRecord {
+    const record = this.records.get(batchId)
+    if (record === undefined) throw new MuseGenerationError('not-found', `没有批次 ${batchId}。`)
+    return record
+  }
+
+  private file(batchId: string): string {
+    return join(this.options.folder, `${batchId}.json`)
+  }
+
+  private shotRecord(episode: string, plan: MuseVideoShotPlan, seq: number, seconds: 'script' | number): ShotRecord {
+    const where = `「${episode}」的「${plan.shot}」`
+    if (plan.shot.trim() === '' || plan.shot.length > 40) throw new MuseGenerationError('invalid-input', `「${episode}」有镜头名为空或超过 40 个字。`)
+    if (plan.prompt.trim() === '') throw new MuseGenerationError('invalid-input', `${where}没有提示词。`)
+    if (plan.first_frame !== undefined && plan.first_frame_file !== undefined) {
+      throw new MuseGenerationError('invalid-input', `${where}的首帧只能给编号或文件其中一个。`)
+    }
+    const duration = plan.duration_sec ?? (seconds === 'script' ? undefined : seconds)
+    if (duration === undefined) {
+      throw new MuseGenerationError('invalid-input', `${where}没有时长：照镜头脚本填 duration_sec，或在视频参数里定一个固定秒数。`)
+    }
+    if (!(duration > 0 && duration <= MAX_SHOT_SECONDS)) {
+      throw new MuseGenerationError('invalid-input', `${where}的时长要在 0–${MAX_SHOT_SECONDS} 秒之间。`)
+    }
+    const reference = (value: string) => {
+      if (!token.test(value)) throw new MuseGenerationError('invalid-input', `${where}的参考编号格式不对。`)
+      return brandString<MuseGenerationRef>(value)
+    }
+    return { shot: plan.shot, seq, prompt: plan.prompt, refs: (plan.refs ?? []).map(reference), files: [...(plan.files ?? [])],
+      ...(plan.first_frame === undefined ? {} : { first_frame: reference(plan.first_frame) }),
+      ...(plan.first_frame_file === undefined ? {} : { first_frame_file: plan.first_frame_file }),
+      duration_sec: duration, estimate_fen: null, state: 'queued', retries: 0, earlier_fen: 0 }
+  }
+
+  private edited(params: MuseVideoBatchParams, edits: MuseVideoBatchEdits): MuseVideoBatchParams {
+    return { model: edits.model ?? params.model, resolution: edits.resolution ?? params.resolution,
+      ratio: edits.ratio ?? params.ratio, audio: edits.audio ?? params.audio }
+  }
+
+  /** Check the parameters and the length of every shot to be submitted against the gateway's model list. */
+  private async checkParams(record: MuseVideoBatchRecord, signal: AbortSignal | undefined): Promise<void> {
+    const models = await this.models(signal)
+    const problem = videoParamsProblem(models, record.params)
+    if (problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
+    const range = videoDurationRange(models, record.params.model)
+    if (range === undefined) return
+    const outside = shotsOf(record).find(({ shot }) => shot.state === 'queued' && (shot.duration_sec < range.min || shot.duration_sec > range.max))
+    if (outside !== undefined) {
+      throw new MuseGenerationError('invalid-input', `${record.params.model} 每镜 ${range.min}–${range.max} 秒，「${outside.episode.episode}」的「${outside.shot.shot}」是 ${outside.shot.duration_sec} 秒。`)
+    }
+  }
+
+  /** Price the chosen shots with the gateway's free estimate, grouped per episode by length. */
+  private async price(record: MuseVideoBatchRecord, include: (shot: ShotRecord) => boolean,
+    signal: AbortSignal | undefined): Promise<void> {
+    const { params } = record
+    const groups: Array<{ readonly shots: ShotRecord[]; readonly item: MuseVideoEstimateItem }> = []
+    for (const episode of record.episodes) {
+      const byLength = new Map<number, ShotRecord[]>()
+      for (const shot of episode.shots.filter(include)) byLength.set(shot.duration_sec, [...(byLength.get(shot.duration_sec) ?? []), shot])
+      for (const [duration, shots] of byLength) {
+        groups.push({ shots, item: { model: params.model, ...(params.resolution === null ? {} : { resolution: params.resolution }),
+          ...(params.ratio === null ? {} : { ratio: params.ratio }), duration_sec: duration, shots: shots.length } })
+      }
+    }
+    for (let start = 0; start < groups.length; start += ESTIMATE_ITEMS) {
+      const chunk = groups.slice(start, start + ESTIMATE_ITEMS)
+      const answer = await this.options.client.videoEstimate(chunk.map(group => group.item), signal)
+      if (answer.items.length !== chunk.length) throw new MuseGenerationError('invalid-response')
+      chunk.forEach((group, index) => { share(answer.items[index]?.fen ?? null, group.shots) })
+    }
+  }
+
+  private draft(record: MuseVideoBatchRecord, base: number | undefined, changes: readonly string[]): MuseVideoBatchDraft {
+    return { view: batchView(record), pending: pendingOf(record), changes, record, base,
+      needsFolder: shotsOf(record).some(({ shot }) => shot.state === 'queued' && shot.uploaded === undefined
+        && (shot.files.length > 0 || shot.first_frame_file !== undefined)) }
+  }
+
+  /** Take a draft as the saved record, unless the saved batch changed or appeared since the draft was made. */
+  private commit(draft: MuseVideoBatchDraft): MuseVideoBatchRecord {
+    if (this.closed) throw new MuseGenerationError('unavailable')
+    const current = this.records.get(draft.record.batch_id)
+    if (current?.revision !== draft.base || (current !== undefined && current.state !== draft.record.state)) {
+      throw new MuseGenerationError('invalid-input', `批次 ${draft.record.batch_id} 在确认期间变了，没有提交；重新看一下再确认。`)
+    }
+    const record = structuredClone(draft.record)
+    record.revision = (current?.revision ?? 0) + 1
+    this.records.set(record.batch_id, record)
+    return record
+  }
+
+  /** Record the first reason a batch stops submitting; later reasons are not kept. */
+  private halt(record: MuseVideoBatchRecord, reason: MuseVideoBatchStop): void {
+    if (record.stop === undefined) {
+      const { text, alternatives, ...where } = reason
+      record.stop = { ...where, ...(text === undefined ? {} : { text: unlinked(text) }),
+        ...(alternatives === undefined ? {} : { alternatives: structuredClone([...alternatives]) }) }
+    }
+    this.touch(record)
+  }
+
+  private launch(record: MuseVideoBatchRecord): void {
+    this.live.set(record.batch_id, record)
+    const task = this.options.detach(async () => { await this.drive(record) })
+      .catch((error: unknown) => { this.options.warn(`muse-account: the runner of video batch ${record.batch_id} failed`, error) })
+    this.tasks.add(task)
+    void task.finally(() => { this.tasks.delete(task) })
+  }
+
+  /** Upload, submit in plan order within the concurrency, follow in-flight jobs, and end the batch when nothing is in flight. */
+  private async drive(record: MuseVideoBatchRecord): Promise<void> {
+    const signal = this.lifetime.signal
+    try {
+      await this.uploadFiles(record, signal)
+      for (;;) {
+        await this.fill(record, signal)
+        if (!shotsOf(record).some(({ shot }) => shot.state === 'running')) break
+        await sleep(this.options.pollMs, undefined, { signal })
+        await this.follow(record, signal)
+      }
+    } catch (error) {
+      if (signal.aborted) return
+      this.options.warn(`muse-account: video batch ${record.batch_id} stopped after an unexpected failure`, error)
+      this.halt(record, { reason: 'failed', text: failureText(error) })
+    }
+    await this.finish(record)
+  }
+
+  private async uploadFiles(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
+    const waiting = shotsOf(record).filter(({ shot }) => shot.state === 'queued' && shot.uploaded === undefined
+      && (shot.files.length > 0 || shot.first_frame_file !== undefined))
+    const queue = waiting.values()
+    const worker = async () => {
+      for (const { episode, shot } of queue) {
+        if (record.stop !== undefined) return
+        try {
+          const cwd = record.cwd
+          if (cwd === null) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
+          const refs: MuseGenerationRef[] = []
+          for (const path of shot.files) refs.push(await this.options.upload(cwd, path, signal))
+          const first = shot.first_frame_file === undefined ? undefined : await this.options.upload(cwd, shot.first_frame_file, signal)
+          shot.uploaded = { refs, ...(first === undefined ? {} : { first_frame: first }) }
+          this.touch(record)
+        } catch (error) {
+          signal.throwIfAborted()
+          shot.state = 'failed'
+          this.halt(record, { reason: 'failed', episode: episode.episode, shot: shot.shot, text: failureText(error) })
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(this.options.concurrency, waiting.length) }, worker))
+  }
+
+  /** Submit queued shots in plan order until the concurrency is full, the batch stops or nothing is queued. */
+  private async fill(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
+    while (record.stop === undefined) {
+      const all = shotsOf(record)
+      if (all.filter(({ shot }) => shot.state === 'running').length >= this.options.concurrency) return
+      const next = all.find(({ shot }) => shot.state === 'queued')
+      if (next === undefined) return
+      await this.submit(record, next.episode, next.shot, signal)
+    }
+  }
+
+  private async submit(record: MuseVideoBatchRecord, episode: EpisodeRecord, shot: ShotRecord, signal: AbortSignal): Promise<void> {
+    const { params } = record
+    const refs = [...shot.refs, ...(shot.uploaded?.refs ?? [])]
+    const first = shot.first_frame ?? shot.uploaded?.first_frame
+    const body: MuseVideoRequest = { prompt: shot.prompt, ...(refs.length === 0 ? {} : { refs }),
+      ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
+      ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
+      ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }) }
+    const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
+    try {
+      const receipt = await this.options.client.submit('video', key, body, true, signal)
+      shot.state = 'running'
+      shot.job_id = receipt.job_id
+    } catch (error) {
+      signal.throwIfAborted()
+      // A refusal the gateway names was not accepted, so the same key is sent again after the wait it asked for.
+      if (error instanceof MuseGenerationError && error.code === 'rate-limited') {
+        await sleep(error.retryAfter === undefined ? this.options.pollMs : error.retryAfter * 1000, undefined, { signal })
+        return
+      }
+      const uncertain = error instanceof MuseGenerationError && error.code === 'uncertain'
+      shot.state = uncertain ? 'uncertain' : 'failed'
+      const gateway = error instanceof MuseGenerationError ? error : undefined
+      this.halt(record, { reason: uncertain ? 'uncertain' : 'failed', episode: episode.episode, shot: shot.shot, text: failureText(error),
+        ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
+        ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }) })
+    }
+    this.touch(record)
+  }
+
+  /** Read every in-flight job once; a read that fails is tried again at the next poll. */
+  private async follow(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
+    for (const { episode, shot } of shotsOf(record)) {
+      if (shot.state !== 'running' || shot.job_id === undefined) continue
+      let job: MuseGenerationJob
+      try { job = await this.options.client.job(shot.job_id, signal) }
+      catch (_error) { signal.throwIfAborted(); continue }
+      const where = { episode: episode.episode, shot: shot.shot, job_id: shot.job_id }
+      switch (job.state) {
+        case 'queued': case 'running': continue
+        case 'done':
+          shot.state = 'done'
+          shot.outputs = job.outputs.map(output => ({ ref: output.ref, ...(output.sec === undefined ? {} : { sec: output.sec }) }))
+          shot.cost = jobCost(job)
+          break
+        case 'failed': case 'canceled':
+          shot.state = 'failed'
+          shot.cost = jobCost(job)
+          this.halt(record, { reason: 'failed', ...where, text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
+            ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
+            ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })
+          break
+        case 'uncertain':
+          shot.state = 'uncertain'
+          this.halt(record, { reason: 'uncertain', ...where, text: unlinked(job.error?.text ?? '网关不确定供应商是否受理了这个镜头。') })
+          break
+      }
+      this.touch(record)
+    }
+    this.checkOverrun(record)
+  }
+
+  /** Stop when what was spent plus the estimate of what is in flight passes the estimate by more than the allowed share. */
+  private checkOverrun(record: MuseVideoBatchRecord): void {
+    const all = shotsOf(record).map(entry => entry.shot)
+    const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
+    if (estimate === null) return
+    const spent = all.reduce((total, shot) => total + (shot.state === 'done' && shot.cost?.fen === null ? shot.estimate_fen ?? 0 : 0)
+      + spentOf(shot), 0)
+    const flying = all.reduce((total, shot) => total + (shot.state === 'running' ? shot.estimate_fen ?? 0 : 0), 0)
+    if (spent + flying > estimate * (1 + this.options.overrun)) {
+      this.halt(record, { reason: 'over-estimate',
+        text: `已花 ¥${yuan(spent)}，加上在出的镜头预计 ¥${yuan(flying)}，超过了预计 ¥${yuan(estimate)} 的 ${Math.round(this.options.overrun * 100)}%。` })
+    }
+  }
+
+  /** End a batch with nothing in flight, write it, and tell the confirming conversation once. */
+  private async finish(record: MuseVideoBatchRecord): Promise<void> {
+    if (this.lifetime.signal.aborted) return
+    const all = shotsOf(record)
+    record.state = all.every(({ shot }) => shot.state === 'done') ? 'done' : 'stopped'
+    if (record.state === 'stopped' && record.stop === undefined) {
+      const uncertain = all.find(({ shot }) => shot.state === 'uncertain')
+      record.stop = { reason: 'uncertain', ...(uncertain === undefined ? {} : { episode: uncertain.episode.episode, shot: uncertain.shot.shot }) }
+    }
+    record.finished_at = new Date().toISOString()
+    this.live.delete(record.batch_id)
+    await this.flush(record)
+    if (record.notified || record.session_id === null) return
+    const done = all.filter(({ shot }) => shot.state === 'done').length
+    const where = record.stop?.episode === undefined ? '' : ` at episode ${record.stop.episode}${record.stop.shot === undefined ? '' : ` shot ${record.stop.shot}`}`
+    const text = `Video batch ${record.batch_id} ${record.state === 'done' ? 'finished' : 'stopped'}: ${done} of ${all.length} shots done`
+      + `${record.stop === undefined ? '' : `; stop reason ${record.stop.reason}${where}`}. Read it with video_batch get before telling the person.`
+    try {
+      record.notified = await this.options.notify(record.session_id, text, `Video batch ${record.batch_id} ${record.state}`)
+    } catch (error) {
+      this.options.warn(`muse-account: the end of video batch ${record.batch_id} could not be told to its conversation`, error)
+    }
+    if (record.notified) await this.flush(record)
+  }
+
+  /** Write a changed batch within the debounce delay. */
+  private touch(record: MuseVideoBatchRecord): void {
+    const writer = this.writerOf(record.batch_id)
+    if (this.closed || writer.timer !== undefined) return
+    writer.timer = setTimeout(() => {
+      writer.timer = undefined
+      void this.write(record)
+    }, WRITE_DELAY_MS)
+    writer.timer.unref()
+  }
+
+  /** Write a batch now, after any write already under way. */
+  private async flush(record: MuseVideoBatchRecord): Promise<void> {
+    const writer = this.writerOf(record.batch_id)
+    clearTimeout(writer.timer)
+    writer.timer = undefined
+    await this.write(record)
+  }
+
+  private writerOf(batchId: string): Writer {
+    let writer = this.writers.get(batchId)
+    if (writer === undefined) {
+      writer = { timer: undefined, chain: Promise.resolve() }
+      this.writers.set(batchId, writer)
+    }
+    return writer
+  }
+
+  private async write(record: MuseVideoBatchRecord): Promise<void> {
+    const writer = this.writerOf(record.batch_id)
+    const run = writer.chain.then(async () => {
+      if (this.records.get(record.batch_id) !== record) return
+      await writeFileAtomic(this.file(record.batch_id), `${JSON.stringify(record)}\n`, { mode: 0o600, dirMode: 0o700 })
+    })
+    writer.chain = run.catch((error: unknown) => { this.options.warn(`muse-account: video batch ${record.batch_id} was not written`, error) })
+    await writer.chain
+  }
+}

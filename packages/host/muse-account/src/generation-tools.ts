@@ -18,9 +18,10 @@ import type {
 } from './generation-types.ts'
 
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
-export const MUSE_GENERATION_PAID_TOOLS = ['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase'] as const
+export const MUSE_GENERATION_PAID_TOOLS = ['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase', 'video_batch'] as const
 
-const RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
+/** Aspect ratios a generation call may name; a model may support only some of them. */
+export const GENERATION_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
 const STATES = ['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'] as const
 const KINDS = ['image', 'video', 'upscale', 'erase'] as const
 const MIME: Readonly<Record<string, { kind: MuseGenerationMediaType; mime: string }>> = {
@@ -46,7 +47,7 @@ interface SpendGate {
 export interface MuseGenerationToolOptions {
   /** Image model used when a call names none; the gateway's logical image model walks its own channel chain. */
   readonly imageModel: string
-  /** Most items one image or video call may submit. */
+  /** Most items one image call may submit. */
   readonly maxItems: number
   /** Submissions, quotes, uploads and saved downloads in flight at once for one call. */
   readonly concurrency: number
@@ -95,8 +96,12 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
 }
 
-/** A tool's refusal or partial failure, without response bodies, links or credentials. */
-function failed(error: unknown) {
+/**
+ * A tool's refusal or partial failure, without response bodies, links or credentials.
+ * @param error - The failure a tool call caught.
+ * @returns The failed result with its code, the gateway's sentence, hint or alternatives, and fixed guidance.
+ */
+export function generationFailure(error: unknown) {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
   const gateway = error instanceof MuseGenerationError ? error : undefined
   // A named model that failed is never replaced here: the person or the agent decides from the hint or the alternatives.
@@ -110,7 +115,13 @@ function failed(error: unknown) {
     guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
 }
 
-function json(value: object): JsonValue {
+/**
+ * Copy a tool result into lossless JSON.
+ * @param value - The result object.
+ * @returns Its JSON snapshot.
+ * @throws {MuseGenerationError} `invalid-response` when the value is not lossless JSON.
+ */
+export function generationResult(value: object): JsonValue {
   const snapshot = snapshotJsonValue(value)
   if (snapshot === undefined) throw new MuseGenerationError('invalid-response')
   return snapshot as JsonValue
@@ -139,8 +150,7 @@ function workspacePath(cwd: string, path: string, refusal: string): string {
 }
 
 /** Resolve a workspace file the person or agent named; files outside the Session's working directory are refused. */
-async function workspaceFile(exec: ToolRunContext, path: string, expected: MuseGenerationMediaType) {
-  const cwd = exec.agent?.session.header.cwd
+async function workspaceFile(cwd: string | undefined, path: string, expected: MuseGenerationMediaType) {
   if (cwd === undefined) throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
   const named = workspacePath(cwd, path, '只能使用当前工作目录里的文件。')
   // A symbolic link inside the working folder must not upload a file outside it.
@@ -157,13 +167,61 @@ async function workspaceFile(exec: ToolRunContext, path: string, expected: MuseG
   return { ...type, sha256: hash.digest('hex'), body: await openAsBlob(full, { type: type.mime }) }
 }
 
-function ref(value: string): MuseGenerationRef {
+/**
+ * Accept a result reference the agent named.
+ * @param value - The reference text.
+ * @returns The branded reference.
+ * @throws {MuseGenerationError} `invalid-input` for text that is not a reference.
+ */
+export function generationRef(value: string): MuseGenerationRef {
   if (!token.test(value)) throw new MuseGenerationError('invalid-input', '参考编号格式不对。')
   return brandString<MuseGenerationRef>(value)
 }
 
 function refs(values: readonly string[] | undefined): MuseGenerationRef[] {
-  return (values ?? []).map(ref)
+  return (values ?? []).map(generationRef)
+}
+
+/**
+ * The project label recorded with a job: the named one, else the conversation's working folder name, at most 100 characters.
+ * @param exec - The tool call.
+ * @param value - The project the agent named.
+ * @returns `{ project }`, or nothing when there is no name.
+ */
+export function generationProject(exec: ToolRunContext, value: string | undefined): { project?: string } {
+  const cwd = exec.agent?.session.header.cwd
+  const name = value ?? (cwd === undefined ? undefined : basename(cwd))
+  return name === undefined || name === '' ? {} : { project: name.slice(0, 100) }
+}
+
+/**
+ * Working-folder files uploaded for generation while this Host runs. Identical bytes are uploaded once and their
+ * reference reused, so a call repeated after an uncertain result sends the same request body and reads the original receipt.
+ */
+export class MuseGenerationUploads {
+  private readonly known = new Map<string, Promise<MuseGenerationRef>>()
+
+  /** @param client - Current-login gateway transport. */
+  constructor(private readonly client: Pick<MuseGenerationClient, 'upload'>) {}
+
+  /**
+   * Upload one file inside a working folder, or reuse the reference of the same bytes.
+   * @param cwd - The working folder the file must be inside.
+   * @param path - The file as the agent named it, relative to `cwd` or absolute.
+   * @param kind - The media the file must be.
+   * @param signal - Caller cancellation.
+   * @returns The storage reference.
+   */
+  async upload(cwd: string | undefined, path: string, kind: MuseGenerationMediaType, signal: AbortSignal): Promise<MuseGenerationRef> {
+    const file = await workspaceFile(cwd, path, kind)
+    const key = `${file.sha256}:${String(file.body.size)}:${file.mime}`
+    const known = this.known.get(key)
+    if (known !== undefined) return await known
+    const pending = this.client.upload(file, signal)
+    this.known.set(key, pending)
+    try { return await pending }
+    catch (error) { this.known.delete(key); throw error }
+  }
 }
 
 /** A request key the gateway accepts, with room for the per-item suffix. */
@@ -181,7 +239,7 @@ function yuan(fen: number | null): string {
 interface Planned<K extends MuseGenerationKind> {
   readonly body: MuseGenerationRequests[K]
   /** Workspace files to upload, with the field each reference fills. */
-  readonly files: ReadonlyArray<{ readonly path: string; readonly field: 'refs' | 'first_frame' | 'source'; readonly kind: MuseGenerationMediaType }>
+  readonly files: ReadonlyArray<{ readonly path: string; readonly field: 'refs' | 'source'; readonly kind: MuseGenerationMediaType }>
 }
 
 /** Host services a save runs FFprobe and FFmpeg through. */
@@ -311,13 +369,16 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
 type SavedFile = { index: number; ref: MuseGenerationRef; path: string; bytes: number; audio?: 'restored' | 'source-has-no-audio' | 'failed' }
   | { index: number; ref: MuseGenerationRef; code: SaveCode }
 
-/** Register the paid generation tools and the job query with its save action on the current scope.
+/**
+ * Register the image, upscale and subtitle-erase tools and the job query with its save action on the current scope, and
+ * name every paid generation tool, video batches included, to the money card.
  * @param ctx - Tool scope; `museSpend`, `approval`, `subprocess`, `sandboxPolicy` and `sandbox` are read when a call needs them.
  * @param client - Current-login gateway transport.
+ * @param uploads - The Host's working-folder uploads, shared with video batches.
  * @param options - Item, concurrency, download and media-command limits and the default save folder.
  */
 export function mountMuseGenerationTools(ctx: Context,
-  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'upload' | 'media' | 'models'>,
+  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models'>, uploads: MuseGenerationUploads,
   options: MuseGenerationToolOptions): void {
   // Unload aborts active saves and waits until their downloads and child processes have settled.
   const stop = new AbortController()
@@ -337,22 +398,6 @@ export function mountMuseGenerationTools(ctx: Context,
     return allowed ? { carded: true } : { refused: '这次生成没有得到确认，没有提交。' }
   }
 
-  /**
-   * Upload one working-folder file, or reuse the reference of identical bytes uploaded earlier while this Host runs, so a
-   * repeated call after an uncertain result sends the same request body and reads the original receipt.
-   */
-  const uploads = new Map<string, Promise<MuseGenerationRef>>()
-  async function uploaded(exec: ToolRunContext, path: string, kind: MuseGenerationMediaType): Promise<MuseGenerationRef> {
-    const file = await workspaceFile(exec, path, kind)
-    const key = `${file.sha256}:${String(file.body.size)}:${file.mime}`
-    const known = uploads.get(key)
-    if (known !== undefined) return await known
-    const pending = client.upload(file, exec.signal)
-    uploads.set(key, pending)
-    try { return await pending }
-    catch (error) { uploads.delete(key); throw error }
-  }
-
   /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
     planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
@@ -362,7 +407,7 @@ export function mountMuseGenerationTools(ctx: Context,
     const bodies = await pool(planned, options.concurrency, async (item) => {
       let body = item.body
       for (const file of item.files) {
-        const ref = await uploaded(exec, file.path, file.kind)
+        const ref = await uploads.upload(exec.agent?.session.header.cwd, file.path, file.kind, exec.signal)
         body = file.field === 'refs'
           ? { ...body, refs: [...((body as { refs?: readonly MuseGenerationRef[] }).refs ?? []), ref] }
           : { ...body, [file.field]: ref }
@@ -374,11 +419,11 @@ export function mountMuseGenerationTools(ctx: Context,
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
     const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
-    if (quoteOnly) return json({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced })
+    if (quoteOnly) return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced })
     const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
     const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
       total)
-    if ('refused' in decision) return json({ state: 'not-confirmed', reason: decision.refused })
+    if ('refused' in decision) return generationResult({ state: 'not-confirmed', reason: decision.refused })
     exec.signal.throwIfAborted()
     const outcomes = await pool(bodies, options.concurrency, async (body, index) => {
       const key = brandString<MuseGenerationRequestId>(planned.length === 1 ? base : `${base}-${index + 1}`)
@@ -388,12 +433,12 @@ export function mountMuseGenerationTools(ctx: Context,
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
         exec.signal.throwIfAborted()
-        const { guidance: _guidance, ...rest } = failed(error)
+        const { guidance: _guidance, ...rest } = generationFailure(error)
         return { index: index + 1, request_id: key, ...rest }
       }
     })
     const accepted = outcomes.filter(item => 'job_id' in item).length
-    return json({
+    return generationResult({
       state: accepted === outcomes.length ? 'submitted' : accepted === 0 ? 'failed' : 'partial',
       fen: total, carded: decision.carded, jobs: outcomes,
       guidance: 'Follow each job_id with generation_job; get reports the model that actually made the result and the actual cost. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
@@ -477,7 +522,7 @@ export function mountMuseGenerationTools(ctx: Context,
       }
     })
     const saved = files.filter(file => 'path' in file).length
-    return json({
+    return generationResult({
       state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files,
       guidance: 'Paths are relative to the working folder; present shows a saved file to the person. An item with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. audio source-has-no-audio or failed means that saved video is silent.',
     })
@@ -487,12 +532,7 @@ export function mountMuseGenerationTools(ctx: Context,
   const requestId = { type: 'string', description: 'Stable submission key of 1–60 letters, digits, - or _. Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
   const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them.' } as const
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
-  const ratio = { type: 'string', enum: [...RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
-  const defaultProject = (exec: ToolRunContext, value: string | undefined) => {
-    const cwd = exec.agent?.session.header.cwd
-    const name = value ?? (cwd === undefined ? undefined : basename(cwd))
-    return name === undefined || name === '' ? {} : { project: name.slice(0, 100) }
-  }
+  const ratio = { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
 
   ctx.tools.register(defineTool({
@@ -516,63 +556,17 @@ export function mountMuseGenerationTools(ctx: Context,
           if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
           return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
             ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
-            ...(item.based_on === undefined ? {} : { based_on: ref(item.based_on) }),
-            model: args.model ?? options.imageModel, ...defaultProject(exec, args.project) },
+            ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
+            model: args.model ?? options.imageModel, ...generationProject(exec, args.project) },
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
         return await run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
-    },
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'video_generate', deferLoading: true,
-    description: 'Generate video clips through the company gateway, charged to the signed-in person. Each item is one clip: a prompt, optional reference images (result refs or image files in the working folder), an optional first frame, aspect ratio, duration and resolution. model names the exact video model and is always the one used; a failed model is never replaced automatically. Without model, nothing is generated and the result lists the video models with prices and status so the person can choose. Returns one job per item with the quoted model and price; clips take minutes, follow them with generation_job. quote:true prices the call without spending.',
-    parameters: {
-      request_id: requestId, quote, model: { type: 'string', description: 'Exact video model ID, used as named.' }, project,
-      items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
-        prompt: { type: 'string', required: true },
-        refs: { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' },
-        files: { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' },
-        first_frame: { type: 'string', description: 'Result ref of the first frame.' },
-        first_frame_file: { type: 'string', description: 'Image file in the working folder used as the first frame.' },
-        ratio, duration_sec: { type: 'number', description: 'Clip length in seconds.' },
-        resolution: { type: 'string', description: 'For example 480p, 720p or 1080p.' },
-        audio: { type: 'boolean', description: 'Generate sound with the picture.' },
-        based_on: { type: 'string', description: 'Result ref of the earlier clip this one revises.' },
-      } } },
-    },
-    output: outputSpec,
-    presentCall: args => ({ card: 'generic', title: `${args.items.length} video clip(s)`, kind: 'execute' }),
-    async execute(args, exec) {
-      try {
-        if (args.model === undefined) {
-          const offered = await client.models(exec.signal)
-          return json({ state: 'needs-settings', models: offered.video.models,
-            guidance: 'No video model was named, so nothing was generated or charged. Ask the person which model, resolution, aspect ratio, seconds per shot and sound to use, then call again with them.' })
-        }
-        const videoModel = args.model
-        const planned = args.items.map((item) => {
-          if (item.first_frame !== undefined && item.first_frame_file !== undefined) throw new MuseGenerationError('invalid-input', '首帧只能给编号或文件其中一个。')
-          if (item.duration_sec !== undefined && !(item.duration_sec > 0 && item.duration_sec <= 60)) throw new MuseGenerationError('invalid-input', 'duration_sec 要在 0–60 秒之间。')
-          return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
-            ...(item.first_frame === undefined ? {} : { first_frame: ref(item.first_frame) }),
-            ...(item.ratio === undefined ? {} : { ratio: item.ratio }),
-            ...(item.duration_sec === undefined ? {} : { duration_sec: item.duration_sec }),
-            ...(item.resolution === undefined ? {} : { resolution: item.resolution }),
-            ...(item.audio === undefined ? {} : { audio: item.audio }),
-            ...(item.based_on === undefined ? {} : { based_on: ref(item.based_on) }),
-            model: videoModel, ...defaultProject(exec, args.project) },
-          files: [...(item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })),
-            ...(item.first_frame_file === undefined ? [] : [{ path: item.first_frame_file, field: 'first_frame' as const, kind: 'image' as const }])] }
-        })
-        return await run(exec, 'video', '生视频', args.request_id, planned, args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
 
   const source = (value: { source?: string; file?: string }) => {
-    if (value.source !== undefined && value.file === undefined) return { files: [], ref: ref(value.source) }
+    if (value.source !== undefined && value.file === undefined) return { files: [], ref: generationRef(value.source) }
     if (value.source === undefined && value.file !== undefined) {
       return { files: [{ path: value.file, field: 'source' as const, kind: 'video' as const }], ref: undefined }
     }
@@ -595,8 +589,8 @@ export function mountMuseGenerationTools(ctx: Context,
         const input = source(args)
         return await run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
           ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
-          ...defaultProject(exec, args.project) } }], args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
+          ...generationProject(exec, args.project) } }], args.quote === true)
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
 
@@ -620,8 +614,8 @@ export function mountMuseGenerationTools(ctx: Context,
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
         return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...defaultProject(exec, args.project) } }], args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
+          ...(region === undefined ? {} : { region }), ...generationProject(exec, args.project) } }], args.quote === true)
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
 
@@ -651,10 +645,10 @@ export function mountMuseGenerationTools(ctx: Context,
           saving.add(operation)
           try { return await operation } finally { saving.delete(operation) }
         }
-        if (args.action === 'models') return json({ state: 'ok', ...await client.models(exec.signal) })
+        if (args.action === 'models') return generationResult({ state: 'ok', ...await client.models(exec.signal) })
         if (args.action === 'get') {
           if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id。')
-          return json({ state: 'ok', job: await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal) })
+          return generationResult({ state: 'ok', job: await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal) })
         }
         if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) throw new MuseGenerationError('invalid-input', 'limit 只能是 1–50。')
         if (args.q !== undefined && args.q.length > 50) throw new MuseGenerationError('invalid-input', 'q 最多 50 个字。')
@@ -664,8 +658,8 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.cursor === undefined ? {} : { cursor: args.cursor }), ...(args.q === undefined ? {} : { q: args.q }),
           ...(args.who === undefined ? {} : { who: args.who }), ...(args.project === undefined ? {} : { project: args.project }),
           ...(args.limit === undefined ? {} : { limit: args.limit }) }
-        return json({ state: 'ok', ...await client.list(query, exec.signal) })
-      } catch (error) { exec.signal.throwIfAborted(); return json(failed(error)) }
+        return generationResult({ state: 'ok', ...await client.list(query, exec.signal) })
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))
 

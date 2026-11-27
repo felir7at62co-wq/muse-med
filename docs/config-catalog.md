@@ -3014,7 +3014,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:60`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:63`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3068,8 +3068,8 @@ export interface Config {
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /**
-   * Register paid image, video, upscale and subtitle-erase tools and the job query, relayed by the gateway with the
-   * current private Muse login.
+   * Register paid image, video-batch, upscale and subtitle-erase tools, each Bot's video settings, and the job and batch
+   * queries, relayed by the gateway with the current private Muse login.
    */
   readonly generationTools: boolean
   /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
@@ -3084,7 +3084,7 @@ export interface Config {
   readonly generationMaxVideoBytes: number
   /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
   readonly generationImageModel: string
-  /** Most items one image or video call may submit. */
+  /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
   readonly generationConcurrency: number
@@ -3097,6 +3097,16 @@ export interface Config {
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
   readonly generationDownloadTimeoutMs: number
+  /** Most episodes in one video batch. */
+  readonly videoBatchMaxEpisodes: number
+  /** Most shots in one video batch. */
+  readonly videoBatchMaxShots: number
+  /** Shots of one video batch submitted and not yet finished at once. */
+  readonly videoBatchConcurrency: number
+  /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
+  readonly videoBatchPollMs: number
+  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
+  readonly videoBatchOverrun: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */

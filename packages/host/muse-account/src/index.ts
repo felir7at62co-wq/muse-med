@@ -22,7 +22,9 @@ import { MuseMediaClient } from './media.ts'
 import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
-import { mountMuseGenerationTools } from './generation-tools.ts'
+import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
+import { MuseVideoBatches } from './video-batch.ts'
+import { mountMuseVideoTools, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
@@ -49,6 +51,7 @@ export type { MuseDataToolOptions } from './data-tools.ts'
 export { MuseGenerationClient, MuseGenerationError } from './generation.ts'
 export { MUSE_GENERATION_PAID_TOOLS } from './generation-tools.ts'
 export type * from './generation-types.ts'
+export { MuseVideoBatches } from './video-batch.ts'
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'muse-account'
@@ -107,8 +110,8 @@ export interface Config {
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /**
-   * Register paid image, video, upscale and subtitle-erase tools and the job query, relayed by the gateway with the
-   * current private Muse login.
+   * Register paid image, video-batch, upscale and subtitle-erase tools, each Bot's video settings, and the job and batch
+   * queries, relayed by the gateway with the current private Muse login.
    */
   readonly generationTools: boolean
   /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
@@ -123,7 +126,7 @@ export interface Config {
   readonly generationMaxVideoBytes: number
   /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
   readonly generationImageModel: string
-  /** Most items one image or video call may submit. */
+  /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
   readonly generationConcurrency: number
@@ -136,6 +139,16 @@ export interface Config {
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
   readonly generationDownloadTimeoutMs: number
+  /** Most episodes in one video batch. */
+  readonly videoBatchMaxEpisodes: number
+  /** Most shots in one video batch. */
+  readonly videoBatchMaxShots: number
+  /** Shots of one video batch submitted and not yet finished at once. */
+  readonly videoBatchConcurrency: number
+  /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
+  readonly videoBatchPollMs: number
+  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
+  readonly videoBatchOverrun: number
   /** Deadline for a company media metadata or receipt request. */
   readonly mediaRequestTimeoutMs: number
   /** Deadline for one account-owned media stream and its consumer. */
@@ -252,6 +265,11 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
   generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
+  videoBatchMaxShots: Schema.number().step(1).min(1).max(5_000).default(500),
+  videoBatchConcurrency: Schema.number().step(1).min(1).max(32).default(4),
+  videoBatchPollMs: Schema.number().step(1).min(1_000).max(600_000).default(15_000),
+  videoBatchOverrun: Schema.number().min(0).max(10).default(0.2),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -339,15 +357,30 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
       maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
       maxVideoBytes: config.generationMaxVideoBytes })
+    const uploads = new MuseGenerationUploads(generation)
+    // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
+    const batches = new MuseVideoBatches({ client: generation, folder: join(accountHome, 'generation', 'batches'),
+      maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
+      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
+      upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
+      notify: videoBatchNotifier(ctx),
+      detach: async (operation) => {
+        const agents = ctx.get('agents')
+        await (agents === undefined ? operation() : agents.withoutInitiator(operation))
+      },
+      warn: (message, error) => { ctx.logger.warn(message, error) } })
+    await batches.load()
+    ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     await ctx.inject(generationDependencies, (scope) => {
-      mountMuseGenerationTools(scope, generation, { imageModel: config.generationImageModel,
+      mountMuseGenerationTools(scope, generation, uploads, { imageModel: config.generationImageModel,
         maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
         directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
         downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
         commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
         maxOutputBytes: config.mediaCommandMaxOutputBytes })
+      mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots })
     }).await()
   }
   if (config.douyinDownloadTool) {

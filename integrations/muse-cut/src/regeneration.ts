@@ -1,7 +1,7 @@
 /**
  * Following the jobs that make new versions of shots.
  *
- * The agent submits each job through `video_generate`, which quotes the price, asks the owner on the 1000 yuan card and
+ * The agent submits each job through `video_generate`, which prices the batch, asks the owner once on the money card and
  * charges through the company gateway. This module never submits and never spends: it follows a job id the agent names,
  * reads that job from the gateway, and turns a finished job into versions the cut can adopt.
  *

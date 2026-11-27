@@ -1,4 +1,7 @@
-/** Generation tools: deferred registration, the owner's spending rule, per-item keys, fixed failure guidance and saving results. */
+/**
+ * Image, upscale and erase tools and the job query: deferred registration, the owner's spending rule, per-item keys, fixed
+ * failure guidance and saving results.
+ */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -16,7 +19,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { mountMuseGenerationTools } from '../src/generation-tools.ts'
+import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
 import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
 
@@ -55,7 +58,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn> }, setup: Setu
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
     media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseGenerationTools(scope, client, { imageModel: 'muse-image', maxItems: 3, concurrency: 2, directory: 'source/media/generated',
+    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
       commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536 })
   } })
@@ -97,9 +100,9 @@ const job = (state: MuseGenerationJob['state'], outputs: MuseGenerationJob['outp
 const receipt = (job: string, request: string) => ({ job_id: brandString<MuseGenerationJobId>(job), request_id: brandString<MuseGenerationRequestId>(request), state: 'queued' as const })
 const folder = 'source/media/generated/job-1'
 
-it('defers five generation tools and removes every registration on unload', async () => {
+it('defers four generation tools and removes every registration on unload', async () => {
   const f = await fixture(), names = f.ctx.tools.schemas().map(row => row.name)
-  expect(names).toEqual(['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase', 'generation_job'])
+  expect(names).toEqual(['image_generate', 'video_upscale', 'subtitle_erase', 'generation_job'])
   expect(f.ctx.tools.schemas().every(row => row.deferLoading === true)).toBe(true)
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
@@ -122,12 +125,12 @@ it('treats an unknown price as unknown, stops when the owner does not confirm, a
   const gate = { confirm: vi.fn().mockResolvedValue({ go: false, reason: '没有得到确认，没有提交。' }) }
   const f = await fixture(gate)
   f.client.quote.mockResolvedValue({ fen: null, basis: 'unpriced' })
-  expect(await f.call('video_generate', { request_id: 'clip', model: 'seedance-2.0', items: [{ prompt: '雨夜', duration_sec: 5 }] }))
+  expect(await f.call('image_generate', { request_id: 'poster', model: 'gpt-image-2', items: [{ prompt: '雨夜海报' }] }))
     .toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined })
   expect(f.client.submit).not.toHaveBeenCalled()
   gate.confirm.mockClear()
-  expect(await f.call('video_generate', { quote: true, model: 'seedance-2.0', items: [{ prompt: '雨夜' }] })).toMatchObject({ state: 'quote', fen: null })
+  expect(await f.call('image_generate', { quote: true, items: [{ prompt: '雨夜海报' }] })).toMatchObject({ state: 'quote', fen: null })
   expect(gate.confirm).not.toHaveBeenCalled()
 })
 
@@ -270,15 +273,11 @@ it('aborts an active download on unload and leaves no partial file', async () =>
   expect(await readdir(join(f.cwd, folder))).toEqual([])
 })
 
-it('asks for video settings instead of spending when no video model is named, and names the image default model', async () => {
+it('names the image default model and reports the quoted model, and lists the models of every operation', async () => {
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }
   const f = await fixture(gate)
   f.client.models.mockResolvedValue({ image: { models: [] }, upscale: {}, erase: {},
     video: { models: [{ id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available' }] } })
-  expect(await f.call('video_generate', { request_id: 'clip', items: [{ prompt: '雨夜' }] }))
-    .toMatchObject({ state: 'needs-settings', models: [{ id: 'seedance-2.0', status: 'available' }] })
-  expect(f.client.quote).not.toHaveBeenCalled()
-  expect(gate.confirm).not.toHaveBeenCalled()
   f.client.quote.mockResolvedValue({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
   f.client.submit.mockResolvedValue(receipt('job-9', 'cover'))
   expect(await f.call('image_generate', { request_id: 'cover', items: [{ prompt: '海报底图' }] }))
@@ -286,18 +285,6 @@ it('asks for video settings instead of spending when no video model is named, an
   expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'muse-image' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: expect.stringContaining('gpt-image-2.6') as string })
   expect(await f.call('generation_job', { action: 'models' })).toMatchObject({ state: 'ok', video: { models: [{ id: 'seedance-2.0' }] } })
-})
-
-it('reports a failed named video model with the alternatives and switches nothing', async () => {
-  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) })
-  f.client.quote.mockResolvedValue({ fen: 500, basis: '按秒', model: 'seedance-2.0' })
-  f.client.submit.mockRejectedValue(new MuseGenerationError('upstream-unavailable', 'seedance-2.0 的供应商额度不足', undefined, undefined,
-    [{ id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' }]))
-  const result = await f.call('video_generate', { request_id: 'ep4', model: 'seedance-2.0', items: [{ prompt: '第 4 集第 7 镜', duration_sec: 5 }] })
-  expect(result).toMatchObject({ state: 'failed', jobs: [{ code: 'upstream-unavailable', reason: 'seedance-2.0 的供应商额度不足',
-    alternatives: [{ id: 'seedance-2.5' }] }] })
-  expect(f.client.submit).toHaveBeenCalledTimes(1)
-  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'seedance-2.0' })
 })
 
 it('reuses the upload of identical bytes when a call is repeated after an uncertain result', async () => {

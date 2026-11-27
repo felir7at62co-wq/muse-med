@@ -225,6 +225,111 @@ export interface MuseVideoEstimate {
   readonly items: ReadonlyArray<{ readonly fen: number | null; readonly yuan?: string | null | undefined; readonly basis: string }>
 }
 
+/**
+ * A Bot's saved video defaults. `seconds: 'script'` takes each shot's own length from its shot script; a number gives
+ * every shot without its own length that many seconds.
+ */
+export interface MuseVideoSettings {
+  readonly model: string
+  readonly resolution?: string | undefined
+  readonly ratio?: MuseGenerationRatio | undefined
+  readonly seconds: 'script' | number
+  readonly audio?: boolean | undefined
+  /** ISO 8601 time of the last save. */
+  readonly saved_at: string
+}
+
+/** Host-owned identity of one video batch: `vb` and 10 lowercase hexadecimal digits. */
+export type MuseVideoBatchId = Branded<'MuseVideoBatchId'>
+
+/** Batch lifecycle; `awaiting` is a quoted plan nobody confirmed yet, `interrupted` a running batch the Host stopped. */
+export type MuseVideoBatchState = 'awaiting' | 'running' | 'stopped' | 'done' | 'interrupted'
+
+/** One shot's progress; `queued` is not submitted yet and `uncertain` may have been accepted. */
+export type MuseVideoShotState = 'queued' | 'running' | 'done' | 'failed' | 'uncertain'
+
+/** Why a batch stopped submitting. */
+export type MuseVideoBatchStopReason = 'failed' | 'uncertain' | 'over-estimate' | 'stopped-by-person' | 'interrupted'
+
+/** Parameters every shot of a batch is submitted with; null leaves the choice to the model. */
+export interface MuseVideoBatchParams {
+  readonly model: string
+  readonly resolution: string | null
+  readonly ratio: MuseGenerationRatio | null
+  readonly audio: boolean | null
+}
+
+/** Why and where a batch stopped, with the gateway's own sentence and the models it offers instead. */
+export interface MuseVideoBatchStop {
+  readonly reason: MuseVideoBatchStopReason
+  readonly episode?: string | undefined
+  readonly shot?: string | undefined
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly text?: string | undefined
+  readonly hint?: string | undefined
+  readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
+}
+
+/** Shot counts by progress, with the seconds they add up to. */
+export interface MuseVideoBatchCounts {
+  readonly shots: number
+  readonly seconds: number
+  readonly done: number
+  readonly running: number
+  readonly queued: number
+  readonly failed: number
+  readonly uncertain: number
+}
+
+/** One episode of a batch; `estimate_fen` is null while any of its shots cannot be priced. */
+export interface MuseVideoBatchEpisode extends MuseVideoBatchCounts {
+  readonly episode: string
+  readonly estimate_fen: number | null
+  readonly spent_fen: number
+}
+
+/** One shot of an episode, identified by its label and its place in the batch. */
+export interface MuseVideoBatchShot {
+  readonly shot: string
+  readonly seq: number
+  readonly state: MuseVideoShotState
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly seconds: number
+  readonly outputs?: ReadonlyArray<{ readonly ref: MuseGenerationRef; readonly sec?: number | undefined }> | undefined
+  /** Actual cost when the gateway reported one. */
+  readonly cost_fen?: number | undefined
+}
+
+/**
+ * Read model of one batch for tools and cards: identifiers and references only, never a link.
+ * `spent.state` is `final` once nothing is in flight and every done shot is exactly priced.
+ */
+export interface MuseVideoBatchView {
+  readonly batch_id: MuseVideoBatchId
+  readonly state: MuseVideoBatchState
+  readonly project: string | null
+  readonly params: MuseVideoBatchParams
+  readonly episodes: readonly MuseVideoBatchEpisode[]
+  readonly totals: MuseVideoBatchCounts & { readonly episodes: number }
+  readonly estimate: { readonly fen: number | null; readonly yuan: string | null; readonly state: 'estimated' | 'unpriced' }
+  readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
+  readonly stop?: MuseVideoBatchStop | undefined
+  readonly started_at: string
+  readonly finished_at: string | null
+  /** Present only when one episode was asked for. */
+  readonly shots?: readonly MuseVideoBatchShot[] | undefined
+}
+
+/** Scalar changes for starting or recomputing an awaiting batch; episode labels bound a range in plan order. */
+export interface MuseVideoBatchEdits {
+  readonly model?: string | undefined
+  readonly resolution?: string | undefined
+  readonly ratio?: MuseGenerationRatio | undefined
+  readonly audio?: boolean | undefined
+  readonly from_episode?: string | undefined
+  readonly to_episode?: string | undefined
+}
+
 /** Models each operation offers. */
 export interface MuseGenerationModels {
   readonly image: MuseGenerationModelFamily
