@@ -18,6 +18,9 @@ type ScanStatus = 'complete' | 'partial' | 'failed'
 type TextStatus = 'candidate_text_detected' | 'no_text_detected' | 'indeterminate'
 type TextClassification = 'content_candidate' | 'persistent_text_candidate'
 
+const FRAME_EXTRACTION_NEXT_ACTION = 'Check that the source video plays in the requested range. If it plays, try a shorter range. '
+  + 'Keep the original. Use a verified playable copy for diagnosis if the original cannot be decoded.'
+
 interface Box {
   x: number
   y: number
@@ -108,7 +111,7 @@ interface OcrEvidence {
   }
   frames: RawOcrFrame[]
   segments: OcrSegment[]
-  failure_code?: 'windows_only' | 'ocr_runtime_unavailable' | 'language_unavailable' | 'ocr_engine_unavailable'
+  failure_code?: 'windows_only' | 'ocr_runtime_unavailable' | 'language_unavailable' | 'ocr_engine_unavailable' | 'frame_extraction_failed'
 }
 
 /** Compact model-facing OCR result; complete evidence remains in raw_json_path. */
@@ -131,6 +134,8 @@ export interface VideoOcrResult {
   language_requested: OcrLanguage
   language_used?: string
   failure_code?: OcrEvidence['failure_code']
+  /** Recovery guidance when no planned frame could be extracted. */
+  next_action?: string
   next_start_seconds?: number
 }
 
@@ -167,7 +172,8 @@ const outputSchema = { type: 'object', additionalProperties: false, properties: 
   merged_text_path: { type: 'string', required: true },
   language_requested: { type: 'string', enum: ['auto', 'zh-Hans-CN', 'zh-Hant-TW', 'en-US'], required: true },
   language_used: { type: 'string' },
-  failure_code: { type: 'string', enum: ['windows_only', 'ocr_runtime_unavailable', 'language_unavailable', 'ocr_engine_unavailable'] },
+  failure_code: { type: 'string', enum: ['windows_only', 'ocr_runtime_unavailable', 'language_unavailable', 'ocr_engine_unavailable', 'frame_extraction_failed'] },
+  next_action: { type: 'string' },
   next_start_seconds: { type: 'number' },
 } } as const
 
@@ -370,7 +376,10 @@ function mergedText(evidence: OcrEvidence): string {
     `Scan status: ${evidence.scan_status}`, `Text status: ${evidence.text_status}`,
     `Scanned interval: ${timecode(evidence.interval.start_seconds)} - ${timecode(evidence.interval.end_seconds)}`,
     `Language: ${evidence.language_used ?? evidence.language_requested}`, '']
-  return [...header, ...evidence.segments.map(segment => `[${timecode(segment.start_seconds)} - ${timecode(segment.end_seconds)}] [${segment.classification}] ${segment.text}`), ''].join('\n')
+  const lines = evidence.failure_code === 'frame_extraction_failed'
+    ? [`No frames were extracted. ${FRAME_EXTRACTION_NEXT_ACTION}`]
+    : evidence.segments.map(segment => `[${timecode(segment.start_seconds)} - ${timecode(segment.end_seconds)}] [${segment.classification}] ${segment.text}`)
+  return [...header, ...lines, ''].join('\n')
 }
 
 /** Resolve an executable package asset outside Electron ASAR while retaining source-tree paths in development.
@@ -738,6 +747,7 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
               start + offset * interval, Math.min(config.ocrBatchFrames, planned.length - offset), interval, metadata.duration_seconds)
               .then(extracted => ({ extracted }), (error: unknown) => ({ error }))
             let ahead = extractAt(0)
+            let extractedAnyFrame = false
             try {
               for (let offset = 0; offset < planned.length; offset += config.ocrBatchFrames) {
                 const batchPlan = planned.slice(offset, offset + config.ocrBatchFrames)
@@ -752,6 +762,8 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
                 const extracted = batch.extracted
                 const missing = batchPlan.slice(extracted.length)
                 failed.push(...missing)
+                if (extracted.length === 0) continue
+                extractedAnyFrame = true
                 let result: BridgeResult
                 try {
                   result = await bridge.run(language, extracted)
@@ -789,6 +801,7 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
               await ahead
               await bridge.close()
             }
+            if (planned.length > 0 && !extractedAnyFrame && failureCode === undefined) failureCode = 'frame_extraction_failed'
           }
         }
       }
@@ -828,6 +841,7 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
         merged_text_path: textTarget.displayPath, language_requested: evidence.language_requested,
         ...languageUsed === undefined ? {} : { language_used: languageUsed },
         ...failureCode === undefined ? {} : { failure_code: failureCode },
+        ...failureCode === 'frame_extraction_failed' ? { next_action: FRAME_EXTRACTION_NEXT_ACTION } : {},
         ...boundedEnd < requestedEnd ? { next_start_seconds: boundedEnd } : {} }
     }),
   })), 'video-inspect: local OCR')

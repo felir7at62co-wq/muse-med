@@ -1,4 +1,4 @@
-/** Offline OCR process bytes retain Unicode through the real tool and filesystem, over the one-process-per-call bridge protocol. */
+/** Replay local OCR with Unicode bridge output and a failed frame extraction. */
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -15,11 +15,12 @@ const [{ SubprocessRuntime }, { FsVersion }] = await Promise.all([
 const TEXT = ['简体：门已经打开。', '繁體：門已經打開。', 'English: The door is open.', 'Emoji: 🎬🙂']
 const SOURCE = 'Synthetic local video bytes for UTF-8 OCR regression.\n'
 const FRAME_UUID = '00000000-0000-4000-8000-000000000001'
+const FRAME_FAILURE_DETAIL = 'Private fixture FFmpeg failure detail'
 
 export const name = 'snapshot-ocr-utf8'
 export const inject = ['fs', 'tools', 'llm', 'agents']
 
-/** Install deterministic external process inputs and verify actual Unicode artifacts.
+/** Install deterministic external process inputs and verify OCR results and artifacts.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Shipped Headless composition.
  */
 export function apply(ctx) {
@@ -29,7 +30,7 @@ export function apply(ctx) {
     const resolve = ctx.fs.resolve.bind(ctx.fs), stat = ctx.fs.stat.bind(ctx.fs)
     const randomUUID = crypto.randomUUID
     let displayTargets
-    const displays = () => displayTargets ??= Promise.all(['fixture.mp4', 'qa/ocr.json', 'qa/ocr.txt']
+    const displays = () => displayTargets ??= Promise.all(['fixture.mp4', 'qa/ocr.json', 'qa/ocr.txt', 'qa/extraction.json', 'qa/extraction.txt']
       .map(async display => [(await resolve(display, { cwd: process.cwd() })).targetKey, display]))
       .then(entries => new Map(entries))
     ctx.fs.resolve = async (path, options) => {
@@ -100,7 +101,7 @@ export function apply(ctx) {
     spawn(spec) {
       spec.signal?.throwIfAborted()
       commands.push([...spec.argv])
-      let bytes, diagnostic = ''
+      let bytes, diagnostic = '', exitCode = 0
       switch (spec.argv[0]) {
         case 'ffprobe':
           assert.equal(basename(spec.argv.at(-1)), 'fixture.mp4')
@@ -112,6 +113,12 @@ export function apply(ctx) {
           break
         case 'ffmpeg':
           assert.equal(spec.argv[spec.argv.indexOf('-frames:v') + 1], '1')
+          if (commands.some(argv => argv[0] === 'ocr-fixture-python')) {
+            bytes = Buffer.alloc(0)
+            diagnostic = FRAME_FAILURE_DETAIL
+            exitCode = 1
+            break
+          }
           bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
           // Real showinfo identifies the decoded frame with both integer PTS and seconds.
           diagnostic = '[Parsed_showinfo_3 @ 0x1] config in time_base: 1/1, frame_rate: 1/1\n'
@@ -134,7 +141,7 @@ export function apply(ctx) {
       running.add(handle)
       return { stdin: undefined, stdout: Readable.from([bytes]), stderr: undefined, control: undefined,
         collected: { stderr: { readFrom: () => ({ text: diagnostic, nextOffset: diagnostic.length, lossy: false }) } },
-        done: Promise.resolve({ exitCode: 0, signal: null }),
+        done: Promise.resolve({ exitCode, signal: null }),
         terminate() { handle.terminated = true },
         async waitForExit() { assert.ok(handle.terminated); running.delete(handle); return true },
       }
@@ -147,7 +154,10 @@ export function apply(ctx) {
   })
   ctx.on('llm/stream', async function* (options, next) {
     if (commands.length) {
-      assert.deepEqual(commands.map(argv => argv[0]), ['ffprobe', 'ffprobe', 'ffmpeg', 'ocr-fixture-python'])
+      const successfulCommands = ['ffprobe', 'ffprobe', 'ffmpeg', 'ocr-fixture-python']
+      const failureObserved = commands.length > successfulCommands.length
+      assert.deepEqual(commands.map(argv => argv[0]), failureObserved
+        ? [...successfulCommands, 'ffprobe', 'ffprobe', 'ffmpeg'] : successfulCommands)
       assert.deepEqual(commands[3].slice(1, 5), ['-I', '-B', '-X', 'utf8'], 'The real OCR call requires Python UTF-8 mode')
       assert.equal(running.size, 0, 'Every external media process reaches awaited exit')
       const result = options.messages.flatMap(message => message.content)
@@ -168,6 +178,19 @@ export function apply(ctx) {
         TEXT.map(text => `[00:00:00.000 - 00:00:01.000] [content_candidate] ${text}`))
       assert.equal(await readFile(join(cwd, 'fixture.mp4'), 'utf8'), SOURCE)
       assert.ok(!JSON.stringify({ raw, merged, preview }).includes('\ufffd'), 'No replacement character enters either OCR artifact')
+      if (failureObserved) {
+        const failure = options.messages.flatMap(message => message.content)
+          .find(block => block.type === 'text' && block.text.includes('"raw_json_path":"qa/extraction.json"'))
+        assert.ok(failure, 'The next model request contains the frame extraction result')
+        const failed = JSON.parse(failure.text)
+        assert.equal(failed.scan_status, 'failed')
+        assert.equal(failed.text_status, 'indeterminate')
+        assert.equal(failed.failure_code, 'frame_extraction_failed')
+        assert.match(failed.next_action, /try a shorter range/u)
+        const rawBytes = await readFile(join(cwd, 'qa/extraction.json'), 'utf8')
+        assert.equal(JSON.parse(rawBytes).failure_code, failed.failure_code)
+        assert.ok(!failure.text.includes(FRAME_FAILURE_DETAIL) && !rawBytes.includes(FRAME_FAILURE_DETAIL))
+      }
     }
     yield* next()
   })
