@@ -6,6 +6,7 @@
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
@@ -15,10 +16,18 @@ import {dayStart} from './export.mjs';
 import {layout,messagePage,recordsBody,spendBody,servicesBody} from './html.mjs';
 import {overviewBody,overviewStyle} from './overview.mjs';
 import {personalUsageBody} from './personal-usage.mjs';
-import {openProductionTasks,productionTasksBody,productionTasksStyle,saveProductionTask} from './production-tasks.mjs';
+import {openProductionTasks,productionTasksBody,productionTasksStyle,productionTaskView,saveProductionTask} from './production-tasks.mjs';
+import {projectsBody,projectsStyle} from './projects-page.mjs';
+import {scriptsBody,scriptsStyle} from './scripts-page.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
+const BROWSER_PAGES={
+ '/projects':{id:'projects',title:'项目',body:projectsBody,style:projectsStyle,script:'projects-client.mjs'},
+ '/scripts':{id:'scripts',title:'剧本库',body:scriptsBody,style:scriptsStyle,script:'scripts-client.mjs'},
+};
+const BROWSER_MODULES=new Map(Object.values(BROWSER_PAGES).map(page=>['/'+page.script,new URL(page.script,import.meta.url)]));
+const BROWSER_HEADERS={'content-security-policy':HEADERS['content-security-policy']+"; script-src 'self'; connect-src 'self'; img-src 'self'"};
 const DAY=86_400_000;
 const RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
 const SPEND_RANGES=[{id:'month',label:'本月'},{id:'last',label:'上月'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
@@ -90,6 +99,8 @@ export function createConsole({config,prices,gateway,records,taskStore,states=se
    const canWrite=path==='/tasks'&&!!taskStore;
    const writing=req.method==='POST'&&canWrite;
    if(!writing&&req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:canWrite?'GET, HEAD, POST':'GET, HEAD'});return;}
+   const module=BROWSER_MODULES.get(path);
+   if(module){send(res,200,await readFile(module),'text/javascript; charset=utf-8');return;}
    let form;
    if(writing){
     if(!config.publicOrigin||req.headers.origin!==config.publicOrigin){send(res,403,messagePage({title:'无法保存任务',text:'请在 Muse 管理台打开任务表后重试。'}));return;}
@@ -100,9 +111,13 @@ export function createConsole({config,prices,gateway,records,taskStore,states=se
    const viewer=await gateway.viewer(req.headers.cookie,{includeOrganization:path==='/tasks'?canWrite:ORGANIZATION_PAGES.has(path)});
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'在新标签页登录 Muse 后，回到这里刷新。',href:config.loginPath,label:'登录 Muse',newTab:true}));return;}
    if(ADMIN_PAGES.has(path)&&viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'此页面仅供管理员使用。',href:base,label:'返回总览'}));return;}
-   const render=(active,title,body,style)=>layout({base,active,title,viewer,body,style,tasksEnabled:!!taskStore});
+   const render=(active,title,body,style,script)=>layout({base,active,title,viewer,body,style,script,tasksEnabled:!!taskStore});
    if(path==='/'){
     send(res,200,render('home','总览',overviewBody({base,viewer,tasksEnabled:!!taskStore}),overviewStyle));return;
+   }
+   if(Object.hasOwn(BROWSER_PAGES,path)){
+    const {id,title,body,style,script}=BROWSER_PAGES[path];
+    send(res,200,render(id,title,body({base}),style,base+'/'+script),undefined,BROWSER_HEADERS);return;
    }
    if(path==='/usage'){
     const requested=url.searchParams.get('range');
@@ -118,8 +133,9 @@ export function createConsole({config,prices,gateway,records,taskStore,states=se
      try{saveProductionTask(taskStore,form,viewer.organization);}
      catch(issue){if(![400,404,409].includes(issue.status))throw issue;error=issue;}
      if(!error){
-      const view=form.get('view')==='table'?'?view=table':'';
-      res.writeHead(303,{...HEADERS,location:base+'/tasks'+view});res.end();return;
+      const view=productionTaskView(form.get('view'));
+      const query=view==='timeline'?'':'?view='+view;
+      res.writeHead(303,{...HEADERS,location:base+'/tasks'+query});res.end();return;
      }
     }
     const body=productionTasksBody({base,taskStore,organization:viewer.organization,url,now:now(),error:error?.message,form});

@@ -7,11 +7,12 @@ import { dayStart } from './export.mjs';
 const SCHEMA_VERSION = 1;
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
+const WINDOW_DAYS = 28;
 const BEIJING_OFFSET = 8 * 3_600_000;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const ROLE_FIELDS = [['editorId', '编辑'], ['generationId', '生成'], ['assetId', '资产师']];
-const VIEWS = [['timeline', '时间线'], ['table', '表格']];
-const SCHEDULES = [['all', '全部'], ['unscheduled', '待排'], ['scheduled', '其他排期'], ['due', '今明交付'], ['past', '交付日期已过']];
+const VIEWS = [['timeline', '时间线'], ['table', '表格'], ['board', '排期看板'], ['people', '人手']];
+const SCHEDULES = [['all', '全部'], ['unscheduled', '待排'], ['scheduled', '其他排期'], ['due', '今明到期'], ['past', '交付日期已过']];
 const TASK_COLUMNS = `id, revision, project, style, board, copyright, notes, kickoff, deadline,
  editor_id AS editorId, generation_id AS generationId, asset_id AS assetId`;
 
@@ -183,6 +184,20 @@ function scheduleOf(task, today) {
  return task.kickoff || task.deadline ? 'scheduled' : 'unscheduled';
 }
 
+function taskDates(task) {
+ return {
+  start: timestamp(task.kickoff || task.deadline),
+  end: timestamp(task.deadline || task.kickoff),
+ };
+}
+
+function weekLabels(firstDay) {
+ return Array.from({ length: WINDOW_DAYS / 7 }, (_, index) => {
+  const start = firstDay + index * WEEK;
+  return `${shortDay(isoDay(start))}–${shortDay(isoDay(start + 6 * DAY))}`;
+ });
+}
+
 function formBody({ task, members, closeLink, view }) {
  const updating = Boolean(task.id);
  const input = (label, field, maxlength, required = false) => `<label>${label}
@@ -227,19 +242,15 @@ function taskTable(rows, taskLink, memberName, today) {
 }
 
 function timeline(rows, taskLink, firstDay, today) {
- const lastDay = firstDay + 27 * DAY;
+ const lastDay = firstDay + (WINDOW_DAYS - 1) * DAY;
  const todayIndex = (today - firstDay) / DAY + 1;
- const dates = Array.from({ length: 28 }, (_, index) => {
+ const dates = Array.from({ length: WINDOW_DAYS }, (_, index) => {
   const date = firstDay + index * DAY;
   return `<span${date === today ? ' class="task-calendar-today" aria-current="date"' : ''}>${Number(isoDay(date).slice(8, 10))}</span>`;
  }).join('');
- const weeks = Array.from({ length: 4 }, (_, index) => {
-  const start = firstDay + index * WEEK;
-  return `<span>${shortDay(isoDay(start))}–${shortDay(isoDay(start + 6 * DAY))}</span>`;
- }).join('');
+ const weeks = weekLabels(firstDay).map(label => `<span>${label}</span>`).join('');
  function lane(task) {
-  const start = timestamp(task.kickoff || task.deadline);
-  const end = timestamp(task.deadline || task.kickoff);
+  const { start, end } = taskDates(task);
   if (!Number.isFinite(start)) return '<span class="task-slot-note">待排</span>';
   if (end < firstDay || start > lastDay) return '<span class="task-slot-note">排期在当前日期范围外</span>';
   const left = (Math.max(firstDay, start) - firstDay) / DAY + 1;
@@ -251,7 +262,7 @@ function timeline(rows, taskLink, firstDay, today) {
   return `<span class="task-scheduled-bar task-${scheduleOf(task, today)}${only ? ' task-single-date' : ''}" role="img"
    style="grid-column:${left}/${right}" aria-label="${escape(label)}" title="${escape(label)}"></span>`;
  }
- const todayMarker = todayIndex >= 1 && todayIndex <= 28
+ const todayMarker = todayIndex >= 1 && todayIndex <= WINDOW_DAYS
   ? `<span class="task-today-line" style="grid-column:${todayIndex}" aria-hidden="true"></span>` : '';
  return `<div class="card tw" role="region" aria-label="四周排期" tabindex="0"><div class="task-calendar">
   <div class="task-calendar-line"><span class="task-calendar-label">剧名和风格</span><div class="task-calendar-weeks">${weeks}</div></div>
@@ -260,6 +271,102 @@ function timeline(rows, taskLink, firstDay, today) {
    <div class="task-calendar-title"><a href="${taskLink(row.id)}">${escape(row.project)}</a><span>${escape(row.style)}</span></div>
    <div class="task-calendar-lane">${todayMarker}${lane(row)}</div></div>`).join('')}
  </div></div>`;
+}
+
+function scheduleBoard(rows, taskLink, memberName, today, stage) {
+ const lanes = SCHEDULES.slice(1).filter(([name]) => stage === 'all' || stage === name);
+ const columns = lanes.map(([name, label]) => {
+  const items = rows.filter(row => scheduleOf(row, today) === name);
+  const cards = items.map(row => {
+   const crew = ROLE_FIELDS.filter(([field]) => row[field])
+    .map(([field, role]) => `${role} ${escape(memberName(row[field]))}`).join(' · ');
+   return `<li><a class="card task-board-card" href="${taskLink(row.id)}">
+    <strong>${escape(row.project)}</strong>
+    <span class="note">${escape(row.style)}${row.deadline ? ` · 交付 ${escape(row.deadline)}` : ''}</span>
+    <span class="note">${crew || '未分派人员'}</span>
+   </a></li>`;
+  }).join('');
+  return `<section class="task-board-lane task-${name}" aria-labelledby="task-board-${name}">
+   <h2 id="task-board-${name}">${label} <span>${items.length}</span></h2>
+   ${cards ? `<ul>${cards}</ul>` : '<p class="note">暂无任务</p>'}
+  </section>`;
+ }).join('');
+ return `<div class="tw task-view-scroll" role="region" aria-label="排期看板" tabindex="0">
+  <div class="task-board" style="--task-lanes:${lanes.length}">${columns}</div></div>`;
+}
+
+function peopleSchedule(rows, members, taskLink, firstDay, today) {
+ const lastDay = firstDay + (WINDOW_DAYS - 1) * DAY;
+ const available = new Map(members.filter(member => !member.disabled)
+  .map(member => [member.id, member.name || member.username]));
+ const workloads = new Map();
+ const missing = [];
+
+ for (const row of rows) {
+  const { start, end } = taskDates(row);
+  if (!(start <= lastDay && end >= firstDay)) continue;
+  const from = (Math.max(start, firstDay) - firstDay) / DAY;
+  const to = (Math.min(end, lastDay) - firstDay) / DAY;
+  const counted = new Set();
+  const vacant = [];
+  for (const [field, role] of ROLE_FIELDS) {
+   const id = row[field];
+   if (!available.has(id)) { vacant.push(role); continue; }
+   let person = workloads.get(id);
+   if (!person) {
+    person = { name: available.get(id), roles: new Set(), days: Array(WINDOW_DAYS).fill(0), total: 0 };
+    workloads.set(id, person);
+   }
+   person.roles.add(role);
+   if (counted.has(id)) continue;
+   counted.add(id);
+   person.total++;
+   for (let index = from; index <= to; index++) person.days[index]++;
+  }
+  if (vacant.length) missing.push({ row, vacant });
+ }
+
+ const dates = Array.from({ length: WINDOW_DAYS }, (_, index) => {
+  const date = firstDay + index * DAY;
+  return { label: isoDay(date), weekend: index % 7 >= 5, current: date === today };
+ });
+ const weeks = weekLabels(firstDay).map(label => `<th colspan="7">${label}</th>`).join('');
+ const days = dates.map(({ label, weekend, current }) => `<th scope="col" data-weekend="${weekend}" aria-label="${shortDay(label)}">
+  <time datetime="${label}"${current ? ' class="task-calendar-today" aria-current="date"' : ''}>${Number(label.slice(8, 10))}</time>
+ </th>`).join('');
+ const people = [...workloads.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'zh-CN'));
+ const lines = people.map(person => `<tr>
+  <th scope="row" class="task-person"><strong>${escape(person.name)}</strong>
+   <span class="note">${[...person.roles].join('、')}</span></th>
+  ${person.days.map((count, index) => {
+   const { current, weekend, label } = dates[index];
+   return `<td data-weekend="${weekend}"${current ? ' class="task-person-today"' : ''}>
+    <span class="task-load" data-load="${Math.min(count, 4)}" title="${shortDay(label)} · ${count} 项">${count || '–'}</span></td>`;
+  }).join('')}
+  <td><strong>${person.total}</strong></td>
+ </tr>`).join('');
+ const shortages = missing.map(({ row, vacant }) => `<li><a href="${taskLink(row.id)}">
+  <strong>${escape(row.project)}</strong><span class="note">${escape(row.style)} · 缺${vacant.join('、')}</span>
+ </a></li>`).join('');
+ return `<p class="note">每人同一任务每天计一次。只有一个日期时按该日计。</p>
+  ${lines ? `<div class="card tw task-view-scroll" role="region" aria-label="四周人手排期" tabindex="0">
+   <table class="task-people">
+    <caption class="task-sr">每人的每日排期任务数</caption>
+    <thead><tr><th rowspan="2" scope="col" class="task-person">制作人员</th>${weeks}<th rowspan="2" scope="col">任务数</th></tr>
+     <tr>${days}</tr></thead><tbody>${lines}</tbody>
+   </table></div>` : '<div class="card task-empty"><p class="note">当前四周没有已指派的任务。</p></div>'}
+  ${shortages ? `<section class="card task-shortages" aria-labelledby="task-shortages">
+   <h2 id="task-shortages">待分派岗位 <span>${missing.length} 项任务</span></h2>
+   <ul>${shortages}</ul></section>` : ''}`;
+}
+
+/**
+ * Resolve a task view from a query parameter or submitted form field.
+ * @param {string|null|undefined} value Requested view.
+ * @returns {string} Supported view, defaulting to the timeline.
+ */
+export function productionTaskView(value) {
+ return VIEWS.some(([name]) => name === value) ? value : 'timeline';
 }
 
 /**
@@ -273,7 +380,7 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
  if (!taskStore) return `<header class="head">${heading}</header><p class="note" role="status">任务表暂不可用</p>`;
  const params = url.searchParams;
  const today = dayStart(now);
- const view = params.get('view') === 'table' ? 'table' : 'timeline';
+ const view = productionTaskView(params.get('view'));
  const q = (params.get('q') ?? '').trim().slice(0, 120);
  const board = (params.get('board') ?? '').trim().slice(0, 48);
  const stage = SCHEDULES.some(([name]) => name === params.get('stage')) ? params.get('stage') : 'all';
@@ -317,6 +424,12 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
  const message = error ? typeof error === 'string' ? error : error.message : '';
  const stats = SCHEDULES.map(([name, label]) => `<a class="stat" href="${href({ stage: stage === name ? 'all' : name })}"
   ${stage === name ? 'aria-current="true"' : ''}><span class="sl">${label}</span><span class="sv task-${name}">${counts[name]}</span></a>`).join('');
+ const views = {
+  timeline: () => timeline(selected, taskLink, firstDay, today),
+  table: () => taskTable(selected, taskLink, memberName, today),
+  board: () => scheduleBoard(selected, taskLink, memberName, today, stage),
+  people: () => peopleSchedule(selected, members, taskLink, firstDay, today),
+ };
 
  return `<header class="head">${heading}<span class="sp"></span>
   <nav aria-label="任务视图" class="seg">${VIEWS.map(([name, label]) => `<a href="${href({ view: name })}"${view === name ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
@@ -333,16 +446,16 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
     ${boards.map(label => `<option value="${escape(label)}"${label === board ? ' selected' : ''}>${escape(label)}</option>`).join('')}</select></label>` : ''}
    <button class="btn" type="submit">筛选</button>
   </form>${q || board || stage !== 'all' ? `<a class="btn" href="${href({ q: '', board: '', stage: 'all' })}">清除筛选</a>` : ''}</div>
-  ${view === 'timeline' ? `<nav class="bar task-weeks" aria-label="浏览排期日期"><a class="btn" href="${href({ week: isoDay(firstDay - 4 * WEEK) })}">前四周</a>
-   <strong>${shortDay(isoDay(firstDay))}–${shortDay(isoDay(firstDay + 27 * DAY))}</strong>
-   <a class="btn" href="${href({ week: isoDay(firstDay + 4 * WEEK) })}">后四周</a>${week ? `<a class="btn" href="${href({ week: '' })}">回到本周</a>` : ''}</nav>` : ''}
-  ${selected.length ? view === 'timeline' ? timeline(selected, taskLink, firstDay, today) : taskTable(selected, taskLink, memberName, today)
+  ${view === 'timeline' || view === 'people' ? `<nav class="bar task-weeks" aria-label="浏览排期日期"><a class="btn" href="${href({ week: isoDay(firstDay - WINDOW_DAYS * DAY) })}">前四周</a>
+   <strong>${shortDay(isoDay(firstDay))}–${shortDay(isoDay(firstDay + (WINDOW_DAYS - 1) * DAY))}</strong>
+   <a class="btn" href="${href({ week: isoDay(firstDay + WINDOW_DAYS * DAY) })}">后四周</a>${week ? `<a class="btn" href="${href({ week: '' })}">回到本周</a>` : ''}</nav>` : ''}
+  ${selected.length ? views[view]()
    : `<section class="card task-empty"><h2>${rows.length ? '没有匹配的任务' : '还没有排期任务'}</h2>
      <p class="note">${rows.length ? '调整筛选后再试。' : '添加剧名和风格，再安排日期与制作人员。'}</p></section>`}
   <p class="note">排期和人员来自本任务表。剧本、资产和出片进度待接入。</p>`;
 }
 
-/** Scoped presentation for the task editor, table and timeline. */
+/** Scoped presentation for the task editor and schedule views. */
 export const productionTasksStyle = `
 .task-editor{padding:16px;scroll-margin-top:12px}.task-editor .head{margin-bottom:12px}
 .task-editor h2,.task-empty h2{font-size:15px;margin:0 0 5px;font-weight:600}
@@ -374,5 +487,30 @@ export const productionTasksStyle = `
 .task-scheduled-bar{grid-row:1;display:block;height:14px;border-radius:4px;background:var(--soft);border:1px solid var(--accent);margin:0 1px;z-index:0}
 .task-scheduled-bar.task-past{background:var(--card);border-color:var(--danger)}.task-scheduled-bar.task-due{background:var(--card);border-color:var(--amber)}
 .task-single-date{width:9px;height:9px;justify-self:center;border-radius:50%}
+.task-view-scroll{padding-bottom:3px}
+.task-board{display:grid;grid-template-columns:repeat(var(--task-lanes),minmax(170px,1fr));gap:10px}
+.task-board-lane{min-width:0;padding:10px;background:var(--hover);border-radius:12px;border-top:2px solid var(--line2)}
+.task-board-lane.task-scheduled{border-top-color:var(--accent)}.task-board-lane.task-due{border-top-color:var(--amber)}.task-board-lane.task-past{border-top-color:var(--danger)}
+.task-board-lane h2,.task-shortages h2{font-size:13px;font-weight:500;margin:0 0 10px;display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.task-board-lane h2 span,.task-shortages h2 span{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.task-board-lane ul,.task-shortages ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.task-board-card,.task-shortages a{display:grid;gap:3px;padding:10px;text-decoration:none;overflow-wrap:anywhere}
+.task-board-card:hover{background:color-mix(in srgb,var(--card) 94%,var(--accent))}.task-shortages a:hover{background:var(--active)}
+.task-board-card strong,.task-shortages strong,.task-people strong{font-weight:500}
+.task-people{width:100%;min-width:840px;border-spacing:0;text-align:center;font-variant-numeric:tabular-nums}
+.task-people :is(th,td){padding:6px 3px;border-bottom:.5px solid var(--line);font-weight:400}
+.task-people tbody tr:last-child :is(th,td){border-bottom:0}
+.task-people thead{font-size:12px;color:var(--ink2)}
+.task-people [data-weekend=true]{background:var(--tag)}
+.task-people .task-person{position:sticky;left:0;z-index:1;width:140px;min-width:120px;padding:8px 12px;background:var(--card);border-right:.5px solid var(--line);text-align:left;overflow-wrap:anywhere}
+.task-person span{display:block}.task-people .task-calendar-today{margin-inline:auto}
+.task-load{min-width:20px;min-height:22px;padding:1px 2px;display:grid;place-items:center;border:1px solid transparent;border-radius:4px}
+.task-load[data-load="0"]{color:var(--ink2)}.task-load[data-load="1"]{background:var(--soft)}
+.task-load[data-load="2"]{background:color-mix(in srgb,var(--accent) 22%,var(--card))}
+.task-load[data-load="3"]{color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,var(--card))}
+.task-load[data-load="4"]{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--card))}
+.task-person-today .task-load{border-color:var(--accent)}
+.task-shortages{padding:12px}.task-shortages ul{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.task-shortages a{padding:8px;border-radius:6px;background:var(--hover)}
 @media(max-width:760px){.task-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.stats.task-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.task-stats .stat:first-child{grid-column:1/-1}.task-calendar-line{grid-template-columns:130px minmax(0,1fr)}}
 @media(max-width:420px){.task-fields{grid-template-columns:minmax(0,1fr)}}`;

@@ -15,14 +15,18 @@ Select **Web Console** in the Muse Desktop sidebar or open `/console` on the Mus
 
 - **Overview** (`/console`): links to your usage and the existing Muse website pages. Administration links appear for administrators.
 - **My usage** (`/console/usage`): language-model calls, estimated spend, daily call volume and per-model breakdown for the session's account, including when an administrator opens the page.
-- **Task table** (`/console/tasks`): administrators create one task per drama and visual style, assign a script editor, generation operator and asset artist, and set kickoff and delivery dates. Search and filter the table or browse its four-week timeline. The task table tracks scheduling and assignments. Production progress, quota and media usage require their own data sources.
+- **Task table** (`/console/tasks`): administrators create one task per drama and visual style, assign a script editor, generation operator and asset artist, and set kickoff and delivery dates. Search and filter the schedule, switch between timeline, table and board, or inspect assignments and unfilled roles in the four-week staffing view.
+- **Projects** (`/console/projects`): search accessible Jingliu projects, read generated-shot counts by episode, and browse project assets. A generated shot means its current video is available.
+- **Script library** (`/console/scripts`): search published Workshop scripts, read and download a version's episode text, and open its linked Jingliu project. Workshop supplies script access and available versions.
 - **Generation records** (`/console/records`): totals for today, 7 days or 30 days in Asia/Shanghai calendar days; spend by person and department; one row per model request with route, outcome, token counts, duration and estimated cost; filters by department, person, route, model and status; CSV export of up to 10,000 rows. Exported cells that start like a spreadsheet formula are prefixed with `'`.
 - **Spend** (`/console/spend`): estimated spend, requests, people and unpriced requests for this month, last month, 7 or 30 days; one bar per day; ranking by department, person or model.
 - **Services** (`/console/services`): systemd state, start time, restart count and release of each configured service, and per-route request volume, failure rate and average duration over the last 24 hours.
 
 ## Access
 
-The console forwards the viewer's `__Host-muse` session cookie to the loopback account gateway. Each request checks the session and administrator role through `/api/muse/identity`. Administrator pages that need the member directory also require an authorized response from `/api/workbench?scope=organization`. Missing or expired sessions receive 401 with a sign-in link. A member opening an administrator route receives 403. Gateway failures return 502.
+The console forwards the viewer's `__Host-muse` session cookie to the loopback account gateway. Each page request checks the session and administrator role through `/api/muse/identity`. Administrator pages that need the member directory also require an authorized response from `/api/workbench?scope=organization`. Missing or expired sessions receive 401 with a sign-in link. A member opening an administrator route receives 403. Gateway failures return 502.
+
+The project and script pages read the viewer's data through the existing same-origin Jingliu and Workshop workbench routes. Both upstream services apply their own account and resource permissions to each request.
 
 ## Data
 

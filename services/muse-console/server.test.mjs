@@ -39,7 +39,7 @@ async function serve(viewer,{tasks=false,states=async()=>[{id:'gw',name:'网关'
 test('anonymous visitors sign in and members see only their own usage and shortcuts',async()=>{
  const anonymous=await serve({state:'anonymous'});
  try{
-  for(const path of ['/console','/console/usage','/console/records']){
+  for(const path of ['/console','/console/usage','/console/records','/console/projects','/console/scripts']){
    const response=await fetch(anonymous.origin+path);
    assert.equal(response.status,401);
    assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);
@@ -53,6 +53,8 @@ test('anonymous visitors sign in and members see only their own usage and shortc
   const home=await root.text();
   assert.match(home,/工作概览/);
   assert.match(home,/href="\/console\/usage"/);
+  assert.match(home,/href="\/console\/projects"/);
+  assert.match(home,/href="\/console\/scripts"/);
   assert.doesNotMatch(home,/href="\/console\/(records|tasks|spend|services)"|href="\/admin/);
   const response=await fetch(member.origin+'/console/usage?range=7d&accountId=u2');
   assert.equal(response.status,200);
@@ -66,6 +68,26 @@ test('anonymous visitors sign in and members see only their own usage and shortc
   assert.equal((await fetch(member.origin+'/console/tasks',{method:'POST',headers:{origin:'https://muse.test'},body})).status,403);
   assert.equal(member.taskStore.list().length,0);
  }finally{await member.close();}
+});
+
+test('members can open the project and script views and their same-origin modules',async()=>{
+ const app=await serve({state:'member',account:{id:'u1',name:'甲'}});
+ try{
+  for(const page of ['projects','scripts']){
+   const path=app.origin+'/console/'+page;
+   const response=await fetch(path);
+   assert.equal(response.status,200);
+   const csp=response.headers.get('content-security-policy');
+   assert.match(csp,/script-src 'self'; connect-src 'self'; img-src 'self'/);
+   assert.match(await response.text(),new RegExp('<script type="module" src="/console/'+page+'-client[.]mjs"></script>'));
+   const module=await fetch(path+'-client.mjs');
+   assert.equal(module.status,200);
+   assert.match(module.headers.get('content-type'),/^text\/javascript\b/);
+   assert.equal((await fetch(path,{method:'POST'})).status,405);
+  }
+  const overview=await fetch(app.origin+'/console');
+  assert.doesNotMatch(overview.headers.get('content-security-policy'),/script-src/);
+ }finally{await app.close();}
 });
 
 test('administrators land on the overview and retain the existing records and service pages',async()=>{
@@ -109,7 +131,10 @@ test('the task table saves a schedule from the configured origin',async()=>{
   body.set('id',current.id);
   body.set('revision',String(current.revision));
   body.set('style','3D 漫');
-  assert.equal((await post('https://muse.test')).status,303);
+  body.set('view','people');
+  const changed=await post('https://muse.test');
+  assert.equal(changed.status,303);
+  assert.equal(changed.headers.get('location'),'/console/tasks?view=people');
   assert.equal(app.taskStore.get(current.id).style,'3D 漫');
   assert.equal((await post('https://muse.test')).status,409);
  }finally{await app.close();}

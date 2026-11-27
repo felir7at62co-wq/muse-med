@@ -1,6 +1,6 @@
 /**
  * Server-rendered console pages in the console design's look (left navigation, cards, rows).
- * Every dynamic value passes through `escape`; pages carry no script, and dark mode follows the system setting.
+ * Dynamic text passes through `escape`. The server supplies any page-owned module path. Dark mode follows the system setting.
  */
 
 export const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -110,6 +110,8 @@ const ICONS={
  records:'<path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"></path>',
  tasks:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',
  board:'<rect x="2.5" y="2.5" width="3" height="11" rx="1"></rect><rect x="6.5" y="2.5" width="3" height="7" rx="1"></rect><rect x="10.5" y="2.5" width="3" height="9" rx="1"></rect>',
+ projects:'<path d="M2.5 4h4l1.3 1.5h5.7v7h-11z"></path>',
+ scripts:'<path d="M4 2.5h5l3 3v8H4zm5 0v3h3M6 8h4M6 10.5h4"></path>',
  data:'<path d="M2.5 13.5 6 9l3 2.5 4.5-6M10.5 5.5h3v3"></path>',
  computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"></rect><path d="M5.5 13.5h5M8 11v2.5"></path>',
  spend:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
@@ -122,16 +124,16 @@ const ICONS={
 
 /**
  * Wrap a page body in the console shell: navigation to the console's own pages and to existing site pages.
- * @param {{base:string,active:string,viewer:{state:'member'|'admin',account:{id:string,name:string}},title:string,body:string,style?:string,tasksEnabled?:boolean}} page Page parts, including trusted static CSS when needed.
+ * @param {{base:string,active:string,viewer:{state:'member'|'admin',account:{id:string,name:string}},title:string,body:string,style?:string,script?:string,tasksEnabled?:boolean}} page Page parts, including trusted static CSS and a same-origin module when needed.
  * @returns {string} Complete HTML document.
  */
-export function layout({base,active,viewer,title,body,style='',tasksEnabled=false}){
+export function layout({base,active,viewer,title,body,style='',script,tasksEnabled=false}){
  const link=(id,href,label,graphic=id)=>`<a href="${escape(href)}"${active===id?' aria-current="page"':''}>${icon(ICONS[graphic])}${label}</a>`;
  const {account}=viewer,admin=viewer.state==='admin';
  const management=admin?`<hr>${link('records',base+'/records','生成记录')}${link('spend',base+'/spend','花费')}${link('team','/admin/usage','团队用量','usage')}${link('accounts','/admin','账号管理')}${link('services',base+'/services','服务状态')}`:'';
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${style}</style></head>
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${style}</style>${script?`<script type="module" src="${escape(script)}"></script>`:''}</head>
 <body><a class="skip" href="#main">跳到主要内容</a><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><span class="logo" aria-hidden="true">M</span><span>Muse 管理台</span></div>
-<div class="nav">${link('home',base,'总览')}${link('usage',base+'/usage','我的用量')}<hr>${admin&&tasksEnabled?link('board',base+'/tasks','任务表'):''}${link('tasks','/workbench','Bot 工作台')}${link('data','/data/','数据站')}${link('computers','/computers','我的电脑')}${link('feedback','/feedback','意见箱')}${management}</div>
+<div class="nav">${link('home',base,'总览')}${link('usage',base+'/usage','我的用量')}<hr>${admin&&tasksEnabled?link('board',base+'/tasks','任务表'):''}${link('projects',base+'/projects','项目')}${link('scripts',base+'/scripts','剧本库')}${link('tasks','/workbench','Bot 工作台')}${link('data','/data/','数据站')}${link('computers','/computers','我的电脑')}${link('feedback','/feedback','意见箱')}${management}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(account.id)}" aria-hidden="true">${escape(initial(account.name))}</span><b>${escape(account.name)}</b>${admin?'<span class="tag">管理员</span>':''}</span></div></nav>
 <main class="main" id="main">${body}</main></div></body></html>`;
 }

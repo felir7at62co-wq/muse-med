@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mountProjects, projectEpisodes, projectImagePath } from './projects-client.mjs';
+
+test('episode totals count available videos on enabled shots, including legacy shots with no episode', () => {
+ const episodes = projectEpisodes({
+  episodes: [{order: 2, title: '空集'}, {order: 1, title: '开场'}, {order: 1, title: '重复'}],
+  shots: [
+   {episode: 1, order: 1, disabled: false, video_url: '/fw/media/generated/promo.mp4', status: 'done', version_count: 2},
+   {episode: 1, order: 2, disabled: true, video_url: '/fw/media/generated/retired.mp4', status: 'done'},
+   {episode: 1, order: 3, disabled: false, status: 'failed'},
+   {episode: null, order: 4, disabled: false, status: 'running'},
+  ],
+ });
+ assert.deepEqual(episodes.map(group => [group.order, group.title, group.shots.length, group.generated]), [
+  [1, '开场', 2, 1], [2, '空集', 0, 0], [null, '未分集', 1, 0],
+ ]);
+ assert.deepEqual(episodes[0].shots.map(shot => shot.order), [1, 3]);
+});
+
+test('only image paths under allowed same-origin media directories are previewed', () => {
+ assert.equal(projectImagePath('/fw/media/generated/近景.jpg'), '/jingliu/fwp/media/generated/%E8%BF%91%E6%99%AF.jpg');
+ assert.equal(projectImagePath('/fwp/media/uploads/folder/a%20b.webp'), '/jingliu/fwp/media/uploads/folder/a%20b.webp');
+ assert.equal(projectImagePath('/jingliu/fwp/media/character-references/face.PNG'), '/jingliu/fwp/media/character-references/face.PNG');
+ for (const raw of [
+  'https://host.example/fw/media/generated/face.png', '//host.example/fw/media/generated/face.png',
+  '/fw/media/generated/../img.png', '/fw/media/generated/%2e%2e/img.png', '/fw/media/generated/.dot/img.png',
+  '/fwp/media/generated/a%2fb.png', '/fwp/media/generated/a%5cb.png', '/fwp/media/generated/a%ZZ.png',
+  '/fwp/media/generated/a.svg', '/fwp/media/generated/a.png?url=somewhere', '/fwp/media/private/a.png',
+ ]) assert.equal(projectImagePath(raw), null, raw);
+});
+
+test('invalid project IDs never make an API request', async () => {
+ const status = {textContent: '', append() {}, ownerDocument: {createElement: () => ({})}};
+ const root = {
+  dataset:{projectPath:'/console/projects'},
+  querySelector: selector => selector === '[data-project-status]' ? status : null,
+  setAttribute: (name, value) => assert.deepEqual([name, value], ['aria-busy', 'false']),
+ };
+ let requests = 0;
+ const fetch = () => { requests++; };
+ await mountProjects(root, new URL('https://test.muse/console/projects?project=..%2fother'), fetch);
+ assert.equal(requests, 0);
+ assert.match(status.textContent, /项目不存在或当前账号无法查看/);
+});

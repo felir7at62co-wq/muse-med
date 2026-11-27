@@ -2,9 +2,9 @@
 
 import { escape } from './html.mjs';
 
-const workbenchLink = {icon:'tasks', href:'/workbench', title:'任务与项目', description:'查看云端任务、制作项目和进度。'};
+const workbenchLink = {icon:'tasks', href:'/workbench', title:'Bot 工作台', description:'查看 Bot 任务和云端工作进度。'};
 const workLinks = [
-  {icon:'data', href:'/data/', title:'数据站', description:'查看作品榜单、剧本库和选题储备。'},
+  {icon:'data', href:'/data/', title:'数据站', description:'查看作品榜单和选题储备。'},
   {icon:'computers', href:'/computers', title:'我的电脑', description:'查看设备状态，进入在线的本地 Muse。'},
   {icon:'feedback', href:'/feedback', title:'意见箱', description:'提交建议或报告问题。'},
 ];
@@ -12,6 +12,8 @@ const workLinks = [
 const icons = {
   usage:'<path d="M2.5 12a5.5 5.5 0 1 1 11 0M8 12l2.6-3.4"/>',
   tasks:'<rect x="2.5" y="2.5" width="3" height="11" rx="1"/><rect x="6.5" y="2.5" width="3" height="7" rx="1"/><rect x="10.5" y="2.5" width="3" height="9" rx="1"/>',
+  projects:'<path d="M2.5 4h4l1.3 1.5h5.7v7h-11z"/>',
+  scripts:'<path d="M4 2.5h5l3 3v8H4zm5 0v3h3M6 8h4M6 10.5h4"/>',
   data:'<path d="m2.5 12.5 3.5-4 3 2.5 4.5-6m-3 0h3v3"/>',
   computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"/><path d="M5.5 13.5h5M8 11v2.5"/>',
   feedback:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"/>',
@@ -67,8 +69,12 @@ export const overviewStyle = `
  */
 export function overviewBody({base, viewer, tasksEnabled = false}) {
   const taskLink = viewer.state === 'admin' && tasksEnabled
-    ? {icon:'tasks', href:`${base}/tasks`, title:'任务表', description:'查看制作安排、任务进度和负责人。'}
+    ? {icon:'tasks', href:`${base}/tasks`, title:'任务表', description:'查看制作排期和分工。'}
     : workbenchLink;
+  const productionLinks = [
+    {icon:'projects', href:`${base}/projects`, title:'项目', description:'查看镜流项目的分集出片和资产。'},
+    {icon:'scripts', href:`${base}/scripts`, title:'剧本库', description:'查找工坊剧本，阅读版本和分集正文。'},
+  ];
   const adminLinks = [
     {icon:'records', href:`${base}/records`, title:'生成记录', description:'按成员、模型和状态查调用记录。'},
     {icon:'spend', href:`${base}/spend`, title:'花费', description:'按成员、部门或模型看估算花费。'},
@@ -82,6 +88,6 @@ export function overviewBody({base, viewer, tasksEnabled = false}) {
 <section class="card overview-feature" aria-labelledby="overview-usage"><span class="overview-icon">${icon('usage')}</span>
 <div class="overview-feature-copy"><h2 id="overview-usage">我的用量</h2><p>查看当前账号的模型调用量和已记录的消耗。</p></div>
 <a class="btn" href="${escape(`${base}/usage`)}">打开我的用量 ${icon('arrow')}</a></section>
-<section class="overview-group" aria-labelledby="overview-work"><h2 id="overview-work">工作入口</h2><div class="overview-links">${[taskLink,...workLinks].map(link).join('')}</div></section>
+<section class="overview-group" aria-labelledby="overview-work"><h2 id="overview-work">工作入口</h2><div class="overview-links">${[taskLink,...productionLinks,...workLinks].map(link).join('')}</div></section>
 ${admin}</div>`;
 }
