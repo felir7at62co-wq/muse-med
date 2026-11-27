@@ -62,7 +62,7 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(entry).toMatch(/`video_inspect` 先 `scan`.*`observe` 逐帧记录.*`status` 显示 `complete`/su)
   // 2026-11-26 owner standard: about 600 characters per minute, no copying of frame notes into ▲ lines, appearance written once.
   expect(entry).toMatch(/▲行只写推动剧情的可见动作、反应和关键道具，每集都要有/u)
-  expect(entry).toMatch(/看帧记录是写稿的依据和核对材料，不照搬进正文，不逐个镜头复述，不写“镜头切到”“近景”这类镜头语言/u)
+  expect(entry).toMatch(/看帧记录是写稿的依据和核对材料，不照搬进正文，不逐个镜头复述，不为好看加“镜头切到”“近景”这类镜头词；原片里真有的切走.*可以直接写“特写”，只写原片真有的，不捏造/su)
   expect(entry).toMatch(/长相、衣着只在第一次出场或有变化时写一次，之后只写动作和神态/u)
   expect(entry).toMatch(/成稿约每分钟 600 个汉字（含对白和▲行，一个多小时的剧约四万字），这是参照不是硬线.*明显超出时先删重复的外貌、环境和动作描写，不删台词/su)
   expect(entry).toMatch(/简报写明原片、ASR、OCR 和人物表的路径、上一段的篇幅和外貌口径、发现稿件被别人改过就停下报主控而不覆盖/u)
@@ -113,4 +113,16 @@ it('gives video transcription its own length figure and keeps one appearance men
   // The shared method still refuses to invent length targets for other work, but video transcription has the owner's figure.
   expect(quality).toMatch(/视频转写未另行约定时成稿约每分钟 600 个汉字（含对白和▲行，见 `video-to-screenplay`）；其余任务未要求字数或时长时按情节节奏安排，不自行建立长度指标或字数表/u)
   expect(quality).toMatch(/同一人物的长相、衣着只在首次出场或发生变化时写一次，不随镜头切换重复/u)
+})
+
+// 2026-11-27 owner answer to question 15: when transcribing, one speaker's continuous speech follows the original's picture;
+// a real cutaway may be written as a ▲ line that says "特写", nothing is invented, and rewrites are a separate matter.
+it('splits one speaker\'s continuous speech where the original picture cuts away, not where the ASR pauses', async () => {
+  const format = await readFile(join(productRoot, 'screenplay-format', 'SKILL.md'), 'utf8')
+  expect(format).toMatch(/视频转写时，一个人连着说的话照原片的画面分行，不按语音识别的断点.*原片一直停在说话人身上就写成一行，照视频来/su)
+  expect(format).toMatch(/另起一行 ▲ 写那个画面，可以直接写“特写”.*只写原片里真有的切换，不捏造；镜头词只用来写真实的切换，不当装饰/su)
+  const quality = await readFile(join(productRoot, 'screenplay-format', 'references', 'writing-quality.md'), 'utf8')
+  expect(quality).toMatch(/视频转写时也不按语音识别的断点拆开一句话，一个人连着说的话照原片的画面分行，见 `video-to-screenplay`/u)
+  const workflow = await readFile(join(productRoot, 'video-to-screenplay', 'references', 'video-workflow.md'), 'utf8')
+  expect(workflow).toMatch(/ASR 的分段是语音停顿，不是句子边界.*原片画面一直停在说话人身上，就写成一行，照视频来.*可以直接写“特写”.*只写原片里真有的切换，不捏造，镜头词不当装饰/su)
 })
