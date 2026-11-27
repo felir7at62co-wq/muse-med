@@ -7,9 +7,11 @@ import { reducedMotion, useGlide } from './motion.js'
 import { dateLocale, t } from './i18n.js'
 import { isManagedRoute } from './agent-routes.js'
 import { DAY_MS, HOUR, HOUR_MS, MODEL, OWNER, RANGES, compact, dayKey, hourMs, mondayOf, percent, spanRange, summarize, tokensOf } from './usage-data.js'
+import { SPEND_LIMIT_MAX_YUAN, spendLimits } from '../shared/spend-limit.js'
 
 // Usage page: the host's ledger as hourly rows, summed here by hour, day, week, or
-// month, over a preset range or days picked on a calendar. The overview stacks the
+// month, over a preset range or days picked on a calendar. Its top bar also holds the
+// owner's spending rule, so spending has one page. The overview stacks the
 // chart by Bot or by model and ranks both; a Bot, a group chat, the other sessions, or
 // a model opens on its own (the settings route's id is `owner:<key>` or
 // `model:<key>`), with its tokens split by kind.
@@ -379,6 +381,22 @@ function Heat({ view, keep, paint, index }) {
       t('Heavy')))
 }
 
+// From this cost up, spending asks for the owner's own yes on a card, in every permission mode; below it it goes ahead.
+export function SpendLimit({ roster, actions, run }) {
+  const value = spendLimits(roster?.prefs).limitYuan
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = () => {
+    const number = Number(text)
+    if (text.trim() !== '' && Number.isFinite(number) && number >= 0 && number <= SPEND_LIMIT_MAX_YUAN) {
+      if (number !== value) void run(actions.setPrefs({ spendLimit: { limitYuan: number } }))
+    } else setText(String(value))
+  }
+  const label = t('Ask me before spending more than (CNY)')
+  return h('label', { className: 'bt-us-limit' }, h('span', null, label),
+    h('input', { className: 'bt-input bt-set-number', type: 'number', min: 0, max: SPEND_LIMIT_MAX_YUAN, step: 100, 'aria-label': label, value: text, onChange: event => setText(event.target.value), onBlur: commit, onKeyDown: (event) => { if (event.key === 'Enter') event.target.blur() } }))
+}
+
 function Skeleton() {
   return h('div', { className: 'bt-us', 'aria-busy': true },
     h('div', { className: 'bt-us-skel', style: { height: 32, width: 320, borderRadius: 999 } }),
@@ -395,7 +413,7 @@ const focusOf = id => (typeof id !== 'string' ? null
   : id.startsWith('owner:') ? { kind: 'owner', key: id.slice('owner:'.length) }
   : null)
 
-export function UsagePage({ roster, actions, focusId }) {
+export function UsagePage({ roster, actions, focusId, run = promise => promise }) {
   const [view, setView] = useState(null)
   const [error, setError] = useState('')
   const [rangeId, setRangeId] = useState('7d')
@@ -500,11 +518,14 @@ export function UsagePage({ roster, actions, focusId }) {
   const root = useRef(null)
   useEffect(() => { root.current?.closest('.bt-settings-scroll')?.scrollTo?.({ top: 0 }) }, [focusId])
 
+  // The spending rule sits on the overview only, beside the range tabs.
+  const limit = focusId ? null : h(SpendLimit, { roster, actions, run })
   if (!view) {
     return error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : h(Skeleton)
   }
   if (view.rows.length === 0) {
     return h('div', { className: 'bt-us' },
+      limit ? h('div', { className: 'bt-us-top' }, limit) : null,
       h('div', { className: 'bt-us-empty' },
         h(BotMark, { look: MAIN_LOOK, size: 56, live: true }),
         h('b', null, view.scanning ? t('Reading your chats…') : t('No usage yet.')),
@@ -587,7 +608,8 @@ export function UsagePage({ roster, actions, focusId }) {
     h('div', { className: 'bt-us-top' },
       h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
       view.scanning ? h('span', { className: 'bt-us-note', role: 'status' }, t('Still reading older chats; totals may grow.')) : null,
-      picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null),
+      picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null,
+      limit),
     error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null,
     body)
 }
@@ -595,6 +617,8 @@ export function UsagePage({ roster, actions, focusId }) {
 export const USAGE_CSS = `
 .bt-us{--bt-us-ease:cubic-bezier(.22,1,.36,1);--bt-us-rest:color-mix(in srgb,var(--bt-ink) 30%,var(--bt-card));--bt-us-more:color-mix(in srgb,var(--bt-ink) 16%,var(--bt-card));display:flex;flex-direction:column;gap:14px;padding-bottom:4px}
 .bt-us-top{position:relative;z-index:4;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.bt-us-limit{margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--bt-ink-2)}
+.bt-us-limit .bt-set-number{width:96px}
 /* Scrolls instead of running past the page when the column is narrower than the tabs. */
 .bt-us-tabs{position:relative;display:inline-flex;flex:none;max-width:100%;overflow-x:auto;scrollbar-width:none;padding:3px;border-radius:999px;background:var(--bt-hover)}
 .bt-us-tabs::-webkit-scrollbar{display:none}

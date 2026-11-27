@@ -32,6 +32,7 @@ const load = (text, globals = {}) => {
 }
 const shell = load(await bundle("export * from './src/client/settings-shell.js'"))
 const { SettingsDialog } = load(await bundle("export { SettingsDialog } from './src/client/settings.js'"))
+const { SpendLimit } = load(await bundle("export { SpendLimit } from './src/client/usage-page.js'"))
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -266,10 +267,34 @@ const imPageOf = tree => walk(tree, node => typeof node.type === 'function' && n
 test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Harness settings', () => {
   const labels = navLabels(dialog().tree)
   assert.ok(!labels.includes('Harness settings'))
-  assert.ok(labels.includes('Balance and costs'))
+  assert.ok(labels.includes('Usage'))
+  assert.ok(!labels.includes('Balance and costs'))
   assert.deepEqual(labels.slice(-5), ['Account', 'Plugins', 'Agent presets', 'Feedback', 'About Muse'])
   assert.equal(labels.filter(label => label === 'General').length, 1)
   assert.equal(labels.filter(label => label === 'Models').length, 1)
+})
+
+// Muse: balance, costs and usage are one page, Usage; its overview holds the spending rule.
+test('Usage is the one page for spending: a way in that names Balance and costs opens it', () => {
+  for (const page of ['usage', 'balance']) {
+    const { tree } = dialog({ page })
+    const usage = walk(tree, node => typeof node.type === 'function' && node.type.name === 'UsagePage')[0]
+    assert.ok(usage, page)
+    assert.equal(usage.props.focusId, null)
+    assert.equal(typeof usage.props.run, 'function')
+    assert.equal(walk(tree, node => typeof node.type === 'function' && node.type.name === 'BalancePage').length, 0)
+  }
+})
+
+test('the spending rule on Usage shows the saved limit and saves a new one', () => {
+  const saved = []
+  const actions = { setPrefs: prefs => { saved.push(prefs); return Promise.resolve() } }
+  const tree = SpendLimit({ roster: { prefs: { spend: { limitYuan: 300 } } }, actions, run: promise => promise })
+  const input = walk(tree, node => node.type === 'input')[0]
+  assert.equal(input.props.value, '300')
+  assert.equal(textOf(tree), 'Ask me before spending more than (CNY)')
+  input.props.onBlur()
+  assert.deepEqual(saved, [], 'an unchanged value saves nothing')
 })
 
 test('a DSH page opens in the dialog and draws that section', () => {

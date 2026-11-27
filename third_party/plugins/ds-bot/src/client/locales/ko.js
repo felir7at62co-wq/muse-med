@@ -1873,13 +1873,9 @@ export const KO = {
   'Job title': '직책',
   'Manager': '상급자',
   // Balance and costs, IM settings and background work
-  'Balance and costs': '잔액 및 비용',
   Spending: '지출',
   'Ask me before spending more than (CNY)': '이 금액을 넘는 지출은 먼저 확인받기(위안)',
   'Answered elsewhere or withdrawn': '다른 곳에서 답변했거나 철회됨',
-  'Jubian balance is not connected yet': 'Jubian 잔액은 아직 연결되지 않았습니다',
-  'Muse model usage': 'Muse 모델 사용량',
-  'View model usage': '모델 사용량 보기',
   'Feishu settings': 'Feishu 설정',
   'No live jobs': '실행 중인 백그라운드 작업이 없습니다',
   'Another conversation': '다른 대화',

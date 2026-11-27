@@ -1873,13 +1873,9 @@ export const ES = {
   'Job title': 'Cargo',
   'Manager': 'Responsable',
   // Balance and costs, IM settings and background work
-  'Balance and costs': 'Saldo y costes',
   Spending: 'Gasto',
   'Ask me before spending more than (CNY)': 'Preguntarme antes de gastar más de (CNY)',
   'Answered elsewhere or withdrawn': 'Respondido en otro lugar o retirado',
-  'Jubian balance is not connected yet': 'El saldo de Jubian aún no está conectado',
-  'Muse model usage': 'Uso de modelos de Muse',
-  'View model usage': 'Ver el uso de modelos',
   'Feishu settings': 'Ajustes de Feishu',
   'No live jobs': 'No hay trabajos en curso',
   'Another conversation': 'Otra conversación',

@@ -1841,13 +1841,9 @@ export const JA = {
   'Job title': '役職',
   'Manager': '上長',
   // Balance and costs, IM settings and background work
-  'Balance and costs': '残高と費用',
   Spending: '支出',
   'Ask me before spending more than (CNY)': '一定額を超える支出は事前に確認する（元）',
   'Answered elsewhere or withdrawn': '別の場所で回答済み、または取り下げ',
-  'Jubian balance is not connected yet': 'Jubian の残高はまだ連携されていません',
-  'Muse model usage': 'Muse のモデル使用量',
-  'View model usage': 'モデル使用量を表示',
   'Feishu settings': 'Feishu の設定',
   'No live jobs': '実行中のバックグラウンドジョブはありません',
   'Another conversation': '別の会話',
