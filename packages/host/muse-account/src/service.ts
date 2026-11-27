@@ -17,9 +17,11 @@ import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from '.
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRef } from './generation-types.ts'
+import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef } from './generation-types.ts'
+import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
 import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
+  MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
 } from './types.ts'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
@@ -56,9 +58,14 @@ export interface MuseAccountServiceOptions {
   readonly generationRecords?: Pick<MuseGenerationRecordsClient, 'records'>
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
   readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
+  /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
+  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'estimate' | 'models'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
 }
+
+/** Ratios a video batch takes (the gateway's list). */
+const VIDEO_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
 
 /** A gateway job id or output reference from a caller: a short opaque token, or a fixed refusal. */
 function generationToken<Brand extends MuseGenerationJobId | MuseGenerationRef>(value: string): Brand {
@@ -82,6 +89,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly administrators: MuseAccountServiceOptions['administrators']
   private readonly generationRecords: MuseAccountServiceOptions['generationRecords']
   private readonly generation: MuseAccountServiceOptions['generation']
+  private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
 
   /**
    * @param ctx - Host context owning the service.
@@ -103,6 +111,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.administrators = options.administrators
     this.generationRecords = options.generationRecords
     this.generation = options.generation
+    this.videoBatches = options.videoBatches
   }
 
   /**
@@ -304,6 +313,44 @@ export class MuseAccountService extends TypertRemoteService {
   async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]> {
     return await this.withGenerations(this.generation,
       generation => generation.media(refs.map(ref => generationToken<MuseGenerationRef>(ref)), undefined, size))
+  }
+
+  /**
+   * The video models the gateway offers, with their prices, status and choices.
+   * @returns The models, by id.
+   */
+  @Remote('videoModels')
+  async videoModels(): Promise<MuseVideoModelView[]> {
+    return await this.withGenerations(this.videoBatches, async batches => [...await batches.models()])
+  }
+
+  /**
+   * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
+   * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
+   * @param edits - Model, resolution, ratio, sound and an episode range.
+   * @returns The batch as it would be.
+   */
+  @Remote('videoEstimate')
+  async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading> {
+    return await this.withGenerations(this.videoBatches, async (batches) => {
+      const ratio = edits.ratio === undefined ? undefined : VIDEO_RATIOS.find(choice => choice === edits.ratio)
+      if (edits.ratio !== undefined && ratio === undefined) {
+        throw new MuseGenerationError('invalid-input', `画幅只能是 ${VIDEO_RATIOS.join('、')}`)
+      }
+      return await batches.estimate(parseVideoBatchId(batchId), { ...edits, ratio })
+    })
+  }
+
+  /**
+   * One video batch of this Host: progress by episode, estimate and spending, and why it stopped; with an
+   * episode, that episode's shots and their output references.
+   * @param batchId - The batch.
+   * @param episode - An episode label, for its shots.
+   * @returns The batch, identifiers and references only.
+   */
+  @Remote('videoBatch')
+  async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
+    return await this.withGenerations(this.videoBatches, async batches => batches.view(parseVideoBatchId(batchId), episode))
   }
 
   private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {

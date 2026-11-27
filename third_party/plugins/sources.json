@@ -306,7 +306,7 @@
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
-          "sha256": "35c4a3949739e8ad6ebc7a16961155344e35590db9c414823561347061607d2c"
+          "sha256": "57f224e8211db853e09bea2a43021f3fae5469855669b0855a8f85abc7f7d789"
         },
         "src/bridge.ts": {
           "upstreamSha256": null,

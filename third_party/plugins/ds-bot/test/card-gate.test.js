@@ -15,7 +15,7 @@ const said = source => ({ role: 'user', source })
 const TYPED = said({ kind: 'user', rpcId: PAGE })
 const ANSWERED = { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }
 const FEISHU = said({ kind: 'user', rpcId: `im:feishu:${PAGE}` })
-const OWNERS = ['generation_job', 'spending']
+const OWNERS = ['generation_job', 'spending', 'video_batch', 'video_estimate', 'video_models']
 const TEAM = ['transcription_board']
 const ALL = [...OWNERS, ...TEAM].sort()
 

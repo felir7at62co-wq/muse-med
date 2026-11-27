@@ -277,7 +277,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -317,7 +317,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataCollector', 'adminSystems', 'adminPeople', 'adminSpend', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -580,4 +580,30 @@ it('reads generations through the clients it was given, and says what failed as 
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).generationJob('g1' as never)).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+})
+
+it('reads video batches, their estimates and the video models through the batches it was given', async () => {
+  const context = new Context()
+  contexts.push(context)
+  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') } }
+  const view = { batch_id: 'vb0123456789', state: 'awaiting' }
+  const batches = {
+    view: vi.fn(() => view),
+    estimate: vi.fn(async () => view),
+    models: vi.fn(async () => [{ id: 'seedance-2', status: 'available' }]),
+  }
+  await context.plugin(MuseAccountService, { controller, videoBatches: batches as never })
+  const service = context.get('museAccount') as MuseAccountService
+  expect(await service.videoModels()).toEqual([{ id: 'seedance-2', status: 'available' }])
+  expect(await service.videoBatch('vb0123456789', '3')).toBe(view)
+  expect(batches.view).toHaveBeenCalledWith('vb0123456789', '3')
+  expect(await service.videoEstimate('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })).toBe(view)
+  expect(batches.estimate).toHaveBeenCalledWith('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })
+  await expect(service.videoEstimate('vb0123456789', { ratio: '5:4' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  await expect(service.videoBatch('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
+  const without = new Context()
+  contexts.push(without)
+  await without.plugin(MuseAccountService, { controller })
+  await expect((without.get('museAccount') as MuseAccountService).videoModels()).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })

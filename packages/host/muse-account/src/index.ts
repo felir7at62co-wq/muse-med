@@ -353,6 +353,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }).await()
   }
   let generation: MuseGenerationClient | undefined
+  let videoBatches: MuseVideoBatches | undefined
   if (config.generationTools) {
     // Saving results checks the Session's file policy, and putting sound back runs FFmpeg through the subprocess service.
     if (ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
@@ -376,6 +377,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
       warn: (message, error) => { ctx.logger.warn(message, error) } })
     await batches.load()
+    videoBatches = batches
     ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
@@ -485,6 +487,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     browserLogin, asr, models, feedback, voiceSlots,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
-    ...(generation === undefined ? {} : { generation }) })
+    ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }) })
   await service.await()
 }

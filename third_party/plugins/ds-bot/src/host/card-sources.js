@@ -290,14 +290,138 @@ function generationSource(rt) {
   }
 }
 
+// ---------------------------------------------------------------- video
+const BATCH_ID = /^vb[0-9a-f]{10}$/
+const BATCH_STATE_TEXT = { awaiting: '待确认', running: '在出', stopped: '停了', done: '出完', interrupted: '中断' }
+const STOP_TEXT = { failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '实际花费超过预计两成', 'stopped-by-person': '主人停的', interrupted: 'Muse 关了' }
+const yuanOf = fen => (fen === null || fen === undefined ? null : (fen / 100).toFixed(2))
+const duration = (seconds) => {
+  const whole = Math.round(seconds)
+  return whole >= 60 ? `${Math.floor(whole / 60)} 分 ${whole % 60} 秒` : `${whole} 秒`
+}
+const perSecond = price => (price?.unit === 'second' && typeof price.yuan_per_unit === 'number' ? price.yuan_per_unit : null)
+const counts = c => ({ shots: c.shots, seconds: c.seconds, done: c.done, running: c.running, queued: c.queued, failed: c.failed, uncertain: c.uncertain })
+
+// One batch as a card reads it: counts by episode, money with its state, why it stopped and what it could switch to.
+export function batchData(view) {
+  return {
+    batch_id: view.batch_id, state: view.state, project: view.project === null ? null : cut(view.project, 60),
+    params: { model: view.params.model, resolution: view.params.resolution, ratio: view.params.ratio, audio: view.params.audio },
+    totals: { ...counts(view.totals), episodes: view.totals.episodes },
+    estimate: { fen: view.estimate.fen, yuan: view.estimate.yuan, state: view.estimate.state },
+    spent: { fen: view.spent.fen, yuan: view.spent.yuan, state: view.spent.state },
+    ...(view.stop === undefined ? {} : {
+      stop: {
+        reason: view.stop.reason, ...(view.stop.episode === undefined ? {} : { episode: view.stop.episode }), ...(view.stop.shot === undefined ? {} : { shot: view.stop.shot }),
+        ...(view.stop.text === undefined ? {} : { text: cut(view.stop.text, 160) }), ...(view.stop.hint === undefined ? {} : { hint: cut(view.stop.hint, 120) }),
+        alternatives: (view.stop.alternatives ?? []).slice(0, 8).map(a => ({ id: a.id, yuan_per_second: perSecond(a.price), status: a.status ?? 'unknown' })),
+      },
+    }),
+    started_at: view.started_at, finished_at: view.finished_at,
+    episodes: view.episodes.map(e => ({ episode: e.episode, ...counts(e), estimate_fen: e.estimate_fen, spent_fen: e.spent_fen })),
+    ...(view.shots === undefined ? {} : {
+      shots: view.shots.slice(0, 120).map(shot => ({
+        shot: shot.shot, seq: shot.seq, state: shot.state, seconds: shot.seconds,
+        outputs: (shot.outputs ?? []).slice(0, 2).map(o => ({ ref: o.ref, ...(o.sec === undefined ? {} : { sec: o.sec }) })),
+        ...(shot.cost_fen === undefined ? {} : { cost_fen: shot.cost_fen }),
+      })),
+    }),
+  }
+}
+const batchMoney = (amount) => (amount.fen === null ? '价格未知' : `约 ¥${amount.yuan ?? yuanOf(amount.fen)}`)
+const paramsLine = p => [p.model, p.resolution, p.ratio, p.audio === null ? null : p.audio ? '带声音' : '不带声音'].filter(Boolean).join(' · ')
+const rangeLine = (episodes) => (episodes.length === 0 ? '没有集' : episodes.length === 1 ? `第 ${episodes[0].episode} 集` : `第 ${episodes[0].episode}–${episodes.at(-1).episode} 集（${episodes.length} 集）`)
+
+const BATCH_FIELDS = '`{ batch_id, state, project, params: { model, resolution, ratio, audio }, totals: { episodes, shots, seconds, done, running, queued, failed, uncertain }, estimate: { fen, yuan, state }, spent: { fen, yuan, state }, stop: { reason, episode, shot, text, hint, alternatives: [{ id, yuan_per_second, status }] }, started_at, finished_at, episodes: [{ episode, shots, seconds, done, running, queued, failed, uncertain, estimate_fen, spent_fen }], shots? }`. '
+  + '`state` is awaiting (planned, not confirmed), running, stopped, done or interrupted; `estimate.state` is estimated (the gateway\'s estimate) or unpriced (`fen` null, never 0); `spent.state` is final, running or partly-unpriced. '
+  + '`stop.reason` is failed, uncertain, over-estimate (spent passed the estimate by a fifth), stopped-by-person or interrupted; `alternatives` are the other video models with their price per second. Money is in fen; `yuan` is the same amount as text.'
+
+function videoSources(rt) {
+  const account = () => {
+    const service = rt.ctx.get?.('museAccount')
+    if (typeof service?.videoBatch !== 'function') throw new CardSourceError('card/absent', '这里没有连接出片')
+    return service
+  }
+  const batchId = (params) => {
+    const id = text(params, 'batch_id', 12)
+    if (id === undefined || !BATCH_ID.test(id)) throw new CardSourceError('card/invalid', 'batch_id 要是 video_generate 回的 vb 开头编号')
+    return id
+  }
+  const models = {
+    name: 'video_models', label: '视频模型', freshMs: 60_000, rows: 'models',
+    description: 'the video models the person may choose from, and the video settings this Bot saved. No parameters. '
+      + '`{ models: [{ id, yuan_per_second, price_basis, status, resolutions, ratios, durations, audio }], saved: { model, resolution, ratio, seconds, audio } | null }`. '
+      + '`yuan_per_second` is the gateway\'s price per second of video, null where it gives none; `status` is available, failing (its latest real call failed) or unknown; `resolutions`, `ratios`, `durations` and `audio` are the model\'s own choices where the gateway names them. '
+      + '`saved` is what this Bot makes video with until the person changes it (`seconds` is script, each shot\'s own length, or a number); it is null before the first time, when the person chooses and you save it with `video_settings`. '
+      + 'A card that asks the person for these settings holds a form for `video_settings` with `action` set and the controls `model`, `resolution`, `ratio`, `seconds` and `audio`.',
+    async read({ params, sessionId }) {
+      if (Object.keys(params).length > 0) throw new CardSourceError('card/invalid', 'video_models 不收参数')
+      const list = await account().videoModels()
+      const saved = sessionId === undefined ? undefined : await rt.botSettings?.get?.(sessionId, 'video')
+      const rows = list.slice(0, 20).map(m => ({
+        id: m.id, yuan_per_second: perSecond(m.price), price_basis: m.price?.basis ? cut(m.price.basis, 80) : null, status: m.status ?? 'unknown',
+        resolutions: m.resolutions ?? [], ratios: m.ratios ?? [], durations: m.durations ?? [], audio: m.audio ?? null,
+      }))
+      const data = {
+        models: rows,
+        saved: saved === undefined || saved === null ? null : {
+          model: saved.model ?? null, resolution: saved.resolution ?? null, ratio: saved.ratio ?? null, seconds: saved.seconds ?? 'script', audio: saved.audio ?? null,
+        },
+      }
+      const priced = rows.map(m => `${m.id}${m.yuan_per_second === null ? '' : ` 约 ¥${m.yuan_per_second}/秒`}${m.status === 'failing' ? '（最近出错）' : ''}`)
+      return { data, summary: `视频模型 ${rows.length} 个：${priced.join('；')}。${data.saved === null ? '这个 Bot 还没存视频参数。' : `这个 Bot 存的参数：${paramsLine(data.saved)}。`}` }
+    },
+  }
+  const EDITS = ['model', 'resolution', 'ratio', 'audio', 'from_episode', 'to_episode']
+  const estimate = {
+    name: 'video_estimate', label: '出片估价', freshMs: 10_000, rows: 'episodes', maxBytes: 16_384,
+    description: 'a video batch that awaits the person\'s confirmation (`video_generate` with `quote` made it), priced again with the changes the person picks; nothing is saved or spent. '
+      + 'Parameters: `batch_id` (declare it), and the optional changes `model`, `resolution`, `ratio`, `audio` (true or false), `from_episode` and `to_episode` (episode labels; the range follows the plan) for the card\'s own controls to set. '
+      + 'The card that confirms the batch shows the range, shots, total length, parameters and estimate, with a line per episode; its controls set the changes with `data-viz-param`, and its form asks for `video_generate` with `batch_id` and the same changes. '
+      + BATCH_FIELDS,
+    async read({ params }) {
+      const id = batchId(params)
+      const unknown = Object.keys(params).filter(name => name !== 'batch_id' && !EDITS.includes(name))
+      if (unknown.length > 0) throw new CardSourceError('card/invalid', `没有参数 ${unknown.join('、')}`)
+      const edits = Object.fromEntries(EDITS.flatMap((name) => {
+        if (params[name] === undefined) return []
+        if (name === 'audio') return [[name, params[name] === true || params[name] === 'true']]
+        return [[name, text(params, name, 40)]]
+      }))
+      const data = batchData(await account().videoEstimate(id, edits))
+      return { data, summary: `出片估价（${BATCH_STATE_TEXT[data.state] ?? data.state}）：${rangeLine(data.episodes)} · 镜头 ${data.totals.shots} 个 · ${duration(data.totals.seconds)} · ${paramsLine(data.params)} · 预计 ${batchMoney(data.estimate)}` }
+    },
+  }
+  const batch = {
+    name: 'video_batch', label: '出片', rows: 'episodes', maxBytes: 16_384,
+    // A batch being made changes by the second; a finished one does not.
+    freshMs: 4_000,
+    ...generationMedia(rt, account),
+    description: 'one video batch: progress by episode, what was spent against the estimate, and why it stopped. '
+      + 'Parameters: `batch_id`, and optionally `episode` (a label) for that episode\'s `shots: [{ shot, seq, state, seconds, outputs: [{ ref, sec }], cost_fen }]` (state queued, running, done, failed or uncertain; `outputs` are references for `<viz-video>`). '
+      + 'Where it stopped, the card says why and offers forms for `video_batch` with `action` resume (again with the same model, or with a `model` from `alternatives`) or stop; it never switches models by itself. '
+      + BATCH_FIELDS,
+    async read({ params }) {
+      const id = batchId(params)
+      const unknown = Object.keys(params).filter(name => name !== 'batch_id' && name !== 'episode')
+      if (unknown.length > 0) throw new CardSourceError('card/invalid', `没有参数 ${unknown.join('、')}`)
+      const data = batchData(await account().videoBatch(id, text(params, 'episode', 20)))
+      const t = data.totals
+      const stopped = data.stop === undefined ? '' : `；停下：${STOP_TEXT[data.stop.reason] ?? data.stop.reason}${data.stop.episode === undefined ? '' : `（第 ${data.stop.episode} 集${data.stop.shot === undefined ? '' : ` ${data.stop.shot}`}）`}`
+      return { data, summary: `出片批次 ${data.batch_id}（${BATCH_STATE_TEXT[data.state] ?? data.state}）：完成 ${t.done}/${t.shots} 镜，在出 ${t.running}，失败 ${t.failed}，不确定 ${t.uncertain}；已花 ${batchMoney(data.spent)}／预计 ${batchMoney(data.estimate)}${stopped}` }
+    },
+  }
+  return [models, estimate, batch]
+}
+
 // ---------------------------------------------------------------- offering them
 export function cardSources(rt) {
   const owner = ownerGate(rt)
   const team = teamGate(rt)
-  return [[boardSource, team], [spendSource, owner], [generationSource, owner]].map(([build, gate]) => {
-    const source = build(rt)
-    return { ...source, ...gate, read: async request => source.read(request).catch((error) => { throw failureOf(error) }) }
-  })
+  const built = [[boardSource, team], [spendSource, owner], [generationSource, owner]].map(([build, gate]) => [build(rt), gate])
+  // Video: money and the Bot's own settings, so the owner's gate.
+  for (const source of videoSources(rt)) built.push([source, owner])
+  return built.map(([source, gate]) => ({ ...source, ...gate, read: async request => source.read(request).catch((error) => { throw failureOf(error) }) }))
 }
 
 export function install(rt) {

@@ -40,7 +40,7 @@ function sourcesOf(services = {}, usageView = async () => ({ now: '2026-11-24 09
 
 test('every source names itself, tells the model its fields, and bounds its rows', () => {
   const { byName } = sourcesOf()
-  assert.deepEqual(Object.keys(byName), ['transcription_board', 'spending', 'generation_job'])
+  assert.deepEqual(Object.keys(byName), ['transcription_board', 'spending', 'generation_job', 'video_models', 'video_estimate', 'video_batch'])
   for (const source of Object.values(byName)) {
     assert.match(source.name, /^[a-z][a-z0-9_]*$/)
     assert.ok(source.label !== '' && (typeof source.freshMs === 'function' ? source.freshMs({}) : source.freshMs) > 0)
@@ -62,7 +62,7 @@ test('the sources are offered to the bridge, and withdrawn with it', async (t) =
   }
   createRuntime(ctx, { home, config: {} })
   t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true }) })
-  assert.deepEqual([...offered.keys()], ['transcription_board', 'spending', 'generation_job'])
+  assert.deepEqual([...offered.keys()], ['transcription_board', 'spending', 'generation_job', 'video_models', 'video_estimate', 'video_batch'])
   for (const stop of undo) stop()
   assert.equal(offered.size, 0)
 })
@@ -232,4 +232,64 @@ test('generations: links to outputs come from the configured storage alone, and 
   const others = sourcesOf({ museAccount: account }, undefined, { cardMediaHosts: ['https://evil.example.com', 'http://muse.tos-cn-beijing.volces.com', 'https://muse.tos-cn-beijing.volces.com'] })
   assert.deepEqual(others.byName.generation_job.media.hosts, ['https://muse.tos-cn-beijing.volces.com'])
   assert.equal(sourcesOf({ museAccount: account }, undefined, { cardMediaHosts: ['https://evil.example.com'] }).byName.generation_job.media, undefined)
+})
+
+// ---------------------------------------------------------------- video
+const batchView = (extra = {}) => ({
+  batch_id: 'vb0123456789', state: 'running', project: '盛夏', params: { model: 'seedance-2', resolution: '720p', ratio: '9:16', audio: true },
+  totals: { episodes: 2, shots: 30, seconds: 150, done: 12, running: 3, queued: 14, failed: 1, uncertain: 0 },
+  estimate: { fen: 15000, yuan: '150.00', state: 'estimated' }, spent: { fen: 6100, yuan: '61.00', state: 'running' },
+  started_at: '2026-11-27T10:00:00+08:00', finished_at: null,
+  episodes: [
+    { episode: '1', shots: 15, seconds: 75, done: 12, running: 3, queued: 0, failed: 0, uncertain: 0, estimate_fen: 7500, spent_fen: 6100 },
+    { episode: '2', shots: 15, seconds: 75, done: 0, running: 0, queued: 14, failed: 1, uncertain: 0, estimate_fen: 7500, spent_fen: 0 },
+  ],
+  ...extra,
+})
+
+function videoAccount() {
+  const state = { calls: [] }
+  return {
+    state,
+    generationJobs: async () => ({ items: [], next: null }),
+    videoModels: async () => [{ id: 'seedance-2', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available', resolutions: ['480p', '720p'], ratios: ['9:16'] },
+      { id: 'seedance-fast', price: { unit: 'second', yuan_per_unit: 0.6 }, status: 'failing' }],
+    videoEstimate: async (id, edits) => { state.calls.push(['estimate', id, edits]); return batchView({ state: 'awaiting', spent: { fen: 0, yuan: '0.00', state: 'final' } }) },
+    videoBatch: async (id, episode) => {
+      state.calls.push(['batch', id, episode])
+      return batchView({
+        state: 'stopped',
+        stop: { reason: 'failed', episode: '2', shot: '7', text: '供应商额度不足', alternatives: [{ id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2 }, status: 'available' }] },
+        ...(episode === undefined ? {} : { shots: [{ shot: '1', seq: 1, state: 'done', seconds: 5, outputs: [{ ref: 'o1', sec: 5 }, { ref: 'o2' }, { ref: 'o3' }], cost_fen: 500 }] }),
+      })
+    },
+  }
+}
+
+test('video: the models with their price per second, and the settings this Bot saved', async () => {
+  const account = videoAccount()
+  const rt = { ctx: { get: name => ({ museAccount: account })[name] }, config: {}, botSettings: { get: async (sessionId, name) => (sessionId === 'b1' && name === 'video' ? { model: 'seedance-2', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true, saved_at: 'x' } : undefined) } }
+  const byName = Object.fromEntries(cardSources(rt).map(source => [source.name, source]))
+  const saved = await byName.video_models.read({ params: {}, sessionId: 'b1', signal: AbortSignal.timeout(1000) })
+  assert.deepEqual(saved.data.models.map(m => [m.id, m.yuan_per_second, m.status]), [['seedance-2', 1, 'available'], ['seedance-fast', 0.6, 'failing']])
+  assert.deepEqual(saved.data.saved, { model: 'seedance-2', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true })
+  assert.match(saved.summary, /seedance-fast 约 ¥0\.6\/秒（最近出错）/)
+  const none = await byName.video_models.read({ params: {}, sessionId: 'other', signal: AbortSignal.timeout(1000) })
+  assert.equal(none.data.saved, null)
+  assert.match(none.summary, /这个 Bot 还没存视频参数/)
+})
+
+test('video: an awaiting batch priced again with the person\'s changes, and a batch\'s progress, stop and outputs', async () => {
+  const account = videoAccount()
+  const { read } = sourcesOf({ museAccount: account }, undefined, { cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'] })
+  const quoted = await read('video_estimate', { batch_id: 'vb0123456789', from_episode: '1', to_episode: '2', audio: 'false', model: 'seedance-2' })
+  assert.deepEqual(account.state.calls.at(-1), ['estimate', 'vb0123456789', { model: 'seedance-2', audio: false, from_episode: '1', to_episode: '2' }])
+  assert.match(quoted.summary, /出片估价（待确认）：第 1–2 集（2 集） · 镜头 30 个 · 2 分 30 秒 · seedance-2 · 720p · 9:16 · 带声音 · 预计 约 ¥150\.00/)
+  const running = await read('video_batch', { batch_id: 'vb0123456789', episode: '2' })
+  assert.deepEqual(account.state.calls.at(-1), ['batch', 'vb0123456789', '2'])
+  assert.deepEqual(running.data.stop.alternatives, [{ id: 'seedance-2.5', yuan_per_second: 1.2, status: 'available' }])
+  assert.equal(running.data.shots[0].outputs.length, 2)
+  assert.match(running.summary, /完成 12\/30 镜，在出 3，失败 1，不确定 0；已花 约 ¥61\.00／预计 约 ¥150\.00；停下：有镜头失败（第 2 集 7）/)
+  await assert.rejects(read('video_batch', { batch_id: 'vb01' }), /batch_id 要是 video_generate 回的 vb 开头编号/)
+  await assert.rejects(read('video_estimate', { batch_id: 'vb0123456789', count: 3 }), { message: '没有参数 count' })
 })

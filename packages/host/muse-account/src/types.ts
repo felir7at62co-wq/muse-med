@@ -415,6 +415,94 @@ export type MuseGenerationMediaItem =
   }
   | { readonly ref: string; readonly code: string; readonly reason?: string | undefined }
 
+/** A price the gateway reports for one model. */
+export interface MuseVideoPriceView {
+  readonly unit?: 'image' | 'second' | 'token' | undefined
+  readonly yuan_per_unit?: number | null | undefined
+  readonly basis?: string | undefined
+}
+
+/** One video model the gateway offers, with its price, its status from the latest real call, and its choices. */
+export interface MuseVideoModelView {
+  readonly id: string
+  readonly price?: MuseVideoPriceView | undefined
+  readonly status?: 'available' | 'failing' | 'unknown' | undefined
+  readonly last_error_kind?: string | undefined
+  readonly last_at?: string | undefined
+  readonly ratios?: readonly string[] | undefined
+  readonly counts?: readonly number[] | undefined
+  readonly durations?: readonly number[] | undefined
+  readonly resolutions?: readonly string[] | undefined
+  readonly audio?: boolean | undefined
+}
+
+/** Scalar changes to an awaiting video batch, for a new estimate; episode labels bound a range in plan order. */
+export interface MuseVideoEstimateEdits {
+  readonly model?: string | undefined
+  readonly resolution?: string | undefined
+  readonly ratio?: string | undefined
+  readonly audio?: boolean | undefined
+  readonly from_episode?: string | undefined
+  readonly to_episode?: string | undefined
+}
+
+/** Shot counts of a video batch or episode by progress, with the seconds they add up to. */
+export interface MuseVideoCountsView {
+  readonly shots: number
+  readonly seconds: number
+  readonly done: number
+  readonly running: number
+  readonly queued: number
+  readonly failed: number
+  readonly uncertain: number
+}
+
+/** One video batch as tools and cards read it: identifiers and output references only, never a link. */
+export interface MuseVideoBatchReading {
+  readonly batch_id: string
+  readonly state: 'awaiting' | 'running' | 'stopped' | 'done' | 'interrupted'
+  readonly project: string | null
+  readonly params: {
+    readonly model: string
+    readonly resolution: string | null
+    readonly ratio: string | null
+    readonly audio: boolean | null
+  }
+  readonly episodes: readonly (MuseVideoCountsView & {
+    readonly episode: string
+    readonly estimate_fen: number | null
+    readonly spent_fen: number
+  })[]
+  readonly totals: MuseVideoCountsView & { readonly episodes: number }
+  readonly estimate: { readonly fen: number | null; readonly yuan: string | null; readonly state: 'estimated' | 'unpriced' }
+  readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
+  readonly stop?: {
+    readonly reason: 'failed' | 'uncertain' | 'over-estimate' | 'stopped-by-person' | 'interrupted'
+    readonly episode?: string | undefined
+    readonly shot?: string | undefined
+    readonly job_id?: string | undefined
+    readonly text?: string | undefined
+    readonly hint?: string | undefined
+    readonly alternatives?: readonly {
+      readonly id: string
+      readonly price?: MuseVideoPriceView | undefined
+      readonly status?: 'available' | 'failing' | 'unknown' | undefined
+    }[] | undefined
+  } | undefined
+  readonly started_at: string
+  readonly finished_at: string | null
+  /** Present only when one episode was asked for. */
+  readonly shots?: readonly {
+    readonly shot: string
+    readonly seq: number
+    readonly state: 'queued' | 'running' | 'done' | 'failed' | 'uncertain'
+    readonly job_id?: string | undefined
+    readonly seconds: number
+    readonly outputs?: readonly { readonly ref: string; readonly sec?: number | undefined }[] | undefined
+    readonly cost_fen?: number | undefined
+  }[] | undefined
+}
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'muse-data/sign-in-required': {}
