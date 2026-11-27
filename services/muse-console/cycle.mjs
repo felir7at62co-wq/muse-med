@@ -55,7 +55,7 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
  state.exec('BEGIN');
  let document,queued=0;
  try{
-  document=stopListDocument(state,{states,now,enforced});
+  document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadsOf(account)[0];return lead?names.nameOf(lead):null;}});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));

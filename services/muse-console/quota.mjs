@@ -127,10 +127,10 @@ export function quotaStates({quotas,spend}){
 /**
  * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean}} input This month's states, time, and whether the gateway enforces the list; without enforcement the start times are not recorded, so they mark when stopping really began.
+ * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean,leadNameOf?:(account:string)=>string|null}} input This month's states, time, whether the gateway enforces the list (without enforcement the start times are not recorded, so they mark when stopping really began) and the name of the person's lead for the sentence the gateway shows.
  * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left.
  */
-export function stopListDocument(db,{states,now,enforced=true}){
+export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>null}){
  const month=monthKey(now),stopped=states.filter(state=>state.step===100);
  // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
  if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
@@ -139,7 +139,10 @@ export function stopListDocument(db,{states,now,enforced=true}){
  const blocked=stopped.map(state=>{
   db.prepare('INSERT OR IGNORE INTO quota_stops(month,account,since) VALUES(?,?,?)').run(month,state.account,now);
   const since=Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,state.account).since);
-  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since};
+  // The gateway shows at most 200 characters without control characters, so keep the name short and clean.
+  const lead=String(leadNameOf(state.account)??'').replace(/[\x00-\x1f\x7f]/g,'').slice(0,40)||null;
+  // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
+  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的额度用完了，${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
  }).sort((a,b)=>a.account<b.account?-1:1);
  const quotas={};
  for(const state of [...states].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen};
