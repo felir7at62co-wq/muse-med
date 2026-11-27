@@ -73,9 +73,10 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
       loadOverlayPatches('muse-med', overlay),
     ], message => warnings.push(message))
 
-    for (const [id, name] of [['deep-view', 'deep-view'], ['dsh-visualize', '@nagi-ovo/dsh-visualize']]) {
-      expect(rows.filter(row => row.id === id)).toEqual([{ id, name }])
-    }
+    expect(rows.filter(row => row.id === 'deep-view')).toEqual([{ id: 'deep-view', name: 'deep-view' }])
+    // The generative-card tool stays installed but is archived: neither of its rows is mounted.
+    expect(rows.filter(row => row.id === 'dsh-visualize')).toEqual([{ id: 'dsh-visualize', name: '@nagi-ovo/dsh-visualize', disabled: true }])
+    expect(rows.find(row => row.id === 'dsh-visualize-bridge')).toMatchObject({ disabled: true })
     for (const id of ['agent-notes', 'ui-settings-agent-notes']) {
       expect(rows.find(row => row.id === id), id).toMatchObject({ disabled: true })
     }

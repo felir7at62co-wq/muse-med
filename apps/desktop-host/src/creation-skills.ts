@@ -30,7 +30,6 @@ export const CREATION_SKILL_NAMES: readonly string[] = [
   'tweet-drama-script-split',
   'video-review',
   'video-to-screenplay',
-  'visualize',
   'wechat-shortdrama-harvest',
 ]
 const allowed = new Set(CREATION_SKILL_NAMES)

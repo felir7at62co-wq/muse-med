@@ -182,9 +182,13 @@ export async function apply(ctx) {
     '../../../apps/desktop-host/config/desktop.cordis.patch.yml', import.meta.url,
   ))).flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'tool-discovery')
   assert.ok(row)
-  assert.ok(row.config.alwaysLoad.includes('visualize'))
-  assert.ok(row.config.excludeFromSearch.includes('visualize'))
-  await ctx.plugin(Discovery, Discovery.Config(row.config)).await()
+  // The product archived the card tool: the shipped config no longer keeps it resident, so this
+  // case, which still covers the archived plugin, keeps it resident the way the product did.
+  assert.ok(!row.config.alwaysLoad.includes('visualize'))
+  assert.ok(!row.config.excludeFromSearch.includes('visualize'))
+  const afterView = list => list.flatMap(name => name === 'show_view' ? [name, 'visualize'] : [name])
+  const resident = { ...row.config, alwaysLoad: afterView(row.config.alwaysLoad), excludeFromSearch: afterView(row.config.excludeFromSearch) }
+  await ctx.plugin(Discovery, Discovery.Config(resident)).await()
   let requests = 0, skillRead = false, createRead = false, updateRead = false
   ctx.on('llm/stream', async function* (options, next) {
     assert.equal(options.provider, 'snapshot-visualize')

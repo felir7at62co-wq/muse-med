@@ -6,6 +6,8 @@
   <a href="README.md">简体中文</a> | <strong>English</strong>
 </p>
 
+> **Archived in Muse (2026-11-28).** Muse now makes the episode itself and the chat's main surface becomes the edit card, so this generative-card tool (`visualize`) is retired together with live cards. The package still ships with the desktop app and its code and tests stay in the repository; `apps/desktop-host/config/desktop.cordis.patch.yml` disables the `dsh-visualize` and `dsh-visualize-bridge` rows, so no session offers the tool, its skill or its cards, and cards in existing sessions no longer show. DS Bot's own `show_view` is unaffected. To restore it, remove those two rows, put `visualize` back in the same file's `alwaysLoad`, `excludeFromSearch` and interaction tool group, in the allowlists of `apps/desktop-host/src/creation-policy.ts` and `creation-skills.ts`, and in the sentence of both short-drama prompts that sends complex interactive charts and live figures to it, then refresh the affected replays.
+
 <p align="center">
   <a href="https://dshfind.com/en/plugins/Nagi-ovo/dsh-visualize?ref=badge"><img src="https://dshfind.com/api/card/Nagi-ovo/dsh-visualize?lang=en" alt="dsh-visualize on the dshfind plugin directory" width="440"></a>
 </p>

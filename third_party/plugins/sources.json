@@ -462,11 +462,11 @@
         },
         "README.en.md": {
           "upstreamSha256": "8bbeab8dbfc707639d2c2e2bb88cfc92717b99dda24fa6db7ccac8fb35cc6fde",
-          "sha256": "ca6dcdee65fb53803cdb8aa6e0d2651c6e21709a9ff9bb77c98ce3bcdd5813b6"
+          "sha256": "5aa93244972bcb233e1ac121483d279289087d8632bec0c21e52b1e0871b20be"
         },
         "README.md": {
           "upstreamSha256": "f8108849a46567bf7f0538c13dce68bac0262449935577d8731c796e8657686f",
-          "sha256": "df7fc5ab51a0e5440f1fce9bbd40a19ef6e90a1e64c772e227144a72290e21f6"
+          "sha256": "f6fd7c862092c47d601f7b490ccdc761a293c250638f5303d07c2722658f3e14"
         },
         "src/client/link-bridge.ts": {
           "upstreamSha256": null,

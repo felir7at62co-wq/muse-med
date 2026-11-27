@@ -77,7 +77,6 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'read',
   'send_file',
   'show_view',
-  'visualize',
   'source_report',
   'source_snapshot',
   'read_image',

@@ -6,6 +6,8 @@
   <strong>简体中文</strong> | <a href="README.en.md">English</a>
 </p>
 
+> **在 Muse 中已归档（2026-11-28）。** Muse 现在直接做成片，对话的主界面改为剪辑卡，这个生成卡片工具（`visualize`）连同实时卡片一起停用。包仍随桌面版安装，代码和测试留在仓库里；`apps/desktop-host/config/desktop.cordis.patch.yml` 停用了 `dsh-visualize` 和 `dsh-visualize-bridge` 两行，所以会话里没有这个工具、它的技能和卡片，已有会话里的卡片不再显示。DS Bot 自己的 `show_view` 不受影响。恢复：删掉那两行停用设置，把 `visualize` 放回同一文件的 `alwaysLoad`、`excludeFromSearch` 和「对话交互与反馈」工具组，再放回 `apps/desktop-host/src/creation-policy.ts`、`creation-skills.ts` 的白名单和两份短剧提示里那句「复杂交互图表和实时数字用 visualize，首次先加载对应技能」，然后刷新受影响的回放。
+
 <p align="center">
   <a href="https://dshfind.com/zh/plugins/Nagi-ovo/dsh-visualize?ref=badge"><img src="https://dshfind.com/api/card/Nagi-ovo/dsh-visualize?lang=zh" alt="dsh-visualize 在 dshfind 插件目录上的展示卡" width="440"></a>
 </p>
