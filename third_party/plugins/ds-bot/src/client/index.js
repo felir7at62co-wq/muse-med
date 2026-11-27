@@ -775,15 +775,6 @@ export function apply(ctx) {
       return { ...state, [pending.sessionId]: { ...state[pending.sessionId], settled: rest } }
     })
   }
-  actions.canOpenRightTab = kind => ctx.get('sidebarRight') !== undefined && ctx.get('sidebarRightTabs')?.get(kind) !== undefined
-  actions.openRightTab = (kind) => {
-    actions.closePanel()
-    try {
-      ctx.get('sidebarRight')?.openTab(kind)
-    } catch (error) {
-      actions.reportError(error, 'right-sidebar')
-    }
-  }
   actions.drawsCard = tool => (ctx.slots.entries?.(CARD_SLOT) ?? []).some(entry => entry.options.key === tool)
   actions.hasDrawerSlot = name => (ctx.slots.entries?.(name) ?? []).length > 0
   // Background jobs of a conversation, where the jobs plugin runs.
@@ -1072,16 +1063,6 @@ export function apply(ctx) {
     actions.closePanel()
     try {
       ctx.get('sidebarRight')?.openTab('terminal')
-    } catch (error) {
-      actions.reportError(error, 'right-sidebar')
-    }
-  }
-  // The same hand-off for DSH's files tab, where that plugin registered it.
-  actions.canOpenFiles = () => ctx.get('sidebarRight') !== undefined && ctx.get('sidebarRightTabs')?.get('files') !== undefined
-  actions.openFiles = () => {
-    actions.closePanel()
-    try {
-      ctx.get('sidebarRight')?.openTab('files')
     } catch (error) {
       actions.reportError(error, 'right-sidebar')
     }

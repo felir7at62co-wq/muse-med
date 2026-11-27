@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
-import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
+import { drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
 
 // The strip shows whenever the Bot has a browser tab or a side chat; side chats
 // need no browser bridge, so DSH Web gets them too.
@@ -64,21 +64,9 @@ test('the terminal cards list what the Host lists, then the open tabs it has not
 })
 
 test('the strip `···` offers a browser tab only where the browser works', () => {
-  assert.deepEqual(stripMenuKeys({ canBrowse: true, canTerminal: true, canFiles: true }),
-    ['new-tab', 'side', 'sep', 'terminal', 'files'])
-  assert.deepEqual(stripMenuKeys({ canBrowse: false, canTerminal: false, canFiles: false }), ['side'])
-  assert.deepEqual(stripMenuKeys({ canBrowse: false, canTerminal: true, canFiles: false }),
-    ['side', 'sep', 'terminal'])
-})
-
-test('the details `···` hides when it would be empty', () => {
-  assert.deepEqual(drawerMenuKeys({ bot: true, canBrowse: true, canTerminal: true, canFiles: true }),
-    ['browser', 'side', 'sep', 'terminal', 'files'])
-  assert.deepEqual(drawerMenuKeys({ bot: true, canBrowse: false, canTerminal: false, canFiles: false }), ['side'])
-  assert.deepEqual(drawerMenuKeys({ bot: false, room: true, canBrowse: false, canTerminal: true, canFiles: true }),
-    ['terminal', 'files'])
-  assert.deepEqual(drawerMenuKeys({ bot: false, room: true, canBrowse: false, canTerminal: false, canFiles: false }), [])
-  assert.deepEqual(drawerMenuKeys({ bot: false, room: false, canBrowse: false, canTerminal: true, canFiles: true }), [])
+  assert.deepEqual(stripMenuKeys({ canBrowse: true, canTerminal: true }), ['new-tab', 'side', 'sep', 'terminal'])
+  assert.deepEqual(stripMenuKeys({ canBrowse: false, canTerminal: false }), ['side'])
+  assert.deepEqual(stripMenuKeys({ canBrowse: false, canTerminal: true }), ['side', 'sep', 'terminal'])
 })
 
 // The `···` popover, bundled once and rendered with a minimal React stand-in;
@@ -119,14 +107,14 @@ const find = (node, match, out = []) => {
 }
 
 test('the `···` button opens the menu with an item per entry', () => {
-  const actions = { openBrowser: () => {}, browserNewTab: () => {}, newSideChat: () => {}, newTerminal: () => {}, openFiles: () => {} }
-  const items = stripMenuKeys({ canBrowse: true, canTerminal: true, canFiles: true }).map(key => menuItemFor(key, actions, 's'))
+  const actions = { openBrowser: () => {}, browserNewTab: () => {}, newSideChat: () => {}, newTerminal: () => {} }
+  const items = stripMenuKeys({ canBrowse: true, canTerminal: true }).map(key => menuItemFor(key, actions, 's'))
   const tree = PanelMenu({ items, className: 'bt-ptab-new', 'aria-label': 'More' })
   const [button] = find(tree, node => node.type === 'button' && node.props?.className === 'bt-ptab-new')
   assert.equal(button.props['aria-label'], 'More')
   assert.equal(button.props['aria-haspopup'], 'menu')
   const labels = find(tree, node => node.props?.role === 'menuitem').map(node => node.children.flat(Infinity).at(-1)?.children?.[0])
-  assert.deepEqual([...labels], ['New browser tab', 'Side chat', 'Terminal', 'Files'])
+  assert.deepEqual([...labels], ['New browser tab', 'Side chat', 'Terminal'])
   assert.equal(find(tree, node => node.props?.className === 'bt-pmenu-sep').length, 1)
 })
 

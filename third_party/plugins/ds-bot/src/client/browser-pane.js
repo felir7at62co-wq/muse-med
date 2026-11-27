@@ -17,7 +17,7 @@ import { SideChatView } from './side-chat.js'
 import { drawerTabOf, listTabOf, panelHasStrip, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
 import { useTerminals } from './terminal-cards.js'
 import { currentPart } from './text.js'
-import { ChatsIcon, DotsIcon, FolderIcon, SideIcon, TerminalIcon } from './icons.js'
+import { ChatsIcon, DotsIcon, SideIcon, TerminalIcon } from './icons.js'
 import { t } from './i18n.js'
 import { rectsOverlap } from './browser-overlap.js'
 
@@ -124,7 +124,6 @@ export function menuItemFor(key, actions, subject) {
     case 'new-tab': return { key, icon: PlusTabIcon, label: t('New browser tab'), onPick: report(() => actions.browserNewTab(subject)) }
     case 'side': return { key, icon: SideIcon, label: t('Side chat'), onPick: report(() => actions.newSideChat(subject)) }
     case 'terminal': return { key, icon: TerminalIcon, label: t('Terminal'), onPick: report(() => actions.newTerminal(subject)) }
-    case 'files': return { key, icon: FolderIcon, label: t('Files'), onPick: report(() => actions.openFiles()) }
     default: return { sep: true }
   }
 }
@@ -204,7 +203,6 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
   const items = bot === undefined ? [] : stripMenuKeys({
     canBrowse,
     canTerminal: actions.canOpenTerminal?.() === true,
-    canFiles: false,
   }).map(key => menuItemFor(key, actions, subject))
   const shownTerminal = view === 'details' ? terminalOfTab(tab) : null
   const onBot = view === 'details' && shownTerminal === null

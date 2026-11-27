@@ -142,32 +142,14 @@ export async function submitSide({ call, roster, sessionId, args, attachments, o
 export const panelHasStrip = (canBrowse, tabCount, sideCount) =>
   (canBrowse === true && tabCount > 0) || sideCount > 0
 
-// The strip `···` menu keys, in order. 'sep' joins the two groups only when
-// both have entries.
-export function stripMenuKeys({ canBrowse, canTerminal, canFiles }) {
+// The strip `···` menu keys, in order. 'sep' comes before the terminal only when
+// there is one.
+export function stripMenuKeys({ canBrowse, canTerminal }) {
   const keys = []
   if (canBrowse === true) keys.push('new-tab')
   keys.push('side')
-  const tail = []
-  if (canTerminal === true) tail.push('terminal')
-  if (canFiles === true) tail.push('files')
-  if (tail.length > 0) keys.push('sep')
-  return [...keys, ...tail]
-}
-
-// The details `···` menu keys, in order. A group gets only the tail group; a
-// non-team surface gets nothing, and the button hides.
-export function drawerMenuKeys({ bot, room, canBrowse, canTerminal, canFiles }) {
-  const keys = []
-  if (bot === true && canBrowse === true) keys.push('browser')
-  if (bot === true) keys.push('side')
-  const tail = []
-  if (bot === true || room === true) {
-    if (canTerminal === true) tail.push('terminal')
-    if (canFiles === true) tail.push('files')
-  }
-  if (keys.length > 0 && tail.length > 0) keys.push('sep')
-  return [...keys, ...tail]
+  if (canTerminal === true) keys.push('sep', 'terminal')
+  return keys
 }
 
 // Muse: the tab row under a Bot's name, in order: its details and the browser. Side chat, Terminal, Files and Computer are the top bar's tools (`drawerTools`).

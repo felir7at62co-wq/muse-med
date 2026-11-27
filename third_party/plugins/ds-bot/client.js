@@ -20225,27 +20225,12 @@ async function submitSide({ call: call2, roster, sessionId, args, attachments, o
   return { kind: "success" };
 }
 var panelHasStrip = (canBrowse, tabCount, sideCount) => canBrowse === true && tabCount > 0 || sideCount > 0;
-function stripMenuKeys({ canBrowse, canTerminal, canFiles }) {
+function stripMenuKeys({ canBrowse, canTerminal }) {
   const keys = [];
   if (canBrowse === true) keys.push("new-tab");
   keys.push("side");
-  const tail = [];
-  if (canTerminal === true) tail.push("terminal");
-  if (canFiles === true) tail.push("files");
-  if (tail.length > 0) keys.push("sep");
-  return [...keys, ...tail];
-}
-function drawerMenuKeys({ bot, room: room2, canBrowse, canTerminal, canFiles }) {
-  const keys = [];
-  if (bot === true && canBrowse === true) keys.push("browser");
-  if (bot === true) keys.push("side");
-  const tail = [];
-  if (bot === true || room2 === true) {
-    if (canTerminal === true) tail.push("terminal");
-    if (canFiles === true) tail.push("files");
-  }
-  if (keys.length > 0 && tail.length > 0) keys.push("sep");
-  return [...keys, ...tail];
+  if (canTerminal === true) keys.push("sep", "terminal");
+  return keys;
 }
 function drawerTabs({ bot, room: room2, canBrowse }) {
   if (bot !== true && room2 !== true) return [];
@@ -20637,8 +20622,6 @@ function menuItemFor(key, actions, subject) {
       return { key, icon: SideIcon, label: t("Side chat"), onPick: report(() => actions.newSideChat(subject)) };
     case "terminal":
       return { key, icon: TerminalIcon, label: t("Terminal"), onPick: report(() => actions.newTerminal(subject)) };
-    case "files":
-      return { key, icon: FolderIcon, label: t("Files"), onPick: report(() => actions.openFiles()) };
     default:
       return { sep: true };
   }
@@ -20706,8 +20689,7 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
   }, []);
   const items = bot === void 0 ? [] : stripMenuKeys({
     canBrowse,
-    canTerminal: actions.canOpenTerminal?.() === true,
-    canFiles: false
+    canTerminal: actions.canOpenTerminal?.() === true
   }).map((key) => menuItemFor(key, actions, subject));
   const shownTerminal = view === "details" ? terminalOfTab(tab) : null;
   const onBot = view === "details" && shownTerminal === null;
@@ -49769,15 +49751,6 @@ function apply(ctx) {
       return { ...state, [pending.sessionId]: { ...state[pending.sessionId], settled: rest } };
     });
   };
-  actions.canOpenRightTab = (kind) => ctx.get("sidebarRight") !== void 0 && ctx.get("sidebarRightTabs")?.get(kind) !== void 0;
-  actions.openRightTab = (kind) => {
-    actions.closePanel();
-    try {
-      ctx.get("sidebarRight")?.openTab(kind);
-    } catch (error) {
-      actions.reportError(error, "right-sidebar");
-    }
-  };
   actions.drawsCard = (tool) => (ctx.slots.entries?.(CARD_SLOT) ?? []).some((entry) => entry.options.key === tool);
   actions.hasDrawerSlot = (name) => (ctx.slots.entries?.(name) ?? []).length > 0;
   actions.backgroundJobs = () => ctx.get("jobs") ?? null;
@@ -50043,15 +50016,6 @@ function apply(ctx) {
     actions.closePanel();
     try {
       ctx.get("sidebarRight")?.openTab("terminal");
-    } catch (error) {
-      actions.reportError(error, "right-sidebar");
-    }
-  };
-  actions.canOpenFiles = () => ctx.get("sidebarRight") !== void 0 && ctx.get("sidebarRightTabs")?.get("files") !== void 0;
-  actions.openFiles = () => {
-    actions.closePanel();
-    try {
-      ctx.get("sidebarRight")?.openTab("files");
     } catch (error) {
       actions.reportError(error, "right-sidebar");
     }
