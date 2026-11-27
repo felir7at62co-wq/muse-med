@@ -2,7 +2,7 @@
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from 'vitest'
@@ -12,6 +12,8 @@ import { expect } from 'vitest'
  * @param cwd - Isolated fixture workspace containing its non-secret provider receipt.
  */
 export function assertProductionDelivery(log: string, cwd: string): void {
+  // The tools report paths through the real directory (`/private/var/...` for a macOS temp workspace).
+  const real = (path: string): string => realpathSync(path)
   const events = parseSessionLog(log)
   const calls = events.flatMap(event => event.type === 'tool/call' ? [event.data] : [])
   expect(calls.map(call => call.name)).toEqual(['drama_shot', 'muse_production', 'muse_production', 'drama_render'])
@@ -36,20 +38,22 @@ export function assertProductionDelivery(log: string, cwd: string): void {
     results: [{ status: 'already_saved', storyboard_id: 10000 }], source_manifest: { ...manifest, status: 'unchanged' } })
   const prepared = JSON.parse(result('call_delivery_refuse'))
   expect(prepared).toMatchObject({ method: 'prepare', ok: true, episode: '01', output: '',
-    clips: [{ shot: 1, source: join(cwd, 'source.mp4'), start_us: 0, duration_us: 3_000_000 }],
+    clips: [{ shot: 1, source: expect.any(String), start_us: 0, duration_us: 3_000_000 }],
     summary: { shots: 1, encoded: 0, checks: 0 } })
+  expect(real(prepared.clips[0].source)).toBe(real(join(cwd, 'source.mp4')))
   const packageBytes = readFileSync(join(cwd, 'episode_packages', '01', 'package.json'))
   expect(createHash('sha256').update(packageBytes).digest('hex')).toBe(applied.source_manifest.sha256)
   expect(JSON.parse(packageBytes.toString('utf8'))).toMatchObject({ mode: 'advisory', media_acceptance: false,
     video_tasks: [{ index: 1, storyboard_id: 10000, shots: [1, 2] }] })
   const selected = JSON.parse(readFileSync(join(cwd, 'editing', '01-sources.json'), 'utf8'))
-  expect(selected.shots).toEqual([{ shot: 1, package: 1, video: join(cwd, 'source.mp4'), audio: join(cwd, 'source.mp4'),
+  expect(selected.shots.map((shot: { video: string, audio: string }) => ({ ...shot, video: real(shot.video), audio: real(shot.audio) })))
+    .toEqual([{ shot: 1, package: 1, video: real(join(cwd, 'source.mp4')), audio: real(join(cwd, 'source.mp4')),
     sha256: createHash('sha256').update(readFileSync(join(cwd, 'source.mp4'))).digest('hex'),
     package_sha256: applied.source_manifest.sha256 }])
   expect(readFileSync(join(cwd, 'video', '01', 'shot_001.mp4'))).toEqual(readFileSync(join(cwd, 'source.mp4')))
   expect(readFileSync(join(cwd, 'editing', '01.srt'))).toEqual(readFileSync(join(cwd, 'source.srt')))
-  expect(prepared.render_preview.audio.master_path).toBe(join(cwd, 'audio', '01.wav'))
-  expect(prepared.render_preview.subtitle.path).toBe(join(cwd, 'editing', '01.srt'))
+  expect(real(prepared.render_preview.audio.master_path)).toBe(real(join(cwd, 'audio', '01.wav')))
+  expect(real(prepared.render_preview.subtitle.path)).toBe(real(join(cwd, 'editing', '01.srt')))
   const audio = readFileSync(join(cwd, 'audio', '01.wav'))
   expect(audio.toString('ascii', 0, 4)).toBe('RIFF')
   expect(audio.toString('ascii', 8, 12)).toBe('WAVE')
@@ -83,7 +87,7 @@ export async function prepareProductionDeliveryExpectedWorkspace(cwd: string, sc
   for (const row of sources.shots) {
     for (const field of ['video', 'audio']) {
       expect(row[field]).toBe('{{cwd}}/source.mp4')
-      row[field] = join(cwd, 'source.mp4')
+      row[field] = realpathSync(join(cwd, 'source.mp4'))
     }
   }
   await writeFile(file, `${JSON.stringify(sources, null, 2)}\n`)

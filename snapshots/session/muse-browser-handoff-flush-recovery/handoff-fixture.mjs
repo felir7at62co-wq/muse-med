@@ -65,6 +65,8 @@ export function apply(ctx) {
       return activeAgent
     },
     noteFailure(value) { diagnostics.push(value) },
+    // The channel offers its handler to the phone bridge, which this case does not install.
+    phoneServe() {},
   }
   installChannel(runtime)
   ctx.on('session/flush', session => {

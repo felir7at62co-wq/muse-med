@@ -87,7 +87,8 @@ export async function apply(ctx) {
   const ordinaryScript = script.filter(step => !step.summary)
   const summaryScript = script.find(step => step.summary)
   assert.ok(summaryScript)
-  const catalog = desktopModelCatalog({ metadata: () => ({ providers: selectedModelProviders('https://wy6688.token6688.com/v1') }) })
+  // The recorded route is not in the published catalog: read a multi-route catalog through the gateway's `all` policy (不是线上公开目录).
+  const catalog = desktopModelCatalog({ metadata: () => ({ providers: selectedModelProviders('https://wy6688.token6688.com/v1') }) }, undefined, undefined, 'all')
   // This recording exercises the smaller account configuration that produced the original loop.
   const recordedModel = catalog.providers.find(provider => provider.id === 'yunying').models.find(model => model.id === selection.model)
   Object.assign(recordedModel, { contextWindow: 128000, maxTokens: 32768 })

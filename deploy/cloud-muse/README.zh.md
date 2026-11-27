@@ -39,6 +39,25 @@
 
 [收尾脚本](finish.sh)按队列条目中的首个提交 ID 判断该项是否随 `S` 发布。它保留其他服务的条目，并将标为已应用的条目移出留档。若改动通过另一提交合入或被后续条目替代，核对当前队列后按需使用 `--ship "<标题片段>"` 或 `--keep "<标题片段>"`。应用计划时会检查队列哈希、备份原队列并在 `staging/shipped/` 生成发布记录。
 
+## 云端的红果下载
+
+云端把红果 SDK 播放限制在 480p，并使用 Linux 版 SDK 播放助手。插件归档两者都不带：桌面版不限高度，也没有 Linux 助手。这两项是云端设置，准备阶段从线上服务带过去。
+
+在 `cloud.patch.yml` 中保留下面这一行。补丁行会替换插件的整个配置，所以这一行要重写 `third_party/plugins/muse-hongguo-download/cordis.patch.yml` 里插件自己的设置；那边改了，这里也要跟着改。
+
+```yaml
+- id: muse-hongguo-download
+  config:
+    quality: auto
+    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
+    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
+    sdkMaxHeight: 480
+```
+
+助手是 `hongguo-sdk-playback`，一个 37 MB 的 x86-64 Linux 可执行文件，SHA-256 为 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`。把它放在配置目录之外，`muse-cloud` 可读可执行，并在发布 drop-in 里用 `Environment=MUSE_SDK_PLAYBACK_BIN=<绝对路径>` 指向它。准备阶段从线上 drop-in 生成下一个 drop-in，所以这一行会一直保留。插件只通过托管的 `subprocess` 服务启动助手，不会把凭据传给它。
+
+发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 `cloud.patch.yml.next` 有这一行，drop-in 指向了助手。
+
 ## 发布之间保持服务在线
 
 以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive` 和 `address-missing`，由巡查读取并上报。`install.sh --remove` 移除定时器。

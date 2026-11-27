@@ -23,7 +23,7 @@ const stamp = Date.parse('2026-11-15T05:00:00Z')
 const taskId = `hgt-${createHash('sha256').update(`${identity}\0engine-blocked`).digest('hex').slice(0, 32)}`
 const codecCalls = []
 const steps = [
-  { id: 'engine-blocked', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir } },
+  { id: 'engine-blocked', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir, quality: '1080p' } },
   { id: 'task-retry', tool: 'hongguo_download_task', args: { action: 'retry', taskId } },
   { id: 'task-status', tool: 'hongguo_download_task', args: { action: 'status', taskId } },
 ]

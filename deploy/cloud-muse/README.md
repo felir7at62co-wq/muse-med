@@ -39,6 +39,25 @@ Once ready to stop, the switch records `before.json`, stops the service, and mak
 
 [Finish](finish.sh) uses the queue entry's first commit ID to decide whether a queued item shipped in `S`. It keeps entries assigned to other services and moves already applied entries as records. For entries that landed under a different commit or were superseded, review the current queue and use `--ship "<header substring>"` or `--keep "<header substring>"` as needed. Applying the plan checks the queue's hash, saves its previous version, and creates the shipped receipt in `staging/shipped/`.
 
+## Hongguo downloads on the cloud
+
+The cloud caps Hongguo SDK playback at 480p and uses a Linux SDK playback helper. The plugin archive carries neither: desktop keeps no height cap and has no Linux helper. Both are cloud settings that prepare carries from the live service.
+
+Keep this row in `cloud.patch.yml`. A patch row replaces the plugin's whole config, so the row restates the plugin's own settings from `third_party/plugins/muse-hongguo-download/cordis.patch.yml`; update it when those change.
+
+```yaml
+- id: muse-hongguo-download
+  config:
+    quality: auto
+    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
+    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
+    sdkMaxHeight: 480
+```
+
+The helper is `hongguo-sdk-playback`, a 37 MB x86-64 Linux executable with SHA-256 `9910c5be71740e6ad1d6e9aed28b6e278dd2bf56c25f78fb539689f0878c23ef`. Keep it outside the profile, readable and executable by `muse-cloud`, and name it in the release drop-in with `Environment=MUSE_SDK_PLAYBACK_BIN=<absolute path>`. Prepare builds the next drop-in from the live one, so the line stays across releases. The plugin starts the helper only through the managed `subprocess` service, which passes no credentials.
+
+Before a release installs the built plugin instead of `--carry-live=muse-hongguo-download`, check that `cloud.patch.yml.next` has the row and the drop-in names the helper.
+
 ## Keep the service up between releases
 
 [`health/install.sh`](health/install.sh), run once as root, makes `muse-cloud.service` start at boot and installs a one-minute timer that runs [`health/health.py`](health/health.py). The check probes the web entrance on the tailnet address; any HTTP status counts as an answer, a redirect is not followed, and a Muse busy with Bot work is never stuck. Stuck means a unit that is `active` but gave no answer five runs in a row, or a unit that is `failed`. A unit that is `inactive` is left alone, because someone stopped it (a release between its stop and its start, or an operator), and a unit that is starting or stopping is waited for. Without the probe address on this machine, for example while the tailnet is down, nothing is counted. When the unit is stuck, the check takes the deploy lock without waiting, so a release is never overtaken, and restarts the service at most once an hour; after two restarts that did not help in a row it only records. The restart is written to the state before it is made, so a hung restart is not repeated next minute. Before a restart, the ids of the sessions in flight, read as the Muse user, go into the record. The check reads no secret and sends nothing: `alerts.jsonl` in `/var/log/muse-cloud-health/` holds one JSON line for each of `probe-failing`, `stuck`, `restarted`, `restart-failed`, `restart-skipped`, `recovered`, `gave-up`, `deploy-running`, `unit-inactive` and `address-missing`, for the patrol to read and report. `install.sh --remove` removes the timer.

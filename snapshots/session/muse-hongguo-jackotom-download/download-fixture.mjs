@@ -22,8 +22,8 @@ const sha256 = createHash('sha256').update(media).digest('hex')
 const codecCalls = []
 const steps = [
   { id: 'engine-info', tool: 'hongguo_download_info', args: { seriesIds: [seriesId] } },
-  { id: 'engine-full', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir } },
-  { id: 'engine-resume', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir } },
+  { id: 'engine-full', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir, quality: '1080p' } },
+  { id: 'engine-resume', tool: 'hongguo_download', args: { seriesIds: [seriesId], outputDir, quality: '1080p' } },
 ]
 const count = method => calls.filter(call => call.method === method).length
 
