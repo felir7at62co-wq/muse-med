@@ -97,6 +97,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 <a id="video-batches"></a>
 ### 视频批次
 
+视频工具只在 `videoGeneration: true` 时注册，Muse 桌面不开：出视频走剧变连接器（`tool-jubian`），用用户自己的剧变账号；`image_generate` 和 `generation_job` 的 models 会这样说明，并且不列网关的视频模型。本节以下内容只在打开时适用。
+
 每个 Bot 的视频参数起初为空。`video_settings` 的 get 返回该 Bot 已存的设置（未设置时为 null），以及网关的视频模型和各模型的价格、状态、清晰度、画幅、时长与声音选项。set 保存一个模型（必填）以及 `resolution`、`ratio`、`seconds` 和 `audio`；`seconds` 为 `script`（每镜时长取镜头脚本，默认）或固定秒数。没给的字段保留已存值，保存前按所选模型的选项核对。设置通过 DS Bot 的 `museBotSettings` 服务存在 Bot 记录上。没有 Bot 发言的对话或没有 DS Bot 的 Host 以 `not-a-bot` 拒绝；参数仍可在每次调用时直接传入。
 
 `video_generate` 接收 `episodes`，每集包含带名称的镜头：提示词、结果编号、工作目录图片、首帧和 `duration_sec`。一批最多 `videoBatchMaxEpisodes` 集、`videoBatchMaxShots` 个镜头；单个片段就是一集一镜。Bot 已存的设置生效，`model`、`resolution`、`ratio` 和 `audio` 只覆盖本批。既没有已存模型也没有点名模型时，不询价，结果为带模型列表的 `needs-settings`，由智能体去问用户。没有自身时长的镜头取已存的固定秒数；设置为 `script` 时调用被拒绝，并点出该镜头。计划通过网关免费的 `/api/muse/gen/video/estimate` 询价，按集、按时长分组，每次请求最多 200 项；价格未知时该集和总价都标为未定价。`quote: true` 把计划保存为 `awaiting` 批次并返回其视图，不询问、不上传、不提交。`batch_id` 开始一个待确认批次，可带 `model`、`resolution`、`ratio`、`audio`、`from_episode` 和 `to_episode`；已开始的批次不能再开始。`batch_key` 由对话和该键推出批次编号，重复调用指向同一批次。
@@ -174,7 +176,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `modelRequestImageMaxBytes` | 适配器默认值（`20 MiB`） | 每次模型请求累计 base64 图片字节上限，可设为正安全整数。挂载 `compaction-image-offload` 后记录最早图片的卸载并重试，来源附件仍可读取；不限制正文输出。 |
 | `modelRetryPolicy` | 适配器默认值（normal，重试 5 次，0.5–10 秒） | 每条账号模型路由的可选提供方 `retryPolicy`，加载时校验。`dsh-llm-retry` 将其用于失败的步骤，`compaction-basic` 将其用于摘要请求。 |
 | `feedbackTools` | `false` | 注册反馈提交、本人收据查询与附件下载。Muse 桌面启用这些工具。 |
-| `generationTools` | `false` | 注册五个延迟加载的付费生成工具、`video_settings` 和 `generation_job`；需要 `subprocess` 和 `sandboxPolicy`。桌面默认启用。 |
+| `generationTools` | `false` | 注册延迟加载的 `image_generate`、`video_upscale`、`subtitle_erase` 和 `generation_job`；需要 `subprocess` 和 `sandboxPolicy`。桌面默认启用。 |
+| `videoGeneration` | `false` | 在 `generationTools` 之外再注册 `video_settings`、`video_generate` 和 `video_batch` 并运行视频批次；桌面不开，出视频走剧变连接器。 |
 | `generationRequestTimeoutMs` | 60,000 | 询价、提交、查询和签名请求时限，范围 1,000–300,000 毫秒。 |
 | `generationUploadTimeoutMs` | 1,800,000 | 直传存储的上传时限，范围 10,000–3,600,000 毫秒。 |
 | `generationMaxReplyBytes` | 1,048,576 | 接受的生成接口 JSON 回复上限，范围 1,024–16,777,216 字节。 |
@@ -309,7 +312,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### Token effect
 
-Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册七个延迟加载 schema；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。
+Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。
 
 #### KV Cache effect
 

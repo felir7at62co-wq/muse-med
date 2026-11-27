@@ -174,6 +174,22 @@ it('validates the generation save folder and mounts generation tools only with t
   expect(JSON.stringify(job)).toContain('dir defaults to media/made')
 })
 
+it('registers the video tools and runs video batches only when video generation is turned on', async () => {
+  expect(Config({ baseUrl })).toMatchObject({ videoGeneration: false })
+  const generationNames = (ctx: Context) => ctx.tools.schemas().map(tool => tool.name)
+    .filter(name => ['image_generate', 'video_upscale', 'subtitle_erase', 'generation_job', 'video_settings', 'video_generate', 'video_batch'].includes(name))
+  for (const videoGeneration of [false, true]) {
+    const { ctx, home } = await fixture()
+    await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
+    expect(generationNames(ctx).sort()).toEqual(videoGeneration
+      ? ['generation_job', 'image_generate', 'subtitle_erase', 'video_batch', 'video_generate', 'video_settings', 'video_upscale']
+      : ['generation_job', 'image_generate', 'subtitle_erase', 'video_upscale'])
+  }
+})
+
 it('keeps the account service when another plugin already owns a generation tool name', async () => {
   const { ctx, home } = await fixture()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)

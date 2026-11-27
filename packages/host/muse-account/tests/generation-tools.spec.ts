@@ -46,6 +46,8 @@ interface Setup {
   readonly imageWaitMs?: number
   readonly mode?: 'danger-full-access' | 'read-only' | 'workspace-write'
   readonly maxDownloadBytes?: number
+  /** Leave this Host's own video tools off, as Muse Desktop does now. */
+  readonly noVideo?: boolean
 }
 
 async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: ReturnType<typeof vi.fn> }, setup: Setup = {}) {
@@ -61,7 +63,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
-      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536 })
+      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true })
   } })
   await fiber.await()
   const driver = await mountAgentLoopTestHarness(ctx)
@@ -495,4 +497,22 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   spender.client.submit.mockRejectedValue(new MuseGenerationError('quota-exhausted', '本月额度已用完', undefined, undefined, undefined, { limit_fen: 50_000, left_fen: 0 }))
   expect(await spender.call('image_generate', { request_id: 'q', items: [{ prompt: 'a' }] })).toMatchObject({ state: 'failed',
     jobs: [{ code: 'quota-exhausted', quota_limit_fen: 50_000, quota_left_fen: 0 }] })
+})
+
+it('names the 剧变 connector for video and leaves the video models out while this Host makes no video', async () => {
+  const f = await fixture(undefined, { noVideo: true })
+  f.client.models.mockResolvedValue({ upscale: { resolutions: ['1080p'] }, erase: null,
+    image: { models: [{ id: 'gpt-image-2.5-sunburst', status: 'available' }] },
+    video: { models: [{ id: 'seedance-2.0', status: 'failing', last_error_kind: 'upstream_quota' }] } })
+  const models = await f.call('generation_job', { action: 'models' })
+  expect(models).not.toHaveProperty('video')
+  expect(models).toMatchObject({ image: { models: [{ id: 'gpt-image-2.5-sunburst' }] }, upscale: { resolutions: ['1080p'] } })
+  expect(models.notes).toEqual([expect.stringMatching(/^这里不出视频；出视频用剧变连接器的视频工具（jubian_video/u) as string])
+  expect(JSON.stringify(f.ctx.tools.schemas().find(tool => tool.name === 'image_generate'))).toContain('jubian_video')
+  const withVideo = await fixture()
+  withVideo.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] },
+    video: { models: [{ id: 'seedance-2.0', status: 'failing', last_error_kind: 'upstream_quota' }] } })
+  expect(await withVideo.call('generation_job', { action: 'models' })).toMatchObject({ video: { models: [{ id: 'seedance-2.0' }] },
+    notes: ['seedance-2.0 最近出错（余额不足）'] })
+  expect(JSON.stringify(withVideo.ctx.tools.schemas().find(tool => tool.name === 'image_generate'))).not.toContain('jubian_video')
 })

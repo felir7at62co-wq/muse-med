@@ -118,10 +118,15 @@ export interface Config {
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /**
-   * Register paid image, video-batch, upscale and subtitle-erase tools, each Bot's video settings, and the job and batch
-   * queries, relayed by the gateway with the current private Muse login.
+   * Register paid image, upscale and subtitle-erase tools and the job query, relayed by the gateway with the current
+   * private Muse login.
    */
   readonly generationTools: boolean
+  /**
+   * With `generationTools`, also register video batches by episode, each Bot's video settings and the batch query. Off by
+   * default: video is made through the 剧变 connector, and the image tools say so.
+   */
+  readonly videoGeneration: boolean
   /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */
@@ -296,6 +301,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   feedbackTools: Schema.boolean().default(false),
   mediaTools: Schema.boolean().default(false),
   generationTools: Schema.boolean().default(false),
+  videoGeneration: Schema.boolean().default(false),
   generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
   generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
@@ -436,7 +442,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     generation = client
     const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
-    const batches = new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
+    const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
       pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
       upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
@@ -445,11 +451,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const agents = ctx.get('agents')
         await (agents === undefined ? operation() : agents.withoutInitiator(operation))
       },
-      warn: (message, error) => { ctx.logger.warn(message, error) } })
-    await batches.load()
-    videoBatches = batches
-    ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
-    await tellInterruptedVideoBatches(ctx, batches)
+      warn: (message, error) => { ctx.logger.warn(message, error) } }) : undefined
+    if (batches !== undefined) {
+      await batches.load()
+      videoBatches = batches
+      ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
+      await tellInterruptedVideoBatches(ctx, batches)
+    }
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {
@@ -460,8 +468,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
           downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
           commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
-          maxOutputBytes: config.mediaCommandMaxOutputBytes })
-        mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots }, save)
+          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined })
+        if (batches !== undefined) {
+          mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots }, save)
+        }
       }).await()
     } catch (error) {
       // Another plugin can own a tool name such as image_generate; sign-in, models and speech must not depend on these tools.

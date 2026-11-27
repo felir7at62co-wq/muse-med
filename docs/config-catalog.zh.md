@@ -3072,10 +3072,15 @@ export interface Config {
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /**
-   * Register paid image, video-batch, upscale and subtitle-erase tools, each Bot's video settings, and the job and batch
-   * queries, relayed by the gateway with the current private Muse login.
+   * Register paid image, upscale and subtitle-erase tools and the job query, relayed by the gateway with the current
+   * private Muse login.
    */
   readonly generationTools: boolean
+  /**
+   * With `generationTools`, also register video batches by episode, each Bot's video settings and the batch query. Off by
+   * default: video is made through the 剧变 connector, and the image tools say so.
+   */
+  readonly videoGeneration: boolean
   /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
   readonly generationRequestTimeoutMs: number
   /** Deadline for one direct upload of a reference image or source video to company storage. */

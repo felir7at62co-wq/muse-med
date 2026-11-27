@@ -75,6 +75,8 @@ export interface MuseGenerationToolOptions {
   readonly graceMs: number
   /** Most stdout and stderr bytes kept from one FFprobe or FFmpeg run. */
   readonly maxOutputBytes: number
+  /** Whether this Host's own video tools are registered; without them the tools name the 剧变 connector for video. */
+  readonly videoGeneration: boolean
 }
 
 /** Save failures decided on this computer; gateway refusals keep their {@link MuseGenerationError} codes. */
@@ -527,6 +529,9 @@ export interface MuseGenerationSaved {
 /** Saves a done job into the calling conversation's working directory; it throws when the job, folder or file policy refuses. */
 export type MuseGenerationSaver = (exec: ToolRunContext, request: MuseGenerationSaveRequest) => Promise<MuseGenerationSaved>
 
+/** Where video is made while this Host's own video tools are off, in the agent's words. */
+const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接器 里连接剧变'
+
 const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent.'
 
 /** A job as a short row: identity, state, model, labels, result refs, cost and error. */
@@ -820,7 +825,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -945,12 +950,16 @@ export function mountMuseGenerationTools(ctx: Context,
           return generationResult({ ...saved, guidance: SAVED })
         }
         if (args.action === 'models') {
-          const models = await client.models(exec.signal), quota = await readQuota(exec.signal)
+          const listed = await client.models(exec.signal), quota = await readQuota(exec.signal)
+          // While this Host makes no video, the gateway's video models are left out and the note names where video is made.
+          const { video: _video, ...others } = listed
+          const models = options.videoGeneration ? listed : { ...listed, video: { models: [] } }
           // Without a quota or before quotas are enforced the gateway has no quota information, so nothing is shown.
           const line = quota === undefined ? undefined : quotaNote(quota)
-          const notes = [...modelNotes(models), ...(line === undefined ? [] : [line])]
-          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models,
-            ...(quota === undefined || line === undefined ? {} : { quota }) })
+          const notes = [...modelNotes(models), ...(options.videoGeneration ? [] : [VIDEO_ELSEWHERE]),
+            ...(line === undefined ? [] : [line])]
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }),
+            ...(options.videoGeneration ? listed : others), ...(quota === undefined || line === undefined ? {} : { quota }) })
         }
         if (args.action === 'get') {
           if (args.job_ids !== undefined) {
