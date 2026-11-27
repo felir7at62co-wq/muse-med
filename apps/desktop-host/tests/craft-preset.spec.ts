@@ -140,6 +140,7 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     const loaded = JSON.stringify(adapter.requests[1]!.messages)
     expect(loaded).toContain('去 AI 味的第一动作是删，不是换')
     expect(loaded).toContain('清单里的问题逐条改到')
+    expect(loaded).toContain('新增、删除或补写的台词，以及新增的短动作')
     expect((await ctx.skills.list({ cwd: home })).map(skill => skill.name)).not.toContain('muse-script-refine')
   } finally { await ctx.fiber.dispose() }
 })
