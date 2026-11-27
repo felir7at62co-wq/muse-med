@@ -1,4 +1,6 @@
 .root {
+  display: grid;
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }
@@ -10,6 +12,11 @@
 .root[data-settings-launcher-layout='inline'] > .trigger:first-child {
   grid-column: 1;
   grid-row: 1;
+}
+
+.root[data-settings-launcher-layout='inline'] > .consoleLink {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .trigger {
@@ -29,6 +36,10 @@
   font-size: 14px;
   text-align: left;
   cursor: pointer;
+}
+
+.consoleLink {
+  text-decoration: none;
 }
 
 @media (hover: hover) {

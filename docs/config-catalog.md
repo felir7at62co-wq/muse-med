@@ -813,10 +813,12 @@ export interface Config {
 - `source`: [`packages/client/ui-muse-account/src/feedback-config.ts:5`](../packages/client/ui-muse-account/src/feedback-config.ts)
 
 ```ts config-catalog
-/** Product-owned feedback destination. */
+/** Product-owned website destinations. */
 export interface FeedbackConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Web console page shown in the Muse desktop sidebar when configured. */
+  consoleUrl?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->

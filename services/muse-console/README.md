@@ -1,5 +1,5 @@
 ---
-description: "Deploy and verify the read-only Muse console for administrators: tasks, generation records and service health."
+description: "Use and deploy the Muse web console for production scheduling, personal usage and administration."
 kind: "package-reference"
 ---
 
@@ -9,18 +9,20 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Muse console is a separately deployed, read-only web service for administrators at `/console` on the Muse site. It adds what the existing site pages lack, estimated spend per model request and per day, and the health of company services, and links the existing pages for tasks (`/workbench`), accounts (`/admin`), usage (`/admin/usage`) and feedback (`/feedback`) from the same navigation. It holds no gateway credential, no provider key and no conversation content.
+Select **Web Console** in the Muse Desktop sidebar or open `/console` on the Muse site to check personal usage and reach the Bot workbench, data station, connected computers and feedback. Administrators also schedule and assign production tasks, check organization usage and monitor services. Create and generate in Muse.
 
 ## Pages
 
-- `/console` redirects to the generation records.
+- **Overview** (`/console`): links to your usage and the existing Muse website pages. Administration links appear for administrators.
+- **My usage** (`/console/usage`): language-model calls, estimated spend, daily call volume and per-model breakdown for the session's account, including when an administrator opens the page.
+- **Task table** (`/console/tasks`): administrators create one task per drama and visual style, assign a script editor, generation operator and asset artist, and set kickoff and delivery dates. Search and filter the table or browse its four-week timeline. The task table tracks scheduling and assignments. Production progress, quota and media usage require their own data sources.
 - **Generation records** (`/console/records`): totals for today, 7 days or 30 days in Asia/Shanghai calendar days; spend by person and department; one row per model request with route, outcome, token counts, duration and estimated cost; filters by department, person, route, model and status; CSV export of up to 10,000 rows. Exported cells that start like a spreadsheet formula are prefixed with `'`.
 - **Spend** (`/console/spend`): estimated spend, requests, people and unpriced requests for this month, last month, 7 or 30 days; one bar per day; ranking by department, person or model.
 - **Services** (`/console/services`): systemd state, start time, restart count and release of each configured service, and per-route request volume, failure rate and average duration over the last 24 hours.
 
 ## Access
 
-The console forwards the viewer's own `__Host-muse` session cookie to the account gateway on loopback. `/api/muse/profile` identifies the viewer; an answer to `/api/workbench?scope=organization` with `administrator: true` grants the console. Without a session the console answers 401 with a sign-in link; other accounts receive 403. Gateway failures return 502 and never fall back to a weaker check. Results are cached per session for 30 seconds. Department heads are not supported yet because the gateway does not persist department membership outside its process.
+The console forwards the viewer's `__Host-muse` session cookie to the loopback account gateway. Each request checks the session and administrator role through `/api/muse/identity`. Administrator pages that need the member directory also require an authorized response from `/api/workbench?scope=organization`. Missing or expired sessions receive 401 with a sign-in link. A member opening an administrator route receives 403. Gateway failures return 502.
 
 ## Data
 
@@ -28,9 +30,13 @@ The console forwards the viewer's own `__Host-muse` session cookie to the accoun
 
 Estimated spend applies a versioned price table (`MUSE_CONSOLE_PRICES_FILE`) per route and model: uncached input, cache-hit input and output per million tokens, in CNY. Requests without a matching row are counted as unpriced rather than as zero. Estimates are not supplier bills.
 
+The console owns a separate SQLite file for production schedules. A new file starts with an empty task table. Back up this file with the console state.
+
 ## Configuration
 
 `deploy/console.example.env` lists every variable. `MUSE_CONSOLE_GATEWAY_ORIGIN` must be a plain loopback HTTP origin. `MUSE_CONSOLE_SERVICES_FILE` lists `{id, name, unit, release?}` entries; `release` is a symlink whose target names the running version. Invalid configuration stops the process at startup.
+
+Set `MUSE_CONSOLE_TASKS_DB` to an absolute path inside the console's writable state directory to enable the task table. Set `MUSE_CONSOLE_PUBLIC_ORIGIN` to the browser-facing Muse origin to authorize form submissions. The systemd unit creates the private `/var/lib/muse-console/tasks` directory.
 
 ## Deployment
 
@@ -38,7 +44,7 @@ Estimated spend applies a versioned price table (`MUSE_CONSOLE_PRICES_FILE`) per
 2. Install the environment file as `/etc/muse/console.env` (read by systemd), the price and service files under `/etc/muse-console/` owned by `root:muse-console` with mode 0750 for the directory and 0640 for the files, and the units in `deploy/`. The console user cannot enter `/etc/muse`.
 3. Run `muse-console-export.service` once and wait for the first copy; then enable `muse-console-export.timer` and start `muse-console.service`.
 4. Add `deploy/nginx-console.conf` inside the site's TLS server block before the catch-all location, test the configuration and reload nginx.
-5. Verify `/console/healthz` returns `ok`, an anonymous request returns 401 and an administrator sees all three pages.
+5. Verify `/console/healthz` returns `ok`. Check that an anonymous request to `/console` returns 401, a member can open their own usage, and an administrator can open the generation records. In a development deployment with task storage enabled, open the task table as an administrator and save a test task.
 
 Rollback removes the nginx locations and stops the console and the timer; the gateway is not touched. The console stops within 10 seconds of SIGTERM.
 

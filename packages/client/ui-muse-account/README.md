@@ -39,11 +39,11 @@ Services with the personal relay ledger show the available request totals and cu
 
 When recorded history is available, **Recorded historical totals** appears before account details with its Beijing-date interval, recording start, per-field report counts and incomplete-read warnings. A complete history read with no requests shows an empty state while retaining unreported token fields. The separate **Request-detail statistics** section retains its UTC period and cursor pages; its period selector, pagination and refresh do not narrow the historical interval. Earlier history is already included above, and the detail observations overlap with those totals; do not add them together. If a details read finds an expired sign-in, the page hides private details and administrator access immediately and asks the user to sign in with Feishu again.
 
-Existing Desktop compositions continue to supply the required `feedbackUrl` setting for compatibility. It accepts HTTPS pages without URL credentials; local gateways may use HTTP only on `localhost`, `127.0.0.1`, or `[::1]`, with an optional explicit port and a non-root page path.
+Desktop compositions supply the required `feedbackUrl` and may set `consoleUrl` for the Web console link. These settings accept HTTPS pages without URL credentials. Local gateways may use HTTP on `localhost`, `127.0.0.1`, or `[::1]` with a non-root page path and an optional port.
 
 In Muse Desktop this plugin also provides delivery for the existing message and task feedback dialogs through `museAccount.feedback`. Their submissions use the saved Desktop login and arrive in the account opinion inbox. The [dialog package](../ui-message-feedback/README.md) owns the optional excerpt choice, retained drafts, and receipt acknowledgement. Missing Muse delivery never becomes a local-only success; other profiles retain their local feedback behavior.
 
-The sidebar shows one account button beside connection and update status. The expanded button includes its label; the collapsed button uses a compact icon with a tooltip.
+Select **Web Console** in the Muse sidebar to open the configured page in your default browser. The website uses your browser sign-in. The expanded sidebar shows a label for each entry, and the compact sidebar uses icons with tooltips.
 
 -----
 

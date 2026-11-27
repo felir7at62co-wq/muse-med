@@ -70,10 +70,11 @@ function registerSection(ctx: ClientContext): void {
     }
     ctx.provide('feedbackDelivery', feedbackDelivery)
     const page = globalThis as Partial<Record<typeof FEEDBACK_CONFIG_GLOBAL, Partial<FeedbackConfig>>>
-    const { feedbackUrl } = FeedbackConfig(page[FEEDBACK_CONFIG_GLOBAL])
+    const { consoleUrl } = FeedbackConfig(page[FEEDBACK_CONFIG_GLOBAL])
+    const launcher = consoleUrl === undefined ? {} : { consoleUrl }
     ctx.slots.inject('settings.launcher', () => ctx.slots.register({
       name: 'settings.launcher', locale: NS,
-      inject: () => ({ feedbackUrl }),
+      inject: () => launcher,
     }, MuseAccountLauncher))
     ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
       name: 'settings.onboarding', id: 'muse-account', order: -50, locale: NS, inject: injected,

@@ -1,5 +1,5 @@
 ---
-description: "部署并验证给管理员用的只读 Muse 管理台：任务、生成记录和服务状态。"
+description: "使用和部署 Muse Web 管理台，查看个人用量、安排制作任务和管理运营。"
 kind: "package-reference"
 ---
 
@@ -9,18 +9,20 @@ kind: "package-reference"
 
 ## Summary
 
-Muse 管理台是一个单独部署的只读网页服务，挂在 Muse 主站的 `/console` 下，只给管理员看。它只补现有页面没有的：每次模型调用和每天的估算花费，以及公司各服务的运行状态；任务（`/workbench`）、账号（`/admin`）、用量（`/admin/usage`）和意见（`/feedback`）用主站现有页面，从同一个导航进入。它不持有网关凭据、供应商密钥，也不保存任何对话内容。
+点击 Muse 客户端侧栏的 **Web 后台**，或打开 Muse 网站的 `/console`，查看个人用量并进入 Bot 工作台、数据站、我的电脑和意见箱。管理员还可以排期、分派制作任务、查看组织用量和服务状态。聊天和生成在 Muse 内完成。
 
 ## Pages
 
-- `/console` 直接跳到生成记录。
+- **总览**（`/console`）：从这里进入个人用量和现有 Muse 网站页面。运营管理入口只对管理员显示。
+- **我的用量**（`/console/usage`）：查看当前登录账号的语言模型调用、估算花费、每日次数和模型明细。管理员打开此页也只看自己的数据。
+- **任务表**（`/console/tasks`）：管理员可以按剧名和风格新建任务，指派编辑、生成和资产师，填写开工与交付日期。可搜索和筛选表格，也可查看四周时间线。任务表记录排期和分工。制作进度、额度和媒体用量需要各自的数据来源。
 - **生成记录**（`/console/records`）：按北京时间整天算的今天、7 天、30 天合计；按人、按部门的花费；每次模型调用一行，含线路、结果、token 数、耗时和估算花费；可按部门、人、线路、模型、状态筛选；可导出最多 10,000 行 CSV。导出的单元格如果像表格公式开头，会在前面加 `'`。
 - **花费**（`/console/spend`）：本月、上月、7 天或 30 天的估算花费、调用数、人数和未定价调用数；每天一根柱子；按部门、按人或按模型排行。
 - **服务**（`/console/services`）：每个配置的服务在 systemd 里的状态、启动时间、重启次数和发布版本，以及最近 24 小时每条模型线路的调用量、失败率和平均耗时。
 
 ## Access
 
-管理台把访问者自己的 `__Host-muse` 登录 Cookie 转给本机的账号网关。`/api/muse/profile` 确认是谁；`/api/workbench?scope=organization` 返回 `administrator: true` 才能进管理台。没登录返回 401 并给出登录链接；其他账号返回 403。网关出错返回 502，不会退回更宽松的检查。每个登录的结果缓存 30 秒。暂不支持部门负责人，因为网关没有把部门成员关系保存到进程之外。
+管理台把访问者的 `__Host-muse` 登录 Cookie 转给本机账号网关。每次请求用 `/api/muse/identity` 验证会话和管理员身份。需要成员名单的管理员页面还要求 `/api/workbench?scope=organization` 返回已授权的组织数据。会话缺失或过期返回 401 并给出登录链接。普通成员访问管理员页面返回 403。网关失败返回 502。
 
 ## Data
 
@@ -28,9 +30,13 @@ Muse 管理台是一个单独部署的只读网页服务，挂在 Muse 主站的
 
 估算花费按版本化的价目表（`MUSE_CONSOLE_PRICES_FILE`）逐线路、逐模型计算：未命中缓存的输入、命中缓存的输入、输出，单位为元/百万 token。没有对应价格的调用记为「未定价」，不按 0 算。估算不是供应商账单。
 
+管理台用独立的 SQLite 文件保存制作排期。新建数据库的任务表为空。备份管理台状态时一起保留该文件。
+
 ## Configuration
 
 所有变量见 `deploy/console.example.env`。`MUSE_CONSOLE_GATEWAY_ORIGIN` 必须是纯本机 HTTP 地址。`MUSE_CONSOLE_SERVICES_FILE` 列出 `{id, name, unit, release?}`；`release` 是一个符号链接，它指向的目录名就是运行中的版本。配置不合法时进程启动即退出。
+
+将 `MUSE_CONSOLE_TASKS_DB` 设为管理台可写状态目录内的绝对路径，启用任务表。将 `MUSE_CONSOLE_PUBLIC_ORIGIN` 设为浏览器访问的 Muse 网站源，用于验证表单提交。systemd 单元会创建私有目录 `/var/lib/muse-console/tasks`。
 
 ## Deployment
 
@@ -38,7 +44,7 @@ Muse 管理台是一个单独部署的只读网页服务，挂在 Muse 主站的
 2. 环境变量文件放在 `/etc/muse/console.env`（由 systemd 读取）；价目表和服务清单放在 `/etc/muse-console/`，属主 `root:muse-console`，目录 0750、文件 0640；再安装 `deploy/` 里的 systemd 单元。管理台账号进不了 `/etc/muse`。
 3. 先手动跑一次 `muse-console-export.service`，等第一次复制完成；再启用 `muse-console-export.timer`，启动 `muse-console.service`。
 4. 把 `deploy/nginx-console.conf` 放进主站 TLS server 块、兜底 location 之前，检查配置后重载 nginx。
-5. 验证 `/console/healthz` 返回 `ok`、未登录访问返回 401、管理员能看到三个页面。
+5. 验证 `/console/healthz` 返回 `ok`，未登录访问 `/console` 返回 401。检查普通成员可以打开自己的用量页，管理员可以打开生成记录。在启用了任务存储的开发环境中，以管理员身份打开任务表并保存一条测试任务。
 
 回滚：删掉 nginx 里这两段 location，停掉管理台和定时任务；不碰网关。管理台收到 SIGTERM 后 10 秒内退出。
 

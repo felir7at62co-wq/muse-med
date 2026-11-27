@@ -1,16 +1,17 @@
-/** Muse account entry in the desktop sidebar. */
+/** Muse account and Web console entries in the desktop sidebar. */
 
 import type { ReactNode } from 'react'
-import { IconUserOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconGlobeOutlineMedium, IconUserOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { FeedbackConfig } from '../feedback-config.ts'
 import css from './MuseAccountLauncher.module.css'
 
 /**
- * Open Muse account settings from the desktop sidebar; the data marker supports locale-independent UI navigation.
- * @param props - sidebar geometry, Settings navigation, and the accepted compatibility feedback URL.
- * @returns the account button with its localized tooltip.
+ * Open account settings or the configured Web console from the desktop sidebar.
+ * @param props - Sidebar geometry, Settings navigation and the optional Web console URL.
+ * @returns Localized sidebar launchers for the available destinations.
  */
-export function MuseAccountLauncher({ wide, openSection, openSettings, t }: PropsRuntime<'settings.launcher'> & PropsLocale<'settings.museAccount'> & { feedbackUrl: string }): ReactNode {
+export function MuseAccountLauncher({ wide, openSection, openSettings, consoleUrl, t }: PropsRuntime<'settings.launcher'> & PropsLocale<'settings.museAccount'> & Pick<FeedbackConfig, 'consoleUrl'>): ReactNode {
   return <div className={css.root} data-settings-launcher-layout={wide ? 'inline' : undefined}>
     <Tooltip label={t('nav')} disabled={wide} side="right" portal>
       <button type="button" className={css.trigger} data-muse-account-launcher="" data-collapsed={!wide} aria-label={t('nav')}
@@ -19,5 +20,12 @@ export function MuseAccountLauncher({ wide, openSection, openSettings, t }: Prop
         {wide ? <span className={css.label}>{t('nav')}</span> : null}
       </button>
     </Tooltip>
+    {consoleUrl !== undefined && <Tooltip label={t('webConsole')} disabled={wide} side="right" portal>
+      <a className={`${css.trigger} ${css.consoleLink}`} href={consoleUrl} target="_blank" rel="noopener noreferrer"
+        data-muse-web-console="" data-collapsed={!wide} aria-label={t('webConsole')}>
+        <IconGlobeOutlineMedium size={16} />
+        {wide ? <span className={css.label}>{t('webConsole')}</span> : null}
+      </a>
+    </Tooltip>}
   </div>
 }

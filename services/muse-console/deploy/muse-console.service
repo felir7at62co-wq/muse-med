@@ -1,5 +1,5 @@
 [Unit]
-Description=Muse console (read-only administrator pages)
+Description=Muse web console
 After=network-online.target muse-minimal-accounts.service
 
 [Service]
@@ -15,6 +15,8 @@ TimeoutStopSec=10
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+StateDirectory=muse-console/tasks
+StateDirectoryMode=0700
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes

@@ -135,6 +135,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-client-ui-muse-account')).toEqual([
       { id: 'ui-muse-account', name: '@deepseek-ai/dsh-client-ui-muse-account', config: {
         feedbackUrl: { __jsExpr: "new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
+        consoleUrl: { __jsExpr: "new URL('/console', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-drama-settings')).toEqual([

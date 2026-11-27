@@ -122,11 +122,25 @@ describe('MUSE account browser plugin', () => {
       const b = await bench()
       await mountMuseAccountSettings(b.ctx, REMOTE)
       expect(b.slots.entries('settings.launcher')).toHaveLength(1)
-      expect(b.slots.entries('settings.launcher')[0]?.inject?.()).toEqual({ feedbackUrl })
+      expect(b.slots.entries('settings.launcher')[0]?.inject?.()).toEqual({})
       expect(b.slots.entries('settings.onboarding')[0]?.options).toMatchObject({ id: 'muse-account', order: -50 })
       await b.ctx.fiber.dispose()
     },
   )
+
+  it('registers the configured Web Console link before requesting account status', async () => {
+    vi.stubGlobal('dshDesktop', { productName: 'muse-med' })
+    const feedbackUrl = 'https://muse.example:8443/feedback'
+    const consoleUrl = 'https://muse.example:8443/console'
+    vi.stubGlobal('__MUSE_FEEDBACK_CONFIG__', { feedbackUrl, consoleUrl })
+    const b = await bench()
+    await mountMuseAccountSettings(b.ctx, REMOTE)
+
+    const launchers = b.slots.entries('settings.launcher')
+    expect(launchers).toHaveLength(1)
+    expect(launchers[0]?.inject?.()).toEqual({ consoleUrl })
+    expect(b.status).not.toHaveBeenCalled()
+  })
 
   it('registers the account page in Settings and releases it on disposal', async () => {
     expect(inject).toEqual(['slots', 'locale', 'remote'])

@@ -1,9 +1,7 @@
 /**
- * Muse console HTTP server: read-only generation-record, spend and service pages for administrators, served behind nginx under the configured base path.
- * Tasks, accounts, usage and feedback stay on the existing site pages that the navigation links to.
- *
- * Identity and administrator status come from the account gateway using the viewer's own session cookie
- * (`gateway.mjs`). Request metadata comes from the export database written by `export.mjs`.
+ * Muse console HTTP server behind nginx. The account gateway authenticates
+ * viewers. Usage is read from the request export, and task edits go to the
+ * console's separate task database.
  */
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
@@ -15,12 +13,29 @@ import {openRecords,summary,list,byAccount,byModel,byProvider,dailySeries,choice
 import {serviceStates} from './status.mjs';
 import {dayStart} from './export.mjs';
 import {layout,messagePage,recordsBody,spendBody,servicesBody} from './html.mjs';
+import {overviewBody,overviewStyle} from './overview.mjs';
+import {personalUsageBody} from './personal-usage.mjs';
+import {openProductionTasks,productionTasksBody,productionTasksStyle,saveProductionTask} from './production-tasks.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const DAY=86_400_000;
 const RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
 const SPEND_RANGES=[{id:'month',label:'本月'},{id:'last',label:'上月'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
+const ADMIN_PAGES=new Set(['/records','/records.csv','/spend','/services','/tasks']);
+const ORGANIZATION_PAGES=new Set(['/records','/records.csv','/spend','/tasks']);
+const MAX_TASK_FORM_BYTES=32768;
+
+async function readTaskForm(req){
+ let size=0;
+ const chunks=[];
+ for await(const chunk of req.iterator({destroyOnReturn:false})){
+  size+=chunk.length;
+  if(size>MAX_TASK_FORM_BYTES){req.resume();return null;}
+  chunks.push(chunk);
+ }
+ return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
 
 function rangeOf(id,now){
  const today=dayStart(now);
@@ -60,10 +75,10 @@ const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))ce
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,states?:typeof serviceStates,now?:()=>number}} deps Configuration and data sources.
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,taskStore?:ReturnType<typeof openProductionTasks>,states?:typeof serviceStates,now?:()=>number}} deps Configuration and data sources.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,states=serviceStates,now=Date.now}){
+export function createConsole({config,prices,gateway,records,taskStore,states=serviceStates,now=Date.now}){
  const base=config.basePath;
  const send=(res,status,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(status,{...HEADERS,'content-type':type,...extra});res.end(body);};
  return async function handle(req,res){
@@ -71,13 +86,46 @@ export function createConsole({config,prices,gateway,records,states=serviceState
    const url=new URL(req.url??'/','http://console.invalid');
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
-   if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
-   const viewer=await gateway.viewer(req.headers.cookie);
-   if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
-   if(viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'管理台目前只对管理员开放。'}));return;}
-   const org=directory(viewer.organization);
    const path=url.pathname.slice(base.length)||'/';
-   if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/records'});res.end();return;}
+   const canWrite=path==='/tasks'&&!!taskStore;
+   const writing=req.method==='POST'&&canWrite;
+   if(!writing&&req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:canWrite?'GET, HEAD, POST':'GET, HEAD'});return;}
+   let form;
+   if(writing){
+    if(!config.publicOrigin||req.headers.origin!==config.publicOrigin){send(res,403,messagePage({title:'无法保存任务',text:'请在 Muse 管理台打开任务表后重试。'}));return;}
+    if(req.headers['content-type']?.split(';')[0].trim()!=='application/x-www-form-urlencoded'){send(res,415,'');return;}
+    form=await readTaskForm(req);
+    if(!form){send(res,413,messagePage({title:'任务内容太长',text:'请缩短内容后再提交。'}));return;}
+   }
+   const viewer=await gateway.viewer(req.headers.cookie,{includeOrganization:path==='/tasks'?canWrite:ORGANIZATION_PAGES.has(path)});
+   if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'在新标签页登录 Muse 后，回到这里刷新。',href:config.loginPath,label:'登录 Muse',newTab:true}));return;}
+   if(ADMIN_PAGES.has(path)&&viewer.state!=='admin'){send(res,403,messagePage({title:'没有权限',text:'此页面仅供管理员使用。',href:base,label:'返回总览'}));return;}
+   const render=(active,title,body,style)=>layout({base,active,title,viewer,body,style,tasksEnabled:!!taskStore});
+   if(path==='/'){
+    send(res,200,render('home','总览',overviewBody({base,viewer,tasksEnabled:!!taskStore}),overviewStyle));return;
+   }
+   if(path==='/usage'){
+    const requested=url.searchParams.get('range');
+    const range=SPEND_RANGES.some(item=>item.id===requested)?requested:'month';
+    const ownScope={...spendRangeOf(range,now()),accountIds:[viewer.account.id]};
+    const db=records();
+    const totals=summary(db,prices,ownScope),series=dailySeries(db,prices,ownScope),models=byModel(db,prices,ownScope);
+    send(res,200,render('usage','我的用量',personalUsageBody({base,range,rangeOptions:SPEND_RANGES,totals,series,models})));return;
+   }
+   if(path==='/tasks'&&taskStore){
+    let error;
+    if(writing){
+     try{saveProductionTask(taskStore,form,viewer.organization);}
+     catch(issue){if(![400,404,409].includes(issue.status))throw issue;error=issue;}
+     if(!error){
+      const view=form.get('view')==='table'?'?view=table':'';
+      res.writeHead(303,{...HEADERS,location:base+'/tasks'+view});res.end();return;
+     }
+    }
+    const body=productionTasksBody({base,taskStore,organization:viewer.organization,url,now:now(),error:error?.message,form});
+    send(res,error?.status??200,render('board','任务表',body,productionTasksStyle));return;
+   }
+   const org=directory(viewer.organization);
    if(path==='/records'||path==='/records.csv'){
     const filters=filtersOf(url.searchParams),range=rangeOf(filters.range,now());
     const accountIds=filters.account?[filters.account]:filters.department?org.membersOf(filters.department):null;
@@ -92,9 +140,9 @@ export function createConsole({config,prices,gateway,records,states=serviceState
     const seen=choices(db,range);
     const query=changes=>{const params=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
      for(const key of ['range','department','account','provider','model','status','before'])if(merged[key])params.set(key,merged[key]);return params.toString();};
-    send(res,200,layout({base,active:'records',viewer:viewer.account,title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:summary(db,prices,{...range,accountIds}),filters,
+    send(res,200,render('records','生成记录',recordsBody({base,range:filters.range,ranges:RANGES,totals:summary(db,prices,{...range,accountIds}),filters,
      options:{departments:org.departmentOptions,accounts:org.members.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),providers:seen.providers,models:seen.models},
-     rows:page.rows,next:page.next,nameOf:org.nameOf,departmentOf:org.departmentOf,exportedAt:exportedAt(db),priceVersion:prices.version,query})}));
+     rows:page.rows,next:page.next,nameOf:org.nameOf,departmentOf:org.departmentOf,exportedAt:exportedAt(db),priceVersion:prices.version,query})));
     return;
    }
    if(path==='/spend'){
@@ -113,12 +161,12 @@ export function createConsole({config,prices,gateway,records,states=serviceState
      }
     }
     ranking.sort((a,b)=>b.yuan-a.yuan||b.requests-a.requests);
-    send(res,200,layout({base,active:'spend',viewer:viewer.account,title:'花费',body:spendBody({base,range:id,ranges:SPEND_RANGES,group,totals:summary(db,prices,range),series:dailySeries(db,prices,range),ranking,priceVersion:prices.version})}));
+    send(res,200,render('spend','花费',spendBody({base,range:id,ranges:SPEND_RANGES,group,totals:summary(db,prices,range),series:dailySeries(db,prices,range),ranking,priceVersion:prices.version})));
     return;
    }
    if(path==='/services'){
     const current=now();
-    send(res,200,layout({base,active:'services',viewer:viewer.account,title:'服务',body:servicesBody({services:await states(config.services),routes:byProvider(records(),{from:current-DAY,to:current+1})})}));return;
+    send(res,200,render('services','服务状态',servicesBody({services:await states(config.services),routes:byProvider(records(),{from:current-DAY,to:current+1})})));return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
   }catch(error){
@@ -133,11 +181,16 @@ async function main(){
  const config=loadConfig();
  const prices=loadPrices(config.pricesFile);
  const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName});
+ const taskStore=config.tasksDb?openProductionTasks(config.tasksDb):undefined;
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
- const server=createServer(createConsole({config,prices,gateway,records}));
+ const server=createServer(createConsole({config,prices,gateway,records,taskStore}));
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version})));
- const stop=()=>{server.close();server.closeAllConnections();db?.close();setTimeout(()=>process.exit(0),2000).unref();};
+ const stop=()=>{
+  server.close(()=>{db?.close();taskStore?.close();});
+  server.closeAllConnections();
+  setTimeout(()=>process.exit(0),2000).unref();
+ };
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 

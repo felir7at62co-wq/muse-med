@@ -12,6 +12,19 @@ it('requires a feedback destination', () => {
   expect(() => FeedbackConfig({})).toThrow()
 })
 
+it.each(['https://muse.example/console', 'http://localhost:19488/console'])(
+  'accepts an optional console destination (%s)', (consoleUrl) => {
+    const feedbackUrl = 'https://muse.example/feedback'
+    expect(FeedbackConfig({ feedbackUrl, consoleUrl })).toEqual({ feedbackUrl, consoleUrl })
+  },
+)
+
+it.each(['http://muse.example/console', 'https://user:password@muse.example/console'])(
+  'refuses an unsafe console destination (%s)', (consoleUrl) => {
+    expect(() => FeedbackConfig({ feedbackUrl: 'https://muse.example/feedback', consoleUrl })).toThrow()
+  },
+)
+
 it.each([
   'https://muse.example/feedback', 'https://muse.example:8443/feedback?tab=mine#items',
   'https://muse.example/', 'https://muse.example/#feedback', 'https://muse.example/?tab=mine#items',
@@ -37,20 +50,46 @@ it.each([
 it.each([
   { wide: true, available: true }, { wide: true, available: false },
   { wide: false, available: true }, { wide: false, available: false },
-])('keeps only account navigation with wide=$wide and section navigation=$available', ({ wide, available }) => {
+])('keeps account navigation without a configured Web Console with wide=$wide and section navigation=$available', ({ wide, available }) => {
   const openSettings = vi.fn(), openSection = vi.fn()
   const props = {
     ...({} as GlobalStandardProps),
     wide, settingsOpen: false, openSettings, openOnboarding: vi.fn(), ...(available ? { openSection } : {}),
-    feedbackUrl: 'https://muse.example/feedback', t: (key: string) => key,
+    t: (key: string) => key,
   } as ComponentProps<typeof MuseAccountLauncher>
   render(<MuseAccountLauncher {...props} />)
   expect(screen.getAllByRole('button')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: 'feedback' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'webConsole' })).toBeNull()
   expect(screen.getByRole('button', { name: 'nav' }).getAttribute('data-collapsed')).toBe(String(!wide))
   fireEvent.click(screen.getByRole('button', { name: 'nav' }))
   if (available) {
     expect(openSection).toHaveBeenCalledExactlyOnceWith('muse-account')
     expect(openSettings).not.toHaveBeenCalled()
   } else expect(openSettings).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { wide: true, consoleUrl: 'https://muse.example:8443/console' },
+  { wide: false, consoleUrl: 'http://localhost:19488/console' },
+])('exposes one external Web Console link with wide=$wide', ({ wide, consoleUrl }) => {
+  const openSettings = vi.fn(), openSection = vi.fn()
+  const props = {
+    ...({} as GlobalStandardProps),
+    wide, settingsOpen: false, openSettings, openSection, openOnboarding: vi.fn(),
+    consoleUrl, t: (key: string) => key,
+  } as ComponentProps<typeof MuseAccountLauncher>
+  render(<MuseAccountLauncher {...props} />)
+
+  const links = screen.getAllByRole<HTMLAnchorElement>('link', { name: 'webConsole' })
+  expect(links).toHaveLength(1)
+  const link = links[0]!
+  expect(link.href).toBe(consoleUrl)
+  const destination = new URL(link.href)
+  expect([destination.username, destination.password, destination.search, destination.hash]).toEqual(['', '', '', ''])
+  expect(link.target).toBe('_blank')
+  expect([...link.relList]).toEqual(['noopener', 'noreferrer'])
+  expect(link.textContent).toBe(wide ? 'webConsole' : '')
+  expect(openSettings).not.toHaveBeenCalled()
+  expect(openSection).not.toHaveBeenCalled()
 })
