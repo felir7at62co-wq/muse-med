@@ -48,7 +48,10 @@ test('packs the Muse Bot Host, rebuilt Client and Apache notice without a standa
     for (const dependency of ['deep-view', '@xmldom/xmldom']) {
       assert.ok(bundledLicenses.includes(readFileSync(join(import.meta.dirname, 'toolchain/node_modules', dependency, 'LICENSE'), 'utf8')))
     }
-    assert.match(member(archive, 'client.js'), /window\.__ModuleLoader__\.load\(/u)
+    const client = member(archive, 'client.js')
+    assert.match(client, /window\.__ModuleLoader__\.load\(/u)
+    assert.ok(client.includes('// node_modules/deep-view/src/react/ui.js'))
+    assert.doesNotMatch(client, /^\/\/ (?:\.\.\/)+.*\/node_modules\//mu)
     for (const file of ['avatar-library', 'privacy', 'learning', 'office-skills']) {
       assert.ok(member(archive, `src/host/${file}.js`).trim())
     }

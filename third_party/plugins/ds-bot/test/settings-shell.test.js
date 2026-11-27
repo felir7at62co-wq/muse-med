@@ -2,9 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
+import './harness-resolve.mjs'
 
 const plugin = fileURLToPath(new URL('..', import.meta.url))
 const bundle = async (contents) => (await build({
@@ -20,19 +22,20 @@ const react = {
   useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
   createContext: value => ({ Provider: 'Provider', value }), useContext: context => context.value,
 }
-const load = (text, globals = {}) => {
+const load = (text, globals = {}, renderer = react) => {
   const module = { exports: {} }
   runInNewContext(text, {
     ...globals, module, exports: module.exports,
     window: { innerWidth: 1280, matchMedia: () => ({ matches: false }) },
     requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise,
-    require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })),
+    require: name => (name === 'react' ? renderer : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })),
   })
   return module.exports
 }
 const shell = load(await bundle("export * from './src/client/settings-shell.js'"))
 const { SettingsDialog } = load(await bundle("export { SettingsDialog } from './src/client/settings.js'"))
-const { SpendLimit } = load(await bundle("export { SpendLimit } from './src/client/usage-page.js'"))
+const usagePage = await bundle("export { SpendLimit, UsagePage } from './src/client/usage-page.js'")
+const { SpendLimit } = load(usagePage)
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -43,10 +46,10 @@ const walk = (node, match, out = []) => {
 }
 const textOf = node => (typeof node === 'string' ? node : Array.isArray(node) ? node.map(textOf).join('') : node?.props ? textOf(node.props.children) : '')
 const roster = { byId: {}, roomsById: {}, bots: [], rooms: [], models: [], prefs: {} }
-const harnessRequire = createRequire(`${plugin}/dev/harness/package.json`)
+const harnessRequire = createRequire(join(process.env.DSH_HARNESS, 'package.json'))
 // The patch files are YAML; DSH's own parser reads them as a profile would.
 const { parse } = harnessRequire('yaml')
-const packageFile = (name, file) => harnessRequire.resolve(`${name}/package.json`).replace(/package\.json$/, file)
+const packageFile = (name, file) => new URL(file, import.meta.resolve(`${name}/package.json`))
 
 // DSH's own settings shell, run as its browser module would: the child slots its
 // `sidebar.settings` entry and its General section declare are the ones DS Bot's seat
@@ -283,7 +286,7 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
 // Muse: a Bot's settings are its details page. Settings keeps the list of Bots, hidden ones
 // too, and a row opens the Bot there, un-hiding it; the Bot models page is gone, and Bot
 // animation and the Bots kept private sit in General.
-test('Settings lists every Bot, a row opens its details and un-hides it; no Bot models page', () => {
+test('Settings lists every Bot and opens a hidden Bot after restoring it', async () => {
   const labels = navLabels(dialog().tree)
   assert.ok(labels.includes('Bots'))
   assert.ok(!labels.includes('Bot models'))
@@ -297,17 +300,59 @@ test('Settings lists every Bot, a row opens its details and un-hides it; no Bot 
   const hidden = { id: 'b2', name: 'Editor', hidden: true }
   const team = { ...roster, bots: [{ id: 'b1', name: 'Writer' }, hidden], byId: { b1: { id: 'b1', name: 'Writer' }, b2: hidden }, mainBotIds: [] }
   const calls = []
+  const retry = Promise.withResolvers()
+  const refused = Promise.withResolvers()
+  let attempts = 0
   const actions = {
     closeSettings: () => calls.push('close'), openSettings() {}, providers: () => {},
-    setFlags: (id, flags) => { calls.push(['flags', id, flags]); return Promise.resolve() },
+    setFlags: (id, flags) => {
+      calls.push(['flags', id, flags])
+      return ++attempts === 1 ? refused.promise : retry.promise
+    },
     openSession: id => calls.push(['open', id]), showDetails: id => calls.push(['details', id]),
   }
   const tree = SettingsDialog({ page: 'bots', id: 'b2', roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
   const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
-  const rows = walk(page.type(page.props), node => node.type === 'button')
+  const drawn = page.type(page.props)
+  assert.equal(drawn[0].type.name, 'MainBotsSection')
+  const rows = walk(drawn[1], node => node.type === 'button')
   assert.deepEqual(rows.map(row => textOf(row)), ['Writer', 'EditorHidden'])
-  rows[1].props.onClick()
-  assert.deepEqual(JSON.parse(JSON.stringify(calls)), ['close', ['flags', 'b2', { hidden: false }], ['open', 'b2'], ['details', 'b2']])
+  const steps = () => JSON.parse(JSON.stringify(calls))
+  const restore = ['flags', 'b2', { hidden: false }]
+  void rows[0].props.onClick()
+  assert.deepEqual(steps(), ['close', ['open', 'b1'], ['details', 'b1']])
+  calls.length = 0
+  const first = rows[1].props.onClick()
+  refused.reject(new Error('Could not save the sidebar'))
+  await first
+  assert.deepEqual(steps(), [restore], 'a failed save stays in Settings')
+  const second = rows[1].props.onClick()
+  await rows[0].props.onClick()
+  assert.deepEqual(steps(), [restore, restore], 'a pending save does not open details yet')
+  retry.resolve()
+  await second
+  assert.deepEqual(steps(), [restore, restore, 'close', ['open', 'b2'], ['details', 'b2']])
+})
+
+// The Main Bot section stays as it was on the Bots page: the first Main Bot's picker, which
+// hands it the role, and the row that adds another Main Bot.
+test('the Bots page keeps its Main Bot section: the Main Bot picker and Add a Main Bot', () => {
+  const bots = [{ id: 'b1', name: 'Writer' }, { id: 'b2', name: 'Editor' }, { id: 'b3', name: 'Private', private: true }]
+  const team = { ...roster, bots, byId: Object.fromEntries(bots.map(bot => [bot.id, bot])), mainBotIds: ['b1'] }
+  const calls = []
+  const actions = { closeSettings() {}, openSettings() {}, providers: () => {}, setMain: (...args) => { calls.push(args); return Promise.resolve() } }
+  const tree = SettingsDialog({ page: 'bots', id: null, roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
+  const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
+  const section = page.type(page.props)[0]
+  const rows = walk(section.type(section.props), node => node.props?.label !== undefined && typeof node.type === 'function')
+  assert.deepEqual(rows.map(row => row.props.label), ['Main Bot', 'Add a Main Bot'])
+  const [pick, add] = walk(section.type(section.props), node => node.type === 'select')
+  const values = select => walk(select, node => node.type === 'option').map(option => option.props.value)
+  assert.deepEqual(values(pick), ['b1', 'b2'])
+  assert.deepEqual(values(add), ['', 'b2'])
+  pick.props.onChange({ target: { value: 'b2' } })
+  add.props.onChange({ target: { value: 'b2' } })
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['b2', true, { replace: 'b1' }], ['b2', true]])
 })
 
 // Muse: the visualize plugin's 「可视化」 page is not in the client; its cards still draw in chats.
@@ -339,6 +384,40 @@ test('the spending rule on Usage shows the saved limit and saves a new one', () 
   assert.equal(textOf(tree), 'Ask me before spending more than (CNY)')
   input.props.onBlur()
   assert.deepEqual(saved, [], 'an unchanged value saves nothing')
+})
+
+test('Usage keeps the spending rule available while its ledger is loading or unavailable', async () => {
+  const state = []
+  const effects = []
+  let next = 0
+  const renderer = {
+    ...react,
+    useEffect(effect) { effects.push(effect) },
+    useState(initial) {
+      const at = next++
+      if (!(at in state)) state[at] = typeof initial === 'function' ? initial() : initial
+      return [state[at], value => { state[at] = value }]
+    },
+  }
+  const { UsagePage, SpendLimit } = load(usagePage, {}, renderer)
+  const actions = { usage: () => Promise.reject(new Error('Ledger unavailable')) }
+  const usage = focusId => {
+    next = 0
+    effects.length = 0
+    return UsagePage({ roster, actions, focusId })
+  }
+  const pending = usage(null)
+  const stop = effects[0]()
+  try {
+    assert.equal(walk(pending, node => node.type === SpendLimit).length, 1)
+    await new Promise(resolve => setImmediate(resolve))
+    const failed = usage(null)
+    assert.equal(textOf(walk(failed, node => node.props?.role === 'alert')[0]), 'Ledger unavailable')
+    assert.equal(walk(failed, node => node.type === SpendLimit).length, 1)
+    assert.equal(walk(usage('owner:b1'), node => node.type === SpendLimit).length, 0)
+  } finally {
+    stop()
+  }
 })
 
 test('a DSH page opens in the dialog and draws that section', () => {

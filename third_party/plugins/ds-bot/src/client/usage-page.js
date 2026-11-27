@@ -518,18 +518,18 @@ export function UsagePage({ roster, actions, focusId, run = promise => promise }
   const root = useRef(null)
   useEffect(() => { root.current?.closest('.bt-settings-scroll')?.scrollTo?.({ top: 0 }) }, [focusId])
 
-  // The spending rule sits on the overview only, beside the range tabs.
-  const limit = focusId ? null : h(SpendLimit, { roster, actions, run })
-  if (!view) {
-    return error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : h(Skeleton)
-  }
+  // The spending rule belongs to the overview and stays usable while its ledger loads.
+  const limit = focusId ? null : h(SpendLimit, { key: 'spending-limit', roster, actions, run })
+  const render = (body, ...toolbar) => h('div', { ref: root, className: 'bt-us', key: focusId ?? 'all' },
+    toolbar.length > 0 || limit ? h('div', { className: 'bt-us-top' }, ...toolbar, limit) : null,
+    error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null,
+    body)
+  if (!view) return render(error ? null : h(Skeleton))
   if (view.rows.length === 0) {
-    return h('div', { className: 'bt-us' },
-      limit ? h('div', { className: 'bt-us-top' }, limit) : null,
-      h('div', { className: 'bt-us-empty' },
-        h(BotMark, { look: MAIN_LOOK, size: 56, live: true }),
-        h('b', null, view.scanning ? t('Reading your chats…') : t('No usage yet.')),
-        h('span', null, t('Token usage shows up here after a model is called.'))))
+    return render(h('div', { className: 'bt-us-empty' },
+      h(BotMark, { look: MAIN_LOOK, size: 56, live: true }),
+      h('b', null, view.scanning ? t('Reading your chats…') : t('No usage yet.')),
+      h('span', null, t('Token usage shows up here after a model is called.'))))
   }
   const { faces, models, ownerAt, face, keep, all, part, series, tipSeries, fillOf, columns, ranked, isBot, activeDays, oldest } = shaped
   const pick = next => actions.openSettings('usage', `${next.kind}:${next.key}`)
@@ -604,14 +604,10 @@ export function UsagePage({ roster, actions, focusId, run = promise => promise }
     ]
   }
 
-  return h('div', { ref: root, className: 'bt-us', key: focusId ?? 'all' },
-    h('div', { className: 'bt-us-top' },
-      h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
-      view.scanning ? h('span', { className: 'bt-us-note', role: 'status' }, t('Still reading older chats; totals may grow.')) : null,
-      picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null,
-      limit),
-    error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null,
-    body)
+  return render(body,
+    h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
+    view.scanning ? h('span', { className: 'bt-us-note', role: 'status' }, t('Still reading older chats; totals may grow.')) : null,
+    picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null)
 }
 
 export const USAGE_CSS = `

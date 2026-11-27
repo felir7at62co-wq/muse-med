@@ -56,7 +56,7 @@ const module = { exports: {} }
 const viewport = { innerWidth: 1280 }
 const sandbox = {
   module, exports: module.exports,
-  require: name => (name === 'react' ? react : {}),
+  require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
@@ -711,14 +711,12 @@ test('TeamSidebar subscribes to specific ui slices rather than the whole ui obje
 })
 
 
-// Muse: Bots are the only product form. A Bot team that never started says so in one line
-// and offers to try again, wide or on the rail; there is no way to another view.
-for (const wide of [true, false]) {
-  test(`a Bot team that could not start says so and offers to try again (${wide ? 'open column' : 'rail'})`, () => {
-    viewport.innerWidth = 1280
+for (const [width, display] of [[1280, 'open column'], [690, 'rail'], [390, 'hidden column']]) {
+  test(`a Bot team that could not start offers to try again (${display})`, async () => withDom('<!doctype html><body></body>', () => {
+    viewport.innerWidth = width
     const calls = []
     const tree = TeamSidebar({
-      wide,
+      wide: width === 1280,
       useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
       useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
       useRegistry: pick => pick({}),
@@ -741,7 +739,7 @@ for (const wide of [true, false]) {
     assert.doesNotMatch(JSON.stringify(drawn), /classic|Agent mode/)
     button.props.onClick()
     assert.deepEqual(calls, ['retry'])
-  })
+  }))
 }
 
 async function withDom(html, run) {
@@ -761,6 +759,31 @@ async function withDom(html, run) {
     delete viewport.removeEventListener
   }
 }
+
+test('the floating sidebar keeps the chat margin settled at phone and rail widths', async () => {
+  await withDom('<!doctype html><body><div class="x_centerCol"></div></body>', ({ document }) => {
+    const fixture = { exports: {} }
+    runInNewContext(outputFiles[0].text, { ...sandbox, module: fixture, exports: fixture.exports })
+    const { TeamSidebar: Sidebar } = fixture.exports
+    const roster = { bots: [], rooms: [], agents: [], byId: {}, ready: true }
+    for (const [width, margin] of [[390, '0px'], [690, '88px']]) {
+      viewport.innerWidth = width
+      for (const leftDrawer of [false, true]) {
+        layoutEffects = []
+        Sidebar({
+          wide: false, actions: {},
+          useRoster: pick => pick(roster), useUi: pick => pick({ unread: {}, leftDrawer }), useRegistry: pick => pick({}),
+          useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
+        })
+        const effects = layoutEffects
+        layoutEffects = undefined
+        effects.forEach(effect => effect())
+        const style = [...document.querySelectorAll('style[data-dsh-bot="chat-room"]')].at(-1)
+        assert.equal(style.sheet.cssRules[0].style.getPropertyValue('margin-left'), margin, `${width}px ${leftDrawer ? 'drawer' : 'closed'}`)
+      }
+    }
+  })
+})
 
 // 公开#1618: DSH Desktop wraps _sidebarCol in <aside class="dshDesktopSidebarSurface">
 // inside <div class="dshDesktopFrame" data-sidebar-collapsed>, whereas DSH Web puts

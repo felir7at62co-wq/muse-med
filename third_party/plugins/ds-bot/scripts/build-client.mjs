@@ -25,6 +25,8 @@ export async function bundleClient() {
     format: 'cjs',
     platform: 'browser',
     target: 'es2022',
+    // Keep module labels relative to the staged package when toolchain dependencies are linked.
+    preserveSymlinks: true,
     external: PLATFORM_MODULES,
     // Every source declaration ships, used or not, as in the hand-written bundle.
     treeShaking: false,
@@ -61,6 +63,7 @@ export async function bundleOffice() {
     format: 'esm',
     platform: 'node',
     target: 'es2022',
+    preserveSymlinks: true,
     charset: 'utf8',
     write: false,
     logLevel: 'silent',

@@ -230,24 +230,72 @@ function MotionSection({ roster, actions, run }) {
       }, t(label))))))
 }
 
-// Muse: every Bot, the hidden ones too. A Bot's settings are its details page, so a row opens
-// the Bot there, and a hidden Bot comes back to the sidebar on the way.
-export function BotsPage({ roster, actions, run }) {
-  const open = (bot) => {
+// The first Main Bot is the sidebar tile. Picking another Bot there hands it the role
+// in one step; more Main Bots can sit beside it.
+function MainBotsSection({ roster, actions, run }) {
+  const mains = (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean)
+  const [first, ...others] = mains
+  const eligible = roster.bots.filter(bot => bot.private !== true)
+  const candidates = eligible.filter(bot => !isMainOf(roster, bot.id))
+  return h(SetSection, { title: t('Main Bot') },
+    h(SetRow, {
+      label: t('Main Bot'),
+      hint: first ? t('First in the sidebar. Pick another Bot to hand it the role; {name} then stops being a Main Bot.', { name: first.name }) : undefined,
+    },
+    h('select', {
+      className: 'bt-select', 'aria-label': t('Main Bot'), value: first?.id ?? '',
+      onChange: event => run(actions.setMain(event.target.value, true, first ? { replace: first.id } : {})),
+    }, first ? null : h('option', { value: '' }, t('Choose a Bot…')), eligible.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name)))),
+    others.map(bot => h(SetRow, { key: bot.id, label: bot.name, hint: t('Also a Main Bot.') },
+      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => run(actions.setMain(bot.id, true, { primary: true })) }, t('Move to first')),
+      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => run(actions.setMain(bot.id, false)) }, t('Remove Main Bot role')))),
+    candidates.length > 0 ? h(SetRow, { label: t('Add a Main Bot'), hint: t('Main Bots can create and change Bots, and run every group chat.') },
+      h('select', {
+        className: 'bt-select', 'aria-label': t('Add a Main Bot'), value: '',
+        onChange: (event) => { if (event.target.value) void run(actions.setMain(event.target.value, true)) },
+      }, h('option', { value: '' }, t('Choose a Bot…')), candidates.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name)))) : null)
+}
+
+// Muse: the Main Bot section, then every Bot, the hidden ones too. A Bot's settings are its
+// details page, so a row opens the Bot there, and a hidden Bot comes back to the sidebar on the way.
+export function BotsPage({ roster, actions, run, leaving }) {
+  const [restoring, setRestoring] = useState(null)
+  const pending = useRef(null)
+  useEffect(() => {
+    if (leaving) setRestoring(null)
+    return () => { pending.current = null }
+  }, [leaving])
+  const open = async (bot) => {
+    if (pending.current !== null || leaving) return
+    if (bot.hidden) {
+      const request = {}
+      pending.current = request
+      setRestoring(bot.id)
+      const restored = await run(actions.setFlags(bot.id, { hidden: false }))
+      if (pending.current !== request) return
+      pending.current = null
+      setRestoring(null)
+      if (!restored) return
+    }
     actions.closeSettings()
-    if (bot.hidden) void run(actions.setFlags(bot.id, { hidden: false }))
     actions.openSession(bot.id)
     actions.showDetails(bot.id)
   }
-  return h(SetSection, { title: t('Bots · {count}', { count: roster.bots.length }) },
-    roster.bots.map(bot => h('button', { key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => open(bot) },
-      h('span', { className: 'bt-set-bot' },
-        h(BotAvatar, { bot, size: 28, badge: false, live: false }),
-        h('span', { className: 'bt-row-title' }, bot.name),
-        bot.role ? h('span', { className: 'bt-tag' }, bot.role) : null,
-        isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Main Bot')) : null,
-        bot.hidden && !isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Hidden')) : null),
-      h('span', { className: 'bt-chevron' }, h(ChevronRightIcon)))))
+  return [
+    h(MainBotsSection, { key: 'main', roster, actions, run }),
+    h(SetSection, { key: 'bots', title: t('Bots · {count}', { count: roster.bots.length }) },
+      roster.bots.map(bot => h('button', {
+        key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => open(bot),
+        disabled: restoring !== null, 'aria-busy': restoring === bot.id || undefined,
+      },
+        h('span', { className: 'bt-set-bot' },
+          h(BotAvatar, { bot, size: 28, badge: false, live: false }),
+          h('span', { className: 'bt-row-title' }, bot.name),
+          bot.role ? h('span', { className: 'bt-tag' }, bot.role) : null,
+          isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Main Bot')) : null,
+          bot.hidden && !isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Hidden')) : null),
+        h('span', { className: 'bt-chevron' }, h(ChevronRightIcon))))),
+  ]
 }
 
 function GroupsPage({ roster, actions, run }) {
@@ -363,7 +411,7 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
           section ? h('div', { className: 'bt-dsh-section' }, dsh.renderSlot('settings.section', { close }, { only: section.id })) : null,
           shown === 'local-agents' ? h(LocalAgentsPage, { run, Section: SetSection, Row: SetRow }) : null,
           room ? h('div', { className: 'bt-settings-form' }, h(GroupSettingsForm, { key: room.id, room, roster, actions, run })) : null,
-          shown === 'bots' ? h(BotsPage, { roster, actions, run }) : null,
+          shown === 'bots' ? h(BotsPage, { roster, actions, run, leaving }) : null,
           shown === 'groups' && !room ? h(GroupsPage, { roster, actions, run }) : null,
           shown === 'connectors' ? h(ConnectorsPage, { roster, actions, dsh }) : null,
           shown === 'im' ? h(ImPage, { roster, actions,
