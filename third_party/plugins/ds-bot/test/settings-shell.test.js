@@ -290,6 +290,10 @@ test('Settings lists every Bot and opens a hidden Bot after restoring it', async
   const labels = navLabels(dialog().tree)
   assert.ok(labels.includes('Bots'))
   assert.ok(!labels.includes('Bot models'))
+  // Muse: 管理 (Company) is the web console's; Settings has no page for it.
+  assert.ok(!labels.includes('Company'))
+  const { tree: company } = dialog({ page: 'company' })
+  assert.equal(walk(company, node => typeof node.type === 'function' && node.type.name === 'CompanyPage').length, 0)
   for (const page of ['general', 'bot-models']) {
     const { tree } = dialog({ page })
     const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')

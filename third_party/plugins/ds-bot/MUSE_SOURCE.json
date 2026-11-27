@@ -15,7 +15,6 @@
     "src/client/background-thought-bubbles.js",
     "src/client/bubble-cards.js",
     "src/client/central-members.js",
-    "src/client/company-page.js",
     "src/client/details-avatar.js",
     "src/client/files-tree.js",
     "src/client/muse-brand.js",
@@ -43,7 +42,6 @@
     "test/card-sources.test.js",
     "test/central-members-list.test.js",
     "test/central-members.test.js",
-    "test/company-page.test.js",
     "test/company.test.js",
     "test/im-dsh-im.test.js",
     "test/im-feishu-markdown.test.js",
@@ -319,6 +317,7 @@
     "On a Bot's details page Privacy, Computer use and Scheduled tasks are always open, as boxes that name themselves in their first row and line up with the memory row (`DetailsCard`, `.bt-dsec`: same edges, 10px radius, 36px rows, 8px gaps); Settings keeps a Bots page listing every Bot, hidden ones tagged, whose rows open the Bot's details and bring a hidden Bot back to the sidebar (`BotsPage`)",
     "The Bots page in Settings keeps its Main Bot section as before (`MainBotsSection`: the first Main Bot's picker, which hands it the role, the other Main Bots, and Add a Main Bot), above the list of Bots",
     "Bot waits for answers and child handbacks are visible in the sidebar and details. Unanswered cards remind once after the configured deadline and retain the original reply path. Child handbacks use the known run state and keep unresolved waits available for recovery.",
-    "A Bot's details page has no Data tab: the client no longer declares the `bot.drawer.data` slot, so the data station's drawer view never mounts, and the data platforms' own panel tabs (`openDataPlatform`, `dataTabs`, the wide data panel) are gone; a drawer asked for `data` or `data:<platform>` opens on Details. Muse's data tools for Bots and the right sidebar's Workspace tab are unchanged"
+    "A Bot's details page has no Data tab: the client no longer declares the `bot.drawer.data` slot, so the data station's drawer view never mounts, and the data platforms' own panel tabs (`openDataPlatform`, `dataTabs`, the wide data panel) are gone; a drawer asked for `data` or `data:<platform>` opens on Details. Muse's data tools for Bots and the right sidebar's Workspace tab are unchanged",
+    "The client has no 管理 (Company) page: Settings' page, the sidebar foot's grid button for an administrator, the administrator check against the account gateway (`museAdmin`) and `company-page.js` are gone. Systems, people and their roles, spend and generation records are managed in the web console; the account gateway's administrator endpoints are unchanged"
   ]
 }
