@@ -13,3 +13,17 @@ exports[`records the removed-asset cause without writing or charging > removed s
   },
 ]
 `;
+
+exports[`tells the next model step where to reorder selections without writing or charging > subject selection order refusal before PUT 1`] = `
+[
+  {
+    "content": [
+      {
+        "text": "Error: Jubian tool call is missing an argument it cannot run without: PRE_PUT_MARKER_MISMATCH: prompt keys=["lead","guest"], selection keys=["guest","lead"]. Image selections must follow the keys’ first appearance in the saved prompt. At position 1: expected "lead", received "guest"; no PUT sent",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+]
+`;

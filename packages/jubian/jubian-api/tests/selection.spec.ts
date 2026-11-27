@@ -89,9 +89,18 @@ describe('subject selection planning', () => {
     expect(plan.after.orderedMaterials.map(material => material.materialKey)).toEqual(['lead', 'guest'])
   })
 
-  it('refuses a selection order that disagrees with the prompt', () => {
-    expect(() => buildSubjectSelection({ storyboard: STORYBOARD,
-      selections: [SELECTIONS[1]!, SELECTIONS[0]!], subjectRows: ROWS, parentAssets: PARENTS })).toThrow()
+  it.each([
+    { case: 'reversed', selections: [...SELECTIONS].reverse(), position: 'position 1: expected "lead", received "guest"' },
+    { case: 'missing', selections: SELECTIONS.slice(0, 1), position: 'position 2: expected "guest", received end of list' },
+    { case: 'extra', selections: [...SELECTIONS, { material_key: 'extra', asset_id: 90000 }],
+      position: 'position 3: expected end of list, received "extra"' },
+  ])('identifies the first difference in $case image selections', ({ selections, position }) => {
+    expect(() => buildSubjectSelection({
+      storyboard: STORYBOARD, selections, subjectRows: ROWS, parentAssets: PARENTS,
+    })).toThrow(expect.objectContaining({
+      code: 'INVALID_ARGUMENT',
+      detail: expect.stringContaining(`Image selections must follow the keys’ first appearance in the saved prompt. At ${position}; no PUT sent`),
+    }))
   })
 
   it('refuses a row that is not confirmed for use, not active, or missing its trusted id', () => {
