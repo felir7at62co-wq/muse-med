@@ -103,7 +103,8 @@ export function requestImageHandleText(
 }
 
 /**
- * Stable per-image placeholder for a request-limit omission.
+ * Stable placeholder for a request-limit omission. The file can remain readable
+ * through a tool even when the current model request carries no visual evidence.
  * @param ref - durable normalized attachment omitted from this request.
  * @param access - optional provider-resolved path for model tools.
  * @param notice - optional recorded reason that replaces the request-limit wording.
@@ -116,6 +117,7 @@ export function offloadedImageText(
 ): string {
   if (notice !== undefined) return `[${imageIdentity(ref)}: ${notice}]`
   const identity = `image omitted to fit request image limits; ${imageIdentity(ref)}.`
+    + ' No visual evidence was included for this image. Do not describe its contents from metadata.'
   if (access === undefined) {
     return `[${identity} No local normalized image path is available; ask the user to attach it again if needed.]`
   }

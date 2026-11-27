@@ -145,6 +145,41 @@ describe('Messages Files requests', () => {
     expect(h.adapter.imageRequestPricing('deepseek-official', model).priceImages(images).map(image => image.visualTokens)).toEqual([0, expect.any(Number)])
   })
 
+  it('reports missing visual evidence beside read_image metadata only for an offloaded result', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => success())
+    vi.stubGlobal('fetch', fetchImpl)
+    const h = harness({ maxImagesPerRequest: 1, imageOffloadCountQuantum: 1 })
+    const old = ToolCallId('old-image')
+    const recent = ToolCallId('recent-image')
+    const metadata = { type: 'text' as const, text: '<content>image/png image, 1x1 px, 3 bytes</content>' }
+    const history = (oldOffloaded: boolean) => [
+      user(),
+      createAssistantMessage({ source: { provider: 'deepseek-official', model }, content: [
+        { type: 'tool-call', id: old, name: 'read_image', arguments: '{"file_path":"old.png"}' },
+        { type: 'tool-call', id: recent, name: 'read_image', arguments: '{"file_path":"recent.png"}' },
+      ] }),
+      createToolResultMessage({ callId: old, isError: false, content: [metadata,
+        { type: 'image', attachment: ref, ...(oldOffloaded ? { offloaded: true as const } : {}) },
+      ] }),
+      createToolResultMessage({ callId: recent, isError: false, content: [metadata, { type: 'image', attachment: second }] }),
+    ]
+    await expect(chunks(h.adapter.stream(options({ model, messages: history(false) })))).rejects.toMatchObject({
+      failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 },
+    })
+    expect(fetchImpl).not.toHaveBeenCalled()
+
+    await chunks(h.adapter.stream(options({ model, messages: history(true) })))
+    const payload = JSON.parse(body(fetchImpl.mock.calls[0]?.[1])) as { messages: { content: unknown[] }[] }
+    expect(payload.messages[2]?.content).toMatchObject([
+      { type: 'tool_result', tool_use_id: old, content: [metadata,
+        { type: 'text', text: expect.stringContaining('No visual evidence was included for this image.') as string },
+      ] },
+      { type: 'tool_result', tool_use_id: recent, content: [metadata, { type: 'text' },
+        { type: 'image', source: { type: 'file', file_id: 'file-b' } },
+      ] },
+    ])
+  })
+
   it.each([
     { maxRequestFilesBytes: 5, imageOffloadByteQuantum: 1, maxImagesPerRequest: 2, imageOffloadCountQuantum: 1 },
     { maxRequestFilesBytes: 100, imageOffloadByteQuantum: 1, maxImagesPerRequest: 1, imageOffloadCountQuantum: 1 },
