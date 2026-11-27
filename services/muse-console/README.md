@@ -17,7 +17,7 @@ The Muse console is a separately deployed web service at `/console` on the Muse 
 - **Generation records** (`/console/records`): one row per model request, with filters and CSV export of up to 10,000 rows. Cells that start like a spreadsheet formula are prefixed with `'`.
 - **Usage management** (`/console/quota`): one monthly quota in yuan per person for language, image and video together (empty means no limit, 0 means any spend reaches it), department defaults, which departments each lead sees, queued reminders and the change record.
 - **Script board** (`/console/scripts`): finalized scripts with episode progress, characters, characters per minute (under 450 is flagged), versions, episodes and download.
-- **Data board** (`/console/data`), **Skills market** (`/console/skills`), **Feedback** (`/console/feedback`): read from the data station, the market and the gateway with the viewer's own sign-in. Managers can change feedback status and reply.
+- **Data board** (`/console/data`), **Skills market** (`/console/skills`), **Feedback** (`/console/feedback`): read from the data station, the market and the gateway with the viewer's own sign-in. Feedback details show the attachment count. Managers can change feedback status and reply.
 - **Server status** (`/console/server`): problems first, then services, gateway memory, error rates, upstream 402/429, disk and inodes, central Muse health events, transcription output, sign-in and certificate expiry, and the age of the two files the gateway reads. Display only; it sends no alerts.
 
 ## Roles

@@ -43,7 +43,9 @@ async function serve(){
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
  const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
- const feedback={list:async()=>({total:1,items:[{id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c'}]}),get:async()=>null,update:async()=>({ok:true})};
+ const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
+  attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
+ const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -127,6 +129,7 @@ test('feedback lists escape text and offer the change form only to managers',asy
  try{
   const member=await (await app.get('c','/console/feedback')).text();
   assert.match(member,/&lt;坏了&gt;/);assert.doesNotMatch(member,/method="post"/);
+  assert.ok(member.includes('<p class="note">附件 1 个</p>'), 'a diagnostic log is listed as an attachment');
   const admin=await (await app.get('adm','/console/feedback')).text();
   assert.match(admin,/method="post"/);
  }finally{await app.close();}

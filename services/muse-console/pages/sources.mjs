@@ -31,7 +31,7 @@ const stamp=iso=>{const ms=Date.parse(iso);return Number.isFinite(ms)?time(ms):'
 const query=params=>{const pairs=Object.entries(params).filter(([,value])=>value!==''&&value!==null&&value!==undefined);return pairs.length?'?'+pairs.map(([key,value])=>key+'='+encodeURIComponent(value)).join('&'):'';};
 
 /**
- * Feedback page body: status and kind filters, weekly new-item chart, list and detail panel.
+ * Feedback page body with filters, a weekly chart, and a detail panel that counts submitted attachments.
  * @param {{base:string,filter:{status:string,kind:string},counts:Record<string,number>,items:object[],selected:object|null,weeks:{label:string,bug:number,suggestion:number}[],csrf:string,canManage:boolean}} data `filter.status` is ''|new|planned|resolved, `filter.kind` ''|bug|suggestion; `counts` has gateway statuses plus `all`; `weeks` run oldest first.
  * @returns {string} Page body.
  */
@@ -43,11 +43,11 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
  const bars=weeks.map(week=>{const text=`${week.label} 问题 ${week.bug} · 建议 ${week.suggestion}`;
   return `<div role="img" aria-label="${escape(text)}" title="${escape(text)}"><span class="pair"><i style="height:${(week.bug/top*100).toFixed(1)}%;background:var(--accent)"></i><i style="height:${(week.suggestion/top*100).toFixed(1)}%;background:var(--amber)"></i></span><small>${escape(week.label)}</small></div>`;}).join('');
  const rows=items.map(item=>`<a class="fi" href="${escape(link({id:item.id}))}"${selected?.id===item.id?' aria-current="true"':''}><b>${escape(item.title)}</b><span class="l">${dot(item.status,STATE[item.status]??item.status)}<span>${escape(KIND[item.category]??'其他')}</span><span>${escape(item.username)}</span><span>${escape(stamp(item.createdAt))}</span></span></a>`).join('');
- const shots=selected?.attachments?.length?`<p class="note">截图 ${number(selected.attachments.length)} 张</p>`:'';
+ const attachments=selected?.attachments?.length?`<p class="note">附件 ${number(selected.attachments.length)} 个</p>`:'';
  const form=selected&&canManage?`<form method="post" action="${escape(page+'/'+selected.id)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="revision" value="${escape(selected.revision)}">
 <select name="status" aria-label="状态">${Object.entries(STATE).map(([id,label])=>`<option value="${id}"${id===selected.status?' selected':''}>${label}</option>`).join('')}</select>
 <textarea name="reply" maxlength="2000" aria-label="回复">${escape(selected.reply)}</textarea><button class="btn" type="submit">保存</button></form>`:selected?.reply?`<p class="note">回复</p><p>${escape(selected.reply)}</p>`:'';
- const detail=selected?`<div class="card fd"><h2>${escape(selected.title)}</h2><span class="l1">${dot(selected.status,STATE[selected.status]??selected.status)}<span class="tag">${escape(KIND[selected.category]??'其他')}</span><span class="note">${escape(selected.username)} · ${escape(stamp(selected.createdAt))}</span></span><p>${escape(selected.body)}</p>${shots}${form}</div>`:`<div class="card fd"><p class="note">选一条查看</p></div>`;
+ const detail=selected?`<div class="card fd"><h2>${escape(selected.title)}</h2><span class="l1">${dot(selected.status,STATE[selected.status]??selected.status)}<span class="tag">${escape(KIND[selected.category]??'其他')}</span><span class="note">${escape(selected.username)} · ${escape(stamp(selected.createdAt))}</span></span><p>${escape(selected.body)}</p>${attachments}${form}</div>`:`<div class="card fd"><p class="note">选一条查看</p></div>`;
  return `<div class="head"><h1>意见</h1><span class="sp"></span>${seg(statuses,'状态')}${seg(kinds,'类型')}</div>
 <div class="card chart"><div class="leg"><span><i style="background:var(--accent)"></i>问题</span><span><i style="background:var(--amber)"></i>建议</span></div><div class="wk">${bars}</div></div>
 <div class="split"><div class="card fbl">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}</div>${detail}</div>`;

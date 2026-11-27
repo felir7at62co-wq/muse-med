@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -27,10 +27,11 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function setup(withAgent = false) {
+async function setup(withAgent = false, workspace?: string) {
   const ctx = new Context()
   contexts.push(ctx)
-  if (withAgent) await mountAgentLoopTestDependencies(ctx)
+  if (workspace !== undefined) await ctx.plugin(FsLocal, { cwd: workspace })
+  if (withAgent) await mountAgentLoopTestDependencies(ctx, { workingDirectory: workspace !== undefined })
   else { await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime) }
   const client = {
     submit: vi.fn<Parameters<typeof mountMuseFeedbackTools>[1]['submit']>(),
@@ -119,10 +120,9 @@ const attachmentPath = 'feedback-' + attachmentId + '-0.log'
 
 async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger-full-access' = 'workspace-write',
   mountSandbox = true) {
-  const { ctx, client } = await setup(true)
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-feedback-download-')))
   roots.push(cwd)
-  await ctx.plugin(FsLocal, { cwd })
+  const { ctx, client } = await setup(true, cwd)
   await ctx.plugin(SandboxPolicy, { mode, workspaceRoot: cwd })
   if (mode === 'workspace-write' && mountSandbox) {
     await ctx.plugin(SubprocessLocal)
@@ -134,8 +134,38 @@ async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger
   const run = async () => await executeToolFixture(ctx, { agent, name: 'muse_feedback_download',
     callId: ToolCallId(`feedback-attachment-${++calls}`), signal: new AbortController().signal,
     arguments: { id: attachmentId, index: 0 } })
-  return { ctx, client, cwd, run }
+  return { ctx, agent, client, cwd, run }
 }
+
+it('saves relative to the Session working directory after a directory change', async () => {
+  const { ctx, agent, client, cwd, run } = await attachmentFixture()
+  const child = join(cwd, 'child')
+  await mkdir(child)
+  await ctx.workingDirectory.set(agent, 'child')
+  const data = Buffer.from('attachment\n'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+
+  expect((await run()).value).toMatchObject({ state: 'downloaded', path: attachmentPath })
+  expect(await readdir(cwd)).toEqual(['child'])
+  expect(await readFile(join(child, attachmentPath))).toEqual(data)
+  await expect(ctx.workingDirectory.set(agent, '..')).resolves.toBe(cwd)
+})
+
+it('refuses to save if the Session working directory changes during transfer', async () => {
+  const { ctx, agent, client, cwd, run } = await attachmentFixture('danger-full-access')
+  const child = join(cwd, 'child')
+  await mkdir(child)
+  const data = Buffer.from('attachment\n'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => {
+    await ctx.workingDirectory.set(agent, 'child')
+    return { path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime }
+  })
+
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' })
+  expect(await readdir(cwd)).toEqual(['child'])
+  expect(await readdir(child)).toEqual([])
+})
 
 it('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()

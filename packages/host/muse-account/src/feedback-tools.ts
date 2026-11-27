@@ -12,6 +12,7 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseFeedbackDownloadError, MuseFeedbackError } from './feedback.ts'
 import type { MuseFeedbackAttachment, MuseFeedbackClient, MuseFeedbackDownloadFailure } from './feedback.ts'
 import type { MuseFeedbackId } from './types.ts'
@@ -23,7 +24,7 @@ export interface MuseFeedbackToolOptions {
   readonly graceMs: number
 }
 
-interface Workspace { root: string; policy: SandboxExecutionPolicy }
+interface Workspace { directory: string; root: string; policy: SandboxExecutionPolicy }
 
 const guidance = {
   'sign-in-required': 'Sign in to Muse and repeat this request only after checking for an existing receipt.',
@@ -73,14 +74,17 @@ function downloadFailure(error: unknown, signal: AbortSignal) {
 
 async function downloadWorkspace(ctx: Context, agent: Agent, signal: AbortSignal): Promise<Workspace> {
   signal.throwIfAborted()
-  const cwd = agent.session.header.cwd
-  if (cwd === undefined || !isAbsolute(cwd)) throw new MuseFeedbackDownloadError('workspace-required')
+  const original = agent.session.header.cwd
+  if (original === undefined || !isAbsolute(original)) throw new MuseFeedbackDownloadError('workspace-required')
   const fs = ctx.get('fs')
   const sandboxPolicy = ctx.get('sandboxPolicy')
   if (fs === undefined || sandboxPolicy === undefined) throw new MuseFeedbackDownloadError('workspace-required')
   const policy = sandboxPolicy.resolve({ session: agent.session })
   if (policy.mode === 'read-only') throw new MuseFeedbackDownloadError('read-only')
-  const root = await realpath(cwd).catch((error: unknown) => { throw new MuseFeedbackDownloadError('workspace-required', error) })
+  const directory = await ctx.get('workingDirectory')?.ensure(agent, signal).catch((error: unknown) => {
+    throw new MuseFeedbackDownloadError('workspace-required', error)
+  }) ?? original
+  const root = await realpath(directory).catch((error: unknown) => { throw new MuseFeedbackDownloadError('workspace-required', error) })
   const target = await fs.resolve(root, { signal })
   if (fs.processPathFromHostPath(root) !== root || fs.processPath(target) !== root
     || (await fs.stat(target, signal))?.type !== 'directory') throw new MuseFeedbackDownloadError('workspace-required')
@@ -90,12 +94,12 @@ async function downloadWorkspace(ctx: Context, agent: Agent, signal: AbortSignal
   if (policy.mode === 'workspace-write' && (ctx.get('subprocess') === undefined || ctx.get('sandbox') === undefined)) {
     throw new MuseFeedbackDownloadError('sandbox-unavailable')
   }
-  return { root, policy }
+  return { directory, root, policy }
 }
 
 async function verifyWorkspace(ctx: Context, agent: Agent, workspace: Workspace, signal: AbortSignal): Promise<void> {
   const current = await downloadWorkspace(ctx, agent, signal)
-  if (current.root !== workspace.root || current.policy.mode !== workspace.policy.mode
+  if (current.directory !== workspace.directory || current.root !== workspace.root || current.policy.mode !== workspace.policy.mode
     || current.policy.workspaceRoot !== workspace.policy.workspaceRoot) throw new MuseFeedbackDownloadError('unsafe-path')
 }
 
@@ -280,9 +284,15 @@ export function mountMuseFeedbackTools(ctx: Context, client: Pick<MuseFeedbackCl
         const workspace = await downloadWorkspace(ctx, agent, signal)
         const saved = await client.download(brandString<MuseFeedbackId>(id), index, async (attachment) => {
           const path = `feedback-${id}-${index}.${attachment.extension}`
-          await verifyWorkspace(ctx, agent, workspace, signal)
-          if (workspace.policy.mode === 'workspace-write') await publishConfined(ctx, workspace, path, attachment, options, signal)
-          else await publishUnconfined(ctx, agent, workspace, path, attachment, signal)
+          const guard = await ctx.get('workingDirectory')?.guard(agent, workspace.directory, signal).catch((error: unknown) => {
+            throw new MuseFeedbackDownloadError('unsafe-path', error)
+          })
+          try {
+            const saveSignal = guard?.signal ?? signal
+            await verifyWorkspace(ctx, agent, workspace, saveSignal)
+            if (workspace.policy.mode === 'workspace-write') await publishConfined(ctx, workspace, path, attachment, options, saveSignal)
+            else await publishUnconfined(ctx, agent, workspace, path, attachment, saveSignal)
+          } finally { guard?.release() }
           return path
         }, signal)
         return { state: 'downloaded' as const, id, index, ...saved,

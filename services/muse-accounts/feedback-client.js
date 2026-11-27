@@ -66,7 +66,8 @@ function attachmentList(item){
  for(const [index,file] of item.attachments.entries()){
   const row=el('li'),link=el('a');
   link.href=feedbackPath(item)+'/attachments/'+index;
-  link.download=file.name;
+  // The gateway supplies the filename and redirects signed-out users to sign-in.
+  link.target='_blank';link.rel='noopener';
   if(imagePreviewTypes.has(file.type)){
    const preview=el('img');
    preview.src=link.href;preview.alt='';preview.loading='lazy';

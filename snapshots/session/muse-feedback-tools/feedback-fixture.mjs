@@ -1,6 +1,6 @@
 /** Feedback calls use the production account plugin and a private loopback inbox. */
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyLoopbackServerEffect } from '../loopback-fixture-server.mjs'
@@ -20,7 +20,7 @@ const logBytes = Buffer.from('startup: fixture diagnostic line\n')
 /** Loader identity for the recorded feedback-tool conversation. */
 export const name = 'snapshot-muse-feedback-tools'
 /** Profile services used by the production account plugin and transcript assertions. */
-export const inject = ['llm', 'tools', 'sessions', 'sessionProjections', 'agentDefaultModel']
+export const inject = ['llm', 'tools', 'sessions', 'sessionProjections', 'agentDefaultModel', 'workingDirectory']
 
 /**
  * Keep authentication, tools and session intake real; replace only the external gateway.
@@ -109,6 +109,15 @@ export async function apply(ctx) {
   await writeMuseSession(join(home, 'session.json'), { baseUrl, username, cookie })
   await ctx.plugin(account, account.Config({ baseUrl, accountHome: home, feedbackTools: true })).await()
   ctx.on('agent/created', ({ agent }) => { active = agent })
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.name === 'muse_feedback_download') {
+      assert.ok(exec.agent)
+      assert.ok(exec.agent.session.header.cwd)
+      await mkdir(join(exec.agent.session.header.cwd, 'diagnostics'))
+      await ctx.workingDirectory.set(exec.agent, 'diagnostics', exec.signal)
+    }
+    return next()
+  })
   ctx.on('llm/stream', async function* (options, next) {
     const names = options.tools.map(tool => tool.name)
     assert.ok(names.includes('muse_feedback_submit'), 'The feedback submit tool must reach the model')
