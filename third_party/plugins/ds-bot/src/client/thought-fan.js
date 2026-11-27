@@ -129,6 +129,85 @@ export function ringRoom(avatar) {
   return { lift: Math.ceil(lift), drop: Math.ceil(drop) }
 }
 
+/**
+ * How far a pill strays from its place at most: sideways (over the avatar), outward from
+ * the avatar (beside it), up or down, and how much smaller it may be.
+ */
+const STRAY = { x: 22, out: 24, y: 10, shrink: 0.14 }
+// How far two pills may lie over each other at an edge, as the regular ring allows.
+const TOUCH = 2
+
+/**
+ * A task's own stray: three numbers in [0, 1) from its key, the same every time it is drawn.
+ * @param {string} key
+ * @returns {number[]}
+ */
+export function strayOf(key) {
+  let hash = 2166136261
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return [0, 1, 2].map(() => {
+    hash ^= hash >>> 13
+    hash = Math.imul(hash, 0x5bd1e995)
+    hash ^= hash >>> 15
+    return (hash >>> 0) / 4294967296
+  })
+}
+
+// One pill moved `amount` (0 to 1) of its task's stray off its place. Beside the avatar it
+// keeps its edge nearest the avatar as it shrinks, then goes outward; over it, it keeps its middle.
+function strayed(box, side, [along, up, small], amount) {
+  const scale = box.scale * (1 - STRAY.shrink * small * amount)
+  const width = box.full * scale
+  const height = PILL_HEIGHT * scale
+  const middle = box.top + box.height / 2 + (up * 2 - 1) * STRAY.y * amount
+  const left = side === 'middle' ? box.left + box.width / 2 - width / 2 + (along * 2 - 1) * STRAY.x * amount
+    : side === 'left' ? box.left + box.width - width - along * STRAY.out * amount
+      : box.left + along * STRAY.out * amount
+  return { ...box, left, top: middle - height / 2, width, height, scale }
+}
+
+/**
+ * The ring loosened: each pill strays a little off its place by its task's own stray
+ * (`strayOf`), so the pills float around the avatar instead of standing in rows, and a task
+ * keeps its stray wherever it stands. A pill strays less, down to not at all, where its
+ * stray would take it out of the stage, out of the room the stage keeps (`ringRoom`), onto
+ * the avatar or further onto another pill than the regular ring allows.
+ * @param {number} width - the stage's width
+ * @param {{width: number, height: number}} avatar - the avatar's box, centred on the stage
+ * @param {string[]} places - the place of each pill
+ * @param {ReturnType<typeof ringPills>} boxes - the pills where the regular ring puts them, in the same order
+ * @param {(string | null)[]} keys - each pill's task, null for the pill that counts the rest
+ * @returns {ReturnType<typeof ringPills>}
+ */
+export function loosen(width, avatar, places, boxes, keys) {
+  const room = ringRoom(avatar)
+  const strays = keys.map(key => strayOf(key ?? '+'))
+  const amounts = boxes.map(() => 1)
+  const fits = box => box.left >= -RING_BLEED && box.left + box.width <= width + RING_BLEED
+    && box.top >= -room.lift && box.top + box.height <= avatar.height + room.drop
+    && Math.hypot(
+      Math.max(box.left - width / 2, 0, width / 2 - box.left - box.width) / (avatar.width / 2),
+      Math.max(box.top - avatar.height / 2, 0, avatar.height / 2 - box.top - box.height) / (avatar.height / 2),
+    ) >= 1
+  const clash = (a, b) => Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left) > 0
+    && Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top) > TOUCH
+  // Halve the stray of every pill in the way, a few times, then take it away: a pill with
+  // none stands where the regular ring puts it, which always fits.
+  for (let round = 0; round <= 4 + boxes.length * 2; round += 1) {
+    const moved = boxes.map((box, index) => strayed(box, sideOf(places[index]), strays[index], amounts[index]))
+    const wrong = new Set(moved.flatMap((box, index) => (fits(box) ? [] : [index])))
+    moved.forEach((box, index) => moved.slice(index + 1).forEach((other, at) => {
+      if (clash(box, other)) wrong.add(index).add(index + 1 + at)
+    }))
+    if (wrong.size === 0) return moved
+    for (const index of wrong) amounts[index] = round < 4 ? amounts[index] / 2 : 0
+  }
+  return boxes
+}
+
 // The unit direction from the avatar's middle to a pill's.
 function outward(width, avatar, box) {
   const x = box.left + box.width / 2 - width / 2
@@ -347,7 +426,8 @@ export function createFanMotion(env) {
     const seats = places.map(() => 0)
     for (const key of keys) seats[seating.seats.get(key)] = widths.get(key)
     const rings = ringPills(world.width, world.avatar, places, seats)
-    const boxes = keys.map(key => rings[seating.seats.get(key)])
+    const loose = loosen(world.width, world.avatar, places, rings, places.map((_, seat) => keys.find(key => seating.seats.get(key) === seat) ?? null))
+    const boxes = keys.map(key => loose[seating.seats.get(key)])
     const quiet = still() || frame === null
     const moving = glide && laid && !quiet
     const entering = []

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEPTH_SCALE, FAN_MAX, NAME_GAP, PILL_HEIGHT, RING, RINGS, RING_BLEED, createFanMotion, depthsOf, placeThoughts, ringPills, ringRoom, seatFan, sideOf } from '../src/client/thought-fan.js'
+import { DEPTH_SCALE, FAN_MAX, NAME_GAP, PILL_HEIGHT, RING, RINGS, RING_BLEED, createFanMotion, depthsOf, loosen, placeThoughts, ringPills, ringRoom, seatFan, sideOf, strayOf } from '../src/client/thought-fan.js'
 
 // The background tasks stand around the details avatar. These pin that the avatar stays the
 // ring's middle, that no pill leaves the drawer or covers another, and which place a task keeps.
@@ -200,4 +200,50 @@ test('the stage is given that room before any task arrives, and keeps it when on
   fan.sync(false)
   assert.deepEqual([written.get('--bt-thought-lift'), written.get('--bt-thought-drop')], [`${room.lift}px`, `${room.drop}px`])
   fan.detach()
+})
+
+// Muse: the pills float around the avatar like thoughts rather than stand in rows, each task
+// off its place its own way, and still inside the room, off the avatar and off each other.
+const KEY_SETS = [['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], ['job-1', 'job-2', 'job-3', 'job-4', 'job-5', 'job-6', 'job-7', ''], ['x9', 'build', 'test', 'poster', 'sync', 'q', 'zz', 'k']]
+
+test('a task strays from its place its own way, the same each time it is drawn', () => {
+  assert.deepEqual(strayOf('job-1'), strayOf('job-1'))
+  assert.notDeepEqual(strayOf('job-1'), strayOf('job-2'))
+  for (const key of KEY_SETS.flat()) assert.ok(strayOf(key).every(value => value >= 0 && value < 1))
+  const ring = RINGS[6][0]
+  const boxes = ringPills(288, AVATAR, ring, LABELS.short.slice(0, 6))
+  assert.deepEqual(loosen(288, AVATAR, ring, boxes, KEY_SETS[0].slice(0, 6)), loosen(288, AVATAR, ring, boxes, KEY_SETS[0].slice(0, 6)))
+})
+
+test('loose pills stay in the stage and its room, off the avatar and further off each other than an edge', () => {
+  for (const { avatar, width, places, boxes } of everyRing()) {
+    for (const keys of KEY_SETS) {
+      const room = ringRoom(avatar)
+      const loose = loosen(width, avatar, places, boxes, keys.slice(0, places.length))
+      loose.forEach((box, index) => {
+        assert.ok(box.left >= -RING_BLEED && box.left + box.width <= width + RING_BLEED)
+        assert.ok(box.top >= -room.lift && box.top + box.height <= avatar.height + room.drop)
+        const x = Math.max(box.left - width / 2, 0, width / 2 - box.left - box.width) / (avatar.width / 2)
+        const y = Math.max(box.top - avatar.height / 2, 0, avatar.height / 2 - box.top - box.height) / (avatar.height / 2)
+        assert.ok(Math.hypot(x, y) >= 1)
+        for (const other of loose.slice(index + 1)) {
+          const across = Math.min(box.left + box.width, other.left + other.width) - Math.max(box.left, other.left)
+          const over = Math.min(box.top + box.height, other.top + other.height) - Math.max(box.top, other.top)
+          assert.ok(across <= 0 || over <= 2, `${places.join(' ')}: ${across} x ${over}`)
+        }
+      })
+    }
+  }
+})
+
+test('the loose ring does not stand in rows: most pills leave their place, and a row\'s two sides differ', () => {
+  const ring = RINGS[6][0]
+  const boxes = ringPills(288, AVATAR, ring, LABELS.short.slice(0, 6))
+  for (const keys of KEY_SETS) {
+    const loose = loosen(288, AVATAR, ring, boxes, keys.slice(0, 6))
+    const moved = loose.filter((box, index) => Math.abs(box.left - boxes[index].left) + Math.abs(box.top - boxes[index].top) > 1)
+    assert.ok(moved.length >= 4, `${moved.length}`)
+    const tops = name => loose[ring.indexOf(name)].top
+    assert.ok([['ul', 'ur'], ['l', 'r'], ['ll', 'lr']].some(([left, right]) => Math.abs(tops(left) - tops(right)) > 1))
+  }
 })
