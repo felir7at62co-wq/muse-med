@@ -297,6 +297,8 @@ export type MuseAccountStatus =
     readonly admin?: boolean
     /** Canonical gateway administrator URL, available only with verified administrator status. */
     readonly adminUrl?: string
+    /** Gateway page listing this account's connected computers; present only on a Host that connects to that list. */
+    readonly computersUrl?: string
   }
 
 /** User-entered credentials delivered only through the authenticated Remote call. */

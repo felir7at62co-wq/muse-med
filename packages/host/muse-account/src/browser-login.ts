@@ -16,6 +16,8 @@ export interface MuseBrowserLoginOptions {
   readonly requestTimeoutMs: number
   /** Absolute file holding the only account id this host accepts; omitted accepts any account. */
   readonly accountPinFile?: string
+  /** Gateway computer-list page reported with the signed-in result; omitted on a Host that does not connect to it. */
+  readonly computersUrl?: string
   readonly fetcher?: typeof fetch
 }
 
@@ -121,7 +123,8 @@ export class MuseBrowserLogin {
         await gateway.signOut(cookie).catch(() => undefined)
         throw error
       }
-      return { state: 'signed-in', status: { state: 'signed-in', verified: true, ...identity } }
+      return { state: 'signed-in', status: { state: 'signed-in', verified: true, ...identity,
+        ...(this.options.computersUrl === undefined ? {} : { computersUrl: this.options.computersUrl }) } }
     })
   }
 

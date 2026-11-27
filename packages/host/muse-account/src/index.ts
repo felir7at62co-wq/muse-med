@@ -351,11 +351,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
   if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
+  // The gateway lists an account's connected computers here; only a Host that connects to that list links to it.
+  const computersPage = config.remoteAccess ? { computersUrl: new URL('/computers', baseUrl).href } : {}
   const controller = new MuseAccountController({
     baseUrl,
     sessionFile: join(accountHome, 'session.json'),
     gateway: createMuseAccountGateway(baseUrl, config.requestTimeoutMs),
     ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }),
+    ...computersPage,
   })
   mountMuseActivity(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'),
     reportIntervalMs: config.activityReportIntervalMs, requestTimeoutMs: config.activityRequestTimeoutMs })
@@ -494,7 +497,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
   const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
-    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }) })
+    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }), ...computersPage })
   ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
   let data: MuseDataStationClient | undefined
   if (config.dataStation) {

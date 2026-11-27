@@ -221,6 +221,9 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
             {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
             <div className={css.actions}>
               <Button disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
+              {account.computersUrl === undefined
+                ? null
+                : <Button disabled={busy} onClick={() => { window.open(account.computersUrl, '_blank', 'noopener,noreferrer') }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
                 ? <Button disabled={busy} onClick={() => { window.open(account.adminUrl, '_blank', 'noopener,noreferrer') }}>{t('adminManagement')}</Button>
                 : null}

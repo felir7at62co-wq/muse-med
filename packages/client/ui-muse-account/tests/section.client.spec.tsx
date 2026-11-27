@@ -443,6 +443,20 @@ it.each([
   },
 )
 
+it('opens the supplied computer list for a signed-in account and offers no link without one', async () => {
+  const computersUrl = 'https://muse.test/computers'
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const account: MuseAccountStatus = { ...SIGNED_IN, verified: false, computersUrl }
+  const { unmount } = render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'computers' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith(computersUrl, '_blank', 'noopener,noreferrer')
+  unmount()
+  render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: SIGNED_IN }) })} />)
+  await screen.findByText('accountNamed')
+  await waitFor(() => { expect(screen.queryByText('loading')).toBeNull() })
+  expect(screen.queryByRole('button', { name: 'computers' })).toBeNull()
+})
+
 it('removes management access when a fresh verification no longer identifies an administrator', async () => {
   const status = vi.fn<MuseAccountInjected['status']>()
     .mockResolvedValueOnce({ ok: true, value: { ...SIGNED_IN, admin: true, adminUrl: 'https://muse.test/admin' } })

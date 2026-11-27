@@ -685,7 +685,7 @@ it('authorizes and connects a Host listening on an address other than 127.0.0.1,
     return await fetchHost(input, init)
   }))
   await apply(ctx, Config({ baseUrl, accountHome: home, remoteAccess: true, remoteDeviceName: '云上 Muse' }))
-  expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
+  expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice', computersUrl: 'https://muse.example/computers' })
   expect(local).toEqual([`[::1]:${ctx.webServer.port}`])
   expect(tunnels).toHaveLength(1)
   expect(tunnels[0]).toMatchObject({ localHost: '::1', localPort: ctx.webServer.port, deviceName: '云上 Muse' })
@@ -743,4 +743,12 @@ it('leaves a pinned Host unconnected while the gateway cannot confirm the saved 
   await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('Muse desktop connection is unavailable; open account settings to retry.') })
   expect(tunnels).toEqual([])
   expect(await readMuseSession(sessionFile, baseUrl)).not.toBeNull()
+})
+
+it('reports no computer list on a Host that does not connect to it', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(catalog)))
+  await apply(ctx, Config({ baseUrl, accountHome: home }))
+  expect(await account(ctx).status({})).toEqual({ state: 'signed-in', username: 'alice', verified: false })
 })

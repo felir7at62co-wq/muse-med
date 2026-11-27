@@ -23,10 +23,12 @@ export interface MuseAccountControllerOptions {
   readonly gateway: MuseAccountGateway
   /** Absolute file holding the only account id this host accepts; omitted accepts any account. */
   readonly accountPinFile?: string
+  /** Gateway computer-list page reported with every signed-in status; omitted on a Host that does not connect to it. */
+  readonly computersUrl?: string
 }
 
 /** One signed-in status projected from a confirmed or locally stored identity. */
-function signedIn(identity: MuseAccountIdentity, verified: boolean): Extract<MuseAccountStatus, { readonly state: 'signed-in' }> {
+function signedIn(identity: MuseAccountIdentity, verified: boolean, computersUrl: string | undefined): Extract<MuseAccountStatus, { readonly state: 'signed-in' }> {
   return {
     state: 'signed-in',
     username: identity.username,
@@ -34,6 +36,7 @@ function signedIn(identity: MuseAccountIdentity, verified: boolean): Extract<Mus
     ...(identity.environment === undefined ? {} : { environment: identity.environment }),
     ...(identity.workspaceLabel === undefined ? {} : { workspaceLabel: identity.workspaceLabel }),
     ...(verified && identity.admin === true && identity.adminUrl !== undefined ? { admin: true, adminUrl: identity.adminUrl } : {}),
+    ...(computersUrl === undefined ? {} : { computersUrl }),
   }
 }
 
@@ -70,7 +73,7 @@ export class MuseAccountController {
   async status(request: MuseAccountStatusRequest = {}): Promise<MuseAccountStatus> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (stored === null) return { state: 'signed-out' }
-    if (request.verify !== true) return signedIn(stored, false)
+    if (request.verify !== true) return signedIn(stored, false, this.options.computersUrl)
     try {
       const identity = await this.options.gateway.identity(stored.cookie)
       if (!await museAccountAllowed(this.options.accountPinFile, identity)) {
@@ -78,7 +81,7 @@ export class MuseAccountController {
         return await this.status()
       }
       const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
-      return current?.revision === stored.revision ? signedIn(identity, true) : await this.status()
+      return current?.revision === stored.revision ? signedIn(identity, true, this.options.computersUrl) : await this.status()
     } catch (error) {
       if (error instanceof MuseGatewayError && error.code === 'invalid-credentials') {
         await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
@@ -125,7 +128,7 @@ export class MuseAccountController {
       ...(identity.workspaceLabel === undefined ? {} : { workspaceLabel: identity.workspaceLabel }),
       cookie, baseUrl: this.options.baseUrl,
     })
-    return { outcome, status: signedIn(identity, true) }
+    return { outcome, status: signedIn(identity, true, this.options.computersUrl) }
   }
 
   /**
