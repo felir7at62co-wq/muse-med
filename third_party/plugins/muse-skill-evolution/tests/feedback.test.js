@@ -45,6 +45,8 @@ test('legacy review actions stay compatible while feedback-only and combined out
   assert.deepEqual(parseReview(JSON.stringify({ action: 'none', feedback }), config, ['observed']), { action: 'none', feedback })
   const skill = { action: 'create', name: 'muse-learned-verify-result', description: 'Verify saved output', content: 'Read saved bytes before reporting a match.', why: 'A result was checked.' }
   assert.deepEqual(parseReview(JSON.stringify({ ...skill, feedback }), config, ['observed']), { ...skill, feedback })
+  assert.deepEqual(parseReview(JSON.stringify({ ...skill, feedback }), config, ['observed'], 'partial'),
+    { action: 'rejected', code: 'incomplete-skill-catalog', feedback })
   const result = parseReview(JSON.stringify({ ...skill, feedback: candidate({ observed: 'password=private-value' }) }), config, ['observed'])
   assert.deepEqual(result, { ...skill, feedbackProblem: { state: 'rejected', code: 'invalid-feedback' } })
   assert.doesNotMatch(JSON.stringify(result), /private-value/)

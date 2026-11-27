@@ -44,7 +44,7 @@ Defaults are `idleMs:600000`, `minToolCalls:3`, `maxReviewsPerDay:4` counted by 
 
 ## Model Experience
 
-The management tool returns structured local status, proposal and version receipts through normal logged execution. The reviewer receives bounded redacted task text, tool outcome summaries and the available Skill catalog. Its model-visible input and output are recorded in its own Session. Newly committed Skills become discoverable through the native provider; the next task can load their complete content with `skill`.
+The management tool returns structured local status, proposal and version receipts through normal logged execution. The reviewer receives bounded redacted task evidence and Skill summaries before full Skill bodies. The recorded request reports catalog coverage and how many summaries are outside its scope. Creating a Skill requires a complete summary list. Updating a listed Skill requires its full body. The reviewer Session records model-visible input and output. The next task can load saved Skills with `skill`.
 
 Model review can still propose an unsuitable procedure or an incorrect product report. Versioning and ownership checks protect files; they do not establish the semantic quality of learned advice. Keyless fixtures verify execution, logging, permissions, discovery and rollback. They do not establish real-provider creative quality.
 
