@@ -38,8 +38,8 @@ test('Bot settings is the only settings entry; nothing is called Team settings',
   const text = name => sources.find(([file]) => file === name)[1]
   assert.match(text('sidebar.js'), /\[t\('Settings'\), GearIcon, \(\) => actions\.openSettings\('general'\)\]/)
   assert.match(text('palette.js'), /title: t\('Settings'\), run: \(\) => actions\.openSettings\('general'\)/)
-  // One Bot's own entries open that Bot, so they read Edit Bot instead.
-  assert.match(text('context-menu.js'), /\[t\('Edit Bot'\), GearIcon, \(\) => actions\.openSettings\('bots', bot\.id\)\]/)
+  // Muse: a Bot has no settings page, so nothing offers to edit one.
+  assert.ok(!text('context-menu.js').includes("t('Edit Bot')"))
   // Muse: a Bot has no settings page; only a group's details keep the gear.
   assert.match(text('details-drawer.js'), /room \? h\('button', \{ type: 'button', className: 'bt-round', 'aria-label': t\('Group settings'\), title: t\('Group settings'\)/)
   // A group chat's entries open its own settings the same way.

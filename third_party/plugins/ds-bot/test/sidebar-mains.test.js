@@ -245,9 +245,29 @@ test('a Main Bot tile\'s menu offers no pin and no section, and still gives the 
     giveUp.props.onClick()
     assert.deepEqual(calls, [['setMain', id, false]])
   }
-  // A Bot of the list keeps them.
+  // A Bot of the list keeps its section and can be made Main Bot or deleted.
   const labels = botMenu('writer', roster).buttons.map(labelOf)
-  for (const kept of ['Pin', '飞书', 'Move to new section…', 'Make Main Bot']) assert.ok(labels.includes(kept), kept)
+  for (const kept of ['飞书', 'Move to new section…', 'Make Main Bot', 'Delete']) assert.ok(labels.includes(kept), kept)
+})
+
+// Muse: a Bot has no settings page. Its menu sets it as Main Bot and deletes it after one
+// question; it is not edited, copied, pinned or hidden from here.
+test('a Bot\'s menu sets it as Main Bot and asks once before deleting; no edit, copy, pin or hide', () => {
+  const roster = team(['chief'])
+  const labels = botMenu('writer', roster).buttons.map(labelOf)
+  for (const gone of ['Edit Bot', 'Duplicate', 'Pin', 'Unpin', 'Hide from sidebar']) assert.equal(labels.includes(gone), false, gone)
+  const make = botMenu('writer', roster).buttons.find(button => labelOf(button) === 'Make Main Bot')
+  const { calls } = botMenu('writer', roster)
+  make.props.onClick()
+  const calls2 = []
+  const actions = { closeMenu: () => calls2.push('close'), reportError() {}, deleteBot: id => calls2.push(['delete', id]), markUnread() {}, setMain() {} }
+  const tree = ContextMenu({ menu: { kind: 'bot', id: 'writer', x: 10, y: 10 }, roster, actions, useWork: pick => pick({ waiting: {} }) })
+  menuButtons(tree).find(button => labelOf(button) === 'Delete').props.onClick()
+  assert.deepEqual(calls2, [], 'the first press only asks')
+  // A private Bot cannot be a Main Bot, so its menu does not offer it.
+  const privateTeam = { ...roster, byId: { ...roster.byId, writer: { ...roster.byId.writer, private: true } } }
+  assert.equal(botMenu('writer', privateTeam).buttons.map(labelOf).includes('Make Main Bot'), false)
+  assert.deepEqual(calls, [])
 })
 
 test('a section\'s add list leaves every Main Bot out', () => {

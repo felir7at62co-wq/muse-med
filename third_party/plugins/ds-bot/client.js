@@ -47004,6 +47004,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     };
   }, []);
   const [place, setPlace] = (0, import_react80.useState)({ left: menu.x, top: menu.y });
+  const [confirming, setConfirming] = (0, import_react80.useState)(false);
   const tick = useViewport();
   (0, import_react80.useLayoutEffect)(() => {
     const box = ref.current?.getBoundingClientRect();
@@ -47022,28 +47023,24 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   const mainCount = (roster.mainBotIds ?? []).length;
   const groups = [
     [
-      isTile ? null : [entry.pinned ? t("Unpin") : t("Pin"), PinIcon, () => actions.setFlags(menu.id, { pinned: !entry.pinned })],
+      isTile || bot ? null : [entry.pinned ? t("Unpin") : t("Pin"), PinIcon, () => actions.setFlags(menu.id, { pinned: !entry.pinned })],
       [t("Mark as Unread"), UnreadIcon, () => actions.markUnread(menu.id)],
       [isMuted(entry.id) ? t("Unmute notifications") : t("Mute notifications"), UnreadIcon, () => toggleMuted(entry.id)]
     ],
     isTile ? [] : sectionMoveItems(entry, roster, actions),
     [
       bot ? [t("Rename Bot"), PencilIcon, () => actions.renameBot(bot.id)] : null,
-      bot ? [t("Edit Bot"), GearIcon, () => actions.openSettings("bots", bot.id)] : null,
       room2 ? [t("Group settings"), GearIcon, () => actions.openSettings("groups", room2.id)] : null,
       room2 ? [t("Rename group"), PencilIcon, () => actions.renameBot(room2.id)] : null,
-      bot ? [t("Duplicate"), DuplicateIcon, async () => {
-        const copy2 = await actions.duplicateBot(bot.id);
-        actions.openSession(copy2.id);
-      }] : null,
-      bot && !isMainBot ? [t("Make Main Bot"), StarLineIcon, () => actions.setMain(bot.id, true)] : null,
+      bot && !isMainBot && bot.private !== true ? [t("Make Main Bot"), StarLineIcon, () => actions.setMain(bot.id, true)] : null,
       bot && isMainBot && mainCount > 1 ? [t("Remove Main Bot role"), StarLineIcon, () => actions.setMain(bot.id, false)] : null
     ],
     [[t("Copy conversation ID"), CopyIcon, () => navigator.clipboard?.writeText(bot ? currentPart(bot) : menu.id)]],
     bot ? (waits?.waits ?? []).map((item) => [t("Give up waiting for {name}", { name: item.name ?? t("a Bot") }), SignOutIcon, () => actions.abandonWork(item.id)]) : [],
     [
-      isMainBot ? null : [t("Hide from sidebar"), HideIcon, () => actions.setFlags(menu.id, { hidden: true })],
-      isMainBot ? null : [room2 ? t("Delete group") : t("Delete"), TrashIcon, () => bot ? actions.deleteBot(bot.id) : actions.deleteRoom(menu.id), true]
+      room2 ? [t("Hide from sidebar"), HideIcon, () => actions.setFlags(menu.id, { hidden: true })] : null,
+      room2 ? [t("Delete group"), TrashIcon, () => actions.deleteRoom(menu.id), true] : null,
+      bot && !isMainBot ? confirming ? [t("Delete {name}?", { name: bot.name }), TrashIcon, () => actions.deleteBot(bot.id), true] : [t("Delete"), TrashIcon, () => setConfirming(true), true, false, true] : null
     ]
   ].map((group) => group.filter(Boolean)).filter((group) => group.length > 0);
   return (0, import_react80.createElement)(
@@ -47053,13 +47050,14 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
       import_react80.Fragment,
       { key: index },
       index > 0 ? (0, import_react80.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
-      group.map(([label, Icon, run2, danger, checked]) => (0, import_react80.createElement)("button", {
+      // `stay` keeps the menu open: the item asks its question in place.
+      group.map(([label, Icon, run2, danger, checked, stay]) => (0, import_react80.createElement)("button", {
         key: label,
         type: "button",
         role: "menuitem",
         className: danger ? "bt-danger" : void 0,
         onClick: () => {
-          actions.closeMenu();
+          if (!stay) actions.closeMenu();
           void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
         }
       }, (0, import_react80.createElement)(Icon), (0, import_react80.createElement)("span", { className: "bt-menu-label" }, label), checked ? (0, import_react80.createElement)("span", { className: "bt-menu-check" }, (0, import_react80.createElement)(CheckIcon)) : null))
