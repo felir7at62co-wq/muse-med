@@ -174,7 +174,7 @@ function inspectResult(state, message, step) {
     const bytes = step.file === 'final.docx' ? word : step.file === 'final.md' && step.id === 'declare-draft' ? faulty : accepted
     assert.equal(value.files[0].file_sha256, hash(bytes))
     if (step.mode === 'draft') {
-      assert.equal(value.files[0].label, '草稿：当前版本未完成语义复核')
+      assert.equal(value.files[0].label, '初稿：还没做通读审校')
       assert.equal(value.files[0].review_scope, null)
     } else if (step.id === 'declare-partial') {
       assert.equal(value.files[0].label, '已复核第1–3集（仅此范围）')

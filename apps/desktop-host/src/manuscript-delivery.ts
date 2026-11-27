@@ -722,7 +722,7 @@ export class ManuscriptDelivery {
         const videoComplete = videoCheck !== undefined && formatGaps(videoCheck).length === 0 && frameGaps(videoCheck).length === 0
         let label = videoComplete ? `转写完成：${videoLabel(videoCheck)}，格式检查无误；未做独立来源与语义复核`
           : videoCheck !== undefined ? `草稿：${videoLabel(videoCheck)}；当前版本尚未完成来源与语义复核`
-            : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '草稿：当前版本未完成语义复核'
+            : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '初稿：还没做通读审校'
         let reviewScope: ManuscriptDeliveryScope | null = null
         let dependencies: DeliveryFile['dependencies'] = []
         let sourceBindings: SourceBinding[] | undefined
