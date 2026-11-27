@@ -140,8 +140,31 @@ it('keeps an uncertain item apart from accepted ones and never reports links', a
   f.client.quote.mockResolvedValue({ fen: 10, basis: 'x' })
   f.client.submit.mockResolvedValueOnce(receipt('job-1', 'b-1')).mockRejectedValueOnce(new MuseGenerationError('uncertain'))
   const result = await f.call('image_generate', { request_id: 'b', items: [{ prompt: 'a' }, { prompt: 'b' }] })
-  expect(result).toMatchObject({ state: 'partial', carded: false, jobs: [{ job_id: 'job-1' }, { request_id: 'b-2', state: 'failed', code: 'uncertain' }] })
+  expect(result).toMatchObject({ state: 'partial', carded: false, accepted: 1, of: 2, fen: 20, accepted_fen: 10, uncertain: [2],
+    jobs: [{ job_id: 'job-1' }, { request_id: 'b-2', state: 'failed', code: 'uncertain' }] })
+  expect(result).not.toHaveProperty('not_submitted')
+  expect(String(result.guidance)).toContain('never resend them under a new request_id')
   expect(JSON.stringify(result)).not.toMatch(/https?:/u)
+})
+
+it('says which items were refused before submission, what the accepted ones cost, and each failure once', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  f.client.quote.mockResolvedValue({ fen: 10, basis: 'x' })
+  const quota = new MuseGenerationError('quota-exhausted', '本月额度已用完')
+  f.client.submit.mockResolvedValueOnce(receipt('job-1', 'b-1')).mockRejectedValueOnce(quota).mockRejectedValueOnce(quota)
+  const partial = await f.call('image_generate', { request_id: 'b', items: [{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c' }] })
+  expect(partial).toMatchObject({ state: 'partial', accepted: 1, of: 3, fen: 30, accepted_fen: 10, not_submitted: [2, 3],
+    failures: { 'quota-exhausted': expect.stringContaining('quota is used up') as string },
+    jobs: [{ job_id: 'job-1' }, { index: 2, code: 'quota-exhausted', reason: '本月额度已用完' }, { index: 3, code: 'quota-exhausted' }] })
+  expect((partial.jobs as object[]).some(item => 'guidance' in item)).toBe(false)
+  expect(String(partial.guidance)).toContain('without charging them again')
+  f.client.submit.mockReset().mockRejectedValue(new MuseGenerationError('upstream-unavailable', '供应商暂时不可用', undefined, 'muse-image'))
+  const failed = await f.call('video_upscale', { request_id: 'u', source: 'out-1' })
+  expect(failed).toMatchObject({ state: 'failed', accepted: 0, of: 1, accepted_fen: 0, not_submitted: [1],
+    jobs: [{ code: 'upstream-unavailable', reason: '供应商暂时不可用', hint: 'muse-image' }],
+    failures: { 'upstream-unavailable': expect.stringContaining('muse-image picks a working channel itself') as string } })
+  expect(String(failed.guidance)).toMatch(/^No item was accepted and nothing was charged\./u)
+  expect(String(failed.guidance)).not.toContain('A finished item')
 })
 
 it('refuses quota and supplier failures with their own guidance, before any submission for invalid input', async () => {
@@ -295,7 +318,7 @@ it('reuses the upload of identical bytes when a call is repeated after an uncert
   f.client.quote.mockResolvedValue({ fen: 10, basis: '按张' })
   f.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain')).mockResolvedValueOnce(receipt('job-5', 'hero'))
   const args = { request_id: 'hero', items: [{ prompt: '主角', files: ['face.png'] }] }
-  expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'failed', jobs: [{ code: 'uncertain' }] })
+  expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'uncertain', accepted: 0, uncertain: [1], jobs: [{ code: 'uncertain' }] })
   expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-5' }] })
   expect(f.client.upload).toHaveBeenCalledTimes(1)
   expect(f.client.submit.mock.calls[1]![2]).toEqual(f.client.submit.mock.calls[0]![2])
@@ -340,6 +363,24 @@ it('says in one line when the gateway changed image channels, what that means fo
   const page = await f.call('generation_job', { action: 'list' })
   expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] },
     { notes: ['本次花费 ¥0.40（按张）'] }] })
+})
+
+it('says which channels a job that made nothing tried, keeps network breaks apart from timeouts, and how to redo it', async () => {
+  const f = await fixture()
+  const failed: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-8'), kind: 'image', state: 'failed', model: 'gpt-image-2.5-sunburst',
+    outputs: [], error: { kind: 'upstream_unavailable', text: '出图渠道都不可用' }, cost: { fen: 0, state: 'exact', basis: '没有出结果，没有扣费' },
+    attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'upstream_quota' }, { model: 'gpt-image-2.5-sunburst', error_kind: 'network' }] }
+  f.client.job.mockResolvedValueOnce(failed)
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes).toEqual([
+    '没有出图：试过 gpt-image-2.6-sunburst 余额不足、gpt-image-2.5-sunburst 网络中断，都没有出结果',
+    '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id', '本次花费 ¥0.00（没有出结果，没有扣费）'])
+  f.client.job.mockResolvedValueOnce({ ...failed, attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'timeout', possible_double_charge: true }] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes).toContain(
+    '没有出图：试过 gpt-image-2.6-sunburst 超时，harness 自动换到 gpt-image-2.5-sunburst 后也没有出结果；其中 1 次超时的尝试可能已扣费')
+  const { error: _error, cost: _cost, ...open } = failed
+  f.client.job.mockResolvedValueOnce({ ...open, state: 'running', attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'upstream_quota' }] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes)
+    .toEqual(['正在用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）'])
 })
 
 it('names the current image channel and the failing models when models are listed', async () => {

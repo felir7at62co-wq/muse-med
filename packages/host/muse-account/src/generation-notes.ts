@@ -4,22 +4,39 @@ import type { MuseGenerationJob, MuseGenerationModels } from './generation-types
 /** The gateway's channel-failure kinds, as the agent reads them. Unknown kinds read as a channel error. */
 const REASONS: Readonly<Record<string, string>> = {
   upstream_quota: '余额不足', supplier_refused: '渠道拒绝', rate_limited: '请求太多', server_error: '渠道报错',
-  unsent: '连不上渠道', timeout: '超时', network: '超时', not_configured: '没有配置钥匙',
+  unsent: '连不上渠道', timeout: '超时', network: '网络中断', not_configured: '没有配置钥匙',
 }
 
-const reason = (kind: string | undefined): string => (kind === undefined ? undefined : REASONS[kind]) ?? '渠道报错'
+/**
+ * A channel-failure kind in the agent's words.
+ * @param kind - The gateway's failure kind.
+ * @returns For example 「余额不足」; an unknown or missing kind reads 「渠道报错」.
+ */
+export const reason = (kind: string | undefined): string => (kind === undefined ? undefined : REASONS[kind]) ?? '渠道报错'
 
 /**
- * The line saying the gateway changed channels for this job, or nothing when it did not.
+ * The line saying which channels the gateway tried for this job, or nothing when it tried only one. The gateway keeps the
+ * last channel it tried as the job's model, so a job that did not finish names that channel as the one it was on, not as
+ * the one that made a result.
  * @param job - A job read from the gateway.
- * @returns For example 「实际用 gpt-image-2.5（原 gpt-image-2.6 余额不足，harness 自动更换）」.
+ * @returns For a done job 「实际用 gpt-image-2.5（原 gpt-image-2.6 余额不足，harness 自动更换）」; for a failed one
+ * 「没有出图：试过 gpt-image-2.6 余额不足、gpt-image-2.5 渠道报错，都没有出结果」.
  */
-export function switchNote(job: Pick<MuseGenerationJob, 'model' | 'attempts'>): string | undefined {
+export function switchNote(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts'>): string | undefined {
   const attempts = job.attempts ?? []
-  if (attempts.length === 0 || job.model === undefined || job.model === null) return undefined
+  if (attempts.length === 0) return undefined
   const before = attempts.map(attempt => `${attempt.model} ${reason(attempt.error_kind)}`).join('、')
-  const doubled = attempts.some(attempt => attempt.possible_double_charge === true)
-  return `实际用 ${job.model}（原 ${before}，harness 自动更换${doubled ? '，可能重复扣费' : ''}）`
+  const doubled = attempts.filter(attempt => attempt.possible_double_charge === true).length
+  const model = job.model ?? undefined
+  if (job.state === 'done' && model !== undefined) {
+    return `实际用 ${model}（原 ${before}，harness 自动更换${doubled === 0 ? '' : '，可能重复扣费'}）`
+  }
+  if ((job.state === 'queued' || job.state === 'running') && model !== undefined) return `正在用 ${model}（原 ${before}，harness 自动更换）`
+  const charged = doubled === 0 ? '' : `；其中 ${doubled} 次超时的尝试可能已扣费`
+  const moved = model !== undefined && model !== attempts.at(-1)?.model ? model : undefined
+  if (job.state === 'uncertain') return `结果不确定：先试过 ${before}${moved === undefined ? '' : `，harness 自动换到 ${moved}`}${charged}`
+  const after = moved === undefined ? '，都没有出结果' : `，harness 自动换到 ${moved} 后也没有出结果`
+  return `没有出${job.kind === 'image' ? '图' : '结果'}：试过 ${before}${after}${charged}`
 }
 
 /**
@@ -37,18 +54,23 @@ export function costNote(job: Pick<MuseGenerationJob, 'cost'>): string | undefin
 }
 
 /**
- * Every note for one job: the channel change, what it means for the next images of the same set, and the cost.
+ * Every note for one job: the channels tried, what a channel change means for the next images of the same set, what
+ * repeating a failed job's request does, and the cost.
  * @param job - A job read from the gateway.
  * @param imageModel - The image model sent when a call names none.
  * @returns The notes in reading order; empty when there is nothing to say.
  */
-export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'model' | 'attempts' | 'cost'>, imageModel: string): string[] {
+export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost'>, imageModel: string): string[] {
   const switched = switchNote(job)
-  const follow = switched !== undefined && job.kind === 'image'
+  const follow = switched !== undefined && job.kind === 'image' && job.state === 'done'
     ? `之后不点名模型的出图（用 ${imageModel}）会先从 ${String(job.model)} 开始，同一组图可能出自不同模型；`
       + '要固定一个模型可以在 model 里点名，generation_job models 列出各模型现在的状态和价格'
     : undefined
-  return [switched, follow, costNote(job)].filter((note): note is string => note !== undefined)
+  // The gateway answers a repeated request_id with the original record whatever its state, so a failed job is never redone under it.
+  const again = job.state === 'failed' || job.state === 'canceled'
+    ? '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id'
+    : undefined
+  return [switched, follow, again, costNote(job)].filter((note): note is string => note !== undefined)
 }
 
 /**

@@ -102,6 +102,18 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
 }
 
+/** What a submitting call's top-level state means; fen is the whole call's quote and accepted_fen the accepted items' share. */
+const SUBMITTED: Readonly<Record<'submitted' | 'partial' | 'uncertain' | 'failed', string>> = {
+  submitted: 'Every item was accepted.',
+  partial: 'Not every item was accepted; accepted_fen is the quote of the accepted ones.',
+  uncertain: 'Whether the gateway accepted the items is not known; none was confirmed.',
+  failed: 'No item was accepted and nothing was charged.',
+}
+const REFUSED = 'Items in not_submitted were refused before submission and cost nothing; failures explains each code. Calling again with the same request_id and identical arguments submits them anew'
+const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the money card then shows the whole call\'s quote.'
+const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id.'
+const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
+
 /**
  * A tool's refusal or partial failure, without response bodies, links or credentials.
  * @param error - The failure a tool call caught.
@@ -393,6 +405,43 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
   return false
 }
 
+/** One item of a submitting call as run() reports it: accepted with a job ID, or failed with a code and its guidance. */
+interface Submitted {
+  readonly index: number
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly code?: string | undefined
+  readonly guidance?: string | undefined
+}
+
+/**
+ * The result of one submitting call: how many items the gateway accepted and their quote, which items were refused
+ * before submission and which may have been accepted, each failure's guidance once, and what the agent can do next.
+ */
+function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen: number | null }>, total: number | null,
+  carded: boolean, finished: ReadonlyMap<number, object>): object {
+  const accepted = outcomes.filter(item => item.job_id !== undefined)
+  const uncertain = outcomes.flatMap(item => item.code === 'uncertain' ? [item.index] : [])
+  const refused = outcomes.flatMap(item => item.job_id === undefined && item.code !== 'uncertain' ? [item.index] : [])
+  const fens = accepted.map(item => priced[item.index - 1]?.fen ?? null)
+  const acceptedFen = fens.includes(null) ? null : fens.reduce<number>((sum, fen) => sum + (fen ?? 0), 0)
+  // Each distinct failure is explained once; the items keep their code, the gateway's sentence and any hint or alternatives.
+  const failures = new Map<string, string>()
+  const jobs = outcomes.map(({ guidance, ...item }, index) => {
+    if (item.code !== undefined && guidance !== undefined && !failures.has(item.code)) failures.set(item.code, guidance)
+    const result = finished.get(index)
+    return result === undefined ? item : { ...item, result }
+  })
+  const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
+    : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
+  const guidance = [SUBMITTED[state],
+    refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
+    uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW]
+  return { state, accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
+    ...(refused.length === 0 ? {} : { not_submitted: refused }), ...(uncertain.length === 0 ? {} : { uncertain }),
+    jobs, ...(failures.size === 0 ? {} : { failures: Object.fromEntries(failures) }),
+    guidance: guidance.filter(text => text !== '').join(' ') }
+}
+
 /** Saved file of one output: its path relative to the working directory, its size and what happened to its sound. */
 type SavedFile = { index: number; ref: MuseGenerationRef; path: string; bytes: number; audio?: 'restored' | 'source-has-no-audio' | 'failed' }
   | { index: number; ref: MuseGenerationRef; code: SaveCode }
@@ -461,18 +510,11 @@ export function mountMuseGenerationTools(ctx: Context,
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
         exec.signal.throwIfAborted()
-        const { guidance: _guidance, ...rest } = generationFailure(error)
-        return { index: index + 1, request_id: key, ...rest }
+        return { index: index + 1, request_id: key, ...generationFailure(error) }
       }
     })
-    const accepted = outcomes.filter(item => 'job_id' in item).length
     const finished = operation === 'image' ? await settle(exec, outcomes) : new Map<number, object>()
-    return generationResult({
-      state: accepted === outcomes.length ? 'submitted' : accepted === 0 ? 'failed' : 'partial',
-      fen: total, carded: decision.carded,
-      jobs: outcomes.map((item, index) => { const result = finished.get(index); return result === undefined ? item : { ...item, result } }),
-      guidance: 'A finished job carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
-    })
+    return generationResult(submission(outcomes, priced, total, decision.carded, finished))
   }
 
   /**
