@@ -301,10 +301,18 @@ class JobOutputOutput(TypedDict):
     text: str
     job: JobOutputOutputJob
 
+class ListAgentsOutputCapacity(TypedDict):
+    limit: int
+    # Slots held by starting, resident, and stopping children.
+    occupied: int
+    available: int
+
 class ListAgentsOutput(TypedDict):
     name: str
     status: Literal["running", "inactive", "corrupt", "unsupported", "unavailable"]
     description: NotRequired[str]
+    # Point-in-time subagent slots for the tree, on the root row.
+    capacity: NotRequired[ListAgentsOutputCapacity]
 
 class ReadArgs(TypedDict):
     # Path to read, resolved by the filesystem backend.

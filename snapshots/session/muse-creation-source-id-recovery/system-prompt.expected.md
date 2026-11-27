@@ -3324,6 +3324,13 @@ interface ToolOutputMap {
     name: string;
     status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
     description?: string;
+    /** Point-in-time subagent slots for the tree, on the root row. */
+    capacity?: {
+      limit: number;
+      /** Slots held by starting, resident, and stopping children. */
+      occupied: number;
+      available: number;
+    };
   })[];
   present: {
     turn: number;
@@ -3830,7 +3837,8 @@ interface ToolOutputMap {
     merged_text_path: string;
     language_requested: "auto" | "zh-Hans-CN" | "zh-Hant-TW" | "en-US";
     language_used?: string;
-    failure_code?: "windows_only" | "ocr_runtime_unavailable" | "language_unavailable" | "ocr_engine_unavailable";
+    failure_code?: "windows_only" | "ocr_runtime_unavailable" | "language_unavailable" | "ocr_engine_unavailable" | "frame_extraction_failed";
+    next_action?: string;
     next_start_seconds?: number;
   };
   video_source_review: string;

@@ -395,6 +395,13 @@ interface ToolOutputMap {
     name: string;
     status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
     description?: string;
+    /** Point-in-time subagent slots for the tree, on the root row. */
+    capacity?: {
+      limit: number;
+      /** Slots held by starting, resident, and stopping children. */
+      occupied: number;
+      available: number;
+    };
   })[];
   load_workspace_dependencies: {
     python: string;
@@ -1007,6 +1014,13 @@ interface ToolOutputMap {
     name: string;
     status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
     description?: string;
+    /** Point-in-time subagent slots for the tree, on the root row. */
+    capacity?: {
+      limit: number;
+      /** Slots held by starting, resident, and stopping children. */
+      occupied: number;
+      available: number;
+    };
   })[];
   load_workspace_dependencies: {
     python: string;
