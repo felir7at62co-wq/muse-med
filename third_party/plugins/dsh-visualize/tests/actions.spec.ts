@@ -148,9 +148,9 @@ describe('in the frame', () => {
     expect(form(frame).getAttribute('data-viz-call-state')).toBe('refused')
     expect(frame.document.querySelector('[data-viz-call-status]')?.textContent).toBe('要在卡上亲手按一下')
     await press(frame, '#go')
-    await answer(frame, pressed(frame)[1]!.id, { outcome: 'drafted', text: '已放进输入框，看过后按发送' })
+    await answer(frame, pressed(frame)[1]!.id, { outcome: 'drafted', text: '已放进输入框' })
     expect(form(frame).getAttribute('data-viz-call-state')).toBe('drafted')
-    expect(frame.document.querySelector('[data-viz-call-status]')?.textContent).toBe('已放进输入框，看过后按发送')
+    expect(frame.document.querySelector('[data-viz-call-status]')?.textContent).toBe('已放进输入框')
   })
 
   it('leaves out a hidden input and a control attached from outside the form, even where the model wrote them', async () => {

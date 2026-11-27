@@ -358,6 +358,10 @@ export interface MuseGenerationRecord {
   readonly status: MuseGenerationRecordState
   readonly who?: { readonly account: string; readonly name: string } | null | undefined
   readonly project?: string | null | undefined
+  /** What the job made, as the gateway tagged it: `asset`, `shot`, `poster` or `other`; null for an untagged job. */
+  readonly purpose?: string | null | undefined
+  /** The episode the job belongs to, where the gateway tagged one. */
+  readonly episode?: number | null | undefined
   readonly model?: string | null | undefined
   readonly prompt_preview?: string | null | undefined
   readonly startedAt?: string | number | null | undefined

@@ -160,6 +160,7 @@ function spendSource(rt) {
 const GENERATION_STATES = ['queued', 'running', 'done', 'failed', 'canceled', 'uncertain']
 const STATE_TEXT = { queued: '排队', running: '在做', done: '完成', failed: '失败', canceled: '取消', uncertain: '不确定' }
 const KIND_TEXT = { image: '图', video: '视频', upscale: '画质提升', erase: '擦字幕' }
+const PURPOSE_TEXT = { asset: '资产', shot: '镜头', poster: '海报', other: '其他' }
 // Outputs one row keeps for a card; the rest are counted in moreOutputs.
 const ROW_OUTPUTS = 6
 const LIST_FILTERS = ['state', 'kind', 'from', 'to', 'cursor', 'q', 'who', 'project']
@@ -175,6 +176,8 @@ export function generationRow(row) {
     id: row.id, kind: row.kind, status: row.status,
     ...(row.who == null ? {} : { who: { account: row.who.account, name: cut(row.who.name, 24) } }),
     ...(row.project == null ? {} : { project: cut(row.project, 60) }),
+    ...(row.purpose == null ? {} : { purpose: cut(row.purpose, 20) }),
+    ...(row.episode == null ? {} : { episode: row.episode }),
     ...(row.model == null ? {} : { model: cut(row.model, 60) }),
     ...(row.prompt_preview == null ? {} : { prompt_preview: cut(row.prompt_preview, 120) }),
     ...(row.prompt == null ? {} : { prompt: cut(row.prompt, 500) }),
@@ -198,7 +201,8 @@ export function jobRow(job) {
   })
 }
 const money = cost => (cost === undefined ? '' : cost.fen === null ? '，未定价' : `，${cost.state === 'exact' ? '' : '约 '}¥${(cost.fen / 100).toFixed(2)}`)
-const rowLine = row => `${KIND_TEXT[row.kind] ?? row.kind}${STATE_TEXT[row.status]}${row.progress === undefined ? '' : ` ${Math.round(row.progress)}%`}「${cut(row.prompt_preview ?? row.prompt ?? '', 24)}」${row.outputs.length + row.moreOutputs > 0 ? `，${row.outputs.length + row.moreOutputs} 个结果` : ''}${money(row.cost)}${row.error === undefined ? '' : `，${row.error.text}`}`
+const tagLine = row => [row.purpose === undefined ? null : PURPOSE_TEXT[row.purpose] ?? row.purpose, row.episode === undefined ? null : `第 ${row.episode} 集`].filter(Boolean).join('·')
+const rowLine = row => `${KIND_TEXT[row.kind] ?? row.kind}${STATE_TEXT[row.status]}${tagLine(row) === '' ? '' : `（${tagLine(row)}）`}${row.progress === undefined ? '' : ` ${Math.round(row.progress)}%`}「${cut(row.prompt_preview ?? row.prompt ?? '', 24)}」${row.outputs.length + row.moreOutputs > 0 ? `，${row.outputs.length + row.moreOutputs} 个结果` : ''}${money(row.cost)}${row.error === undefined ? '' : `，${row.error.text}`}`
 
 function text(params, name, max) {
   const value = params[name]
@@ -252,11 +256,12 @@ function generationSource(rt) {
     // A job being made changes by the second; the list is a copy the console refreshes about once a minute.
     freshMs: params => (params.job_id === undefined ? 30_000 : 3_000),
     description: 'image and video generations: the signed-in person\'s own, or those of one other person they may see. '
-      + 'Without `job_id`, a page of records, newest first: `{ items: [{ id, kind, status, who: { account, name }, project, model, prompt_preview, startedAt, finishedAt, cost: { fen, state, records }, outputs: [{ ref, type, w, h, sec, thumb, adopted }], moreOutputs, error: { kind, text } }], next, window: { from, to } }`. '
+      + 'Without `job_id`, a page of records, newest first: `{ items: [{ id, kind, status, who: { account, name }, project, purpose, episode, model, prompt_preview, startedAt, finishedAt, cost: { fen, state, records }, outputs: [{ ref, type, w, h, sec, thumb, adopted }], moreOutputs, error: { kind, text } }], next, window: { from, to } }`. '
       + 'Optional filters: `state` (queued, running, done, failed, canceled, uncertain), `kind` (image, video, upscale, erase), `from` and `to` (ISO 8601 with a zone, by start time; at most 31 days, and `window` is the range read), `q` (text in the prompt, at most 50 characters, any case), `who` (one account id; empty is the person), `project` (a project folder name), and `cursor` (the `next` of the page before, with the same filters). '
       + 'A page may hold fewer than 20 rows, even none, while `next` is not null: there is more exactly when `next` is not null. The list is a copy up to two minutes behind. '
       + 'With `job_id` alone, that job live: `{ job: { the same fields, with progress, 0–100 only where the provider gives one, and prompt, its first 500 characters } }`; follow a job just started this way. '
       + '`cost.fen` is in fen and null when unpriced; `cost.state` is exact, estimated (most are, until the daily reconciliation) or unpriced. '
+      + '`purpose` is what the job made (asset, shot, poster or other) and `episode` the episode it belongs to, where the job was tagged with them. '
       + '`outputs` are references, at most 6 a row, the rest counted in `moreOutputs`.',
     async read({ params }) {
       const service = account()
@@ -307,7 +312,7 @@ export function batchData(view) {
   return {
     batch_id: view.batch_id, state: view.state, project: view.project === null ? null : cut(view.project, 60),
     params: { model: view.params.model, resolution: view.params.resolution, ratio: view.params.ratio, audio: view.params.audio },
-    totals: { ...counts(view.totals), episodes: view.totals.episodes },
+    totals: { ...counts(view.totals), episodes: view.totals.episodes, possibly_charged: view.totals.possibly_charged ?? 0 },
     estimate: { fen: view.estimate.fen, yuan: view.estimate.yuan, state: view.estimate.state },
     spent: { fen: view.spent.fen, yuan: view.spent.yuan, state: view.spent.state },
     ...(view.stop === undefined ? {} : {
@@ -324,6 +329,7 @@ export function batchData(view) {
         shot: shot.shot, seq: shot.seq, state: shot.state, seconds: shot.seconds,
         outputs: (shot.outputs ?? []).slice(0, 2).map(o => ({ ref: o.ref, ...(o.sec === undefined ? {} : { sec: o.sec }) })),
         ...(shot.cost_fen === undefined ? {} : { cost_fen: shot.cost_fen }),
+        ...(shot.possibly_charged === true ? { possibly_charged: true } : {}),
       })),
     }),
   }
@@ -332,9 +338,9 @@ const batchMoney = (amount) => (amount.fen === null ? '价格未知' : `约 ¥${
 const paramsLine = p => [p.model, p.resolution, p.ratio, p.audio === null ? null : p.audio ? '带声音' : '不带声音'].filter(Boolean).join(' · ')
 const rangeLine = (episodes) => (episodes.length === 0 ? '没有集' : episodes.length === 1 ? `第 ${episodes[0].episode} 集` : `第 ${episodes[0].episode}–${episodes.at(-1).episode} 集（${episodes.length} 集）`)
 
-const BATCH_FIELDS = '`{ batch_id, state, project, params: { model, resolution, ratio, audio }, totals: { episodes, shots, seconds, done, running, queued, failed, uncertain }, estimate: { fen, yuan, state }, spent: { fen, yuan, state }, stop: { reason, episode, shot, text, hint, alternatives: [{ id, yuan_per_second, status }] }, started_at, finished_at, episodes: [{ episode, shots, seconds, done, running, queued, failed, uncertain, estimate_fen, spent_fen }], shots? }`. '
+const BATCH_FIELDS = '`{ batch_id, state, project, params: { model, resolution, ratio, audio }, totals: { episodes, shots, seconds, done, running, queued, failed, uncertain, possibly_charged }, estimate: { fen, yuan, state }, spent: { fen, yuan, state }, stop: { reason, episode, shot, text, hint, alternatives: [{ id, yuan_per_second, status }] }, started_at, finished_at, episodes: [{ episode, shots, seconds, done, running, queued, failed, uncertain, estimate_fen, spent_fen }], shots? }`. '
   + '`state` is awaiting (planned, not confirmed), running, stopped, done or interrupted; `estimate.state` is estimated (the gateway\'s estimate) or unpriced (`fen` null, never 0); `spent.state` is final, running or partly-unpriced. '
-  + '`stop.reason` is failed, uncertain, over-estimate (spent passed the estimate by a fifth), stopped-by-person or interrupted; `alternatives` are the other video models with their price per second. Money is in fen; `yuan` is the same amount as text.'
+  + '`possibly_charged` counts the uncertain shots, each of which may already have been charged although its result is not known. `stop.reason` is failed, uncertain, over-estimate (spent passed the estimate by a fifth), stopped-by-person or interrupted; `alternatives` are the other video models with their price per second. Money is in fen; `yuan` is the same amount as text.'
 
 function videoSources(rt) {
   const account = () => {
@@ -398,8 +404,8 @@ function videoSources(rt) {
     freshMs: 4_000,
     ...generationMedia(rt, account),
     description: 'one video batch: progress by episode, what was spent against the estimate, and why it stopped. '
-      + 'Parameters: `batch_id`, and optionally `episode` (a label) for that episode\'s `shots: [{ shot, seq, state, seconds, outputs: [{ ref, sec }], cost_fen }]` (state queued, running, done, failed or uncertain; `outputs` are references for `<viz-video>`). '
-      + 'Where it stopped, the card says why and offers forms for `video_batch` with `action` resume (again with the same model, or with a `model` from `alternatives`) or stop; it never switches models by itself. '
+      + 'Parameters: `batch_id`, and optionally `episode` (a label) for that episode\'s `shots: [{ shot, seq, state, seconds, outputs: [{ ref, sec }], cost_fen, possibly_charged }]` (state queued, running, done, failed or uncertain; `outputs` are references for `<viz-video>`). '
+      + 'A progress or stop card shows `totals.possibly_charged` where it is not 0. Where it stopped, the card says why and offers forms for `video_batch` with `action` resume (again with the same model, or with a `model` from `alternatives`) or stop; it never switches models by itself. '
       + BATCH_FIELDS,
     async read({ params }) {
       const id = batchId(params)
@@ -408,7 +414,7 @@ function videoSources(rt) {
       const data = batchData(await account().videoBatch(id, text(params, 'episode', 20)))
       const t = data.totals
       const stopped = data.stop === undefined ? '' : `；停下：${STOP_TEXT[data.stop.reason] ?? data.stop.reason}${data.stop.episode === undefined ? '' : `（第 ${data.stop.episode} 集${data.stop.shot === undefined ? '' : ` ${data.stop.shot}`}）`}`
-      return { data, summary: `出片批次 ${data.batch_id}（${BATCH_STATE_TEXT[data.state] ?? data.state}）：完成 ${t.done}/${t.shots} 镜，在出 ${t.running}，失败 ${t.failed}，不确定 ${t.uncertain}；已花 ${batchMoney(data.spent)}／预计 ${batchMoney(data.estimate)}${stopped}` }
+      return { data, summary: `出片批次 ${data.batch_id}（${BATCH_STATE_TEXT[data.state] ?? data.state}）：完成 ${t.done}/${t.shots} 镜，在出 ${t.running}，失败 ${t.failed}，不确定 ${t.uncertain}${t.possibly_charged > 0 ? `（可能已扣费 ${t.possibly_charged} 镜）` : ''}；已花 ${batchMoney(data.spent)}／预计 ${batchMoney(data.estimate)}${stopped}` }
     },
   }
   return [models, estimate, batch]

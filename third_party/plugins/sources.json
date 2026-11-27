@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "73b566e001e86688ddc5c2a034ceb384690feb50576bce5fc0997354d0d156b1"
+          "sha256": "72d8ff8253c356e9160a9a4f4f812d96337889a59d06c7eb6e5b044808f97992"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
@@ -250,7 +250,7 @@
         },
         "src/client/settings-locale.ts": {
           "upstreamSha256": "1ff2f3a9a375870faaf6cafb9434b8fdb50ebf628acc2a47e450a0ae2ac6b35f",
-          "sha256": "3b2ea1110ad447bb770393e4f314710167d7f697775c16deda6e30d1e4b339b3"
+          "sha256": "04c7599990febadc7fde12d14e0d89d2425cd7cf9250a720c8d6ea441176e309"
         },
         "src/client/settings.tsx": {
           "upstreamSha256": "1e1da552b8fdc9d0c4d07b6793916cb9e6344b8b5ed8d81be58f15d7deebd139",
@@ -302,7 +302,7 @@
         },
         "assets/visualize-skill.md": {
           "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
-          "sha256": "338e47fbdd13cec960714cd207c9ceb2ea64df2a44d6e667c2d8076e7ad7a3e6"
+          "sha256": "7fadb66a07e1f1b6fecb9540ee5686caae1a0e2f51c99c4d088dfa0e8c530391"
         },
         "cordis.patch.yml": {
           "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
@@ -354,7 +354,7 @@
         },
         "tests/data-bridge.spec.tsx": {
           "upstreamSha256": null,
-          "sha256": "b2d9ab12f7468f1f6389cfc4b8dc8d3ff49f7c7dd7bbe12da8a4facc9703741a"
+          "sha256": "9e5100e2211bddba10c618f1a7d1646a1c1be3f69874c0ed75dee20abb423850"
         },
         "tests/data-feed.spec.ts": {
           "upstreamSha256": null,
@@ -458,7 +458,7 @@
         },
         "tests/actions.spec.ts": {
           "upstreamSha256": null,
-          "sha256": "d09f120df641afca835e8f114a78bc95702ed193e6d945817f91873faa3fa90b"
+          "sha256": "bc5658676270e4037a040d42c54485f0221d2ccd002b78b812f6dfa399d48d8b"
         },
         "README.en.md": {
           "upstreamSha256": "8bbeab8dbfc707639d2c2e2bb88cfc92717b99dda24fa6db7ccac8fb35cc6fde",

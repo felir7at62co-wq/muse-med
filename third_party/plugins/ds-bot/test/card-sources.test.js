@@ -133,7 +133,7 @@ function generations() {
     async generationJobs(request) {
       state.calls.push(['jobs', request])
       if (state.failure !== undefined) throw state.failure
-      return { items: [generation('g1'), generation('g2', { status: 'running', outputs: [], moreOutputs: 0, cost: { fen: null, state: 'unpriced', records: 0 } })], next: 'c2', window: { from: 'a', to: 'b' } }
+      return { items: [generation('g1', { purpose: 'shot', episode: 3 }), generation('g2', { status: 'running', outputs: [], moreOutputs: 0, cost: { fen: null, state: 'unpriced', records: 0 } })], next: 'c2', window: { from: 'a', to: 'b' } }
     },
     async generationJob(id) {
       state.calls.push(['job', id])
@@ -153,7 +153,9 @@ test('generations: a page of records with the filters given, 20 rows, and at mos
   assert.equal(first.moreOutputs, 4)
   assert.equal(answer.data.next, 'c2')
   assert.equal(second.cost.fen, null)
+  assert.deepEqual([first.purpose, first.episode, 'purpose' in second, 'episode' in second], ['shot', 3, false, false])
   assert.match(answer.summary, /这一页 2 条（在做 1，完成 1），还有下一页/)
+  assert.match(answer.summary, /视频完成（镜头·第 3 集）「雨夜街头/)
   assert.match(answer.summary, /约 ¥1\.20/)
   assert.match(answer.summary, /未定价/)
   assert.equal(byName.generation_job.freshMs({}), 30_000)
@@ -290,6 +292,22 @@ test('video: an awaiting batch priced again with the person\'s changes, and a ba
   assert.deepEqual(running.data.stop.alternatives, [{ id: 'seedance-2.5', yuan_per_second: 1.2, status: 'available' }])
   assert.equal(running.data.shots[0].outputs.length, 2)
   assert.match(running.summary, /完成 12\/30 镜，在出 3，失败 1，不确定 0；已花 约 ¥61\.00／预计 约 ¥150\.00；停下：有镜头失败（第 2 集 7）/)
+  assert.equal(running.data.totals.possibly_charged, 0)
+  assert.equal('possibly_charged' in running.data.shots[0], false)
   await assert.rejects(read('video_batch', { batch_id: 'vb01' }), /batch_id 要是 video_generate 回的 vb 开头编号/)
   await assert.rejects(read('video_estimate', { batch_id: 'vb0123456789', count: 3 }), { message: '没有参数 count' })
+})
+
+test('video: uncertain shots that may already have been charged are counted and marked', async () => {
+  const account = videoAccount()
+  account.videoBatch = async () => batchView({
+    state: 'stopped', totals: { episodes: 2, shots: 30, seconds: 150, done: 12, running: 0, queued: 16, failed: 0, uncertain: 2, possibly_charged: 2 },
+    stop: { reason: 'uncertain', episode: '1', shot: '13' },
+    shots: [{ shot: '13', seq: 13, state: 'uncertain', seconds: 5, possibly_charged: true }, { shot: '14', seq: 14, state: 'queued', seconds: 5 }],
+  })
+  const { read } = sourcesOf({ museAccount: account })
+  const answer = await read('video_batch', { batch_id: 'vb0123456789', episode: '1' })
+  assert.equal(answer.data.totals.possibly_charged, 2)
+  assert.deepEqual(answer.data.shots.map(shot => shot.possibly_charged), [true, undefined])
+  assert.match(answer.summary, /不确定 2（可能已扣费 2 镜）；已花/)
 })

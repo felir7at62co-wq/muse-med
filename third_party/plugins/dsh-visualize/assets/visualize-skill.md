@@ -122,6 +122,11 @@ retrying.
   they request another language. Keep established product names and technical
   terms unchanged when translating them would make the visualization less
   precise.
+- Avoid unnecessary secondary labels and descriptions; let the layout do the
+  explaining. No sentence under a title saying what the card shows, no label
+  on what is plain to see (a time stamp, a progress bar, a price with its ¥);
+  group and order things so their meaning shows, and label a figure only where
+  it could be taken for another.
 - Give your root element a unique ID and locate it with
   `document.getElementById(...)`. Scripts must not rely on
   `document.currentScript` to find their root.
@@ -200,7 +205,7 @@ goes, an attribute says, and the frame puts it there and keeps it current:
     <viz-bar data-viz-value=".done" data-viz-max=".total"></viz-bar>
   </li>
 </ul>
-<small>read <span data-viz-at="board"></span>
+<small><span data-viz-at="board"></span>
   <span data-viz-failure="board"></span></small>
 ```
 

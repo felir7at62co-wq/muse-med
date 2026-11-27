@@ -49,7 +49,8 @@ const output = z.object({
 const row = z.object({
   id: text(120), kind: text(40), status: z.enum(GENERATION_STATES),
   who: z.object({ account: text(120), name: text(120) }).nullish(),
-  project: text(200).nullish(), model: text(200).nullish(), prompt_preview: text(600).nullish(),
+  project: text(200).nullish(), purpose: text(40).nullish(), episode: count.nullish(),
+  model: text(200).nullish(), prompt_preview: text(600).nullish(),
   startedAt: when.optional(), finishedAt: when.optional(),
   cost: z.object({ fen: count.nullable(), state: z.enum(['exact', 'estimated', 'unpriced']), records: count.nullish() }).nullish(),
   outputs: z.array(output).max(50).default([]), moreOutputs: count.nullish(),

@@ -111,8 +111,8 @@ describe('around the frame', () => {
     card.send({ ...press, id: 7 })
     expect(drafts).toEqual(['（在卡片上按了「生成」）请用这些值调用 video_generate，值不要改：\n- prompt：雨夜'])
     expect(card.posted.slice(1)).toEqual([
-      { type: ACTION_REPLY_TYPE, token: card.token(), id: 6, outcome: 'drafted', text: '已放进输入框，看过后按发送' },
-      { type: ACTION_REPLY_TYPE, token: card.token(), id: 7, outcome: 'refused', text: '刚放进去过，稍等一下再按' },
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 6, outcome: 'drafted', text: '已放进输入框' },
+      { type: ACTION_REPLY_TYPE, token: card.token(), id: 7, outcome: 'refused', text: '稍等再按' },
     ])
     // Nothing reaches the Host or the conversation from the card.
     expect(fetcher).not.toHaveBeenCalled()
