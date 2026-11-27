@@ -2823,6 +2823,42 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The account\'s role after the change.',
       },
       {
+        signature: '@Remote(\'generationJobs\') async generationJobs(request: MuseGenerationRecordsRequest): Promise<MuseGenerationRecords>',
+        description: 'One page of image and video generations the signed-in account may see, newest first. The console decides whose.',
+        parameters: [{ name: 'request', description: 'Filters and the previous page\'s cursor.' }],
+        returns: 'Rows with output references only, the next page\'s cursor, and the time range read.',
+      },
+      {
+        signature: '@Remote(\'generationJob\') async generationJob(id: string): Promise<MuseGenerationJobView>',
+        description: 'One generation job\'s live state, as the gateway reports it to the signed-in account.',
+        parameters: [{ name: 'id', description: 'The job\'s id.' }],
+        returns: 'Its state, progress where the supplier gives one, error and output references.',
+      },
+      {
+        signature: '@Remote(\'generationMedia\') async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]>',
+        description: 'Links to generation outputs, each for one file and valid at most an hour. They are for showing the outputs now and are never to be kept or shown to a model.',
+        parameters: [{ name: 'refs', description: '1–120 output references.' }, { name: 'size', description: '`thumb` for a small image or a frame, `full` for the file.' }],
+        returns: 'One item per reference, in order: a link, or the gateway\'s code and sentence.',
+      },
+      {
+        signature: '@Remote(\'videoModels\') async videoModels(): Promise<MuseVideoModelView[]>',
+        description: 'The video models the gateway offers, with their prices, status and choices.',
+        parameters: [],
+        returns: 'The models, by id.',
+      },
+      {
+        signature: '@Remote(\'videoEstimate\') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>',
+        description: 'A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.',
+        parameters: [{ name: 'batchId', description: 'The awaiting batch, as `video_generate` with `quote` returned it.' }, { name: 'edits', description: 'Model, resolution, ratio, sound and an episode range.' }],
+        returns: 'The batch as it would be.',
+      },
+      {
+        signature: '@Remote(\'videoBatch\') async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading>',
+        description: 'One video batch of this Host: progress by episode, estimate and spending, and why it stopped; with an episode, that episode\'s shots and their output references.',
+        parameters: [{ name: 'batchId', description: 'The batch.' }, { name: 'episode', description: 'An episode label, for its shots.' }],
+        returns: 'The batch, identifiers and references only.',
+      },
+      {
         signature: '@Remote(\'feedback\') async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt>',
         description: 'Submit one explicitly authored remark to the signed-in Muse account\'s inbox.',
         parameters: [{ name: 'request', description: 'Target, category, note and optional related-excerpt choice.' }],
@@ -9521,6 +9557,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseFeishuDepartmentId = Branded<\'MuseFeishuDepartmentId\'>;',
   },
   {
+    name: 'MuseGenerationJobView',
+    declaration: 'export interface MuseGenerationJobView {\n    readonly job_id: string;\n    readonly kind: string;\n    readonly state: MuseGenerationRecordState;\n    readonly progress?: number | undefined;\n    readonly error?: {\n        readonly kind: string;\n        readonly text: string;\n        readonly hint?: string | undefined;\n    } | undefined;\n    readonly outputs: readonly {\n        readonly ref: string;\n        readonly type: \'image\' | \'video\';\n        readonly w?: number | undefined;\n        readonly h?: number | undefined;\n        readonly sec?: number | undefined;\n    }[];\n    readonly prompt?: string | undefined;\n    readonly model?: string | null | undefined;\n    readonly project?: string | null | undefined;\n    readonly cost?: {\n        readonly fen: number | null;\n        readonly state: \'exact\' | \'estimated\' | \'unpriced\';\n    } | undefined;\n    readonly started_at?: string | null | undefined;\n    readonly finished_at?: string | null | undefined;\n}',
+  },
+  {
+    name: 'MuseGenerationMediaItem',
+    declaration: 'export type MuseGenerationMediaItem = {\n    readonly ref: string;\n    readonly url: string;\n    readonly expires_at: number;\n    readonly kind: \'image\' | \'video\';\n    readonly mime?: string | undefined;\n    readonly bytes?: number | undefined;\n    readonly width?: number | undefined;\n    readonly height?: number | undefined;\n    readonly duration_sec?: number | undefined;\n} | {\n    readonly ref: string;\n    readonly code: string;\n    readonly reason?: string | undefined;\n};',
+  },
+  {
+    name: 'MuseGenerationMediaSize',
+    declaration: 'export type MuseGenerationMediaSize = \'thumb\' | \'full\';',
+  },
+  {
+    name: 'MuseGenerationRecord',
+    declaration: 'export interface MuseGenerationRecord {\n    readonly id: string;\n    readonly kind: string;\n    readonly status: MuseGenerationRecordState;\n    readonly who?: {\n        readonly account: string;\n        readonly name: string;\n    } | null | undefined;\n    readonly project?: string | null | undefined;\n    readonly model?: string | null | undefined;\n    readonly prompt_preview?: string | null | undefined;\n    readonly startedAt?: string | number | null | undefined;\n    readonly finishedAt?: string | number | null | undefined;\n    readonly cost?: {\n        readonly fen: number | null;\n        readonly state: \'exact\' | \'estimated\' | \'unpriced\';\n        readonly records?: number | null | undefined;\n    } | null | undefined;\n    readonly outputs: readonly MuseGenerationRecordOutput[];\n    readonly moreOutputs?: number | null | undefined;\n    readonly error?: {\n        readonly kind: string;\n        readonly text: string;\n    } | null | undefined;\n}',
+  },
+  {
+    name: 'MuseGenerationRecordOutput',
+    declaration: 'export interface MuseGenerationRecordOutput {\n    readonly ref: string;\n    readonly type: \'image\' | \'video\' | \'audio\';\n    readonly w?: number | null | undefined;\n    readonly h?: number | null | undefined;\n    readonly sec?: number | null | undefined;\n    readonly thumb?: boolean | null | undefined;\n    readonly adopted?: boolean | null | undefined;\n}',
+  },
+  {
+    name: 'MuseGenerationRecords',
+    declaration: 'export interface MuseGenerationRecords {\n    readonly items: readonly MuseGenerationRecord[];\n    readonly next: string | null;\n    readonly window?: {\n        readonly from: string | number | null;\n        readonly to: string | number | null;\n    } | null | undefined;\n}',
+  },
+  {
+    name: 'MuseGenerationRecordsRequest',
+    declaration: 'export interface MuseGenerationRecordsRequest {\n    readonly state?: MuseGenerationRecordState;\n    readonly kind?: string;\n    readonly from?: string;\n    readonly to?: string;\n    readonly cursor?: string;\n    readonly q?: string;\n    readonly who?: string;\n    readonly project?: string;\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'MuseGenerationRecordState',
+    declaration: 'export type MuseGenerationRecordState = \'queued\' | \'running\' | \'done\' | \'failed\' | \'canceled\' | \'uncertain\';',
+  },
+  {
     name: 'MuseMarketBindingEntry',
     declaration: 'export interface MuseMarketBindingEntry {\n    readonly release: MarketRelease;\n    readonly skill: {\n        readonly name: string;\n        readonly description: string;\n        readonly whenToUse?: string;\n        readonly invocation: {\n            readonly modelInvocable: boolean;\n            readonly userInvocable: boolean;\n        };\n    };\n}',
   },
@@ -9543,6 +9611,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseMarketInstallation',
     declaration: 'export interface MuseMarketInstallation {\n    readonly release: MarketRelease;\n    readonly enabled: false;\n}',
+  },
+  {
+    name: 'MuseVideoBatchReading',
+    declaration: 'export interface MuseVideoBatchReading {\n    readonly batch_id: string;\n    readonly state: \'awaiting\' | \'running\' | \'stopped\' | \'done\' | \'interrupted\';\n    readonly project: string | null;\n    readonly params: {\n        readonly model: string;\n        readonly resolution: string | null;\n        readonly ratio: string | null;\n        readonly audio: boolean | null;\n    };\n    readonly episodes: readonly (MuseVideoCountsView & {\n        readonly episode: string;\n        readonly estimate_fen: number | null;\n        readonly spent_fen: number;\n    })[];\n    readonly totals: MuseVideoCountsView & {\n        readonly episodes: number;\n    };\n    readonly estimate: {\n        readonly fen: number | null;\n        readonly yuan: string | null;\n        readonly state: \'estimated\' | \'unpriced\';\n    };\n    readonly spent: {\n        readonly fen: number;\n        readonly yuan: string;\n        readonly state: \'final\' | \'running\' | \'partly-unpriced\';\n    };\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly episode?: string | undefined;\n        readonly shot?: string | undefined;\n        readonly job_id?: string | undefined;\n        readonly text?: string | undefined;\n        readonly hint?: string | undefined;\n        readonly alternatives?: readonly {\n            readonly id: string;\n            readonly price?: MuseVideoPriceView | undefined;\n            readonly status?: \'available\' | \'failing\'  /* …truncated — full shape in source */',
+  },
+  {
+    name: 'MuseVideoCountsView',
+    declaration: 'export interface MuseVideoCountsView {\n    readonly shots: number;\n    readonly seconds: number;\n    readonly done: number;\n    readonly running: number;\n    readonly queued: number;\n    readonly failed: number;\n    readonly uncertain: number;\n}',
+  },
+  {
+    name: 'MuseVideoEstimateEdits',
+    declaration: 'export interface MuseVideoEstimateEdits {\n    readonly model?: string | undefined;\n    readonly resolution?: string | undefined;\n    readonly ratio?: string | undefined;\n    readonly audio?: boolean | undefined;\n    readonly from_episode?: string | undefined;\n    readonly to_episode?: string | undefined;\n}',
+  },
+  {
+    name: 'MuseVideoModelView',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n}',
+  },
+  {
+    name: 'MuseVideoPriceView',
+    declaration: 'export interface MuseVideoPriceView {\n    readonly unit?: \'image\' | \'second\' | \'token\' | undefined;\n    readonly yuan_per_unit?: number | null | undefined;\n    readonly basis?: string | undefined;\n}',
   },
   {
     name: 'MuseVoiceLeaseId',

@@ -299,6 +299,52 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('adminConfirmRole') async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange>
 
 /**
+ * One page of image and video generations the signed-in account may see, newest first. The console decides whose.
+ * @param request - Filters and the previous page's cursor.
+ * @returns Rows with output references only, the next page's cursor, and the time range read.
+ */
+@Remote('generationJobs') async generationJobs(request: MuseGenerationRecordsRequest): Promise<MuseGenerationRecords>
+
+/**
+ * One generation job's live state, as the gateway reports it to the signed-in account.
+ * @param id - The job's id.
+ * @returns Its state, progress where the supplier gives one, error and output references.
+ */
+@Remote('generationJob') async generationJob(id: string): Promise<MuseGenerationJobView>
+
+/**
+ * Links to generation outputs, each for one file and valid at most an hour. They are for showing
+ * the outputs now and are never to be kept or shown to a model.
+ * @param refs - 1–120 output references.
+ * @param size - `thumb` for a small image or a frame, `full` for the file.
+ * @returns One item per reference, in order: a link, or the gateway's code and sentence.
+ */
+@Remote('generationMedia') async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]>
+
+/**
+ * The video models the gateway offers, with their prices, status and choices.
+ * @returns The models, by id.
+ */
+@Remote('videoModels') async videoModels(): Promise<MuseVideoModelView[]>
+
+/**
+ * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
+ * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
+ * @param edits - Model, resolution, ratio, sound and an episode range.
+ * @returns The batch as it would be.
+ */
+@Remote('videoEstimate') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>
+
+/**
+ * One video batch of this Host: progress by episode, estimate and spending, and why it stopped; with an
+ * episode, that episode's shots and their output references.
+ * @param batchId - The batch.
+ * @param episode - An episode label, for its shots.
+ * @returns The batch, identifiers and references only.
+ */
+@Remote('videoBatch') async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading>
+
+/**
  * Submit one explicitly authored remark to the signed-in Muse account's inbox.
  * @param request - Target, category, note and optional related-excerpt choice.
  * @returns A confirmed durable inbox receipt, without a cookie or transcript.

@@ -3016,7 +3016,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:64`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:66`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3174,6 +3174,10 @@ export interface Config {
   readonly generationRecords: boolean
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
+  /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */
+  readonly maskSignInToken: boolean
+  /** Credential references whose stored values are masked too beside API-key records, provider keys and secret environment values. */
+  readonly maskCredentialRefs: string[]
   /** Minimum interval between best-effort human-task activity reports for the same login. */
   readonly activityReportIntervalMs: number
   /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
