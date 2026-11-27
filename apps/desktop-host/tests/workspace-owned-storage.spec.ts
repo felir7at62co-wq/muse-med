@@ -218,6 +218,22 @@ describe('Desktop workspace successor ownership', () => {
     await expect(moved.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
   })
 
+  it('leaves the receipt untouched if the legacy file changes during the handoff scan', async () => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const moved = await relocateStorage(h, 'move')
+    const receiptPath = join(moved.root, 'migration.json')
+    const receipt = await readFile(receiptPath, 'utf8')
+    isolatedScan.read.mockImplementationOnce(async () => {
+      await writeFile(moved.sourcePath, h.source + '\n')
+      return { platform: 'posix', stdout: `${process.pid} test-runner\n`, stderr: '' }
+    })
+
+    await expect(moved.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
+    expect(await readFile(receiptPath, 'utf8')).toBe(receipt)
+  })
+
   it.skipIf(process.platform === 'win32')('rejects a symlink as the legacy witness for a moved store', async () => {
     const h = await harness()
     await h.backend.kv.open(descriptor)

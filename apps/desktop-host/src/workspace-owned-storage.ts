@@ -63,8 +63,8 @@ const encode = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 /**
  * One process owns the successor while its workspace domain is open. Existing
  * source bytes require prior Hosts to exit; a missing source is rechecked before
- * first-use publication. On a moved store, the legacy bytes verify the new
- * receipt location while the successor continues to supply all Workspace data.
+ * first-use publication. For a moved store, the legacy bytes verify the new
+ * receipt location after the writer handoff. The successor supplies all Workspace data.
  */
 export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspaceAuthority {
   readonly kv = { open: (descriptor: KvUnitDescriptor) => this.openUnit(descriptor) }
@@ -180,11 +180,12 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
 
     const originalDirectory = dirname(original)
     if (dirname(sourcePath) !== await realpath(dirname(this.config.root))
-      || await statEntry(originalDirectory) !== undefined || (await statEntry(sourcePath))?.isFile() !== true) return false
+      || await statEntry(originalDirectory) !== undefined) return false
 
+    await assertWorkspaceMigrationHandoff(this.handoffScanTimeoutMs)
+    if ((await statEntry(sourcePath))?.isFile() !== true) return false
     const source = await this.requireJsonSource().readSource(descriptor)
     if (source.path !== sourcePath || source.text === undefined || digest(source.text) !== receipt.sourceSha256) return false
-    await assertWorkspaceMigrationHandoff(this.handoffScanTimeoutMs)
     return await statEntry(originalDirectory) === undefined
   }
 
