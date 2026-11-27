@@ -2,8 +2,8 @@
  * @module @deepseek-ai/dsh-desktop-host/workspace-owned-storage
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdtemp, open, readFile, rm } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { lstat, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as schema } from 'zod'
@@ -51,6 +51,7 @@ const receiptSchema = schema.object({
   sourceSha256: schema.string().regex(/^[a-f0-9]{64}$/).nullable(),
   authorityId: schema.uuid(), initialStateSha256: schema.string().regex(/^[a-f0-9]{64}$/),
 }).strict()
+type MigrationReceipt = schema.infer<typeof receiptSchema>
 const legacySchema = schema.object({
   unit: schema.object({ name: schema.literal('workspace'), version: schema.number().int().nonnegative() }).strict(),
   global: workspaceDomainState.strict().nullable(),
@@ -62,8 +63,8 @@ const encode = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 /**
  * One process owns the successor while its workspace domain is open. Existing
  * source bytes require prior Hosts to exit; a missing source is rechecked before
- * first-use publication. The old store remains untouched and is never read
- * again after migration publication.
+ * first-use publication. On a moved store, the legacy bytes verify the new
+ * receipt location while the successor continues to supply all Workspace data.
  */
 export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspaceAuthority {
   readonly kv = { open: (descriptor: KvUnitDescriptor) => this.openUnit(descriptor) }
@@ -125,15 +126,23 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
       if (state.unitVersion !== descriptor.version && !descriptor.compatibleVersions?.includes(state.unitVersion)) {
         throw new StorageError('version-mismatch', 'workspace successor unit version is unsupported')
       }
-      const receipt = receiptSchema.parse(JSON.parse(await readFile(join(this.config.root, 'migration.json'), 'utf8')))
-      if (receipt.authorityId !== state.authorityId || receipt.sourcePath !== sourcePath
-        || receipt.sourceBackend !== this.config.sourceBackend) {
+      const receiptPath = join(this.config.root, 'migration.json')
+      const receipt = receiptSchema.parse(JSON.parse(await readFile(receiptPath, 'utf8')))
+      if (receipt.authorityId !== state.authorityId || receipt.sourceBackend !== this.config.sourceBackend) {
         throw new Error('workspace successor authority does not match its migration source')
       }
       validateState(state)
+      if (receipt.sourcePath !== sourcePath) {
+        if (!(await lstat(receiptPath)).isFile() || !await this.verifyRelocation(descriptor, receipt, sourcePath)) {
+          throw new StorageError('malformed-medium',
+            'Cannot verify the moved workspace store. Close Muse and move the original storage directory with its unchanged legacy workspace file.')
+        }
+        this.assertUnitInitialization()
+        await durableReplace(receiptPath, encode({ ...receipt, sourcePath }))
+      }
+      this.assertUnitInitialization()
       this.state = state
       this.writeVersion = descriptor.version
-      this.assertUnitInitialization()
       return {
         loadAll: () => this.forUnit(generation, () => Promise.resolve(this.snapshot())),
         putRecord: (table, key, value) => this.mutate((current) => {
@@ -161,6 +170,22 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
       this.owner = undefined
       throw error
     }
+  }
+
+  private async verifyRelocation(descriptor: KvUnitDescriptor, receipt: MigrationReceipt, sourcePath: string): Promise<boolean> {
+    const original = receipt.sourcePath
+    // Check drive-local paths before probing receipt paths on Windows.
+    if (receipt.sourceSha256 === null || !isAbsolute(original) || basename(original) !== basename(sourcePath)
+      || (process.platform === 'win32' && !/^[a-z]:[\\/]$/iu.test(parse(original).root))) return false
+
+    const originalDirectory = dirname(original)
+    if (dirname(sourcePath) !== await realpath(dirname(this.config.root))
+      || await statEntry(originalDirectory) !== undefined || (await statEntry(sourcePath))?.isFile() !== true) return false
+
+    const source = await this.requireJsonSource().readSource(descriptor)
+    if (source.path !== sourcePath || source.text === undefined || digest(source.text) !== receipt.sourceSha256) return false
+    await assertWorkspaceMigrationHandoff(this.handoffScanTimeoutMs)
+    return await statEntry(originalDirectory) === undefined
   }
 
   private async migrate(descriptor: KvUnitDescriptor, sourcePath: string): Promise<void> {
@@ -320,6 +345,14 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
     this.closing = true
     await this.closeUnit(this.unitGeneration)
     this.closed = true
+  }
+}
+
+async function statEntry(path: string) {
+  try { return await lstat(path) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
   }
 }
 

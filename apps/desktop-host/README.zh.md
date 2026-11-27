@@ -17,6 +17,8 @@ Desktop 打开普通会话，保持归档的 Bot 状态不变。内置 Bot 界�
 
 工作区存储保留独占内核所有者和单独的后继目录。迁移已有旧存储字节时，必须在来源捕获和发布前确认其他 Desktop Host 已退出。没有来源文档的新 profile 可在独立 Host 运行时初始化；实际 JSON 后端必须在发布前再次确认同一路径仍无来源。来源出现、路径变化或读取失败都会拒绝初始化。独立实例仍不支持共享同一个 home。
 
+搬迁含有已迁移工作区存储及旧版 `workspace.json` 的 Harness home 时，退出所有 Desktop Host，搬迁整个 home，包括 `storages` 和 Session 日志。迁移回执记录的上一个存储目录必须已经移走，后继目录旁的 `workspace.json` 必须是普通文件且校验值与回执一致。校验通过后，回执记录新的规范路径，保留校验值和所有权标识。工作区记录、成员身份和项目路径继续由后继存储提供。每份存储只使用一个活动 home，较早的副本留作备份。
+
 账号插件不再启动 Muse 知识库 MCP 子进程。用户配置的 MCP 连接、飞书和项目文件保持独立；账号与云端数据的保留方式见[知识库移除指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.zh.md)。
 
 Desktop 包含[绿泡泡下载插件](../../third_party/plugins/muse-lvpaopao/README.zh.md)。统一编导的作用域内 `lvpaopao` 工具使用同一个 Host 共享连接，仅在请求时开始原生准备和连接。缺少 Python 依赖或已验证且已登录的微信运行时会返回准备结果，不阻止 Desktop 启动。平台验证范围及 Mac 隔离副本限制由插件 README 说明。

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, mkdir, writeFile, realpath, readdir, stat } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rename, rm, mkdir, symlink, writeFile, realpath, readdir, stat } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { once } from 'node:events'
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { OwnedWorkspaceStorage } from '../src/workspace-owned-storage.ts'
@@ -33,6 +34,20 @@ async function harness() {
   const backend = new OwnedWorkspaceStorage({ sourceBackend: 'json', root }, sourceBackend)
   onTestFinished(() => backend.close())
   return { backend, dir, root, sourcePath, source, sourceBackend }
+}
+
+async function relocateStorage(h: { dir: string }, operation: 'move' | 'copy') {
+  const parent = await mkdtemp(join(tmpdir(), 'muse-relocated-workspace-'))
+  onTestFinished(() => rm(parent, { recursive: true, force: true }))
+  const dir = join(parent, 'storages')
+  if (operation === 'move') await rename(h.dir, dir)
+  else await cp(h.dir, dir, { recursive: true })
+  const root = join(dir, 'owned.v1')
+  const sourceBackend = new JsonStorageBackend(dir)
+  const backend = new OwnedWorkspaceStorage({ sourceBackend: 'json', root }, sourceBackend)
+  onTestFinished(() => sourceBackend.close())
+  onTestFinished(() => backend.close())
+  return { backend, dir, root, sourcePath: join(dir, 'workspace.json'), sourceBackend }
 }
 
 describe('Desktop workspace successor ownership', () => {
@@ -134,6 +149,94 @@ describe('Desktop workspace successor ownership', () => {
     onTestFinished(() => reopened.close())
     await reopened.kv.open(descriptor)
     expect(await reopened.capture(ID, new AbortController().signal)).toEqual(identity)
+    expect(sourceRead).toHaveBeenCalledTimes(2)
+    expect(isolatedScan.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('reopens a moved store with the same authority and binds its new canonical source path', async () => {
+    const h = await harness()
+    const unit = await h.backend.kv.open(descriptor)
+    const saved = { ...record, title: 'Updated in the successor' }
+    await unit.putRecord('workspaces', 'ws-original', saved)
+    const signal = new AbortController().signal
+    const identity = await h.backend.capture(ID, signal)
+    const state = await readFile(join(h.root, 'state.json'), 'utf8')
+    const receipt = z.record(z.string(), z.unknown()).parse(JSON.parse(await readFile(join(h.root, 'migration.json'), 'utf8')))
+    await h.backend.close()
+
+    const moved = await relocateStorage(h, 'move')
+    const reopened = await moved.backend.kv.open(descriptor)
+    expect(await reopened.loadAll()).toEqual({ global: globalState, tables: { workspaces: { 'ws-original': saved } } })
+    expect(await moved.backend.capture(ID, signal)).toEqual(identity)
+    expect(await readFile(join(moved.root, 'state.json'), 'utf8')).toBe(state)
+    expect(JSON.parse(await readFile(join(moved.root, 'migration.json'), 'utf8')))
+      .toEqual({ ...receipt, sourcePath: await realpath(moved.sourcePath) })
+    expect(await readFile(moved.sourcePath, 'utf8')).toBe(h.source)
+
+    await reopened.close()
+    const scans = isolatedScan.read.mock.calls.length
+    const sourceRead = vi.spyOn(moved.sourceBackend, 'readSource')
+    await moved.backend.kv.open(descriptor)
+    expect(await moved.backend.capture(ID, signal)).toEqual(identity)
+    expect(sourceRead).not.toHaveBeenCalled()
+    expect(isolatedScan.read).toHaveBeenCalledTimes(scans)
+
+    await moved.backend.close()
+    const movedAgain = await relocateStorage(moved, 'move')
+    await movedAgain.backend.kv.open(descriptor)
+    expect(await movedAgain.backend.capture(ID, signal)).toEqual(identity)
+    expect(JSON.parse(await readFile(join(movedAgain.root, 'migration.json'), 'utf8')))
+      .toEqual({ ...receipt, sourcePath: await realpath(movedAgain.sourcePath) })
+  })
+
+  it('rejects opening a copied store while the original storage directory exists', async () => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const copy = await relocateStorage(h, 'copy')
+    await expect(copy.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
+  })
+
+  it('rejects opening a copy while the last verified directory still exists after a move', async () => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const moved = await relocateStorage(h, 'move')
+    await moved.backend.kv.open(descriptor)
+    await moved.backend.close()
+    const copy = await relocateStorage(moved, 'copy')
+    await expect(copy.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
+  })
+
+  it.each(['changed', 'missing'])('rejects a moved store with %s legacy bytes', async (source) => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const moved = await relocateStorage(h, 'move')
+    if (source === 'changed') await writeFile(moved.sourcePath, h.source + '\n')
+    else await rm(moved.sourcePath)
+    await expect(moved.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
+  })
+
+  it.skipIf(process.platform === 'win32')('rejects a symlink as the legacy witness for a moved store', async () => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const moved = await relocateStorage(h, 'move')
+    const target = join(moved.root, 'source-copy.json')
+    await rename(moved.sourcePath, target)
+    await symlink(target, moved.sourcePath)
+    await expect(moved.backend.kv.open(descriptor)).rejects.toMatchObject({ code: 'malformed-medium' })
+  })
+
+  it('rejects reopening a moved store while another Desktop Host is running', async () => {
+    const h = await harness()
+    await h.backend.kv.open(descriptor)
+    await h.backend.close()
+    const moved = await relocateStorage(h, 'move')
+    isolatedScan.read.mockResolvedValue({ platform: 'posix',
+      stdout: `${process.pid} self\n999999 node /other/dsh-desktop-host/lib/index.js\n`, stderr: '' })
+    await expect(moved.backend.kv.open(descriptor)).rejects.toMatchObject({ reason: 'other-host' })
   })
 
   it('does not adopt later writes from the legacy store or migrate from a different source', async () => {
