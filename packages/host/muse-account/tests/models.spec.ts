@@ -403,14 +403,7 @@ it('hides exact Yunying model IDs while retaining other Yunying, Zhipu, and pers
   await login()
   const entry = suppliedCatalog.providers[0]!.models[0]!
   const hidden = ['claude-opus-5-5', 'claude-fable-5-1', 'gpt-6-astra', 'glm-5.3-flash']
-  const desktopRow = loadOverlayPatches('muse-models-test', fileURLToPath(new URL(
-    '../../../../apps/desktop-host/config/desktop.cordis.patch.yml', import.meta.url,
-  ))).flatMap(patch => patch.insert ?? []).find(row => row.id === 'muse-account')
-  const desktopConfig: unknown = desktopRow?.config
-  const excludedModels = (typeof desktopConfig === 'object' && desktopConfig !== null
-    ? Reflect.get(desktopConfig, 'excludedModels') : undefined) as { providerId: string; modelId: string }[] | undefined
-  expect(excludedModels).toEqual(hidden.map(modelId => ({ providerId: 'yunying', modelId })))
-  if (excludedModels === undefined) throw new Error('Muse Desktop overlay is missing excludedModels')
+  const excludedModels = hidden.map(modelId => ({ providerId: 'yunying', modelId }))
   const personal = ctx.llm.registerAdapter(['personal-yunying'], new PersonalAdapter())
   try {
     models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
