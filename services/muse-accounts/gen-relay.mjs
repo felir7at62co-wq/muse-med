@@ -727,8 +727,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
  }
  async function quotaView(session,answer){
   rate('quota',session.id,60);
-  const q=stopList?await stopList.quota(session.id):{month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true};
-  answer(200,{period:'month',month:q.month,limit_fen:q.limitFen,used_fen:q.usedFen,left_fen:q.limitFen===null?null:Math.max(0,q.limitFen-(q.usedFen??0)),
+  const q=stopList?await stopList.quota(session.id):{month:null,limitFen:null,usedFen:null,unpriced:null,blocked:false,enforced:false,generatedAt:null,stale:true};
+  answer(200,{period:'month',month:q.month,limit_fen:q.limitFen,used_fen:q.usedFen,left_fen:q.limitFen===null?null:Math.max(0,q.limitFen-(q.usedFen??0)),unpriced:q.unpriced??null,enforced:!!q.enforced,
    blocked:q.blocked,...q.blocked?{reason:q.reason,...quotaLabels(q)}:{},as_of:iso(q.generatedAt),stale:q.stale});
  }
  async function modelList(session,answer){

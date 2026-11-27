@@ -48,7 +48,8 @@ function watchedFile({file,parse,recheckMs,maxBytes,now,onWarn}){
 
 /** Read the console's stop list: `{version:1, generated_at, month?, blocked:[{account, quota_fen?, used_fen?, since?, reason?, kind?, lead_name?}], quotas?:{<account>:{quota_fen, used_fen}}}`.
  * `kind` (`unallocated` or `used_up`) and `lead_name` (up to 40 characters) are passed to clients as written; other values of either are ignored.
- * `quotas` lists everyone with a quota this period, blocked or not; a blocked entry's own amounts fill in an account missing there.
+ * `quotas` lists everyone with a quota this period, blocked or not (optional `unpriced`: calls without a price); a blocked entry's own amounts fill in an account missing there.
+ * The console writes `quotas` only while it enforces quotas, so its presence is what `enforced` reports; unknown keys in an entry are ignored.
  * An invalid file keeps the last good list; a list older than `staleMs` counts as empty while `staleOpen` is on. Checks never read the file on the request path more than once per `recheckMs`.
  * @param {object} options `{file, staleOpen, now?, recheckMs?, staleMs?, maxBytes?, onWarn?}`.
  * @returns {{check:(accountId:string)=>Promise<{reason:string, limitFen?:number, usedFen?:number, kind?:string, leadName?:string}|null>, quota:(accountId:string)=>Promise<object>, status:()=>object}} Membership check with the person's amounts, the person's quota view, and a health view without account ids.
@@ -70,11 +71,11 @@ export function createStopList({file,staleOpen=true,now=Date.now,recheckMs=30000
    if(!plain(value.quotas)||Object.keys(value.quotas).length>100000)throw Error('format');
    for(const [account,item] of Object.entries(value.quotas)){
     if(!ACCOUNT.test(account)||!plain(item)||!Number.isSafeInteger(item.quota_fen)||!Number.isSafeInteger(item.used_fen)||item.quota_fen<0||item.used_fen<0)throw Error('format');
-    amounts.set(account,{limitFen:item.quota_fen,usedFen:item.used_fen});
+    amounts.set(account,{limitFen:item.quota_fen,usedFen:item.used_fen,...Number.isSafeInteger(item.unpriced)&&item.unpriced>=0?{unpriced:item.unpriced}:{}});
    }
   }
   const month=typeof value.month==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value.month)?value.month:null;
-  good={generatedAt:value.generated_at,entries,amounts,labels,month};return good;
+  good={generatedAt:value.generated_at,entries,amounts,labels,month,hasQuotas:value.quotas!==undefined};return good;
  };
  const watched=watchedFile({file,parse,recheckMs,maxBytes,now,onWarn});
  const stale=()=>!good||now()-good.generatedAt>staleMs;
@@ -88,12 +89,13 @@ export function createStopList({file,staleOpen=true,now=Date.now,recheckMs=30000
    }else staleReported=false;
    const reason=good.entries.get(accountId);return reason===undefined?null:{reason,...good.amounts.get(accountId),...good.labels.get(accountId)};
   },
-  /** One person's quota as the console last wrote it: `{month, limitFen, usedFen, blocked, reason?, kind?, leadName?, generatedAt, stale}`; amounts are null without a quota or a list. */
+  /** One person's quota as the console last wrote it: `{month, limitFen, usedFen, unpriced, blocked, reason?, kind?, leadName?, enforced, generatedAt, stale}`; amounts are null without a quota or a list; `enforced` is whether a current list carries `quotas`. */
   async quota(accountId){
    await watched.current();
-   if(!good)return {month:null,limitFen:null,usedFen:null,blocked:false,generatedAt:null,stale:true};
+   if(!good)return {month:null,limitFen:null,usedFen:null,unpriced:null,blocked:false,enforced:false,generatedAt:null,stale:true};
    const old=stale(),reason=good.entries.get(accountId),own=good.amounts.get(accountId),blocked=reason!==undefined&&!(old&&staleOpen);
-   return {month:good.month,limitFen:own?.limitFen??null,usedFen:own?.usedFen??null,blocked,...blocked?{reason,...good.labels.get(accountId)}:{},generatedAt:good.generatedAt,stale:old};
+   return {month:good.month,limitFen:own?.limitFen??null,usedFen:own?.usedFen??null,unpriced:own?.unpriced??null,blocked,...blocked?{reason,...good.labels.get(accountId)}:{},
+    enforced:good.hasQuotas&&!(old&&staleOpen),generatedAt:good.generatedAt,stale:old};
   },
   status(){return {loaded:!!good,generatedAt:good?.generatedAt??null,blocked:good?.entries.size??0,stale:stale(),staleOpen,fileError:watched.state.error??null};},
  };
