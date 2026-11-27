@@ -222,8 +222,8 @@ var JA = {
   "Default model": "デフォルトモデル",
   "Bot list": "Bot 一覧",
   "Setting up your Main Bot…": "メイン Bot を準備しています…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot チームを起動できませんでした。原因はエンジンの起動出力（コンソールまたはアプリの起動エラー画面）を確認してください。",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot チームを起動できませんでした。{error}。原因はエンジンの起動出力（コンソールまたはアプリの起動エラー画面）を確認してください。",
+  "The Bot team could not start.": "Bot チームを起動できませんでした。",
+  "The Bot team could not start: {error}": "Bot チームを起動できませんでした：{error}",
   "Automation tasks": "自動化タスク",
   "Connectors": "コネクタ",
   "Search connectors": "コネクタを検索",
@@ -372,10 +372,6 @@ var JA = {
   "This DSH cannot load connectors": "この DSH ではコネクタを読み込めません",
   "No such connector": "該当するコネクタがありません",
   "Classic Agent mode": "クラシック Agent モード",
-  "Switch to classic Agent mode": "クラシック Agent モードに切り替え",
-  "Bot mode": "Bot モード",
-  "Switch": "切り替え",
-  "Back to DS Bot": "DS Bot に戻る",
   "{model} is not available anymore. Pick another model for me.": "{model} は現在利用できません。別のモデルを選んでください。",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "こんにちは、{name} です。まだモデルが設定されていません。どのように設定しますか？",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "こんにちは、{name} です。まずは使用するモデルを選んでください。後から詳細画面で変更できます。",
@@ -480,7 +476,6 @@ var JA = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "プロバイダー ID は英小文字で始まり、英小文字・数字・ハイフンのみ使用できます",
   "Add at least one model": "モデルを少なくとも 1 つ追加してください",
   "Two models have the same id": "同じ ID のモデルが 2 つあります",
-  "Mode": "モード",
   "Sign in to DeepSeek": "DeepSeek にサインイン",
   "Enter a DeepSeek API key": "DeepSeek API キーを入力",
   "Sign in to use Muse": "ログインして Muse を使う",
@@ -2797,8 +2792,8 @@ var KO = {
   // Sidebar and account menu
   "Bot list": "Bot 목록",
   "Setting up your Main Bot…": "메인 Bot을 설정하는 중…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot 팀을 시작할 수 없습니다. 엔진의 시작 출력(콘솔 또는 앱의 시작 오류 창)에서 원인을 확인할 수 있습니다.",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot 팀을 시작할 수 없습니다. {error}. 엔진의 시작 출력(콘솔 또는 앱의 시작 오류 창)에서 원인을 확인할 수 있습니다.",
+  "The Bot team could not start.": "Bot 팀을 시작할 수 없습니다.",
+  "The Bot team could not start: {error}": "Bot 팀을 시작할 수 없습니다: {error}",
   "Automation tasks": "자동화 작업",
   Connectors: "커넥터",
   "Search connectors": "커넥터 검색",
@@ -2947,10 +2942,6 @@ var KO = {
   "This DSH cannot load connectors": "이 DSH에서는 커넥터를 불러올 수 없습니다",
   "No such connector": "해당 커넥터가 없습니다",
   "Classic Agent mode": "클래식 Agent 모드",
-  "Switch to classic Agent mode": "클래식 Agent 모드로 전환",
-  "Bot mode": "Bot 모드",
-  "Switch": "전환",
-  "Back to DS Bot": "DS Bot로 돌아가기",
   "{model} is not available anymore. Pick another model for me.": "{model} 모델을 더 이상 사용할 수 없습니다. 다른 모델을 선택해 주세요.",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "안녕하세요, {name}입니다. 아직 사용할 모델이 없습니다. 어떻게 설정할까요?",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "안녕하세요, {name}입니다. 먼저 사용할 모델을 선택해 주세요. 나중에 상세 정보에서 변경할 수 있습니다.",
@@ -3058,7 +3049,6 @@ var KO = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "제공자 ID는 영문 소문자로 시작하며 영문 소문자, 숫자, 하이픈(-)만 사용할 수 있습니다",
   "Add at least one model": "최소 하나의 모델을 추가하세요",
   "Two models have the same id": "동일한 ID를 가진 모델이 두 개 있습니다",
-  "Mode": "모드",
   "Sign in to DeepSeek": "DeepSeek 계정으로 로그인",
   "Enter a DeepSeek API key": "DeepSeek API 키 입력",
   "Sign in to use Muse": "로그인하고 Muse 사용",
@@ -5412,8 +5402,8 @@ var ES = {
   // Sidebar and account menu
   "Bot list": "Lista de Bots",
   "Setting up your Main Bot…": "Configurando tu Bot principal…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "El equipo de Bots no pudo iniciarse. La salida de inicio del motor —su consola o el cuadro de error de inicio de la aplicación— indica la causa.",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "El equipo de Bots no pudo iniciarse. {error}. La salida de inicio del motor —su consola o el cuadro de error de inicio de la aplicación— indica la causa.",
+  "The Bot team could not start.": "El equipo de Bots no pudo iniciarse.",
+  "The Bot team could not start: {error}": "El equipo de Bots no pudo iniciarse: {error}",
   "Automation tasks": "Tareas de automatización",
   Connectors: "Conectores",
   "Search connectors": "Buscar conectores",
@@ -5562,10 +5552,6 @@ var ES = {
   "This DSH cannot load connectors": "Este DSH no puede cargar conectores",
   "No such connector": "No existe ese conector",
   "Classic Agent mode": "Modo Agente clásico",
-  "Switch to classic Agent mode": "Cambiar al modo Agente clásico",
-  "Bot mode": "Modo Bot",
-  "Switch": "Cambiar",
-  "Back to DS Bot": "Volver a DS Bot",
   "{model} is not available anymore. Pick another model for me.": "{model} ya no está disponible. Elige otro modelo para mí.",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "Hola, soy {name}. Aún no tengo un modelo. ¿Cómo quieres configurarlo?",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "Hola, soy {name}. Elige primero un modelo para mí. Podrás cambiarlo después en mis detalles.",
@@ -5673,7 +5659,6 @@ var ES = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "Un ID de proveedor usa letras minúsculas, dígitos y guiones, empezando por una letra",
   "Add at least one model": "Añade al menos un modelo",
   "Two models have the same id": "Dos modelos tienen el mismo ID",
-  "Mode": "Modo",
   "Sign in to DeepSeek": "Iniciar sesión en DeepSeek",
   "Enter a DeepSeek API key": "Introducir una clave API de DeepSeek",
   "Sign in to use Muse": "Iniciar sesión para usar Muse",
@@ -8025,8 +8010,8 @@ var FR = {
   "Default model": "Modèle par défaut",
   "Bot list": "Liste des Bots",
   "Setting up your Main Bot…": "Configuration de votre Bot principal…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "L’équipe de Bots n’a pas pu démarrer. La sortie de démarrage du moteur — sa console ou la boîte d’erreur de l’application — en indique la cause.",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "L’équipe de Bots n’a pas pu démarrer. {error}. La sortie de démarrage du moteur — sa console ou la boîte d’erreur de l’application — en indique la cause.",
+  "The Bot team could not start.": "L’équipe de Bots n’a pas pu démarrer.",
+  "The Bot team could not start: {error}": "L’équipe de Bots n’a pas pu démarrer : {error}",
   "Automation tasks": "Tâches d’automatisation",
   "Connectors": "Connecteurs",
   "Search connectors": "Rechercher des connecteurs",
@@ -8175,10 +8160,6 @@ var FR = {
   "This DSH cannot load connectors": "Ce DSH ne peut pas charger les connecteurs",
   "No such connector": "Connecteur introuvable",
   "Classic Agent mode": "Mode Agent classique",
-  "Switch to classic Agent mode": "Passer au mode Agent classique",
-  "Bot mode": "Mode Bot",
-  "Switch": "Basculer",
-  "Back to DS Bot": "Retour à DS Bot",
   "{model} is not available anymore. Pick another model for me.": "{model} n’est plus disponible. Choisissez-moi un autre modèle.",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "Bonjour, je suis {name}. Je n’ai pas encore de modèle. Comment souhaitez-vous en configurer un ?",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "Bonjour, je suis {name}. Choisissez-moi d’abord un modèle. Vous pourrez le modifier plus tard dans mes détails.",
@@ -8283,7 +8264,6 @@ var FR = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "L’ID du fournisseur ne peut contenir que des lettres minuscules, des chiffres et des tirets, en commençant par une lettre",
   "Add at least one model": "Ajoutez au moins un modèle",
   "Two models have the same id": "Deux modèles ont le même ID",
-  "Mode": "Mode",
   "Sign in to DeepSeek": "Se connecter à DeepSeek",
   "Enter a DeepSeek API key": "Saisir une clé API DeepSeek",
   "Sign in to use Muse": "Se connecter pour utiliser Muse",
@@ -10600,8 +10580,8 @@ var DE = {
   // Sidebar and account menu
   "Bot list": "Bot-Liste",
   "Setting up your Main Bot…": "Dein Haupt-Bot wird eingerichtet…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Das Bot-Team konnte nicht starten. Die Ursache steht in der Startausgabe der Engine – in ihrer Konsole oder im Startfehlerfenster der App.",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Das Bot-Team konnte nicht starten. {error}. Die Ursache steht in der Startausgabe der Engine – in ihrer Konsole oder im Startfehlerfenster der App.",
+  "The Bot team could not start.": "Das Bot-Team konnte nicht starten.",
+  "The Bot team could not start: {error}": "Das Bot-Team konnte nicht starten: {error}",
   "Automation tasks": "Automatisierungsaufgaben",
   Connectors: "Konnektoren",
   "Search connectors": "Konnektoren suchen",
@@ -10750,10 +10730,6 @@ var DE = {
   "This DSH cannot load connectors": "Dieses DSH kann keine Konnektoren laden",
   "No such connector": "Konnektor nicht gefunden",
   "Classic Agent mode": "Klassischer Agent-Modus",
-  "Switch to classic Agent mode": "Zum klassischen Agent-Modus wechseln",
-  "Bot mode": "Bot-Modus",
-  "Switch": "Wechseln",
-  "Back to DS Bot": "Zurück zu DS Bot",
   "{model} is not available anymore. Pick another model for me.": "{model} ist nicht mehr verfügbar. Wähle bitte ein anderes Modell für mich aus.",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "Hallo, ich bin {name}. Ich habe noch kein Modell. Wie möchtest du eines einrichten?",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "Hallo, ich bin {name}. Wähle zuerst ein Modell für mich aus. Du kannst es später in meinen Details ändern.",
@@ -10861,7 +10837,6 @@ var DE = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "Die Anbieter-ID darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten und muss mit einem Buchstaben beginnen",
   "Add at least one model": "Füge mindestens ein Modell hinzu",
   "Two models have the same id": "Zwei Modelle haben dieselbe ID",
-  "Mode": "Modus",
   "Sign in to DeepSeek": "Bei DeepSeek anmelden",
   "Enter a DeepSeek API key": "DeepSeek-API-Schlüssel eingeben",
   "Sign in to use Muse": "Anmelden, um Muse zu nutzen",
@@ -13191,8 +13166,8 @@ var ZH = {
   // Sidebar and account menu
   "Bot list": "Bot 列表",
   "Setting up your Main Bot…": "正在设置你的主 Bot…",
-  "The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot 团队启动失败。原因在引擎的启动输出里——它的控制台，或应用的启动错误框。",
-  "The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.": "Bot 团队启动失败。{error}。原因在引擎的启动输出里——它的控制台，或应用的启动错误框。",
+  "The Bot team could not start.": "Bot 团队没能启动。",
+  "The Bot team could not start: {error}": "Bot 团队没能启动：{error}",
   "Automation tasks": "自动化任务",
   Connectors: "连接器",
   "Search connectors": "搜索连接器",
@@ -13342,10 +13317,6 @@ var ZH = {
   "This DSH cannot load connectors": "这个 DSH 不能加载连接器",
   "No such connector": "没有这个连接器",
   "Classic Agent mode": "经典 Agent 模式",
-  "Switch to classic Agent mode": "切换到经典 Agent 模式",
-  "Bot mode": "Bot 模式",
-  "Switch": "切换",
-  "Back to DS Bot": "返回 DS Bot",
   "{model} is not available anymore. Pick another model for me.": "{model} 已经不可用了。给我换一个模型吧。",
   "Hi, I'm {name}. I don't have a model yet. How do you want to set one up?": "你好，我是 {name}。我还没有可用的模型。你想怎么配置？",
   "Hi, I'm {name}. Pick a model for me first. You can change it later in my details.": "你好，我是 {name}。先给我选一个模型吧，以后可以在我的详情里换。",
@@ -13453,7 +13424,6 @@ var ZH = {
   "A provider id is lowercase letters, digits and dashes, starting with a letter": "服务商 ID 只能用小写字母、数字和短横线，并以字母开头",
   "Add at least one model": "至少添加一个模型",
   "Two models have the same id": "有两个模型的 ID 相同",
-  "Mode": "模式",
   "Sign in to DeepSeek": "登录 DeepSeek 账号",
   "Enter a DeepSeek API key": "填入 DeepSeek API key",
   "Sign in to use Muse": "登录使用muse",
@@ -18992,9 +18962,6 @@ function installCompiledStyles(text, tag) {
     style.remove();
   };
 }
-var RETURN_TOKENS = `
-body{--bt-return-fill:rgba(127,127,127,.08);--bt-return-fill-hover:rgba(127,127,127,.14)}
-`;
 
 // src/client/muse-brand.js
 var import_react5 = require("react");
@@ -19450,7 +19417,6 @@ var STORAGE = {
   reactions: "ds-bot:reactions",
   seen: "ds-bot:seen",
   prefs: "ds-bot:prefs",
-  surface: "ds-bot:surface",
   browserWidth: "ds-bot:browser-width",
   sidebar: "ds-bot:sidebar",
   browsers: "ds-bot.browser.v2"
@@ -36420,14 +36386,14 @@ function TitleToggle({ hidden, onToggle }) {
 }
 var bootHint = () => {
   const last = clientErrors().at(-1)?.text;
-  return last === void 0 ? t("The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.") : t("The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.", { error: last });
+  return last === void 0 ? t("The Bot team could not start.") : t("The Bot team could not start: {error}", { error: last });
 };
 function BootFailed({ actions }) {
   return (0, import_react53.createElement)(
     "div",
     { className: "bt-hint bt-boot-failed", role: "alert" },
     (0, import_react53.createElement)("div", null, bootHint()),
-    typeof actions.setSurface === "function" ? (0, import_react53.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.setSurface("agent") }, t("Switch to classic Agent mode")) : null
+    (0, import_react53.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.retryStart?.() }, t("Try again"))
   );
 }
 function TeamSidebar(props) {
@@ -37208,32 +37174,6 @@ function FooterAccount(props) {
   if (seated) return null;
   return (0, import_react53.createElement)("span", { className: "bt-foot-account" }, (0, import_react53.createElement)(AccountLauncher, { ...props, seat: false }));
 }
-function BotReturn({ wide, useSurface, useRoster, actions }) {
-  const mode = useSurface((value) => value.mode);
-  const ready = useRoster((value) => value.ready);
-  useReportReady(mode === "agent" && ready);
-  if (mode !== "agent") return null;
-  const label = t("Back to DS Bot");
-  return (0, import_react53.createElement)(
-    "button",
-    { type: "button", className: "bt-return", "aria-label": label, title: label, onClick: () => actions.setSurface("bot") },
-    (0, import_react53.createElement)(BotMark, { look: MAIN_LOOK, size: 20 }),
-    wide ? (0, import_react53.createElement)("span", { className: "bt-return-name" }, label) : null,
-    wide ? (0, import_react53.createElement)("span", { className: "bt-return-swap", "aria-hidden": true }, (0, import_react53.createElement)(SwitchIcon)) : null
-  );
-}
-var RETURN_CSS = `
-.bt-return{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 14px;border:0;border-radius:999px;background:var(--bt-return-fill);color:inherit;font:inherit;font-size:14px;line-height:20px;cursor:pointer;transition:background-color .12s ease}
-.bt-return:hover{background:var(--bt-return-fill-hover)}
-.bt-return:active{transform:scale(.96)}
-.bt-return .bt-mark{display:inline-flex;flex:none;line-height:0}
-.bt-return .bt-mark svg{width:100%;height:100%;overflow:visible}
-/* Shell styles carry --bt-ink-deepseek and Agent mode withdraws them; pin it here. */
-.bt-return .bt-mark{--bt-ink-deepseek:#4D6BFE}
-.bt-return-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-return-swap{display:inline-flex;flex:none;line-height:0;opacity:.55}
-.bt-return-swap svg{width:16px;height:16px}
-`;
 function BrandMark({ size = 24 }) {
   return (0, import_react53.createElement)("span", { className: "bt-brand-whale" }, (0, import_react53.createElement)(BotMark, { look: MAIN_LOOK, size }));
 }
@@ -43326,13 +43266,6 @@ function GeneralPage({ roster, actions, run: run2, dsh }) {
         (0, import_react67.createElement)(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: (value) => run2(actions.setPrefs({ memoryLimits: { [scope]: value } })) })
       ))
     ),
-    // Settings opens in Agent mode too; there the way goes back to Bot mode.
-    // Muse: ordinary conversations live in the "Muse 会话" row, so Settings offers only the way back to Bot mode.
-    actions.setSurface && actions.surfaceMode?.() === "agent" ? (0, import_react67.createElement)(
-      SetSection,
-      { key: "mode", title: t("Mode") },
-      (0, import_react67.createElement)(SetRow, { label: t("Bot mode") }, (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.setSurface("bot") }, t("Switch")))
-    ) : null,
     (0, import_react67.createElement)(LocationsSection, { key: "places", actions, run: run2 }),
     more.length > 0 ? (0, import_react67.createElement)(SetSection, { key: "more", title: t("More"), className: "bt-dsh-items" }, more.map((id) => dshItem(dsh, id))) : null
   ];
@@ -45301,19 +45234,6 @@ function freePriority(entries2, { priority, key, id }) {
   if (priority === void 0) return void 0;
   const taken = entries2.filter((entry) => (key === void 0 || entry.options?.key === key) && (id === void 0 || entry.options?.id === id)).map((entry) => (entry.options?.priority ?? 0) - 1);
   return Math.min(priority, ...taken);
-}
-function readMode(storage = globalThis.localStorage) {
-  try {
-    return storage.getItem(STORAGE.surface) === "agent" ? "agent" : "bot";
-  } catch {
-    return "bot";
-  }
-}
-function writeMode(mode, storage = globalThis.localStorage) {
-  try {
-    storage.setItem(STORAGE.surface, mode);
-  } catch {
-  }
 }
 
 // src/client/header-navigation.js
@@ -49508,7 +49428,7 @@ function apply(ctx) {
   let sidebarSaved = readSidebar();
   const sidebarPref = createSource(sidebarSaved.pref);
   const frame = createSource({ viewport: typeof window === "undefined" ? 0 : window.innerWidth, sidebarWidth: sidebarSaved.width, collapsedWidth: 0, collapsed: false });
-  const surface = createSource({ mode: readMode() });
+  const surface = createSource({ mode: "bot" });
   const settingsShellHeld = createSource(false);
   let settingsShell = null;
   const seenKey = (id) => roster.getSnapshot().byId?.[id]?.id ?? roster.getSnapshot().roomsById?.[id]?.id ?? id;
@@ -49621,6 +49541,8 @@ function apply(ctx) {
     }
     return true;
   };
+  let retryPoll = () => {
+  };
   ctx.effect(() => {
     let stopped = false;
     let running = false;
@@ -49654,10 +49576,18 @@ function apply(ctx) {
         void loop();
       }
     };
+    retryPoll = () => {
+      misses = 0;
+      unchanged = 0;
+      ui2.set((state) => state.bootFailed ? { ...state, bootFailed: false } : state);
+      void loop();
+    };
     document.addEventListener("visibilitychange", wake);
     void loop();
     return () => {
       stopped = true;
+      retryPoll = () => {
+      };
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
@@ -50021,24 +49951,7 @@ function apply(ctx) {
     },
     clearMemberFocus: (token) => ui2.set((state) => state.memberFocus?.token === token ? { ...state, memberFocus: null } : state),
     setPanelYield: (on) => ui2.set((state) => state.panelYield === on ? state : { ...state, panelYield: on }),
-    // Agent mode hands the surface back to the shell; everything open on the Bot
-    // surface closes first so nothing stale reopens on the way back.
-    surfaceMode: () => surface.getSnapshot().mode,
-    setSurface: (mode) => {
-      if (mode !== "bot" && mode !== "agent") return;
-      if (surface.getSnapshot().mode === mode) {
-        if (mode === "bot") ensureBotHome();
-        return;
-      }
-      if (mode === "agent") {
-        ui2.set((state) => ({ ...state, details: null, view: "details", settings: null, palette: null, groupSearch: null, newChat: null, menu: null, voice: null, exchange: null, memory: null, toast: null }));
-      }
-      writeMode(mode);
-      surface.set((state) => ({ ...state, mode }));
-      if (mode === "agent" && window.innerWidth >= DSH_NARROW && frame.getSnapshot().collapsed) ctx.layout.toggleSidebar();
-      if (mode !== "bot") return;
-      ensureBotHome();
-    },
+    retryStart: () => retryPoll(),
     markUnread: (id) => writeUnread(id, true),
     beginVisit: (id) => {
       const made = roster.getSnapshot().byId[id] ?? roster.getSnapshot().roomsById[id];
@@ -50731,9 +50644,7 @@ function apply(ctx) {
     // its cell; it lists only the sends the user authored (#663).
     () => shadow("conversation.input.dock", { id: "queue", order: 20, priority: BOT_PRIORITY, inject: queueFace }, QueueDock)
   ];
-  ctx.effect(() => installCompiledStyles(RETURN_TOKENS + RETURN_CSS, "return"), "ds-bot: return styles");
   ctx.effect(() => installCompiledStyles(COMPUTER_CSS, "computer"), "ds-bot: computer styles");
-  shadow("sidebar.footer.action", { id: "bot-return", order: -300, inject: face }, BotReturn);
   ctx.effect(() => {
     const groups = surfaceGroups({ shell: installShell, conversation: installConversation }, {
       onError: (_group, error) => actions.reportError(new Error(t("Bot mode could not be set up here: {error}", { error: error?.message ?? String(error) })), "surface")

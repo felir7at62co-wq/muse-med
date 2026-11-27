@@ -1,7 +1,5 @@
-import { STORAGE } from './storage.js'
-
-// The plugin's surface mode: 'bot' paints the whole team interface over the shell,
-// 'agent' withdraws every replacement so the shell's own interface comes back.
+// The plugin's surface mode: 'bot' paints the whole team interface over the shell; any
+// other mode mounts neither group.
 export function groupsFor({ mode }) {
   return { shell: mode === 'bot', conversation: mode === 'bot' }
 }
@@ -81,12 +79,4 @@ export function freePriority(entries, { priority, key, id }) {
     .filter(entry => (key === undefined || entry.options?.key === key) && (id === undefined || entry.options?.id === id))
     .map(entry => (entry.options?.priority ?? 0) - 1)
   return Math.min(priority, ...taken)
-}
-
-export function readMode(storage = globalThis.localStorage) {
-  try { return storage.getItem(STORAGE.surface) === 'agent' ? 'agent' : 'bot' } catch { return 'bot' }
-}
-
-export function writeMode(mode, storage = globalThis.localStorage) {
-  try { storage.setItem(STORAGE.surface, mode) } catch { /* storage unavailable */ }
 }

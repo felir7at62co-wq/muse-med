@@ -362,24 +362,17 @@ function TitleToggle({ hidden, onToggle }) {
   }, h(SidebarIcon)), document.body)
 }
 
-// The Bot-API-down hint cannot send the user to Settings → Feedback: its
-// diagnostics request needs the same API. What still works in this state is
-// the last error this window recorded, and the engine's own startup output —
-// its console, or the app's startup error box (#516). With no Bot team there is
-// nothing to use on this surface, so the hint also offers the classic view.
+// The Bot API never came up. The line says what failed, as far as this window saw it;
+// Retry clears the failure and asks again at once.
 const bootHint = () => {
   const last = clientErrors().at(-1)?.text
-  return last === undefined
-    ? t('The Bot team could not start. The engine’s startup output — its console, or the app’s startup error box — has the cause.')
-    : t('The Bot team could not start. {error}. The engine’s startup output — its console, or the app’s startup error box — has the cause.', { error: last })
+  return last === undefined ? t('The Bot team could not start.') : t('The Bot team could not start: {error}', { error: last })
 }
 
 function BootFailed({ actions }) {
   return h('div', { className: 'bt-hint bt-boot-failed', role: 'alert' },
     h('div', null, bootHint()),
-    typeof actions.setSurface === 'function'
-      ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.setSurface('agent') }, t('Switch to classic Agent mode'))
-      : null)
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.retryStart?.() }, t('Try again')))
 }
 
 export function TeamSidebar(props) {
@@ -1146,35 +1139,6 @@ export function FooterAccount(props) {
   if (seated) return null
   return h('span', { className: 'bt-foot-account' }, h(AccountLauncher, { ...props, seat: false }))
 }
-
-// The only entry registered in every mode: in Agent mode the whole Bot surface is
-// withdrawn, and this button in the shell's own footer is the way back.
-export function BotReturn({ wide, useSurface, useRoster, actions }) {
-  const mode = useSurface(value => value.mode)
-  const ready = useRoster(value => value.ready)
-  // Agent mode draws no team sidebar; there this button is the team interface.
-  useReportReady(mode === 'agent' && ready)
-  if (mode !== 'agent') return null
-  const label = t('Back to DS Bot')
-  return h('button', { type: 'button', className: 'bt-return', 'aria-label': label, title: label, onClick: () => actions.setSurface('bot') },
-    h(BotMark, { look: MAIN_LOOK, size: 20 }),
-    wide ? h('span', { className: 'bt-return-name' }, label) : null,
-    wide ? h('span', { className: 'bt-return-swap', 'aria-hidden': true }, h(SwitchIcon)) : null)
-}
-
-// Agent mode has none of the shell-group styles, so the return button carries its own.
-export const RETURN_CSS = `
-.bt-return{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 14px;border:0;border-radius:999px;background:var(--bt-return-fill);color:inherit;font:inherit;font-size:14px;line-height:20px;cursor:pointer;transition:background-color .12s ease}
-.bt-return:hover{background:var(--bt-return-fill-hover)}
-.bt-return:active{transform:scale(.96)}
-.bt-return .bt-mark{display:inline-flex;flex:none;line-height:0}
-.bt-return .bt-mark svg{width:100%;height:100%;overflow:visible}
-/* Shell styles carry --bt-ink-deepseek and Agent mode withdraws them; pin it here. */
-.bt-return .bt-mark{--bt-ink-deepseek:#4D6BFE}
-.bt-return-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-return-swap{display:inline-flex;flex:none;line-height:0;opacity:.55}
-.bt-return-swap svg{width:16px;height:16px}
-`
 
 export function BrandMark({ size = 24 }) {
   return h('span', { className: 'bt-brand-whale' }, h(BotMark, { look: MAIN_LOOK, size }))

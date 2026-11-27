@@ -585,12 +585,11 @@ test('the Plugins shortcut opens the plugin manager and names itself', () => {
 })
 
 // The foot of the team column is the sidebar's own `.bt-leftcol-foot`, not the
-// shell's footArea: only the account menu and the Agent-mode return button go
-// through the shell's action slot.
-test('the shell footer action slot holds the account and the return button only', () => {
+// shell's footArea: only the account menu goes through the shell's action slot.
+test('the shell footer action slot holds the account only', () => {
   const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   const ids = [...source.matchAll(/shadow\('sidebar\.footer\.action',\s*\{[^}]*?id:\s*['"]([^'"]+)['"]/g)].map(match => match[1])
-  assert.deepEqual(ids.sort(), ['bot-account', 'bot-return'])
+  assert.deepEqual(ids.sort(), ['bot-account'])
 })
 
 // The edge drag writes the column and the chat's margins straight into the page, so these
@@ -712,10 +711,10 @@ test('TeamSidebar subscribes to specific ui slices rather than the whole ui obje
 })
 
 
-// A Bot team that never started leaves nothing to use on the Bot surface; the hint
-// that says so carries the way back to the classic view, wide or on the rail (#1314).
+// Muse: Bots are the only product form. A Bot team that never started says so in one line
+// and offers to try again, wide or on the rail; there is no way to another view.
 for (const wide of [true, false]) {
-  test(`a Bot team that could not start offers the classic view (${wide ? 'open column' : 'rail'})`, () => {
+  test(`a Bot team that could not start says so and offers to try again (${wide ? 'open column' : 'rail'})`, () => {
     viewport.innerWidth = 1280
     const calls = []
     const tree = TeamSidebar({
@@ -725,7 +724,7 @@ for (const wide of [true, false]) {
       useRegistry: pick => pick({}),
       useSessions: pick => pick({ ids: [], byId: {} }),
       useUpdate: () => ({}),
-      actions: { toggleSidebar() {}, setSurface: mode => calls.push(mode) },
+      actions: { toggleSidebar() {}, retryStart: () => calls.push('retry'), setSurface: mode => calls.push(mode) },
     })
     const find = (node, match) => {
       if (Array.isArray(node)) { for (const child of node) { const hit = find(child, match); if (hit) return hit } return undefined }
@@ -735,10 +734,13 @@ for (const wide of [true, false]) {
     }
     const hint = find(tree, node => node.type?.name === 'BootFailed')
     assert.ok(hint, 'the could-not-start hint renders')
-    const button = find(hint.type(hint.props), node => node.type === 'button')
-    assert.equal(button.props.children.join(''), 'Switch to classic Agent mode')
+    const drawn = hint.type(hint.props)
+    const button = find(drawn, node => node.type === 'button')
+    assert.equal(button.props.children.join(''), 'Try again')
+    assert.match(JSON.stringify(drawn), /The Bot team could not start/)
+    assert.doesNotMatch(JSON.stringify(drawn), /classic|Agent mode/)
     button.props.onClick()
-    assert.deepEqual(calls, ['agent'])
+    assert.deepEqual(calls, ['retry'])
   })
 }
 

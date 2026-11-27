@@ -12,7 +12,7 @@ import { build } from 'esbuild'
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const { outputFiles } = await build({
   stdin: {
-    contents: "export { BotReturn, TeamSidebar } from './src/client/sidebar.js'\nexport { clientErrors } from './src/client/diagnostics.js'",
+    contents: "export { TeamSidebar } from './src/client/sidebar.js'\nexport { clientErrors } from './src/client/diagnostics.js'",
     resolveDir: PLUGIN,
   },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
@@ -73,7 +73,6 @@ const sidebarProps = roster => ({
   useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
   useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
 })
-const returnProps = (mode, roster) => ({ wide: true, actions: {}, useSurface: pick => pick({ mode }), useRoster: pick => pick(roster) })
 
 // The team column's content sits inside the frame's column, under a Fragment.
 const drawsSide = node => node !== null && typeof node === 'object'
@@ -156,37 +155,6 @@ test('a Main Bot in another look or a photo reports no place', async () => {
     await setImmediate()
     assert.deepEqual(calls, [[]], JSON.stringify(avatar))
   }
-})
-
-test('in Agent mode the return button reports what the team sidebar would', async () => {
-  const { calls, app } = readyCalls()
-  const { BotReturn, TeamSidebar } = page(app)
-  const button = mount(BotReturn)
-  assert.equal(button(returnProps('bot', TEAM)), null)
-  button(returnProps('agent', BEFORE_STATE))
-  await setImmediate()
-  assert.deepEqual(calls, [])
-  button(returnProps('agent', TEAM))
-  mount(TeamSidebar)(sidebarProps(TEAM))
-  await setImmediate()
-  assert.deepEqual(calls, [[]])
-})
-
-test('the return button says where it goes, and a click goes back to the Bot surface', () => {
-  const { app } = readyCalls()
-  const { BotReturn } = page(app)
-  const text = node => (typeof node === 'string' ? node : [node?.props?.children].flat().filter(Boolean).map(text).join(''))
-  const modes = []
-  const wide = mount(BotReturn)({ ...returnProps('agent', TEAM), actions: { setSurface: mode => modes.push(mode) } })
-  assert.equal(wide.props['aria-label'], 'Back to Muse')
-  assert.equal(text(wide), 'Back to Muse')
-  wide.props.onClick()
-  assert.deepEqual(modes, ['bot'])
-  // The narrow footer keeps the whale alone; the name stays in the label and tooltip.
-  const narrow = mount(BotReturn)({ ...returnProps('agent', TEAM), wide: false })
-  assert.equal(narrow.props['aria-label'], 'Back to Muse')
-  assert.equal(narrow.props.title, 'Back to Muse')
-  assert.equal(text(narrow), '')
 })
 
 test('without the app bridge or its ready() the sidebar draws as before', async () => {

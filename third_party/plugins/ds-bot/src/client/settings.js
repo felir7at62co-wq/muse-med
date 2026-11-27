@@ -177,10 +177,6 @@ function GeneralPage({ roster, actions, run, dsh }) {
         h(Switch, { label: t('Bring up related memory'), on: prefs.memoryAutoRecall !== false, onChange: memoryAutoRecall => run(actions.setPrefs({ memoryAutoRecall })) })),
       MEMORY_SIZES.map(({ scope, label, size }) => h(SetRow, { key: scope, label: t(label) },
         h(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: value => run(actions.setPrefs({ memoryLimits: { [scope]: value } })) })))),
-    // Settings opens in Agent mode too; there the way goes back to Bot mode.
-    // Muse: ordinary conversations live in the "Muse 会话" row, so Settings offers only the way back to Bot mode.
-    actions.setSurface && actions.surfaceMode?.() === 'agent' ? h(SetSection, { key: 'mode', title: t('Mode') },
-      h(SetRow, { label: t('Bot mode') }, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.setSurface('bot') }, t('Switch')))) : null,
     h(LocationsSection, { key: 'places', actions, run }),
     more.length > 0 ? h(SetSection, { key: 'more', title: t('More'), className: 'bt-dsh-items' }, more.map(id => dshItem(dsh, id))) : null,
   ]

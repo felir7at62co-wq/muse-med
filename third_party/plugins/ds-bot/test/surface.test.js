@@ -1,27 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { freePriority, groupsFor, readMode, surfaceGroups, writeMode } from '../src/client/surface.js'
-import { STORAGE } from '../src/client/storage.js'
+import { freePriority, groupsFor, surfaceGroups } from '../src/client/surface.js'
 
-test('Bot mode mounts both groups; Agent mode mounts neither', () => {
+test('Bot mode mounts both groups; any other mode mounts neither', () => {
   assert.deepEqual(groupsFor({ mode: 'bot' }), { shell: true, conversation: true })
   assert.deepEqual(groupsFor({ mode: 'agent' }), { shell: false, conversation: false })
-})
-
-test('the saved surface mode survives reloads and defaults to bot', () => {
-  const store = new Map()
-  const storage = {
-    getItem: key => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => store.set(key, value),
-    removeItem: key => store.delete(key),
-  }
-  assert.equal(readMode(storage), 'bot')
-  writeMode('agent', storage)
-  assert.equal(readMode(storage), 'agent')
-  writeMode('bot', storage)
-  assert.equal(readMode(storage), 'bot')
-  store.set(STORAGE.surface, 'nonsense')
-  assert.equal(readMode(storage), 'bot')
 })
 
 const recordingGroups = (log, { failing = null } = {}) => {
@@ -161,8 +144,4 @@ test('a shadow goes below every entry of its cell, so a same-priority plugin doe
   assert.equal(freePriority([entry({ key: 'tool-call', priority: -100 }), entry({ key: 'user', priority: -300 })], { key: 'tool-call', priority: -100 }), -101)
   assert.equal(freePriority([entry({ id: 'usage', priority: -100 })], { id: 'activity', priority: -100 }), -100)
   assert.equal(freePriority([entry({ priority: -100 })], {}), undefined)
-})
-
-test('readMode falls back to bot when storage throws', () => {
-  assert.equal(readMode({ getItem: () => { throw new Error('denied') } }), 'bot')
 })

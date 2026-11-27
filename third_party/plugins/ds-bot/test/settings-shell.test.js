@@ -505,18 +505,6 @@ body[data-bt-motion=lively] .bt-mark{animation:none}`
   assert.match(shellOwn, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
 })
 
-test('in Agent mode, General offers the way back to Bot mode', () => {
-  const calls = []
-  const tree = SettingsDialog({
-    page: 'general', id: null, roster, useUpdate: pick => pick({}),
-    actions: { closeSettings() {}, openSettings() {}, surfaceMode: () => 'agent', setSurface: mode => calls.push(mode) },
-  })
-  const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
-  const [row] = walk(general.type(general.props), node => node.props?.label === 'Bot mode')
-  walk(row, node => node.type === 'button' && textOf(node) === 'Switch')[0].props.onClick()
-  assert.deepEqual(calls, ['bot'])
-})
-
 test('an onboarding step receives a closer that shuts an open Settings dialog once its own dialog shows', async () => {
   // An open Settings dialog is portaled to the document body.
   const withBody = load(await bundle("export * from './src/client/settings-shell.js'"), { document: { body: {} } })

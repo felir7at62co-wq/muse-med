@@ -6,7 +6,6 @@ export const STORAGE = {
   reactions: 'ds-bot:reactions',
   seen: 'ds-bot:seen',
   prefs: 'ds-bot:prefs',
-  surface: 'ds-bot:surface',
   browserWidth: 'ds-bot:browser-width',
   sidebar: 'ds-bot:sidebar',
   browsers: 'ds-bot.browser.v2',
