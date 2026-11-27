@@ -14,6 +14,7 @@ export const subscriptionsDesktopCompatibility = Object.freeze({
   activation: 'one subscription provider; no legacy image or model-picker overrides',
   requiredImageInput: 'Codex retains request images and account routes expose that capability',
   composerPanel: 'CSS anchor positioning with native outside-pointer dismissal',
+  toolNames: 'image_generate and video_generate always use the plugin names; the Muse account tools own the canonical names',
 })
 
 function edit(directory, path, digest, changes) {
@@ -121,6 +122,21 @@ export function applySubscriptionsDesktopCompatibility(directory) {
     ["/** Distance between the trigger's top edge and the dialog's bottom (host stat dialogs use the same). */\nconst PANEL_GAP = 8\n\n/** Distance kept between the dialog and each viewport edge. */\nconst PANEL_MARGIN = 12\n\n", ''],
     ["/**\n * Unplaced portal panel: hidden but laid out so the clamp measures real\n * dimensions (the `useAnchoredPosition` measure pass).\n */\nconst MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }", `/** Viewport-constrained positioning shared with the native composer stats panels. */\nconst usageAnchorCss = ${JSON.stringify(usageAnchorCss)}`],
     ["    maxHeight: 'min(560px, 100dvh - 24px)', overflowY: 'auto', overscrollBehavior: 'contain',", "    overflowY: 'auto', overscrollBehavior: 'contain',"],
+  ])
+  // Whichever plugin loads first would otherwise take these names; the account plugin's tools must keep them.
+  edit(directory, 'src/tools/registration.ts', 'c3904dc45f91c561b1c4e4f2c41cf5c5164a0022c8b42e10b56c7cf6725ba869', [
+    ['  try {\n    return { name: definition.name, dispose: registry.register(definition) }',
+      `  if (definition.name === 'image_generate' || definition.name === 'video_generate') {
+    const own = TOOL_ALIASES[definition.name]
+    try {
+      return { name: own, dispose: registry.register({ ...definition, name: own }) }
+    } catch (error) {
+      warn(\`dsh-plugin-subscriptions: tool \${JSON.stringify(own)} is already registered; skipping (\${error instanceof Error ? error.message : String(error)})\`)
+      return undefined
+    }
+  }
+  try {
+    return { name: definition.name, dispose: registry.register(definition) }`],
   ])
 }
 

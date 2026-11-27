@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { applySubscriptionsDesktopCompatibility } from './subscriptions-desktop.mjs'
 
@@ -48,4 +49,37 @@ test('does not apply the compatibility transformation twice', async (t) => {
   const before = await readFile(join(directory, 'src', badgePath), 'utf8')
   assert.throws(() => applySubscriptionsDesktopCompatibility(directory), /subscription source differs from the reviewed pin/u)
   assert.equal(await readFile(join(directory, 'src', badgePath), 'utf8'), before)
+})
+
+test('the account plugin keeps image_generate and video_generate in either load order; this plugin uses its own names', async (t) => {
+  const directory = await stage(t)
+  applySubscriptionsDesktopCompatibility(directory)
+  const { registerWithAlias } = await import(pathToFileURL(join(directory, 'src/tools/registration.ts')).href)
+  const registry = () => {
+    const owners = new Map()
+    return { owners, register(definition) {
+      if (owners.has(definition.name)) throw new Error(`${definition.name} already registered`)
+      owners.set(definition.name, definition.owner)
+      return () => owners.delete(definition.name)
+    } }
+  }
+  const shared = ['image_generate', 'video_generate']
+  for (const accountFirst of [true, false]) {
+    const tools = registry()
+    const account = () => { for (const name of shared) tools.register({ name, owner: 'account' }) }
+    const subscriptions = () => shared.map(name => registerWithAlias(tools, { name, owner: 'subscriptions' }, (message) => { throw new Error(message) })?.name)
+    if (accountFirst) account()
+    const names = subscriptions()
+    if (!accountFirst) account()
+    assert.deepEqual(names, ['dsh_subscriptions_image_generate', 'dsh_subscriptions_video_generate'])
+    assert.deepEqual(Object.fromEntries(tools.owners), { image_generate: 'account', video_generate: 'account',
+      dsh_subscriptions_image_generate: 'subscriptions', dsh_subscriptions_video_generate: 'subscriptions' })
+  }
+  const tools = registry()
+  assert.equal(registerWithAlias(tools, { name: 'x_search', owner: 'subscriptions' })?.name, 'x_search')
+  const warnings = []
+  tools.register({ name: 'dsh_subscriptions_image_generate', owner: 'other' })
+  assert.equal(registerWithAlias(tools, { name: 'image_generate', owner: 'subscriptions' }, message => warnings.push(message)), undefined)
+  assert.equal(warnings.length, 1)
+  assert.equal(tools.owners.has('image_generate'), false)
 })
