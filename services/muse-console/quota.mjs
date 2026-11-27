@@ -128,7 +128,7 @@ export function quotaStates({quotas,spend}){
  * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean}} input This month's states, time, and whether the gateway enforces the list; without enforcement the start times are not recorded, so they mark when stopping really began.
- * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>}} File content; `blocked` is empty without enforcement.
+ * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left.
  */
 export function stopListDocument(db,{states,now,enforced=true}){
  const month=monthKey(now),stopped=states.filter(state=>state.step===100);
@@ -141,7 +141,9 @@ export function stopListDocument(db,{states,now,enforced=true}){
   const since=Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,state.account).since);
   return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since};
  }).sort((a,b)=>a.account<b.account?-1:1);
- return {version:1,generated_at:now,month,blocked};
+ const quotas={};
+ for(const state of [...states].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen};
+ return {version:1,generated_at:now,month,blocked,quotas};
 }
 
 const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:fen%100?2:0,maximumFractionDigits:2});
