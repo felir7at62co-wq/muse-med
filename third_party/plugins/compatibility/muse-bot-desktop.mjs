@@ -28,7 +28,7 @@ export function applyMuseBotDesktopCompatibility(directory) {
   }
   const patch = load(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'))
   const expected = [
-    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人' } }] },
+    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'] } }] },
     { id: 'ui-settings-general', disabled: true },
   ]
   if (JSON.stringify(patch) !== JSON.stringify(expected)) {
