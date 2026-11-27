@@ -20,10 +20,10 @@ const react = {
   useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
   createContext: value => ({ Provider: 'Provider', value }), useContext: context => context.value,
 }
-const load = (text) => {
+const load = (text, globals = {}) => {
   const module = { exports: {} }
   runInNewContext(text, {
-    module, exports: module.exports,
+    ...globals, module, exports: module.exports,
     window: { innerWidth: 1280, matchMedia: () => ({ matches: false }) },
     requestAnimationFrame: () => 0, cancelAnimationFrame() {}, setTimeout, clearTimeout, Promise,
     require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : new Proxy({}, { get: (_, key) => key })),
@@ -482,4 +482,27 @@ test('in Agent mode, General offers the way back to Bot mode', () => {
   const [row] = walk(general.type(general.props), node => node.props?.label === 'Bot mode')
   walk(row, node => node.type === 'button' && textOf(node) === 'Switch')[0].props.onClick()
   assert.deepEqual(calls, ['bot'])
+})
+
+test('an onboarding step receives a closer that shuts an open Settings dialog once its own dialog shows', async () => {
+  // An open Settings dialog is portaled to the document body.
+  const withBody = load(await bundle("export * from './src/client/settings-shell.js'"), { document: { body: {} } })
+  const draw = (settings) => {
+    const owners = [], closed = []
+    const pick = value => fn => fn(value)
+    withBody.SettingsShell({
+      wide: true, renderSlot: (name, owner) => { if (name === 'settings.onboarding') owners.push(owner); return null },
+      actions: { closeSettings() { closed.push(true) }, openSettings() {} },
+      useUi: pick({ settings }), useRoster: pick(roster), useUpdate: pick({}), useSessions: pick({}),
+      useSections: pick([]), useGeneralItems: pick([]), useOnboardingSteps: pick([{ id: 'muse-account' }]), useOnboardingRequest: pick('muse-account'),
+      useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined),
+      reconnect() {}, openDesktopUpdate() {}, openOnboarding() {}, finishOnboarding() {}, holdSeat() {},
+    })
+    assert.equal(owners.length, 1)
+    assert.equal(typeof owners[0].onVisible, 'function')
+    owners[0].onVisible()
+    return closed.length
+  }
+  assert.equal(draw({ page: 'general', id: null }), 1)
+  assert.equal(draw(null), 0)
 })

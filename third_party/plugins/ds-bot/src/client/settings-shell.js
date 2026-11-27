@@ -247,6 +247,10 @@ export function SettingsShell(props) {
     seen.current = step
     if (appeared && settings) actions.closeSettings()
   }, [step, settings])
+  // settings.onboarding: a stable closer that a step calls once its dialog is on screen.
+  const settingsShown = useRef(settings)
+  settingsShown.current = settings
+  const [closeForStep] = useState(() => () => { if (settingsShown.current) actions.closeSettings() })
   const complete = (id) => {
     finishOnboarding()
     setCompleted(previous => (previous.has(id) ? previous : new Set([...previous, id])))
@@ -287,7 +291,7 @@ export function SettingsShell(props) {
       dsh: { sections, items, renderSlot },
     }), document.body) : null,
     step !== undefined ? renderSlot('settings.onboarding', {
-      stepId: step.id, explicit: requested !== undefined, complete: () => complete(step.id),
+      stepId: step.id, explicit: requested !== undefined, complete: () => complete(step.id), onVisible: closeForStep,
       openSection: (id) => { finishOnboarding(); actions.openSettings(...settingsPlace(id)) },
     }, { only: step.id }) : null)
 }

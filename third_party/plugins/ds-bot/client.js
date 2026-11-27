@@ -48262,6 +48262,11 @@ function SettingsShell(props) {
     seen.current = step;
     if (appeared && settings) actions.closeSettings();
   }, [step, settings]);
+  const settingsShown = (0, import_react71.useRef)(settings);
+  settingsShown.current = settings;
+  const [closeForStep] = (0, import_react71.useState)(() => () => {
+    if (settingsShown.current) actions.closeSettings();
+  });
   const complete = (id) => {
     finishOnboarding();
     setCompleted((previous) => previous.has(id) ? previous : /* @__PURE__ */ new Set([...previous, id]));
@@ -48326,6 +48331,7 @@ function SettingsShell(props) {
       stepId: step.id,
       explicit: requested !== void 0,
       complete: () => complete(step.id),
+      onVisible: closeForStep,
       openSection: (id) => {
         finishOnboarding();
         actions.openSettings(...settingsPlace(id));

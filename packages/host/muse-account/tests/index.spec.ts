@@ -174,6 +174,23 @@ it('validates the generation save folder and mounts generation tools only with t
   expect(JSON.stringify(job)).toContain('dir defaults to media/made')
 })
 
+it('keeps the account service when another plugin already owns a generation tool name', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  ctx.tools.register({ name: 'image_generate', description: 'Another plugin image tool', parameters: { type: 'object', properties: {} },
+    output: { schema: { type: 'null' }, render: () => [] }, async execute() { return null } })
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(catalog)))
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+  await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true }))
+  expect(await account(ctx).status({})).toEqual({ state: 'signed-out' })
+  expect(warn).toHaveBeenCalledWith('Muse generation tools are unavailable in this Host; account sign-in and models are unaffected.', expect.any(Error))
+  const names = ctx.tools.schemas().map(tool => tool.name)
+  expect(names.filter(name => name === 'image_generate')).toHaveLength(1)
+  expect(names).not.toContain('generation_job')
+})
+
 it('removes media tools and settles an active helper before its subprocess provider unloads', async () => {
   const home = await mkdtemp(join(tmpdir(), 'muse-media-lifetime-')); homes.push(home)
   const ctx = new Context(); contexts.push(ctx)

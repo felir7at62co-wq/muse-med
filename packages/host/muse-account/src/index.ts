@@ -401,15 +401,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
     const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
-    await ctx.inject(generationDependencies, (scope) => {
-      mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
-        maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
-        directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
-        downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
-        commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
-        maxOutputBytes: config.mediaCommandMaxOutputBytes })
-      mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots })
-    }).await()
+    try {
+      await ctx.inject(generationDependencies, (scope) => {
+        mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+          maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
+          directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
+          downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
+          commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
+          maxOutputBytes: config.mediaCommandMaxOutputBytes })
+        mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots })
+      }).await()
+    } catch (error) {
+      // Another plugin can own a tool name such as image_generate; sign-in, models and speech must not depend on these tools.
+      ctx.logger.warn('Muse generation tools are unavailable in this Host; account sign-in and models are unaffected.', error)
+    }
   }
   if (config.douyinDownloadTool) {
     const station = new MuseDouyinStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.douyinStationPath,
