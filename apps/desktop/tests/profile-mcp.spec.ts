@@ -126,6 +126,8 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
           { providerId: 'yunying', modelId: 'glm-5.3-flash' },
         ],
         baseUrl: { __jsExpr: "process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'" },
+        accountPinFile: { __jsExpr: 'process.env.MUSE_ACCOUNT_PIN_FILE' },
+        remoteDeviceName: { __jsExpr: 'process.env.MUSE_DESKTOP_DEVICE_NAME' },
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-client-ui-muse-account')).toEqual([
