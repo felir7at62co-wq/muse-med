@@ -14,7 +14,7 @@ import { SPRING_LEAD, SPRING_SHAPE, SPRING_TRAIL, reducedMotion, stepMenuFocus, 
 import { FLIGHT_ENDS, INTENT_MS, createFlight, flightEnd, flightStart, planFlight, uniqueIds } from './mark-flight.js'
 import { DetailsDrawer } from './details-drawer.js'
 import { SideChatView } from './side-chat.js'
-import { drawerTabOf, listTabOf, panelHasStrip, platformOfTab, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
+import { drawerTabOf, listTabOf, panelHasStrip, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
 import { useTerminals } from './terminal-cards.js'
 import { currentPart } from './text.js'
 import { ChatsIcon, DotsIcon, FolderIcon, SideIcon, TerminalIcon } from './icons.js'
@@ -29,8 +29,6 @@ const WIDTH_KEY = STORAGE.browserWidth
 const DEFAULT_WIDTH = 520
 const DETAILS_WIDTH = 320
 const DETAILS_MAX = 520
-// Muse: an open data platform in the drawer opens at least this wide, as far as the window allows.
-const WORKBENCH_WIDTH = 900
 const MIN_WIDTH = 360
 // How long the Bot's mark shows that it read the page.
 const READ_FLASH_MS = 2400
@@ -72,7 +70,7 @@ const savedWidth = () => {
 // `room` is what the panel and the conversation share: the viewport minus the
 // left column's footprint (frame-layout.js). The panel never takes the last
 // MIN_CHAT px of it; below that it covers the conversation instead.
-const widthRange = (view, room, workbench = false) => (view === 'browser' || workbench
+const widthRange = (view, room, free = false) => (view === 'browser' || free
   ? [MIN_WIDTH, room - MIN_CHAT]
   : [DETAILS_WIDTH, Math.min(DETAILS_MAX, room - MIN_CHAT)])
 const fitWidth = (width, [low, high]) => Math.round(Math.max(low, Math.min(width, high)))
@@ -141,7 +139,7 @@ const sideTitle = chat => chat?.entries?.[0]?.question?.trim() || t('Side chat')
 // the side chats; `tab` is the drawer tab shown while the view is the Bot's own.
 // Muse: a group's panel has the strip too once a data platform is open in it; `group` is that
 // group and stands where the Bot's own tab does.
-function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
+function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages(map => map)
   // A terminal tab is named as the Host names its terminal.
   const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions)
@@ -155,11 +153,9 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
     const box = wrap.current
     const capsule = ind.current
     if (!box || !capsule) return undefined
-    const listed = platformOfTab(tab) !== null
     const node = view === 'details'
-      ? (listed ? box.querySelector(`[data-list-tab="${CSS.escape(tab)}"]`)
-        : terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`)
-          : box.querySelector('.bt-ptab-bot'))
+      ? (terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`)
+        : box.querySelector('.bt-ptab-bot'))
       : view === 'side'
         ? box.querySelector(`[data-side="${side}"]`)
         : box.querySelector(`[data-tab="${active}"]`)
@@ -210,9 +206,8 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
     canTerminal: actions.canOpenTerminal?.() === true,
     canFiles: false,
   }).map(key => menuItemFor(key, actions, subject))
-  const shownPlatform = view === 'details' ? platformOfTab(tab) : null
   const shownTerminal = view === 'details' ? terminalOfTab(tab) : null
-  const onBot = view === 'details' && shownPlatform === null && shownTerminal === null
+  const onBot = view === 'details' && shownTerminal === null
   const terminalTab = (entry) => {
     const title = listed.find(info => info.id === actions.terminalOf(entry))?.title || t('Terminal')
     const end = () => actions.endTerminal(subject, entry.session, { tab: entry.key })
@@ -230,20 +225,7 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
   }
   // Muse: an open data platform has a tab lettered and named by its title, closed with × or a
   // middle click.
-  const listTab = (prefix, entry, shown, close) => {
-    const key = `${prefix}:${entry.id}`
-    return h('button', {
-      key, type: 'button', role: 'tab', 'aria-selected': shown === entry.id, 'data-list-tab': key, className: 'bt-ptab', title: entry.title,
-      onClick: () => onTab(key),
-      onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); close(subject, entry.id) } },
-    },
-      h('span', { className: 'bt-ptab-letter', 'aria-hidden': true }, Array.from(String(entry.title).trim())[0] ?? '·'),
-      h('span', { className: 'bt-ptab-title' }, entry.title),
-      h('span', {
-        className: 'bt-ptab-x', role: 'button', 'aria-label': t('Close tab'), title: t('Close tab'),
-        onClick: (event) => { event.stopPropagation(); close(subject, entry.id) },
-      }, '×'))
-  }
+
   return h('div', { className: 'bt-ptabs', role: 'tablist', 'aria-label': t('Panel tabs') },
     h('div', { className: 'bt-ptabs-in', ref: wrap },
       h('button', {
@@ -285,7 +267,6 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
           }, '×'))
       }),
       terminals.map(terminalTab),
-      platforms.map(platform => listTab('data', platform, shownPlatform, actions.closeDataPlatform)),
       h('span', { ref: ind, className: 'bt-ptab-ind', 'aria-hidden': true })),
     // The `···` and Close stay outside the scrolling tabs, so a narrow panel keeps both.
     h(PanelMenu, { items, className: 'bt-ptab-new', 'aria-label': t('More') }),
@@ -572,7 +553,7 @@ function ImportCard({ flow, page, busy, onApply, onCancel, onCloseAndImport, onD
  * Session id the panel follows and `side` the open chat's id. Without the
  * Desktop bridge the browser view never shows; side chats need no bridge.
  */
-export function BotPanel({ pane, workbench = false, roomy = false, platforms = NO_ENTRIES, terminals = NO_ENTRIES, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
+export function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
   const bot = roster.byId[pane.id]
   const canBrowse = Boolean(bot && roster.browser === true && actions.browserShow)
   const sideChats = bot ? sideChatsOf(roster, bot.id) : []
@@ -596,10 +577,9 @@ export function BotPanel({ pane, workbench = false, roomy = false, platforms = N
   const instant = dragging || resizing
   const [reading, setReading] = useState(false)
 
-  const wide = view === 'details' && workbench
   // Muse: an open terminal takes the browser's widths: any width the window allows, DEFAULT_WIDTH to begin with.
-  const free = wide || (view === 'details' && roomy)
-  const panelWidth = fitWidth(wide ? Math.max(width ?? 0, WORKBENCH_WIDTH) : width ?? (view === 'browser' || free ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room, free))
+  const free = view === 'details' && roomy
+  const panelWidth = fitWidth(width ?? (view === 'browser' || free ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room, free))
   // Once the browser has shown, the Bot page keeps its width (up to DETAILS_MAX).
   useLayoutEffect(() => { if (view === 'browser' && width === null) setWidth(DEFAULT_WIDTH) }, [view, width])
   useLayoutEffect(() => { chatRoom.hold(instant) }, [instant])
@@ -774,7 +754,7 @@ export function BotPanel({ pane, workbench = false, roomy = false, platforms = N
 
   // Muse: an open data platform or terminal has a strip tab too, so the strip shows for it as well.
   const group = bot === undefined ? roster.roomsById[pane.id] : undefined
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || ((bot !== undefined || group !== undefined) && platforms.length + terminals.length > 0)
+  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || ((bot !== undefined || group !== undefined) && terminals.length > 0)
   const drawerTab = drawerTabOf(pane.tab)
   const openTab = (key) => {
     if (view !== 'details') beginSwitch('details')
@@ -791,7 +771,7 @@ export function BotPanel({ pane, workbench = false, roomy = false, platforms = N
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? createPortal(h('div', { className: 'bt-drag-shield', 'aria-hidden': true }), document.body) : null,
-    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, platforms, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
+    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
     view === 'browser' && bot
       ? h(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold })
       : view === 'side' && sideChat
@@ -823,7 +803,6 @@ export const BROWSER_CSS = `
 .bt-ptab-globe svg{width:14px;height:14px}
 .bt-ptab-title{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 /* Muse: an open data platform's tab carries its first letter. */
-.bt-ptab-letter{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bt-active);color:var(--bt-ink);font-size:10px;font-weight:600;line-height:1}
 .bt-ptab-x{flex:none;width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;line-height:1;color:var(--bt-ink-3);opacity:0;pointer-events:none;transition:opacity .12s ease,background-color .12s ease}
 .bt-ptab:hover .bt-ptab-x,.bt-ptab[aria-selected=true] .bt-ptab-x{opacity:1;pointer-events:auto}
 .bt-ptab-x:hover{background:var(--bt-active);color:var(--bt-ink)}

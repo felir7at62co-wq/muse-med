@@ -170,13 +170,12 @@ export function drawerMenuKeys({ bot, room, canBrowse, canTerminal, canFiles }) 
   return [...keys, ...tail]
 }
 
-// Muse: the tab row under a Bot's name, in order: its details, the browser and the data station. Side chat, Terminal, Files and Computer are the top bar's tools (`drawerTools`).
-export function drawerTabs({ bot, room, canBrowse, canData }) {
-  // Muse: a group's drawer opens the same data station as a Bot's; the browser is a Bot's own.
+// Muse: the tab row under a Bot's name, in order: its details and the browser. Side chat, Terminal, Files and Computer are the top bar's tools (`drawerTools`).
+export function drawerTabs({ bot, room, canBrowse }) {
+  // Muse: a group's drawer has its details alone; the browser is a Bot's own.
   if (bot !== true && room !== true) return []
   const keys = ['details']
   if (bot === true && canBrowse === true) keys.push('browser')
-  if (canData === true) keys.push('data')
   return keys
 }
 // Muse: the tool buttons in the capsule beside the gear of a Bot's drawer, in order; Terminal
@@ -189,16 +188,14 @@ export function drawerTools({ bot, canTerminal, computer }) {
   if (computer === true) keys.push('computer')
   return keys
 }
-export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', data: 'Data', computer: 'Computer' }
-// The drawer tab a panel shows: its details unless the state names another row tab, an open
-// terminal (`terminal:<id>`) or data platform (`data:<id>`); a retired destination opens on Details.
-export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:') || tab.startsWith('data:')) ? tab : 'details')
-// Muse: the data platform a drawer tab key names, or null; `data` alone is the platform list.
-export const platformOfTab = tab => (typeof tab === 'string' && tab.startsWith('data:') ? tab.slice('data:'.length) : null)
+export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', computer: 'Computer' }
+// The drawer tab a panel shows: its details unless the state names another row tab or an open
+// terminal (`terminal:<id>`); a retired destination opens on Details.
+export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:')) ? tab : 'details')
 // The open terminal a drawer tab key names, or null; `terminal` alone is the list of them.
 export const terminalOfTab = tab => (typeof tab === 'string' && tab.startsWith('terminal:') ? tab.slice('terminal:'.length) : null)
-// The row tab the Bot's own strip tab goes back to: the list an opened platform or terminal came from.
-export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : platformOfTab(tab) !== null ? 'data' : drawerTabOf(tab))
+// The row tab the Bot's own strip tab goes back to: the list an opened terminal came from.
+export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : drawerTabOf(tab))
 // The cards of a Bot's Terminal tab: every terminal the Host lists for the conversation, then
 // the open tabs whose terminal it has not listed yet. `terminalOf(tab)` is a tab's terminal id.
 export function terminalCards(listed, tabs, terminalOf) {

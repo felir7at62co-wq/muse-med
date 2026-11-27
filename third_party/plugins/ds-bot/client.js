@@ -15659,21 +15659,6 @@ function countCards(state, sessionId, callIds, delta) {
 }
 
 // src/client/team-actions.js
-var LIST_TABS = { data: { key: "dataTabs", list: "data" } };
-function openListTab(state, prefix, id, entry, panelYield) {
-  const { key } = LIST_TABS[prefix];
-  const open = state[key]?.[id] ?? [];
-  const item = { id: entry.id, title: entry.title };
-  const next = open.some((other) => other.id === entry.id) ? open.map((other) => other.id === entry.id ? item : other) : [...open, item];
-  return { ...state, [key]: { ...state[key], [id]: next }, details: id, view: "details", renaming: false, tab: `${prefix}:${entry.id}`, panelYield };
-}
-function closeListTab(state, prefix, id, entryId) {
-  const { key, list } = LIST_TABS[prefix];
-  const open = state[key]?.[id] ?? [];
-  if (!open.some((entry) => entry.id === entryId)) return state;
-  const tabs = { ...state[key], [id]: open.filter((entry) => entry.id !== entryId) };
-  return state.details === id && state.tab === `${prefix}:${entryId}` ? { ...state, [key]: tabs, tab: list } : { ...state, [key]: tabs };
-}
 function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards, heldCards, turnClock, panelFolded }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
   let pastes = 0;
@@ -15736,12 +15721,6 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     },
     // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
     // it; closing the tab in view goes back to its list.
-    openDataPlatform: (id, platform) => {
-      ui2.set((state) => openListTab(state, "data", id, platform, yieldTo(state, "details")));
-    },
-    closeDataPlatform: (id, platformId) => {
-      ui2.set((state) => closeListTab(state, "data", id, platformId));
-    },
     // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.
     // `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
     // and an existing terminal it shows. Closing the tab in view goes back to the terminal list.
@@ -20268,11 +20247,10 @@ function drawerMenuKeys({ bot, room: room2, canBrowse, canTerminal, canFiles }) 
   if (keys.length > 0 && tail.length > 0) keys.push("sep");
   return [...keys, ...tail];
 }
-function drawerTabs({ bot, room: room2, canBrowse, canData }) {
+function drawerTabs({ bot, room: room2, canBrowse }) {
   if (bot !== true && room2 !== true) return [];
   const keys = ["details"];
   if (bot === true && canBrowse === true) keys.push("browser");
-  if (canData === true) keys.push("data");
   return keys;
 }
 function drawerTools({ bot, canTerminal, computer }) {
@@ -20283,11 +20261,10 @@ function drawerTools({ bot, canTerminal, computer }) {
   if (computer === true) keys.push("computer");
   return keys;
 }
-var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", data: "Data", computer: "Computer" };
-var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("data:")) ? tab : "details";
-var platformOfTab = (tab) => typeof tab === "string" && tab.startsWith("data:") ? tab.slice("data:".length) : null;
+var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", computer: "Computer" };
+var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:")) ? tab : "details";
 var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
-var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : platformOfTab(tab) !== null ? "data" : drawerTabOf(tab);
+var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : drawerTabOf(tab);
 function terminalCards(listed, tabs, terminalOf) {
   const tabOf = new Map(tabs.map((tab) => [terminalOf(tab), tab.key]));
   const known = new Set(listed.map((info) => info.id));
@@ -20554,7 +20531,6 @@ var WIDTH_KEY = STORAGE.browserWidth;
 var DEFAULT_WIDTH = 520;
 var DETAILS_WIDTH = 320;
 var DETAILS_MAX = 520;
-var WORKBENCH_WIDTH = 900;
 var MIN_WIDTH = 360;
 var READ_FLASH_MS = 2400;
 var EMPTY_PAGE = { url: "", title: "", favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, excerpt: "" };
@@ -20591,7 +20567,7 @@ var savedWidth = () => {
     return null;
   }
 };
-var widthRange = (view, room2, workbench = false) => view === "browser" || workbench ? [MIN_WIDTH, room2 - MIN_CHAT] : [DETAILS_WIDTH, Math.min(DETAILS_MAX, room2 - MIN_CHAT)];
+var widthRange = (view, room2, free = false) => view === "browser" || free ? [MIN_WIDTH, room2 - MIN_CHAT] : [DETAILS_WIDTH, Math.min(DETAILS_MAX, room2 - MIN_CHAT)];
 var fitWidth = (width, [low, high]) => Math.round(Math.max(low, Math.min(width, high)));
 var shortAddress = (url) => String(url ?? "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
 var tabLabel = (page) => page.title || shortAddress(page.url) || t("New tab");
@@ -20668,7 +20644,7 @@ function menuItemFor(key, actions, subject) {
   }
 }
 var sideTitle = (chat) => chat?.entries?.[0]?.question?.trim() || t("Side chat");
-function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
+function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages((map) => map);
   const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions);
   const wrap = (0, import_react12.useRef)(null);
@@ -20680,8 +20656,7 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
     const box = wrap.current;
     const capsule = ind.current;
     if (!box || !capsule) return void 0;
-    const listed2 = platformOfTab(tab) !== null;
-    const node = view === "details" ? listed2 ? box.querySelector(`[data-list-tab="${CSS.escape(tab)}"]`) : terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`) : box.querySelector(".bt-ptab-bot") : view === "side" ? box.querySelector(`[data-side="${side}"]`) : box.querySelector(`[data-tab="${active}"]`);
+    const node = view === "details" ? terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`) : box.querySelector(".bt-ptab-bot") : view === "side" ? box.querySelector(`[data-side="${side}"]`) : box.querySelector(`[data-tab="${active}"]`);
     if (under.current !== node) {
       if (under.current) watcher.current?.unobserve(under.current);
       under.current = node;
@@ -20692,7 +20667,7 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
       spot.current = null;
       return void 0;
     }
-    if (view === "details" && !listed2 && terminalOfTab(tab) === null) box.scrollLeft = 0;
+    if (view === "details" && !listed && terminalOfTab(tab) === null) box.scrollLeft = 0;
     else node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     const to = { left: node.offsetLeft, right: box.offsetWidth - node.offsetLeft - node.offsetWidth };
     const from = spot.current;
@@ -20734,9 +20709,8 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
     canTerminal: actions.canOpenTerminal?.() === true,
     canFiles: false
   }).map((key) => menuItemFor(key, actions, subject));
-  const shownPlatform = view === "details" ? platformOfTab(tab) : null;
   const shownTerminal = view === "details" ? terminalOfTab(tab) : null;
-  const onBot = view === "details" && shownPlatform === null && shownTerminal === null;
+  const onBot = view === "details" && shownTerminal === null;
   const terminalTab = (entry) => {
     const title = listed.find((info) => info.id === actions.terminalOf(entry))?.title || t("Terminal");
     const end = () => actions.endTerminal(subject, entry.session, { tab: entry.key });
@@ -20768,40 +20742,6 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
         onClick: (event) => {
           event.stopPropagation();
           end();
-        }
-      }, "×")
-    );
-  };
-  const listTab = (prefix, entry, shown, close) => {
-    const key = `${prefix}:${entry.id}`;
-    return (0, import_react12.createElement)(
-      "button",
-      {
-        key,
-        type: "button",
-        role: "tab",
-        "aria-selected": shown === entry.id,
-        "data-list-tab": key,
-        className: "bt-ptab",
-        title: entry.title,
-        onClick: () => onTab(key),
-        onAuxClick: (event) => {
-          if (event.button === 1) {
-            event.preventDefault();
-            close(subject, entry.id);
-          }
-        }
-      },
-      (0, import_react12.createElement)("span", { className: "bt-ptab-letter", "aria-hidden": true }, Array.from(String(entry.title).trim())[0] ?? "·"),
-      (0, import_react12.createElement)("span", { className: "bt-ptab-title" }, entry.title),
-      (0, import_react12.createElement)("span", {
-        className: "bt-ptab-x",
-        role: "button",
-        "aria-label": t("Close tab"),
-        title: t("Close tab"),
-        onClick: (event) => {
-          event.stopPropagation();
-          close(subject, entry.id);
         }
       }, "×")
     );
@@ -20899,7 +20839,6 @@ function PanelStrip({ bot, group, subject, view, tab, platforms, terminals, onTa
         );
       }),
       terminals.map(terminalTab),
-      platforms.map((platform) => listTab("data", platform, shownPlatform, actions.closeDataPlatform)),
       (0, import_react12.createElement)("span", { ref: ind, className: "bt-ptab-ind", "aria-hidden": true })
     ),
     // The `···` and Close stay outside the scrolling tabs, so a narrow panel keeps both.
@@ -21275,7 +21214,7 @@ function ImportCard({ flow, page, busy, onApply, onCancel, onCloseAndImport, onD
     )
   ));
 }
-function BotPanel({ pane, workbench = false, roomy = false, platforms = NO_ENTRIES, terminals = NO_ENTRIES, leaving, room: room2, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
+function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, leaving, room: room2, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
   const bot = roster.byId[pane.id];
   const canBrowse = Boolean(bot && roster.browser === true && actions.browserShow);
   const sideChats = bot ? sideChatsOf(roster, bot.id) : [];
@@ -21295,9 +21234,8 @@ function BotPanel({ pane, workbench = false, roomy = false, platforms = NO_ENTRI
   const [resizing, setResizing] = (0, import_react12.useState)(false);
   const instant = dragging || resizing;
   const [reading, setReading] = (0, import_react12.useState)(false);
-  const wide = view === "details" && workbench;
-  const free = wide || view === "details" && roomy;
-  const panelWidth = fitWidth(wide ? Math.max(width ?? 0, WORKBENCH_WIDTH) : width ?? (view === "browser" || free ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room2, free));
+  const free = view === "details" && roomy;
+  const panelWidth = fitWidth(width ?? (view === "browser" || free ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room2, free));
   (0, import_react12.useLayoutEffect)(() => {
     if (view === "browser" && width === null) setWidth(DEFAULT_WIDTH);
   }, [view, width]);
@@ -21478,7 +21416,7 @@ function BotPanel({ pane, workbench = false, roomy = false, platforms = NO_ENTRI
     for (const name of ends) grip.addEventListener(name, onEnd);
   };
   const group = bot === void 0 ? roster.roomsById[pane.id] : void 0;
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || (bot !== void 0 || group !== void 0) && platforms.length + terminals.length > 0;
+  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || (bot !== void 0 || group !== void 0) && terminals.length > 0;
   const drawerTab = drawerTabOf(pane.tab);
   const openTab = (key) => {
     if (view !== "details") beginSwitch("details");
@@ -21506,7 +21444,7 @@ function BotPanel({ pane, workbench = false, roomy = false, platforms = NO_ENTRI
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? (0, import_react_dom.createPortal)((0, import_react12.createElement)("div", { className: "bt-drag-shield", "aria-hidden": true }), document.body) : null,
-    hasStrip ? (0, import_react12.createElement)(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, platforms, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
+    hasStrip ? (0, import_react12.createElement)(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
     view === "browser" && bot ? (0, import_react12.createElement)(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold }) : view === "side" && sideChat ? (0, import_react12.createElement)("div", { key: `side:${sideChat.id}`, className: "bt-panel-view" }, (0, import_react12.createElement)(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions })) : (0, import_react12.createElement)(
       "div",
       { key: `details:${pane.id}:${pane.renaming ? "rename" : ""}:${pane.tab ?? ""}`, className: "bt-panel-view" },
@@ -21550,7 +21488,6 @@ var BROWSER_CSS = `
 .bt-ptab-globe svg{width:14px;height:14px}
 .bt-ptab-title{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 /* Muse: an open data platform's tab carries its first letter. */
-.bt-ptab-letter{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bt-active);color:var(--bt-ink);font-size:10px;font-weight:600;line-height:1}
 .bt-ptab-x{flex:none;width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;line-height:1;color:var(--bt-ink-3);opacity:0;pointer-events:none;transition:opacity .12s ease,background-color .12s ease}
 .bt-ptab:hover .bt-ptab-x,.bt-ptab[aria-selected=true] .bt-ptab-x{opacity:1;pointer-events:auto}
 .bt-ptab-x:hover{background:var(--bt-active);color:var(--bt-ink)}
@@ -34333,10 +34270,9 @@ function botWaitPreview(rows2) {
 
 // src/client/details-drawer.js
 var import_react47 = require("react");
-var TAB_SLOTS = { data: "bot.drawer.data" };
 var TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon };
 var TERMINAL_SLOT = "bot.drawer.terminal";
-var DRAWER_SLOTS = Object.fromEntries([...Object.values(TAB_SLOTS), TERMINAL_SLOT].map((name) => [name, { kind: "single", scope: "root" }]));
+var DRAWER_SLOTS = { [TERMINAL_SLOT]: { kind: "single", scope: "root" } };
 var NO_TERMINALS2 = [];
 var hostOf3 = (url) => {
   try {
@@ -34750,7 +34686,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
       )
     ];
   }
-  const onDetails = platformOfTab(tab) === null && terminalOfTab(tab) === null;
+  const onDetails = terminalOfTab(tab) === null;
   function pickTool(key) {
     return () => pick2(key)();
   }
@@ -34801,17 +34737,9 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
     if (room2) await run2(actions.updateRoom(room2.id, { name: next }));
   };
   const subtitle = bot ? void 0 : roomSubtitle(room2, roster);
-  const platformId = platformOfTab(tab);
   const fills = (name) => typeof renderSlot === "function" && actions.hasDrawerSlot?.(name) === true;
-  const slot = platformId !== null ? TAB_SLOTS.data : TAB_SLOTS[tab];
-  const hosted = slot !== void 0 && fills(slot);
   const hostsTerminal = fills(TERMINAL_SLOT) && actions.canHostTerminal?.() === true;
-  const tabs = !onDetails ? [] : drawerTabs({
-    bot: bot !== void 0,
-    room: room2 !== void 0,
-    canBrowse: true,
-    canData: fills(TAB_SLOTS.data)
-  });
+  const tabs = !onDetails ? [] : drawerTabs({ bot: bot !== void 0, room: room2 !== void 0, canBrowse: true });
   const elsewhere = {
     side: () => actions.newSideChat(sessionId),
     ...hostsTerminal ? {} : { terminal: () => actions.newTerminal() }
@@ -34897,13 +34825,6 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
         terminalId: terminal.terminalId,
         visible: true,
         replace: () => actions.replaceTerminal(sessionId, part, terminal.key)
-      })) : null,
-      // Muse: a group opens the same libraries; what they hand over goes to the group's message box.
-      (bot || room2) && hosted ? (0, import_react47.createElement)("div", { className: "bt-drawer-hosted" }, renderSlot(slot, {
-        sessionId: part,
-        quote: (text) => actions.quote(part, text),
-        compose: (text) => actions.quote(part, text, { plain: true }),
-        ...slot === TAB_SLOTS.data ? { platform: platformId, openPlatform: (platform) => actions.openDataPlatform(sessionId, platform) } : {}
       })) : null,
       bot && tab === "details" ? [
         waitRows.length === 0 ? null : (0, import_react47.createElement)(
@@ -47041,7 +46962,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     null,
     (0, import_react81.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
-    pane ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(BotPanel, { pane, platforms: ui2.dataTabs?.[pane.id], terminals: ui2.terminalTabs?.[pane.id], workbench: (ui2.view ?? "details") === "details" && /^data:/u.test(String(ui2.drawerTab ?? "")), roomy: String(ui2.drawerTab ?? "").startsWith("terminal:"), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
+    pane ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(BotPanel, { pane, terminals: ui2.terminalTabs?.[pane.id], roomy: String(ui2.drawerTab ?? "").startsWith("terminal:"), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
     ui2.newChat ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(NewChat, { key: `${ui2.newChat}:${ui2.newChatSection ?? ""}`, mode: ui2.newChat, sectionId: ui2.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.palette ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(CommandPalette, { key: ui2.palette.token, start: ui2.palette.query, token: ui2.palette.token, roster, actions, useSessions }), document.body) : null,
     ui2.groupSearch && roster.roomsById[ui2.groupSearch.roomId] ? (0, import_react_dom14.createPortal)((0, import_react81.createElement)(GroupSearch, { key: ui2.groupSearch.token, room: roster.roomsById[ui2.groupSearch.roomId], roster, token: ui2.groupSearch.token, actions }), document.body) : null,

@@ -1,28 +1,6 @@
 import { countCards, heldCardKey } from './sources.js'
 import { noteClientError } from './diagnostics.js'
 
-// Muse: the panel tabs opened from a drawer list, by tab-key prefix: the UI state key holding
-// each panel's open `{ id, title }` entries, and the row tab that lists them.
-const LIST_TABS = { data: { key: 'dataTabs', list: 'data' } }
-
-// Add (or retitle) one entry's tab in the panel that follows `id` and show it.
-function openListTab(state, prefix, id, entry, panelYield) {
-  const { key } = LIST_TABS[prefix]
-  const open = state[key]?.[id] ?? []
-  const item = { id: entry.id, title: entry.title }
-  const next = open.some(other => other.id === entry.id) ? open.map(other => (other.id === entry.id ? item : other)) : [...open, item]
-  return { ...state, [key]: { ...state[key], [id]: next }, details: id, view: 'details', renaming: false, tab: `${prefix}:${entry.id}`, panelYield }
-}
-
-// Remove one entry's tab; when it was in view, the panel goes back to the list it came from.
-function closeListTab(state, prefix, id, entryId) {
-  const { key, list } = LIST_TABS[prefix]
-  const open = state[key]?.[id] ?? []
-  if (!open.some(entry => entry.id === entryId)) return state
-  const tabs = { ...state[key], [id]: open.filter(entry => entry.id !== entryId) }
-  return state.details === id && state.tab === `${prefix}:${entryId}` ? { ...state, [key]: tabs, tab: list } : { ...state, [key]: tabs }
-}
-
 // The actions every window that draws the Bot views shares: dialogs and panels (the `ui`
 // source), requests to the host, and the notes the transcript keeps. The shell around the
 // views adds navigation and its own panels. `after` reads the team again once a request
@@ -81,8 +59,6 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     showDetails: (id, tab = null) => { ui.set(state => ({ ...state, details: id, view: 'details', renaming: false, tab, panelYield: yieldTo(state, 'details') })) },
     // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
     // it; closing the tab in view goes back to its list.
-    openDataPlatform: (id, platform) => { ui.set(state => openListTab(state, 'data', id, platform, yieldTo(state, 'details'))) },
-    closeDataPlatform: (id, platformId) => { ui.set(state => closeListTab(state, 'data', id, platformId)) },
     // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.
     // `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
     // and an existing terminal it shows. Closing the tab in view goes back to the terminal list.

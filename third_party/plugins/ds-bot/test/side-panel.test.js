@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
-import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, platformOfTab, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
+import { drawerMenuKeys, drawerTabOf, drawerTabs, drawerTools, listTabOf, panelHasStrip, stripMenuKeys, terminalCards, terminalOfTab } from '../src/client/side-model.js'
 
 // The strip shows whenever the Bot has a browser tab or a side chat; side chats
 // need no browser bridge, so DSH Web gets them too.
@@ -17,12 +17,12 @@ test('the strip shows with only side chats and no browser', () => {
 
 // Muse: the tab row under a Bot's name, and the round tools beside its gear.
 test('the row holds the details and the browser, then what the plugins and the desktop offer', () => {
-  const all = { bot: true, canBrowse: true, canData: true }
-  assert.deepEqual(drawerTabs(all), ['details', 'browser', 'data'])
+  const all = { bot: true, canBrowse: true }
+  assert.deepEqual(drawerTabs(all), ['details', 'browser'])
   assert.deepEqual(drawerTabs({ bot: true }), ['details'])
   assert.deepEqual(drawerTabs({ ...all, bot: false }), [])
-  // A group opens the data station; the browser stays a Bot's own.
-  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details', 'data'])
+  // A group has its details alone; the browser stays a Bot's own.
+  assert.deepEqual(drawerTabs({ ...all, bot: false, room: true }), ['details'])
   assert.deepEqual(drawerTabs({ room: true }), ['details'])
 })
 
@@ -33,20 +33,11 @@ test('side chat, terminal, files and the computer are tools beside the gear, eac
   assert.deepEqual(drawerTools({ bot: false, canTerminal: true, computer: true }), [])
 })
 
-test('a data tab key names its open platform, and Data stays the row tab while one is open', () => {
-  assert.equal(drawerTabOf('data'), 'data')
-  assert.equal(drawerTabOf('data:hongguo'), 'data:hongguo')
-  assert.equal(platformOfTab('data:hongguo'), 'hongguo')
-  assert.equal(platformOfTab('data'), null)
-  assert.equal(listTabOf('data:fanqie'), 'data')
-})
-
 test('a drawer tab is the details unless the state names a row tab; a retired destination opens on Details', () => {
   assert.equal(drawerTabOf(undefined), 'details')
   assert.equal(drawerTabOf('settings'), 'details')
   assert.equal(drawerTabOf('nope'), 'details')
-  assert.equal(drawerTabOf('data'), 'data')
-  for (const retired of ['assets', 'jingliu', 'jingliu:p1', 'scripts', 'script:42']) assert.equal(drawerTabOf(retired), 'details')
+  for (const retired of ['data', 'data:hongguo', 'assets', 'jingliu', 'jingliu:p1', 'scripts', 'script:42']) assert.equal(drawerTabOf(retired), 'details')
 })
 
 test('a terminal tab key names its open terminal, and the Bot tab goes back to the list it came from', () => {

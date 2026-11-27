@@ -19,7 +19,7 @@ import { TaskBoard } from './task-board.js'
 import { BotComputerCard, ComputerView } from './computer.js'
 import { BotSchedules } from './schedules.js'
 import { t } from './i18n.js'
-import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, platformOfTab, terminalOfTab } from './side-model.js'
+import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, terminalOfTab } from './side-model.js'
 import { TerminalCards } from './terminal-cards.js'
 import { BackgroundAvatar, botBackgroundSources, groupBackgroundSources } from './background-panel.js'
 import { FilesTree } from './files-tree.js'
@@ -27,18 +27,12 @@ import { Elapsed } from './cells.js'
 import { botWaitRows } from './wait-status.js'
 
 // Muse: a row of tabs sits under the Bot's name and each tab's content shows under it: the
-// details, the Bot's browser, the computer, or a slot another plugin fills — the asset library
-// and the data station. Side chat, Terminal and Files are round tools in the top bar; Side chat
-// and Terminal open elsewhere. A data platform opened from its list has a tab of its own in the
-// panel's strip (browser-pane.js) and takes the drawer's whole height. Each slot gets the Bot's
-// current conversation as `sessionId`, and `quote` / `compose` to put a reference or a prepared
-// request into its message box; the data slot also gets the open `platform` (null on the list)
-// and `openPlatform`, which opens one as a tab.
-const TAB_SLOTS = { data: 'bot.drawer.data' }
+// details or the Bot's browser. Side chat, Terminal and Files are round tools in the top bar;
+// Side chat and Terminal open elsewhere, and an open terminal has a tab of its own.
 const TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon }
 // One open terminal, in its own strip tab; the Terminal row tab lists them (terminal-cards.js).
 const TERMINAL_SLOT = 'bot.drawer.terminal'
-export const DRAWER_SLOTS = Object.fromEntries([...Object.values(TAB_SLOTS), TERMINAL_SLOT].map(name => [name, { kind: 'single', scope: 'root' }]))
+export const DRAWER_SLOTS = { [TERMINAL_SLOT]: { kind: 'single', scope: 'root' } }
 const NO_TERMINALS = []
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
@@ -305,8 +299,8 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   const owner = roster.byId[sessionId]
   const part = owner ? currentPart(owner) : sessionId
   const isMainBot = isMainOf(roster, owner?.id)
-  // Muse: the row under the Bot's name picks the tab. The drawer can also open straight on
-  // one, as the sidebar's asset button does, or on an open data platform's own tab.
+  // Muse: the row under the Bot's name picks the tab. The drawer can also open straight on one,
+  // or on an open terminal's own tab.
   const [tab, setTab] = useState(drawerTabOf(startTab))
   useEffect(() => { actions.noteDrawerTab?.(tab) }, [tab])
   const glide = useGlide(tab)
@@ -354,7 +348,7 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
     ]
   }
   // An open data platform or terminal takes the whole drawer; every row tab keeps the Bot's top.
-  const onDetails = platformOfTab(tab) === null && terminalOfTab(tab) === null
+  const onDetails = terminalOfTab(tab) === null
   // A top-bar tool acts as its row tab did; `pick` is declared below and runs at click time.
   function pickTool(key) { return () => pick(key)() }
   const tools = bot ? drawerTools({ bot: true, canTerminal: actions.canOpenTerminal?.() === true, computer: roster.computer?.enabled === true }) : []
@@ -385,15 +379,9 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
     if (room) await run(actions.updateRoom(room.id, { name: next }))
   }
   const subtitle = bot ? undefined : roomSubtitle(room, roster)
-  const platformId = platformOfTab(tab)
   const fills = name => typeof renderSlot === 'function' && actions.hasDrawerSlot?.(name) === true
-  const slot = platformId !== null ? TAB_SLOTS.data : TAB_SLOTS[tab]
-  const hosted = slot !== undefined && fills(slot)
   const hostsTerminal = fills(TERMINAL_SLOT) && actions.canHostTerminal?.() === true
-  const tabs = !onDetails ? [] : drawerTabs({
-    bot: bot !== undefined, room: room !== undefined, canBrowse: true,
-    canData: fills(TAB_SLOTS.data),
-  })
+  const tabs = !onDetails ? [] : drawerTabs({ bot: bot !== undefined, room: room !== undefined, canBrowse: true })
   // Side chat opens in its own place; so does Terminal where no plugin shows terminals in the panel.
   const elsewhere = {
     side: () => actions.newSideChat(sessionId),
@@ -444,11 +432,6 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
       bot && terminal !== undefined && hostsTerminal ? h('div', { key: terminal.key, className: 'bt-drawer-hosted' }, renderSlot(TERMINAL_SLOT, {
         sessionId: terminal.session, tabId: terminal.key, terminalId: terminal.terminalId, visible: true,
         replace: () => actions.replaceTerminal(sessionId, part, terminal.key),
-      })) : null,
-      // Muse: a group opens the same libraries; what they hand over goes to the group's message box.
-      (bot || room) && hosted ? h('div', { className: 'bt-drawer-hosted' }, renderSlot(slot, {
-        sessionId: part, quote: text => actions.quote(part, text), compose: text => actions.quote(part, text, { plain: true }),
-        ...(slot === TAB_SLOTS.data ? { platform: platformId, openPlatform: platform => actions.openDataPlatform(sessionId, platform) } : {}),
       })) : null,
       bot && tab === 'details' ? [
         waitRows.length === 0 ? null : h('div', { key: 'waits' },
