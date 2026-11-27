@@ -194,7 +194,7 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   const resumed = await f.call('video_batch', { action: 'resume', batch_id: started.batch_id, model: 'seedance-2.5' })
   expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
   expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n').slice(0, 4)).toEqual(['续出确认 · 雨夜',
-    `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
+    `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的（这次重出约 ¥5.00）`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
   expect((await done(f, started.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-2', '-2-r1', '-3'])
   await vi.waitFor(() => { expect(f.agent.inbox.nextStep.filter(message => message.source.kind === 'muse-video-batch')).toHaveLength(2) })
@@ -256,4 +256,13 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   expect(notices(opened.inbox)).toHaveLength(1)
   expect(JSON.stringify(notices(opened.inbox)[0]?.content)).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
   expect(notices(f.agent.inbox)).toHaveLength(1)
+})
+
+it('says on the card and in the result that a batch without a price has no spending stop', async () => {
+  const f = await fixture({ saved })
+  f.gateway.client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '缺价', items: [{ fen: null, basis: '缺价' }] })
+  const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 1, 5)] })
+  expect(started).toMatchObject({ state: 'started', view: { estimate: { fen: null, stop_at_fen: null, guard: 'off-unpriced' } } })
+  expect(String(started.guidance)).toContain('spending never stops it')
+  expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason).toContain('预计 价格未知，所以这一批没有超支保护线：只在镜头出错或叫停时停')
 })

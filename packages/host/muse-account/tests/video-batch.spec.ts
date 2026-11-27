@@ -71,7 +71,7 @@ it('prices shots per episode grouped by length, splits estimates of more than 20
   client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '缺价', items: [{ fen: 500, basis: 'x' }, { fen: null, basis: '缺价' }] })
   const unknown = await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [episode('1', [5]), episode('2', [5])] })
-  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced' })
+  expect(unknown.view.estimate).toEqual({ fen: null, yuan: null, state: 'unpriced', stop_at_fen: null, guard: 'off-unpriced' })
   expect(unknown.view.episodes.map(row => row.estimate_fen)).toEqual([500, null])
 })
 
@@ -109,7 +109,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
     audio: true, project: '雨夜', purpose: 'shot', episode: 1 })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
-    estimate: { fen: 2300 } })
+    estimate: { fen: 2300, stop_at_fen: 2760, guard: 'on' } })
   expect(view.stop).toBeUndefined()
   expect(batches.view(start.batch_id, '2').shots).toEqual([
     { shot: '1', seq: 4, state: 'done', job_id: `job-${start.batch_id}-4`, seconds: 4, outputs: [{ ref: `out-${start.batch_id}-4`, sec: 4 }], cost_fen: 400 },
@@ -143,6 +143,8 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
   const told = notify.mock.calls[0]![1]
   expect(told).toContain(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/4 镜。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。`)
+  expect(told).toContain('这一镜扣没扣费还不知道。')
+  expect(view.stop?.cost_fen).toBeNull()
   expect(told).toContain('已花 ¥')
   expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；要换模型就在 resume 里给 model，网关提到的其他模型有 seedance-2.5')
 })
@@ -179,7 +181,10 @@ it('stops when spending passes the estimate by more than the allowed share', asy
   const start = await started(batches, [episode('1', [5, 5, 5])])
   // 1,400 spent and 500 in flight pass 1,500 × 1.2.
   await vi.waitFor(() => { expect(batches.view(start.batch_id).stop?.reason).toBe('over-estimate') })
-  expect(batches.view(start.batch_id).stop?.text).toMatch(/已花 ¥14\.00.*预计 ¥15\.00 的 20%/u)
+  expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, stop_at_fen: 1800, guard: 'on' })
+  // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
+  expect(batches.view(start.batch_id).stop?.text)
+    .toBe('已花 ¥14.00，加上在出的镜头预计 ¥5.00，超过了保护线 ¥18.00（预计 ¥15.00 多 20%）。按已出镜头的实际价推算，整批约 ¥42.00。还有 1 镜没提交。')
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2'])
 })
 
@@ -426,4 +431,23 @@ it('reports done shots without an exact price as partly unpriced', async () => {
   const start = await started(batches, [episode('1', [5])])
   expect((await settled(batches, start.batch_id)).spent).toEqual({ fen: 0, yuan: '0.00', state: 'partly-unpriced' })
   expect(batches.view(start.batch_id, '1').shots?.[0]).not.toHaveProperty('cost_fen')
+})
+
+it('says what a failed shot cost, and what a resume pays again for it', async () => {
+  let failOnce = true
+  const { client } = gateway((key) => {
+    if (!key.endsWith('-1') || !failOnce) return { state: 'done' }
+    failOnce = false
+    return { state: 'failed', cost: { fen: 200, state: 'exact' }, error: { kind: 'upstream', text: '供应商出错。' } }
+  })
+  const { batches, notify } = await setup(client, { concurrency: 1 })
+  const start = await started(batches, [episode('1', [5, 5])])
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'stopped', stop: { reason: 'failed', cost_fen: 200 } })
+  await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
+  expect(notify.mock.calls[0]![1]).toContain('原因：有镜头失败，第 1 集「1」：供应商出错。这一镜扣了 ¥2.00。')
+  const draft = await batches.replan(start.batch_id, {})
+  expect(draft.pending).toMatchObject({ shots: 2, retried: 1, retried_earlier_fen: 200, retried_fen: 500 })
+  await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'done', spent: { fen: 1200 } })
+  expect(batches.view(start.batch_id, '1').shots?.[0]).toMatchObject({ state: 'done', cost_fen: 500, earlier_fen: 200 })
 })

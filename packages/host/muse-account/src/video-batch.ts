@@ -36,7 +36,7 @@ const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), 
 const stop = z.object({
   reason: z.enum(['failed', 'uncertain', 'over-estimate', 'stopped-by-person', 'interrupted']),
   episode: z.string().optional(), shot: z.string().optional(), job_id: jobId.optional(), text: z.string().optional(),
-  hint: z.string().optional(),
+  hint: z.string().optional(), cost_fen: fen.nullable().optional(),
   alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
     .optional(),
 })
@@ -130,6 +130,10 @@ export interface MuseVideoBatchPending {
   readonly estimate_fen: number | null
   /** Shots among them that failed before and are submitted again. */
   readonly retried: number
+  /** What their failed attempts are known to have cost, in fen; a cost the gateway never reported counts as 0. */
+  readonly retried_earlier_fen: number
+  /** Their estimate for this new attempt in fen; null when any of them is unpriced. */
+  readonly retried_fen: number | null
   /**
    * Uncertain shots without a job that a resume sends once more exactly as before, under their original keys. If the gateway
    * never received the first request this becomes that shot's one submission, so it is part of what the person confirms.
@@ -249,6 +253,8 @@ const yuan = (amount: number): string => (amount / 100).toFixed(2)
 const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
 const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
   values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+/** Spending at which a batch with this estimate stops: the estimate and the allowed share above it, in whole fen. */
+const stopLine = (estimate: number, overrun: number): number => Math.floor(estimate * (1 + overrun))
 /** What a shot has cost so far: its job's reported cost and earlier failed attempts. */
 const spentOf = (shot: ShotRecord): number => (shot.cost?.fen ?? 0) + shot.earlier_fen
 /** Gateway text without any link, for a stop reason the person and the model read. */
@@ -271,10 +277,16 @@ function shotRow(shot: ShotRecord): MuseVideoBatchShot {
     ...(shot.outputs === undefined ? {} : { outputs: shot.outputs.map(output => ({ ref: output.ref,
       ...(output.sec === undefined ? {} : { sec: output.sec }) })) }),
     ...(shot.cost?.fen === undefined || shot.cost.fen === null ? {} : { cost_fen: shot.cost.fen }),
+    ...(shot.earlier_fen === 0 ? {} : { earlier_fen: shot.earlier_fen }),
     ...(shot.state === 'uncertain' ? { possibly_charged: true as const } : {}) }
 }
 
-function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
+/**
+ * A batch without its episodes.
+ * @param record - The batch.
+ * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
+ */
+function summary(record: MuseVideoBatchRecord, overrun: number): MuseVideoBatchSummary {
   const all = shotsOf(record).map(entry => entry.shot)
   const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
   const spent = all.reduce((total, shot) => total + spentOf(shot), 0)
@@ -284,7 +296,8 @@ function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
   return {
     batch_id: record.batch_id, state: record.state, project: record.project, params: { ...record.params },
     totals: { episodes: record.episodes.length, ...tally, possibly_charged: tally.uncertain },
-    estimate: { fen: estimate, yuan: estimate === null ? null : yuan(estimate), state: estimate === null ? 'unpriced' : 'estimated' },
+    estimate: { fen: estimate, yuan: estimate === null ? null : yuan(estimate), state: estimate === null ? 'unpriced' : 'estimated',
+      stop_at_fen: estimate === null ? null : stopLine(estimate, overrun), guard: estimate === null ? 'off-unpriced' : 'on' },
     spent: { fen: spent, yuan: yuan(spent), state: running ? 'running' : exact ? 'final' : 'partly-unpriced' },
     ...(record.stop === undefined ? {} : { stop: structuredClone(record.stop) }),
     started_at: record.started_at, finished_at: record.finished_at,
@@ -294,11 +307,12 @@ function summary(record: MuseVideoBatchRecord): MuseVideoBatchSummary {
 /**
  * The read model of one batch record.
  * @param record - The batch.
+ * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
  * @param episode - An episode label whose shots are listed one by one.
  * @returns The view; it carries identifiers and references only.
  */
-function batchView(record: MuseVideoBatchRecord, episode?: string): MuseVideoBatchView {
-  const { totals, ...rest } = summary(record)
+function batchView(record: MuseVideoBatchRecord, overrun: number, episode?: string): MuseVideoBatchView {
+  const { totals, ...rest } = summary(record, overrun)
   const chosen = episode === undefined ? undefined : record.episodes.find(entry => entry.episode === episode)
   if (episode !== undefined && chosen === undefined) throw new MuseGenerationError('invalid-input', `这一批没有「${episode}」这一集。`)
   return { batch_id: rest.batch_id, state: rest.state, project: rest.project, params: rest.params,
@@ -356,8 +370,11 @@ function pendingOf(record: MuseVideoBatchRecord): MuseVideoBatchPending {
   }).filter(episode => episode.shots > 0)
   const queued = shotsOf(record).map(entry => entry.shot).filter(shot => shot.state === 'queued')
   const unread = shotsOf(record).map(entry => entry.shot).filter(readable)
+  const retried = queued.filter(shot => shot.retries > 0)
   return { episodes, shots: queued.length, seconds: round(queued.reduce((total, shot) => total + shot.duration_sec, 0)),
-    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: queued.filter(shot => shot.retries > 0).length,
+    estimate_fen: sumOrNull(queued.map(shot => shot.estimate_fen)), retried: retried.length,
+    retried_earlier_fen: retried.reduce((total, shot) => total + shot.earlier_fen, 0),
+    retried_fen: sumOrNull(retried.map(shot => shot.estimate_fen)),
     read_back: unread.length, read_back_fen: sumOrNull(unread.map(shot => shot.estimate_fen)) }
 }
 
@@ -395,16 +412,19 @@ const episodeWords = (label: string): string => /^\d+$/u.test(label) ? `第 ${la
  * The notice told to the confirming conversation when a batch ends, stops, or was interrupted by a Host stop: what
  * happened and why, what it cost against the estimate, the shots that may have been charged, and what can be done next.
  * @param record - A batch that is done, stopped or interrupted.
+ * @param overrun - Fraction by which spending may pass the estimate before the batch stops.
  * @returns The notice text and its one-line summary.
  */
-function noticeOf(record: MuseVideoBatchRecord): { text: string; summary: string } {
+function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string; summary: string } {
   const all = shotsOf(record).map(entry => entry.shot)
-  const { estimate, spent, totals } = summary(record)
+  const { estimate, spent, totals } = summary(record, overrun)
   const name = `视频批次 ${record.batch_id}${record.project === null ? '' : `（${record.project}）`}`
   const { stop: halted } = record
   const where = halted?.episode === undefined ? '' : `，${episodeWords(halted.episode)}${halted.shot === undefined ? '' : `「${halted.shot}」`}`
   const said = halted?.text === undefined ? '' : `：${halted.text.replace(/[。.!！]+$/u, '')}`
-  const why = halted === undefined ? '' : `原因：${STOP_WORDS[halted.reason]}${where}${said}。`
+  const charged = halted?.cost_fen === undefined ? '' : halted.cost_fen === null ? '这一镜扣没扣费还不知道。'
+    : halted.cost_fen === 0 ? '这一镜没有扣费。' : `这一镜扣了 ¥${yuan(halted.cost_fen)}。`
+  const why = halted === undefined ? '' : `原因：${STOP_WORDS[halted.reason]}${where}${said}。${charged}`
   const head = record.state === 'done' ? `${name}出完了：${all.length} 镜全部完成。`
     : `${name}${record.state === 'interrupted' ? '中断了' : '停了'}：出完 ${totals.done}/${all.length} 镜。${why}`
   const priced = spent.state === 'partly-unpriced' ? '，有镜头未定价，没算进去' : ''
@@ -503,7 +523,7 @@ export class MuseVideoBatches {
    * @throws {MuseGenerationError} `not-found` for an unknown batch, `invalid-input` for an unknown episode.
    */
   view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView {
-    return batchView(this.find(batchId), episode)
+    return batchView(this.find(batchId), this.options.overrun, episode)
   }
 
   /**
@@ -513,7 +533,7 @@ export class MuseVideoBatches {
   list(): MuseVideoBatchSummary[] {
     return [...this.records.values()]
       .sort((left, right) => right.created_at.localeCompare(left.created_at) || right.batch_id.localeCompare(left.batch_id))
-      .slice(0, LIST_LIMIT).map(summary)
+      .slice(0, LIST_LIMIT).map(record => summary(record, this.options.overrun))
   }
 
   /**
@@ -526,7 +546,7 @@ export class MuseVideoBatches {
     const told: MuseVideoBatchRecord[] = []
     for (const record of this.records.values()) {
       if (record.state !== 'interrupted' || record.notified || record.session_id === null || this.live.has(record.batch_id)) continue
-      const notice = noticeOf(record)
+      const notice = noticeOf(record, this.options.overrun)
       if (!deliver(record.session_id, notice.text, notice.summary)) continue
       record.notified = true
       told.push(record)
@@ -665,7 +685,7 @@ export class MuseVideoBatches {
   async quote(draft: MuseVideoBatchDraft): Promise<MuseVideoBatchView> {
     const record = this.commit(draft)
     await this.flush(record)
-    return batchView(record)
+    return batchView(record, this.options.overrun)
   }
 
   /**
@@ -689,7 +709,7 @@ export class MuseVideoBatches {
     delete record.stop
     await this.flush(record)
     this.launch(record, true)
-    return batchView(record)
+    return batchView(record, this.options.overrun)
   }
 
   /**
@@ -722,7 +742,7 @@ export class MuseVideoBatches {
       // A stop sends nothing new: in-flight shots are followed, uncertain shots are left for a confirmed resume to read back.
       if (follow) this.launch(record, false)
     }
-    return batchView(record)
+    return batchView(record, this.options.overrun)
   }
 
   private find(batchId: MuseVideoBatchId): MuseVideoBatchRecord {
@@ -799,7 +819,7 @@ export class MuseVideoBatches {
   }
 
   private draft(record: MuseVideoBatchRecord, base: number | undefined, changes: readonly string[]): MuseVideoBatchDraft {
-    return { view: batchView(record), pending: pendingOf(record), changes, record, base,
+    return { view: batchView(record, this.options.overrun), pending: pendingOf(record), changes, record, base,
       needsFolder: shotsOf(record).some(({ shot }) => shot.state === 'queued' && shot.uploaded === undefined
         && (shot.files.length > 0 || shot.first_frame_file !== undefined)) }
   }
@@ -973,7 +993,8 @@ export class MuseVideoBatches {
         case 'failed': case 'canceled':
           shot.state = 'failed'
           shot.cost = jobCost(job)
-          this.halt(record, { reason: 'failed', ...where, text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
+          this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.fen,
+            text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
             ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
             ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })
           break
@@ -995,10 +1016,17 @@ export class MuseVideoBatches {
     const spent = all.reduce((total, shot) => total + (shot.state === 'done' && shot.cost?.fen === null ? shot.estimate_fen ?? 0 : 0)
       + spentOf(shot), 0)
     const flying = all.reduce((total, shot) => total + (shot.state === 'running' ? shot.estimate_fen ?? 0 : 0), 0)
-    if (spent + flying > estimate * (1 + this.options.overrun)) {
-      this.halt(record, { reason: 'over-estimate',
-        text: `已花 ¥${yuan(spent)}，加上在出的镜头预计 ¥${yuan(flying)}，超过了预计 ¥${yuan(estimate)} 的 ${Math.round(this.options.overrun * 100)}%。` })
-    }
+    const line = stopLine(estimate, this.options.overrun)
+    if (spent + flying <= line) return
+    // The done shots' actual prices against their own estimates, carried to the whole batch.
+    const priced = all.filter(shot => shot.state === 'done' && shot.cost?.state === 'exact' && shot.cost.fen !== null && shot.estimate_fen !== null)
+    const actual = priced.reduce((total, shot) => total + (shot.cost?.fen ?? 0), 0)
+    const planned = priced.reduce((total, shot) => total + (shot.estimate_fen ?? 0), 0)
+    const projected = planned === 0 ? '' : `按已出镜头的实际价推算，整批约 ¥${yuan(Math.round(estimate * actual / planned))}。`
+    const left = all.filter(shot => shot.state === 'queued').length
+    this.halt(record, { reason: 'over-estimate',
+      text: `已花 ¥${yuan(spent)}，加上在出的镜头预计 ¥${yuan(flying)}，超过了保护线 ¥${yuan(line)}（预计 ¥${yuan(estimate)} 多 `
+        + `${Math.round(this.options.overrun * 100)}%）。${projected}还有 ${left} 镜没提交。` })
   }
 
   /** End a batch with nothing in flight, write it, and tell the confirming conversation once. */
@@ -1014,7 +1042,7 @@ export class MuseVideoBatches {
     this.live.delete(record.batch_id)
     await this.flush(record)
     if (record.notified || record.session_id === null) return
-    const notice = noticeOf(record)
+    const notice = noticeOf(record, this.options.overrun)
     try {
       record.notified = await this.options.notify(record.session_id, notice.text, notice.summary)
     } catch (error) {

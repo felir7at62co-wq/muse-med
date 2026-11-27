@@ -120,6 +120,7 @@ it('asks the spending rule once with the whole batch price and submits each item
   expect(f.client.submit.mock.calls.map(call => [call[0], call[1], call[3]])).toEqual([['image', 'props-1', true], ['image', 'props-2', true]])
   expect(f.client.submit.mock.calls[1]![2]).toMatchObject({ prompt: '火车票，白底', ratio: '3:4', count: 2 })
   expect(result).toMatchObject({ state: 'submitted', fen: 100, carded: true, jobs: [{ index: 1, job_id: 'job-1' }, { index: 2, job_id: 'job-2' }] })
+  expect(result.summary).toBe('共 2 条；受理 2 条，报价 ¥1.00；2 条还在出')
 })
 
 it('treats an unknown price as unknown, stops when the owner does not confirm, and prices without spending on quote', async () => {
@@ -158,12 +159,14 @@ it('says which items were refused before submission, what the accepted ones cost
     jobs: [{ job_id: 'job-1' }, { index: 2, code: 'quota-exhausted', reason: '本月额度已用完' }, { index: 3, code: 'quota-exhausted' }] })
   expect((partial.jobs as object[]).some(item => 'guidance' in item)).toBe(false)
   expect(String(partial.guidance)).toContain('without charging them again')
+  expect(partial.summary).toBe('共 3 条；受理 1 条，报价 ¥0.10；2 条没提交、没扣钱；1 条还在出')
   f.client.submit.mockReset().mockRejectedValue(new MuseGenerationError('upstream-unavailable', '供应商暂时不可用', undefined, 'muse-image'))
   const failed = await f.call('video_upscale', { request_id: 'u', source: 'out-1' })
   expect(failed).toMatchObject({ state: 'failed', accepted: 0, of: 1, accepted_fen: 0, not_submitted: [1],
     jobs: [{ code: 'upstream-unavailable', reason: '供应商暂时不可用', hint: 'muse-image' }],
     failures: { 'upstream-unavailable': expect.stringContaining('muse-image picks a working channel itself') as string } })
   expect(String(failed.guidance)).toMatch(/^No item was accepted and nothing was charged\./u)
+  expect(failed.summary).toBe('共 1 条；1 条没提交、没扣钱')
   expect(String(failed.guidance)).not.toContain('A finished item')
 })
 
@@ -351,7 +354,8 @@ it('says in one line when the gateway changed image channels, what that means fo
   const made = await f.call('image_generate', { request_id: 'cover', items: [{ prompt: '海报底图' }] })
   expect(made).toMatchObject({ jobs: [{ job_id: 'job-7', result: { state: 'done', model: 'gpt-image-2.5-sunburst', notes: [
     '实际用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）',
-    expect.stringContaining('generation_job models') as string, '本次花费 ¥0.40（按张）'] } }] })
+    expect.stringContaining('generation_job models') as string, '本次花费 ¥0.40（按张），比报价 ¥0.45 少 ¥0.05'] } }] })
+  expect(made.summary).toBe('共 1 条；受理 1 条，报价 ¥0.45；出完 1 条，花费 ¥0.40（这几条报价 ¥0.45）')
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes).toHaveLength(3)
   f.client.job.mockResolvedValue({ ...switched, attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'timeout', possible_double_charge: true }] })
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes)

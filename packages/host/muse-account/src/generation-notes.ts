@@ -39,18 +39,24 @@ export function switchNote(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'mode
   return `没有出${job.kind === 'image' ? '图' : '结果'}：试过 ${before}${after}${charged}`
 }
 
+const yuanText = (fen: number): string => (fen / 100).toFixed(2)
+
 /**
  * The cost of this job in one line, or nothing when the gateway gave no cost.
  * @param job - A job read from the gateway.
- * @returns For example 「本次花费 ¥0.40（按张）」; an estimate or an unpriced job says so.
+ * @param quoted - The quote this job was submitted with, when the caller knows it.
+ * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; an estimate or an unpriced job says so.
  */
-export function costNote(job: Pick<MuseGenerationJob, 'cost'>): string | undefined {
+export function costNote(job: Pick<MuseGenerationJob, 'cost'>, quoted?: number | null): string | undefined {
   const { cost } = job
   if (cost === undefined) return undefined
   const basis = cost.basis === undefined || cost.basis === '' ? '' : `（${cost.basis}）`
-  const amount = cost.yuan ?? (cost.fen === null ? null : (cost.fen / 100).toFixed(2))
+  const amount = cost.yuan ?? (cost.fen === null ? null : yuanText(cost.fen))
   if (cost.state === 'unpriced' || amount === null) return `本次花费未定价${basis}`
-  return cost.state === 'exact' ? `本次花费 ¥${amount}${basis}` : `本次预计 ¥${amount}，还没结算${basis}`
+  if (cost.state !== 'exact') return `本次预计 ¥${amount}，还没结算${basis}`
+  const versus = quoted === undefined || quoted === null || cost.fen === null || cost.fen === quoted ? ''
+    : `，比报价 ¥${yuanText(quoted)} ${cost.fen > quoted ? '多' : '少'} ¥${yuanText(Math.abs(cost.fen - quoted))}`
+  return `本次花费 ¥${amount}${basis}${versus}`
 }
 
 /**
@@ -58,9 +64,11 @@ export function costNote(job: Pick<MuseGenerationJob, 'cost'>): string | undefin
  * repeating a failed job's request does, and the cost.
  * @param job - A job read from the gateway.
  * @param imageModel - The image model sent when a call names none.
+ * @param quoted - The quote this job was submitted with, when the caller knows it.
  * @returns The notes in reading order; empty when there is nothing to say.
  */
-export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost'>, imageModel: string): string[] {
+export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost'>, imageModel: string,
+  quoted?: number | null): string[] {
   const switched = switchNote(job)
   const follow = switched !== undefined && job.kind === 'image' && job.state === 'done'
     ? `之后不点名模型的出图（用 ${imageModel}）会先从 ${String(job.model)} 开始，同一组图可能出自不同模型；`
@@ -70,7 +78,7 @@ export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model'
   const again = job.state === 'failed' || job.state === 'canceled'
     ? '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id'
     : undefined
-  return [switched, follow, again, costNote(job)].filter((note): note is string => note !== undefined)
+  return [switched, follow, again, costNote(job, quoted)].filter((note): note is string => note !== undefined)
 }
 
 /**

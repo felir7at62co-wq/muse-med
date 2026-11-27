@@ -277,6 +277,8 @@ export interface MuseVideoBatchStop {
   readonly text?: string | undefined
   readonly hint?: string | undefined
   readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
+  /** For a failed shot, what it cost in fen as the gateway reported it: 0 when nothing was charged, null when unknown. */
+  readonly cost_fen?: number | null | undefined
 }
 
 /** Shot counts by progress, with the seconds they add up to. */
@@ -307,8 +309,21 @@ export interface MuseVideoBatchShot {
   readonly outputs?: ReadonlyArray<{ readonly ref: MuseGenerationRef; readonly sec?: number | undefined }> | undefined
   /** Actual cost when the gateway reported one. */
   readonly cost_fen?: number | undefined
+  /** Known cost of this shot's earlier failed attempts, present when it is above 0. */
+  readonly earlier_fen?: number | undefined
   /** Set on every uncertain shot: the gateway may have accepted and charged it although its result is not known. */
   readonly possibly_charged?: true | undefined
+}
+
+/** A batch's estimate and the spending line it stops at. */
+export interface MuseVideoBatchEstimate {
+  readonly fen: number | null
+  readonly yuan: string | null
+  readonly state: 'estimated' | 'unpriced'
+  /** Spending, counting the estimate of shots in flight, past which the batch stops; null without an estimate. */
+  readonly stop_at_fen?: number | null | undefined
+  /** `off-unpriced` when the batch has no estimate, so spending never stops it. */
+  readonly guard?: 'on' | 'off-unpriced' | undefined
 }
 
 /**
@@ -323,7 +338,7 @@ export interface MuseVideoBatchView {
   readonly params: MuseVideoBatchParams
   readonly episodes: readonly MuseVideoBatchEpisode[]
   readonly totals: MuseVideoBatchCounts & { readonly episodes: number; readonly possibly_charged: number }
-  readonly estimate: { readonly fen: number | null; readonly yuan: string | null; readonly state: 'estimated' | 'unpriced' }
+  readonly estimate: MuseVideoBatchEstimate
   readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
   readonly stop?: MuseVideoBatchStop | undefined
   readonly started_at: string

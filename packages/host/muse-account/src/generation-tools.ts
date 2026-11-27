@@ -405,6 +405,12 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
   return false
 }
 
+/** A job image_generate saw finish while it waited, and the result row it reports for that item. */
+interface Settled {
+  readonly job: MuseGenerationJob
+  readonly result: object
+}
+
 /** One item of a submitting call as run() reports it: accepted with a job ID, or failed with a code and its guidance. */
 interface Submitted {
   readonly index: number
@@ -413,30 +419,58 @@ interface Submitted {
   readonly guidance?: string | undefined
 }
 
+/** The sum of some amounts in fen, or null when any is unknown. */
+const sum = (values: ReadonlyArray<number | null>): number | null =>
+  values.includes(null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+
+/**
+ * One Chinese line counting a submitting call's items: accepted and their quote, refused, uncertain, and for images what
+ * finished while the call waited, with its actual cost against the quote of the same items.
+ */
+function tally(of: number, accepted: readonly Submitted[], acceptedFen: number | null, refused: number, uncertain: number,
+  priced: ReadonlyArray<{ fen: number | null }>, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number): string {
+  const parts = [`共 ${of} 条`]
+  if (accepted.length > 0) parts.push(`受理 ${accepted.length} 条，报价 ${yuan(acceptedFen)}`)
+  if (refused > 0) parts.push(`${refused} 条没提交、没扣钱`)
+  if (uncertain > 0) parts.push(`${uncertain} 条不确定是否受理`)
+  if (finished !== undefined && accepted.length > 0) {
+    const made = [...finished.entries()].filter(([, settled]) => settled.job.state === 'done')
+    if (made.length > 0) {
+      const spent = sum(made.map(([, settled]) => settled.job.cost?.fen ?? null))
+      const quoted = sum(made.map(([index]) => priced[index]?.fen ?? null))
+      parts.push(`出完 ${made.length} 条，花费 ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
+    }
+    if (finished.size > made.length) parts.push(`${finished.size - made.length} 条没出结果`)
+    const open = accepted.length - finished.size
+    if (open > 0) parts.push(waitMs === 0 ? `${open} 条还在出` : `${open} 条等了 ${Math.round(waitMs / 1000)} 秒还在出`)
+  }
+  return parts.join('；')
+}
+
 /**
  * The result of one submitting call: how many items the gateway accepted and their quote, which items were refused
  * before submission and which may have been accepted, each failure's guidance once, and what the agent can do next.
  */
 function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen: number | null }>, total: number | null,
-  carded: boolean, finished: ReadonlyMap<number, object>): object {
+  carded: boolean, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number): object {
   const accepted = outcomes.filter(item => item.job_id !== undefined)
   const uncertain = outcomes.flatMap(item => item.code === 'uncertain' ? [item.index] : [])
   const refused = outcomes.flatMap(item => item.job_id === undefined && item.code !== 'uncertain' ? [item.index] : [])
-  const fens = accepted.map(item => priced[item.index - 1]?.fen ?? null)
-  const acceptedFen = fens.includes(null) ? null : fens.reduce<number>((sum, fen) => sum + (fen ?? 0), 0)
+  const acceptedFen = sum(accepted.map(item => priced[item.index - 1]?.fen ?? null))
   // Each distinct failure is explained once; the items keep their code, the gateway's sentence and any hint or alternatives.
   const failures = new Map<string, string>()
   const jobs = outcomes.map(({ guidance, ...item }, index) => {
     if (item.code !== undefined && guidance !== undefined && !failures.has(item.code)) failures.set(item.code, guidance)
-    const result = finished.get(index)
-    return result === undefined ? item : { ...item, result }
+    const settled = finished?.get(index)
+    return settled === undefined ? item : { ...item, result: settled.result }
   })
   const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
   const guidance = [SUBMITTED[state],
     refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
     uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW]
-  return { state, accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
+  return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
+    accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
     ...(refused.length === 0 ? {} : { not_submitted: refused }), ...(uncertain.length === 0 ? {} : { uncertain }),
     jobs, ...(failures.size === 0 ? {} : { failures: Object.fromEntries(failures) }),
     guidance: guidance.filter(text => text !== '').join(' ') }
@@ -513,8 +547,8 @@ export function mountMuseGenerationTools(ctx: Context,
         return { index: index + 1, request_id: key, ...generationFailure(error) }
       }
     })
-    const finished = operation === 'image' ? await settle(exec, outcomes) : new Map<number, object>()
-    return generationResult(submission(outcomes, priced, total, decision.carded, finished))
+    const finished = operation === 'image' ? await settle(exec, outcomes, priced) : undefined
+    return generationResult(submission(outcomes, priced, total, decision.carded, finished, options.imageWaitMs))
   }
 
   /**
@@ -522,9 +556,9 @@ export function mountMuseGenerationTools(ctx: Context,
    * at the deadline is left for generation_job get. A failed read is tried again at the next interval.
    * @returns Finished results by item index: state, the model that made it, outputs, cost and notes.
    */
-  async function settle(exec: ToolRunContext,
-    outcomes: ReadonlyArray<{ readonly job_id?: MuseGenerationJobId }>): Promise<Map<number, object>> {
-    const finished = new Map<number, object>()
+  async function settle(exec: ToolRunContext, outcomes: ReadonlyArray<{ readonly job_id?: MuseGenerationJobId }>,
+    priced: ReadonlyArray<{ readonly fen: number | null }>): Promise<Map<number, Settled>> {
+    const finished = new Map<number, Settled>()
     const open = new Map(outcomes.flatMap((item, index) => item.job_id === undefined ? [] : [[index, item.job_id] as const]))
     const deadline = Date.now() + options.imageWaitMs
     while (open.size > 0 && Date.now() < deadline) {
@@ -535,11 +569,11 @@ export function mountMuseGenerationTools(ctx: Context,
         catch (_error) { exec.signal.throwIfAborted(); continue }
         if (job.state === 'queued' || job.state === 'running') continue
         open.delete(index)
-        const notes = jobNotes(job, options.imageModel)
-        finished.set(index, { state: job.state, ...(job.model === undefined || job.model === null ? {} : { model: job.model }),
-          outputs: job.outputs, ...(job.cost === undefined ? {} : { cost: job.cost }),
-          ...(job.error === undefined ? {} : { error: job.error }),
-          ...(notes.length === 0 ? {} : { notes }) })
+        const notes = jobNotes(job, options.imageModel, priced[index]?.fen)
+        finished.set(index, { job, result: { state: job.state,
+          ...(job.model === undefined || job.model === null ? {} : { model: job.model }), outputs: job.outputs,
+          ...(job.cost === undefined ? {} : { cost: job.cost }), ...(job.error === undefined ? {} : { error: job.error }),
+          ...(notes.length === 0 ? {} : { notes }) } })
       }
     }
     return finished
