@@ -15,7 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_search and data_station_requeue` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member` | - | Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. |
+| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_search and data_station_requeue` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -169,6 +169,32 @@ Source: [`packages/host/muse-account/src/data-tools.ts`](../packages/host/muse-a
 
 Source: [`packages/host/muse-account/src/douyin-tools.ts`](../packages/host/muse-account/src/douyin-tools.ts)
 
+### `muse_feedback_download`
+
+Download one attachment from the Muse feedback inbox into the current workspace when the user asks for it. Uses the signed-in account's inbox access and returns a local path and file metadata.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "The 32-character lowercase hexadecimal feedback receipt ID."
+    },
+    "index": {
+      "type": "integer",
+      "description": "Zero-based index of the attachment in the feedback entry, 0–2."
+    }
+  },
+  "required": [
+    "id",
+    "index"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
+
 ### `muse_feedback_status`
 
 Read the current status and maintainer reply for a Muse feedback receipt owned by the signed-in account. This does not submit feedback, change its state, or access other users' reports. Resolved describes the inbox status; report the maintainer reply without inventing a released version.
@@ -235,7 +261,7 @@ Submit a product problem or suggestion to the Muse feedback inbox when the user 
 
 Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member.
+Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member.
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

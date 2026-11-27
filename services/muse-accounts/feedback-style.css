@@ -43,7 +43,7 @@ body.feedback-app .attachment-picker { position: relative; margin: 0; padding: 7
 body.feedback-app .attachment-picker:focus-within { outline: 2px solid #9e97ed; outline-offset: 3px; }
 .attachment-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .attachment-picker:has(:disabled) { opacity: .48; }
-#attachment-summary { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fb-muted); font-size: 12px; }
+#attachment-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; max-width: min(180px, 100%); overflow: hidden; overflow-wrap: anywhere; color: var(--fb-muted); font-size: 12px; }
 body.feedback-app #clear-attachments { padding: 4px 7px; border-color: transparent; }
 .compose-actions #submit { flex-shrink: 0; }
 .privacy { margin: 8px 0 0; color: var(--fb-muted); font-size: 11px; overflow-wrap: anywhere; }
@@ -85,9 +85,11 @@ body.feedback-app .fb-row:has(.feedback-detail[open]) h3 { display: block; }
 .feedback-detail[open] > summary::after { transform: rotate(180deg); }
 .feedback-detail-content { padding-top: 16px; }
 .item-body { white-space: pre-wrap; font-size: 13px; line-height: 1.9; margin: 0; color: var(--fb-text); padding: 16px; background: var(--site-subtle, #f4f5f7); border-radius: 9px; }
-.screenshots { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-.screenshots a { font-size: 11px; color: var(--fb-accent); }
-.screenshots img { display: block; width: 92px; height: 70px; object-fit: cover; border: 1px solid var(--fb-border); border-radius: 7px; margin-bottom: 4px; }
+.feedback-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.feedback-attachments li { min-width: 0; max-width: 100%; }
+body.feedback-app .feedback-attachments a { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 8px; border: 1px solid var(--fb-border); border-radius: 9px; font-size: 12px; color: var(--fb-accent); overflow-wrap: anywhere; }
+body.feedback-app .feedback-attachments a:hover { background: var(--fb-bg); text-decoration: underline; }
+.feedback-attachments img { display: block; width: 92px; height: 70px; object-fit: cover; border: 1px solid var(--fb-border); border-radius: 7px; }
 .response { margin-top: 16px; padding: 14px 16px; border-left: 3px solid #82b49d; border-radius: 0 8px 8px 0; background: var(--site-subtle, #f4f5f7); color: #527864; font-size: 12px; white-space: pre-wrap; }
 .response strong { display: block; margin-bottom: 4px; font-size: 11px; }
 .admin-editor { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--fb-border); }

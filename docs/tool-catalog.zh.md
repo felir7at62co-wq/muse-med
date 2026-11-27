@@ -19,7 +19,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search 与 data_station_requeue 所需的账号源站数据站 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写） | - | Muse 桌面端常驻提供反馈提交和回执状态查询。仅支持当前登录账号提交和查看本人反馈，不开放管理员能力。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。 |
+| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search 与 data_station_requeue 所需的账号源站数据站 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写） | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -173,6 +173,32 @@
 
 来源：[`packages/host/muse-account/src/douyin-tools.ts`](../packages/host/muse-account/src/douyin-tools.ts)
 
+### `muse_feedback_download`
+
+按用户请求，将 Muse 意见箱的一份附件下载到当前工作区。工具沿用登录账号的意见箱权限，并返回本地路径和文件信息。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "The 32-character lowercase hexadecimal feedback receipt ID."
+    },
+    "index": {
+      "type": "integer",
+      "description": "Zero-based index of the attachment in the feedback entry, 0–2."
+    }
+  },
+  "required": [
+    "id",
+    "index"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
+
 ### `muse_feedback_status`
 
 读取当前登录账号本人反馈回执的处理状态与维护者回复。不会提交反馈、改变状态或访问其他用户的反馈。resolved 仅表示意见箱中的状态；应转述维护者回复，不得编造已发布的版本。
@@ -239,7 +265,7 @@
 
 来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse 桌面端常驻提供反馈提交和回执状态查询。仅支持当前登录账号提交和查看本人反馈，不开放管理员能力。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。
+Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

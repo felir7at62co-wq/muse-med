@@ -257,6 +257,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-muse-account',
     dir: 'muse-account',
     source: {
+      muse_feedback_download: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_submit: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_status: 'packages/host/muse-account/src/feedback-tools.ts',
       douyin_download: 'packages/host/muse-account/src/douyin-tools.ts',
@@ -264,14 +265,15 @@ const TOOL_PACKAGES: ToolPackage[] = [
       data_station_requeue: 'packages/host/muse-account/src/data-tools.ts',
     },
     requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search and data_station_requeue'],
-    writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member'],
+    writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member'],
     mount(ctx) {
+      // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
+      const defaults = MuseAccountConfig({ baseUrl: 'https://muse.invalid' })
       mountMuseFeedbackTools(ctx, {
         submit: () => Promise.reject(new Error('Catalog collection cannot submit feedback')),
         get: () => Promise.reject(new Error('Catalog collection cannot query feedback')),
-      })
-      // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
-      const defaults = MuseAccountConfig({ baseUrl: 'https://muse.invalid' })
+        download: () => Promise.reject(new Error('Catalog collection cannot download feedback attachments')),
+      }, { timeoutMs: defaults.requestTimeoutMs, graceMs: defaults.mediaCommandGraceMs })
       mountMuseDouyinTools(ctx, { run: () => Promise.reject(new Error('Catalog collection cannot reach the data station')) },
         { maxWaitSeconds: defaults.douyinMaxWaitSeconds, pollIntervalMs: defaults.douyinPollIntervalMs })
       const offline = () => Promise.reject(new Error('Catalog collection cannot reach the data station'))
@@ -279,7 +281,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
         { pageSize: defaults.dataSearchPageSize })
       return Promise.resolve()
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member.',
+    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',

@@ -11,6 +11,31 @@ test('feedback HTTP authenticates, fences ownership/CSRF and exports only to adm
  assert.match(html,/<form[^>]*id="feedback-form"[^>]*method="post"/);
  assert.match(html,/<button[^>]*id="submit"[^>]*disabled[^>]*>/);
  const submitted=await req('/api/muse.feedback',alice,{method:'POST',body:JSON.stringify({title:'页面问题',category:'bug',body:'<script>坏内容</script>'})});assert.equal(submitted.status,201);const item=await submitted.json();
+ assert.match(html,/添加文件/);
+ const log=Buffer.from('INFO feedback composer validation\n');
+ const fileName="诊断 日志 100%'(验证).log";
+ const logReport=await req('/api/muse.feedback',alice,{method:'POST',body:JSON.stringify({
+  title:'日志验证',category:'other',body:'附上日志',
+  attachments:[{name:fileName,type:'text/html',data:log.toString('base64')}],
+ })});
+ assert.equal(logReport.status,201);
+ const withLog=await logReport.json();
+ assert.equal(withLog.status,'new');
+ assert.deepEqual(withLog.attachments,[{name:fileName,type:'application/octet-stream',size:log.length,file:'0.bin'}]);
+ const attachmentPath='/api/muse.feedback/'+withLog.id+'/attachments/0';
+ for(const cookie of [alice,admin]){
+  const file=await req(attachmentPath,cookie);
+  assert.equal(file.status,200);
+  assert.equal(file.headers.get('content-type'),'application/octet-stream');
+  assert.equal(file.headers.get('x-content-type-options'),'nosniff');
+  assert.match(file.headers.get('content-security-policy'),/sandbox/);
+  const disposition=file.headers.get('content-disposition');
+  assert.match(disposition,/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
+  assert.equal(decodeURIComponent(disposition.split("UTF-8''")[1]),fileName);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()),log);
+ }
+ assert.equal((await req(attachmentPath,bob)).status,404);
+ assert.equal((await fetch(base+attachmentPath,{redirect:'manual'})).status,303);
  assert.equal((await req('/api/muse.feedback/'+item.id,bob)).status,404);assert.equal((await(await req('/api/muse.feedback',bob)).json()).total,0);
  assert.equal((await req('/api/muse.feedback/export',bob)).status,403);assert.equal((await req('/api/muse.feedback/export',admin)).status,200);
  assert.equal((await req('/api/muse.feedback/'+item.id,alice,{method:'PATCH',body:'{}'})).status,403);

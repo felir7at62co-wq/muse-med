@@ -14,6 +14,8 @@ const cookie = '__Host-muse=feedback-snapshot-only'
 const username = 'feedback-fixture'
 const receiptId = '81000000000040008000000000000001'
 const lostReceiptId = '81000000000040008000000000000002'
+const logReceiptId = '81000000000040008000000000000003'
+const logBytes = Buffer.from('startup: fixture diagnostic line\n')
 
 /** Loader identity for the recorded feedback-tool conversation. */
 export const name = 'snapshot-muse-feedback-tools'
@@ -28,7 +30,7 @@ export const inject = ['llm', 'tools', 'sessions', 'sessionProjections', 'agentD
 export async function apply(ctx) {
   const home = await mkdtemp(join(tmpdir(), 'muse-feedback-snapshot-'))
   ctx.effect(() => () => rm(home, { recursive: true, force: true }))
-  let baseUrl, rejected, active
+  let baseUrl, rejected, active, downloadReads = 0
   const writes = [], reads = [], records = new Map(), visibleResults = new Set()
   await applyLoopbackServerEffect(ctx, { label: 'snapshot-muse-feedback-gateway', onCleanup() {},
     onListening: address => { baseUrl = `http://127.0.0.1:${address.port}` },
@@ -81,6 +83,20 @@ export async function apply(ctx) {
             reads.push(receiptId)
             send(200, { ...record, revision: 2, status: 'reviewing', reply: '已复现，正在处理' }); return
           }
+          if (request.url === `/api/muse.feedback/${logReceiptId}` && request.method === 'GET') {
+            send(200, { id: logReceiptId, attachments: [
+              { name: 'muse-startup.log', type: 'application/octet-stream', size: logBytes.length, file: '0.bin' },
+            ] })
+            return
+          }
+          if (request.url === `/api/muse.feedback/${logReceiptId}/attachments/0` && request.method === 'GET') {
+            downloadReads += 1
+            response.writeHead(200, {
+              'content-type': 'application/octet-stream', 'content-length': logBytes.length,
+            })
+            response.end(logBytes)
+            return
+          }
           throw Error(`Unexpected feedback snapshot request: ${request.method} ${request.url}`)
         } catch (error) {
           rejected = error
@@ -97,7 +113,9 @@ export async function apply(ctx) {
     const names = options.tools.map(tool => tool.name)
     assert.ok(names.includes('muse_feedback_submit'), 'The feedback submit tool must reach the model')
     assert.ok(names.includes('muse_feedback_status'), 'The feedback status tool must reach the model')
+    assert.ok(names.includes('muse_feedback_download'), 'The feedback download tool must reach the model')
     assert.ok(!JSON.stringify(options.messages).includes(cookie))
+    assert.ok(!JSON.stringify(options.messages).includes(logBytes.toString().trim()))
     for (const message of options.messages) {
       if (message.role !== 'tool') continue
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -112,6 +130,12 @@ export async function apply(ctx) {
         assert.ok(text.includes('unconfirmed'))
         assert.ok(!text.includes(lostReceiptId), 'A lost response cannot expose an invented confirmed receipt')
         visibleResults.add(message.toolCallId)
+      } else if (message.toolCallId === 'call_feedback_5') {
+        const result = JSON.parse(text)
+        assert.equal(result.state, 'downloaded')
+        assert.equal(result.path, `feedback-${logReceiptId}-0.log`)
+        assert.equal(result.bytes, logBytes.length)
+        visibleResults.add(message.toolCallId)
       }
     }
     yield* next()
@@ -121,17 +145,18 @@ export async function apply(ctx) {
     const events = agent.session.snapshotEvents()
     const calls = events.filter(event => event.type === 'tool/call')
     assert.deepEqual(calls.map(event => event.data.name), [
-      'muse_feedback_submit', 'muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_submit',
+      'muse_feedback_submit', 'muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_submit', 'muse_feedback_download',
     ])
     assert.equal(writes.length, 3)
     assert.equal(reads.length, 1)
     assert.equal(records.size, 2)
-    assert.equal(visibleResults.size, 4)
+    assert.equal(visibleResults.size, 5)
+    assert.equal(downloadReads, 1)
     assert.deepEqual(writes[0], writes[1])
     assert.equal(writes[2].title, '测试回执丢失')
     assert.ok(!JSON.stringify(events).includes(cookie))
     await writeFile(join(process.cwd(), 'feedback-proof.json'), JSON.stringify({
-      submissions: writes.length, records: records.size, statusReads: reads.length,
+      submissions: writes.length, records: records.size, statusReads: reads.length, attachmentDownloads: downloadReads,
       duplicateReused: writes[0].requestId === writes[1].requestId,
       lostResponseSavedOnce: [...records.values()].filter(item => item.id === lostReceiptId).length === 1,
       diagnosticsIncluded: false, credentialsLogged: false,

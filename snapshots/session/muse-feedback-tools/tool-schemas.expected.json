@@ -203,6 +203,27 @@
       }
     },
     {
+      "name": "muse_feedback_download",
+      "description": "Download one attachment from the Muse feedback inbox into the current workspace when the user asks for it. Uses the signed-in account's inbox access and returns a local path and file metadata.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The 32-character lowercase hexadecimal feedback receipt ID."
+          },
+          "index": {
+            "type": "integer",
+            "description": "Zero-based index of the attachment in the feedback entry, 0–2."
+          }
+        },
+        "required": [
+          "id",
+          "index"
+        ]
+      }
+    },
+    {
       "name": "muse_feedback_status",
       "description": "Read the current status and maintainer reply for a Muse feedback receipt owned by the signed-in account. This does not submit feedback, change its state, or access other users' reports. Resolved describes the inbox status; report the maintainer reply without inventing a released version.",
       "parameters": {

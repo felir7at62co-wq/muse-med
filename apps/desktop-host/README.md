@@ -123,7 +123,7 @@ The [Feishu migration helper](src/feishu-migration.ts) resolves a previous `acti
 
 ## Session tool discovery
 
-The resident `muse_feedback_submit` and `muse_feedback_status` tools use the signed-in Muse account and existing central inbox. Submission returns a confirmed receipt or an explicit uncertain outcome; status queries remain limited to the account's own feedback. See [Muse account feedback](../../packages/host/muse-account/README.md).
+The resident `muse_feedback_submit` and `muse_feedback_status` tools use the signed-in Muse account and existing central inbox. Submission returns a confirmed receipt or an explicit uncertain outcome. Status queries apply to the account’s own feedback. Tool discovery makes `muse_feedback_download` available for an explicitly requested, authorized inbox attachment. See [Muse account feedback](../../packages/host/muse-account/README.md).
 
 The Desktop Host mounts one shared [tool discovery service](../../packages/core/tool-discovery/README.md). New Sessions use `short-drama` and retain native questions, file delivery, background Jobs, subagents and web tools. Existing `bot-coordinator` Sessions can recover through their retained general composition; that preset is hidden from new-conversation choices and does not restore Bot teams. Other registered tools remain searchable through capability groups. Session loading and pins remain scoped to the Session. Tool selection changes future declarations, while historical definitions and results remain subject to provider-specific history and cache handling.
 

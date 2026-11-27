@@ -298,7 +298,7 @@ it('mounts opt-in feedback tools in the same account service lifetime', async ()
   const { ctx, home } = await fixture()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
   await apply(ctx, Config({ baseUrl, accountHome: home, feedbackTools: true, webSearch: true }))
-  expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status'])
+  expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_download'])
 })
 
 it('owns optional sandbox-backed media tool registrations with their providers', async () => {
@@ -554,7 +554,7 @@ it('loads explicit feedback tools through Loader, submits one authenticated rece
   const plugin = ctx.loader.resolve(id).fiber
   if (plugin === undefined) throw Error('Account plugin fiber was not created')
   await plugin.await()
-  expect(ctx.tools.schemas().map(tool => tool.name)).toEqual([...previous, 'muse_feedback_submit', 'muse_feedback_status'])
+  expect(ctx.tools.schemas().map(tool => tool.name)).toEqual([...previous, 'muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_download'])
   expect(bodies).toEqual([])
   const receipt = await executeToolFixture(ctx, { agent: loaded.agent, name: 'muse_feedback_submit',
     callId: ToolCallId('feedback-opt-in'), signal: new AbortController().signal,

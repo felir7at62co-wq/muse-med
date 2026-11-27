@@ -16,7 +16,7 @@ export function feedbackPage(account,environment){
 <form class="feedback-compose" id="feedback-form" method="post">
 <label for="body">写意见</label>
 <textarea id="body" name="body" maxlength="8000" rows="3" placeholder="说说你遇到的问题，或想改进的地方" aria-describedby="feedback-privacy" required></textarea>
-<div class="compose-actions"><div class="compose-attachments"><label class="attachment-picker">添加截图<input id="attachments" name="attachments" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="feedback-privacy" multiple></label><span id="attachment-summary" role="status" hidden></span><button class="quiet" id="clear-attachments" type="button" hidden>清除</button></div><button class="button-primary" id="submit" type="submit" disabled>发送意见</button></div>
+<div class="compose-actions"><div class="compose-attachments"><label class="attachment-picker">添加文件<input id="attachments" name="attachments" type="file" aria-describedby="feedback-privacy" multiple></label><span id="attachment-summary" role="status" hidden></span><button class="quiet" id="clear-attachments" type="button" aria-label="清除已选附件" hidden>清除</button></div><button class="button-primary" id="submit" type="submit" disabled>发送意见</button></div>
 <p class="privacy" id="feedback-privacy">仅你和管理员可见。请勿填写密码、API Key 或无关私人资料。</p>
 <p id="form-status" role="status" aria-live="polite"></p>
 </form>

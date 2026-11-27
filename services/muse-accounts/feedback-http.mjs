@@ -2,6 +2,15 @@
 import {readFile} from 'node:fs/promises';
 import {feedbackPage} from './feedback-page.mjs';
 
+function attachmentDisposition({name,file}){
+ const extension=file.match(/\.(png|jpg|webp|bin)$/)?.[1]??'bin';
+ const fallback='attachment.'+extension;
+ const cleaned=name.toWellFormed().replace(/[\x00-\x1f\x7f-\x9f/\\\u202a-\u202e\u2066-\u2069]/g,'_').trim();
+ const filename=cleaned&&!/^\.+$/.test(cleaned)?cleaned:fallback;
+ const encoded=encodeURIComponent(filename).replace(/['()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase());
+ return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 /** Dispatch feedback requests after gateway session and Origin checks.
  * @param {object} context HTTP request, authenticated actor and gateway-owned stores.
  * @returns {Promise<boolean>} Whether the request belongs to the feedback routes.
@@ -21,7 +30,14 @@ export async function feedbackRoute({req,res,path,actor,environment,feedback,rat
    if(path==='/api/muse.feedback'){
     const url=new URL(req.url,'http://localhost'),offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||30),status=url.searchParams.get('status')||undefined,view=url.searchParams.get('view')||'all';
     send(200,await feedback.list(actor,{offset,limit,status,archive:view}));
-   }else if(match?.[3]!==undefined){const shot=await feedback.attachment(actor,match[1],Number(match[3]));send(200,shot.data,shot.type,{'content-disposition':`attachment; filename="screenshot.${shot.file.split('.').at(-1)}"`,'content-security-policy':"default-src 'none'; sandbox"});}
+   }else if(match?.[3]!==undefined){
+    const attachment=await feedback.attachment(actor,match[1],Number(match[3]));
+    send(200,attachment.data,attachment.type,{
+     'content-length':attachment.data.length,
+     'content-disposition':attachmentDisposition(attachment),
+     'content-security-policy':"default-src 'none'; sandbox",
+    });
+   }
    else if(match&&!match[2])send(200,await feedback.get(actor,match[1]));
    else send(404,{error:'页面不存在'});
    return true;

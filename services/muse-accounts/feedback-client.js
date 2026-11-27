@@ -2,6 +2,7 @@
 const $=selector=>document.querySelector(selector),admin=document.body.dataset.admin==='true';
 const statusNames={unresolved:'待解决',resolved:'已解决',closed:'已关闭'};
 const statusFilters=document.querySelectorAll('[data-feedback-filter]');
+const imagePreviewTypes=new Set(['image/png','image/jpeg','image/webp']);
 let listStatus='unresolved',offset=0,loading=false,generation=0,draftAttempt;
 const editorDrafts=new Map();
 const expandedDetails=new Map(),expandedEditors=new Map();
@@ -23,14 +24,15 @@ function submissionId(){
  const bytes=crypto.getRandomValues(new Uint8Array(16));
  return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
-function screenshotError(files){
- if(files.length>3)return '最多上传 3 张截图';
- return files.some(file=>file.size>2*1024*1024)?'每张截图最多 2 MB':undefined;
+function attachmentError(files){
+ if(files.length>3)return '最多上传 3 个文件';
+ if(files.some(file=>file.size===0))return '请选择非空文件';
+ return files.some(file=>file.size>2*1024*1024)?'每个文件最多 2 MiB':undefined;
 }
-function readScreenshot(file){
+function readAttachment(file){
  return new Promise((resolve,reject)=>{
   const reader=new FileReader();
-  reader.onerror=()=>reject(Error('截图读取失败'));
+  reader.onerror=()=>reject(Error('附件读取失败'));
   reader.onload=()=>resolve({name:file.name,data:reader.result.split(',')[1]});
   reader.readAsDataURL(file);
  });
@@ -58,15 +60,32 @@ function adminEditor(item){
  const stateLabel=el('label','处理状态'),replyLabel=el('label','回复用户');stateLabel.append(select);replyLabel.append(reply);message.setAttribute('role','status');message.setAttribute('aria-live','polite');form.append(stateLabel,replyLabel,button,discard,message);
  form.addEventListener('submit',async event=>{event.preventDefault();button.disabled=true;try{await api(feedbackPath(item),{method:'PATCH',body:JSON.stringify({revision:expectedRevision,status:storedStatus(item,select.value),reply:reply.value})});editorDrafts.delete(item.id);await load(true);focusFeedback('feedback-'+item.id);}catch(error){note(message,error.message,true);}finally{button.disabled=false;}});details.append(form);return details;
 }
+function attachmentList(item){
+ const list=el('ul',undefined,'feedback-attachments');
+ list.setAttribute('aria-label','附件');
+ for(const [index,file] of item.attachments.entries()){
+  const row=el('li'),link=el('a');
+  link.href=feedbackPath(item)+'/attachments/'+index;
+  link.download=file.name;
+  if(imagePreviewTypes.has(file.type)){
+   const preview=el('img');
+   preview.src=link.href;preview.alt='';preview.loading='lazy';
+   link.append(preview);
+  }
+  link.append(el('span','下载 '+file.name));
+  row.append(link);list.append(row);
+ }
+ return list;
+}
 function render(item){
  const status=displayedStatus(item.status),card=el('article',undefined,'feedback-item fb-row'),top=el('div',undefined,'item-top'),badge=el('span',statusNames[status],'badge'),title=el('h3',item.title);card.id='feedback-'+item.id;title.id='feedback-title-'+item.id;badge.dataset.status=status;top.append(title,badge);card.append(top);
  const text=item.body.trimStart();
  const excerpt=bodyExcerpt(item.category==='other'&&titleOf(text)===item.title?text.slice(item.title.length).trimStart():text);
  if(excerpt&&excerpt!==item.title)card.append(el('p',excerpt,'item-excerpt'));
- const screenshotCount=item.attachments.length?' · '+item.attachments.length+' 张截图':'';
- card.append(el('p',(admin?item.username+' · ':'')+dateText(item.createdAt)+screenshotCount,'meta'));
+ const attachmentCount=item.attachments.length?' · '+item.attachments.length+' 个附件':'';
+ card.append(el('p',(admin?item.username+' · ':'')+dateText(item.createdAt)+attachmentCount,'meta'));
  const details=el('details',undefined,'feedback-detail'),summary=el('summary',admin?'查看详情与处理':'查看详情'),content=el('div',undefined,'feedback-detail-content');details.dataset.feedbackId=item.id;details.open=editorDrafts.has(item.id)||expandedDetails.get(item.id)===true;summary.id='feedback-detail-label-'+item.id;summary.setAttribute('aria-labelledby',summary.id+' '+title.id);details.append(summary,content);content.append(el('p',item.body,'item-body'));
- if(item.attachments.length){const images=el('div',undefined,'screenshots');item.attachments.forEach((shot,index)=>{const link=el('a'),img=el('img');link.href=feedbackPath(item)+'/attachments/'+index;link.target='_blank';link.rel='noopener';img.src=link.href;img.alt=shot.name;img.loading='lazy';link.append(img,el('span','下载截图 '+(index+1)));images.append(link);});content.append(images);}
+ if(item.attachments.length)content.append(el('p','意见编号 '+item.id,'meta'),attachmentList(item));
  if(item.reply){const reply=el('div',undefined,'response');reply.append(el('strong','管理员回复'),el('span',item.reply));content.append(reply);}
  if(item.archivedAt)content.append(el('p','已归档 · '+dateText(item.archivedAt),'meta'));
  if(admin){
@@ -103,10 +122,10 @@ const attachmentsInput=$('#attachments'),clearAttachments=$('#clear-attachments'
 function updateAttachments(){
  const files=[...attachmentsInput.files],summary=$('#attachment-summary');
  draftAttempt=undefined;
- summary.textContent=files.length===1?files[0].name:files.length+' 张截图';
+ summary.textContent=files.length===1?files[0].name:files.length+' 个附件';
  summary.title=files.map(file=>file.name).join('\n');
  summary.hidden=clearAttachments.hidden=files.length===0;
- const error=screenshotError(files);
+ const error=attachmentError(files);
  note($('#form-status'),error??'',error!==undefined);
 }
 attachmentsInput.addEventListener('change',updateAttachments);
@@ -119,12 +138,12 @@ $('#feedback-form').addEventListener('submit',async event=>{
  if(button.disabled)return;
  const body=input.value.trim(),files=[...attachmentsInput.files];
  if(!body){note(message,'先写下你的意见',true);input.focus();return;}
- const error=screenshotError(files);
+ const error=attachmentError(files);
  if(error){note(message,error,true);attachmentsInput.focus();return;}
  button.disabled=input.disabled=attachmentsInput.disabled=clearAttachments.disabled=true;
  note(message,'正在提交…');
  try{
-  const attachments=await Promise.all(files.map(readScreenshot));
+  const attachments=await Promise.all(files.map(readAttachment));
   if(draftAttempt?.body!==body)draftAttempt={body,requestId:submissionId()};
   await api('/api/muse.feedback',{method:'POST',body:JSON.stringify({title:titleOf(body),category:'other',body,attachments,requestId:draftAttempt.requestId})});
   input.value=attachmentsInput.value='';updateAttachments();
