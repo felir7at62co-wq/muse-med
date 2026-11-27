@@ -1,6 +1,13 @@
-/** Account-authenticated web search through the Jubian gateway (OpenAI Responses first, Claude Messages as fallback); the credential remains server-owned. */
+/**
+ * Account-authenticated web search. Sources are tried in `MUSE_WEB_SEARCH_ORDER`, by default DeepSeek's own Search API with the
+ * gateway's original official DeepSeek credential, then the Jubian gateway's OpenAI Responses and Claude Messages search with
+ * the Jubian credential. A source without its credential is skipped. Credentials remain server-owned.
+ */
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 
+const DEEPSEEK_ENDPOINT='https://api.deepseek.com/v1/tools/search';
+/** Model-directory reference of the official DeepSeek key the gateway used before chat moved to Jubian. */
+const DEEPSEEK_SEARCH_CREDENTIAL='MUSE_DEEPSEEK_RECOVERY_API_KEY';
 const ORIGIN='https://gw.jubianai.net';
 const RESPONSES_ENDPOINT=ORIGIN+'/v1/responses',MESSAGES_ENDPOINT=ORIGIN+'/v1/messages';
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -16,7 +23,12 @@ const failure=(status,code)=>new WebSearchError(status,code);
 export function resolveWebSearchPolicy(env=process.env){
  const number=(name,fallback,min,max)=>{const raw=env[name],value=raw===undefined?fallback:Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw Error('Invalid Muse web search policy: '+name);return value;};
  const model=(name,fallback)=>{const value=env[name]===undefined?fallback:env[name];if(typeof value!=='string'||!modelPattern.test(value))throw Error('Invalid Muse web search policy: '+name);return value;};
- const order=(name,fallback)=>{const raw=env[name]===undefined?fallback:env[name];const list=Array.isArray(raw)?raw:typeof raw==='string'?raw.split(','):[];if(!list.length||list.length>2||new Set(list).size!==list.length||list.some(item=>!['gpt','claude'].includes(item)))throw Error('Invalid Muse web search policy: '+name);return list;};
+ const order=(name,fallback)=>{const raw=env[name]===undefined?fallback:env[name];const list=Array.isArray(raw)?raw:typeof raw==='string'?raw.split(','):[];if(!list.length||list.length>3||new Set(list).size!==list.length||list.some(item=>!['deepseek','gpt','claude'].includes(item)))throw Error('Invalid Muse web search policy: '+name);return list;};
+ // The model-directory credential DeepSeek search uses, named by reference only: by default the gateway's original official
+ // DeepSeek key, which no chat route uses since chat moved to Jubian.
+ const deepseekCredential=()=>{const value=env.MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL;if(value===undefined||value==='')return {deepseekCredential:DEEPSEEK_SEARCH_CREDENTIAL};
+  if(typeof value!=='string'||!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value)||['__proto__','prototype','constructor'].includes(value))throw Error('Invalid Muse web search policy: MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL');
+  return {deepseekCredential:value};};
  const enabled=env.MUSE_WEB_SEARCH_ENABLED;if(enabled!==undefined&&!['true','false'].includes(enabled))throw Error('Invalid Muse web search policy: MUSE_WEB_SEARCH_ENABLED');
  return {enabled:enabled!=='false',timeoutMs:number('MUSE_WEB_SEARCH_TIMEOUT_MS',45000,1,55000),
   requestRatePerMinute:number('MUSE_WEB_SEARCH_REQUESTS_PER_MINUTE',30,1,10000),
@@ -27,7 +39,21 @@ export function resolveWebSearchPolicy(env=process.env){
   maxResults:number('MUSE_WEB_SEARCH_MAX_RESULTS',50,1,50),
   attemptTimeoutMs:number('MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS',20000,1,60000),
   gptModel:model('MUSE_WEB_SEARCH_GPT_MODEL','gpt-5-mini'),claudeModel:model('MUSE_WEB_SEARCH_CLAUDE_MODEL','claude-haiku-5-5'),
-  order:order('MUSE_WEB_SEARCH_ORDER','gpt,claude')};
+  order:order('MUSE_WEB_SEARCH_ORDER','deepseek,gpt,claude'),...deepseekCredential()};
+}
+
+/** Resolve only a configured official DeepSeek credential, never an Ark namesake: the named reference when the directory holds
+ * it, otherwise the key of an official DeepSeek route.
+ * @param {object} globalModels Existing private model directory service.
+ * @param {string} [reference] Credential reference tried before the official route's key.
+ * @returns {string|undefined} Server-only credential, or absence of a trusted official credential.
+ */
+export function resolveOfficialSearchKey(globalModels,reference){
+ const config=(reference===undefined?undefined:globalModels?.searchCredential?.(reference))??globalModels?.searchCredential?.();
+ if(config?.credentialClass!=='deepseekOfficial')return undefined;
+ let url;try{url=new URL(config.baseURL);}catch{return undefined;}
+ if(url.protocol!=='https:'||url.hostname!=='api.deepseek.com'||url.port||url.username||url.password||url.search||url.hash||!['/','/v1','/v1/'].includes(url.pathname))return undefined;
+ return typeof config.apiKey==='string'&&config.apiKey.length>0&&config.apiKey.length<=4096&&!/[^\x21-\x7e]/.test(config.apiKey)?config.apiKey:undefined;
 }
 
 /** Resolve the Jubian credential the model directory holds, only for the verified Jubian origin.
@@ -100,6 +126,19 @@ function finish(rows,answer,count,key){
  const summary=clean(answer,8192,key);if(summary&&results.length)results[0].summary=summary;
  return {results};
 }
+// DeepSeek Search API: ranked results, each with its own title, snippet, summary and date.
+function deepseekResults(value,count,key){
+ if(!plain(value)||!Array.isArray(value.results))throw failure(502,'web_search_invalid_response');
+ const results=[],seen=new Set();
+ for(const row of value.results){
+  if(!plain(row))continue;const url=publicUrl(row.url,key);if(!url||seen.has(url))continue;seen.add(url);
+  const result={url};
+  for(const [name,max] of [['title',512],['snippet',2048],['summary',8192]]){const text=clean(row[name],max,key);if(text)result[name]=text;}
+  const date=clean(row.date,80,key);if(date&&Number.isFinite(Date.parse(date)))result.date=date;
+  results.push(result);if(results.length===count)break;
+ }
+ return {results};
+}
 const prompt=query=>'Search the web for the query below and answer briefly in the query\'s language, citing your sources.\n\nQuery: '+query;
 // OpenAI Responses: url_citation annotations on the output message text.
 function gptResults(value,count,key){
@@ -135,15 +174,18 @@ function claudeResults(value,count,key){
  return finish(rows.map(row=>({...row,snippet:cited.get(row.url)})),answer,count,key);
 }
 const attempts={
- gpt:{url:RESPONSES_ENDPOINT,parse:gptResults,
+ deepseek:{url:DEEPSEEK_ENDPOINT,parse:deepseekResults,credential:(globalModels,policy)=>resolveOfficialSearchKey(globalModels,policy.deepseekCredential),
+  headers:key=>({authorization:'Bearer '+key}),
+  body:(query,_policy,count)=>({query,count,need_content:false})},
+ gpt:{url:RESPONSES_ENDPOINT,parse:gptResults,credential:resolveSearchKey,
   headers:key=>({authorization:'Bearer '+key}),
   body:(query,policy)=>({model:policy.gptModel,input:prompt(query),tools:[{type:'web_search'}],reasoning:{effort:'low'},max_output_tokens:1500})},
- claude:{url:MESSAGES_ENDPOINT,parse:claudeResults,
+ claude:{url:MESSAGES_ENDPOINT,parse:claudeResults,credential:resolveSearchKey,
   headers:key=>({authorization:'Bearer '+key,'x-api-key':key,'anthropic-version':'2023-06-01'}),
   body:(query,policy)=>({model:policy.claudeModel,max_tokens:1500,messages:[{role:'user',content:prompt(query)}],tools:[{type:'web_search_20250305',name:'web_search',max_uses:2}]})},
 };
 
-/** Own search admission, cancellation and bounded official requests for valid Muse sessions.
+/** Own search admission, cancellation and bounded upstream requests for valid Muse sessions.
  * @param {object} options Private model directory, validated policy, transport and session verifier.
  * @returns {object} Authenticated route handler plus token revocation and awaited shutdown.
  */
@@ -155,6 +197,7 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
   MUSE_WEB_SEARCH_MAX_RESPONSE_BYTES:policy.maxResponseBytes,MUSE_WEB_SEARCH_MAX_RESULTS:policy.maxResults,
   MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS:policy.attemptTimeoutMs,MUSE_WEB_SEARCH_GPT_MODEL:policy.gptModel,
   MUSE_WEB_SEARCH_CLAUDE_MODEL:policy.claudeModel,MUSE_WEB_SEARCH_ORDER:policy.order,
+  MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL:policy.deepseekCredential,
  });
  async function attempt(kind,query,count,key,parent){
   // Each upstream try has its own deadline inside the request deadline; a client abort, revocation or shutdown is never retried.
@@ -162,7 +205,7 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
   const forward=()=>child.abort(parent.reason),timer=setTimeout(()=>{late=true;child.abort();},expected.attemptTimeoutMs);timer.unref?.();
   parent.addEventListener('abort',forward,{once:true});
   try{
-   const response=await fetchResponse(fetcher(spec.url,{method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json',...spec.headers(key)},body:JSON.stringify(spec.body(query,expected)),signal:child.signal}),child.signal);
+   const response=await fetchResponse(fetcher(spec.url,{method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json',...spec.headers(key)},body:JSON.stringify(spec.body(query,expected,count)),signal:child.signal}),child.signal);
    if(response.status!==200){cancelBody(response.body);throw failure(response.status===429?429:502,response.status===429?'web_search_rate_limited':'web_search_upstream_failed');}
    if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')){cancelBody(response.body);throw failure(502,'web_search_invalid_response');}
    return spec.parse(await readResponse(response,expected.maxResponseBytes,child.signal),count,key);
@@ -195,10 +238,12 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    if(!plain(input)||Object.keys(input).some(name=>!['query','maxResults'].includes(name))||typeof input.query!=='string'||!input.query.trim()||Array.from(input.query).length>128)throw failure(400,'web_search_invalid_request');
    const count=input.maxResults===undefined?Math.min(10,expected.maxResults):input.maxResults;
    if(!Number.isSafeInteger(count)||count<1||count>expected.maxResults)throw failure(400,'web_search_invalid_request');
-   const key=resolveSearchKey(globalModels);if(!key)throw failure(503,'web_search_unavailable');
+   // Each source uses its own credential; a source without one is skipped, and none at all means search is unavailable.
+   const sources=expected.order.map(kind=>({kind,key:attempts[kind].credential(globalModels,expected)})).filter(source=>source.key);
+   if(!sources.length)throw failure(503,'web_search_unavailable');
    if(!validSession(session))throw failure(401,'account_session_expired');
    let result,last;
-   for(const kind of expected.order){
+   for(const {kind,key} of sources){
     controller.signal.throwIfAborted();
     try{const found=await attempt(kind,input.query,count,key,controller.signal);last=undefined;if(found.results.length){result=found;break;}result??=found;}
     catch(error){if(controller.signal.aborted)throw error;last=error;}

@@ -76,3 +76,22 @@ test('model discovery reads saved catalogs and uses stored credentials only for 
  await assert.rejects(failed.discoverModels({settingsNs:'llm-pi-ai',request:{baseURL:provider.baseURL}}),error=>error.code==='llm/model-discovery-rejected'&&!error.message.includes('synthetic-secret'));
  assert.equal(directory.view().revision,1);
 });
+
+test('the search credential is the official DeepSeek route\'s own key, and none when another origin shares that key',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-model-search-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const official={...provider,baseURL:'https://api.deepseek.com',apiKeyEnv:'MUSE_DEEPSEEK_KEY'};
+ const open=async(providers,credentials)=>{const file=join(dir,'models-'+Object.keys(providers).join('-'));
+  await writeFile(file,JSON.stringify({version:2,revision:1,metadataRevision:1,providers,credentials}),{mode:0o600});return await openGlobalModels(file);};
+ let directory=await open({'deepseek-official':official,studio:provider},{MUSE_DEEPSEEK_KEY:'deepseek-key',GLM_KEY:'studio-key'});
+ assert.deepEqual(directory.searchCredential(),{credentialClass:'deepseekOfficial',baseURL:'https://api.deepseek.com',apiKey:'deepseek-key'});
+ directory=await open({'deepseek-official':official,shared:{...provider,apiKeyEnv:'MUSE_DEEPSEEK_KEY'}},{MUSE_DEEPSEEK_KEY:'deepseek-key'});
+ assert.equal(directory.searchCredential(),undefined);
+ directory=await open({studio:provider},{GLM_KEY:'studio-key'});
+ assert.equal(directory.searchCredential(),undefined);
+ // A named credential no route uses serves search; one a non-DeepSeek route uses, or a missing one, does not.
+ directory=await open({studio:provider,jubian:{...provider,apiKeyEnv:'JUBIAN_KEY'}},{GLM_KEY:'studio-key',JUBIAN_KEY:'jubian-key',RECOVERY:'recovery-key'});
+ assert.deepEqual(directory.searchCredential('RECOVERY'),{credentialClass:'deepseekOfficial',baseURL:'https://api.deepseek.com',apiKey:'recovery-key'});
+ assert.equal(directory.searchCredential('JUBIAN_KEY'),undefined);
+ assert.equal(directory.searchCredential('MISSING'),undefined);
+ assert.equal(directory.searchCredential('constructor'),undefined);
+});

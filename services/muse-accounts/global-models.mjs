@@ -9,6 +9,7 @@ const banned=new Set(['__proto__','prototype','constructor']);
 const refOK=r=>typeof r==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(r)&&!banned.has(r);
 const text=(v,max=200)=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x1f]/.test(v);
 const privateKey=v=>typeof v==='string'&&v.length>0&&v.length<=4096&&!/[^\x21-\x7e]/.test(v);
+const officialSearchAddress=value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='api.deepseek.com'&&!url.port&&!url.username&&!url.password&&!url.search&&!url.hash&&['/','/v1','/v1/'].includes(url.pathname);}catch{return false;}};
 const jubianSearchAddress=value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='gw.jubianai.net'&&!url.port&&!url.username&&!url.password&&!url.search&&!url.hash&&['/','/v1','/v1/'].includes(url.pathname);}catch{return false;}};
 const effortIds=['off','minimal','low','medium','high','xhigh','max'];
 const providerFields=['displayName','baseURL','api','apiKeyEnv','models'],modelFields=['id','upstreamModelId','name','contextWindow','maxTokens','input','reasoningEfforts','defaultReasoningEffort'];
@@ -71,7 +72,23 @@ export async function openGlobalModels(file,{legacyConfig,schema={type:'object'}
   const key=value[zhipuKeyIndex];zhipuKeyIndex=(zhipuKeyIndex+1)%value.length;
   return key;
  };
- return {jubianSearchCredential:()=>{
+ return {searchCredential:reference=>{
+   // Server-side only: an official DeepSeek key, used only when no other origin shares it. A named reference selects that
+   // credential; otherwise the official route's key is used when exactly one exists.
+   const shared=key=>Object.values(current.providers).some(other=>!officialSearchAddress(other.baseURL)&&[current.credentials[other.apiKeyEnv]].flat().includes(key));
+   if(reference!==undefined){
+    const key=refOK(reference)&&own(current.credentials,reference)?current.credentials[reference]:undefined;
+    return privateKey(key)&&!shared(key)?{credentialClass:'deepseekOfficial',baseURL:'https://api.deepseek.com',apiKey:key}:undefined;
+   }
+   const candidates=[...official?[officialValue(official,current.deepseek)]:[],current.providers['deepseek-native'],...official?[]:[current.providers['deepseek-official']]];
+   let selected;
+   for(const provider of candidates){
+    if(!provider||!officialSearchAddress(provider.baseURL))continue;const key=current.credentials[provider.apiKeyEnv];if(!privateKey(key))continue;
+    if(shared(key)||selected&&selected.apiKey!==key)return undefined;
+    selected={credentialClass:'deepseekOfficial',baseURL:provider.baseURL,apiKey:key};
+   }
+   return selected;
+  },jubianSearchCredential:()=>{
    // Server-side only: the Jubian key the directory already holds for the `jubian` route, never a pooled or shared-origin key.
    const provider=own(current.providers,'jubian')?current.providers.jubian:undefined;
    if(!provider||!jubianSearchAddress(provider.baseURL))return undefined;
