@@ -390,8 +390,10 @@ export class MuseModels {
           return { ...model,
             ...(provider.id === 'yunying' && model.id === 'gemini-3.1-pro' ? { googleThoughtSummaries: true } : {}),
             compat: { supportsReasoningEffort: model.reasoningEfforts !== false,
-              ...(provider.id === 'deepseek-official'
-                && ['deepseek-flash', 'deepseek-v4.1-flash-261017'].includes(model.id)
+              // A later system message keeps the cached prompt prefix. 剧变 accepts it for its DeepSeek Flash ids (checked
+              // 2026-11-28); they keep the plain request format, and reasoning arrives without a thinking parameter.
+              ...((provider.id === 'deepseek-official' && ['deepseek-flash', 'deepseek-v4.1-flash-261017'].includes(model.id))
+                || (provider.id === 'jubian' && ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-abliterated'].includes(model.id))
                 ? { supportsMidConvoSystemMessages: true } : {}),
               ...(provider.id === 'yunying' && model.id === 'gpt-6.1-sol' ? { maxTokensField: 'max_completion_tokens' as const } : {}),
               ...(arkDeepSeek || bailianDeepSeek ? {

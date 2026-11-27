@@ -50,13 +50,15 @@ export const name = 'snapshot-selected-account-models'
 /** Account, tool and default-model services provided by the shipped headless composition. */
 export const inject = ['tools', 'llm', 'sessionProjections', 'agentDefaultModel', 'systemPrompt']
 
-function completion(message, cacheHitTokens = 0) {
+function completion(message, cacheHitTokens = 0, cacheField = 'prompt_cache_hit_tokens') {
   const chunks = message.content.map((block, index) => ({ choices: [{ index: 0, finish_reason: null,
     delta: block.type === 'text' ? { content: block.text } : block.type === 'reasoning' ? { reasoning_content: block.text }
       : { tool_calls: [{ index, id: block.id, type: 'function', function: { name: block.name, arguments: block.arguments } }] },
   }] }))
   chunks.push({ choices: [{ index: 0, delta: {}, finish_reason: message.content.some(block => block.type === 'tool-call') ? 'tool_calls' : 'stop' }],
-    usage: { prompt_tokens: 30, completion_tokens: 4, ...(cacheHitTokens ? { prompt_cache_hit_tokens: cacheHitTokens } : {}) } })
+    usage: { prompt_tokens: 30, completion_tokens: 4, ...(!cacheHitTokens ? {}
+      // DeepSeek's own API names the hit count; 剧变 reports it the OpenAI way.
+      : cacheField === 'cached_tokens' ? { prompt_tokens_details: { cached_tokens: cacheHitTokens } } : { prompt_cache_hit_tokens: cacheHitTokens }) } })
   return [...chunks.map(chunk => JSON.stringify(chunk)), '[DONE]'].map(chunk => `data: ${chunk}\n\n`).join('')
 }
 
@@ -102,10 +104,11 @@ export async function apply(ctx) {
   assert.ok(!excludesStandaloneAa || !preservesNewerDefault)
   const home = await mkdtemp(join(tmpdir(), 'muse-selected-snapshot-'))
   ctx.effect(() => () => rm(home, { recursive: true, force: true }))
-  // Provider failover, the GLM tool stream and the DeepSeek cache prefix (a second system message) are client capabilities the
-  // five-model catalog does not reach: one route, no GLM, and no mid-conversation system messages on the company route.
-  // Those cases read a multi-route catalog of their own through the gateway's `all` policy: 不是线上公开目录.
-  const capabilityCatalog = providerFailover || officialGlm || promptUpdate
+  // Provider failover, the GLM tool stream and the dated DeepSeek id are client capabilities the published catalog does not
+  // reach: one route, no GLM, no dated ids. Those cases read a multi-route catalog of their own through the gateway's `all`
+  // policy: 不是线上公开目录.
+  const datedModel = flashModelId !== 'deepseek-flash'
+  const capabilityCatalog = providerFailover || officialGlm || datedModel
   const catalog = capabilityCatalog
     ? desktopModelCatalog({ metadata: () => ({ providers: selectedModelProviders('https://wy6688.token6688.com/v1') }) }, undefined, undefined, 'all')
     : desktopModelCatalog({ metadata: () => ({ providers: companyDirectory() }) })
@@ -123,7 +126,7 @@ export async function apply(ctx) {
   const recorded = (await readFile(process.env.DSH_SNAPSHOT_FILE, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   const selection = recorded.find(event => event.type === 'request/header')?.data.header.config
   const selectedModel = officialGlm ? { provider: 'muse-cloud-zhipu-official', model: 'glm-5.3-flash' }
-    : providerFailover || promptUpdate ? { provider: 'muse-cloud-deepseek-official', model: flashModelId }
+    : providerFailover || datedModel ? { provider: 'muse-cloud-deepseek-official', model: flashModelId }
       : preservesNewerDefault ? { provider: 'muse-cloud-jubian', model: newerDefaultId }
         : { provider: 'muse-cloud-jubian', model: 'deepseek-v4.1-flash' }
   assert.deepEqual({ provider: selection?.provider, model: selection?.model }, selectedModel)
@@ -258,7 +261,7 @@ export async function apply(ctx) {
             }
           }
           response.writeHead(200, { 'content-type': 'text/event-stream' })
-          response.end(completion(message, promptUpdate && requests.length === 2 ? 20 : 0)); return
+          response.end(completion(message, promptUpdate && requests.length === 2 ? 20 : 0, capabilityCatalog ? 'prompt_cache_hit_tokens' : 'cached_tokens')); return
         }
         response.writeHead(404); response.end()
       } catch (error) {
