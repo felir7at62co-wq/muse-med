@@ -2,8 +2,8 @@ import { createElement as h, Fragment, useEffect, useLayoutEffect, useMemo, useR
 import { createPortal } from 'react-dom'
 import { inkFill } from './inks.js'
 import { imLinksOf, isMainOf, mainBotsOf } from './sources.js'
-import { currentPart, previewOf, relativeShort } from './text.js'
-import { ChatsIcon, PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, GridIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon } from './icons.js'
+import { currentPart, previewOf } from './text.js'
+import { PlusIcon, SearchIcon, SidebarIcon, GaugeIcon, ClockIcon, GearIcon, GridIcon, PinMarkIcon, ConnectorIcon, PlugIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, SlidersIcon, ChevronRightIcon, DotsIcon, FolderIcon } from './icons.js'
 import { lookOf, MAIN_LOOK, youLook } from './characters.js'
 import { MuseGlyph } from './muse-brand.js'
 import { botState, BotMark, BotAvatar, RoomAvatar, imLabel } from './mark.js'
@@ -12,7 +12,6 @@ import { reducedMotion } from './activity-row.js'
 import { Shimmer, workPhrase } from './cells.js'
 import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, SPRING_TAP, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
-import { FolderMenu } from './folder-menu.js'
 import { clientErrors } from './diagnostics.js'
 import { showsDshRow } from './dsh-offer.js'
 import { quietly } from './diagnostics.js'
@@ -156,135 +155,10 @@ function RoomRow({ room, roster, actions, useSessions, useSessionStatus, useSess
       : !wide && !active && (approval || unread) ? h('span', { className: `bt-dot${approval ? ' bt-dot-wait' : ''}`, 'aria-hidden': true }) : null)
 }
 
-const agentSessionTitle = session => (session.title === '' ? t('New session') : session.title)
-
-// One expanded DSH Agent Session row: title, relative stamp, rename field, and a
-// context menu for rename/archive.
-function AgentSessionRow({ session, agent, actions, renaming, index }) {
-  const input = useRef(null)
-  useLayoutEffect(() => {
-    if (!renaming) return
-    input.current?.focus()
-    input.current?.select()
-  }, [renaming])
-  if (renaming) {
-    const commit = (keep) => {
-      const value = input.current?.value ?? ''
-      if (!keep || value.trim() === '' || value.trim() === session.title) { actions.endAgentRename(); return }
-      // The editor closes only after the rename landed; a failure keeps it open.
-      void (async () => {
-        try {
-          await actions.renameAgentSession(agent.id, session.id, value)
-          actions.endAgentRename()
-        } catch (error) {
-          actions.reportError(error, 'agent-rename')
-        }
-      })()
-    }
-    return h('div', { className: 'bt-agent-sub-row bt-agent-edit', style: { '--i': index } },
-      h('input', {
-        ref: input, defaultValue: session.title, 'aria-label': t('Rename'),
-        onKeyDown: (event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Enter') commit(true)
-          else if (event.key === 'Escape') commit(false)
-        },
-        onBlur: () => commit(true),
-      }))
-  }
-  return h('button', {
-    type: 'button', className: 'bt-agent-sub-row', 'aria-current': session.active ? 'page' : undefined, style: { '--i': index },
-    onClick: () => actions.openAgentSession(session.id),
-    onContextMenu: (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      actions.openMenu({ kind: 'agent-session', id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY })
-    },
-  },
-  h('span', { className: 'bt-agent-sub-title' }, agentSessionTitle(session)),
-  h('span', { className: 'bt-agent-sub-time' }, session.at > 0 ? relativeShort(session.at) : ''))
-}
-
-// The "Muse 会话" row: the product's ordinary conversations, listed among the Bots. Unfolded
-// it shows the workspace first, then that workspace's Sessions.
-function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, marked, onDragStart }) {
-  const info = useSessions(list => JSON.stringify(agent.sessions.map((id) => {
-    const row = list.byId[id]
-    return {
-      id,
-      // A blank Session's title is the workspace folder name; show the label instead.
-      title: row?.blank === true ? '' : (row?.displayTitle ?? row?.title ?? ''),
-      at: row?.updatedAt ?? 0,
-      running: row?.running === true,
-      active: (row?.retainedBy?.mainView ?? 0) > 0,
-    }
-  }).sort((a, b) => b.at - a.at)))
-  const statusInfo = useSessionStatus(map => JSON.stringify(agent.sessions.map(id => ({
-    id, running: map.get(id)?.running === true, unread: map.get(id)?.completionUnread === true,
-  }))))
-  const sessions = useMemo(() => {
-    const statuses = Object.fromEntries(JSON.parse(statusInfo).map(entry => [entry.id, entry]))
-    return JSON.parse(info).map(session => ({
-      ...session,
-      running: statuses[session.id]?.running ?? session.running,
-      unread: statuses[session.id]?.unread ?? false,
-    }))
-  }, [info, statusInfo])
-  const renaming = useUi(value => value.renameAgent)
-  const space = useUi(value => value.agentSpace)
-  const unfolded = useUi(value => value.agentOpen === true)
-  const active = sessions.some(session => session.active)
-  // A Session made a moment ago is not in the workspace's list yet; the open one always shows.
-  const listed = useMemo(() => {
-    const inSpace = new Set(space?.sessionIds ?? [])
-    return sessions.filter(session => session.active || inSpace.has(session.id))
-  }, [sessions, space])
-  const name = t('Muse sessions')
-  const running = sessions.some(session => session.running)
-  const unread = sessions.some(session => session.unread) || (marked && !active)
-  useMarkedUnread(agent.id, active, marked, actions)
-  const preview = space === null ? t('Choose a workspace') : listed[0] === undefined ? t('New session') : agentSessionTitle(listed[0])
-  const label = [name, running ? t('Working') : '', unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
-  const open = (active || unfolded) && wide
-  const report = error => actions.reportError(error, 'agent-space')
-  return h('div', { className: 'bt-agent' },
-    h('button', {
-      type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
-      'data-agent-id': agent.id, title: wide ? undefined : name,
-      draggable: wide && onDragStart ? true : undefined,
-      onDragStart: wide && onDragStart ? event => onDragStart(event, agent.id) : undefined,
-      onClick: () => actions.openAgent(agent.id),
-      onContextMenu: (event) => { event.preventDefault(); actions.openMenu({ kind: 'agent', id: agent.id, x: event.clientX, y: event.clientY }) },
-    },
-    h('span', { className: `bt-agent-ava${running ? ' bt-run' : ''}` }, h(ChatsIcon)),
-    wide ? h('span', { className: 'bt-row-body' },
-      h('span', { className: 'bt-row-name' }, name),
-      preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
-    wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })
-      : !wide && unread && !active ? h('span', { className: 'bt-dot', 'aria-hidden': true }) : null),
-    // The rail has no Session list. Left in, its text is wider than the rail, so this wrapper
-    // filled the rail and the 56px row sat at its left edge instead of the centre.
-    wide ? h('div', { className: 'bt-agent-sub', 'data-open': open || undefined },
-      h('div', { className: 'bt-agent-sub-in' },
-        h(FolderMenu, {
-          row: true, team: true, value: space?.path, actions,
-          run: promise => { void Promise.resolve(promise).catch(report) },
-          onPick: path => actions.pickAgentWorkspace(agent.id, path).catch(report),
-        }),
-        space === null ? null : h('button', { type: 'button', className: 'bt-agent-sub-row bt-agent-new', style: { '--i': 1 }, onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError(error, 'agent-session')) } },
-          h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
-        listed.map((session, index) => h(AgentSessionRow, {
-          key: session.id, session, agent, actions, index: index + 2,
-          renaming: renaming === session.id,
-        })))) : null)
-}
-
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
   return entry.kind === 'bot'
     ? h(BotRow, { key: entry.item.id, ...rowProps, bot: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart })
-    : entry.kind === 'room'
-      ? h(RoomRow, { key: entry.item.id, ...rowProps, room: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart })
-      : h(AgentRow, { key: entry.item.id, ...rowProps, agent: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart })
+    : h(RoomRow, { key: entry.item.id, ...rowProps, room: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart })
 }
 
 function SectionBlock({ section, entries, rowProps, markedUnread, renaming, dropTarget, onDragStart, onDragOverSec, onDropSec }) {
@@ -544,8 +418,6 @@ export function TeamSidebar(props) {
     const entries = [
       ...roster.bots.filter(bot => !isMainOf(roster, bot.id)).map(bot => ({ kind: 'bot', item: bot, at: stamps[currentPart(bot)] ?? bot.createdAt })),
       ...roster.rooms.map(room => ({ kind: 'room', item: room, at: stamps[room.id] ?? room.createdAt })),
-      // The Agent sorts by its most recent Session, falling back to when it was added.
-      ...(roster.agents ?? []).map(agent => ({ kind: 'agent', item: agent, at: Math.max(0, ...agent.sessions.map(id => stamps[id] ?? 0)) || agent.createdAt })),
     ]
     return entries.sort((a, b) => Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned)) || b.at - a.at)
   }, [roster, updated])
@@ -780,9 +652,6 @@ export function TeamSidebar(props) {
   const rowActions = {
     ...actions,
     openSession: id => navigate(actions.openSession, id),
-    openAgent: id => navigate(actions.openAgent, id),
-    openAgentSession: id => navigate(actions.openAgentSession, id),
-    newAgentSession: id => navigate(actions.newAgentSession, id),
   }
   const rowProps = { roster, links, actions: rowActions, useSessions, useUi, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, wide: wideContent }
   // Tiles side by side in the open column, avatar rows above the rail's rule.
@@ -1251,8 +1120,9 @@ function useLandOnMainBot(roster, useSessions, actions) {
       if ((room.sessionId ?? room.id) !== id) actions.openSession(room.id)
       return undefined
     }
-    // A DSH Agent Session, blank or not, is a real destination: it stays.
-    if (id !== '' && ((actions.isAgentSession?.(id) ?? roster.agentOf[id] !== undefined) || blank !== '1')) {
+    // Any other Session with content stays; a plain Session of the former Muse session row
+    // has no way in, so it goes on to the Main Bot like a blank one.
+    if (id !== '' && blank !== '1' && roster.agentOf?.[id] === undefined) {
       lastBot.current = null
       return undefined
     }
@@ -1410,29 +1280,6 @@ export const SIDEBAR_CSS = `
 
 /* The DSH Agent row and its expanding Session list. The black whale is the
    harness's own mark, so the row reads as "plain dsh" next to the Bot marks. */
-.bt-agent-ava{flex:none;width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--bt-hover);color:var(--bt-ink)}
-.bt-agent-ava svg{width:20px;height:20px}
-.bt-agent-ava.bt-run{animation:bt-agent-pulse 1.4s ease-in-out infinite}
-@keyframes bt-agent-pulse{0%,100%{opacity:1}50%{opacity:.55}}
-.bt-agent-sub{display:grid;grid-template-rows:0fr;transition:grid-template-rows ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}}
-.bt-agent-sub[data-open]{grid-template-rows:1fr}
-.bt-agent-sub-in{overflow:hidden;min-height:0;margin-left:44px}
-.bt-agent-sub-row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 8px;border:0;border-radius:8px;background:none;color:var(--bt-ink-2);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
-.bt-agent-sub-row:hover{background:var(--bt-hover);color:var(--bt-ink)}
-.bt-agent-sub-row[aria-current=page]{background:var(--bt-hover);color:var(--bt-ink);font-weight:500}
-/* .bt-agent-sub-in clips for the expand animation and the rows touch its edges, so the ring goes inside. */
-.bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
-.bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
-.bt-agent-new{color:var(--bt-ink-3)}
-.bt-agent-new svg{width:14px;height:14px;flex:none}
-.bt-agent-space{color:var(--bt-ink)}
-.bt-agent-space svg{width:14px;height:14px;flex:none}
-.bt-agent-edit{padding:3px 10px 3px 4px}
-.bt-agent-edit input{width:100%;border:0;border-radius:6px;background:var(--bt-hover);color:var(--bt-ink);font:inherit;font-size:13px;line-height:20px;padding:2px 8px;outline:none;box-shadow:inset 0 0 0 .5px var(--bt-line-2)}
-.bt-agent-sub[data-open] .bt-agent-sub-row{animation:bt-agent-row-in .24s ease both;animation-delay:calc(var(--i, 0)*30ms)}
-@keyframes bt-agent-row-in{from{opacity:0;filter:var(--bt-fx-blur-4,blur(4px))}to{opacity:1;filter:none}}
-@media (prefers-reduced-motion:reduce){.bt-agent-sub{transition:none}.bt-agent-sub .bt-agent-sub-row{animation:none}}
 
 /* Sidebar sections: collapsible header with a 3D character pile and live status when
    folded, active conversation peek, drag-and-drop highlight, and 88px rail cluster. */

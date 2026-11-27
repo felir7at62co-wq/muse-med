@@ -67,16 +67,17 @@ function navigationSidebar(wide, { leftDrawer = false } = {}) {
   const refs = []
   const bot = { id: 'writer', name: 'Writer', createdAt: 1 }
   const room = { id: 'room', name: 'Team', members: [], createdAt: 2 }
+  // The former 「Muse 会话」 record stays in the roster and draws no row.
   const agent = { id: 'agent', sessions: ['session'], createdAt: 3 }
   const roster = { bots: [bot], rooms: [room], agents: [agent], byId: { writer: bot }, ready: true }
-  const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession'].map(name => [name, id => { calls.push([name, id]); return id }]))
+  const actions = { openSession: (id) => { calls.push(['openSession', id]); return id } }
   actions.toggleSidebar = () => { calls.push(['toggleSidebar']) }
   actions.setLeftDrawer = (on) => { calls.push(['setLeftDrawer', on]) }
   const rows = []
   const walk = (node) => {
     if (Array.isArray(node)) { node.forEach(walk); return }
     if (!node || typeof node !== 'object') return
-    if (['BotRow', 'RoomRow', 'AgentRow'].includes(node.type?.name)) rows.push(node)
+    if (/Row$/.test(node.type?.name ?? '')) rows.push(node)
     walk(node.props?.children)
   }
   const render = (nextWide = wide) => {
@@ -105,14 +106,11 @@ for (const width of [640, 1023, 1024, 1280]) {
     test(`sidebar navigation at ${width}px with ${wide ? 'expanded content' : 'our own column'} just navigates`, () => {
       viewport.innerWidth = width
       const initial = navigationSidebar(wide)
-      assert.equal(initial.rows.length, 3)
-      for (const [index, row] of initial.rows.entries()) {
-        const names = row.type.name === 'AgentRow' ? ['openAgent', 'openAgentSession', 'newAgentSession'] : ['openSession']
-        for (const name of names) {
-          const { rows, calls } = navigationSidebar(wide)
-          assert.equal(rows[index].props.actions[name]('selected'), 'selected')
-          assert.deepEqual(calls, [[name, 'selected']])
-        }
+      assert.deepEqual(initial.rows.map(row => row.type.name), ['RoomRow', 'BotRow'])
+      for (const index of initial.rows.keys()) {
+        const { rows, calls } = navigationSidebar(wide)
+        assert.equal(rows[index].props.actions.openSession('selected'), 'selected')
+        assert.deepEqual(calls, [['openSession', 'selected']])
       }
     })
   }
@@ -137,7 +135,7 @@ test('a row picked outside the drawer leaves it alone', () => {
 test('a phone-width window draws no column until its switch brings the drawer', () => {
   viewport.innerWidth = 390
   assert.equal(navigationSidebar(false).rows.length, 0)
-  assert.equal(navigationSidebar(false, { leftDrawer: true }).rows.length, 3)
+  assert.equal(navigationSidebar(false, { leftDrawer: true }).rows.length, 2)
 })
 
 // A Bot working in its own chat previews what it is doing, the way a group row does

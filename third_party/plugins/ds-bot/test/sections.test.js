@@ -295,7 +295,7 @@ test('section-add menu offers both creating a new Bot/group in the section and a
   // once, and marks the folded body inert + aria-hidden.
   const sidebarTree = TeamSidebar({
     wide: true,
-    actions: { ...actions, openSession: id => id, openAgent: id => id, openAgentSession: id => id, newAgentSession: id => id },
+    actions: { ...actions, openSession: id => id },
     useRoster: pick => pick(roster),
     useUi: pick => pick({ unread: {} }),
     useRegistry: pick => pick({}),

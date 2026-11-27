@@ -7,8 +7,6 @@ export const STORAGE = {
   seen: 'ds-bot:seen',
   prefs: 'ds-bot:prefs',
   surface: 'ds-bot:surface',
-  agentSessions: 'ds-bot:agent-sessions',
-  agentWorkspace: 'ds-bot:agent-workspace',
   browserWidth: 'ds-bot:browser-width',
   sidebar: 'ds-bot:sidebar',
   browsers: 'ds-bot.browser.v2',

@@ -1,7 +1,7 @@
 import { createElement as h, Fragment, useEffect, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, stripHeader } from './text.js'
-import { ChatsIcon, PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon } from './icons.js'
+import { PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon } from './icons.js'
 import { BotAvatar, RoomAvatar } from './mark.js'
 import { useMemberSearch } from './central-members.js'
 import { useEscape } from './overlay-hooks.js'
@@ -69,12 +69,6 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
     run: () => actions.revealMember(member.id),
   }))
   if (staff.length) sections.push([t('Company members'), staff])
-  const agents = (roster.agents ?? []).filter(() => matchesName(t('Muse sessions'))).map(agent => ({
-    key: agent.id, avatar: h('span', { className: 'bt-palette-agent' }, h(ChatsIcon)), title: t('Muse sessions'),
-    subtitle: t('Plain dsh session'),
-    run: () => actions.openAgent(agent.id),
-  }))
-  if (agents.length) sections.push([t('Muse sessions'), agents])
   const messages = JSON.parse(found).map(([id, turn, snippet]) => {
     const bot = roster.byId[id]
     const room = roster.roomsById[id]

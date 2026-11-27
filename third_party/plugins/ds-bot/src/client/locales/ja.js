@@ -1831,8 +1831,6 @@ export const JA = {
   'Muse Spider': 'Muse スパイダー',
   'Suggestion box': '意見箱',
   'Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.': '問題や提案は Muse の意見箱に送ってください。役立つときは下の診断情報も貼り付けてください。',
-  'Choose a workspace': 'ワークスペースを選択',
-  'Workspace: {folder}': 'ワークスペース：{folder}',
   'Another character': '別のキャラクター',
   'Upload a picture': '画像をアップロード',
   'User name': 'ユーザー名',

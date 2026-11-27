@@ -47,7 +47,6 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
     if (!box) return
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) })
   }, [menu.x, menu.y, tick])
-  if (menu.kind === 'agent' || menu.kind === 'agent-session') return h(AgentMenu, { menu, roster, actions, leaving })
   if (menu.kind === 'section' || menu.kind === 'section-add') return h(SectionMenu, { menu, roster, actions, leaving })
   const bot = roster.byId[menu.id]
   const room = roster.roomsById[menu.id]
@@ -181,46 +180,4 @@ function SectionMenu({ menu, roster, actions, leaving }) {
       type: 'button', role: 'menuitem', className: 'bt-danger',
       onClick: () => { actions.closeMenu(); void Promise.resolve(actions.deleteSection(sec.id)).catch(error => actions.reportError(error, 'menu')) },
     }, h(TrashIcon), h('span', { className: 'bt-menu-label' }, t('Ungroup section'))))
-}
-
-// Menus for the DSH Agent row and its Sessions; none of the Bot entries apply.
-function AgentMenu({ menu, roster, actions, leaving }) {
-  const ref = useRef(null)
-  const trigger = useRef(typeof document === 'undefined' ? null : document.activeElement)
-  useEffect(() => {
-    const onKey = (event) => { stepMenuFocus(ref.current, event, trigger.current) }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
-  const [place, setPlace] = useState({ left: menu.x, top: menu.y })
-  const tick = useViewport()
-  useLayoutEffect(() => {
-    const box = ref.current?.getBoundingClientRect()
-    if (!box) return
-    setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) })
-  }, [menu.x, menu.y, tick])
-  const agent = roster.agentsById[menu.kind === 'agent' ? menu.id : menu.agentId]
-  if (agent === undefined) return null
-  const groups = menu.kind === 'agent'
-    ? [
-        [
-          [agent.pinned ? t('Unpin') : t('Pin'), PinIcon, () => actions.setFlags(agent.id, { pinned: !agent.pinned })],
-        ],
-        sectionMoveItems(agent, roster, actions),
-      ].filter(group => group.length > 0)
-    : [
-        [
-          [t('Rename'), PencilIcon, () => actions.beginAgentRename(menu.id)],
-        ],
-        [
-          [t('Archive'), TrashIcon, () => actions.archiveAgentSession(agent.id, menu.id), true],
-        ],
-      ]
-  return h('div', { ref, className: 'bt-menu', role: 'menu', 'aria-label': menu.kind === 'agent' ? t('Muse sessions') : t('Session actions'), style: place, 'data-leaving': leaving || undefined },
-    groups.map((group, index) => h(Fragment, { key: index },
-      index > 0 ? h('div', { className: 'bt-menu-sep', role: 'separator' }) : null,
-      group.map(([label, Icon, run, danger, checked]) => h('button', {
-        key: label, type: 'button', role: 'menuitem', className: danger ? 'bt-danger' : undefined,
-        onClick: () => { actions.closeMenu(); void Promise.resolve(run()).catch(error => console.warn('[ds-bot]', error)) },
-      }, h(Icon), h('span', { className: 'bt-menu-label' }, label), checked ? h('span', { className: 'bt-menu-check' }, h(CheckIcon)) : null)))))
 }

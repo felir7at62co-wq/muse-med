@@ -784,13 +784,10 @@ export const ES = {
   '{name} actions': 'Acciones de {name}',
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  'Add DSH Agent': 'Añadir DSH Agent',
   'Remove DSH Agent': 'Quitar DSH Agent',
   'New session': 'Nueva sesión',
   Archive: 'Archivar',
-  'Session actions': 'Acciones de sesión',
   'Plugins': 'Complementos',
-  'Plain dsh session': 'Sesión nativa de dsh',
   'just now': 'ahora mismo',
   '{n} min': '{n} min',
   '{n} h': '{n} h',
@@ -1866,8 +1863,6 @@ export const ES = {
   'Muse Spider': 'Araña de Muse',
   'Suggestion box': 'Buzón de sugerencias',
   'Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.': 'Envía los problemas y las sugerencias al buzón de Muse. Pega abajo el diagnóstico cuando ayude.',
-  'Choose a workspace': 'Elige un espacio de trabajo',
-  'Workspace: {folder}': 'Espacio de trabajo: {folder}',
   'Another character': 'Otro personaje',
   'Upload a picture': 'Subir una imagen',
   'User name': 'Nombre de usuario',

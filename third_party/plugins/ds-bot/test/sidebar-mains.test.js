@@ -80,7 +80,7 @@ const team = (mainBotIds, im) => indexRoster({
   mainBotIds, mainBotId: mainBotIds[0] ?? null, exchangeTurns: {}, questions: {},
   ...(im === undefined ? {} : { im }),
 })
-const ACTIONS = ['openSession', 'openAgent', 'openAgentSession', 'newAgentSession', 'openMenu', 'openPalette', 'openNewChat', 'toggleSidebar', 'clearUnread']
+const ACTIONS = ['openSession', 'openMenu', 'openPalette', 'openNewChat', 'toggleSidebar', 'clearUnread']
 function sidebar(roster, pref = 'open') {
   return TeamSidebar({
     actions: Object.fromEntries(ACTIONS.map(name => [name, () => {}])), useSidebarPref: () => pref,
@@ -126,6 +126,20 @@ for (const mainBotIds of [['chief', 'scripts'], ['chief', 'ops', 'scripts']]) {
     for (const row of listRows) assert.deepEqual(classes(row.type(row.props)), ['bt-row'])
   })
 }
+
+// Muse: Bots are the only conversations; a team that still holds the former 「Muse 会话」 record
+// draws no row for it.
+test('the column lists the Bots and nothing for the former Muse sessions row', () => {
+  const plain = { ...team(['chief']), agents: [{ id: 'a1', name: 'DSH Agent', sessions: ['s1'], createdAt: 9 }] }
+  const roster = indexRoster(plain)
+  for (const pref of ['open', 'rail']) {
+    const [list] = walk(sidebar(roster, pref), hasClass('bt-list'))
+    const rows = walk(list, node => typeof node.type === 'function' && /Row$/.test(node.type.name))
+    assert.ok(rows.length > 0, pref)
+    assert.ok(rows.every(row => row.type.name === 'BotRow'), `${pref}: ${rows.map(row => row.type.name)}`)
+    assert.doesNotMatch(JSON.stringify(walk(list, node => node.props?.['data-agent-id'] !== undefined)), /a1/)
+  }
+})
 
 test('one Main Bot is the single tile it was: avatar, name and label', () => {
   const { tiles, tileRows, listRows } = openColumn(team(['chief']))

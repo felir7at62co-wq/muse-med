@@ -784,13 +784,10 @@ export const KO = {
   '{name} actions': '{name} 작업',
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  'Add DSH Agent': 'DSH Agent 추가',
   'Remove DSH Agent': 'DSH Agent 제거',
   'New session': '새 세션',
   Archive: '보관',
-  'Session actions': '세션 작업',
   'Plugins': '플러그인',
-  'Plain dsh session': '기본 dsh 세션',
   'just now': '방금',
   '{n} min': '{n}분',
   '{n} h': '{n}시간',
@@ -1866,8 +1863,6 @@ export const KO = {
   'Muse Spider': 'Muse 스파이더',
   'Suggestion box': '의견함',
   'Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.': '문제와 제안은 Muse 의견함으로 보내 주세요. 도움이 되면 아래 진단 정보도 붙여 넣어 주세요.',
-  'Choose a workspace': '작업 공간 선택',
-  'Workspace: {folder}': '작업 공간: {folder}',
   'Another character': '다른 캐릭터',
   'Upload a picture': '사진 업로드',
   'User name': '사용자 이름',

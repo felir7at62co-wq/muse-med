@@ -1955,8 +1955,6 @@ var JA = {
   "Muse Spider": "Muse スパイダー",
   "Suggestion box": "意見箱",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "問題や提案は Muse の意見箱に送ってください。役立つときは下の診断情報も貼り付けてください。",
-  "Choose a workspace": "ワークスペースを選択",
-  "Workspace: {folder}": "ワークスペース：{folder}",
   "Another character": "別のキャラクター",
   "Upload a picture": "画像をアップロード",
   "User name": "ユーザー名",
@@ -3509,13 +3507,10 @@ var KO = {
   "{name} actions": "{name} 작업",
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  "Add DSH Agent": "DSH Agent 추가",
   "Remove DSH Agent": "DSH Agent 제거",
   "New session": "새 세션",
   Archive: "보관",
-  "Session actions": "세션 작업",
   "Plugins": "플러그인",
-  "Plain dsh session": "기본 dsh 세션",
   "just now": "방금",
   "{n} min": "{n}분",
   "{n} h": "{n}시간",
@@ -4578,8 +4573,6 @@ var KO = {
   "Muse Spider": "Muse 스파이더",
   "Suggestion box": "의견함",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "문제와 제안은 Muse 의견함으로 보내 주세요. 도움이 되면 아래 진단 정보도 붙여 넣어 주세요.",
-  "Choose a workspace": "작업 공간 선택",
-  "Workspace: {folder}": "작업 공간: {folder}",
   "Another character": "다른 캐릭터",
   "Upload a picture": "사진 업로드",
   "User name": "사용자 이름",
@@ -6133,13 +6126,10 @@ var ES = {
   "{name} actions": "Acciones de {name}",
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  "Add DSH Agent": "Añadir DSH Agent",
   "Remove DSH Agent": "Quitar DSH Agent",
   "New session": "Nueva sesión",
   Archive: "Archivar",
-  "Session actions": "Acciones de sesión",
   "Plugins": "Complementos",
-  "Plain dsh session": "Sesión nativa de dsh",
   "just now": "ahora mismo",
   "{n} min": "{n} min",
   "{n} h": "{n} h",
@@ -7202,8 +7192,6 @@ var ES = {
   "Muse Spider": "Araña de Muse",
   "Suggestion box": "Buzón de sugerencias",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "Envía los problemas y las sugerencias al buzón de Muse. Pega abajo el diagnóstico cuando ayude.",
-  "Choose a workspace": "Elige un espacio de trabajo",
-  "Workspace: {folder}": "Espacio de trabajo: {folder}",
   "Another character": "Otro personaje",
   "Upload a picture": "Subir una imagen",
   "User name": "Nombre de usuario",
@@ -9782,8 +9770,6 @@ var FR = {
   "Muse Spider": "Araignée Muse",
   "Suggestion box": "Boîte à idées",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "Envoyez les problèmes et les suggestions à la boîte à idées de Muse. Collez le diagnostic ci-dessous s’il aide.",
-  "Choose a workspace": "Choisir un espace de travail",
-  "Workspace: {folder}": "Espace de travail : {folder}",
   "Another character": "Un autre personnage",
   "Upload a picture": "Importer une image",
   "User name": "Nom d’utilisateur",
@@ -11336,13 +11322,10 @@ var DE = {
   "{name} actions": "Aktionen für {name}",
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  "Add DSH Agent": "DSH Agent hinzufügen",
   "Remove DSH Agent": "DSH Agent entfernen",
   "New session": "Neue Sitzung",
   Archive: "Archivieren",
-  "Session actions": "Sitzungsaktionen",
   "Plugins": "Plugins",
-  "Plain dsh session": "Native dsh-Sitzung",
   "just now": "gerade eben",
   "{n} min": "{n} Min.",
   "{n} h": "{n} Std.",
@@ -12405,8 +12388,6 @@ var DE = {
   "Muse Spider": "Muse-Spinne",
   "Suggestion box": "Vorschlagsbox",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "Probleme und Vorschläge an die Muse-Vorschlagsbox senden. Die Diagnose unten einfügen, wenn sie hilft.",
-  "Choose a workspace": "Arbeitsbereich wählen",
-  "Workspace: {folder}": "Arbeitsbereich: {folder}",
   "Another character": "Andere Figur",
   "Upload a picture": "Bild hochladen",
   "User name": "Benutzername",
@@ -13961,13 +13942,10 @@ var ZH = {
   "{name} actions": "{name} 的操作",
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  "Add DSH Agent": "添加 DSH Agent",
   "Remove DSH Agent": "移除 DSH Agent",
   "New session": "新会话",
   Archive: "归档",
-  "Session actions": "会话操作",
   Plugins: "插件",
-  "Plain dsh session": "原版会话",
   "Muse sessions": "Muse 会话",
   "{tool} needs your approval": "{tool} 需要你确认",
   "Administrator": "管理员",
@@ -14047,8 +14025,6 @@ var ZH = {
   "Muse Spider": "Muse 小蜘蛛",
   "Suggestion box": "意见箱",
   "Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.": "问题和建议请提交到 Muse 意见箱；需要时把下面的诊断信息一起贴上。",
-  "Choose a workspace": "选择工作间",
-  "Workspace: {folder}": "工作间：{folder}",
   "just now": "刚刚",
   "{n} min": "{n} 分钟",
   "{n} h": "{n} 小时",
@@ -15682,11 +15658,6 @@ function indexRoster(value) {
     for (const sessionId of agent.sessions ?? []) agentOf[sessionId] = agent.id;
   }
   return { ...value, agents: value.agents ?? [], sections: value.sections ?? [], byId, roomsById, agentsById, agentOf, ready: true };
-}
-function isAgentSession(roster, cache, sessionId) {
-  if (sessionId === void 0 || sessionId === null || sessionId === "") return false;
-  if (roster.ready) return roster.agentOf[sessionId] !== void 0;
-  return cache.has(sessionId);
 }
 var heldCardKey = (kind, requestId) => JSON.stringify([kind, requestId]);
 function countCards(state, sessionId, callIds, delta) {
@@ -17550,7 +17521,6 @@ html[data-bt-collapsing] [class*="_frame"]:has(>[class*="_sidebarCol"]){transiti
 .bt-rail .bt-row{justify-content:center;width:56px;height:56px;min-height:56px;padding:0;border-radius:16px}
 .bt-rail-top{display:flex;flex-direction:column;align-items:center;gap:8px;padding-bottom:8px}
 .bt-rail-sep{width:24px;height:1px;flex:none;background:var(--bt-line)}
-.bt-rail .bt-agent-ava{width:44px;height:44px}
 /* Icon rows breathe the way the open column's rows do: 8px of gap puts ~20px
    between avatar edges, the open list's 19px (8px padding + 3px gap + 8px). */
 .bt-rail .bt-list{align-self:stretch;align-items:center;gap:8px}
@@ -18285,7 +18255,6 @@ button:hover .bt-you{background:color-mix(in srgb,var(--bt-ink) 9%,var(--bt-side
 .bt-palette-lead{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center}
 .bt-palette-cmd{width:24px;height:24px;border-radius:50%;background:var(--bt-hover);display:inline-flex;align-items:center;justify-content:center;color:var(--bt-ink-2)}
 .bt-palette-cmd svg{width:14px;height:14px}
-.bt-palette-agent{width:24px;height:24px;border-radius:50%;background:var(--bt-hover);display:inline-flex;align-items:center;justify-content:center;color:var(--bt-ink)}
 .bt-palette-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .bt-palette-title{font-size:14px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-palette-sub{font-size:12px;line-height:16px;color:var(--bt-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -18555,7 +18524,7 @@ body:is([data-bt-effects=reduced],[data-bt-effects=off]) .bt-us-tip{background:v
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is(.bt-pill-mem-in,.bt-pill-go,.bt-pill-swap>*,.bt-toast[data-leaving]){filter:none!important}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) .bt-shimmer{animation:none!important;background:none;color:var(--bt-ink-2)}
 body:is([data-bt-effects=reduced],[data-bt-effects=off]) :is(.bt-mem-skel-block span,.bt-us-skel,.bt-im-qr-blank){animation:none!important;background:var(--bt-hover)}
-body[data-bt-effects=reduced] .bt-mark:not([data-state=done]):not([data-state=alert]):not(.bt-mark-poke) :is(.bt-b,.bt-mark-img),body[data-bt-effects=reduced] .bt-mark :is(.bt-eyes,.bt-eye),body[data-bt-effects=reduced] :is(.bt-badge-alert,.bt-voice-ring,.bt-us-note::before,.bt-im-dot[data-state=connecting],.bt-agent-ava.bt-run,.bt-mic[aria-pressed=true]){animation:none!important}
+body[data-bt-effects=reduced] .bt-mark:not([data-state=done]):not([data-state=alert]):not(.bt-mark-poke) :is(.bt-b,.bt-mark-img),body[data-bt-effects=reduced] .bt-mark :is(.bt-eyes,.bt-eye),body[data-bt-effects=reduced] :is(.bt-badge-alert,.bt-voice-ring,.bt-us-note::before,.bt-im-dot[data-state=connecting],.bt-mic[aria-pressed=true]){animation:none!important}
 body[data-bt-effects=reduced][data-bt-motion=lively] .bt-mark[data-state=alert] :is(.bt-b,.bt-mark-img){animation-iteration-count:1!important}
 body[data-bt-effects=off] [class*="_centerCol"]{transition:none!important}
 body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]):not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *:not(.bt-spin):not(.bt-model-spin):not(.bt-mem-spin):not(.bt-loading-spin),body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"])::before,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"])::after,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *::before,body[data-bt-effects=off] :is([class^="bt-"],[class*=" bt-"]) *::after{animation:none!important;transition:none!important}
@@ -19506,8 +19475,6 @@ var STORAGE = {
   seen: "ds-bot:seen",
   prefs: "ds-bot:prefs",
   surface: "ds-bot:surface",
-  agentSessions: "ds-bot:agent-sessions",
-  agentWorkspace: "ds-bot:agent-workspace",
   browserWidth: "ds-bot:browser-width",
   sidebar: "ds-bot:sidebar",
   browsers: "ds-bot.browser.v2"
@@ -23584,7 +23551,7 @@ var import_react20 = require("react");
 var import_react_dom3 = require("react-dom");
 var folderName = (path2) => String(path2).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || String(path2);
 var Tick = ({ on }) => (0, import_react20.createElement)("span", { className: "bt-model-tick", "aria-hidden": true }, on ? (0, import_react20.createElement)(CheckIcon) : null);
-function FolderMenu({ value, group = false, team = false, row = false, actions, run: run2, onPick, wide = false, disabled = false }) {
+function FolderMenu({ value, group = false, team = false, actions, run: run2, onPick, wide = false, disabled = false }) {
   const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
   const [info, setInfo] = (0, import_react20.useState)(null);
   const [view, setView] = (0, import_react20.useState)("list");
@@ -23694,21 +23661,21 @@ function FolderMenu({ value, group = false, team = false, row = false, actions, 
       {
         ref: button,
         type: "button",
-        className: row ? "bt-agent-sub-row bt-agent-space" : "bt-model-trigger",
+        className: "bt-model-trigger",
         "data-wide": wide || void 0,
         "aria-haspopup": "menu",
         "aria-expanded": isOpen,
-        "aria-label": row ? t("Workspace: {folder}", { folder: value ?? "" }) : team ? t("Team workspace: {folder}", { folder: value ?? "" }) : t("Working folder: {folder}", { folder: value ?? fallback }),
+        "aria-label": team ? t("Team workspace: {folder}", { folder: value ?? "" }) : t("Working folder: {folder}", { folder: value ?? fallback }),
         title: value,
         onClick: toggle,
         disabled
       },
-      ...row ? [(0, import_react20.createElement)(FolderIcon, { key: "icon" }), (0, import_react20.createElement)("span", { key: "name", className: "bt-agent-sub-title" }, value ? folderName(value) : t("Choose a workspace"))] : [(0, import_react20.createElement)(
+      (0, import_react20.createElement)(
         "span",
-        { key: "copy", className: "bt-model-copy" },
+        { className: "bt-model-copy" },
         (0, import_react20.createElement)("span", { className: "bt-model-name" }, value ? folderName(value) : fallback),
         value ? (0, import_react20.createElement)("span", { className: "bt-model-provider" }, value) : null
-      )],
+      ),
       (0, import_react20.createElement)(Caret)
     ),
     shownPlace ? (0, import_react_dom3.createPortal)((0, import_react20.createElement)(
@@ -36178,174 +36145,8 @@ function RoomRow({ room: room2, roster, actions, useSessions, useSessionStatus, 
     wide && approval && !active ? (0, import_react53.createElement)("span", { className: "bt-unread bt-unread-wait", "aria-hidden": true }) : wide && unread && !active ? (0, import_react53.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && !active && (approval || unread) ? (0, import_react53.createElement)("span", { className: `bt-dot${approval ? " bt-dot-wait" : ""}`, "aria-hidden": true }) : null
   );
 }
-var agentSessionTitle = (session) => session.title === "" ? t("New session") : session.title;
-function AgentSessionRow({ session, agent, actions, renaming, index }) {
-  const input = (0, import_react53.useRef)(null);
-  (0, import_react53.useLayoutEffect)(() => {
-    if (!renaming) return;
-    input.current?.focus();
-    input.current?.select();
-  }, [renaming]);
-  if (renaming) {
-    const commit = (keep) => {
-      const value = input.current?.value ?? "";
-      if (!keep || value.trim() === "" || value.trim() === session.title) {
-        actions.endAgentRename();
-        return;
-      }
-      void (async () => {
-        try {
-          await actions.renameAgentSession(agent.id, session.id, value);
-          actions.endAgentRename();
-        } catch (error) {
-          actions.reportError(error, "agent-rename");
-        }
-      })();
-    };
-    return (0, import_react53.createElement)(
-      "div",
-      { className: "bt-agent-sub-row bt-agent-edit", style: { "--i": index } },
-      (0, import_react53.createElement)("input", {
-        ref: input,
-        defaultValue: session.title,
-        "aria-label": t("Rename"),
-        onKeyDown: (event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") commit(true);
-          else if (event.key === "Escape") commit(false);
-        },
-        onBlur: () => commit(true)
-      })
-    );
-  }
-  return (0, import_react53.createElement)(
-    "button",
-    {
-      type: "button",
-      className: "bt-agent-sub-row",
-      "aria-current": session.active ? "page" : void 0,
-      style: { "--i": index },
-      onClick: () => actions.openAgentSession(session.id),
-      onContextMenu: (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        actions.openMenu({ kind: "agent-session", id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY });
-      }
-    },
-    (0, import_react53.createElement)("span", { className: "bt-agent-sub-title" }, agentSessionTitle(session)),
-    (0, import_react53.createElement)("span", { className: "bt-agent-sub-time" }, session.at > 0 ? relativeShort(session.at) : "")
-  );
-}
-function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, marked: marked2, onDragStart }) {
-  const info = useSessions((list) => JSON.stringify(agent.sessions.map((id) => {
-    const row = list.byId[id];
-    return {
-      id,
-      // A blank Session's title is the workspace folder name; show the label instead.
-      title: row?.blank === true ? "" : row?.displayTitle ?? row?.title ?? "",
-      at: row?.updatedAt ?? 0,
-      running: row?.running === true,
-      active: (row?.retainedBy?.mainView ?? 0) > 0
-    };
-  }).sort((a, b) => b.at - a.at)));
-  const statusInfo = useSessionStatus((map) => JSON.stringify(agent.sessions.map((id) => ({
-    id,
-    running: map.get(id)?.running === true,
-    unread: map.get(id)?.completionUnread === true
-  }))));
-  const sessions = (0, import_react53.useMemo)(() => {
-    const statuses = Object.fromEntries(JSON.parse(statusInfo).map((entry) => [entry.id, entry]));
-    return JSON.parse(info).map((session) => ({
-      ...session,
-      running: statuses[session.id]?.running ?? session.running,
-      unread: statuses[session.id]?.unread ?? false
-    }));
-  }, [info, statusInfo]);
-  const renaming = useUi((value) => value.renameAgent);
-  const space = useUi((value) => value.agentSpace);
-  const unfolded = useUi((value) => value.agentOpen === true);
-  const active = sessions.some((session) => session.active);
-  const listed = (0, import_react53.useMemo)(() => {
-    const inSpace = new Set(space?.sessionIds ?? []);
-    return sessions.filter((session) => session.active || inSpace.has(session.id));
-  }, [sessions, space]);
-  const name = t("Muse sessions");
-  const running = sessions.some((session) => session.running);
-  const unread = sessions.some((session) => session.unread) || marked2 && !active;
-  useMarkedUnread(agent.id, active, marked2, actions);
-  const preview = space === null ? t("Choose a workspace") : listed[0] === void 0 ? t("New session") : agentSessionTitle(listed[0]);
-  const label = [name, running ? t("Working") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
-  const open = (active || unfolded) && wide;
-  const report = (error) => actions.reportError(error, "agent-space");
-  return (0, import_react53.createElement)(
-    "div",
-    { className: "bt-agent" },
-    (0, import_react53.createElement)(
-      "button",
-      {
-        type: "button",
-        className: "bt-row",
-        "aria-label": label,
-        "aria-current": active ? "page" : void 0,
-        "data-agent-id": agent.id,
-        title: wide ? void 0 : name,
-        draggable: wide && onDragStart ? true : void 0,
-        onDragStart: wide && onDragStart ? (event) => onDragStart(event, agent.id) : void 0,
-        onClick: () => actions.openAgent(agent.id),
-        onContextMenu: (event) => {
-          event.preventDefault();
-          actions.openMenu({ kind: "agent", id: agent.id, x: event.clientX, y: event.clientY });
-        }
-      },
-      (0, import_react53.createElement)("span", { className: `bt-agent-ava${running ? " bt-run" : ""}` }, (0, import_react53.createElement)(ChatsIcon)),
-      wide ? (0, import_react53.createElement)(
-        "span",
-        { className: "bt-row-body" },
-        (0, import_react53.createElement)("span", { className: "bt-row-name" }, name),
-        preview ? (0, import_react53.createElement)("span", { className: "bt-row-preview" }, preview) : null
-      ) : null,
-      wide && unread && !active ? (0, import_react53.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && unread && !active ? (0, import_react53.createElement)("span", { className: "bt-dot", "aria-hidden": true }) : null
-    ),
-    // The rail has no Session list. Left in, its text is wider than the rail, so this wrapper
-    // filled the rail and the 56px row sat at its left edge instead of the centre.
-    wide ? (0, import_react53.createElement)(
-      "div",
-      { className: "bt-agent-sub", "data-open": open || void 0 },
-      (0, import_react53.createElement)(
-        "div",
-        { className: "bt-agent-sub-in" },
-        (0, import_react53.createElement)(FolderMenu, {
-          row: true,
-          team: true,
-          value: space?.path,
-          actions,
-          run: (promise) => {
-            void Promise.resolve(promise).catch(report);
-          },
-          onPick: (path2) => actions.pickAgentWorkspace(agent.id, path2).catch(report)
-        }),
-        space === null ? null : (0, import_react53.createElement)(
-          "button",
-          { type: "button", className: "bt-agent-sub-row bt-agent-new", style: { "--i": 1 }, onClick: () => {
-            void actions.newAgentSession(agent.id).catch((error) => actions.reportError(error, "agent-session"));
-          } },
-          (0, import_react53.createElement)(PlusIcon),
-          (0, import_react53.createElement)("span", { className: "bt-agent-sub-title" }, t("New session"))
-        ),
-        listed.map((session, index) => (0, import_react53.createElement)(AgentSessionRow, {
-          key: session.id,
-          session,
-          agent,
-          actions,
-          index: index + 2,
-          renaming: renaming === session.id
-        }))
-      )
-    ) : null
-  );
-}
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
-  return entry.kind === "bot" ? (0, import_react53.createElement)(BotRow, { key: entry.item.id, ...rowProps, bot: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart }) : entry.kind === "room" ? (0, import_react53.createElement)(RoomRow, { key: entry.item.id, ...rowProps, room: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart }) : (0, import_react53.createElement)(AgentRow, { key: entry.item.id, ...rowProps, agent: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart });
+  return entry.kind === "bot" ? (0, import_react53.createElement)(BotRow, { key: entry.item.id, ...rowProps, bot: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart }) : (0, import_react53.createElement)(RoomRow, { key: entry.item.id, ...rowProps, room: entry.item, marked: markedUnread[entry.item.id] === true, onDragStart });
 }
 function SectionBlock({ section, entries: entries2, rowProps, markedUnread, renaming, dropTarget, onDragStart, onDragOverSec, onDropSec }) {
   const { roster, actions, useSessions, useSessionStatus, useWork, wide } = rowProps;
@@ -36644,9 +36445,7 @@ function TeamSidebar(props) {
     const stamps = JSON.parse(updated);
     const entries2 = [
       ...roster.bots.filter((bot) => !isMainOf(roster, bot.id)).map((bot) => ({ kind: "bot", item: bot, at: stamps[currentPart(bot)] ?? bot.createdAt })),
-      ...roster.rooms.map((room2) => ({ kind: "room", item: room2, at: stamps[room2.id] ?? room2.createdAt })),
-      // The Agent sorts by its most recent Session, falling back to when it was added.
-      ...(roster.agents ?? []).map((agent) => ({ kind: "agent", item: agent, at: Math.max(0, ...agent.sessions.map((id) => stamps[id] ?? 0)) || agent.createdAt }))
+      ...roster.rooms.map((room2) => ({ kind: "room", item: room2, at: stamps[room2.id] ?? room2.createdAt }))
     ];
     return entries2.sort((a, b) => Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned)) || b.at - a.at);
   }, [roster, updated]);
@@ -36866,10 +36665,7 @@ function TeamSidebar(props) {
   };
   const rowActions = {
     ...actions,
-    openSession: (id) => navigate(actions.openSession, id),
-    openAgent: (id) => navigate(actions.openAgent, id),
-    openAgentSession: (id) => navigate(actions.openAgentSession, id),
-    newAgentSession: (id) => navigate(actions.newAgentSession, id)
+    openSession: (id) => navigate(actions.openSession, id)
   };
   const rowProps = { roster, links, actions: rowActions, useSessions, useUi, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, wide: wideContent };
   const mainRows = mains.map((bot) => (0, import_react53.createElement)(BotRow, { key: bot.id, ...rowProps, bot, marked: markedUnread[bot.id] === true }));
@@ -37370,7 +37166,7 @@ function useLandOnMainBot(roster, useSessions, actions) {
       if ((room2.sessionId ?? room2.id) !== id) actions.openSession(room2.id);
       return void 0;
     }
-    if (id !== "" && ((actions.isAgentSession?.(id) ?? roster.agentOf[id] !== void 0) || blank3 !== "1")) {
+    if (id !== "" && blank3 !== "1" && roster.agentOf?.[id] === void 0) {
       lastBot.current = null;
       return void 0;
     }
@@ -37519,29 +37315,6 @@ var SIDEBAR_CSS = `
 
 /* The DSH Agent row and its expanding Session list. The black whale is the
    harness's own mark, so the row reads as "plain dsh" next to the Bot marks. */
-.bt-agent-ava{flex:none;width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--bt-hover);color:var(--bt-ink)}
-.bt-agent-ava svg{width:20px;height:20px}
-.bt-agent-ava.bt-run{animation:bt-agent-pulse 1.4s ease-in-out infinite}
-@keyframes bt-agent-pulse{0%,100%{opacity:1}50%{opacity:.55}}
-.bt-agent-sub{display:grid;grid-template-rows:0fr;transition:grid-template-rows ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}}
-.bt-agent-sub[data-open]{grid-template-rows:1fr}
-.bt-agent-sub-in{overflow:hidden;min-height:0;margin-left:44px}
-.bt-agent-sub-row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 8px;border:0;border-radius:8px;background:none;color:var(--bt-ink-2);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
-.bt-agent-sub-row:hover{background:var(--bt-hover);color:var(--bt-ink)}
-.bt-agent-sub-row[aria-current=page]{background:var(--bt-hover);color:var(--bt-ink);font-weight:500}
-/* .bt-agent-sub-in clips for the expand animation and the rows touch its edges, so the ring goes inside. */
-.bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
-.bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
-.bt-agent-new{color:var(--bt-ink-3)}
-.bt-agent-new svg{width:14px;height:14px;flex:none}
-.bt-agent-space{color:var(--bt-ink)}
-.bt-agent-space svg{width:14px;height:14px;flex:none}
-.bt-agent-edit{padding:3px 10px 3px 4px}
-.bt-agent-edit input{width:100%;border:0;border-radius:6px;background:var(--bt-hover);color:var(--bt-ink);font:inherit;font-size:13px;line-height:20px;padding:2px 8px;outline:none;box-shadow:inset 0 0 0 .5px var(--bt-line-2)}
-.bt-agent-sub[data-open] .bt-agent-sub-row{animation:bt-agent-row-in .24s ease both;animation-delay:calc(var(--i, 0)*30ms)}
-@keyframes bt-agent-row-in{from{opacity:0;filter:var(--bt-fx-blur-4,blur(4px))}to{opacity:1;filter:none}}
-@media (prefers-reduced-motion:reduce){.bt-agent-sub{transition:none}.bt-agent-sub .bt-agent-sub-row{animation:none}}
 
 /* Sidebar sections: collapsible header with a 3D character pile and live status when
    folded, active conversation peek, drag-and-drop highlight, and 88px rail cluster. */
@@ -45453,8 +45226,8 @@ function turnDetector({ loud = 0.12, quiet = 0.06, quietMs = 1200 } = {}) {
 }
 
 // src/client/surface.js
-function groupsFor({ mode, plain = false }) {
-  return { shell: mode === "bot", conversation: mode === "bot" && !plain };
+function groupsFor({ mode }) {
+  return { shell: mode === "bot", conversation: mode === "bot" };
 }
 var GROUPS2 = ["shell", "conversation"];
 function disposeAll(disposers, label) {
@@ -45985,14 +45758,6 @@ function CommandPalette({ start, token, roster, actions, useSessions }) {
     run: () => actions.revealMember(member.id)
   }));
   if (staff.length) sections.push([t("Company members"), staff]);
-  const agents = (roster.agents ?? []).filter(() => matchesName(t("Muse sessions"))).map((agent) => ({
-    key: agent.id,
-    avatar: (0, import_react75.createElement)("span", { className: "bt-palette-agent" }, (0, import_react75.createElement)(ChatsIcon)),
-    title: t("Muse sessions"),
-    subtitle: t("Plain dsh session"),
-    run: () => actions.openAgent(agent.id)
-  }));
-  if (agents.length) sections.push([t("Muse sessions"), agents]);
   const messages = JSON.parse(found).map(([id, turn, snippet]) => {
     const bot = roster.byId[id];
     const room2 = roster.roomsById[id];
@@ -46618,12 +46383,6 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
       setCursor(0);
       inputRef.current?.focus();
     } });
-    if ((roster.agents ?? []).length === 0 && actions.addAgent) {
-      options.push({ key: "agent", icon: (0, import_react78.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 16 }), label: t("Add DSH Agent"), run: () => run2(async () => {
-        await actions.addAgent();
-        close();
-      }) });
-    }
   }
   for (const bot of matches2) {
     options.push({ key: bot.id, bot, label: bot.name, hint: choosingAdmin ? t("Make admin") : group || picked.length > 0 ? t("Add to group chat") : void 0, run: () => openBot(bot) });
@@ -47265,7 +47024,6 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
   }, [menu.x, menu.y, tick]);
-  if (menu.kind === "agent" || menu.kind === "agent-session") return (0, import_react81.createElement)(AgentMenu, { menu, roster, actions, leaving });
   if (menu.kind === "section" || menu.kind === "section-add") return (0, import_react81.createElement)(SectionMenu, { menu, roster, actions, leaving });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
@@ -47474,58 +47232,6 @@ function SectionMenu({ menu, roster, actions, leaving }) {
         void Promise.resolve(actions.deleteSection(sec.id)).catch((error) => actions.reportError(error, "menu"));
       }
     }, (0, import_react81.createElement)(TrashIcon), (0, import_react81.createElement)("span", { className: "bt-menu-label" }, t("Ungroup section")))
-  );
-}
-function AgentMenu({ menu, roster, actions, leaving }) {
-  const ref = (0, import_react81.useRef)(null);
-  const trigger = (0, import_react81.useRef)(typeof document === "undefined" ? null : document.activeElement);
-  (0, import_react81.useEffect)(() => {
-    const onKey = (event) => {
-      stepMenuFocus(ref.current, event, trigger.current);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-  const [place, setPlace] = (0, import_react81.useState)({ left: menu.x, top: menu.y });
-  const tick = useViewport();
-  (0, import_react81.useLayoutEffect)(() => {
-    const box = ref.current?.getBoundingClientRect();
-    if (!box) return;
-    setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
-  }, [menu.x, menu.y, tick]);
-  const agent = roster.agentsById[menu.kind === "agent" ? menu.id : menu.agentId];
-  if (agent === void 0) return null;
-  const groups = menu.kind === "agent" ? [
-    [
-      [agent.pinned ? t("Unpin") : t("Pin"), PinIcon, () => actions.setFlags(agent.id, { pinned: !agent.pinned })]
-    ],
-    sectionMoveItems(agent, roster, actions)
-  ].filter((group) => group.length > 0) : [
-    [
-      [t("Rename"), PencilIcon, () => actions.beginAgentRename(menu.id)]
-    ],
-    [
-      [t("Archive"), TrashIcon, () => actions.archiveAgentSession(agent.id, menu.id), true]
-    ]
-  ];
-  return (0, import_react81.createElement)(
-    "div",
-    { ref, className: "bt-menu", role: "menu", "aria-label": menu.kind === "agent" ? t("Muse sessions") : t("Session actions"), style: place, "data-leaving": leaving || void 0 },
-    groups.map((group, index) => (0, import_react81.createElement)(
-      import_react81.Fragment,
-      { key: index },
-      index > 0 ? (0, import_react81.createElement)("div", { className: "bt-menu-sep", role: "separator" }) : null,
-      group.map(([label, Icon, run2, danger, checked]) => (0, import_react81.createElement)("button", {
-        key: label,
-        type: "button",
-        role: "menuitem",
-        className: danger ? "bt-danger" : void 0,
-        onClick: () => {
-          actions.closeMenu();
-          void Promise.resolve(run2()).catch((error) => console.warn("[ds-bot]", error));
-        }
-      }, (0, import_react81.createElement)(Icon), (0, import_react81.createElement)("span", { className: "bt-menu-label" }, label), checked ? (0, import_react81.createElement)("span", { className: "bt-menu-check" }, (0, import_react81.createElement)(CheckIcon)) : null))
-    ))
   );
 }
 
@@ -49591,22 +49297,6 @@ function installMotionRest({ doc = document, win = window, restMs = REST_MS, now
   };
 }
 
-// src/client/agent-new.js
-function agentSessionToReuse(list, latest, pending) {
-  if (pending !== void 0 && list.byId[pending] === void 0) return pending;
-  return latest !== void 0 && list.byId[latest]?.blank === true ? latest : void 0;
-}
-function singleFlight(map, key, run2) {
-  const running = map.get(key);
-  if (running !== void 0) return running;
-  const call2 = Promise.resolve().then(run2);
-  const tracked = call2.finally(() => {
-    if (map.get(key) === tracked) map.delete(key);
-  });
-  map.set(key, tracked);
-  return tracked;
-}
-
 // src/client/text-annotation.js
 var import_react87 = require("react");
 var quoteMarkdown = (text) => text.replace(/\r\n?/gu, "\n").split("\n").map((line) => `> ${line}`).join("\n");
@@ -49805,68 +49495,13 @@ function apply(ctx) {
   const reactionStore = sharedMap(STORAGE.reactions);
   const seenStore = sharedMap(STORAGE.seen);
   let seenAt = seenStore.read();
-  const ui2 = createSource({ details: null, view: "details", readOnlyPart: null, renaming: false, tab: null, side: null, newChat: null, exchange: null, menu: null, voice: null, palette: null, quote: null, paste: {}, pendingOpen: null, settings: null, memory: null, toast: null, signIn: null, renameAgent: null, agentSpace: null, agentOpen: false, unread: unreadStore.read(), reactions: reactionStore.read(), visits: {}, panelYield: false, leftDrawer: false, bootFailed: false, goalCompose: null, goalOpen: null });
+  const ui2 = createSource({ details: null, view: "details", readOnlyPart: null, renaming: false, tab: null, side: null, newChat: null, exchange: null, menu: null, voice: null, palette: null, quote: null, paste: {}, pendingOpen: null, settings: null, memory: null, toast: null, signIn: null, unread: unreadStore.read(), reactions: reactionStore.read(), visits: {}, panelYield: false, leftDrawer: false, bootFailed: false, goalCompose: null, goalOpen: null });
   let sidebarSaved = readSidebar();
   const sidebarPref = createSource(sidebarSaved.pref);
   const frame = createSource({ viewport: typeof window === "undefined" ? 0 : window.innerWidth, sidebarWidth: sidebarSaved.width, collapsedWidth: 0, collapsed: false });
-  const surface = createSource({ mode: readMode(), plain: false });
+  const surface = createSource({ mode: readMode() });
   const settingsShellHeld = createSource(false);
   let settingsShell = null;
-  let agentSessionCache = /* @__PURE__ */ new Set();
-  try {
-    agentSessionCache = new Set(JSON.parse(localStorage.getItem(STORAGE.agentSessions) ?? "[]"));
-  } catch {
-    agentSessionCache = /* @__PURE__ */ new Set();
-  }
-  const pendingAdopt = /* @__PURE__ */ new Map();
-  const pendingAgentSession = /* @__PURE__ */ new Map();
-  const agentNewInFlight = /* @__PURE__ */ new Map();
-  const isAgentSessionId = (id) => isAgentSession(roster.getSnapshot(), agentSessionCache, id) || pendingAdopt.has(id);
-  const agentOfSession = (id) => roster.getSnapshot().agentOf[id] ?? pendingAdopt.get(id);
-  const workspaces = ctx.get("workspaces");
-  const workspaceOf = (sessionId) => {
-    const items = workspaces?.list?.getSnapshot()?.items ?? [];
-    return items.find((item) => item.sessionIds?.includes(sessionId))?.workspaceId;
-  };
-  const workspaceItems = () => workspaces?.list?.getSnapshot()?.items ?? [];
-  let pickedWorkspace = null;
-  let pickedHere = false;
-  try {
-    pickedWorkspace = localStorage.getItem(STORAGE.agentWorkspace);
-  } catch {
-    pickedWorkspace = null;
-  }
-  const keepWorkspace = (workspaceId) => {
-    pickedWorkspace = workspaceId;
-    pickedHere = true;
-    try {
-      localStorage.setItem(STORAGE.agentWorkspace, workspaceId);
-    } catch {
-    }
-  };
-  const agentWorkspace = (agentId) => {
-    if (pickedWorkspace !== null && (pickedHere || workspaceItems().some((item) => item.workspaceId === pickedWorkspace))) return pickedWorkspace;
-    const latest = latestAgentSession(agentId, ctx.sessions.list.getSnapshot());
-    return latest === void 0 ? void 0 : workspaceOf(latest);
-  };
-  const publishAgentSpace = () => {
-    const agentId = roster.getSnapshot().agents?.[0]?.id;
-    const workspaceId = agentId === void 0 ? void 0 : agentWorkspace(agentId);
-    const item = workspaceItems().find((entry) => entry.workspaceId === workspaceId);
-    const next = item === void 0 ? null : { workspaceId: item.workspaceId, path: item.path, sessionIds: item.sessionIds ?? [] };
-    ui2.set((state) => JSON.stringify(state.agentSpace) === JSON.stringify(next) ? state : { ...state, agentSpace: next });
-  };
-  const syncAgentSpace = async (agentId, workspaceId) => {
-    const snapshot = roster.getSnapshot();
-    const held = new Set(snapshot.agentsById[agentId]?.sessions ?? []);
-    const list = ctx.sessions.list.getSnapshot();
-    const sessionIds = (workspaceItems().find((item) => item.workspaceId === workspaceId)?.sessionIds ?? []).filter((id) => !held.has(id) && list.byId[id] !== void 0 && list.byId[id].origin !== "subagent" && snapshot.byId[id] === void 0 && snapshot.roomsById[id] === void 0);
-    if (sessionIds.length === 0) return;
-    await after(call("agent-sync", { agentId, sessionIds })).catch((error) => actions.reportError(error, "agent-sync"));
-  };
-  let expected2 = null;
-  const setPlain = (plain) => surface.set((state) => state.plain === plain ? state : { ...state, plain });
-  const dropPanels = () => ui2.set((state) => state.details || state.renaming ? { ...state, details: null, view: "details", renaming: false, tab: null } : state);
   const seenKey = (id) => roster.getSnapshot().byId?.[id]?.id ?? roster.getSnapshot().roomsById?.[id]?.id ?? id;
   const leaveVisits = (ids) => {
     seenAt = seenStore.update((seen) => noteLeft(seen, ids.map(seenKey), Date.now()), seenAt);
@@ -49970,19 +49605,6 @@ function apply(ctx) {
     }
     if (Object.keys(seenAt).length === 0) leaveVisits([...value.bots, ...value.rooms].map((entry) => entry.id));
     roster.set(indexRoster(value));
-    try {
-      const ids = (value.agents ?? []).flatMap((agent) => agent.sessions ?? []);
-      localStorage.setItem(STORAGE.agentSessions, JSON.stringify(ids));
-      agentSessionCache = new Set(ids);
-    } catch {
-    }
-    const listed = ctx.sessions.list.getSnapshot().byId ?? {};
-    for (const id of pendingAdopt.keys()) {
-      if (roster.getSnapshot().agentOf[id] !== void 0 || listed[id] === void 0) pendingAdopt.delete(id);
-    }
-    for (const [agentId, sessionId] of pendingAgentSession) {
-      if (listed[sessionId] !== void 0 || roster.getSnapshot().agentOf[sessionId] !== agentId) pendingAgentSession.delete(agentId);
-    }
     for (const id of [...value.bots.map(currentPart), ...value.rooms.map((room2) => room2.sessionId ?? room2.id)]) {
       if (refreshed.has(id)) continue;
       refreshed.add(id);
@@ -50264,12 +49886,6 @@ function apply(ctx) {
     const room2 = snapshot.roomsById[id];
     return room2 === void 0 ? id : room2.sessionId ?? room2.id;
   };
-  const agentSessions = (agentId) => {
-    const ids = [...roster.getSnapshot().agentsById[agentId]?.sessions ?? []];
-    for (const [id, owner] of pendingAdopt) if (owner === agentId && !ids.includes(id)) ids.push(id);
-    return ids;
-  };
-  const latestAgentSession = (agentId, list, workspaceId) => agentSessions(agentId).filter((id) => workspaceId === void 0 || workspaceOf(id) === workspaceId).sort((a, b) => (list.byId[b]?.updatedAt ?? 0) - (list.byId[a]?.updatedAt ?? 0))[0];
   const mainView = () => Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
   const ownerOfSession = (sessionId) => {
     const snapshot = roster.getSnapshot();
@@ -50290,7 +49906,6 @@ function apply(ctx) {
     openingWait.end();
   };
   const show2 = listedOpener({ list: ctx.sessions.list, refresh: () => Promise.resolve(ctx.sessions.refresh?.()).catch(quietly("refresh sessions")), open: (target) => {
-    expected2 = target;
     ctx.uiWorkspace.openSession(target);
   }, current: mainView, begin: beginOpening, done: endOpening });
   const panelFolded = (view) => {
@@ -50348,93 +49963,10 @@ function apply(ctx) {
     learningAnswer: (id, approve) => after(call("learning-answer", { id, approve })),
     // The full-pane overlays sit above the conversation, so opening one must dismiss them
     // or the click appears to do nothing.
-    isAgentSession: (id) => isAgentSessionId(id),
     openSession: (id) => {
-      if (isAgentSessionId(id)) return actions.openAgentSession(id);
-      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.agentOpen ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, agentOpen: false } : state);
-      setPlain(false);
+      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null } : state);
       const target = partFor(id);
       show2(target);
-    },
-    // The conversation replacements withdraw for a plain Session; set the surface
-    // before the navigation so the Bot skin never flashes.
-    openAgentSession: (sessionId) => {
-      ui2.set((state) => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: "details", renaming: false, tab: null }));
-      setPlain(true);
-      show2(sessionId);
-    },
-    addAgent: async () => {
-      const agent = await after(call("add-agent"));
-      if (agent?.sessions?.[0] !== void 0) actions.openAgentSession(agent.sessions[0]);
-      return agent;
-    },
-    openAgent: async (agentId) => {
-      const agent = roster.getSnapshot().agentsById[agentId];
-      if (agent === void 0) return;
-      const workspaceId = agentWorkspace(agentId);
-      if (workspaceId === void 0) {
-        ui2.set((state) => ({ ...state, agentOpen: true }));
-        return;
-      }
-      await syncAgentSpace(agentId, workspaceId);
-      const list = ctx.sessions.list.getSnapshot();
-      const latest = latestAgentSession(agentId, list, workspaceId);
-      if (latest === void 0) return actions.newAgentSession(agentId);
-      actions.openAgentSession(latest);
-    },
-    // Muse: move the row to the workspace at `path`, making the workspace when DSH has none there.
-    pickAgentWorkspace: async (agentId, path2) => {
-      const known = workspaceItems().find((item) => item.path === path2);
-      const workspaceId = known?.workspaceId ?? (await workspaces.create({ path: path2 })).workspaceId;
-      keepWorkspace(workspaceId);
-      publishAgentSpace();
-      await actions.openAgent(agentId);
-    },
-    newAgentSession: async (agentId) => {
-      const agent = roster.getSnapshot().agentsById[agentId];
-      if (agent === void 0) return;
-      return singleFlight(agentNewInFlight, agentId, async () => {
-        const list = ctx.sessions.list.getSnapshot();
-        const workspaceId = agentWorkspace(agentId);
-        if (workspaceId === void 0) {
-          ui2.set((state) => ({ ...state, agentOpen: true }));
-          return void 0;
-        }
-        const latest = latestAgentSession(agentId, list, workspaceId);
-        const pending = pendingAgentSession.get(agentId);
-        if (pending !== void 0 && list.byId[pending] !== void 0) pendingAgentSession.delete(agentId);
-        const reuse = agentSessionToReuse(list, latest, pending);
-        if (reuse !== void 0) {
-          actions.openAgentSession(reuse);
-          return reuse;
-        }
-        const { sessionId } = await after(call("agent-session", { agentId, workspaceId }));
-        if (ctx.sessions.list.getSnapshot().byId[sessionId] === void 0) pendingAgentSession.set(agentId, sessionId);
-        actions.openAgentSession(sessionId);
-        return sessionId;
-      });
-    },
-    archiveAgentSession: async (agentId, sessionId) => {
-      await after(call("agent-archive", { agentId, sessionId }));
-      const list = ctx.sessions.list.getSnapshot();
-      const main = Object.values(list.byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
-      if (main !== sessionId) return;
-      const rest = roster.getSnapshot().agentsById[agentId]?.sessions ?? [];
-      if (rest.length > 0) actions.openAgent(agentId);
-      else if (roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId);
-    },
-    renameAgentSession: (agentId, sessionId, title) => after(call("agent-rename", { agentId, sessionId, title })),
-    beginAgentRename: (sessionId) => ui2.set((state) => ({ ...state, renameAgent: sessionId })),
-    endAgentRename: () => ui2.set((state) => state.renameAgent ? { ...state, renameAgent: null } : state),
-    // Removing the Agent archives every Session it owns; one of them may fill the
-    // main view, and it must not stay there wearing the Bot surface afterwards.
-    removeAgent: async (agentId) => {
-      const owned = agentSessions(agentId);
-      const result = await after(call("remove-agent", { agentId }));
-      const list = ctx.sessions.list.getSnapshot();
-      const main = Object.values(list.byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
-      if (main !== void 0 && owned.includes(main) && roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId);
-      return result;
     },
     // `last` is the Bot conversation the view held before it cleared: when that part
     // was archived for a fresh one, the view goes on in the fresh one.
@@ -50442,7 +49974,6 @@ function apply(ctx) {
       if (last) await pull().catch(() => {
       });
       const bot = last ? roster.getSnapshot().byId[last.botId] : void 0;
-      setPlain(false);
       const target = bot && currentPart(bot) !== last.sessionId ? currentPart(bot) : partFor(id);
       show2(target);
     },
@@ -51194,65 +50725,6 @@ function apply(ctx) {
   ctx.effect(() => installCompiledStyles(RETURN_TOKENS + RETURN_CSS, "return"), "ds-bot: return styles");
   ctx.effect(() => installCompiledStyles(COMPUTER_CSS, "computer"), "ds-bot: computer styles");
   shadow("sidebar.footer.action", { id: "bot-return", order: -300, inject: face }, BotReturn);
-  ctx.effect(() => {
-    let previous;
-    const sync = () => {
-      const list = ctx.sessions.list.getSnapshot();
-      const main = Object.values(list.byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
-      const plain = isAgentSessionId(main);
-      setPlain(plain);
-      if (plain) dropPanels();
-      if (main === previous) return;
-      const before = previous;
-      previous = main;
-      const ours = expected2 !== null && main === expected2;
-      expected2 = null;
-      if (ours || main === void 0) return;
-      if (surface.getSnapshot().mode !== "bot") return;
-      const agentId = before !== void 0 ? agentOfSession(before) : void 0;
-      if (agentId === void 0) return;
-      const snapshot = roster.getSnapshot();
-      if (snapshot.byId[main] !== void 0 || snapshot.roomsById[main] !== void 0 || agentOfSession(main) !== void 0) return;
-      const row = list.byId[main];
-      if (row?.origin === "subagent") return;
-      const parent = row?.parentId ?? row?.parentSessionId;
-      const forkedFromAgent = parent !== void 0 && agentOfSession(parent) === agentId;
-      if (row?.blank !== true && !forkedFromAgent) return;
-      pendingAdopt.set(main, agentId);
-      setPlain(true);
-      void call("agent-adopt", { agentId, sessionId: main }).then(() => pull()).catch((error) => {
-        pendingAdopt.delete(main);
-        console.warn("[ds-bot] agent-adopt", error);
-        sync();
-        actions.reportError(error, "agent-adopt");
-      });
-      const next = workspaceOf(main);
-      if (next !== void 0 && workspaceOf(before) !== next) {
-        keepWorkspace(next);
-        publishAgentSpace();
-      }
-      if (list.byId[before]?.blank === true && next !== void 0 && workspaceOf(before) !== next) {
-        void call("agent-archive", { agentId, sessionId: before }).then(() => pull()).catch(() => {
-        });
-      }
-    };
-    const offList = ctx.sessions.list.subscribe(sync);
-    const offRoster = roster.subscribe(sync);
-    sync();
-    return () => {
-      offList();
-      offRoster();
-    };
-  }, "ds-bot: agent surface");
-  ctx.effect(() => {
-    const offSpaces = workspaces?.list?.subscribe?.(publishAgentSpace);
-    const offRoster = roster.subscribe(publishAgentSpace);
-    publishAgentSpace();
-    return () => {
-      offSpaces?.();
-      offRoster();
-    };
-  }, "ds-bot: session row workspace");
   ctx.effect(() => {
     const groups = surfaceGroups({ shell: installShell, conversation: installConversation }, {
       onError: (_group, error) => actions.reportError(new Error(t("Bot mode could not be set up here: {error}", { error: error?.message ?? String(error) })), "surface")

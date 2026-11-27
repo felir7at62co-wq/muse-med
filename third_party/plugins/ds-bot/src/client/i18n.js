@@ -795,13 +795,10 @@ const ZH = {
   '{name} actions': '{name} 的操作',
   // The DSH Agent's own row and Session list. "DSH Agent" is a product name and
   // stays in English.
-  'Add DSH Agent': '添加 DSH Agent',
   'Remove DSH Agent': '移除 DSH Agent',
   'New session': '新会话',
   Archive: '归档',
-  'Session actions': '会话操作',
   Plugins: '插件',
-  'Plain dsh session': '原版会话',
   'Muse sessions': 'Muse 会话',
   '{tool} needs your approval': '{tool} 需要你确认',
   'Administrator': '管理员',
@@ -881,8 +878,6 @@ const ZH = {
   'Muse Spider': 'Muse 小蜘蛛',
   'Suggestion box': '意见箱',
   'Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.': '问题和建议请提交到 Muse 意见箱；需要时把下面的诊断信息一起贴上。',
-  'Choose a workspace': '选择工作间',
-  'Workspace: {folder}': '工作间：{folder}',
   'just now': '刚刚',
   '{n} min': '{n} 分钟',
   '{n} h': '{n} 小时',

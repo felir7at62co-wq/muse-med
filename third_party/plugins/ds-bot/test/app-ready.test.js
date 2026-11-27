@@ -84,6 +84,25 @@ function readyCalls() {
   return { calls, app: { ready: (...args) => { calls.push(args) } } }
 }
 
+// Muse: Bots are the only conversations. A Session of the former 「Muse 会话」 row that is still
+// the main view (a reload, a notification) goes on to the Main Bot; another Session with content stays.
+test('a session of the former Muse sessions row goes on to the Main Bot, another session stays', () => {
+  for (const [id, landsOn] of [['s1', ['main']], ['other', []]]) {
+    const timers = []
+    const { TeamSidebar } = page(undefined, {}, { setTimeout: (run) => { timers.push(run); return 0 } })
+    const landed = []
+    const roster = { ...TEAM, agents: [{ id: 'a1', name: 'DSH Agent', sessions: ['s1'], createdAt: 1 }], agentOf: { s1: 'a1' } }
+    mount(TeamSidebar)({
+      ...sidebarProps(roster), actions: { landOn: to => landed.push(to) },
+      useSessions: pick => pick({ ids: [id], byId: { [id]: { id, blank: false, retainedBy: { mainView: 1 } } } }),
+    })
+    for (const run of timers) {
+      try { run() } catch { /* timers of the sidebar's other effects need a page; only the landing is read */ }
+    }
+    assert.deepEqual(landed, landsOn, id)
+  }
+})
+
 test('the desktop app hears once that the team sidebar drew the first state', async () => {
   const { calls, app } = readyCalls()
   const { TeamSidebar } = page(app)

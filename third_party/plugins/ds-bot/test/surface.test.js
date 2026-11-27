@@ -5,13 +5,7 @@ import { STORAGE } from '../src/client/storage.js'
 
 test('Bot mode mounts both groups; Agent mode mounts neither', () => {
   assert.deepEqual(groupsFor({ mode: 'bot' }), { shell: true, conversation: true })
-  assert.deepEqual(groupsFor({ mode: 'bot', plain: false }), { shell: true, conversation: true })
   assert.deepEqual(groupsFor({ mode: 'agent' }), { shell: false, conversation: false })
-  assert.deepEqual(groupsFor({ mode: 'agent', plain: true }), { shell: false, conversation: false })
-})
-
-test('a plain Bot-mode view keeps the shell but drops the conversation', () => {
-  assert.deepEqual(groupsFor({ mode: 'bot', plain: true }), { shell: true, conversation: false })
 })
 
 test('the saved surface mode survives reloads and defaults to bot', () => {
@@ -87,7 +81,7 @@ test('a group whose install throws stays unmounted and is tried again', (t) => {
     conversation: () => [() => { attempts += 1; if (attempts === 1) throw new Error('slot refused'); return () => {} }],
   })
   assert.doesNotThrow(() => groups.reconcile(groupsFor({ mode: 'bot' })))
-  groups.reconcile(groupsFor({ mode: 'bot', plain: true }))
+  groups.reconcile({ shell: true, conversation: false })
   groups.reconcile(groupsFor({ mode: 'bot' }))
   assert.equal(attempts, 2)
 })

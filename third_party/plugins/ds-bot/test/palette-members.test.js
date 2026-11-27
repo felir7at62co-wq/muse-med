@@ -91,6 +91,14 @@ test('the top search lists company members by name beside Bots, and a picked one
   assert.deepEqual(revealed, ['a'])
 })
 
+// Muse: Bots are the only conversations; the former 「Muse 会话」 row has no search result.
+test('a search for the former Muse sessions row finds nothing', async () => {
+  const agent = { id: 'a1', name: 'DSH Agent', sessions: ['s1'], createdAt: 1 }
+  const tree = await mount('Muse sessions', { agents: [agent], agentsById: { a1: agent }, agentOf: { s1: 'a1' } }).draw()
+  assert.deepEqual(sectionsOf(tree), [])
+  assert.doesNotMatch(textOf(tree), /Muse sessions|Plain dsh session/)
+})
+
 test('a group name finds its members, with a disabled account marked', async () => {
   const tree = await mount('writers', central).draw()
   assert.deepEqual(sectionsOf(tree), ['Company members'])

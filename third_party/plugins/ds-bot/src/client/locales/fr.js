@@ -1831,8 +1831,6 @@ export const FR = {
   'Muse Spider': 'Araignée Muse',
   'Suggestion box': 'Boîte à idées',
   'Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.': 'Envoyez les problèmes et les suggestions à la boîte à idées de Muse. Collez le diagnostic ci-dessous s’il aide.',
-  'Choose a workspace': 'Choisir un espace de travail',
-  'Workspace: {folder}': 'Espace de travail : {folder}',
   'Another character': 'Un autre personnage',
   'Upload a picture': 'Importer une image',
   'User name': 'Nom d’utilisateur',

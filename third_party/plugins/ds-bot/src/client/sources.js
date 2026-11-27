@@ -68,15 +68,6 @@ export function indexRoster(value) {
   return { ...value, agents: value.agents ?? [], sections: value.sections ?? [], byId, roomsById, agentsById, agentOf, ready: true }
 }
 
-// Whether a main-view Session id belongs to the team's DSH Agent: the conversation
-// group then stays withdrawn while the shell keeps the sidebar. Before the roster
-// arrives, the ids cached from the last pull answer.
-export function isAgentSession(roster, cache, sessionId) {
-  if (sessionId === undefined || sessionId === null || sessionId === '') return false
-  if (roster.ready) return roster.agentOf[sessionId] !== undefined
-  return cache.has(sessionId)
-}
-
 // A request can reuse a call id; question and secret ids belong to separate kinds.
 export const heldCardKey = (kind, requestId) => JSON.stringify([kind, requestId])
 
