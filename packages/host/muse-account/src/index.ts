@@ -131,6 +131,10 @@ export interface Config {
   readonly generationMaxVideoBytes: number
   /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
   readonly generationImageModel: string
+  /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
+  readonly generationImageWaitMs: number
+  /** Interval between job reads while `image_generate` waits. */
+  readonly generationPollMs: number
   /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
@@ -273,6 +277,8 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
   generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
   generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationImageWaitMs: Schema.number().step(1).min(0).max(600_000).default(60_000),
+  generationPollMs: Schema.number().step(1).min(500).max(60_000).default(2_000),
   generationImageModel: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('muse-image'),
   generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
   generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
@@ -415,6 +421,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     try {
       await ctx.inject(generationDependencies, (scope) => {
         mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+          imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs,
           maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
           downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,

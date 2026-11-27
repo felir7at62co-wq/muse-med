@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, openAsBlob } from 'node:fs'
 import { link as hardLink, lstat, mkdir, open, realpath, stat, unlink } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -11,8 +12,9 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { jobNotes, modelNotes } from './generation-notes.ts'
 import type {
-  MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
+  MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt, MuseGenerationRef,
   MuseGenerationRequestId, MuseGenerationRequests,
 } from './generation-types.ts'
@@ -47,6 +49,10 @@ interface SpendGate {
 export interface MuseGenerationToolOptions {
   /** Image model used when a call names none; the gateway's logical image model walks its own channel chain. */
   readonly imageModel: string
+  /** How long image_generate waits for its jobs to finish before returning the ones still running; 0 returns at once. */
+  readonly imageWaitMs: number
+  /** Interval between job reads while image_generate waits. */
+  readonly pollMs: number
   /** Most items one image call may submit. */
   readonly maxItems: number
   /** Submissions, quotes, uploads and saved downloads in flight at once for one call. */
@@ -446,11 +452,41 @@ export function mountMuseGenerationTools(ctx: Context,
       }
     })
     const accepted = outcomes.filter(item => 'job_id' in item).length
+    const finished = operation === 'image' ? await settle(exec, outcomes) : new Map<number, object>()
     return generationResult({
       state: accepted === outcomes.length ? 'submitted' : accepted === 0 ? 'failed' : 'partial',
-      fen: total, carded: decision.carded, jobs: outcomes,
-      guidance: 'Follow each job_id with generation_job; get reports the model that actually made the result and the actual cost. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
+      fen: total, carded: decision.carded,
+      jobs: outcomes.map((item, index) => { const result = finished.get(index); return result === undefined ? item : { ...item, result } }),
+      guidance: 'A finished job carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files. An item marked uncertain may have been accepted: repeat the call with the same request_id and arguments to read it.',
     })
+  }
+
+  /**
+   * Wait up to `imageWaitMs` for submitted image jobs to finish, reading each with the gateway; a job still queued or running
+   * at the deadline is left for generation_job get. A failed read is tried again at the next interval.
+   * @returns Finished results by item index: state, the model that made it, outputs, cost and notes.
+   */
+  async function settle(exec: ToolRunContext,
+    outcomes: ReadonlyArray<{ readonly job_id?: MuseGenerationJobId }>): Promise<Map<number, object>> {
+    const finished = new Map<number, object>()
+    const open = new Map(outcomes.flatMap((item, index) => item.job_id === undefined ? [] : [[index, item.job_id] as const]))
+    const deadline = Date.now() + options.imageWaitMs
+    while (open.size > 0 && Date.now() < deadline) {
+      await sleep(options.pollMs, undefined, { signal: exec.signal })
+      for (const [index, id] of [...open]) {
+        let job: MuseGenerationJob
+        try { job = await client.job(id, exec.signal) }
+        catch (_error) { exec.signal.throwIfAborted(); continue }
+        if (job.state === 'queued' || job.state === 'running') continue
+        open.delete(index)
+        const notes = jobNotes(job, options.imageModel)
+        finished.set(index, { state: job.state, ...(job.model === undefined || job.model === null ? {} : { model: job.model }),
+          outputs: job.outputs, ...(job.cost === undefined ? {} : { cost: job.cost }),
+          ...(job.error === undefined ? {} : { error: job.error }),
+          ...(notes.length === 0 ? {} : { notes }) })
+      }
+    }
+    return finished
   }
 
   /**
@@ -545,7 +581,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price; results are refs that generation_job reads. quote:true prices the call without spending.`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -653,10 +689,16 @@ export function mountMuseGenerationTools(ctx: Context,
           saving.add(operation)
           try { return await operation } finally { saving.delete(operation) }
         }
-        if (args.action === 'models') return generationResult({ state: 'ok', ...await client.models(exec.signal) })
+        if (args.action === 'models') {
+          const models = await client.models(exec.signal)
+          const notes = modelNotes(models)
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), ...models })
+        }
         if (args.action === 'get') {
           if (args.job_id === undefined || !token.test(args.job_id)) throw new MuseGenerationError('invalid-input', 'get 需要 job_id。')
-          return generationResult({ state: 'ok', job: await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal) })
+          const job = await client.job(brandString<MuseGenerationJobId>(args.job_id), exec.signal)
+          const notes = jobNotes(job, options.imageModel)
+          return generationResult({ state: 'ok', ...(notes.length === 0 ? {} : { notes }), job })
         }
         if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) throw new MuseGenerationError('invalid-input', 'limit 只能是 1–50。')
         if (args.q !== undefined && args.q.length > 50) throw new MuseGenerationError('invalid-input', 'q 最多 50 个字。')
@@ -666,7 +708,11 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.cursor === undefined ? {} : { cursor: args.cursor }), ...(args.q === undefined ? {} : { q: args.q }),
           ...(args.who === undefined ? {} : { who: args.who }), ...(args.project === undefined ? {} : { project: args.project }),
           ...(args.limit === undefined ? {} : { limit: args.limit }) }
-        return generationResult({ state: 'ok', ...await client.list(query, exec.signal) })
+        const page = await client.list(query, exec.signal)
+        return generationResult({ state: 'ok', ...page, items: page.items.map((row) => {
+          const notes = jobNotes(row, options.imageModel)
+          return notes.length === 0 ? row : { notes, ...row }
+        }) })
       } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
     },
   }))

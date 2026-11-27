@@ -43,6 +43,7 @@ afterEach(async () => {
 })
 
 interface Setup {
+  readonly imageWaitMs?: number
   readonly mode?: 'danger-full-access' | 'read-only' | 'workspace-write'
   readonly maxDownloadBytes?: number
 }
@@ -58,7 +59,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn> }, setup: Setu
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
     media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', maxItems: 3, concurrency: 2, directory: 'source/media/generated',
+    mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
       maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
       commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536 })
   } })
@@ -314,4 +315,40 @@ it('refuses request keys and file links the gateway would not accept, before any
     expect(JSON.stringify(f.ctx.tools.schemas().find(row => row.name === name))).not.toContain('"model"')
   }
   expect(f.client.upload).not.toHaveBeenCalled()
+})
+
+it('says in one line when the gateway changed image channels, what that means for the next images, and what the job cost', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
+  const switched: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-7'), kind: 'image', state: 'done', model: 'gpt-image-2.5-sunburst',
+    outputs: [{ ref: ref('go_aaaaaaaaaaaaaaaaaaaaaaaa_0'), type: 'image' }], cost: { fen: 40, yuan: '0.40', state: 'exact', basis: '按张' },
+    attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'upstream_quota' }] }
+  f.client.quote.mockResolvedValue({ fen: 45, basis: '按张', model: 'gpt-image-2.6-sunburst' })
+  f.client.submit.mockResolvedValue(receipt('job-7', 'cover'))
+  f.client.job.mockResolvedValueOnce({ ...switched, state: 'running', outputs: [] }).mockResolvedValue(switched)
+  const made = await f.call('image_generate', { request_id: 'cover', items: [{ prompt: '海报底图' }] })
+  expect(made).toMatchObject({ jobs: [{ job_id: 'job-7', result: { state: 'done', model: 'gpt-image-2.5-sunburst', notes: [
+    '实际用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 余额不足，harness 自动更换）',
+    expect.stringContaining('generation_job models') as string, '本次花费 ¥0.40（按张）'] } }] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes).toHaveLength(3)
+  f.client.job.mockResolvedValue({ ...switched, attempts: [{ model: 'gpt-image-2.6-sunburst', error_kind: 'timeout', possible_double_charge: true }] })
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes)
+    .toContain('实际用 gpt-image-2.5-sunburst（原 gpt-image-2.6-sunburst 超时，harness 自动更换，可能重复扣费）')
+  const { attempts: _attempts, ...plain } = switched
+  f.client.job.mockResolvedValue(plain)
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-7' })).notes).toEqual(['本次花费 ¥0.40（按张）'])
+  f.client.list.mockResolvedValue({ items: [switched, plain], next: null })
+  const page = await f.call('generation_job', { action: 'list' })
+  expect(page).toMatchObject({ items: [{ notes: expect.arrayContaining([expect.stringContaining('harness 自动更换') as string]) as string[] },
+    { notes: ['本次花费 ¥0.40（按张）'] }] })
+})
+
+it('names the current image channel and the failing models when models are listed', async () => {
+  const f = await fixture()
+  f.client.models.mockResolvedValue({ upscale: null, erase: null,
+    image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst'], current: 'gpt-image-2.5-sunburst' },
+      models: [{ id: 'gpt-image-2.6-sunburst', status: 'failing', last_error_kind: 'upstream_quota' }, { id: 'gpt-image-2.5-sunburst', status: 'available' }] },
+    video: { models: [] } })
+  expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
+    '出图默认 muse-image，现在从 gpt-image-2.5-sunburst 开始，顺序 gpt-image-2.6-sunburst → gpt-image-2.5-sunburst',
+    'gpt-image-2.6-sunburst 最近出错（余额不足）'])
 })

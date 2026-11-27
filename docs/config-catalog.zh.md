@@ -3088,6 +3088,10 @@ export interface Config {
   readonly generationMaxVideoBytes: number
   /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
   readonly generationImageModel: string
+  /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
+  readonly generationImageWaitMs: number
+  /** Interval between job reads while `image_generate` waits. */
+  readonly generationPollMs: number
   /** Most items one image call may submit. */
   readonly generationMaxItems: number
   /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
