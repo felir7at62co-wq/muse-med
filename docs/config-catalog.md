@@ -3045,7 +3045,7 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
-  /** Absolute file whose content is the only account id this host accepts; read on every sign-in and connection, omission accepts any account. */
+  /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
   readonly accountPinFile?: string
   /** Timeout for account gateway requests in milliseconds. */
   readonly requestTimeoutMs: number
