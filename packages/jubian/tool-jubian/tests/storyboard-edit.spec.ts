@@ -19,6 +19,8 @@ const catalogue = [{ id: 11, modelId, platformId: 'YU_DIAN', genTypes: [{ id: 7,
 let root: string
 let ledger: JubianLedger
 let boards: Record<string, unknown>[]
+let materials: Record<string, unknown>[]
+let materialsPayload: unknown
 let calls: { method: string; path: string; body?: Record<string, unknown> }[]
 let onPut: ((body: Record<string, unknown>) => Promise<void> | void) | undefined
 let client: JubianClient
@@ -34,7 +36,9 @@ beforeEach(async () => {
     storyboardName: `board ${id}`, sortOrder: id, modelConfig: JSON.stringify(config),
     storyboardMaterialList: [{ id: 42, assetId: 'official-a', materialAssetId: 77,
       materialKey: 'lead', fileName: '阿舟', sortOrder: 1 }], other: 'keep' }))
-  calls = []; onPut = undefined
+  materials = [{ id: 42, assetId: 77, scriptId: 2708, assetName: '阿舟', hsAssetId: 'official-a',
+    assetType: 1, assetUrl: 'https://example.test/a.jpg', hsAssetStatus: 'Active', isUsed: 1 }]
+  calls = []; onPut = undefined; materialsPayload = undefined
   episodes = undefined; beforeRequest = undefined; boardResponse = undefined
   ambiguousAcknowledgement = false
   client = new JubianClient({ credential: async () => 'token', fetch: async (url, init) => {
@@ -45,6 +49,9 @@ beforeEach(async () => {
     calls.push({ method, path, ...(body ? { body } : {}) })
     const answer = (data: unknown) => new Response(JSON.stringify({ code: 200, data }))
     if (path.startsWith('/model/charge/')) return answer(catalogue)
+    if (path.startsWith('/aigc/material/list?')) {
+      return answer(materialsPayload ?? { total: materials.length, rows: materials })
+    }
     if (path.startsWith('/aigc/episode/list?')) return answer(episodes === undefined ? { rows: [
       { id: 11, scriptId: 2708, episodeCount: 1 }, { id: 12, scriptId: 2708, episodeCount: 2 },
     ], total: 2 } : episodes(Number(new URL(path, 'https://test.invalid').searchParams.get('pageNum'))))
@@ -137,10 +144,24 @@ it.each([null, '', undefined, { prompt: '' }].map(value => ({ value })))('edits 
           "verified_readback": true,
         },
       ],
-      "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。",
+      "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。",
       "paid_requests": 0,
       "replayed": false,
       "status": "applied",
+      "subject_marker_review": {
+        "cards": [
+          {
+            "audio_markers": 0,
+            "image_markers": 0,
+            "omitted_unreadable_references": 0,
+            "status": "image_marker_missing",
+            "storyboard_id": 1,
+            "unreadable_references": [],
+          },
+        ],
+        "next": "1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。",
+        "status": "needs_attention",
+      },
     }
   `)
 })
@@ -541,4 +562,86 @@ it('does not swallow an unexpected decoder failure during a prompt-only repair',
   })
   try { await expect(preview({ prompt: '@[阿舟](lead)停在门边' })).rejects.toBe(failure); expect(writes()).toEqual([]) }
   finally { decoder.mockRestore() }
+})
+
+describe('advisory subject marker review', () => {
+  const withSecondImage = (): void => {
+    boards[0]!.storyboardMaterialList = [
+      ...boards[0]!.storyboardMaterialList as Record<string, unknown>[],
+      { id: 43, assetId: 'official-b', materialAssetId: 78, materialKey: 'guest', fileName: '苏晚', sortOrder: 2 },
+    ]
+    materials.push({ id: 43, assetId: 78, scriptId: 2708, assetName: '苏晚', hsAssetId: 'official-b',
+      assetType: 1, assetUrl: 'https://example.test/b.jpg', hsAssetStatus: 'Active', isUsed: 1 })
+  }
+
+  it('confirms a prompt whose saved image key resolves to this project', async () => {
+    const plan = await preview({ name: 'board 1' })
+    expect(plan.subject_marker_review).toEqual({ status: 'ok', next: '', cards: [{ storyboard_id: 1, status: 'ok',
+      image_markers: 1, audio_markers: 0, unreadable_references: [], omitted_unreadable_references: 0 }] })
+    expect(writes()).toEqual([])
+  })
+
+  it('reports an unknown key without blocking the save', async () => {
+    const plan = await preview({ prompt: '@[阿舟](lead) @[未知角色](ghost)' })
+    expect(plan).toMatchObject({ status: 'needs_reselect', subject_marker_review: { status: 'needs_attention',
+      cards: [{ storyboard_id: 1, status: 'unreadable_references', image_markers: 2, audio_markers: 0,
+        unreadable_references: [{ key: 'ghost', name: '未知角色', slot: 'image', reason: 'unresolved' }] }] } })
+    expect(plan.next).toContain('unresolved')
+    expect(JSON.stringify(plan.subject_marker_review)).not.toContain('https://')
+    expect(await apply(plan)).toMatchObject({ status: 'needs_reselect',
+      subject_marker_review: { status: 'needs_attention', cards: [{ status: 'unreadable_references' }] } })
+    expect(writes()).toHaveLength(1)
+  })
+
+  it('reports an audio marker that points at an image material as a type mismatch', async () => {
+    withSecondImage()
+    const plan = await preview({ prompt: '@[苏晚](guest) @[音频1](lead)' })
+    expect(plan.subject_marker_review).toMatchObject({ status: 'needs_attention', cards: [{ storyboard_id: 1,
+      status: 'unreadable_references', image_markers: 1, audio_markers: 1,
+      unreadable_references: [{ key: 'lead', name: '音频1', slot: 'audio', reason: 'type_mismatch' }] }] })
+    expect(await apply(plan)).toMatchObject({ status: 'needs_reselect' })
+    expect(writes()).toHaveLength(1)
+  })
+
+  it('reports a key whose only project material belongs to another project', async () => {
+    materials = materials.map(material => ({ ...material, scriptId: 9999 }))
+    const plan = await preview({ name: 'board 1' })
+    expect(plan.subject_marker_review).toMatchObject({ status: 'needs_attention', cards: [{ storyboard_id: 1,
+      status: 'unreadable_references', image_markers: 1,
+      unreadable_references: [{ key: 'lead', name: '阿舟', slot: 'image', reason: 'other_project' }] }] })
+  })
+
+  it('reports a prompt with no image marker and keeps an uploaded audio reference bound', async () => {
+    boards[0]!.storyboardMaterialList = [{ materialType: 'audio', materialKey: 'voice',
+      materialUrl: 'https://example.test/voice.wav', fileName: '周海生声线', sortOrder: 1 }]
+    const plan = await preview({ prompt: '@[周海生声线](voice)' })
+    expect(plan.subject_marker_review).toMatchObject({ status: 'needs_attention', cards: [{ storyboard_id: 1,
+      status: 'image_marker_missing', image_markers: 0, audio_markers: 1, unreadable_references: [] }] })
+    expect(String((plan.subject_marker_review as Record<string, unknown>).next)).toContain('没有图片主体标记')
+  })
+
+  it('bounds the listed references and keeps the omitted count', async () => {
+    const prompt = Array.from({ length: 25 }, (_, index) => `@[未知${index}](ghost-${index})`).join(' ')
+    const plan = await preview({ prompt })
+    const review = plan.subject_marker_review as { cards: { unreadable_references: unknown[]; omitted_unreadable_references: number }[] }
+    expect(review.cards[0]!.unreadable_references).toHaveLength(20)
+    expect(review.cards[0]!.omitted_unreadable_references).toBe(5)
+  })
+
+  it('keeps previewing when the project material read is unusable', async () => {
+    materialsPayload = { rows: 'unreadable' }
+    const plan = await preview({ name: 'board 1' })
+    expect(plan.status).toBe('ready')
+    expect(plan.subject_marker_review).toEqual({ status: 'unavailable', cards: [],
+      next: '项目素材核对读取失败；本次保存不受影响，但提示词引用未核对。' })
+  })
+
+  it('keeps previewing when a project material row carries no usable identity', async () => {
+    materials = [{ broken: true }]
+    const plan = await preview({ name: 'board 1' })
+    expect(plan.status).toBe('ready')
+    expect(plan.subject_marker_review).toMatchObject({ status: 'needs_attention',
+      cards: [{ image_markers: 1,
+        unreadable_references: [{ key: 'lead', name: '阿舟', slot: 'image', reason: 'unresolved' }] }] })
+  })
 })

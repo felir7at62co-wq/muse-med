@@ -85,7 +85,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 生成以会话选择为准。`prepare_video` 先通过免费的 `isGenerate=0` 保存，仅同步本次指定的已有视频卡，并核对回读的设置、提示词与素材，保留画幅和时长。选择不同模型后，旧的冻结预览不能发起新的付费请求。原来已记录的提交 key 仍可对账；已提交任务保留原设置。
 
-会话已选择视频模型时，`select_assets` 返回 `video_model_readback`。它把卡片回读的模型、通道、目录 ID 和分辨率逐项与会话选择比对，并在可读时报告卡片保存的视频子规格 ID。素材已经选好时也会报告差异。生成前用 `prepare_video` 核对并同步卡片。
+会话已选择视频模型时，`select_assets` 返回 `video_model_readback`。它把卡片回读的模型、通道、目录 ID 和分辨率逐项与会话选择比对，并在可读时报告卡片保存的视频子规格 ID。素材已经选好时也会报告差异。生成前用 `prepare_video` 核对并同步卡片。名称或项目音频 key 表明是音频的提示词标记不参与图片 key 比较；每个这样的 key 在 `pending_audio_markers` 中列出一次，`next` 指向 `audio_preview` → `audio_apply`，而不是报告图片标记不匹配。
 
 视频包超过已知时长上限时，模型对本批受影响视频包统一调用一次 `jubian_video_model duration_conflict`。用户选择保留模型并重新规划完整视频包，或选择能够容纳原最长视频包的模型。工具不会悄悄缩短时长。Seedance 2.0 上限为 15 秒，Seedance 2.5 上限为 30 秒；上限不代表推荐包长。其他模型在核实前保留未知上限。
 
@@ -282,7 +282,7 @@ inherited process environment (read-only, highest)
 
 `create` 和 `create_batch` 在记账或发送前核对目标项目。优先读取显式 `project_dir` 的 `project_config.json`，否则在当前会话目录存在该文件时读取。每个请求体的项目 ID 须和传入的 `script_id` 一致。本地绑定无效或与目标项目不一致时，在写入前返回 `PROJECT_BINDING_INVALID`。会话没有本地绑定时，可直接指定远端项目 ID。
 
-写镜头脚本或视频包提示词时，先按剧情、对白、表演与节奏确定内容分包，再映射到当前分集已有视频卡。列出并读取卡片后默认原位填写，已有卡数量不决定包数，多余空卡保留不用。本地新建视频包不代表远端需要新建卡。单卡用 `edit_preview` 提供一个 `storyboard_id`，或用 `edit_batch_preview` 提供含明确 ID 与 `changes` 的 `edits` 数组；两者都要求绑定的 `script_id` 与 `project_dir`。Changes 接受提示词、已存模型设置、`name`、`episode_id` 与 `sort_order`。提示词写入 `modelConfig`；旧卡片缺少配置时，预览和执行会按相同的请求字段顺序补齐。显式修复分集归属时，ID 必须属于当前项目的实时分集目录。两种预览都在 `next` 简短提醒按系统提示词的固定自检清单核对本次修改。Agent 自主检查后，用返回的 `preview_path` 与 `idempotency_key=fingerprint` 调用 `edit_apply`；提醒不增加审校批准、令牌或工具步骤。编辑拒绝过期卡片，保留身份、有序素材和其他服务端字段，并按创建批次上限只发免费 `isGenerate=0` PUT。回读核验已存值与保留素材。提示词标记变化返回 `needs_reselect`：保存批准的文本并保留素材。当前账号的本地账本会阻止准备和新提交，直到 `select_assets` 核验映射；同一 key 改名称也需要重新选源。这项记录只作用于当前账本，不跨设备同步。结果不明时用原 preview 和 key 对账；重放不发送请求。编辑应用先校验预览文件的固定路径并拒绝符号链接，再读取预览。仅已有视频卡不足或用户明确要求新增时才创建。
+写镜头脚本或视频包提示词时，先按剧情、对白、表演与节奏确定内容分包，再映射到当前分集已有视频卡。列出并读取卡片后默认原位填写，已有卡数量不决定包数，多余空卡保留不用。本地新建视频包不代表远端需要新建卡。单卡用 `edit_preview` 提供一个 `storyboard_id`，或用 `edit_batch_preview` 提供含明确 ID 与 `changes` 的 `edits` 数组；两者都要求绑定的 `script_id` 与 `project_dir`。Changes 接受提示词、已存模型设置、`name`、`episode_id` 与 `sort_order`。提示词写入 `modelConfig`；旧卡片缺少配置时，预览和执行会按相同的请求字段顺序补齐。显式修复分集归属时，ID 必须属于当前项目的实时分集目录。两种预览都在 `next` 简短提醒按系统提示词的固定自检清单核对本次修改。两种预览和新执行的 `edit_apply` 还返回提示性的 `subject_marker_review`：读取一次 `/aigc/material/list?isUsed=1`，按卡与 key 核对每个 `@[display](key)` 标记的 `unresolved`、`other_project` 与 `type_mismatch`，并在没有图片标记时报告 `image_marker_missing`；条目有上限，不回显素材 URL，列表不可读时降级为 `unavailable`，且从不阻断保存。Agent 自主检查后，用返回的 `preview_path` 与 `idempotency_key=fingerprint` 调用 `edit_apply`；提醒不增加审校批准、令牌或工具步骤。编辑拒绝过期卡片，保留身份、有序素材和其他服务端字段，并按创建批次上限只发免费 `isGenerate=0` PUT。回读核验已存值与保留素材。提示词标记变化返回 `needs_reselect`：保存批准的文本并保留素材。当前账号的本地账本会阻止准备和新提交，直到 `select_assets` 核验映射；同一 key 改名称也需要重新选源。这项记录只作用于当前账本，不跨设备同步。结果不明时用原 preview 和 key 对账；重放不发送请求。编辑应用先校验预览文件的固定路径并拒绝符号链接，再读取预览。仅已有视频卡不足或用户明确要求新增时才创建。
 
 提示词保存于 `modelConfig.prompt`，不是顶层 `prompt`。每镜用到的已有角色、场景、道具、音频，都在对应画面、动作或声音描述中内联使用 `@[名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，包首清单不能代替正文引用。原文对白内部不插入标记。名称和 key 来自实际查询并与选材绑定一致，不依赖其他包的引用。图片按 key 首次出现顺序去重选材一次，重复引用不重复绑定；音频沿专用工具处理。不添加未用素材，不为补引用新增资产。`get.material_keys` 表示已经绑定的素材行；新分镜该字段为空不能证明提示词不存在。
 

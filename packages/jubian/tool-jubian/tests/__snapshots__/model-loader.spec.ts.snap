@@ -74,7 +74,21 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "verified_readback": true
     }
   ],
-  "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。"
+  "subject_marker_review": {
+    "status": "needs_attention",
+    "cards": [
+      {
+        "storyboard_id": 1,
+        "status": "image_marker_missing",
+        "image_markers": 0,
+        "audio_markers": 0,
+        "unreadable_references": [],
+        "omitted_unreadable_references": 0
+      }
+    ],
+    "next": "1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
+  },
+  "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
 }",
     "type": "text",
   },
