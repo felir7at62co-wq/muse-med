@@ -28,6 +28,8 @@ import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } 
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
+import { MuseConsoleClient } from './console.ts'
+import { mountMuseConsoleTools } from './console-tools.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseSecretRedaction } from './secret-redaction.ts'
@@ -227,6 +229,11 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /**
+   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
+   * person on a card. They carry the console's role rule, not a wider one.
+   */
+  readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -353,6 +360,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
+  consoleTools: Schema.boolean().default(false),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
@@ -572,6 +580,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
+  }
+  if (config.consoleTools) {
+    const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
+      requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
+    mountMuseConsoleTools(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {

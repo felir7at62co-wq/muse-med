@@ -70,6 +70,27 @@ export function askedBy(messages, accepts) {
 // Whether the turn answers messages the owner typed in Muse.
 export const askedInMuse = messages => askedBy(messages, typedInMuse)
 
+// What a message inside this account looks like: this Muse's own page, this account's Bots, and a schedule.
+const insideAccount = source => source?.kind === 'user' || source?.kind === SOURCE_KIND || source?.kind === 'schedule' || source?.kind === REPLY_KIND
+
+/**
+ * Which turn this is, for tools whose answer depends on who asked.
+ *
+ * `owner`: the person typed it here in Muse and no chat app also answers through this Bot. `account`: this account's own
+ * Bots and schedules, which stay inside the account. `elsewhere`: a chat app, another Bot whose chat a group reaches, or
+ * a turn no message asked for. A turn answering a question card is decided by the message that asked it.
+ * @param {object} rt The Bot runtime.
+ * @param {object} exec The running tool call.
+ * @returns {'owner'|'account'|'elsewhere'} Who this turn belongs to.
+ */
+export function whoAsked(rt, exec) {
+  const sessionId = exec.agent?.id
+  if (sessionId !== undefined && rt.imSharesChat?.(sessionId) === true) return 'elsewhere'
+  const messages = exec.agent?.session?.deriveMessages?.() ?? []
+  if (askedBy(messages, typedInMuse)) return 'owner'
+  return askedBy(messages, insideAccount) ? 'account' : 'elsewhere'
+}
+
 // A name that fits nobody or more than one, or a range the view does not cover.
 class CallError extends Error {}
 

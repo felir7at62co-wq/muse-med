@@ -1,0 +1,168 @@
+/**
+ * Muse's two tools on the console: `muse_console_read` and `muse_console_change`.
+ *
+ * They carry no permission of their own. Every call reaches the console with this person's saved Muse sign-in as
+ * `x-muse-account-token`; the console asks the gateway who that is, applies the pages' own role rule, and this package
+ * never puts the token in a result. What this package adds is only who is asking: DS Bot tells it, for each turn, whether
+ * the message was typed by the person in this Muse, or came from this account's own Bots and schedules, or from a chat app
+ * (`museSpend.whoAsked`). Reading another person's figures, and every change, need the person themself; shared material
+ * and this account's own additions also accept the account.
+ *
+ * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
+ * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
+ * where nobody can answer, so a chat-app turn or a schedule cannot change anything.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { MuseConsoleError } from './console.ts'
+import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
+
+/** Tool names, also named to the approval service as tools whose question is asked under every permission mode. */
+export const CONSOLE_READ_TOOL = 'muse_console_read'
+export const CONSOLE_CHANGE_TOOL = 'muse_console_change'
+
+/** Who a turn belongs to. */
+export type ConsoleAsker = 'owner' | 'account' | 'elsewhere'
+
+/** How a prepared change was answered on the card. */
+type Answer = { go: true } | { go: false; reason: string }
+/** DS Bot's card in the Bot's own chat: `ask` puts it up and refuses where nobody can answer. */
+interface OwnerAsk {
+  ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
+  /** Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. */
+  whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined
+}
+
+const FAILURES: Record<MuseConsoleFailure, string> = {
+  'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
+  forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
+  'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
+  conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
+  'rate-limited': '一分钟里调得太多了。等一会儿再试，或者把范围缩小。',
+  'invalid-response': '管理台的回答 Muse 看不懂。Muse 可能需要更新。',
+  timeout: '管理台没有及时回答。稍后再试。',
+  unavailable: '现在连不上管理台。稍后再试。',
+}
+
+const NOTHING_CHANGED = '什么都没改。'
+
+/**
+ * Mount both console tools.
+ * @param ctx - Tool scope; `museSpend` and `approval` are read for the card and for who is asking.
+ * @param client - Console calls with the saved Muse sign-in.
+ */
+export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): void {
+  const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
+
+  // Who is asking: DS Bot's answer; without it only the person's own card can settle a change, so reads stay to what
+  // every signed-in person may see and changes are still asked on the card.
+  const whoAsked = (exec: ToolRunContext): ConsoleAsker | 'unknown' => ask()?.whoAsked?.(exec) ?? 'unknown'
+
+  const failure = (error: unknown): JsonValue => {
+    const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
+    return { state: 'failed', code, guidance: FAILURES[code] ?? FAILURES.unavailable }
+  }
+
+  const abilities = async (): Promise<MuseConsoleAbilities> => await client.abilities()
+
+  ctx.tools.register(defineTool({
+    name: CONSOLE_READ_TOOL, deferLoading: true,
+    description: '读网页管理台里这个账号能看的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
+      + 'do 填 "abilities" 先列出这个账号能做的一切：剧本库、任务表、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态；做不了的写明原因。'
+      + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
+      + '别人的用量和记录、人员、额度、全部意见这些管理范围的数据，只答本人在 Muse 里亲手打的字；聊天软件里发来的、借这台 Muse 的别人、别的 Bot 都拿不到。',
+    parameters: {
+      do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
+      args: { type: 'object', additionalProperties: true, description: '这一项要的参数；不知道要什么就先问 abilities。' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: String(args.do), kind: 'read' }),
+    async execute(args, exec): Promise<JsonValue> {
+      const doName = String(args.do)
+      let list: MuseConsoleAbilities
+      try { list = await abilities() }
+      catch (error) { return failure(error) }
+      if (doName === 'abilities') return json({ state: 'done', ...list, guidance: guidanceOf(list) })
+      const item = list.abilities.find(entry => entry.name === doName)
+      if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
+      if (item.available === false) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
+      if (item.kind !== 'read') return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
+      const who = whoAsked(exec)
+      if (item.asker === 'owner' && who !== 'owner') {
+        return { state: 'refused', guidance: who === 'unknown'
+          ? '这一项是管理范围的数据，只有本人在 Muse 里亲手问才答。这一轮不是，所以没读。请本人在这里直接问。'
+          : '这一项是管理范围的数据，只有本人在 Muse 里亲手问才答。这一轮不是本人打的字，所以没读。' }
+      }
+      try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
+      catch (error) { return failure(error) }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: CONSOLE_CHANGE_TOOL, deferLoading: true,
+    description: '改网页管理台里的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
+      + '每一笔先在卡片上写明要改什么、改前改后、怎么撤回，本人点了才真的改；照一份清单改一两百条也只点一次卡。'
+      + '能改的看 abilities 里 kind 是 change 的那些：剧本交稿、改一集、定稿、认领；任务表分派、标签、撤回；意见箱处理、归档；额度；连接器删除。'
+      + '没人看着的轮（聊天软件里别人发的、定时任务、子任务、借这台 Muse 的别人）不弹卡，直接说「要本人在 Muse 里说」，什么都没改。',
+    parameters: {
+      do: { type: 'string', required: true, description: '能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。' },
+      args: { type: 'object', additionalProperties: true, description: '这一项要的参数，比如 {id, status, reply}。' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: String(args.do), kind: 'execute' }),
+    async execute(args, exec): Promise<JsonValue> {
+      const doName = String(args.do)
+      let list: MuseConsoleAbilities
+      try { list = await abilities() }
+      catch (error) { return failure(error) }
+      const item = list.abilities.find(entry => entry.name === doName)
+      if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
+      if (item.available === false) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
+      if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
+      const who = whoAsked(exec)
+      if (who !== 'owner') {
+        return { state: 'refused', guidance: who === 'unknown'
+          ? '改管理台只能在卡片上问本人，这一轮问不到本人，' + NOTHING_CHANGED
+          : '改管理台要本人在 Muse 里直接说。这一轮不是本人打的字，' + NOTHING_CHANGED }
+      }
+      const gate = ask()
+      if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_CHANGED }
+      try {
+        // The console reads the entry, checks the arguments and writes the card text; nothing changes yet.
+        const prepared = await client.prepare(doName, argsOf(args.args))
+        const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })
+        if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
+        if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_CHANGED }
+        const done = await client.commit(prepared.token)
+        return json({ state: 'done', do: doName, result: done.result, guidance: DONE })
+      } catch (error) { return failure(error) }
+    },
+  }))
+
+  ctx.inject(['approval'], (scope) => {
+    const approval = scope.get('approval')
+    if (approval === undefined) return
+    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+  })
+}
+
+/** One JSON answer, as the tool result type, for a call's own data. */
+const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
+
+/** A tool's `args` object as the console takes it: strings, numbers and arrays as written. */
+const argsOf = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value as Record<string, unknown> } : {}
+
+const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
+
+/**
+ * What to do next, after the ability list.
+ * @param list - The console's answer.
+ * @returns One sentence naming what can be read and what can be changed.
+ */
+function guidanceOf(list: MuseConsoleAbilities): string {
+  const readable = list.abilities.filter(item => item.available !== false && item.kind === 'read').map(item => item.name)
+  const changes = list.abilities.filter(item => item.available !== false && item.kind === 'change').map(item => item.name)
+  return `能看：${readable.join('、') || '（没有）'}。能改：${changes.join('、') || '（没有）'}。看用 muse_console_read，改用 muse_console_change。`
+}

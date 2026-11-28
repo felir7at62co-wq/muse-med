@@ -1,0 +1,115 @@
+/** The console's Muse interface on this computer: the ability list, a two-step change, and the token never leaving. */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { MuseConsoleClient, MuseConsoleError, museConsoleFailure, type MuseConsoleOptions } from '../src/console.ts'
+import { writeMuseSession } from '../src/session.ts'
+
+const origin = 'https://muse.test'
+const token = 'T'.repeat(43)
+const directories: string[] = []
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
+})
+
+type Reply = (url: string, init?: RequestInit) => Response | Promise<Response>
+const urlOf = (input: RequestInfo | URL | undefined) =>
+  input instanceof Request ? input.url : input instanceof URL ? input.href : String(input)
+
+async function fixture(reply: Reply, overrides: Partial<MuseConsoleOptions> = {}, signedIn = true) {
+  const directory = await mkdtemp(join(tmpdir(), 'muse-console-'))
+  directories.push(directory)
+  const sessionFile = join(directory, 'session.json')
+  if (signedIn) await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: `__Host-muse=${token}` })
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => await reply(urlOf(input), init))
+  const client = new MuseConsoleClient({ baseUrl: origin, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000, fetcher, ...overrides })
+  return { client, fetcher, sessionFile }
+}
+
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8' } })
+
+const abilities = { version: 2, at: 1, me: { id: 'u1', name: '甲', role: 'admin' }, abilities: [
+  { name: 'feedback.list', kind: 'read', title: '意见箱：列表', summary: '列意见', available: true, asker: 'account', args: { status: '状态' } },
+  { name: 'feedback.handle', kind: 'change', title: '意见箱：处理', summary: '处理意见', available: true, asker: 'owner', confirm: 'card' },
+  { name: 'feedback.submit', kind: 'read', title: '提交', summary: '已有工具', available: false, reason: '由桌面现有的 muse_feedback_* 工具提供。' },
+] }
+
+it('reads the ability list with the account token and never puts the token in a result', async () => {
+  const { client, fetcher } = await fixture(() => json(abilities))
+  await expect(client.abilities()).resolves.toMatchObject({ me: { role: 'admin' } })
+  const [url, init] = fetcher.mock.calls[0] ?? []
+  expect(String(url)).toBe(`${origin}/console/api/muse/abilities`)
+  expect((init?.headers as Record<string, string>)['x-muse-account-token']).toBe(token)
+  expect(JSON.stringify(await client.abilities())).not.toContain(token)
+})
+
+it('sends one read ability with its arguments in the query, numbers and booleans included', async () => {
+  const { client, fetcher } = await fixture(url => url.includes('/abilities/feedback.list')
+    ? json({ version: 2, at: 1, do: 'feedback.list', result: { items: [], total: 0, next: null } })
+    : json({ state: 'failed', error: 'not_found' }, 404))
+  await expect(client.ability('feedback.list', { status: 'unresolved', limit: 30, mine: true }))
+    .resolves.toMatchObject({ do: 'feedback.list', result: { total: 0 } })
+  const [url] = fetcher.mock.calls[0] ?? []
+  expect(String(url)).toContain('/console/api/muse/abilities/feedback.list?')
+  expect(String(url)).toContain('status=unresolved')
+  expect(String(url)).toContain('limit=30')
+  expect(String(url)).toContain('mine=true')
+})
+
+it('prepares a change, keeps the card text, then performs exactly that plan', async () => {
+  const { client, fetcher } = await fixture((url) => {
+    if (url.endsWith('/muse/prepare')) return json({ state: 'prepared', token: 'plan-1', ability: 'feedback.handle',
+      card: '处理意见：导出太慢\n状态：new → resolved', expiresInMs: 600_000 })
+    if (url.endsWith('/muse/commit')) return json({ state: 'done', at: 2, ability: 'feedback.handle', result: { id: 'a'.repeat(32) } })
+    return json({})
+  })
+  const prepared = await client.prepare('feedback.handle', { id: 'a'.repeat(32), status: 'resolved', reply: '修好了' })
+  expect(prepared.card).toContain('导出太慢')
+  const [, prepareInit] = fetcher.mock.calls[0] ?? []
+  expect(prepareInit?.method).toBe('POST')
+  expect(JSON.parse(String(prepareInit?.body))).toEqual({ ability: 'feedback.handle', id: 'a'.repeat(32), status: 'resolved', reply: '修好了' })
+  await expect(client.commit('plan-1')).resolves.toMatchObject({ state: 'done' })
+  const [commitUrl, commitInit] = fetcher.mock.calls[1] ?? []
+  expect(String(commitUrl)).toBe(`${origin}/console/api/muse/commit`)
+  expect(JSON.parse(String(commitInit?.body))).toEqual({ token: 'plan-1' })
+})
+
+it('reads the console\'s own failure code and says a stale version was stale', async () => {
+  const { client } = await fixture(() => json({ error: 'conflict' }, 409))
+  await expect(client.commit('plan-1')).rejects.toMatchObject({ code: 'conflict' })
+  const none = await fixture(() => json({ error: 'forbidden' }, 403))
+  await expect(none.client.abilities()).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('asks a signed-in person: no saved sign-in is its own failure', async () => {
+  const { client, fetcher } = await fixture(() => json(abilities), {}, false)
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('refuses a reply that carries the token, and a non-JSON answer', async () => {
+  const leaked = await fixture(() => json({ ...abilities, echo: token }))
+  await expect(leaked.client.abilities()).rejects.toMatchObject({ code: 'invalid-response' })
+  const html = await fixture(() => new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } }))
+  await expect(html.client.abilities()).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('refuses a reply that is not the shape the console promises', async () => {
+  const { client } = await fixture(() => json({ version: 2, at: 1, me: { id: 'u1' }, abilities: [] }))
+  await expect(client.abilities()).rejects.toBeInstanceOf(Error)
+  await expect(client.abilities()).rejects.not.toBeInstanceOf(MuseConsoleError)
+})
+
+it('maps failures for the person, keeping the client\'s own categories', async () => {
+  expect(museConsoleFailure(new MuseConsoleError('conflict')).code).toBe('conflict')
+  expect(museConsoleFailure(new Error('boom')).code).toBe('unavailable')
+})
+
+it('refuses a reply that simply is not JSON, without hanging', async () => {
+  const { client } = await fixture(() => new Response('not json', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }))
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'invalid-response' })
+})

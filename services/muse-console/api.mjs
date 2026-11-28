@@ -16,6 +16,7 @@ import {listScripts,scriptStats,getScript,getEpisodes,handIn} from './scripts.mj
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
+import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 
 const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
@@ -95,9 +96,11 @@ const answers={
 export async function answerApi(req,res,{path,params,deps,headers}){
  const send=(status,value,extra={})=>{res.writeHead(status,{...headers,'content-type':'application/json; charset=utf-8',...extra});res.end(JSON.stringify(value));};
  const name=path.slice(1);
- if(!Object.hasOwn(answers,name)){send(404,{error:'not_found'});return;}
- const posting=req.method==='POST'&&name==='scripts';
- if(req.method!=='GET'&&!posting){send(405,{error:'method_not_allowed'},{allow:name==='scripts'?'GET, POST':'GET'});return;}
+ // Muse's own interface: what this account may do, and its prepared changes. `museApi` owns those routes.
+ const muse=path.startsWith('/muse/');
+ if(!muse&&!Object.hasOwn(answers,name)){send(404,{error:'not_found'});return;}
+ const posting=req.method==='POST'&&name==='scripts',changing=muse&&req.method==='POST'&&(name==='muse/prepare'||name==='muse/commit');
+ if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse?'GET, POST':name==='scripts'?'GET, POST':'GET'});return;}
  if(req.headers.origin!==undefined){send(403,{error:'origin_refused'});return;}
  const token=req.headers['x-muse-account-token'];
  if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
@@ -106,6 +109,12 @@ export async function answerApi(req,res,{path,params,deps,headers}){
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
   if(!allow(deps,viewer.account.id)){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const ctx={...contextOf(viewer,deps),params};
+  if(muse){
+   // The body of `prepare` and `commit` is JSON; the inbox is reached with the viewer's own cookie.
+   const body=req.method==='POST'?await readJson(req,64*1024):{};
+   const answer=await answerMuse({...ctx,feedback:feedbackFor(deps),plans:plansOf(deps)},name,body,params);
+   send(answer.status,answer.value);return;
+  }
   if(posting){
    // Muse hands in a script: only people who may read the library, JSON only, at most 8 MB.
    if(!ctx.readsScripts)throw Object.assign(Error('forbidden'),{status:403});
@@ -123,6 +132,24 @@ export async function answerApi(req,res,{path,params,deps,headers}){
 }
 
 const HAND_IN_MAX=8*1024*1024;
+
+// The inbox client and the plan store of one console, made once and kept for its lifetime. A deployment, or a test, may
+// hand its own reader in as `sources.museFeedback`.
+const feedbackClients=new WeakMap(),planStores=new WeakMap();
+function feedbackFor(deps){
+ if(deps.sources?.museFeedback!==undefined)return deps.sources.museFeedback;
+ let client=feedbackClients.get(deps);
+ if(client===undefined){
+  client=createMuseFeedback({origin:deps.config.gatewayOrigin,cookieName:deps.config.cookieName});
+  feedbackClients.set(deps,client);
+ }
+ return client;
+}
+const plansOf=deps=>{
+ let store=planStores.get(deps);
+ if(store===undefined){store=storeOf(deps);planStores.set(deps,store);}
+ return store;
+};
 // Read a JSON body up to `max` bytes; larger or unreadable bodies are a 400 (413 for size).
 async function readJson(req,max){
  const chunks=[];let size=0;

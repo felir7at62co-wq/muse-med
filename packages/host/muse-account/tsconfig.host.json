@@ -52,7 +52,9 @@
     "src/connectors.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
-    "src/shell-upload.ts"
+    "src/shell-upload.ts",
+    "src/console.ts",
+    "src/console-tools.ts"
   ],
   "references": [
     {
