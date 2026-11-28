@@ -148,7 +148,7 @@ async function downloadVideo(row: VideoSubtask) {
 }
 ```
 
-The call rejects a URL outside `MEDIA_ALLOWED_ORIGINS`, a response larger than the ceiling for its kind, a redirect, and a body whose own header bytes do not match the requested `kind`. The bytes come back to you; writing the file is your step.
+The call rejects a URL outside `MEDIA_ALLOWED_ORIGINS`, a response larger than the ceiling for its kind, a redirect, and a body whose own header bytes do not match the requested `kind`. Each rejection names its cause in a package-authored `JubianError` detail: a non-2xx answer carries the HTTP status and the instruction to re-read the task for a fresh `video_url`, while a size, content-type, or broken-stream failure names the limit or the media type it found. Provider response text is never copied into that detail. The bytes come back to you; writing the file is your step.
 
 -----
 

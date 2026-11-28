@@ -48,6 +48,34 @@ export interface DownloadMediaOptions {
 
 function reject(): never { throw new JubianError('CONTRACT_CHANGED') }
 
+/** Package-authored detail for one transfer failure; provider body text never enters it. */
+const DETAIL = {
+  noBody: 'the response carried no readable body',
+  notMedia: 'the body is not a supported image or video',
+  broken: 'the media stream failed before the body ended',
+} as const
+
+/**
+ * Detail naming the byte ceiling a body crossed.
+ * @param maximum - the enforced ceiling in bytes.
+ * @param kind - the requested media kind.
+ * @returns the model-facing detail.
+ */
+function overflow(maximum: number, kind: MediaKind): string {
+  return `the body exceeded the ${maximum}-byte ${kind} limit`
+}
+
+/**
+ * Detail naming the HTTP answer and the recovery the caller should take.
+ * @param status - the non-2xx status the media host returned.
+ * @param kind - the requested media kind, which names the provider field to re-read.
+ * @returns the model-facing detail.
+ */
+function unreachable(status: number, kind: MediaKind): string {
+  return `the media host answered HTTP ${status}; the result URL may have expired, so re-read the task `
+    + `for a fresh ${kind === 'video' ? 'video_url' : 'image result URL'}`
+}
+
 /**
  * Parse a media URL and prove it sits on an allowed, credential-free origin.
  * @param source - Candidate URL.
@@ -67,9 +95,9 @@ function parseOrigin(source: string, origins: readonly string[]): URL {
 /**
  * Prove which media kind a payload actually is from its own header bytes.
  * @param bytes - Downloaded payload.
- * @returns The media type and kind, or throws when no supported header matches.
+ * @returns The media type and kind, or undefined when no supported header matches.
  */
-function decodeHeader(bytes: Uint8Array): { media_type: string; kind: MediaKind } {
+function decodeHeader(bytes: Uint8Array): { media_type: string; kind: MediaKind } | undefined {
   const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (bytes.length >= 8 && view.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
     return { media_type: 'image/png', kind: 'image' }
@@ -85,7 +113,7 @@ function decodeHeader(bytes: Uint8Array): { media_type: string; kind: MediaKind 
     && /^(isom|iso[2-9]|mp4[12]|avc1|dash|M4[ABPV] |qt  )$/.test(view.toString('ascii', 8, 12))) {
     return { media_type: 'video/mp4', kind: 'video' }
   }
-  return reject()
+  return undefined
 }
 
 /**
@@ -93,7 +121,9 @@ function decodeHeader(bytes: Uint8Array): { media_type: string; kind: MediaKind 
  * @param source - Media URL as the provider reported it.
  * @param options - Explicit kind, limits and optional cancellation.
  * @returns The complete bytes, their decoded kind and their digest.
- * @throws {JubianError} `CONTRACT_CHANGED` when the origin, size or header is not acceptable.
+ * @throws {JubianError} `NETWORK_ERROR` when the host answers non-2xx or the transport fails, and
+ *   `CONTRACT_CHANGED` when the origin, size, or body is not acceptable. Each failure carries a
+ *   package-authored detail naming the cause and the recovery; no provider body text is copied.
  */
 export async function downloadMedia(source: string, options: DownloadMediaOptions): Promise<DownloadedMedia> {
   const origins = options.allowedOrigins ?? MEDIA_ALLOWED_ORIGINS
@@ -113,10 +143,11 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
   } catch { throw new JubianError('NETWORK_ERROR') }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
-    throw new JubianError('NETWORK_ERROR')
+    // The download is credential-free, so the status classifies the transfer, not this account.
+    throw new JubianError('NETWORK_ERROR', unreachable(response.status, options.kind))
   }
   const reader = response.body?.getReader()
-  if (!reader) reject()
+  if (!reader) throw new JubianError('CONTRACT_CHANGED', DETAIL.noBody)
   const chunks: Uint8Array[] = []
   let size = 0
   let exceeded = false
@@ -130,13 +161,17 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
     }
   } catch (error) {
     await reader.cancel().catch(() => {})
-    throw error instanceof JubianError && !exceeded ? error : new JubianError('CONTRACT_CHANGED')
+    if (exceeded) throw new JubianError('CONTRACT_CHANGED', overflow(maximum, options.kind))
+    throw error instanceof JubianError ? error : new JubianError('CONTRACT_CHANGED', DETAIL.broken)
   } finally { reader.releaseLock() }
   const merged = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength }
   const decoded = decodeHeader(merged)
-  if (decoded.kind !== options.kind) reject()
+  if (decoded === undefined) throw new JubianError('CONTRACT_CHANGED', DETAIL.notMedia)
+  if (decoded.kind !== options.kind) {
+    throw new JubianError('CONTRACT_CHANGED', `the body is ${decoded.media_type}, not the requested ${options.kind}`)
+  }
   return { bytes: merged, media_type: decoded.media_type, kind: decoded.kind,
     sha256: `sha256:${createHash('sha256').update(merged).digest('hex')}` }
 }

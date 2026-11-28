@@ -148,7 +148,7 @@ async function downloadVideo(row: VideoSubtask) {
 }
 ```
 
-该调用会拒绝 `MEDIA_ALLOWED_ORIGINS` 之外的 URL、超过对应类型上限的响应、重定向，以及自身头字节与所请求 `kind` 不符的响应体。字节会交回给你；写文件是你的步骤。
+该调用会拒绝 `MEDIA_ALLOWED_ORIGINS` 之外的 URL、超过对应类型上限的响应、重定向，以及自身头字节与所请求 `kind` 不符的响应体。每种拒绝都在 `JubianError` 的 detail 里说明原因：非 2xx 响应带有 HTTP 状态码，并提示重新读取任务以取得新的 `video_url`；体积、内容类型或数据流中断则指出所限字节数或实际媒体类型。提供方响应正文从不写入该 detail。字节会交回给你；写文件是你的步骤。
 
 -----
 
