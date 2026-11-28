@@ -416,6 +416,50 @@ describe('explicitly unused subject history', () => {
 })
 
 
+describe('audio marker classification', () => {
+  const AUDIO_ROW = { id: 3, assetId: 9001, scriptId: 2708, hsAssetId: 'voice-lead', assetType: 4, isUsed: 1 }
+  const withPrompt = (prompt: string) => ({ ...oneSubject(), subjectRows: [...ROWS, AUDIO_ROW],
+    storyboard: { ...STORYBOARD, modelConfig: { prompt } } })
+
+  it.each(['音频1', '声线-陆沉舟', '声音', 'Voice of 陆沉舟', 'voice'])(
+    'keeps an audio-named marker %s out of the image key comparison and lists it once', (name) => {
+      const plan = buildSubjectSelection(withPrompt(`@[陆沉舟](lead) @[${name}](narrator)`))
+      expect(plan.status).toBe('ready')
+      expect(plan.pendingAudioMarkers).toEqual([{ name, key: 'narrator' }])
+      expect((plan.payload.storyboardMaterialList as Record<string, unknown>[]).map(material => material.materialKey))
+        .toEqual(['lead'])
+    })
+
+  it('classifies a generically named marker as audio when its key belongs to a project audio asset', () => {
+    const plan = buildSubjectSelection(withPrompt('@[陆沉舟](lead) @[夜雨](voice-lead)'))
+    expect(plan.pendingAudioMarkers).toEqual([{ name: '夜雨', key: 'voice-lead' }])
+    expect(plan.after.orderedMaterials.map(material => material.materialKey)).toEqual(['lead'])
+  })
+
+  it('lists every purely audio marker once instead of the image PRE_PUT_MARKER_MISMATCH', () => {
+    const plan = buildSubjectSelection(withPrompt('@[陆沉舟](lead) @[音频1](voice-a) @[声线](voice-b)'))
+    expect(plan.pendingAudioMarkers).toEqual([{ name: '音频1', key: 'voice-a' }, { name: '声线', key: 'voice-b' }])
+    expect(plan.payload.storyboardMaterialList).toEqual([expect.objectContaining({ materialKey: 'lead' })])
+  })
+
+  it('still refuses an image selection whose key a marker names as audio', () => {
+    expect(() => buildSubjectSelection(withPrompt('@[音频1](lead)')))
+      .toThrow('AUDIO_MARKER_NOT_ALLOWED')
+    expect(() => buildSubjectSelection({ ...withPrompt('@[路过的行人](voice-lead)'),
+      selections: [{ material_key: 'voice-lead', asset_id: 81285 }] }))
+      .toThrow('AUDIO_MARKER_NOT_ALLOWED')
+  })
+
+  it('names every colliding audio marker once and points at the audio channel', () => {
+    const input = { storyboard: { ...STORYBOARD, modelConfig: { prompt: '@[音频1](lead) @[声线](guest)' } },
+      selections: SELECTIONS, subjectRows: [...ROWS, AUDIO_ROW], parentAssets: PARENTS }
+    expect(() => buildSubjectSelection(input))
+      .toThrow(/audio markers="音频1"\("lead"\), "声线"\("guest"\)/)
+    expect(() => buildSubjectSelection(input)).toThrow('audio_preview/audio_apply')
+  })
+})
+
+
 it('replaces stale material name aliases when an explicit asset selection changes', () => {
   const first = buildSubjectSelection({ ...oneSubject(), storyboard: { ...oneSubject().storyboard,
     storyboardMaterialList: [{ materialKey: 'lead', assetId: 'unrelated-subject', materialAssetId: 1,

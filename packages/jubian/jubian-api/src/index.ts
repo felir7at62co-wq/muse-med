@@ -42,17 +42,18 @@ export type { ReferenceFormat, ReferenceImage, ReferenceMaterialItem, TosPutRequ
   TosUploadConfig } from './reference.ts'
 export { buildSubjectSelection, isExplicitUnusedSubject, selectionState, trustedSubjectId, trustedSubjectKey,
   verifySubjectSelection } from './selection.ts'
-export type { SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
+export type { PendingAudioMarker, SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
   SubjectSelectionRequest } from './selection.ts'
-export { FAILED_STATUSES, NATIVE_MODEL_FIELDS, SUCCESS_STATUSES, assertImageReferenceConsistency, buildNativeVideoPreview,
-  childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates, isRelatedTaskCandidate,
-  matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
-  normalizedPrompt, readBackIdentity,
+export { FAILED_STATUSES, MARKER_LABEL_MAX_CHARS, NATIVE_MODEL_FIELDS, SUCCESS_STATUSES, assertImageReferenceConsistency,
+  audioMarkerName, buildNativeVideoPreview,
+  childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates, isAudioMaterial, isRelatedTaskCandidate,
+  markerLabel, matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
+  normalizedPrompt, promptMarkerOccurrences, promptMarkers, readBackIdentity,
   responseRecords, resolveVideoModel, seedanceVideoVersion, validateVideoDuration, stableJson, stableSha256, storyboardMaterials,
   subjectIdentitySignature, submissionSemantics, taskIdOf, taskSemanticFields, taskStatusOf,
   terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, wireText } from './native.ts'
 export type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeOrderedAsset, NativePreviewInput,
-  NativeVideoPreview, SeedanceVideoModel, SubjectIdentityItem } from './native.ts'
+  NativeVideoPreview, PromptMarker, SeedanceVideoModel, SubjectIdentityItem } from './native.ts'
 export { encodeVoiceSlot, readVoiceSlot } from './voice-slot.ts'
 export type { VoiceSlotIdentity } from './voice-slot.ts'
 export { buildProjectShareBatchRequest, buildProjectShareDepartmentsRequest, buildProjectShareListRequest,
