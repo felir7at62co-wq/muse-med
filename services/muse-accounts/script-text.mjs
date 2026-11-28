@@ -132,8 +132,9 @@ const listed=numbers=>numbers.slice(0,5).join('、')+(numbers.length>5?' 等':''
 const HEADING_WITH_TEXT=/^[ \t　#*【\[]*第\s*(?:[0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*集\s*[】\]]?\s*[：:｜|、，,.．—\-\s]*\S/;
 
 /** The episodes of one whole script, or why they cannot be made without guessing.
- * An outline is the run of headings before the numbering first goes back down, when each of them carries text after 「第N集」 and the
- * next heading follows on the very next line; it stays with the text before the script, which joins the first episode. After it, a
+ * An outline is the run of headings before the numbering first goes back down, when each of them carries text after 「第N集」 and
+ * only blank lines lie between consecutive headings; it stays with the text before the script, which joins the first episode.
+ * Text between two such headings means the run is episode body, not an outline, and the repeat then refuses with its reason. After it, a
  * number may appear twice only as two adjacent headings (an episode's summary heading directly before its script heading), which
  * are joined; numbers must rise with no gap (from 1 unless `fromOne` is false, for one of several scripts), since a missing heading
  * would put its text into the episode before it.
@@ -149,7 +150,8 @@ function planScript(text,{fromOne=true}={}){
  const restart=starts.findIndex((start,position)=>position>0&&start.number<=starts[position-1].number);
  if(restart>1){
   const outline=starts.slice(0,restart);
-  if(outline.every((start,position)=>HEADING_WITH_TEXT.test(lines[start.index])&&(position+1===outline.length||outline[position+1].index===start.index+1)))body=starts.slice(restart);
+  const separated=outline.every((start,position)=>position+1===outline.length||lines.slice(start.index+1,outline[position+1].index).every(line=>line.trim()===''));
+  if(outline.every(start=>HEADING_WITH_TEXT.test(lines[start.index]))&&separated)body=starts.slice(restart);
  }
  const groups=[];
  for(const start of body){

@@ -61,9 +61,14 @@ test('script files become episodes only when no guess is needed',()=>{
  assert.deepEqual(outlined.episodes.map(episode=>episode.number),[1,2,3]);
  assert.match(outlined.episodes[0].content,/^剧名\n分集大纲\n第1集：女主被退婚[\s\S]*顾言：男主\n\n第1集\n正文一$/);
  assert.deepEqual(outlined.episodes.slice(1).map(episode=>episode.content),['第2集\n正文二','第3集\n正文三']);
- // Any other repeat (two versions in one file, an outline with blank lines) or a missing heading is refused.
+ // A repeat (two versions in one file) or a missing heading is refused.
  assert.match(planEpisodes([file('第1集\n初稿一\n第2集\n初稿二\n第1集\n修改一\n第2集\n修改二')]).skipped,/第 1 集的标题出现了不止一次/);
- assert.match(planEpisodes([file('第1集：甲\n\n第2集：乙\n第1集\n正文\n第2集\n正文')]).skipped,/标题出现了不止一次/);
+ // Blank lines between outline entries are allowed; the run still stays with the front matter.
+ const spaced=planEpisodes([file('第1集：甲\n\n第2集：乙\n第1集\n正文\n第2集\n正文')]);
+ assert.deepEqual(spaced.episodes.map(episode=>episode.number),[1,2]);
+ assert.match(spaced.episodes[0].content,/^第1集：甲\n\n第2集：乙\n\n第1集\n正文$/);
+ // Text between two such headings means body, not an outline, and the repeat refuses with its reason.
+ assert.match(planEpisodes([file('第1集：甲\n说明文字\n第2集：乙\n第1集\n正文\n第2集\n正文')]).skipped,/标题出现了不止一次/);
  assert.match(planEpisodes([file('第1集\n甲\n第3集\n丙')]).skipped,/找不到第 2 集的标题/);
  // Two whole scripts are a draft and its revision unless they cover different episodes with no gap.
  assert.match(planEpisodes([file('第1集\n初稿\n第2集\n初稿'),file('第1集\n修改稿\n第2集\n修改稿')]).skipped,/第 1、2 集重复/);
