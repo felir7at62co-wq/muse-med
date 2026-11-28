@@ -10,8 +10,11 @@
  * @module
  */
 import { spawn } from 'node:child_process'
+import { rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
-import type { CutState } from './muse-cut-state.ts'
+import { ensureDirectory, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
+import type { CutState, CutTransition, Direction } from './muse-cut-state.ts'
 
 /** The geometry of the delivered video. */
 export interface Delivery {
@@ -43,11 +46,32 @@ export interface ExportPlan {
   readonly ass: string
   readonly assPath: string
   readonly expectedMs: number
+  /** The file the video goes to. */
+  readonly output: string
   /** Transitions whose look is not exactly OpenChatCut's, with what is lost. */
   readonly notes: readonly string[]
 }
 
 const sec = (ms: number): string => (ms / 1000).toFixed(3)
+
+const BY_DIRECTION = (prefix: string) => (direction: Direction): string => `${prefix}${direction}`
+/** The `xfade` of each transition type. It is worked out here from the type, never read from the file, as it goes into a filter. */
+const XFADE: Readonly<Record<string, string | ((direction: Direction) => string)>> = {
+  'cross-dissolve': 'fade', 'dip-to-black': 'fadeblack', flash: 'fadewhite', 'dip-to-color': 'fadeblack',
+  'soft-wipe': BY_DIRECTION('smooth'), 'clean-line-wipe': BY_DIRECTION('wipe'), 'whip-pan': BY_DIRECTION('slide'),
+  'circle-wipe': 'circleopen', 'anticipation-zoom': 'zoomin', 'organic-dissolve': 'dissolve', 'glitch-cut': 'pixelize',
+  'luma-blend': 'fade',
+}
+
+/**
+ * The `xfade` name of a transition.
+ * @param transition - A transition of a cut.
+ * @returns The name for its type and direction; a type the table does not know is a cross dissolve.
+ */
+export function xfadeOf(transition: Pick<CutTransition, 'type' | 'direction'>): string {
+  const entry = XFADE[transition.type]
+  return typeof entry === 'function' ? entry(transition.direction) : entry ?? 'fade'
+}
 
 function assTime(ms: number): string {
   const total = Math.max(0, Math.round(ms / 10))
@@ -88,7 +112,7 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     const segment = cut.segments[index]
     const before = cut.segments[index - 1]
     if (into === undefined || segment === undefined || before === undefined) return undefined
-    return { ms: Math.min(into.ms, segment.ms, before.ms), xfade: into.xfade }
+    return { ms: Math.min(into.ms, segment.ms, before.ms), xfade: xfadeOf(into) }
   }
   const notes = cut.transitions.filter(transition => transition.fit !== 'exact').map(transition => `${transition.type}: ${transition.fit === 'fallback' ? 'rendered as a dissolve' : 'approximated'} (${transition.xfade})`)
   const scale = deliveryScaleFilter('yuv420p', delivery)
@@ -108,7 +132,7 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
       + `tpad=start_mode=clone:start_duration=${sec(missingHead)}:stop_mode=clone:stop_duration=${sec(tail / 2 + 1000)},trim=duration=${sec(lengthMs)},setpts=PTS-STARTPTS,`
       + `${scale},fps=${String(delivery.fps)}[${video}]`)
     parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(segment.srcOutMs + tail / 2)},asetpts=PTS-STARTPTS,adelay=${String(Math.round(missingHead))}:all=1,`
-      + `apad=pad_dur=${sec(tail / 2 + 1000)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(segment.volume)},aresample=48000[${audio}]`)
+      + `apad=pad_dur=${sec(tail / 2 + 1000)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))},aresample=48000[${audio}]`)
     labels.push({ v: video, a: audio })
   })
   let accV = labels[0]?.v ?? ''
@@ -136,26 +160,50 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   if (burn) parts.push(`[${accV}]${subtitleBurnFilter(assPath, options.fonts.dir, delivery)}[${finalV}]`)
   const encoder = options.encoder ?? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
   const args = [
-    '-nostdin', '-hide_banner', '-y', ...sources.flatMap(source => ['-i', source]),
+    // The sources are read as mp4 files from the disk only: no other format, and no network or other protocol.
+    '-nostdin', '-hide_banner', '-n', ...sources.flatMap(source => ['-protocol_whitelist', 'file', '-f', 'mov', '-i', source]),
     '-filter_complex', parts.join(';'), '-map', `[${finalV}]`, '-map', `[${accA}]`, ...encoder, options.output,
   ]
-  return { args, ass: assOf(cut, options), assPath, expectedMs: cut.totalMs, notes }
+  return { args, ass: assOf(cut, options), assPath, expectedMs: cut.totalMs, output: options.output, notes }
 }
 
+/** Where and how an export runs. */
+export interface RunOptions {
+  /** The project folder; nothing is written outside it or through a link. */
+  readonly root: string
+  readonly ffmpeg?: string
+  readonly signal?: AbortSignal
+  readonly timeoutMs?: number
+}
+
+/** Longest an export may run before it is stopped. */
+const EXPORT_TIMEOUT_MS = 30 * 60 * 1000
+
 /**
- * Write the ASS file and run ffmpeg.
+ * Write the ASS file, run ffmpeg into a new file and put it in place.
  * @param plan - The plan from {@link buildExportPlan}.
- * @param options - The ffmpeg to run, and a signal to stop it.
- * @returns Resolves when ffmpeg exits with 0; rejects with the end of its messages otherwise.
+ * @param options - The project folder, the ffmpeg to run, a signal to stop it and a time limit.
+ * @returns Resolves when the video is in place; rejects with the end of ffmpeg's messages when it fails, leaving what was there.
  */
-export async function runExport(plan: ExportPlan, options: { ffmpeg?: string; signal?: AbortSignal } = {}): Promise<void> {
-  const { writeFile } = await import('node:fs/promises')
-  await writeFile(plan.assPath, plan.ass)
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(options.ffmpeg ?? 'ffmpeg', [...plan.args], { stdio: ['ignore', 'ignore', 'pipe'], ...(options.signal === undefined ? {} : { signal: options.signal }) })
-    let tail = ''
-    child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
-    child.on('error', reject)
-    child.on('close', (code) => { if (code === 0) resolve(); else reject(new Error(`ffmpeg exited with ${String(code)}: ${tail.split('\n').slice(-6).join(' | ')}`)) })
-  })
+export async function runExport(plan: ExportPlan, options: RunOptions): Promise<void> {
+  await writeFileSafely(options.root, plan.assPath, plan.ass)
+  await ensureDirectory(options.root, dirname(plan.output))
+  const staging = `${stagingOf(plan.output)}.mp4`
+  const limit = AbortSignal.timeout(options.timeoutMs ?? EXPORT_TIMEOUT_MS)
+  const signal = options.signal === undefined ? limit : AbortSignal.any([options.signal, limit])
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(options.ffmpeg ?? 'ffmpeg', [...plan.args.slice(0, -1), staging], { stdio: ['ignore', 'ignore', 'pipe'], signal })
+      let tail = ''
+      child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
+      child.on('error', reject)
+      child.on('close', (code) => {
+        if (code === 0) resolve()
+        else reject(new Error(`ffmpeg exited with ${String(code)}: ${tail.split('\n').slice(-6).join(' | ')}`))
+      })
+    })
+    await putInPlace(options.root, staging, plan.output)
+  } finally {
+    await rm(staging, { force: true })
+  }
 }

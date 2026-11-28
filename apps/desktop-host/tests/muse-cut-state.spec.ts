@@ -1,5 +1,5 @@
 /** Reading, checking and writing the cut.json of an episode. */
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -28,7 +28,7 @@ it('a cut that was saved is read back whole', async () => {
   const path = cutPath(dir, 3)
   expect(path.endsWith('ep03/cut.json')).toBe(true)
   expect(await loadCut(path)).toBeUndefined()
-  await saveCut(path, cut())
+  await saveCut(dir, path, cut())
   expect(await loadCut(path)).toEqual(cut())
 })
 
@@ -75,10 +75,62 @@ it('a transition must join segments that are in the cut, with a known direction 
   expect(() => cutFrom({ ...cut(), transitions: [3] })).toThrow(/not an object/)
 })
 
+it('the xfade name of a transition must be one the card renders, since it goes into a filter', () => {
+  const injected = broken((state) => { state.transitions[0]!.xfade = 'fade:x=1,split=3[a][b][c];[a]metadata=mode=print:file=/tmp/x,nullsink;[b]' })
+  expect(() => cutFrom(injected)).toThrow(/xfade name/)
+  expect(() => cutFrom(broken((state) => { state.transitions[0]!.xfade = 'slideleft ' }))).toThrow(/xfade name/)
+  for (const name of ['fade', 'fadeblack', 'fadewhite', 'smoothup', 'wipedown', 'slideright', 'circleopen', 'zoomin', 'dissolve', 'pixelize']) {
+    expect(cutFrom(broken((state) => { state.transitions[0]!.xfade = name })).transitions[0]?.xfade).toBe(name)
+  }
+})
+
+it('every value that goes into the command is a number in a range, and an xfade name has no room for anything else', () => {
+  const hostile = ['fade;', 'fade,split', 'fade[a]', "fade'", 'fade"', 'fade:x=1', 'fade\n', 'fade=1', 'fade\\', 'metadata=mode=print:file=/tmp/x', ' fade', '', 'FADE', 'fade\0']
+  for (const name of hostile) expect(() => cutFrom(broken((state) => { state.transitions[0]!.xfade = name })), name).toThrow()
+  for (const value of [Number.NaN, Infinity, -1, 0, 10_001, 1e21, '800', null]) {
+    expect(() => cutFrom(broken((state) => { state.transitions[0]!.ms = value })), String(value)).toThrow()
+  }
+  for (const field of ['srcInMs', 'srcOutMs', 'startMs', 'ms', 'episodeFromMs'] as const) {
+    expect(() => cutFrom(broken((state) => { state.segments[0]![field] = 86_400_001 })), field).toThrow(/24 hours|empty/)
+    expect(() => cutFrom(broken((state) => { state.segments[0]![field] = -5 })), field).toThrow()
+  }
+  for (const volume of [-0.1, 4.1, 1e21, Number.NaN]) {
+    expect(() => cutFrom(broken((state) => { state.segments[0]!.volume = volume })), String(volume)).toThrow()
+  }
+  expect(() => cutFrom({ ...cut(), fps: 0 })).toThrow()
+  expect(() => cutFrom({ ...cut(), fps: 1e9 })).toThrow()
+  expect(() => cutFrom({ ...cut(), totalMs: 86_400_001 })).toThrow()
+  expect(() => cutFrom(broken((state) => { state.cues[0]!.text = 'x'.repeat(2001) }))).toThrow(/cues\[0\]/)
+  expect(() => cutFrom(broken((state) => { state.timelineCues[0]!.endMs = 1e12 }))).toThrow(/timelineCues\[0\]/)
+  expect(cutFrom(broken((state) => { state.segments[0]!.volume = 4 })).segments[0]?.volume).toBe(4)
+})
+
+it('saves never write through a link, and two saves at once leave a whole file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cut-'))
+  const outside = await mkdtemp(join(tmpdir(), 'outside-'))
+  await mkdir(join(dir, 'exports'), { recursive: true })
+  await symlink(outside, join(dir, 'exports', 'cut'))
+  await expect(saveCut(dir, cutPath(join(dir, 'exports', 'cut'), 3), cut())).rejects.toThrow(/link/)
+  expect(await readdir(outside)).toEqual([])
+  const plain = await mkdtemp(join(tmpdir(), 'cut-'))
+  const path = cutPath(plain, 3)
+  await Promise.all([1, 2, 3, 4, 5].map(async n => saveCut(plain, path, { ...cut(), totalMs: 8600 + n })))
+  expect((JSON.parse(await readFile(path, 'utf8')) as CutState).totalMs).toBeGreaterThan(8600)
+  expect(await readdir(join(plain, 'ep03'))).toEqual(['cut.json'])
+  // A link in place of the file itself is replaced by the file; its target is not written.
+  const target = join(outside, 'target.txt')
+  await writeFile(target, 'kept')
+  await rm(path)
+  await symlink(target, path)
+  await saveCut(plain, path, cut())
+  expect(await readFile(target, 'utf8')).toBe('kept')
+  expect((await lstat(path)).isSymbolicLink()).toBe(false)
+})
+
 it('a bad state never replaces a good file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cut-'))
   const path = join(dir, 'cut.json')
-  await saveCut(path, cut())
-  await expect(saveCut(path, { ...cut(), segments: [] })).rejects.toThrow(/non-empty/)
+  await saveCut(dir, path, cut())
+  await expect(saveCut(dir, path, { ...cut(), segments: [] })).rejects.toThrow(/non-empty/)
   expect((JSON.parse(await readFile(path, 'utf8')) as CutState).segments).toHaveLength(2)
 })

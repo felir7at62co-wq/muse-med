@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
-import { baseSegmentId, closedAt, cutOf, pictureItems, placeCues, playedOf } from './cut.ts'
+import { baseSegmentId, closedAt, cutOf, episodeFromMs, pictureItems, placeCues, playedOf } from './cut.ts'
 import type { Cue, CutState, StateLike } from './cut.ts'
 import { FPS, docOf, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData } from './episode.ts'
@@ -102,11 +102,17 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
     show({ detail: { frame: player.getCurrentFrame() } })
     return () => { player.removeEventListener('frameupdate', show) }
   }, [placed])
-  // The host keeps the cut where the export and the draft can read it.
+  // The host keeps the cut where the export and the draft can read it. A change is saved 300 ms after it is made, and at once when the
+  // card goes away before that time is up, so the last change is not lost.
+  const unsaved = useRef<CutState | undefined>(undefined)
   useEffect(() => {
-    const timer = setTimeout(() => { host.save?.(cut) }, 300)
+    unsaved.current = cut
+    const timer = setTimeout(() => { unsaved.current = undefined; host.save?.(cut) }, 300)
     return () => { clearTimeout(timer) }
   }, [cut])
+  useEffect(() => () => {
+    if (unsaved.current !== undefined) host.save?.(unsaved.current)
+  }, [])
   // A regenerated segment replaces the picture of its clips in place; the edits around it stay.
   const applied = useRef(new Set<string>())
   useEffect(() => {
@@ -116,9 +122,13 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
       applied.current.add(key)
       const fromMs = segmentsOfEpisode(episode).find(item => item.id === segment)?.fromMs ?? 0
       for (const item of state.items.filter(other => baseSegmentId(other.id) === segment)) {
+        // A clip that already plays this version (a cut that was saved and restored) is left as it is; moving it again would shift its start.
+        if (item.src === version.src) continue
+        // Where the clip starts on the clock of the episode, whichever file it played until now; in the new file that clock starts at the segment.
+        const onEpisode = episodeFromMs(item, FPS)
         editor.commands.relinkTimelineItem(item.id, { src: version.src, name: version.src.split('/').pop() ?? version.src, kind: item.kind })
         editor.commands.updateItemProps(item.id, { epBaseMs: fromMs })
-        editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, (item.srcInFrame ?? 0) - Math.round(fromMs * FPS / 1000)) })
+        editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, Math.round((onEpisode - fromMs) * FPS / 1000)) })
       }
     }
   }, [episode.versions])

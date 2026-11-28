@@ -10,8 +10,9 @@
  * @module
  */
 import { spawn } from 'node:child_process'
-import { access, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { access, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { ensureDirectory, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
 /** One authored shot of an episode and how long it plays. */
@@ -164,6 +165,9 @@ export async function shotVideos(project: string, episode: number, clips: readon
     }
     const listed = manifest.get(clip.shot)
     if (listed === undefined || !(await exists(listed))) throw new Error(`the video of shot ${String(clip.shot)} is missing`)
+    // The pictures are joined into a file the card then plays, so a path outside the project is refused.
+    const inside = relative(await realpath(project), await realpath(listed))
+    if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`the video of shot ${String(clip.shot)} is outside the project`)
     paths.push(listed)
   }
   return paths
@@ -172,14 +176,19 @@ export async function shotVideos(project: string, episode: number, clips: readon
 /** What runs ffmpeg for the joined picture; tests give their own. */
 export type RunFfmpeg = (args: readonly string[]) => Promise<void>
 
+/** Longest the joining of the shot videos of one episode may run before it is stopped. */
+const JOIN_TIMEOUT_MS = 10 * 60 * 1000
+
 /**
  * Run ffmpeg and wait for it.
  * @param ffmpeg - The executable.
- * @returns A runner that rejects with the end of ffmpeg's messages when it fails.
+ * @param signal - Stops every run, when the plugin goes away.
+ * @returns A runner that rejects with the end of ffmpeg's messages when it fails or takes longer than ten minutes.
  */
-export function spawnFfmpeg(ffmpeg: string): RunFfmpeg {
+export function spawnFfmpeg(ffmpeg: string, signal?: AbortSignal): RunFfmpeg {
   return args => new Promise<void>((done, fail) => {
-    const child = spawn(ffmpeg, [...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const limit = AbortSignal.timeout(JOIN_TIMEOUT_MS)
+    const child = spawn(ffmpeg, [...args], { stdio: ['ignore', 'ignore', 'pipe'], signal: signal === undefined ? limit : AbortSignal.any([signal, limit]) })
     let tail = ''
     child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
     child.on('error', fail)
@@ -205,16 +214,21 @@ export async function ensureSource(project: string, episode: number, videos: rea
   const made = await stat(target).then(info => info.mtimeMs, () => 0)
   const newest = Math.max(...await Promise.all(videos.map(async video => (await stat(video)).mtimeMs)))
   if (made > newest) return target
-  await mkdir(directory, { recursive: true })
+  await ensureDirectory(project, directory)
   const list = join(directory, 'source.txt')
-  await writeFile(list, videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n'))
-  const staging = join(directory, 'source.partial.mp4')
-  const head = ['-nostdin', '-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', list]
-  // Shot videos of one model share their coding, so the join normally copies; a file that cannot be copied into one is coded again.
-  await run([...head, '-c', 'copy', '-movflags', '+faststart', staging]).catch(async () => {
-    await run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', staging])
-  })
-  await rename(staging, target)
+  await writeFileSafely(project, list, videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n'))
+  const staging = `${stagingOf(target)}.mp4`
+  const head = ['-nostdin', '-hide_banner', '-n', '-f', 'concat', '-safe', '0', '-i', list]
+  try {
+    // Shot videos of one model share their coding, so the join normally copies; a file that cannot be copied into one is coded again.
+    await run([...head, '-c', 'copy', '-movflags', '+faststart', staging]).catch(async () => {
+      await rm(staging, { force: true })
+      await run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', staging])
+    })
+    await putInPlace(project, staging, target)
+  } finally {
+    await rm(staging, { force: true })
+  }
   return target
 }
 
@@ -246,9 +260,7 @@ export async function readVersions(project: string, episode: number): Promise<Re
 export async function addVersion(project: string, episode: number, segment: string, version: SegmentVersion): Promise<void> {
   const all = await readVersions(project, episode)
   all[segment] = version
-  const directory = cutDirectory(project, episode)
-  await mkdir(directory, { recursive: true })
-  await writeFile(join(directory, 'versions.json'), `${JSON.stringify(all, null, 2)}\n`)
+  await writeFileSafely(project, join(cutDirectory(project, episode), 'versions.json'), `${JSON.stringify(all, null, 2)}\n`)
 }
 
 /**

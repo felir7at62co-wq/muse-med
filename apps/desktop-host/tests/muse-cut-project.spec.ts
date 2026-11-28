@@ -1,5 +1,5 @@
 /** What the edit card reads of a short-drama project. */
-import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -90,6 +90,29 @@ it('finds a shot video in the sources manifest when it was not copied into video
   await expect(shotVideos(root, 2, [{ shot: 3, durationUs: 1 }])).rejects.toThrow(/shot 3 is missing/)
   await expect(shotVideos(root, 2, [{ shot: 8, durationUs: 1 }])).rejects.toThrow(/shot 8 is missing/)
   await expect(shotVideos(root, 5, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/shot 1 is missing/)
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'x.mp4'), 'x')
+  await writeFile(join(root, 'editing', '04-sources.json'), JSON.stringify({ shots: [{ shot: 1, video: join(outside, 'x.mp4') }] }))
+  await expect(shotVideos(root, 4, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/outside the project/)
+})
+
+it('writes only below links it has checked: a folder or a file that is a link is not written through', async () => {
+  const root = await project()
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  const videos = [join(root, 'video', '01', 'shot_001.mp4')]
+  await mkdir(join(root, 'exports', 'cut'), { recursive: true })
+  await symlink(outside, join(root, 'exports', 'cut', 'ep01'))
+  await expect(ensureSource(root, 1, videos, async () => undefined)).rejects.toThrow(/link/)
+  await expect(addVersion(root, 1, 'seg:s1', { src: '/p/a.mp4', ms: 1000 })).rejects.toThrow(/link/)
+  expect(await readdir(outside)).toEqual([])
+  await mkdir(cutDirectory(root, 2), { recursive: true })
+  const target = join(outside, 'kept.json')
+  await writeFile(target, '{}')
+  await symlink(target, join(cutDirectory(root, 2), 'versions.json'))
+  await addVersion(root, 2, 'seg:s1', { src: '/p/a.mp4', ms: 1000 })
+  expect(await readFile(target, 'utf8')).toBe('{}')
+  expect((await lstat(join(cutDirectory(root, 2), 'versions.json'))).isSymbolicLink()).toBe(false)
+  expect(await readVersions(root, 2)).toEqual({ 'seg:s1': { src: '/p/a.mp4', ms: 1000 } })
 })
 
 it('joins by copying, codes again when a copy fails, escapes quotes in the list, and joins again when a shot video is newer', async () => {

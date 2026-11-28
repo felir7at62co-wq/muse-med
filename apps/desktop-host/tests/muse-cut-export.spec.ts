@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { assOf, buildExportPlan, runExport } from '../src/muse-cut-export.ts'
+import { assOf, buildExportPlan, runExport, xfadeOf } from '../src/muse-cut-export.ts'
 import type { CutState, CutTransition } from '../src/muse-cut-state.ts'
 
 const fonts = { subtitle: 'Test Subtitle', watermark: 'Test Mark', dir: '/fonts' }
@@ -43,9 +43,25 @@ it('without transitions the segments are joined by concat and the length is the 
   expect(plan.expectedMs).toBe(13900)
   expect(graphOf(plan.args).match(/concat=n=2:v=1:a=0/gu)).toHaveLength(2)
   expect(graphOf(plan.args)).not.toContain('xfade')
-  expect(plan.args.slice(0, 4)).toEqual(['-nostdin', '-hide_banner', '-y', '-i'])
+  expect(plan.args.slice(0, 8)).toEqual(['-nostdin', '-hide_banner', '-n', '-protocol_whitelist', 'file', '-f', 'mov', '-i'])
   expect(plan.args.filter(arg => arg === '-i')).toHaveLength(1)
   expect(plan.notes).toEqual([])
+})
+
+it('the xfade name comes from the type and direction, never from the file, so nothing can be put into the filter', () => {
+  const hostile = { ...seam('whip-pan', 500, 'seg:s1', 'seg:s3', 'fade,metadata=mode=print:file=/tmp/x', 'approximate', 'right') }
+  const graph = graphOf(buildExportPlan(cutWith([hostile]), { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
+  expect(graph).toContain('xfade=transition=slideright:')
+  expect(graph).not.toContain('metadata')
+  const unknown = graphOf(buildExportPlan(cutWith([seam('something', 500, 'seg:s1', 'seg:s3', 'x')]), { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
+  expect(unknown).toContain('xfade=transition=fade:')
+  expect(xfadeOf({ type: 'clean-line-wipe', direction: 'up' })).toBe('wipeup')
+  expect(xfadeOf({ type: 'circle-wipe', direction: 'left' })).toBe('circleopen')
+})
+
+it('the volume of a segment is kept between 0 and 4', () => {
+  const loud = { ...cutWith([]), segments: cutWith([]).segments.map(segment => ({ ...segment, volume: 1e21 })) }
+  expect(graphOf(buildExportPlan(loud, { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)).toContain('volume=4')
 })
 
 it('a transition is centred on the seam: the clip before runs on by half, the clip after starts half early', () => {
@@ -83,7 +99,7 @@ it.skipIf(sample === undefined || !existsSync(join(sample, 'a0.mp4')))('a real e
   const dir = mkdtempSync(join(tmpdir(), 'muse-cut-export-'))
   const output = join(dir, 'e1.mp4')
   const cut = cutWith([seam('cross-dissolve', 500, 'seg:s1', 'seg:s3', 'fade'), seam('whip-pan', 400, 'seg:s3', 'seg:s5', 'slideleft', 'approximate')], join(sample ?? '', 'a0.mp4'))
-  await runExport(buildExportPlan(cut, { output, fonts, delivery, burn: false }))
+  await runExport(buildExportPlan(cut, { output, fonts, delivery, burn: false }), { root: dir })
   const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', output], { encoding: 'utf8' })) as { format: { duration: string }; streams: { codec_type: string; width?: number; height?: number }[] }
   expect(Math.abs(Number(probe.format.duration) - 13.9)).toBeLessThan(0.15)
   expect(probe.streams.map(stream => stream.codec_type).toSorted()).toEqual(['audio', 'video'])

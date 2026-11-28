@@ -28465,14 +28465,20 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         player.removeEventListener("frameupdate", show);
       };
     }, [placed]);
+    const unsaved = (0, import_react22.useRef)(void 0);
     (0, import_react22.useEffect)(() => {
+      unsaved.current = cut;
       const timer = setTimeout(() => {
+        unsaved.current = void 0;
         host.save?.(cut);
       }, 300);
       return () => {
         clearTimeout(timer);
       };
     }, [cut]);
+    (0, import_react22.useEffect)(() => () => {
+      if (unsaved.current !== void 0) host.save?.(unsaved.current);
+    }, []);
     const applied = (0, import_react22.useRef)(/* @__PURE__ */ new Set());
     (0, import_react22.useEffect)(() => {
       for (const [segment, version] of Object.entries(episode.versions ?? {})) {
@@ -28481,9 +28487,11 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         applied.current.add(key);
         const fromMs = segmentsOfEpisode(episode).find((item) => item.id === segment)?.fromMs ?? 0;
         for (const item of state.items.filter((other) => baseSegmentId(other.id) === segment)) {
+          if (item.src === version.src) continue;
+          const onEpisode = episodeFromMs(item, FPS);
           editor.commands.relinkTimelineItem(item.id, { src: version.src, name: version.src.split("/").pop() ?? version.src, kind: item.kind });
           editor.commands.updateItemProps(item.id, { epBaseMs: fromMs });
-          editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, (item.srcInFrame ?? 0) - Math.round(fromMs * FPS / 1e3)) });
+          editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, Math.round((onEpisode - fromMs) * FPS / 1e3)) });
         }
       }
     }, [episode.versions]);
