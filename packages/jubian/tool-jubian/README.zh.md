@@ -310,7 +310,7 @@ inherited process environment (read-only, highest)
 
 所有权核实要求项目与预览使用绝对路径，且原普通 Session 仍可读取；子代理 Session 不能提供该模型身份。送达流程在解析 Agent 后及重新核实待续聊绑定后再次检查所有权。恢复通知投影时，持久记录中的领取、结算或 inbox 拼接关系不一致，会阻止继续执行。未取得执行绑定的原生通知保留在队列中，不得进入模型请求。
 
-被拒绝的所有权认领会列出冲突的具体原始 key、记录的所属 Session 与 run，以及无法读取的观察记录文件（相对路径）；同时指明 `jubian_storyboard reconcile_video` 这一只读对账入口。此类拒绝不会发出任何付费请求。
+被拒绝的所有权认领会列出冲突的具体原始 key、记录的所属 Session 与 run，以及无法读取的观察记录文件（相对路径）；同时指明 `jubian_storyboard reconcile_video` 这一只读对账入口。被阻止的提交不报错，而是返回 `put_sent: false`、`status: "reconcile_required"`、`conflicting_keys`、简短的 `owner_session` 与 `owner_run` 以及 `reconcile_with`；此类拒绝不会发出任何付费请求。
 
 提交返回已受理的**本次操作**任务 ID 后，调用 `jubian_watch({ task_id, stage })`；不要用源视频任务 ID 代替。`task_id` 必须是正安全整数，`stage` 为 `generate`、`upscale` 或 `erase_subtitle`。接纳后立即返回 `{ job_id, task_id, stage, status: "running" }`。缺少 `jobs` 只会使本工具失败；接纳任务还要求有已挂载的任务控制器。观察器只读同一任务及其分页子结果，不写账本，也不重投收费请求。
 

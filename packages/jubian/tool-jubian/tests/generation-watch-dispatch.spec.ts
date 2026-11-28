@@ -155,6 +155,20 @@ it('keeps the original watch on replay without reviving an archived group', asyn
   expect(await f.ledger.records()).toHaveLength(1)
 })
 
+it('returns a no-send reconciliation receipt when another Session owns the original key', async () => {
+  const f = await host({ recorded: false })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  await f.store.create({ id: 'd'.repeat(64), sessionId: SessionId('other-producer'), createdAt: 0,
+    deadlineAt: Date.now() + 60_000, packs: [{ key: item.idempotency_key, previewPath: item.preview_path }] })
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ put_sent: false, status: 'reconcile_required',
+    conflicting_keys: [item.idempotency_key], owner_session: 'other-producer',
+    owner_run: `${'d'.repeat(12)}…`, reconcile_with: 'jubian_storyboard reconcile_video' })
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
+})
+
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {
   const f = await host()
   const video_previews = Array.from({ length: count }, () => ({
