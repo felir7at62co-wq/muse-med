@@ -44594,6 +44594,19 @@ function episodeOf(episode, url, busy = /* @__PURE__ */ new Set(), epoch = 0) {
 function wireCut(cut) {
   return { ...cut, segments: cut.segments.map((segment) => ({ ...segment, src: pathOfVideo(segment.src) })) };
 }
+function withOwnCuts(polled, own2, known) {
+  const superseded = [];
+  const episodes = polled.map((episode) => {
+    const mine = own2.get(episode.number);
+    if (mine === void 0) return episode;
+    if ((episode.cut?.revision ?? 0) > (known.get(episode.number) ?? 0)) {
+      superseded.push(episode.number);
+      return episode;
+    }
+    return { ...episode, cut: mine };
+  });
+  return { episodes, superseded };
+}
 function packagesOf(shots, ids) {
   const found = shots.filter((shot) => ids.includes(shot.id) && typeof shot.package === "number").map((shot) => shot.package);
   return [...new Set(found)].toSorted((left, right) => left - right);
@@ -44628,6 +44641,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   const epochs = /* @__PURE__ */ new Map();
   const pending = /* @__PURE__ */ new Map();
   const saving = /* @__PURE__ */ new Set();
+  const own2 = /* @__PURE__ */ new Map();
   let stopped = false;
   let timer;
   let card;
@@ -44638,6 +44652,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     while (saving.has(episode)) await new Promise((resolve2) => setTimeout(resolve2, 20));
   };
   const takeNewer = (episode, answer) => {
+    own2.delete(episode);
     known.set(episode, answer.revision ?? 0);
     epochs.set(episode, (epochs.get(episode) ?? 0) + 1);
     latest = latest.map((item) => item.number === episode ? { ...item, cut: answer.cut ?? void 0 } : item);
@@ -44645,6 +44660,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     show2();
   };
   const queueSave = (cut) => {
+    own2.set(cut.episode, wireCut(cut));
+    latest = withOwnCuts(latest, own2, known).episodes;
     pending.set(cut.episode, cut);
     if (saving.has(cut.episode)) return;
     saving.add(cut.episode);
@@ -44681,6 +44698,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     },
     save: queueSave,
     export: (cut) => {
+      own2.set(cut.episode, wireCut(cut));
+      latest = withOwnCuts(latest, own2, known).episodes;
       note("正在导出…");
       void idle(cut.episode).then(() => post("api/muse-cut/export", sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
         if (answer.conflict === true) takeNewer(cut.episode, answer);
@@ -44692,6 +44711,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     },
     reset: (episode) => {
       pending.delete(episode);
+      own2.delete(episode);
       void idle(episode).then(() => post("api/muse-cut/reset", sessionBody({ episode }))).then((answer) => {
         if (answer.error !== void 0) {
           note(`没能重新开始：${answer.error}`);
@@ -44709,8 +44729,10 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       const response = await fetch(hostUrl("api/muse-cut/episodes", { sessionId, project }), { credentials: "same-origin" });
       if (!response.ok) throw new Error(`${response.status}`);
       const body = await response.json();
-      latest = body.episodes;
-      for (const episode of latest) if (episode.state === "done" && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0);
+      for (const episode of body.episodes) if (episode.state === "done" && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0);
+      const merged = withOwnCuts(body.episodes, own2, known);
+      for (const number of merged.superseded) own2.delete(number);
+      latest = merged.episodes;
       if (!stopped) show2();
     } catch (error) {
       if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`);
