@@ -36,7 +36,7 @@ async function upstream(t){
   if(url.pathname.startsWith('/shell/')){
    if(auth!=='Bearer '+state.shellToken)return json(401,{detail:'Not authenticated'});
    if(url.pathname==='/shell/dramas')return json(200,{items:[{id:2014,title:'总裁老爹',episode_count:60,status:'done',market:'cn',profile:'简介',owner_group:{name:'王组'}}],total:3,page:1});
-   if(url.pathname==='/shell/dramas/2014/files')return json(200,[{id:11,file_name:'剧本.docx',resource_type:'script',file_size:1200,episode_no:null},{id:12,file_name:'1.mp4',resource_type:'final',file_size:9e8,episode_no:1}]);
+   if(url.pathname==='/shell/dramas/2014/files')return json(200,[{id:11,file_name:'剧本.docx',resource_type:'script',file_size:1200,episode_no:null,file_md5:'0cc175b9c0f1b6a831c399e269772661'},{id:12,file_name:'1.mp4',resource_type:'final',file_size:9e8,episode_no:1}]);
    if(url.pathname==='/shell/files/11/url')return json(200,{url:'https://tos.example/script?X-Tos-Signature=s'});
    if(url.pathname==='/shell/files/12/url')return json(200,{url:'https://tos.example/final?X-Tos-Signature=s'});
    return json(404,{detail:'Not Found'});
@@ -133,7 +133,7 @@ test('剧壳 search and script lists map fixed fields, and links are given only 
  assert.deepEqual(search.body,{items:[{id:2014,name:'总裁老爹',episodes:60,status:'done',market:'cn',summary:'简介',group:'王组'}],page:1,has_more:false});
  assert.equal((await f.call('/api/muse/connectors/drama-shell/files/11/url')).body.code,'forbidden');
  const scripts=await f.call('/api/muse/connectors/drama-shell/dramas/2014/scripts');
- assert.deepEqual(scripts.body,{items:[{id:11,name:'剧本.docx',bytes:1200,episode:null}]});
+ assert.deepEqual(scripts.body,{items:[{id:11,name:'剧本.docx',bytes:1200,episode:null,md5:'0cc175b9c0f1b6a831c399e269772661'}]});
  const link=await f.call('/api/muse/connectors/drama-shell/files/11/url');assert.equal(link.status,200);assert.match(link.body.url,/^https:\/\/tos\.example\/script/);
  assert.equal((await f.call('/api/muse/connectors/drama-shell/files/12/url')).status,403);
  assert.equal((await f.call('/api/muse/connectors/drama-shell/dramas/999/scripts')).status,404);

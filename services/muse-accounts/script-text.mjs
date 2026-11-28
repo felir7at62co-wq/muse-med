@@ -1,7 +1,8 @@
 /** Plain text of a script file and its split into episodes, for the 剧壳 import.
- * A `.docx` is read as a zip without extra dependencies: the central directory names `word/document.xml`, which is
- * stored or deflated; its paragraphs become lines. A `.txt` is read as UTF-8, or as GB18030 (which covers GBK) when it is not UTF-8. Other formats (old `.doc`, `.pdf`) are
- * refused with a fixed reason. Episodes start at a line that begins with 「第N集」 (Arabic or Chinese numerals).
+ * A `.docx`, `.txt` or `.md` is read by its leading bytes: a zip is read as a docx without extra dependencies (the central directory
+ * names `word/document.xml`, stored or deflated; its paragraphs become lines), anything else as UTF-8 text, or GB18030 (which covers
+ * GBK) when it is not UTF-8. Other formats (old `.doc`, `.pdf`) are refused with a fixed reason. Episodes start at a line that begins
+ * with 「第N集」 (Arabic or Chinese numerals).
  */
 import {inflateRawSync} from 'node:zlib';
 
@@ -67,25 +68,26 @@ export function unreadableReason(name){
  return ['docx','txt','md'].includes(ext)?null:ext?'不支持 .'+ext+' 格式':'不认识的文件格式';
 }
 
-/** The text of one script file by its name.
- * @param {string} name File name; its extension picks the reader.
+/** The text of one script file. A zip (`PK\x03\x04`) is read as a docx whatever its name says; any other `.docx`, `.txt` or `.md`
+ * is read as text, UTF-8 or else GB18030 (which covers GBK), because 剧壳 also stores plain text under a `.docx` name.
+ * @param {string} name File name; its extension decides whether the file may be read at all.
  * @param {Buffer} file Whole file.
  * @returns {string} Plain text.
- * @throws {ScriptTextError} For a format this module cannot read.
+ * @throws {ScriptTextError} For a format this module cannot read, or bytes that are neither a docx nor text.
  */
 export function scriptText(name,file){
- const ext=(/\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]??'').toLowerCase();
- if(ext==='docx')return docxText(file);
- if(ext==='txt'||ext==='md'){
-  let text;
-  try{text=new TextDecoder('utf-8',{fatal:true}).decode(file).replace(/^﻿/,'');}
-  catch(utf8Error){
-   // Many Chinese scripts are saved as GBK; GB18030 decodes GBK and is the only other encoding tried.
-   try{text=new TextDecoder('gb18030',{fatal:true}).decode(file);}catch(gbError){throw new ScriptTextError('txt 既不是 UTF-8 也不是 GBK');}
-  }
-  return text.replace(/\r\n?/g,'\n').trim();
+ const refused=unreadableReason(name);
+ if(refused)throw new ScriptTextError(refused);
+ if(file.length>=4&&file.readUInt32LE(0)===0x04034b50)return docxText(file);
+ let text;
+ try{text=new TextDecoder('utf-8',{fatal:true}).decode(file).replace(/^\ufeff/,'');}
+ catch(utf8Error){
+  // Many Chinese scripts are saved as GBK; GB18030 decodes GBK and is the only other encoding tried.
+  try{text=new TextDecoder('gb18030',{fatal:true}).decode(file);}catch(gbError){text=null;}
  }
- throw new ScriptTextError(unreadableReason(name));
+ // Binary files (an old .doc renamed, an image) decode with NUL characters or not at all.
+ if(text===null||text.includes('\0'))throw new ScriptTextError(/\.docx$/i.test(name)?'不是有效的 docx':'txt 既不是 UTF-8 也不是 GBK');
+ return text.replace(/\r\n?/g,'\n').trim();
 }
 
 const DIGITS={零:0,〇:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
@@ -126,14 +128,54 @@ export function splitEpisodes(text){
 }
 
 const listed=numbers=>numbers.slice(0,5).join('、')+(numbers.length>5?' 等':'');
+// A heading line that carries text after 「第N集」, as an outline entry does (「第1集：女主被退婚」).
+const HEADING_WITH_TEXT=/^[ \t　#*【\[]*第\s*(?:[0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*集\s*[】\]]?\s*[：:｜|、，,.．—\-\s]*\S/;
+
+/** The episodes of one whole script, or why they cannot be made without guessing.
+ * An outline is the run of headings before the numbering first goes back down, when each of them carries text after 「第N集」 and the
+ * next heading follows on the very next line; it stays with the text before the script, which joins the first episode. After it, a
+ * number may appear twice only as two adjacent headings (an episode's summary heading directly before its script heading), which
+ * are joined; numbers must rise with no gap (from 1 unless `fromOne` is false, for one of several scripts), since a missing heading
+ * would put its text into the episode before it.
+ * @param {string} text Whole script.
+ * @param {{fromOne?:boolean}} [options] Whether the episodes must start at 1.
+ * @returns {{split:boolean,episodes:Array<{number:number,content:string}>}|{skipped:string}} Episodes in order, or a fixed Chinese reason.
+ */
+function planScript(text,{fromOne=true}={}){
+ const lines=text.split('\n'),starts=[];
+ for(let index=0;index<lines.length;index++){const match=HEADING.exec(lines[index]);const number=match?episodeNumber(match[1]):null;if(number)starts.push({index,number});}
+ if(starts.length<2)return {split:false,episodes:[{number:1,content:text.trim()}]};
+ let body=starts;
+ const restart=starts.findIndex((start,position)=>position>0&&start.number<=starts[position-1].number);
+ if(restart>1){
+  const outline=starts.slice(0,restart);
+  if(outline.every((start,position)=>HEADING_WITH_TEXT.test(lines[start.index])&&(position+1===outline.length||outline[position+1].index===start.index+1)))body=starts.slice(restart);
+ }
+ const groups=[];
+ for(const start of body){
+  const last=groups.at(-1);
+  if(last&&last.number===start.number&&last.starts.length===1)last.starts.push(start);else groups.push({number:start.number,starts:[start]});
+ }
+ const repeated=[...new Set(groups.filter((group,position)=>position>0&&group.number<=groups[position-1].number).map(group=>group.number))];
+ if(repeated.length)return {skipped:`剧本里第 ${listed(repeated.sort((a,b)=>a-b))} 集的标题出现了不止一次，分不清哪段是正文`};
+ const missing=[];for(let number=fromOne?1:groups[0].number;number<=groups.at(-1).number&&missing.length<6;number++)if(!groups.some(group=>group.number===number))missing.push(number);
+ if(missing.length)return {skipped:`剧本里找不到第 ${listed(missing)} 集的标题，分集会错位`};
+ const lead=lines.slice(0,body[0].index).join('\n').trim();
+ const episodes=groups.map((group,position)=>{
+  const end=position+1<groups.length?groups[position+1].starts[0].index:lines.length;
+  return {number:group.number,content:lines.slice(group.starts[0].index,end).join('\n').trim()};
+ });
+ if(lead)episodes[0].content=lead+'\n\n'+episodes[0].content;
+ return {split:true,episodes};
+}
 
 /** The episodes of one drama's script files, or why they cannot be imported without guessing.
- * Files with identical bytes count once. A file whose text splits at 「第N集」 lines is a whole script; any other file is one episode,
- * numbered by 剧壳's episode number or else by its one heading. One whole script is split as `splitEpisodes` does. Several whole scripts
- * are joined only when they cover different episodes with no gap, since an overlap is usually two versions and a gap a missing heading
- * whose text would join the episode before it. Episode files are refused when two different files carry one number, when a file's heading
- * names another number than 剧壳 gives it, or when one has no number at all; a single file without headings stays one unsplit episode.
- * Whole scripts and episode files are not mixed.
+ * Files with identical bytes count once. A file whose text has two or more 「第N集」 headings is a whole script, planned by its
+ * outline and headings (see `planScript`); any other file is one episode, numbered by 剧壳's episode number or else by its one
+ * heading. Several whole scripts are joined only when they cover different episodes with no gap, since an overlap is usually two
+ * versions. Episode files are refused when two different files carry one number, when a file's heading names another number than
+ * 剧壳 gives it, or when one has no number at all; a single file without headings stays one unsplit episode. Whole scripts and
+ * episode files are not mixed.
  * @param {Array<{episode:number|null,sha256:string,text:string}>} files The drama's script files, in 剧壳's order.
  * @returns {{split:boolean,episodes:Array<{number:number,content:string}>}|{skipped:string}} Episodes in order, or a fixed Chinese reason.
  */
@@ -143,9 +185,12 @@ export function planEpisodes(files){
  const parsed=distinct.map(file=>({file,split:splitEpisodes(file.text)}));
  const whole=parsed.filter(item=>item.split.split),single=parsed.filter(item=>!item.split.split);
  if(whole.length&&single.length)return {skipped:'剧本文件里有的分了集、有的没分，没法确定怎么拼'};
- if(whole.length===1)return {split:true,episodes:whole[0].split.episodes};
  if(whole.length){
-  const episodes=whole.flatMap(item=>item.split.episodes),numbers=episodes.map(episode=>episode.number).sort((a,b)=>a-b);
+  const plans=whole.map(item=>planScript(item.file.text,{fromOne:whole.length===1}));
+  const refused=plans.find(plan=>plan.skipped);
+  if(refused)return refused;
+  if(plans.length===1)return plans[0];
+  const episodes=plans.flatMap(plan=>plan.episodes),numbers=episodes.map(episode=>episode.number).sort((a,b)=>a-b);
   const overlap=[...new Set(numbers.filter((number,index)=>index>0&&number===numbers[index-1]))];
   if(overlap.length)return {skipped:`有 ${whole.length} 份不同的整部剧本，第 ${listed(overlap)} 集重复，可能是不同版本`};
   const missing=[];for(let number=1;number<=numbers.at(-1)&&missing.length<6;number++)if(!numbers.includes(number))missing.push(number);

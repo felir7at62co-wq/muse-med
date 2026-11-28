@@ -107,7 +107,8 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
    const result=await call(bases['drama-shell']+'/dramas/'+encodeURIComponent(dramaId)+'/files',{token,signal});
    const files=Array.isArray(result.value)?result.value:Array.isArray(result.value?.items)?result.value.items:[];
    const items=files.filter(file=>file?.resource_type==='script').slice(0,2000).map(file=>({
-    id:Number.isSafeInteger(file?.id)&&file.id>=0?file.id:text(file?.id,64),name:text(file?.file_name,300),bytes:count(file?.file_size),episode:Number.isSafeInteger(file?.episode_no)?file.episode_no:null}));
+    id:Number.isSafeInteger(file?.id)&&file.id>=0?file.id:text(file?.id,64),name:text(file?.file_name,300),bytes:count(file?.file_size),episode:Number.isSafeInteger(file?.episode_no)?file.episode_no:null,
+    md5:optionalText(file?.file_md5,64)}));
    return {value:{items},bytes:result.bytes};
   },
   async fileUrl(token,fileId,{signal}={}){

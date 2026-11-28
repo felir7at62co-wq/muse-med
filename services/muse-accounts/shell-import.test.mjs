@@ -5,7 +5,7 @@ import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {crc32,deflateRawSync} from 'node:zlib';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {docxText,scriptText,splitEpisodes,planEpisodes,unreadableReason,episodeNumber,ScriptTextError} from './script-text.mjs';
@@ -32,7 +32,9 @@ test('a docx becomes its paragraphs, a txt its UTF-8 or GBK text, and other form
  assert.equal(docxText(docx(['第1集','人物 & 场景','<旁白>'])),'第1集\n人物 & 场景\n<旁白>');
  assert.equal(scriptText('a.txt',Buffer.from('﻿第1集\r\n台词')),'第1集\n台词');
  assert.throws(()=>scriptText('a.doc',Buffer.from('x')),error=>error instanceof ScriptTextError&&error.reason==='不支持 .doc 格式');
- assert.throws(()=>scriptText('a.docx',Buffer.from('not a zip')),ScriptTextError);
+ // 剧壳 also stores plain text under a .docx name; it is read as text. Binary bytes that are not a zip are refused.
+ assert.equal(scriptText('a.docx',Buffer.from('第1集\n台词')),'第1集\n台词');
+ assert.throws(()=>scriptText('a.docx',Buffer.from([0xd0,0xcf,0x11,0xe0,0,0,0,0])),error=>error instanceof ScriptTextError&&error.reason==='不是有效的 docx');
 });
 
 test('episodes split at 「第N集」 lines in Arabic or Chinese numerals; fewer than two headings keep one episode',()=>{
@@ -51,8 +53,18 @@ test('script files become episodes only when no guess is needed',()=>{
  // One whole script splits at its headings; a byte-identical second upload counts once.
  assert.deepEqual(numbers(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第1集\n甲\n第2集\n乙')])),[1,2]);
  assert.equal(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第1集\n甲\n第2集\n乙')]).episodes[0].content,'第1集\n甲');
- // A heading repeated inside one episode (「第1集｜题目」 then 「第1集」) stays in that episode.
- assert.deepEqual(planEpisodes([file('第1集｜开场\n甲\n第1集\n开场\n乙\n第2集\n丙')]).episodes.map(episode=>episode.content),['第1集｜开场\n甲\n\n第1集\n开场\n乙','第2集\n丙']);
+ // An episode's summary heading directly before its script heading (「第1集｜题目」 then 「第1集」) is one episode.
+ assert.deepEqual(planEpisodes([file('第1集｜开场\n甲\n第1集\n开场\n乙\n第2集\n丙')]).episodes.map(episode=>episode.content),['第1集｜开场\n甲\n第1集\n开场\n乙','第2集\n丙']);
+ // An outline before the script (one line per episode, each with text after 「第N集」, no line between them) stays with the front
+ // matter in the first episode; every later episode holds only its own script, and the cast list is not appended to the last one.
+ const outlined=planEpisodes([file('剧名\n分集大纲\n第1集：女主被退婚\n第2集：男主出手\n第3集：真相大白\n人物\n林夏：女主\n顾言：男主\n第1集\n正文一\n第2集\n正文二\n第3集\n正文三')]);
+ assert.deepEqual(outlined.episodes.map(episode=>episode.number),[1,2,3]);
+ assert.match(outlined.episodes[0].content,/^剧名\n分集大纲\n第1集：女主被退婚[\s\S]*顾言：男主\n\n第1集\n正文一$/);
+ assert.deepEqual(outlined.episodes.slice(1).map(episode=>episode.content),['第2集\n正文二','第3集\n正文三']);
+ // Any other repeat (two versions in one file, an outline with blank lines) or a missing heading is refused.
+ assert.match(planEpisodes([file('第1集\n初稿一\n第2集\n初稿二\n第1集\n修改一\n第2集\n修改二')]).skipped,/第 1 集的标题出现了不止一次/);
+ assert.match(planEpisodes([file('第1集：甲\n\n第2集：乙\n第1集\n正文\n第2集\n正文')]).skipped,/标题出现了不止一次/);
+ assert.match(planEpisodes([file('第1集\n甲\n第3集\n丙')]).skipped,/找不到第 2 集的标题/);
  // Two whole scripts are a draft and its revision unless they cover different episodes with no gap.
  assert.match(planEpisodes([file('第1集\n初稿\n第2集\n初稿'),file('第1集\n修改稿\n第2集\n修改稿')]).skipped,/第 1、2 集重复/);
  assert.deepEqual(numbers(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第3集\n丙\n第4集\n丁')])),[1,2,3,4]);
@@ -114,7 +126,8 @@ async function fake(t){
    return json(200,{total:found.length,items:found.slice((page-1)*size,page*size)});
   }
   const files=/^\/shell\/dramas\/(\d+)\/files$/.exec(url.pathname);
-  if(files)return json(200,state.files[files[1]]??[]);
+  if(files)return json(200,(state.files[files[1]]??[]).map(file=>{const blob=state.blobs[file.id];
+   return blob&&!state.noMd5?{...file,file_size:blob.length,file_md5:createHash('md5').update(blob).digest('hex')}:file;}));
   const link=/^\/shell\/files\/(\d+)\/url$/.exec(url.pathname);
   if(link)return json(200,{url:`${base}/storage/${link[1]}`,expires_at:1});
   json(404,{detail:'no'});
@@ -334,4 +347,56 @@ test('a run logs its skips counted by reason, without titles or numbers',async t
  await job.run();
  assert.deepEqual(lines.filter(line=>line.startsWith('skipped by reason: ')),['skipped by reason: {"剧壳里有 N 部叫「…」的剧":1,"剧壳里没有剧本文件":1}'],'cached skips keep their reason');
  assert.equal(reasonKind('第 2、3 等集有不止一个不同的剧本文件'),'第 N集有不止一个不同的剧本文件');
+});
+
+test('a daily check of an unchanged file list downloads nothing; a list without md5 is downloaded again',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ const downloads=()=>[...f.state.hits].filter(([path])=>path.startsWith('/storage/')).reduce((n,[,count])=>n+count,0);
+ const before=downloads();
+ f.advance(25*3600000);
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:4,imported:0,unchanged:2,skipped:2});
+ assert.equal(downloads(),before,'same ids, sizes and md5: nothing downloaded');
+ f.state.noMd5=true;f.advance(25*3600000);
+ assert.equal((await f.job.run()).unchanged,2);
+ assert.ok(downloads()>before,'without md5 the files are downloaded and compared again');
+});
+
+test('daily checks are spread over runs, at most maxRechecks a run, oldest first',async t=>{
+ const f=await setup(t);
+ const job=f.another({maxRechecks:1});
+ await job.run();
+ const lists=()=>[...f.state.hits].filter(([path])=>/^\/shell\/dramas\/\d+\/files$/.test(path)).reduce((n,[,count])=>n+count,0);
+ const before=lists();
+ f.advance(25*3600000);
+ assert.equal((await job.run()).unchanged,2);
+ assert.equal(lists()-before,1,'one of the two due dramas is listed again; the other waits');
+ f.advance(4*3600000);
+ await job.run();
+ assert.equal(lists()-before,2,'the other one is listed in the next run');
+});
+
+test('folders the current rules no longer import move aside under a .retired- name, and a passing failure keeps its folder',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ const {mkdir}=await import('node:fs/promises');
+ await mkdir(join(f.root,'剧壳-200'));await writeFile(join(f.root,'剧壳-200','说明.json'),'{}');
+ f.advance(25*3600000);
+ await f.job.run();
+ const names=(await readdir(f.root)).sort();
+ assert.ok(names.includes('剧壳-1539')&&names.includes('剧壳-20'));
+ assert.ok(names.some(name=>/^\.retired-剧壳-200-\d{14}$/.test(name)),'an old folder no 剧目 matches is retired, not deleted');
+ // A download that fails keeps the drama's folder until a later run imports it again.
+ f.state.files[1539]=[{id:7009,file_name:'新版.docx',resource_type:'script',file_size:1}];
+ f.db.exec('DELETE FROM shell_checks');
+ await f.job.run();
+ assert.ok((await readdir(f.root)).includes('剧壳-1539'));
+});
+
+test('a drama search that stops at a cached skip still pauses after every search that reached 剧壳',async t=>{
+ const f=await setup(t);
+ const pauses=[];
+ const job=f.another({pauseMs:7,sleep:async ms=>{pauses.push(ms);}});
+ await job.run();
+ assert.ok(pauses.filter(ms=>ms===7).length>=3,'searches of the four dramas are separated by pauses');
 });
