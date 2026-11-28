@@ -41,8 +41,11 @@ test('a supplier that is out of money answers 503 upstream_unavailable, never a 
  answer=[402,{error:{code:'insufficient_quota',message:'Upstream insufficient_quota. 请联系管理员检查模型余额或套餐。'}}];
  let response=await chat(base,token);
  assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:{code:'upstream_unavailable',message:'供应商暂时不可用，请稍后再试'}});
- answer=[400,{error:{code:'insufficient_quota',message:'x'}}];
- assert.equal((await chat(base,token)).status,503);
+ // Longer than any client's retry wait, so a retry policy gives up at once and the client switches route.
+ assert.equal(response.headers.get('retry-after'),'3600');
+ answer=[400,{error:{code:'insufficient_quota',message:'x'}},{'retry-after':'7'}];
+ response=await chat(base,token);
+ assert.equal(response.status,503);assert.equal(response.headers.get('retry-after'),'3600','the supplier\'s own wait is replaced');await response.text();
  answer=[429,{error:{code:'rate_limit_exceeded',message:'slow'}},{'retry-after':'7'}];
  response=await chat(base,token);
  assert.equal(response.status,429);assert.equal(response.headers.get('retry-after'),'7');assert.equal((await response.json()).error.code,'rate_limit_exceeded');

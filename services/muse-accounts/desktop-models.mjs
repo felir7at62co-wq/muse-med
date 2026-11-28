@@ -9,6 +9,9 @@ import {createModelRequestMetadata,validatedModelClientId} from './model-request
 
 /** Client text for a supplier that refuses for lack of money: the company's supplier balance, never the person's quota. */
 export const UPSTREAM_UNAVAILABLE_MESSAGE='供应商暂时不可用，请稍后再试';
+/** `Retry-After` seconds of that answer. A balance is not topped up within a client's backoff, so the hour exceeds every retry
+ * policy's longest wait (Desktop's is 60 s): the policy stops at once and the client moves to another route instead of retrying. */
+export const UPSTREAM_UNAVAILABLE_RETRY_AFTER_S=3600;
 // Hold a 4xx head until its body is known so a supplier's 402 or insufficient-quota refusal leaves as 503 `upstream_unavailable`; every other answer passes unchanged.
 function holdSupplierRefusals(res){
  const writeHead=res.writeHead,write=res.write,end=res.end,own={writeHead:Object.hasOwn(res,'writeHead'),write:Object.hasOwn(res,'write'),end:Object.hasOwn(res,'end')};let held;
@@ -20,7 +23,7 @@ function holdSupplierRefusals(res){
    try{code=JSON.parse(Buffer.isBuffer(chunk)?chunk.toString('utf8'):String(chunk??'')).error?.code;}catch(error){void error;/* A non-JSON refusal keeps its own status. */}
    if(status===402||code==='insufficient_quota'){
     const headers=Object.fromEntries(Object.entries(head.find(value=>value&&typeof value==='object')??{}).filter(([name])=>name.toLowerCase()!=='retry-after'));
-    writeHead.call(this,503,{...headers,'content-type':'application/json','cache-control':'no-store'});
+    writeHead.call(this,503,{...headers,'content-type':'application/json','cache-control':'no-store','retry-after':String(UPSTREAM_UNAVAILABLE_RETRY_AFTER_S)});
     return end.call(this,JSON.stringify({error:{code:'upstream_unavailable',message:UPSTREAM_UNAVAILABLE_MESSAGE}}),...rest.filter(value=>typeof value==='function'));
    }
    writeHead.call(this,status,...head);
