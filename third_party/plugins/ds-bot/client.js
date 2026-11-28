@@ -45094,6 +45094,9 @@ function regenerateText(request, packages = []) {
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
+function exportFailure(kind, error, failed = (message) => message) {
+  return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };
+}
 function exportState(kind, answer, failed = (message) => message) {
   if (answer.error !== void 0) return { status: "failed", kind, message: failed(answer.error) };
   const path2 = kind === "video" ? answer.output : answer.path;
@@ -45196,6 +45199,9 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
         }
         if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
         exports[cut.episode] = answer.needsDraftsRoot === true ? { status: "failed", kind, message: t("Choose the 剪映 draft folder first: ask Muse to set it") } : exportState(kind, answer, failed);
+        show2();
+      }).catch((error) => {
+        exports[cut.episode] = exportFailure(kind, error, failed);
         show2();
       });
     },

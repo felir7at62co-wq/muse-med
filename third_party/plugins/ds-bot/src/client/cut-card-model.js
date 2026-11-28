@@ -118,6 +118,18 @@ export function regenerateText(request, packages = []) {
 }
 
 /**
+ * What the card shows when the export request itself failed — no answer, a network error, a page reloaded mid-request. Without it the
+ * card would keep saying it is exporting and keep the button grey until the page is reloaded.
+ * @param {'video' | 'draft'} kind - What was asked for.
+ * @param {unknown} error - What the request threw.
+ * @param {(message: string) => string} [failed] - The words for a failure, around the host's reason.
+ * @returns {{ status: 'failed', kind: string, message: string }} The failed state to show.
+ */
+export function exportFailure(kind, error, failed = message => message) {
+  return { status: 'failed', kind, message: failed(error instanceof Error ? error.message : String(error)) }
+}
+
+/**
  * What the card shows after an export: the file it made, or why it made none.
  * @param {'video' | 'draft'} kind - What was asked for.
  * @param {{ output?: string, name?: string, path?: string, notes?: readonly string[], error?: string }} answer - The host's answer:

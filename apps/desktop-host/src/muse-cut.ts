@@ -355,8 +355,18 @@ export function registerCard(scope: CardScope, config: Config): void {
     exporting.set(key, work)
     try { return await work } finally { if (exporting.get(key) === work) exporting.delete(key) }
   }
+  /**
+   * A cut as the card is given it: the marks of its videos are left out, since they are the host's own note of what it measured and no
+   * reader of the card uses them. A cut saved before the host stopped measuring outside files can still carry such marks.
+   */
+  const filterCut = (cut: CutState | undefined): Omit<CutState, 'sources'> | undefined => {
+    if (cut === undefined) return undefined
+    const { sources: _sources, ...rest } = cut
+    return rest
+  }
   const cutTurn = new Map<string, Promise<unknown>>()
   /** Work on one cut file runs one piece after another: a save reads the revision before it writes it, and a reset renames the file. */
+  interface Saved { saved: CutState; unmeasured: readonly { src: string; reason: string }[] }
   const inCutTurn = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
     const before = cutTurn.get(path) ?? Promise.resolve()
     const run = before.catch(() => undefined).then(work)
@@ -374,22 +384,25 @@ export function registerCard(scope: CardScope, config: Config): void {
    * @param aligned - Whether this save is the one the cut is used from now: an export does, and takes every mark again.
    * @returns The cut as written, with its revision.
    */
-  const saveInTurn = async (project: string, cut: unknown, base: unknown, aligned = false): Promise<CutState> => {
+  const saveInTurn = async (project: string, cut: unknown, base: unknown, aligned = false): Promise<Saved> => {
     const checked = cutFrom(cut)
     const path = cutFilePath(project, checked.episode)
     return await inCutTurn(path, async () => {
       const kept = await loadCut(path).catch(() => undefined)
       const sources: Record<string, string> = {}
+      const unmeasured: { src: string; reason: string }[] = []
       for (const file of new Set(checked.segments.map(segment => segment.src))) {
         const mark = await projectFingerprint(project, file)
+        if (mark.kind === 'unreadable') { unmeasured.push({ src: file, reason: mark.reason }); continue }
         if (mark.kind !== 'file') continue
         const known = kept?.sources?.[file]
         sources[file] = aligned || known === undefined ? mark.key : known
       }
-      return await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
+      const saved = await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
+      return { saved, unmeasured }
     })
   }
-  const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: error.current }, 409)
+  const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: filterCut(error.current) }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
   /** Episodes of one project; a second request while one runs shares it, because joining the pictures takes a while. */
   const episodesOf = async (project: string): Promise<EpisodeView[]> => {
@@ -426,8 +439,8 @@ export function registerCard(scope: CardScope, config: Config): void {
     if (project instanceof Response) return project
     const desktop = scope.desktop()
     const episodes = (await episodesOf(project)).map(episode => ({
-      number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source, cut: episode.cut,
-      versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
+      number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source,
+      cut: filterCut(episode.cut), versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
       ...episode.stale === undefined ? {} : { stale: episode.stale },
     }))
     const can = { desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined }
@@ -465,8 +478,8 @@ export function registerCard(scope: CardScope, config: Config): void {
     const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
     if (project instanceof Response) return project
     try {
-      const saved = await saveInTurn(project, body?.cut, body?.base)
-      return json({ saved: true, revision: saved.revision })
+      const { saved, unmeasured } = await saveInTurn(project, body?.cut, body?.base)
+      return json({ saved: true, revision: saved.revision, ...unmeasured.length === 0 ? {} : { unmeasured } })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)
       return refuse(400, messageOf(error))
@@ -493,7 +506,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     try {
       // The export saves the cut only when it is not the one on disk already, and takes the marks of its videos again either way: it
       // reads those files now, so they are the ones this video was made from, and the card's later edits keep that answer.
-      const saved = await saveInTurn(project, body?.cut, body?.base, true)
+      const { saved } = await saveInTurn(project, body?.cut, body?.base, true)
       return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)
@@ -508,9 +521,14 @@ export function registerCard(scope: CardScope, config: Config): void {
     const make = scope.makeDraft
     if (make === undefined) return refuse(404, '这里不能出剪映草稿')
     try {
-      const saved = await saveInTurn(project, body?.cut, body?.base)
+      const { saved } = await saveInTurn(project, body?.cut, body?.base)
       const draftsDir = await scope.draftsRoot(request.signal)
       if (draftsDir === undefined) return json({ error: '还没有设置剪映草稿文件夹', needsDraftsRoot: true, revision: saved.revision }, 409)
+      // A folder that was moved or deleted after it was chosen is not a place to write into: the builder would fail with a raw path.
+      const here = await stat(draftsDir).catch(() => undefined)
+      if (here === undefined || !here.isDirectory()) {
+        return json({ error: '剪映草稿文件夹找不到了，可能被移动或删除了；请重新选择草稿文件夹', needsDraftsRoot: true, revision: saved.revision }, 409)
+      }
       const signal = AbortSignal.any([request.signal, stopped.signal])
       return json({ ...await make({ project, cut: saved, draftsDir }, signal), revision: saved.revision })
     } catch (error) {
@@ -528,6 +546,8 @@ export function registerCard(scope: CardScope, config: Config): void {
     const drafts = await scope.draftsRoot(signal)
     const root = drafts === undefined ? undefined : await realpath(drafts).catch(() => undefined)
     if (root !== undefined && file !== root && isInside(root, file) && (await stat(file)).isDirectory()) return file
+    // A draft cannot be opened once its folder is gone, and the card should say that rather than refuse the file as foreign.
+    if (drafts !== undefined && root === undefined) return refuse(409, '剪映草稿文件夹找不到了，可能被移动或删除了；请重新选择草稿文件夹')
     return refuse(403, '卡片只打开自己导出的视频和剪映草稿')
   }
   route('/api/muse-cut/open', ['POST'], async (request) => {

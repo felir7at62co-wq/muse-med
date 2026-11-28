@@ -154,6 +154,26 @@ it('opens or shows only what the card made: an exported episode video, or a draf
   expect(opened).toHaveLength(2)
 })
 
+it('says the draft folder is gone, without its path, when it was moved or deleted after it was chosen', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const made: string[] = []
+  const drafts = await mkdtemp(join(tmpdir(), 'muse-cut-gone-'))
+  const chosen: { root?: string } = { root: drafts }
+  const { routes } = await mounted({}, root, {
+    draftsRoot: async () => chosen.root,
+    makeDraft: async (input) => { made.push(input.draftsDir); return { name: 'd', path: join(input.draftsDir, 'd'), notes: [] } },
+  })
+  await rm(drafts, { recursive: true, force: true })
+  const answer = await (routes.get('/api/muse-cut/draft') as Handler)(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut: cutOf(1, join(real, 'e1.mp4')) }))
+  expect(answer.status).toBe(409)
+  const body = await answer.json() as { error: string; needsDraftsRoot: boolean }
+  expect(body.needsDraftsRoot).toBe(true)
+  expect(body.error).toMatch(/找不到了/u)
+  expect(body.error).not.toContain(drafts)
+  expect(made).toEqual([])
+})
+
 it('names a built draft and what to check in it, and refuses an answer that made no draft', () => {
   type Answer = Parameters<typeof MuseCut.draftResultOf>[0]
   type Draft = Pick<Answer['drafts'][number], 'success' | 'name' | 'path' | 'error' | 'warnings'>
@@ -552,6 +572,55 @@ it('a reset waits for the save it ran into, so the cut it puts aside is not writ
   expect(answers[1]?.status).toBe(200)
   expect(await loadCut(cutFilePath(real, 1))).toBeUndefined()
   expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))).json()).toEqual({ saved: true, revision: 1 })
+})
+
+it('never hands the card the marks of videos: an old cut saved with an outside mark comes back without any', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 4_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({}, root)
+  const saved = cutOf(1, join(real, 'e1.mp4'))
+  // A file saved before the host stopped measuring outside files, with marks that must not travel.
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(cutFilePath(real, 1), JSON.stringify({ ...saved, revision: 1, sources: { '/etc/hosts': '294:1', [join(real, 'e1.mp4')]: '1:1' } }))
+  const listed = await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { episodes: { cut?: CutState }[] }
+  expect(listed.episodes[0]?.cut?.sources).toBeUndefined()
+  expect(JSON.stringify(listed)).not.toContain('/etc/hosts')
+  // The conflict answer carries the cut on disk the same way.
+  const conflict = await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: saved, base: 9 }))
+  expect(conflict.status).toBe(409)
+  const body = await conflict.json() as { cut?: CutState }
+  expect(body.cut?.sources).toBeUndefined()
+  expect(JSON.stringify(body)).not.toContain('/etc/hosts')
+})
+
+it('saves a cut whose segment names a path the filesystem cannot answer for, and says which one it could not measure', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  await mkdir(join(real, 'loopdir'), { recursive: true })
+  await symlink(join(real, 'loopdir', 'self'), join(real, 'loopdir', 'self')).catch(() => undefined)
+  const { routes } = await mounted({}, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const good = cutOf(1, join(real, 'e1.mp4'))
+  const withBad = (src: string) => ({ ...good, segments: [...good.segments, { ...(good.segments[0] as object), id: 'seg:bad', segment: 'seg:bad', src, startMs: 9000, ms: 1000 }] })
+  // A NUL cannot be a path at all; a link that points at itself cannot be resolved. Neither is a reason to lose the whole edit.
+  let base = 0
+  for (const src of [`${real}/a\u0000b.mp4`, join(real, 'loopdir', 'self', 'x.mp4'), join(real, 'away', 'x.mp4')]) {
+    const answer = await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: withBad(src), base }))
+    expect(answer.status, src).toBe(200)
+    const body = await answer.json() as { saved: boolean; revision: number; unmeasured?: { src: string; reason: string }[] }
+    expect(body.saved).toBe(true)
+    if (body.unmeasured !== undefined) expect(body.unmeasured.map(entry => entry.src)).toContain(src)
+    base = body.revision
+  }
+  const written = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
+  expect(written.segments.map(segment => segment.id)).toContain('seg:bad')
+  expect(Object.keys(written.sources ?? {})).toEqual([join(real, 'e1.mp4')])
 })
 
 it('never looks at a file outside the project for a cut: no size or time of it is kept, sent or compared', async () => {
