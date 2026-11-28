@@ -1,14 +1,14 @@
 /* Muse website colors, type and radius, copied from the Muse gateway's site-shell.css under the same names; update both together. */
 :root {
   color-scheme: light dark;
-  --site-background: #f5f6f8;
+  --site-background: #fcfcfc;
   --site-surface: #fff;
-  --site-subtle: #f4f5f7;
-  --site-text: #1d232d;
-  --site-muted: #596575;
-  --site-border: #dce1e8;
-  --site-accent: #3f59c5;
-  --site-accent-soft: #edf1ff;
+  --site-subtle: #f7f7f7;
+  --site-text: #141414;
+  --site-muted: #5c5c5c;
+  --site-border: #e6e6e6;
+  --site-accent: #4d6bfe;
+  --site-accent-soft: rgba(77, 107, 254, .14);
   --site-radius: 14px;
   --site-width: 1400px;
   /* Data-station states and platform marks; each has a dark-mode value below. */
@@ -30,14 +30,14 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --site-background: #15181d;
-    --site-surface: #1e232b;
-    --site-subtle: #272e38;
-    --site-text: #edf1f7;
-    --site-muted: #b3bdcc;
-    --site-border: #3c4655;
-    --site-accent: #a8b8ff;
-    --site-accent-soft: #2b3654;
+    --site-background: #141414;
+    --site-surface: #1f1f1f;
+    --site-subtle: #1b1b1b;
+    --site-text: #f2f2f2;
+    --site-muted: #a3a3a3;
+    --site-border: #333;
+    --site-accent: #6e8bff;
+    --site-accent-soft: rgba(91, 123, 255, .2);
     --data-hover: #232933;
     --data-up: #7fd1a8;
     --data-up-soft: #1d3a2d;
@@ -76,16 +76,14 @@ small, .small { font-size: 12px; }
 [hidden] { display: none !important; }
 
 /* Muse website header, rendered by the server for Muse sign-in */
-.muse-site-bar { position: sticky; top: 0; z-index: 50; min-height: 76px; padding: 0 28px; border-bottom: 1px solid var(--site-border); background: var(--site-surface); }
-.muse-site-bar-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; max-width: var(--site-width); min-height: 76px; margin: 0 auto; }
-.muse-site-brand { display: inline-flex; align-items: center; gap: 11px; flex-shrink: 0; color: var(--site-text); font-size: 22px; font-weight: 500; letter-spacing: -.02em; text-decoration: none; }
-.muse-site-mark { display: block; width: 34px; height: 34px; color: #e9780f; }
-.muse-site-mark svg { display: block; width: 100%; height: 100%; }
-.muse-site-caption { display: inline-block; margin-left: 16px; padding-left: 16px; border-left: 1px solid var(--site-border); color: var(--site-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.muse-site-bar { position: sticky; top: 0; z-index: 50; min-height: 56px; padding: 0 24px; border-bottom: .5px solid var(--site-border); background: var(--site-subtle); }
+.muse-site-bar-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; max-width: var(--site-width); min-height: 56px; margin: 0 auto; }
+.muse-site-brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--site-text); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.muse-site-mark { display: block; flex: none; width: 22px; height: 22px; border-radius: 6px; }
 .muse-site-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0; }
-.muse-site-navigation a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 9px 13px; border: 0; border-radius: 9px; color: var(--site-muted); font-size: 14px; text-decoration: none; white-space: nowrap; }
+.muse-site-navigation a { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 12px; border: 0; border-radius: 10px; color: var(--site-muted); font-size: 13px; text-decoration: none; white-space: nowrap; }
 .muse-site-navigation a:hover { background: var(--site-subtle); color: var(--site-text); }
-.muse-site-navigation a[aria-current=page] { background: var(--site-accent-soft); color: var(--site-accent); }
+.muse-site-navigation a[aria-current=page] { background: var(--site-surface); box-shadow: 0 1px 2px rgba(20, 20, 20, .06), inset 0 .5px 0 rgba(255, 255, 255, .8); color: var(--site-text); font-weight: 500; }
 .muse-site-navigation .muse-site-identity { max-width: 200px; margin-left: 10px; border-left: 1px solid var(--site-border); border-radius: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Page frame */
@@ -482,7 +480,6 @@ small, .small { font-size: 12px; }
 
 /* Same breakpoints as the Muse website */
 @media (max-width: 1050px) {
-  .muse-site-caption { display: none; }
   .muse-site-bar-inner { gap: 16px; }
   .muse-site-navigation a { padding: 9px 10px; }
   .muse-site-navigation .muse-site-identity { max-width: 140px; margin-left: 4px; }
@@ -493,8 +490,7 @@ small, .small { font-size: 12px; }
   .hit-selection, .hit-filters { padding-inline: 16px; }
   .muse-site-bar { padding: 14px 18px 10px; }
   .muse-site-bar-inner { flex-direction: column; align-items: flex-start; gap: 12px; min-height: auto; }
-  .muse-site-brand { font-size: 20px; }
-  .muse-site-navigation { width: 100%; padding-bottom: 4px; }
+  .muse-site-navigation { width: 100%; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; }
   .muse-site-navigation a { flex-shrink: 0; padding: 8px 10px; }
   .muse-site-navigation .muse-site-identity { max-width: 150px; margin-left: 0; border-left: 0; border-radius: 9px; }
   .content { padding: 26px 18px 36px; }

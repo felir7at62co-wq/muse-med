@@ -397,15 +397,15 @@ test('shows all accumulated works without a board filter and restores that view 
 });
 
 test('follows the Muse header and dark mode when the server renders the Muse header', async ({ page }) => {
-  await mockApi(page, { editPage: html => html.replace(/<body([^>]*)>/i, (_tag, attributes: string) => `<body${attributes} class="has-muse-bar"><header class="muse-site-bar" data-testid="muse-site-bar"><div class="muse-site-bar-inner"><a class="muse-site-brand" href="/workbench">Muse</a></div></header>`) });
+  await mockApi(page, { editPage: html => html.replace(/<body([^>]*)>/i, (_tag, attributes: string) => `<body${attributes} class="has-muse-bar"><header class="muse-site-bar" data-testid="muse-site-bar"><div class="muse-site-bar-inner"><a class="muse-site-brand" href="/console/">Muse</a></div></header>`) });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await expect(page.getByTestId('work-row')).toHaveCount(1);
   await expect(page.locator('.account')).toHaveCount(0);
   const background = (selector: string) => page.locator(selector).evaluate(node => getComputedStyle(node).backgroundColor);
-  expect(await background('body')).toBe('rgb(21, 24, 29)');
-  expect(await background('.muse-site-bar')).toBe('rgb(30, 35, 43)');
-  expect(await background('.catalog-panel')).toBe('rgb(30, 35, 43)');
+  expect(await background('body')).toBe('rgb(20, 20, 20)');
+  expect(await background('.muse-site-bar')).toBe('rgb(27, 27, 27)');
+  expect(await background('.catalog-panel')).toBe('rgb(31, 31, 31)');
 });
 
 test('fits a mobile viewport and switches pages from the visible tabs', async ({ page }) => {

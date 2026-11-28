@@ -77,13 +77,13 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
 const LVPAOPAO_SERVICE_PATH = /^\/api\/service\/lvpaopao\//;
 const selectionSchema = z.object({ status: z.enum(['pending', 'reviewing', 'selected', 'passed']), note: z.string().max(5_000).default('') }).strict();
 
-/** A minimal static notice for denied page loads; it links back to the Muse workbench. */
+/** A minimal static notice for denied page loads in the site's colours; it links back to the Muse console. */
 function noticePage(title: string, message: string): string {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Muse</title>`
-    + '<style>body{margin:0;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1d232d}'
-    + 'main{max-width:520px;margin:18vh auto;padding:32px;background:#fff;border:1px solid #dce1e8;border-radius:14px}h1{font-size:22px;font-weight:500;margin:0 0 12px}p{color:#596575;margin:0 0 20px}a{color:#3f59c5}'
-    + '@media(prefers-color-scheme:dark){body{background:#15181d;color:#edf1f7}main{background:#1e232b;border-color:#3c4655}p{color:#b3bdcc}a{color:#a8b8ff}}</style>'
-    + `</head><body><main><h1>${title}</h1><p>${message}</p><a href="/workbench">返回 Muse 工作台</a></main></body></html>`;
+    + '<style>body{margin:0;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#fcfcfc;color:#141414}'
+    + 'main{max-width:520px;margin:18vh auto;padding:32px;background:#fff;border:1px solid #e6e6e6;border-radius:14px}h1{font-size:22px;font-weight:500;margin:0 0 12px}p{color:#5c5c5c;margin:0 0 20px}a{color:#4d6bfe}'
+    + '@media(prefers-color-scheme:dark){body{background:#141414;color:#f2f2f2}main{background:#1f1f1f;border-color:#333}p{color:#a3a3a3}a{color:#6e8bff}}</style>'
+    + `</head><body><main><h1>${title}</h1><p>${message}</p><a href="/console/">返回 Muse 管理台</a></main></body></html>`;
 }
 
 function csvCell(value: string | number | null): string {

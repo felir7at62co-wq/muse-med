@@ -66,7 +66,8 @@ function navOf(ctx){
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
   [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
-  admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[],
+  // 我的电脑 is the gateway's list of this account's signed-in computers: the only way into operating one remotely.
+  [item('computers','/computers','我的电脑'),...admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[]],
  ];
 }
 

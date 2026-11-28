@@ -73,6 +73,7 @@ test('members see only their own usage and records, and none of the management p
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
   const own=await (await app.get('c','/console/usage/person')).text();
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/用量管理/);assert.match(own,/我的用量/);
+  assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'everyone reaches their computers from the sidebar, the only way into remote operation');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
   const records=await (await app.get('c','/console/records?range=today')).text();

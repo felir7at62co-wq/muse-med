@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createMuseGatewayLookup, createMuseSessionIdentity, museGatewayOrigin, type MuseAccount } from '../src/server/identity.ts';
 import { createApp } from '../src/server/app.ts';
 import { resolveConfig } from '../src/server/config.ts';
+import { renderMuseSiteBar } from '../src/server/muse-site-bar.ts';
 import { DataRepository } from '../src/server/repository.ts';
 
 const secret = 'c3'.repeat(32);
@@ -160,7 +161,8 @@ describe('server requests with Muse sign-in', () => {
       const html = await page.text();
       expect(html).toContain('<body class="has-muse-bar"><header class="muse-site-bar"');
       const labels = [...html.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(match => match[1]);
-      expect(labels).toEqual(['工作台', '我的电脑', '意见箱', '数据站', '用户管理', 'Token 用量', 'userb']);
+      expect(labels).toEqual(['管理台', '我的电脑', '数据站', '用户管理', 'userb']);
+      expect(html).toContain('<a class="muse-site-brand" href="/console/" aria-label="Muse 首页"><img class="muse-site-mark" src="/assets/muse-logo.png"');
       expect(html).toContain('<a href="/data/" aria-current="page">数据站</a>');
     }
     const body = await (await server.request(`${localOrigin}/api/session`, { headers: headers() })).text();
@@ -168,6 +170,14 @@ describe('server requests with Muse sign-in', () => {
     expect(body).not.toContain(token);
     const health = await server.request(`${localOrigin}/api/health`);
     expect(await health.json()).toMatchObject({ auth: 'muse-session' });
+  });
+
+  it('links the same places, in the same order, as the Muse website header it copies', async () => {
+    const shell = await readFile(new URL('../../muse-accounts/site-shell.mjs', import.meta.url), 'utf8');
+    const website = [...shell.matchAll(/\['\w+','(\/[^']*)','([^']+)'\]/g)].map(match => [match[1], match[2]]);
+    const ours = [...renderMuseSiteBar({ username: 'userb', admin: true }).matchAll(/<a href="(\/[^"]*)"[^>]*>([^<]+)<\/a>/g)].map(match => [match[1], match[2]]);
+    expect(website.length).toBeGreaterThan(0);
+    expect(ours).toEqual(website);
   });
 
   it('omits Muse administrator links for ordinary Muse accounts and escapes the account name', async () => {
