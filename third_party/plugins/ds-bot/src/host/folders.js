@@ -230,19 +230,32 @@ export function install(rt) {
     }
   }
 
-  // Muse: one level of a conversation's working folder, for the panel's file tree. Only
-  // names inside that folder are listed, folders first; hidden entries are left out and
-  // links are not followed.
+  // Muse: the working folder, as a real path, of any part of a Bot conversation: the
+  // current one, one opened while the Bot was busy, or an earlier one, so the panel's file
+  // tabs go on reading after the conversation moves on. A part of a Bot's own chat works in
+  // the Bot's folder; a group Session, or an earlier segment of one, works in the group's.
+  async function partFolder(sessionId) {
+    const past = rt.pastOwners?.get(sessionId)
+    let folder
+    if (rt.isBotSession(sessionId) || rt.roomOf(sessionId) !== undefined) folder = sessionFolder({ id: sessionId })
+    else if (past !== undefined) folder = workDirOf(past) ?? teamFolder()
+    else throw Object.assign(new Error('This conversation is not part of your Bot team'), { code: 'bot/invalid' })
+    // A copied team has its workspace registered at its first turn; until then it is the default.
+    return real(folder ?? resolve(defaultTeamFolder()))
+  }
+
+  // Muse: one level of a conversation's working folder, for the panel's file tree, with the
+  // folder's real path (`root`). Only names inside that folder are listed, folders first;
+  // hidden entries are left out and links are not followed.
   async function workFiles(sessionId, sub) {
-    if (!rt.isBotSession(sessionId) && rt.roomOf(sessionId) === undefined) throw Object.assign(new Error('This conversation is not part of your Bot team'), { code: 'bot/invalid' })
-    const root = await real(sessionFolder({ id: sessionId }))
+    const root = await partFolder(sessionId)
     const target = await real(resolve(root, typeof sub === 'string' ? sub : ''))
     if (!within(target, root)) throw Object.assign(new Error('That folder is outside the working folder'), { code: 'bot/invalid' })
     const all = (await readdir(target, { withFileTypes: true })).filter(entry => !entry.name.startsWith('.'))
       .map(entry => ({ name: entry.name, dir: entry.isDirectory() }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
-    return { name: basename(root), path: relative(root, target), entries: all.slice(0, WORK_FILES_MAX), truncated: all.length > WORK_FILES_MAX }
+    return { name: basename(root), root, path: relative(root, target), entries: all.slice(0, WORK_FILES_MAX), truncated: all.length > WORK_FILES_MAX }
   }
 
-  Object.assign(rt, { teamFolder, defaultTeamFolder, workDirOf, sessionFolder, isFolder, real, realBeyond, folderAt, cleanWorkDir, workFolder, inData, setTeamWorkspace, sessionsOfBot, approveFolder, folderEndpoint, workFiles })
+  Object.assign(rt, { teamFolder, defaultTeamFolder, workDirOf, sessionFolder, isFolder, real, realBeyond, folderAt, cleanWorkDir, workFolder, inData, setTeamWorkspace, sessionsOfBot, approveFolder, folderEndpoint, partFolder, workFiles })
 }

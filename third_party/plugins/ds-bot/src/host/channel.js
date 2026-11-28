@@ -522,7 +522,7 @@ export function install(rt) {
         // Muse: one file of that tree, for the panel's file tab.
         case 'files-read':
           await rt.load()
-          return ok(await readWorkFile(rt, String(body.sessionId ?? ''), body.path))
+          return ok(await readWorkFile(rt, String(body.sessionId ?? ''), body.path, body.expectedRoot))
         case 'team-workspace':
           await rt.load()
           return ok({ team: await rt.setTeamWorkspace(String(body.path ?? '')) })

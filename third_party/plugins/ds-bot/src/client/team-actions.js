@@ -10,8 +10,10 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
   const memoryOf = id => (roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id })
   // Cards of long pastes, numbered as they come; each waits for the shell's attachment.
   let pastes = 0
-  // Muse: open file tabs, numbered as they open.
+  // Muse: open file tabs, numbered as they open, and kept per Bot (`fileTabs[botId]`), like its
+  // browser tabs and side chats: a panel's subject can be any part of the Bot's chat.
   let openedFiles = 0
+  const fileOwnerOf = id => roster.getSnapshot().byId?.[id]?.id ?? id
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } })
   // An action that shows the panel lands the yield with it: when a folded
   // panel's explicit opener fires, the column gives way in the same set.
@@ -48,6 +50,8 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     // The open panel follows the main view; a subject with no browser (a group
     // chat, an outside Session) settles on the details view. So does one that
     // does not own the open side chat.
+    // Muse: following another part of the same Bot or group keeps the drawer's tab, since a
+    // conversation moving on to a new part is meant to go unseen.
     followPanel: (id) => {
       ui.set((state) => {
         if (!state.details || state.details === id) return state
@@ -55,7 +59,9 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
         const view = state.view === 'browser' && snap.byId[id] === undefined ? 'details'
           : state.view === 'side' && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some(chat => chat?.id === state.side) ? 'details'
             : state.view
-        return { ...state, details: id, view, renaming: false, tab: null }
+        const owner = key => snap.byId?.[key] ?? snap.roomsById?.[key]
+        const same = owner(id) !== undefined && owner(id) === owner(state.details)
+        return { ...state, details: id, view, renaming: false, tab: same ? state.tab : null }
       })
     },
     showDetails: (id, tab = null) => { ui.set(state => ({ ...state, details: id, view: 'details', renaming: false, tab, panelYield: yieldTo(state, 'details') })) },
@@ -79,24 +85,26 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
         return state.details === id && state.tab === `terminal:${key}` ? { ...state, terminalTabs, tab: 'terminal' } : { ...state, terminalTabs }
       })
     },
-    // Muse: a file of the working folder opens as a tab of the panel that follows `id`, and the
-    // panel goes to it; the same file again goes to its open tab. `file` is `{ session, path }`:
-    // the conversation part whose working folder holds it and its path there. Closing the tab
-    // in view goes back to the file tree.
+    // Muse: a file of the working folder opens as a tab of the Bot whose panel follows `id`, and
+    // the panel goes to it; the same file of the same folder again goes to its open tab. `file`
+    // is `{ path, root }`: its path in the working folder and that folder's real path, as the
+    // file tree read them. Closing the tab in view goes back to the file tree.
     openFileTab: (id, file) => {
       ui.set((state) => {
-        const open = state.fileTabs?.[id] ?? []
-        const found = open.find(entry => entry.session === file.session && entry.path === file.path)
-        const tab = found ?? { key: `bot-file:${openedFiles += 1}`, session: file.session, path: file.path }
-        const tabs = found ? state.fileTabs : { ...state.fileTabs, [id]: [...open, tab] }
+        const owner = fileOwnerOf(id)
+        const open = state.fileTabs?.[owner] ?? []
+        const found = open.find(entry => entry.root === file.root && entry.path === file.path)
+        const tab = found ?? { key: `bot-file:${openedFiles += 1}`, path: file.path, root: file.root }
+        const tabs = found ? state.fileTabs : { ...state.fileTabs, [owner]: [...open, tab] }
         return { ...state, fileTabs: tabs, details: id, view: 'details', renaming: false, tab: `file:${tab.key}`, panelYield: yieldTo(state, 'details') }
       })
     },
     closeFileTab: (id, key) => {
       ui.set((state) => {
-        const open = state.fileTabs?.[id] ?? []
+        const owner = fileOwnerOf(id)
+        const open = state.fileTabs?.[owner] ?? []
         if (!open.some(entry => entry.key === key)) return state
-        const tabs = { ...state.fileTabs, [id]: open.filter(entry => entry.key !== key) }
+        const tabs = { ...state.fileTabs, [owner]: open.filter(entry => entry.key !== key) }
         return state.details === id && state.tab === `file:${key}` ? { ...state, fileTabs: tabs, tab: 'files' } : { ...state, fileTabs: tabs }
       })
     },
@@ -197,7 +205,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     folderList: path => call('folder-list', { path: path ?? '' }),
     // Muse: one level of a conversation's working folder, for the panel's file tree.
     workFiles: (sessionId, path) => call('files-list', { sessionId, path: path ?? '' }),
-    workFile: (sessionId, path) => call('files-read', { sessionId, path }),
+    workFile: (sessionId, path, expectedRoot) => call('files-read', { sessionId, path, expectedRoot }),
     setTeamWorkspace: path => after(call('team-workspace', { path })),
     deleteBot: id => after(call('delete-bot', { id })),
     releasePrivate: id => after(call('private-release', { id })),

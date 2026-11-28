@@ -973,6 +973,7 @@ export const KO = {
   'This file cannot be shown here.': '이 파일은 여기에서 표시할 수 없습니다.',
   'This file is too large to show here.': '이 파일은 너무 커서 여기에서 표시할 수 없습니다.',
   'This Word file could not be read here.': '이 Word 파일을 여기에서 읽을 수 없었습니다.',
+  'The working folder has changed since this file was opened. Open it again from the file tree.': '이 파일을 연 뒤 작업 폴더가 바뀌었습니다. 파일 트리에서 다시 여세요.',
   'This kind of file opens in the full preview.': '이 종류의 파일은 전체 미리보기에서 열립니다.',
   'Only the beginning of this file is shown here.': '여기에는 파일의 앞부분만 표시됩니다.',
   'This window cannot open the full preview.': '이 창에서는 전체 미리보기를 열 수 없습니다.',

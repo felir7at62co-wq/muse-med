@@ -1060,6 +1060,7 @@ const ZH = {
   'This file cannot be shown here.': '这个文件不能在这里显示',
   'This file is too large to show here.': '这个文件太大，这里显示不了',
   'This Word file could not be read here.': '这个 Word 文件在这里读不出来',
+  'The working folder has changed since this file was opened. Open it again from the file tree.': '工作文件夹换过了，请从文件树重新打开这个文件',
   'This kind of file opens in the full preview.': '这种文件要在完整预览里看',
   'Only the beginning of this file is shown here.': '这里只显示了文件的开头',
   'This window cannot open the full preview.': '这个窗口打不开完整预览',

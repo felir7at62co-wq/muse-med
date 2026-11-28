@@ -973,6 +973,7 @@ export const DE = {
   'This file cannot be shown here.': 'Diese Datei kann hier nicht angezeigt werden.',
   'This file is too large to show here.': 'Diese Datei ist zu groß, um hier angezeigt zu werden.',
   'This Word file could not be read here.': 'Diese Word-Datei konnte hier nicht gelesen werden.',
+  'The working folder has changed since this file was opened. Open it again from the file tree.': 'Der Arbeitsordner hat sich geändert, seit diese Datei geöffnet wurde. Öffne sie erneut über den Dateibaum.',
   'This kind of file opens in the full preview.': 'Diese Art von Datei öffnet sich in der vollständigen Vorschau.',
   'Only the beginning of this file is shown here.': 'Hier wird nur der Anfang dieser Datei angezeigt.',
   'This window cannot open the full preview.': 'Dieses Fenster kann die vollständige Vorschau nicht öffnen.',

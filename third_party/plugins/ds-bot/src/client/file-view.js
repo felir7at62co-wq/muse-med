@@ -1,12 +1,18 @@
 // Muse: a file of a Bot's working folder, open as a tab of the Bot's panel. The strip shows
 // the tab beside the side chats and terminals (`FileStripTab`), and the drawer shows the
 // file under it (`FileTabView`): Markdown as the chat draws it, text and code as written, a
-// Word file's paragraphs and tables, an image. Other documents, and any file in full, open
-// in DSH's own file preview in the right column. The header puts the file into the message
-// box. Contents come from the host's `files-read` (src/host/work-file.js).
+// Word file's paragraphs and tables, an image. Other documents, and a file shown only from its
+// beginning, open in DSH's own file preview in the right column (`openFullPreview`). The
+// header puts the file into the message box. Contents come from the host's `files-read`
+// (src/host/work-file.js), always through the Bot's current part, so a tab outlives the part
+// it was opened in.
 import { createElement as h, useEffect, useState } from 'react'
 import { FileTypeIcon, IconPanelLeftOutlineMedium, IconPaperclipOutlineMedium, MarkdownText, PathLabel } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mdLabels, t } from './i18n.js'
+
+// How long `openFullPreview` keeps asking for a Session's right column that is still mounting.
+const PREVIEW_TRIES = 60
+const PREVIEW_EVERY_MS = 100
 
 /** The last segment of a `/`-separated path: the name a file tab shows. */
 export const fileName = path => String(path ?? '').split('/').filter(Boolean).at(-1) ?? ''
@@ -83,6 +89,9 @@ function Content({ file, preview }) {
       return h(Unshown, { file, text: t('This file is too large to show here.'), preview })
     case 'office-unavailable':
       return h(Unshown, { file, text: t('This Word file could not be read here.'), preview })
+    // The folder this file was opened in is not the Bot's working folder anymore.
+    case 'moved':
+      return h(Unshown, { file, text: t('The working folder has changed since this file was opened. Open it again from the file tree.') })
     // `preview`, and any kind a later host adds: DSH's preview shows it.
     default:
       return h(Unshown, { file, text: t('This kind of file opens in the full preview.'), preview })
@@ -94,15 +103,50 @@ function Content({ file, preview }) {
 const lastShown = new WeakMap()
 
 /**
- * One open file under the strip. `entry` is the tab: `{ key, session, path }`, the
- * conversation part whose working folder holds the file and its path there.
+ * Opens DSH's file preview of a working-folder file in the right column of `session`: the
+ * Session opens first when another one is on screen, the drawer gives the column its space,
+ * and the preview is asked for until that Session's column takes it.
+ * @param {object} options `session` and `path` name the file; `sidebar` is DSH's right Sidebar,
+ *   `mainView()` the Session on screen; `openSession`, `closePanel` and `notice` are the panel's
+ *   actions; `every`/`stop` schedule the next try
  */
-export function FileTabView({ entry, actions }) {
+export function openFullPreview({ session, path, sidebar, mainView, openSession, closePanel, notice, every = setInterval, stop = clearInterval }) {
+  if (sidebar === undefined) throw new Error(t('This window cannot open the full preview.'))
+  const address = workFileAddress(session, path)
+  closePanel()
+  if (mainView() !== session) openSession(session)
+  const opened = () => {
+    if (mainView() !== session) return false
+    try {
+      sidebar.openResource(address)
+    } catch {
+      // The Session's column is still mounting; the next try asks again.
+      return false
+    }
+    return true
+  }
+  if (opened()) return
+  let left = PREVIEW_TRIES
+  const timer = every(() => {
+    if (opened()) stop(timer)
+    else if ((left -= 1) <= 0) {
+      stop(timer)
+      notice(t('This window cannot open the full preview.'))
+    }
+  }, PREVIEW_EVERY_MS)
+}
+
+/**
+ * One open file under the strip. `entry` is the tab, `{ key, path, root }`: the file's path in
+ * the working folder and that folder's real path when it opened. `session` is the current part
+ * of the Bot `owner`, through which the file is read, previewed and put into the message box.
+ */
+export function FileTabView({ entry, session, owner, actions }) {
   const [state, setState] = useState(() => (lastShown.has(entry) ? { file: lastShown.get(entry) } : { file: null }))
   const [round, setRound] = useState(0)
   useEffect(() => {
     let current = true
-    Promise.resolve(actions.workFile(entry.session, entry.path)).then(
+    Promise.resolve(actions.workFile(session, entry.path, entry.root)).then(
       (file) => {
         if (!current) return
         lastShown.set(entry, file)
@@ -112,13 +156,26 @@ export function FileTabView({ entry, actions }) {
       (error) => { if (current) setState(previous => ({ ...previous, error: error?.message ?? String(error) })) },
     )
     return () => { current = false }
-  }, [entry, round])
+  }, [entry, session, round])
   const retry = () => { setState(previous => ({ file: previous.file })); setRound(value => value + 1) }
-  const canPreview = actions.canFullPreview?.() === true
-  const preview = canPreview
-    ? () => { void Promise.resolve(actions.openFullPreview(entry.session, entry.path)).catch(error => setState(previous => ({ ...previous, error: error?.message ?? String(error) }))) }
-    : undefined
   const { file, error } = state
+  // A file of a folder the Bot left names nothing in its working folder now.
+  const moved = file?.kind === 'moved'
+  const canPreview = actions.canFullPreview?.() === true && !moved
+  const preview = canPreview
+    ? () => {
+        try {
+          actions.openFullPreview(session, entry.path)
+        } catch (failure) {
+          setState(previous => ({ ...previous, error: failure?.message ?? String(failure) }))
+        }
+      }
+    : undefined
+  // The message box of the Bot's chat, which comes on screen first where another chat is.
+  const putInMessage = () => {
+    actions.openSession?.(owner)
+    actions.quote(session, entry.path, { plain: true })
+  }
   const notice = error ? h('div', { className: 'bt-fv-notice', role: 'alert' },
     h('span', null, error),
     h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: retry }, t('Try again'))) : null
@@ -142,9 +199,9 @@ export function FileTabView({ entry, actions }) {
       preview && file?.kind !== 'binary' ? h('button', {
         type: 'button', className: 'bt-icon-btn', 'aria-label': t('Full preview'), title: t('Full preview'), onClick: preview,
       }, h(IconPanelLeftOutlineMedium, { size: 16 })) : null,
-      h('button', {
+      moved ? null : h('button', {
         type: 'button', className: 'bt-icon-btn', 'aria-label': t('Put this file into the message box'), title: t('Put this file into the message box'),
-        onClick: () => actions.quote(entry.session, entry.path, { plain: true }),
+        onClick: putInMessage,
       }, h(IconPaperclipOutlineMedium, { size: 16 }))),
     file !== null ? notice : null,
     h('div', { className: 'bt-fv-body', 'data-kind': file?.kind }, body))

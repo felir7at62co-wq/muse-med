@@ -4,9 +4,11 @@
 // `text` (with `text` and `truncated`), `image` (with `mime` and `base64`), `docx` (with
 // `blocks` and `truncated`), `preview` (a document the panel leaves to DSH's full preview),
 // `office-unavailable` (a Word file that could not be read here), `too-large` (with
-// `maxBytes`) or `binary`.
+// `maxBytes`), `binary`, or `moved` (the working folder is no longer the one the file was
+// opened in, so nothing was read).
 //
-// A read stays inside the working folder: the path is relative and names no hidden entry,
+// Any part of the conversation reads its working folder (`rt.partFolder`), so a tab opened
+// before the conversation moved on to a new part still reads. A read stays inside the working folder: the path is relative and names no hidden entry,
 // its real path lies inside the folder's real path, and the file opened is the one that
 // path still leads to afterwards, so a link swapped in meanwhile cannot lead outside.
 // Word files are read by DS Bot's Office CLI (`office.js docx read`, the reader the Bots
@@ -165,47 +167,56 @@ export async function readDocxBlocks(bytes, { runner = officeRunner(), cli = cli
 }
 
 // The blocks the panel draws: paragraphs with their style, tables as rows of cells, within
-// MAX_DOCX_TEXT characters.
+// MAX_DOCX_TEXT characters in all; a block past the budget is cut where it runs out.
 export function panelBlocks(blocks) {
   const out = []
   let left = MAX_DOCX_TEXT
+  let truncated = false
+  // The part of `value` the budget still takes, never half of a surrogate pair.
+  const take = (value) => {
+    const text = String(value ?? '')
+    if (text.length <= left) {
+      left -= text.length
+      return text
+    }
+    truncated = true
+    const cut = text.slice(0, Math.max(left, 0))
+    left = 0
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+  }
   for (const block of blocks) {
     if (left <= 0) return { blocks: out, truncated: true }
     if (block?.type === 'paragraph') {
-      const text = String(block.text ?? '')
-      left -= text.length
-      out.push({ type: 'paragraph', text, ...(typeof block.style === 'string' ? { style: block.style } : {}) })
+      out.push({ type: 'paragraph', text: take(block.text), ...(typeof block.style === 'string' ? { style: block.style } : {}) })
     } else if (block?.type === 'table' && Array.isArray(block.rows)) {
-      const rows = block.rows.map(row => (Array.isArray(row) ? row : []).map((cell) => {
-        const text = String(cell?.text ?? '')
-        left -= text.length
-        return {
-          text,
-          ...(Number.isInteger(cell?.gridSpan) && cell.gridSpan > 1 ? { span: cell.gridSpan } : {}),
-          ...(cell?.vMerge === 'continue' ? { merged: true } : {}),
-        }
-      }))
+      const rows = block.rows.map(row => (Array.isArray(row) ? row : []).map(cell => ({
+        text: take(cell?.text),
+        ...(Number.isInteger(cell?.gridSpan) && cell.gridSpan > 1 ? { span: cell.gridSpan } : {}),
+        ...(cell?.vMerge === 'continue' ? { merged: true } : {}),
+      })))
       out.push({ type: 'table', rows })
     }
   }
-  return { blocks: out, truncated: false }
+  return { blocks: out, truncated }
 }
 
 /**
  * Reads one file of a Bot conversation's working folder for the panel.
  * @param {object} rt the DS Bot runtime
- * @param {string} sessionId a Bot or group conversation part
+ * @param {string} sessionId any part of a Bot or group conversation
  * @param {unknown} path the file's path inside the working folder, `/`-separated
+ * @param {unknown} expectedRoot the folder's real path when the file was opened (`files-list`'s
+ *   `root`); a different folder answers `moved` without reading
  * @returns {Promise<object>} the reply described at the top of this module
  */
-export async function readWorkFile(rt, sessionId, path) {
-  if (!rt.isBotSession(sessionId) && rt.roomOf(sessionId) === undefined) throw coded('This conversation is not part of your Bot team', 'bot/invalid')
+export async function readWorkFile(rt, sessionId, path, expectedRoot) {
   const wanted = typeof path === 'string' ? path : ''
   const parts = wanted.split(/[\\/]/)
   if (wanted === '' || wanted.includes('\0') || isAbsolute(wanted) || /^[A-Za-z]:/.test(wanted) || parts.some(part => part.startsWith('.'))) {
     throw coded('That file is outside the working folder', 'bot/invalid')
   }
-  const root = await rt.real(rt.sessionFolder({ id: sessionId }))
+  const root = await rt.partFolder(sessionId)
+  if (typeof expectedRoot === 'string' && expectedRoot !== root) return { kind: 'moved', name: basename(wanted), path: parts.join('/') }
   const { handle, size, real } = await openInside(root, wanted)
   try {
     // Folders that hold DSH's data stay closed even where a working folder contains them.

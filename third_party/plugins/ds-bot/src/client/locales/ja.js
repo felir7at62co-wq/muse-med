@@ -964,6 +964,7 @@ export const JA = {
   "This file cannot be shown here.": "このファイルはここでは表示できません。",
   "This file is too large to show here.": "このファイルは大きすぎてここでは表示できません。",
   "This Word file could not be read here.": "この Word ファイルはここでは読み取れませんでした。",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "このファイルを開いた後に作業フォルダーが変わりました。ファイルツリーからもう一度開いてください。",
   "This kind of file opens in the full preview.": "この種類のファイルはフルプレビューで開きます。",
   "Only the beginning of this file is shown here.": "ここにはファイルの冒頭だけを表示しています。",
   "This window cannot open the full preview.": "このウィンドウではフルプレビューを開けません。",

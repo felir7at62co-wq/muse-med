@@ -432,8 +432,8 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
       errorLine,
       room && tab === 'details' ? h(GroupOverview, { room, roster, actions, usage, useWork, openSettings: () => setView('settings') }) : null,
       bot && tab === 'computer' ? h(ComputerView, { bot, actions, hooks: { useComputer } }) : null,
-      bot && tab === 'files' ? h(FilesTree, { sessionId: part, panel: sessionId, actions }) : null,
-      bot && file !== undefined ? h(FileTabView, { key: file.key, entry: file, actions }) : null,
+      bot && tab === 'files' ? h(FilesTree, { sessionId: part, owner: bot.id, panel: sessionId, actions }) : null,
+      bot && file !== undefined ? h(FileTabView, { key: file.key, entry: file, session: part, owner: bot.id, actions }) : null,
       bot && tab === 'terminal' && hostsTerminal ? h(TerminalCards, { sessionId, part, tabs: terminals, actions }) : null,
       bot && terminal !== undefined && hostsTerminal ? h('div', { key: terminal.key, className: 'bt-drawer-hosted' }, renderSlot(TERMINAL_SLOT, {
         sessionId: terminal.session, tabId: terminal.key, terminalId: terminal.terminalId, visible: true,

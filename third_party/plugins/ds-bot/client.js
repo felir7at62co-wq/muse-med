@@ -1087,6 +1087,7 @@ var JA = {
   "This file cannot be shown here.": "このファイルはここでは表示できません。",
   "This file is too large to show here.": "このファイルは大きすぎてここでは表示できません。",
   "This Word file could not be read here.": "この Word ファイルはここでは読み取れませんでした。",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "このファイルを開いた後に作業フォルダーが変わりました。ファイルツリーからもう一度開いてください。",
   "This kind of file opens in the full preview.": "この種類のファイルはフルプレビューで開きます。",
   "Only the beginning of this file is shown here.": "ここにはファイルの冒頭だけを表示しています。",
   "This window cannot open the full preview.": "このウィンドウではフルプレビューを開けません。",
@@ -3732,6 +3733,7 @@ var KO = {
   "This file cannot be shown here.": "이 파일은 여기에서 표시할 수 없습니다.",
   "This file is too large to show here.": "이 파일은 너무 커서 여기에서 표시할 수 없습니다.",
   "This Word file could not be read here.": "이 Word 파일을 여기에서 읽을 수 없었습니다.",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "이 파일을 연 뒤 작업 폴더가 바뀌었습니다. 파일 트리에서 다시 여세요.",
   "This kind of file opens in the full preview.": "이 종류의 파일은 전체 미리보기에서 열립니다.",
   "Only the beginning of this file is shown here.": "여기에는 파일의 앞부분만 표시됩니다.",
   "This window cannot open the full preview.": "이 창에서는 전체 미리보기를 열 수 없습니다.",
@@ -6393,6 +6395,7 @@ var ES = {
   "This file cannot be shown here.": "Este archivo no se puede mostrar aquí.",
   "This file is too large to show here.": "Este archivo es demasiado grande para mostrarlo aquí.",
   "This Word file could not be read here.": "Este archivo de Word no se pudo leer aquí.",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "La carpeta de trabajo cambió después de abrir este archivo. Ábrelo de nuevo desde el árbol de archivos.",
   "This kind of file opens in the full preview.": "Este tipo de archivo se abre en la vista previa completa.",
   "Only the beginning of this file is shown here.": "Aquí solo se muestra el principio de este archivo.",
   "This window cannot open the full preview.": "Esta ventana no puede abrir la vista previa completa.",
@@ -9028,6 +9031,7 @@ var FR = {
   "This file cannot be shown here.": "Ce fichier ne peut pas être affiché ici.",
   "This file is too large to show here.": "Ce fichier est trop volumineux pour être affiché ici.",
   "This Word file could not be read here.": "Ce fichier Word n'a pas pu être lu ici.",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "Le dossier de travail a changé depuis l'ouverture de ce fichier. Rouvrez-le depuis l'arborescence des fichiers.",
   "This kind of file opens in the full preview.": "Ce type de fichier s'ouvre dans l'aperçu complet.",
   "Only the beginning of this file is shown here.": "Seul le début de ce fichier est affiché ici.",
   "This window cannot open the full preview.": "Cette fenêtre ne peut pas ouvrir l'aperçu complet.",
@@ -11673,6 +11677,7 @@ var DE = {
   "This file cannot be shown here.": "Diese Datei kann hier nicht angezeigt werden.",
   "This file is too large to show here.": "Diese Datei ist zu groß, um hier angezeigt zu werden.",
   "This Word file could not be read here.": "Diese Word-Datei konnte hier nicht gelesen werden.",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "Der Arbeitsordner hat sich geändert, seit diese Datei geöffnet wurde. Öffne sie erneut über den Dateibaum.",
   "This kind of file opens in the full preview.": "Diese Art von Datei öffnet sich in der vollständigen Vorschau.",
   "Only the beginning of this file is shown here.": "Hier wird nur der Anfang dieser Datei angezeigt.",
   "This window cannot open the full preview.": "Dieses Fenster kann die vollständige Vorschau nicht öffnen.",
@@ -14410,6 +14415,7 @@ var ZH = {
   "This file cannot be shown here.": "这个文件不能在这里显示",
   "This file is too large to show here.": "这个文件太大，这里显示不了",
   "This Word file could not be read here.": "这个 Word 文件在这里读不出来",
+  "The working folder has changed since this file was opened. Open it again from the file tree.": "工作文件夹换过了，请从文件树重新打开这个文件",
   "This kind of file opens in the full preview.": "这种文件要在完整预览里看",
   "Only the beginning of this file is shown here.": "这里只显示了文件的开头",
   "This window cannot open the full preview.": "这个窗口打不开完整预览",
@@ -15958,6 +15964,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
   let pastes = 0;
   let openedFiles = 0;
+  const fileOwnerOf = (id) => roster.getSnapshot().byId?.[id]?.id ?? id;
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } });
   const yieldTo = (state, view) => state.panelYield === true || panelFolded?.(view) === true;
   const openSideChat = (sessionId, chatId) => {
@@ -16004,12 +16011,16 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     // The open panel follows the main view; a subject with no browser (a group
     // chat, an outside Session) settles on the details view. So does one that
     // does not own the open side chat.
+    // Muse: following another part of the same Bot or group keeps the drawer's tab, since a
+    // conversation moving on to a new part is meant to go unseen.
     followPanel: (id) => {
       ui2.set((state) => {
         if (!state.details || state.details === id) return state;
         const snap = roster.getSnapshot();
         const view = state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view;
-        return { ...state, details: id, view, renaming: false, tab: null };
+        const owner = (key) => snap.byId?.[key] ?? snap.roomsById?.[key];
+        const same = owner(id) !== void 0 && owner(id) === owner(state.details);
+        return { ...state, details: id, view, renaming: false, tab: same ? state.tab : null };
       });
     },
     showDetails: (id, tab = null) => {
@@ -16035,24 +16046,26 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
         return state.details === id && state.tab === `terminal:${key}` ? { ...state, terminalTabs, tab: "terminal" } : { ...state, terminalTabs };
       });
     },
-    // Muse: a file of the working folder opens as a tab of the panel that follows `id`, and the
-    // panel goes to it; the same file again goes to its open tab. `file` is `{ session, path }`:
-    // the conversation part whose working folder holds it and its path there. Closing the tab
-    // in view goes back to the file tree.
+    // Muse: a file of the working folder opens as a tab of the Bot whose panel follows `id`, and
+    // the panel goes to it; the same file of the same folder again goes to its open tab. `file`
+    // is `{ path, root }`: its path in the working folder and that folder's real path, as the
+    // file tree read them. Closing the tab in view goes back to the file tree.
     openFileTab: (id, file) => {
       ui2.set((state) => {
-        const open = state.fileTabs?.[id] ?? [];
-        const found = open.find((entry) => entry.session === file.session && entry.path === file.path);
-        const tab = found ?? { key: `bot-file:${openedFiles += 1}`, session: file.session, path: file.path };
-        const tabs = found ? state.fileTabs : { ...state.fileTabs, [id]: [...open, tab] };
+        const owner = fileOwnerOf(id);
+        const open = state.fileTabs?.[owner] ?? [];
+        const found = open.find((entry) => entry.root === file.root && entry.path === file.path);
+        const tab = found ?? { key: `bot-file:${openedFiles += 1}`, path: file.path, root: file.root };
+        const tabs = found ? state.fileTabs : { ...state.fileTabs, [owner]: [...open, tab] };
         return { ...state, fileTabs: tabs, details: id, view: "details", renaming: false, tab: `file:${tab.key}`, panelYield: yieldTo(state, "details") };
       });
     },
     closeFileTab: (id, key) => {
       ui2.set((state) => {
-        const open = state.fileTabs?.[id] ?? [];
+        const owner = fileOwnerOf(id);
+        const open = state.fileTabs?.[owner] ?? [];
         if (!open.some((entry) => entry.key === key)) return state;
-        const tabs = { ...state.fileTabs, [id]: open.filter((entry) => entry.key !== key) };
+        const tabs = { ...state.fileTabs, [owner]: open.filter((entry) => entry.key !== key) };
         return state.details === id && state.tab === `file:${key}` ? { ...state, fileTabs: tabs, tab: "files" } : { ...state, fileTabs: tabs };
       });
     },
@@ -16175,7 +16188,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     folderList: (path2) => call2("folder-list", { path: path2 ?? "" }),
     // Muse: one level of a conversation's working folder, for the panel's file tree.
     workFiles: (sessionId, path2) => call2("files-list", { sessionId, path: path2 ?? "" }),
-    workFile: (sessionId, path2) => call2("files-read", { sessionId, path: path2 }),
+    workFile: (sessionId, path2, expectedRoot) => call2("files-read", { sessionId, path: path2, expectedRoot }),
     setTeamWorkspace: (path2) => after(call2("team-workspace", { path: path2 })),
     deleteBot: (id) => after(call2("delete-bot", { id })),
     releasePrivate: (id) => after(call2("private-release", { id })),
@@ -20765,6 +20778,8 @@ var SIDE_CSS = `
 // src/client/file-view.js
 var import_react11 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
+var PREVIEW_TRIES = 60;
+var PREVIEW_EVERY_MS = 100;
 var fileName = (path2) => String(path2 ?? "").split("/").filter(Boolean).at(-1) ?? "";
 function workFileAddress(sessionId, path2) {
   const encode = (segment) => encodeURIComponent(segment).replace(/%3A/gi, ":");
@@ -20849,18 +20864,45 @@ function Content({ file, preview }) {
       return (0, import_react11.createElement)(Unshown, { file, text: t("This file is too large to show here."), preview });
     case "office-unavailable":
       return (0, import_react11.createElement)(Unshown, { file, text: t("This Word file could not be read here."), preview });
+    // The folder this file was opened in is not the Bot's working folder anymore.
+    case "moved":
+      return (0, import_react11.createElement)(Unshown, { file, text: t("The working folder has changed since this file was opened. Open it again from the file tree.") });
     // `preview`, and any kind a later host adds: DSH's preview shows it.
     default:
       return (0, import_react11.createElement)(Unshown, { file, text: t("This kind of file opens in the full preview."), preview });
   }
 }
 var lastShown = /* @__PURE__ */ new WeakMap();
-function FileTabView({ entry, actions }) {
+function openFullPreview({ session, path: path2, sidebar, mainView, openSession, closePanel, notice, every = setInterval, stop = clearInterval }) {
+  if (sidebar === void 0) throw new Error(t("This window cannot open the full preview."));
+  const address = workFileAddress(session, path2);
+  closePanel();
+  if (mainView() !== session) openSession(session);
+  const opened = () => {
+    if (mainView() !== session) return false;
+    try {
+      sidebar.openResource(address);
+    } catch {
+      return false;
+    }
+    return true;
+  };
+  if (opened()) return;
+  let left = PREVIEW_TRIES;
+  const timer = every(() => {
+    if (opened()) stop(timer);
+    else if ((left -= 1) <= 0) {
+      stop(timer);
+      notice(t("This window cannot open the full preview."));
+    }
+  }, PREVIEW_EVERY_MS);
+}
+function FileTabView({ entry, session, owner, actions }) {
   const [state, setState] = (0, import_react11.useState)(() => lastShown.has(entry) ? { file: lastShown.get(entry) } : { file: null });
   const [round3, setRound] = (0, import_react11.useState)(0);
   (0, import_react11.useEffect)(() => {
     let current2 = true;
-    Promise.resolve(actions.workFile(entry.session, entry.path)).then(
+    Promise.resolve(actions.workFile(session, entry.path, entry.root)).then(
       (file2) => {
         if (!current2) return;
         lastShown.set(entry, file2);
@@ -20874,16 +20916,25 @@ function FileTabView({ entry, actions }) {
     return () => {
       current2 = false;
     };
-  }, [entry, round3]);
+  }, [entry, session, round3]);
   const retry = () => {
     setState((previous) => ({ file: previous.file }));
     setRound((value) => value + 1);
   };
-  const canPreview = actions.canFullPreview?.() === true;
-  const preview = canPreview ? () => {
-    void Promise.resolve(actions.openFullPreview(entry.session, entry.path)).catch((error2) => setState((previous) => ({ ...previous, error: error2?.message ?? String(error2) })));
-  } : void 0;
   const { file, error } = state;
+  const moved = file?.kind === "moved";
+  const canPreview = actions.canFullPreview?.() === true && !moved;
+  const preview = canPreview ? () => {
+    try {
+      actions.openFullPreview(session, entry.path);
+    } catch (failure2) {
+      setState((previous) => ({ ...previous, error: failure2?.message ?? String(failure2) }));
+    }
+  } : void 0;
+  const putInMessage = () => {
+    actions.openSession?.(owner);
+    actions.quote(session, entry.path, { plain: true });
+  };
   const notice = error ? (0, import_react11.createElement)(
     "div",
     { className: "bt-fv-notice", role: "alert" },
@@ -20923,12 +20974,12 @@ function FileTabView({ entry, actions }) {
         title: t("Full preview"),
         onClick: preview
       }, (0, import_react11.createElement)(import_dsh_client_ui_primitives2.IconPanelLeftOutlineMedium, { size: 16 })) : null,
-      (0, import_react11.createElement)("button", {
+      moved ? null : (0, import_react11.createElement)("button", {
         type: "button",
         className: "bt-icon-btn",
         "aria-label": t("Put this file into the message box"),
         title: t("Put this file into the message box"),
-        onClick: () => actions.quote(entry.session, entry.path, { plain: true })
+        onClick: putInMessage
       }, (0, import_react11.createElement)(import_dsh_client_ui_primitives2.IconPaperclipOutlineMedium, { size: 16 }))
     ),
     file !== null ? notice : null,
@@ -34696,23 +34747,27 @@ var BACKGROUND_CSS = BACKGROUND_THOUGHT_CSS + `
 var import_react47 = require("react");
 var INDENT = 22;
 var openFolders = /* @__PURE__ */ new Map();
-function FilesTree({ sessionId, panel, actions }) {
+function FilesTree({ sessionId, owner, panel, actions }) {
   const [levels, setLevels] = (0, import_react47.useState)({});
-  const [open, setOpen] = (0, import_react47.useState)(() => new Set(openFolders.get(sessionId) ?? [""]));
+  const [open, setOpen] = (0, import_react47.useState)(() => new Set(openFolders.get(owner) ?? [""]));
   const [name, setName] = (0, import_react47.useState)("");
+  const [root, setRoot] = (0, import_react47.useState)(void 0);
   const load = (path2) => Promise.resolve(actions.workFiles(sessionId, path2)).then(
     (listing) => {
-      if (path2 === "") setName(listing.name);
+      if (path2 === "") {
+        setName(listing.name);
+        setRoot(listing.root);
+      }
       setLevels((map) => ({ ...map, [path2]: { entries: listing.entries, truncated: listing.truncated === true } }));
     },
     (error) => setLevels((map) => ({ ...map, [path2]: { error: error?.message ?? String(error) } }))
   );
   (0, import_react47.useEffect)(() => {
-    const shown = new Set(openFolders.get(sessionId) ?? [""]);
+    const shown = new Set(openFolders.get(owner) ?? [""]);
     setLevels({});
     setOpen(shown);
     for (const path2 of shown) void load(path2);
-  }, [sessionId]);
+  }, [sessionId, owner]);
   const toggle = (path2) => {
     const next = new Set(open);
     if (next.has(path2)) next.delete(path2);
@@ -34720,7 +34775,7 @@ function FilesTree({ sessionId, panel, actions }) {
       next.add(path2);
       if (levels[path2] === void 0) void load(path2);
     }
-    openFolders.set(sessionId, next);
+    openFolders.set(owner, next);
     setOpen(next);
   };
   const rows2 = [];
@@ -34744,7 +34799,7 @@ function FilesTree({ sessionId, panel, actions }) {
         (0, import_react47.createElement)("span", { className: "bt-ft-name" }, entry.name)
       ) : (0, import_react47.createElement)(
         "button",
-        { key: child, type: "button", className: "bt-ft-row", title: entry.name, style: { paddingLeft: 8 + depth * INDENT }, onClick: () => actions.openFileTab(panel, { session: sessionId, path: child }) },
+        { key: child, type: "button", className: "bt-ft-row", title: entry.name, style: { paddingLeft: 8 + depth * INDENT }, onClick: () => actions.openFileTab(panel, { path: child, root }) },
         (0, import_react47.createElement)(TextIcon),
         (0, import_react47.createElement)("span", { className: "bt-ft-name" }, entry.name)
       ));
@@ -35349,8 +35404,8 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
       errorLine,
       room2 && tab === "details" ? (0, import_react48.createElement)(GroupOverview, { room: room2, roster, actions, usage, useWork, openSettings: () => setView("settings") }) : null,
       bot && tab === "computer" ? (0, import_react48.createElement)(ComputerView, { bot, actions, hooks: { useComputer } }) : null,
-      bot && tab === "files" ? (0, import_react48.createElement)(FilesTree, { sessionId: part, panel: sessionId, actions }) : null,
-      bot && file !== void 0 ? (0, import_react48.createElement)(FileTabView, { key: file.key, entry: file, actions }) : null,
+      bot && tab === "files" ? (0, import_react48.createElement)(FilesTree, { sessionId: part, owner: bot.id, panel: sessionId, actions }) : null,
+      bot && file !== void 0 ? (0, import_react48.createElement)(FileTabView, { key: file.key, entry: file, session: part, owner: bot.id, actions }) : null,
       bot && tab === "terminal" && hostsTerminal ? (0, import_react48.createElement)(TerminalCards, { sessionId, part, tabs: terminals, actions }) : null,
       bot && terminal !== void 0 && hostsTerminal ? (0, import_react48.createElement)("div", { key: terminal.key, className: "bt-drawer-hosted" }, renderSlot(TERMINAL_SLOT, {
         sessionId: terminal.session,
@@ -47528,7 +47583,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     null,
     (0, import_react82.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
-    pane ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(BotPanel, { pane, terminals: ui2.terminalTabs?.[pane.id], files: ui2.fileTabs?.[pane.id], roomy: /^(terminal|file):/.test(String(ui2.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
+    pane ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(BotPanel, { pane, terminals: ui2.terminalTabs?.[pane.id], files: ui2.fileTabs?.[roster.byId[pane.id]?.id], roomy: /^(terminal|file):/.test(String(ui2.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
     ui2.newChat ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(NewChat, { key: `${ui2.newChat}:${ui2.newChatSection ?? ""}`, mode: ui2.newChat, sectionId: ui2.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.palette ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(CommandPalette, { key: ui2.palette.token, start: ui2.palette.query, token: ui2.palette.token, roster, actions, useSessions }), document.body) : null,
     ui2.groupSearch && roster.roomsById[ui2.groupSearch.roomId] ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(GroupSearch, { key: ui2.groupSearch.token, room: roster.roomsById[ui2.groupSearch.roomId], roster, token: ui2.groupSearch.token, actions }), document.body) : null,
@@ -50618,31 +50673,15 @@ function apply(ctx) {
     }
   };
   actions.canFullPreview = () => ctx.get("sidebarRight") !== void 0;
-  actions.openFullPreview = (session, path2) => {
-    const sidebar = ctx.get("sidebarRight");
-    if (sidebar === void 0) throw new Error(t("This window cannot open the full preview."));
-    const address = workFileAddress(session, path2);
-    actions.closePanel();
-    if (mainView() !== session) actions.openSession(session);
-    const opened = () => {
-      if (mainView() !== session) return false;
-      try {
-        sidebar.openResource(address);
-      } catch {
-        return false;
-      }
-      return true;
-    };
-    if (opened()) return;
-    let left = 60;
-    const timer = setInterval(() => {
-      if (opened()) clearInterval(timer);
-      else if ((left -= 1) <= 0) {
-        clearInterval(timer);
-        actions.notice(t("This window cannot open the full preview."));
-      }
-    }, 100);
-  };
+  actions.openFullPreview = (session, path2) => openFullPreview({
+    session,
+    path: path2,
+    sidebar: ctx.get("sidebarRight"),
+    mainView,
+    openSession: actions.openSession,
+    closePanel: actions.closePanel,
+    notice: actions.notice
+  });
   ctx.effect(() => {
     const sidebar = ctx.get("sidebarRight");
     if (!sidebar) return void 0;
