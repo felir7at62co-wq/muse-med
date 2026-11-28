@@ -49,6 +49,22 @@ it('accepts an actual answer only for the matching project budget question and r
     answers: [{ id: 'jubian-budget-2708', selected: ['5000元'] }],
   }) }] })
   expect(budgetApproval([question, answer], 'session-1', 2708, 500000)).toMatchObject({ kind: 'user-answer' })
+  const labelledQuestion = createAssistantMessage({ source: { provider: 'test', model: 'test' }, content: [{ type: 'tool-call',
+    id, name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'jubian-budget-2708',
+      question: '项目2708的总预算调整为多少元？', options: [{ label: '确认 5000 元' }, { label: '5000元（确认）' },
+        { label: '设为5000元' }, { label: '确定￥5000' }, { label: '确认一下' }, { label: '5000元左右' },
+        { label: '不要 5000 元' }] }] }) }] })
+  const selectedAnswer = (selected: string): ReturnType<typeof createToolResultMessage> => createToolResultMessage({
+    callId: id, isError: false, content: [{ type: 'text', text: JSON.stringify({
+      answers: [{ id: 'jubian-budget-2708', selected: [selected] }],
+    }) }] })
+  for (const selected of ['确认 5000 元', '5000元（确认）', '设为5000元', '确定￥5000']) {
+    expect(budgetApproval([labelledQuestion, selectedAnswer(selected)], 'session-1', 2708, 500000))
+      .toMatchObject({ kind: 'user-answer' })
+  }
+  for (const selected of ['确认一下', '5000元左右', '不要 5000 元']) {
+    expect(() => budgetApproval([labelledQuestion, selectedAnswer(selected)], 'session-1', 2708, 500000)).toThrow()
+  }
   expect(() => budgetApproval([question, answer], 'session-1', 2709, 500000)).toThrow()
   expect(() => budgetApproval([question, { ...answer, isError: true }], 'session-1', 2708, 500000)).toThrow()
   expect(() => budgetApproval([answer], 'session-1', 2708, 500000)).toThrow()

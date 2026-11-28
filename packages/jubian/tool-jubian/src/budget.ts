@@ -36,7 +36,9 @@ function content(message: Message): string {
 }
 
 function answerAmount(value: string): number | undefined {
-  const match = /^(?:同意|批准|调整为|提高到|授权|approve\s*)?\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|CNY|yuan)?\s*(?:[（(](?:推荐|Recommended)[）)])?$/i
+  const prefix = '(?:同意|批准|确认|确定|就设|设为|设置为|使用|可以|是|调整为|提高到|授权|approve\\s*)?'
+  const suffix = '(?:[（(](?:推荐|Recommended|确认|确定)[）)])?'
+  const match = new RegExp(`^${prefix}\\s*[¥￥]?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:元|CNY|yuan)?\\s*${suffix}$`, 'i')
     .exec(value.trim())
   return match?.[1] === undefined ? undefined : budgetCents(match[1])
 }
