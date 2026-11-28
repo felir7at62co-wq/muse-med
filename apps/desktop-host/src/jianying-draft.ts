@@ -9,13 +9,13 @@ import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type { default as SubprocessRuntime, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
+import { draftLibraryWarning, jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
 import { defaultNamePrefix, runDraftBatch } from './jianying-batch.ts'
 import { writeFileSafely } from './muse-cut-files.ts'
 import { cutDraftRequest } from './muse-cut-jianying.ts'
 import { cutDirectory, cutFilePath, projectIn } from './muse-cut-project.ts'
 import { deliveryOf, withProjectSources } from './muse-cut-sources.ts'
 import { loadCut, type CutState } from './muse-cut-state.ts'
-import { draftLibraryWarning, jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
 
 /** Deployment-owned interpreter, process limits and bundled resource location. */
 export interface Config {
@@ -34,6 +34,8 @@ export interface Config {
   readonly windowsPowerShellPath?: string
   readonly windowsCliPath?: string
   readonly windowsHostPath?: string
+  readonly windowsLandscapeSubtitleSize?: number
+  readonly windowsLandscapeSubtitleY?: number
   /** Product-only policy; the editor adapter uses UI units, not FFmpeg pixels. */
   readonly enforceSubtitleVisual?: boolean
   readonly defaultSubtitleVisual?: {
@@ -56,14 +58,6 @@ export interface Config {
   readonly maxEpisodesPerCall?: number
 }
 
-/** One optional product subtitle visual in reference-canvas pixels. */
-const draftSubtitleVisual = z.union([z.const(undefined), z.object({
-  schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
-  reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
-  outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
-  max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
-})])
-
 /** Reject invalid process limits before the draft tool is registered. */
 export const Config: z<Config> = z.object({
   ffmpegPath: z.string().min(1), ffprobePath: z.string().min(1),
@@ -71,9 +65,21 @@ export const Config: z<Config> = z.object({
   fontsDir: z.string().min(1), subtitleFontFamily: z.string().min(1).max(128),
   source: z.string().min(1).required(), pythonPath: z.string().min(1),
   windowsPowerShellPath: z.string().min(1), windowsCliPath: z.string().min(1), windowsHostPath: z.string().min(1),
+  windowsLandscapeSubtitleSize: z.number().min(0.01).max(100),
+  windowsLandscapeSubtitleY: z.number().min(-16384).max(16384),
   enforceSubtitleVisual: z.boolean().default(false),
-  defaultSubtitleVisual: draftSubtitleVisual,
-  landscapeSubtitleVisual: draftSubtitleVisual,
+  defaultSubtitleVisual: z.union([z.const(undefined), z.object({
+    schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
+    reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
+    outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
+    max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
+  })]),
+  landscapeSubtitleVisual: z.union([z.const(undefined), z.object({
+    schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
+    reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
+    outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
+    max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
+  })]),
   timeoutMs: z.number().step(1).min(1).required(), graceMs: z.number().step(1).min(0).required(),
   maxInputBytes: z.number().step(1).min(1).required(), maxOutputBytes: z.number().step(1).min(1).required(),
   maxEpisodesPerCall: z.number().step(1).min(1).max(100).default(10),
@@ -189,6 +195,10 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     if (config.windowsPowerShellPath !== undefined) env.MUSE_JIANYING_POWERSHELL = config.windowsPowerShellPath
     if (config.windowsCliPath !== undefined) env.JY_CLI = config.windowsCliPath
     if (config.windowsHostPath !== undefined) env.JY_HOST = config.windowsHostPath
+    if (config.windowsLandscapeSubtitleSize !== undefined) {
+      env.MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE = String(config.windowsLandscapeSubtitleSize)
+    }
+    if (config.windowsLandscapeSubtitleY !== undefined) env.MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y = String(config.windowsLandscapeSubtitleY)
     const media = join(dirname(config.source), 'media', 'ffmpeg', 'bin')
     env.FFMPEG_BINARY = config.ffmpegPath ?? process.env.DSH_FFMPEG_PATH ?? join(media, 'ffmpeg.exe')
     env.FFPROBE_BINARY = config.ffprobePath ?? process.env.DSH_FFPROBE_PATH ?? join(media, 'ffprobe.exe')
@@ -227,6 +237,28 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     || (backend.library === 'aa-jianying' && row.backend !== 'aa-jianying')) {
     throw new Error('Draft generator returned inconsistent saved-draft results')
   }
+  return { result, row }
+}
+
+/**
+ * Build one episode with its selected backend and verify the reported saved-project identity.
+ * @param subprocess - Managed process provider owning cancellation and teardown.
+ * @param input - Bounded episode JSON file and saved editor root.
+ * @param config - Bundled runtime and deployment limits.
+ * @param signal - Calling tool cancellation.
+ * @returns Saved draft paths and library identity; editor compatibility remains unverified.
+ */
+export async function generateJianyingDraft(subprocess: SubprocessRuntime, input: DraftInput,
+  config: Config, signal?: AbortSignal) {
+  if (!isAbsolute(input.request_file) || !isAbsolute(input.drafts_dir)
+    || !(await stat(input.drafts_dir)).isDirectory()) throw new Error('Use an absolute request file and existing editor draft root')
+  const requestStat = await stat(input.request_file)
+  if (!requestStat.isFile() || requestStat.size > config.maxInputBytes) throw new Error('Draft request must be a regular file within the input limit')
+  const requestBytes = await readFile(input.request_file)
+  if (requestBytes.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
+  const request = resolveDraftRequest(requestBytes)
+  const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
+  const { result } = await runDraftScript(subprocess, input, backend, config, signal)
   const libraryMismatch = process.platform === 'win32' ? await jianyingDraftLibraryMismatch(input.drafts_dir) : undefined
   const libraryWarning = libraryMismatch === undefined ? undefined : draftLibraryWarning(libraryMismatch)
   const pending = [request.musicReminder, libraryWarning].filter((note): note is string => note !== undefined)
@@ -380,9 +412,8 @@ export function apply(ctx: Context, config: Config): void {
         ffmpegPath: config.ffmpegPath ?? 'ffmpeg', ffprobePath: config.ffprobePath ?? 'ffprobe', skillsDir,
         maxEpisodesPerCall: config.maxEpisodesPerCall ?? 10,
         ...(config.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: config.defaultSubtitleVisual }),
-        ...(config.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: config.enforceSubtitleVisual }),
         ...(config.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: config.landscapeSubtitleVisual }),
-        ...(process.platform === 'win32' ? { draftLibrary: jianyingDraftLibraryMismatch } : {}),
+        ...(config.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: config.enforceSubtitleVisual }),
         generate: async (requestFile, root, signal) => {
           const result = await generateJianyingDraft(ctx.subprocess, { request_file: requestFile, drafts_dir: root }, config, signal)
           const [draft] = result.drafts
