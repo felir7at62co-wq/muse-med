@@ -2213,6 +2213,21 @@ describe('continuable review regressions', () => {
     }
   })
 
+  it('carries the child turn ending failure into the result and the settlement notice', async () => {
+    const failure = 'skill "demo" failed to load: frontmatter names no description'
+    const { ctx, parent } = await setup([
+      () => { throw new Error(failure) },
+      textResponse('parent handled the failed child'),
+    ])
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
+    expect(settlementNotices(parent)[0]).toMatchObject({ stopReason: 'error', sender: started.childId })
+    expect(settlementNotices(parent)[0]?.text).toContain('failed before it finished')
+    expect(settlementNotices(parent)[0]?.text).toContain(failure)
+    await started.dispose()
+    await ctx.fiber.dispose()
+  })
+
   it('rejects a live delivery whose caller signal aborted before admission', async () => {
     const releaseFirst = Promise.withResolvers<undefined>()
     const adapter = new GatedAdapter([{ chunks: textResponse('working'), gate: releaseFirst.promise }])
@@ -3179,8 +3194,10 @@ describe('continuable settlement delivery', () => {
     // waiting on was claimed out of the inbox and then swallowed by the failure.
     const child = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(hasUserText(child.events, 'second task')).toBe(false)
+    // The recorded ending is the only account of why the claimed work failed.
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} failed before it finished.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} failed before it finished.\nIts closing message:\nthe answer\n`
+      + 'ENOSPC: no space left on device',
     )
   })
 
