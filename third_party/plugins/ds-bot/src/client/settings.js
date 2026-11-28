@@ -175,9 +175,6 @@ function GeneralPage({ roster, actions, run, dsh }) {
         h(Switch, { label: t('Bring up related memory'), on: prefs.memoryAutoRecall !== false, onChange: memoryAutoRecall => run(actions.setPrefs({ memoryAutoRecall })) })),
       MEMORY_SIZES.map(({ scope, label, size }) => h(SetRow, { key: scope, label: t(label) },
         h(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: value => run(actions.setPrefs({ memoryLimits: { [scope]: value } })) })))),
-    // Muse: the Bots page is gone; its team-wide sections are here.
-    h(MotionSection, { key: 'motion', roster, actions, run }),
-    h(KeptPrivateSection, { key: 'kept', roster, actions, run, Section: SetSection, Row: SetRow }),
     h(LocationsSection, { key: 'places', actions, run }),
     more.length > 0 ? h(SetSection, { key: 'more', title: t('More'), className: 'bt-dsh-items' }, more.map(id => dshItem(dsh, id))) : null,
   ]
@@ -255,7 +252,8 @@ function MainBotsSection({ roster, actions, run }) {
       }, h('option', { value: '' }, t('Choose a Bot…')), candidates.map(bot => h('option', { key: bot.id, value: bot.id }, bot.name)))) : null)
 }
 
-// Muse: the Main Bot section, then every Bot, the hidden ones too. A Bot's settings are its
+// Muse: the Main Bot section, Bot animation, then every Bot, the hidden ones too, and the
+// Bots kept private after they were deleted. A Bot's settings are its
 // details page, so a row opens the Bot there, and a hidden Bot comes back to the sidebar on the way.
 export function BotsPage({ roster, actions, run, leaving }) {
   const [restoring, setRestoring] = useState(null)
@@ -282,6 +280,7 @@ export function BotsPage({ roster, actions, run, leaving }) {
   }
   return [
     h(MainBotsSection, { key: 'main', roster, actions, run }),
+    h(MotionSection, { key: 'motion', roster, actions, run }),
     h(SetSection, { key: 'bots', title: t('Bots · {count}', { count: roster.bots.length }) },
       roster.bots.map(bot => h('button', {
         key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => open(bot),
@@ -294,6 +293,7 @@ export function BotsPage({ roster, actions, run, leaving }) {
           isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Main Bot')) : null,
           bot.hidden && !isMainOf(roster, bot.id) ? h('span', { className: 'bt-tag' }, t('Hidden')) : null),
         h('span', { className: 'bt-chevron' }, h(ChevronRightIcon))))),
+    h(KeptPrivateSection, { key: 'kept', roster, actions, run, Section: SetSection, Row: SetRow }),
   ]
 }
 

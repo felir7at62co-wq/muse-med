@@ -284,8 +284,8 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
 })
 
 // Muse: a Bot's settings are its details page. Settings keeps the list of Bots, hidden ones
-// too, and a row opens the Bot there, un-hiding it; the Bot models page is gone, and Bot
-// animation and the Bots kept private sit in General.
+// too, and a row opens the Bot there, un-hiding it; the Bot models page is gone. Bot animation
+// follows the Main Bot section and the Bots kept private close the page; General has neither.
 test('Settings lists every Bot and opens a hidden Bot after restoring it', async () => {
   const labels = navLabels(dialog().tree)
   assert.ok(labels.includes('Bots'))
@@ -299,7 +299,7 @@ test('Settings lists every Bot and opens a hidden Bot after restoring it', async
     const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
     assert.ok(general, `${page} opens General`)
     const kinds = walk(general.type(general.props), node => typeof node.type === 'function').map(node => node.type.name)
-    for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(kinds.includes(name), name)
+    for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(!kinds.includes(name), name)
   }
   const hidden = { id: 'b2', name: 'Editor', hidden: true }
   const team = { ...roster, bots: [{ id: 'b1', name: 'Writer' }, hidden], byId: { b1: { id: 'b1', name: 'Writer' }, b2: hidden }, mainBotIds: [] }
@@ -318,8 +318,8 @@ test('Settings lists every Bot and opens a hidden Bot after restoring it', async
   const tree = SettingsDialog({ page: 'bots', id: 'b2', roster: team, actions, useUpdate: pick => pick({}), dsh: { sections: [], items: [], renderSlot: () => null } })
   const [page] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'BotsPage')
   const drawn = page.type(page.props)
-  assert.equal(drawn[0].type.name, 'MainBotsSection')
-  const rows = walk(drawn[1], node => node.type === 'button')
+  assert.deepEqual([...drawn.map(node => node.type.name)], ['MainBotsSection', 'MotionSection', 'SetSection', 'KeptPrivateSection'])
+  const rows = walk(drawn[2], node => node.type === 'button')
   assert.deepEqual(rows.map(row => textOf(row)), ['Writer', 'EditorHidden'])
   const steps = () => JSON.parse(JSON.stringify(calls))
   const restore = ['flags', 'b2', { hidden: false }]

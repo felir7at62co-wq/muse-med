@@ -42425,9 +42425,6 @@ function GeneralPage({ roster, actions, run: run2, dsh }) {
         (0, import_react64.createElement)(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: (value) => run2(actions.setPrefs({ memoryLimits: { [scope]: value } })) })
       ))
     ),
-    // Muse: the Bots page is gone; its team-wide sections are here.
-    (0, import_react64.createElement)(MotionSection, { key: "motion", roster, actions, run: run2 }),
-    (0, import_react64.createElement)(KeptPrivateSection, { key: "kept", roster, actions, run: run2, Section: SetSection, Row: SetRow }),
     (0, import_react64.createElement)(LocationsSection, { key: "places", actions, run: run2 }),
     more.length > 0 ? (0, import_react64.createElement)(SetSection, { key: "more", title: t("More"), className: "bt-dsh-items" }, more.map((id) => dshItem(dsh, id))) : null
   ];
@@ -42561,6 +42558,7 @@ function BotsPage({ roster, actions, run: run2, leaving }) {
   };
   return [
     (0, import_react64.createElement)(MainBotsSection, { key: "main", roster, actions, run: run2 }),
+    (0, import_react64.createElement)(MotionSection, { key: "motion", roster, actions, run: run2 }),
     (0, import_react64.createElement)(
       SetSection,
       { key: "bots", title: t("Bots · {count}", { count: roster.bots.length }) },
@@ -42585,7 +42583,8 @@ function BotsPage({ roster, actions, run: run2, leaving }) {
         ),
         (0, import_react64.createElement)("span", { className: "bt-chevron" }, (0, import_react64.createElement)(ChevronRightIcon))
       ))
-    )
+    ),
+    (0, import_react64.createElement)(KeptPrivateSection, { key: "kept", roster, actions, run: run2, Section: SetSection, Row: SetRow })
   ];
 }
 function GroupsPage({ roster, actions, run: run2 }) {
