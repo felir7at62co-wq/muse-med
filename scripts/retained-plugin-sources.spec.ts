@@ -59,12 +59,25 @@ it('rejects changed, missing, extra and escaping embedded sources', () => {
     for (const [plugin, dir, path] of [
       ['muse-reverse-tools', 'resources/reverse-skill', 'LICENSE'],
       ['muse-fanqie-download', 'python/vendor', 'python/vendor/LICENSE'],
+      ['muse-hongguo-download', 'upstream/openhongguo', 'upstream/openhongguo/LICENSE'],
     ] as const) {
       const parent = join(root, 'third_party/plugins', plugin), directory = join(parent, dir)
       mkdirSync(directory, { recursive: true })
       writeFileSync(join(directory, 'LICENSE'), content)
-      writeFileSync(join(parent, 'SOURCE.json'), JSON.stringify({ files: [{ path, sha256 }] }))
+      writeFileSync(join(parent, 'SOURCE.json'), JSON.stringify(plugin === 'muse-hongguo-download'
+        ? { openhongguo: { runtimeFiles: { [path]: sha256 } } }
+        : { files: [{ path, sha256 }] }))
     }
+    expect(() => { assertEmbeddedPluginSourceIntegrity(root) }).not.toThrow()
+    const hongguo = join(root, 'third_party/plugins/muse-hongguo-download')
+    writeFileSync(join(hongguo, 'upstream/openhongguo/README.md'), content)
+    expect(() => { assertEmbeddedPluginSourceIntegrity(root) }).toThrow(/hash mismatch: muse-hongguo-download\/README\.md/u)
+    rmSync(join(hongguo, 'upstream/openhongguo/README.md'))
+    writeFileSync(join(hongguo, 'SOURCE.json'), JSON.stringify({ openhongguo: { runtimeFiles: { 'upstream/engine.cjs': sha256 } } }))
+    expect(() => { assertEmbeddedPluginSourceIntegrity(root) }).toThrow(/outside embedded directory: muse-hongguo-download/u)
+    writeFileSync(join(hongguo, 'SOURCE.json'), JSON.stringify({ files: [{ path: 'upstream/openhongguo/LICENSE', sha256 }] }))
+    expect(() => { assertEmbeddedPluginSourceIntegrity(root) }).toThrow(/Missing embedded source inventory: muse-hongguo-download/u)
+    writeFileSync(join(hongguo, 'SOURCE.json'), JSON.stringify({ openhongguo: { runtimeFiles: { 'upstream/openhongguo/LICENSE': sha256 } } }))
     expect(() => { assertEmbeddedPluginSourceIntegrity(root) }).not.toThrow()
     const parent = join(root, 'third_party/plugins/muse-reverse-tools'), directory = join(parent, 'resources/reverse-skill')
     writeFileSync(join(directory, 'LICENSE'), 'changed\n')

@@ -8,6 +8,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 const embeddedSources = [
   { plugin: 'muse-reverse-tools', directory: 'resources/reverse-skill' },
   { plugin: 'muse-fanqie-download', directory: 'python/vendor' },
+  { plugin: 'muse-hongguo-download', directory: 'upstream/openhongguo' },
 ] as const
 
 /** Exact embedded upstream directories; surrounding Muse implementation and docs remain maintained. */
@@ -147,6 +148,20 @@ export function readRetainedPluginOrigins(repoRoot: string): ReadonlyMap<string,
 }
 
 /**
+ * Read the hash records of one embedded directory from its plugin's SOURCE.json.
+ * @param plugin - Plugin that embeds the upstream directory.
+ * @param metadata - Parsed SOURCE.json object.
+ * @returns `files` records, or the Hongguo plugin's `openhongguo.runtimeFiles` map as records; undefined when absent.
+ */
+function embeddedSourceRecords(plugin: string, metadata: Record<string, unknown>): readonly unknown[] | undefined {
+  if (plugin !== 'muse-hongguo-download') return Array.isArray(metadata.files) ? metadata.files : undefined
+  const pin = metadata.openhongguo
+  return record(pin) && record(pin.runtimeFiles)
+    ? Object.entries(pin.runtimeFiles).map(([path, sha256]) => ({ path, sha256 }))
+    : undefined
+}
+
+/**
  * Require complete hash inventories for prose excluded as embedded upstream source.
  * @param repoRoot - Repository containing the plugin inventories and resources.
  */
@@ -154,9 +169,10 @@ export function assertEmbeddedPluginSourceIntegrity(repoRoot: string): void {
   for (const { plugin, directory } of embeddedSources) {
     const root = join(repoRoot, 'third_party/plugins', plugin)
     const metadata: unknown = JSON.parse(readFileSync(join(root, 'SOURCE.json'), 'utf8'))
-    if (!record(metadata) || !Array.isArray(metadata.files) || metadata.files.length === 0) throw new Error(`Missing embedded source inventory: ${plugin}`)
+    const records = record(metadata) ? embeddedSourceRecords(plugin, metadata) : undefined
+    if (records === undefined || records.length === 0) throw new Error(`Missing embedded source inventory: ${plugin}`)
     const expected = new Map<string, string>()
-    for (const item of metadata.files) {
+    for (const item of records) {
       if (!record(item) || typeof item.path !== 'string' || typeof item.sha256 !== 'string'
         || !/^[a-f0-9]{64}$/u.test(item.sha256) || item.path.startsWith('/') || item.path.includes('\\')
         || item.path.split('/').some(part => part === '' || part === '.' || part === '..')) throw new Error(`Invalid embedded source record: ${plugin}`)

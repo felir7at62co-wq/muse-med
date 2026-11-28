@@ -48,7 +48,7 @@ export function findConcreteTermViolations(file: string, source: string): Concre
     return []
   }
   if (file === 'third_party/plugins/muse-hongguo-download/upstream/engine.cjs') {
-    if (createHash('sha256').update(source).digest('hex') !== '814aad0f36ef7534ae46d3d3cc0003dc198831f536cbfa7a395b9e3d760492af') {
+    if (createHash('sha256').update(source).digest('hex') !== '5b3abfc5cf68e5104c4a2e9eabb965f74f59b3d858dc7ea686bab1dad527ff11') {
       throw new Error('verify-concrete-terms: pinned upstream Hongguo engine changed')
     }
     return []
