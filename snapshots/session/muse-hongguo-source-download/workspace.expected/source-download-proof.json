@@ -1,9 +1,0 @@
-{
-  "serviceRequests": 3,
-  "requestReads": 1,
-  "storageFetches": 2,
-  "episodesPlaced": 2,
-  "localEngineUsed": false,
-  "tokenHeaderOnly": true,
-  "signedLinksLogged": false
-}

@@ -58,10 +58,6 @@ The helper is `hongguo-sdk-playback`, a 37 MB x86-64 Linux executable with SHA-2
 
 Before a release installs the built plugin instead of `--carry-live=muse-hongguo-download`, check that `cloud.patch.yml.next` has the row and the drop-in names the helper.
 
-### Through the source service
-
-The account plugin provides the source service client on the cloud as on desktop. Once a release installs the built plugin, cloud downloads try [the source service](../../services/muse-source/README.md) first and fall back to the local engine while the service cannot take them. Add `remotePurpose: transcribe` to the row with that release, so the cloud asks for the small transcription copy, and add `Environment=MUSE_SOURCE_CLIENT=cloud` to the drop-in, so the service records the cloud as the client. After the service is live and has served cloud downloads, add `remoteMode: only` to the row: the cloud then never runs the local engine, and a download waits for the service instead. List the cloud's signed-in account in the service's `botAccounts`, because every cloud Bot downloads as that account.
-
 ## Standing settings
 
 Two drop-ins beside the release drop-in hold settings the owner chose for this host. Releases never write them, so a rebuilt host needs them installed again before its first release; prepare and check stop when the first is missing.

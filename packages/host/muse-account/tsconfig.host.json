@@ -37,7 +37,6 @@
     "src/media-file-helper.ts",
     "src/media-tools.ts",
     "src/douyin-station.ts",
-    "src/source-service.ts",
     "src/admin-console.ts",
     "src/administrators.ts",
     "src/data-station.ts",
