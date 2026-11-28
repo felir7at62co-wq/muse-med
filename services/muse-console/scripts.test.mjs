@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {parseInfo,parseReadme,parseShellInfo,dramaKey,provenanceOf,setOrigin,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {parseInfo,parseReadme,parseShellInfo,dramaKey,provenanceOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -245,4 +245,22 @@ test('the folder sync records where a transcription came from; a script with not
   const bare=addVersion(db,{scriptKey:'x',meta:{title:'无名'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1});
   assert.equal(setOrigin(db,bare.id,{},6).state,'unknown');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('each script takes the spend of its original drama, a 换梗 by the drama it came from, not its new title',()=>{
+ const {dir,db}=store(),records=new DatabaseSync(':memory:');
+ try{
+  records.exec('CREATE TABLE drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('《盛夏 芬德拉》','盛夏芬德拉',61234550,'2026-11-27',1000);
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('新剧名',null,999,'2026-11-27',1000);
+  const ep=[{order:1,content:'x'}],who={account:'u1',accountName:'甲',group:'一组',canEditAny:false,now:1};
+  const base=handIn(db,{...who,body:{title:'盛夏芬德拉',kind:'transcribe',drama:{title:'盛夏芬德拉',workId:'hongguo:1'},episodes:ep}});
+  const swap=handIn(db,{...who,body:{title:'新剧名',kind:'swap',drama:{title:'盛夏芬德拉',workId:'hongguo:1'},episodes:ep}});
+  const bare=handIn(db,{...who,body:{title:'新剧名',kind:'original',episodes:ep}});
+  assert.deepEqual(refreshDramaSpend(db,records,5),{matched:3,updated:3});
+  const spend=id=>provenanceOf(db,id).origin.spend_fen;
+  assert.equal(spend(base.id),61234550);assert.equal(spend(swap.id),61234550,'换梗 counts the drama it came from');
+  assert.equal(spend(bare.id),999,'without a recorded drama the title is used');
+  assert.deepEqual(refreshDramaSpend(db,records,6),{matched:3,updated:0},'the same fetch is not written twice');
+ }finally{db.close();records.close();rmSync(dir,{recursive:true,force:true});}
 });

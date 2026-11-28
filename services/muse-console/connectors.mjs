@@ -160,3 +160,31 @@ export function createConnectorSource({origin,cookieName,fetch:request=globalThi
   },
  };
 }
+
+/**
+ * Copy the gateway's per-drama cumulative spend (connectors/drama_spend.sqlite, table drama_spend, replaced whole every
+ * four hours by the 剧壳 import task: 剧目, 上线剧名, fen up to yesterday, when it was fetched). The console copy is
+ * replaced in one transaction whenever the gateway's newest fetch time changes.
+ * @param {import('node:sqlite').DatabaseSync} source Gateway database opened read-only.
+ * @param {import('node:sqlite').DatabaseSync} target Console export database.
+ * @returns {{copied:number,fetchedAt:number|null}|{skipped:'unchanged'}} Rows copied and the fetch time, or that nothing changed.
+ */
+export function exportDramaSpend(source,target){
+ target.exec('CREATE TABLE IF NOT EXISTS drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER NOT NULL,spend_through TEXT,fetched_at INTEGER NOT NULL)');
+ const present=new Set(source.prepare('SELECT name FROM pragma_table_info(?)').all('drama_spend').map(row=>row.name));
+ const missing=['drama_title','online_title','spend_fen','spend_through','fetched_at'].filter(column=>!present.has(column));
+ if(missing.length)throw Error('drama_spend_columns_missing:'+missing.join(','));
+ const newest=source.prepare('SELECT max(fetched_at) at FROM drama_spend').get()?.at??null;
+ const seen=target.prepare("SELECT value FROM meta WHERE key='spend.fetched_at'").get()?.value;
+ if(newest!==null&&seen!==undefined&&Number(seen)===Number(newest))return {skipped:'unchanged'};
+ const rows=source.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend').all();
+ target.exec('BEGIN');
+ try{
+  target.exec('DELETE FROM drama_spend');
+  const insert=target.prepare('INSERT INTO drama_spend(drama_title,online_title,spend_fen,spend_through,fetched_at) VALUES(?,?,?,?,?)');
+  for(const row of rows)insert.run(row.drama_title,row.online_title??null,Number(row.spend_fen),row.spend_through??null,Number(row.fetched_at));
+  target.prepare("INSERT INTO meta(key,value) VALUES('spend.fetched_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(newest??0));
+  target.exec('COMMIT');
+ }catch(error){target.exec('ROLLBACK');throw error;}
+ return {copied:rows.length,fetchedAt:newest};
+}

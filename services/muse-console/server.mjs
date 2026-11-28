@@ -32,7 +32,7 @@ import {createFeedbackSource,createDataSource,createMarketSource} from './source
 import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -282,7 +282,14 @@ async function main(){
   const key=skipped.join('\n');
   if(key!==skippedLogged){skippedLogged=key;if(skipped.length)console.warn(JSON.stringify({level:'warn',code:'quota_accounts_skipped',count:skipped.length,accounts:skipped.slice(0,5).map(account=>String(account).slice(0,64))}));}
  }catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const sync=()=>{for(const [lib,shell] of [[library,false],[shellLibrary,true]]){if(!lib)continue;try{syncFolders({state,library:lib,addVersion,shell});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}}};
+ const sync=()=>{
+  for(const [lib,shell] of [[library,false],[shellLibrary,true]]){
+   if(!lib)continue;
+   try{syncFolders({state,library:lib,addVersion,shell});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}
+  }
+  // Spend of each script's original drama, from the copy of the gateway's per-drama table.
+  try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
+ };
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000)];
  viewers();tick();sync();collector?.start();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));

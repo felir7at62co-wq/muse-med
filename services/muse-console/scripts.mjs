@@ -520,3 +520,31 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
   made_by_account:account,made_by_bot:bot,group_name:group,episodes_scope:scope},now);
  return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from};
 }
+
+/**
+ * Write each script's original-drama spend into its provenance from the console's copy of the gateway's per-drama
+ * table (export database, `drama_spend`). A script matches by the one written form (`dramaKey`) of its original drama:
+ * the recorded drama name, else the 剧壳 剧目 or 上线剧名, and only when no drama is recorded its own title. Rows whose
+ * fetch time is already stored are skipped.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {DatabaseSync} records Console export database.
+ * @param {number} now Time.
+ * @returns {{matched:number,updated:number}} Scripts with a spend row and scripts whose spend changed.
+ */
+export function refreshDramaSpend(db,records,now){
+ if(!records.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drama_spend'").get())return {matched:0,updated:0};
+ const byKey=new Map();
+ for(const row of records.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend').all())
+  for(const key of [dramaKey(row.drama_title),dramaKey(row.online_title)])if(key&&!byKey.has(key))byKey.set(key,row);
+ let matched=0,updated=0;
+ for(const script of db.prepare('SELECT s.id,s.title,s.origin_json,o.drama_title,o.spend_fetched_at FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()){
+  let extra={};try{extra=JSON.parse(script.origin_json??'{}')??{};}catch{/* an unreadable 剧壳 detail only loses its extra names */}
+  const names=script.drama_title?[script.drama_title,extra.originalTitle,extra.onlineTitle]:[extra.originalTitle,extra.onlineTitle,script.title];
+  const row=names.map(dramaKey).map(key=>key?byKey.get(key):undefined).find(Boolean);
+  if(!row)continue;
+  matched++;
+  if(Number(script.spend_fetched_at)===Number(row.fetched_at))continue;
+  setOrigin(db,script.id,{spend_fen:Number(row.spend_fen),spend_through:row.spend_through,spend_fetched_at:Number(row.fetched_at)},now);updated++;
+ }
+ return {matched,updated};
+}

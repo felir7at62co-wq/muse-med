@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {exportCalls,callQuery,listCalls,callsConnected,createConnectorSource} from './connectors.mjs';
+import {exportCalls,callQuery,listCalls,callsConnected,createConnectorSource,exportDramaSpend} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 
@@ -75,4 +75,18 @@ test('connector pages escape what they show and never echo a token',()=>{
  const calls=callsBody({base:'/console',items:[{id:'c',at:0,account:'u1',connector:'nexus',endpoint:'nexus/day',query:{keyword:'<i>x</i>'},result:'unauthorized',rows:null,bytes:null,ms:12,cached:false}],next:null,filters:{who:null,connector:null,result:null},people:null,nameOf:()=>'<u>甲</u>',connected:true});
  assert.ok(calls.includes('&lt;i&gt;x')&&calls.includes('&lt;u&gt;甲')&&calls.includes('已过期'));assert.ok(!calls.includes('<i>x'));
  assert.ok(!calls.includes('<select'),'people who only see themselves get no person picker');
+});
+
+test('the per-drama spend copy replaces the table when the gateway fetched again, and only then',()=>{
+ const source=new DatabaseSync(':memory:'),target=exportDb();
+ source.exec('CREATE TABLE drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+ const put=source.prepare('INSERT OR REPLACE INTO drama_spend VALUES(?,?,?,?,?)');
+ put.run('《盛夏》','盛夏芬德拉',61234550,'2026-11-27',1000);put.run('别的剧',null,100,'2026-11-27',1000);
+ assert.deepEqual(exportDramaSpend(source,target),{copied:2,fetchedAt:1000});
+ assert.deepEqual(exportDramaSpend(source,target),{skipped:'unchanged'});
+ source.exec('DELETE FROM drama_spend');put.run('《盛夏》','盛夏芬德拉',70000000,'2026-11-28',2000);
+ assert.equal(exportDramaSpend(source,target).copied,1);
+ assert.deepEqual(target.prepare('SELECT drama_title,spend_fen FROM drama_spend').all().map(row=>({...row})),[{drama_title:'《盛夏》',spend_fen:70000000}],'a drama gone from the gateway table is gone here too');
+ const broken=new DatabaseSync(':memory:');broken.exec('CREATE TABLE drama_spend(drama_title TEXT)');
+ assert.throws(()=>exportDramaSpend(broken,target),/drama_spend_columns_missing/);
 });
