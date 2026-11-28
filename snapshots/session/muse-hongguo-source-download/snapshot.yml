@@ -1,0 +1,10 @@
+version: 1
+scenario: muse-hongguo-source-download
+profile: headless
+composition: muse-hongguo-source-download
+recording: authored
+header:
+  class: muse-hongguo-source-download
+  pin: true
+workspace:
+  final: true

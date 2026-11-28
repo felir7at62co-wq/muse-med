@@ -15,6 +15,8 @@ import { validateMp4 } from './media.js';
 import { createMediaProcessor } from './runtime.js';
 import { transferMedia } from './transfer.js';
 import { DownloadCheckpoint, discoverReceipts, reusableSeries, verifiedEpisode } from './checkpoint.js';
+import { slug } from './names.js';
+import { downloadRemote } from './remote.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const modes = ['legacy', 'manifest', 'public'];
@@ -97,13 +99,6 @@ async function outputDirectory(workspace, value, filePolicy) {
   return { path: target, create: () => check(true) };
 }
 
-function slug(value) {
-  const clean = value.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/[. ]+$/g, '').trim() || 'series';
-  let result = '';
-  for (const char of clean) { if (Buffer.byteLength(result + char) > 100) break; result += char; }
-  return /^(?:CON|PRN|AUX|NUL|COM\d|LPT\d)(?:\.|$)/i.test(result) ? `_${result}` : result;
-}
-
 /** Calls own their pending promises; dispose aborts and waits for all filesystem cleanup. */
 export class HongguoDownloadClient {
   constructor(config = {}, dependencies = {}) {
@@ -113,6 +108,7 @@ export class HongguoDownloadClient {
     this.sourceFactory = dependencies.sourceFactory ?? (config => this.source.withQuality?.(config.quality) ?? this.source);
     this.processMedia = dependencies.processMedia ?? (dependencies.subprocess ? createMediaProcessor(dependencies.subprocess, this.config) : null);
     this.manifest = new ManifestCatalog(this.config);
+    this.remote = dependencies.remote ?? null;
     this.lifetime = new AbortController();
     this.pending = new Set();
   }
@@ -307,8 +303,27 @@ export class HongguoDownloadClient {
     return { options, output, source, manifestCatalogs, sourceIdentity };
   }
 
+  /**
+   * Download through the Muse source service when it is signed in and answers, otherwise with the local engine.
+   * `remoteMode` `off` never asks the service, `prefer` falls back to the local engine, and `only` never runs the
+   * local engine, including where no service is mounted.
+   */
+  async download(args, signal, workspace, filePolicy, observer = {}) {
+    const mode = this.config.remoteMode;
+    if (mode === 'off') return this.downloadLocal(args, signal, workspace, filePolicy, observer);
+    let reachable = false;
+    try { reachable = this.remote !== null && await this.remote.available(signal) === true; }
+    catch (_error) { /* A failed availability check means the service cannot take this download now. */ }
+    if (reachable) return downloadRemote(this, this.remote, args, signal, workspace, filePolicy, observer);
+    if (mode === 'only') {
+      return { ok: false, complete: false, ...safeError(new DownloadError('source_service_unavailable',
+        'Muse 下载服务现在不可用（未登录 Muse 或服务暂时连不上）；本环境只通过服务下载，请登录后稍后重试', { retryable: true })) };
+    }
+    return this.downloadLocal(args, signal, workspace, filePolicy, observer);
+  }
+
   /** Retain verified episodes across interrupted calls; only a complete request publishes a success receipt. */
-  download(args, signal, workspace, filePolicy, observer = {}) {
+  downloadLocal(args, signal, workspace, filePolicy, observer = {}) {
     return this.run(signal, async active => {
       const { options, output, source, manifestCatalogs, sourceIdentity } = await this.requestSpec(args, workspace, filePolicy), plans = [];
       const checkpoint = new DownloadCheckpoint(output.path, { ...options, sourceIdentity }, this.config);

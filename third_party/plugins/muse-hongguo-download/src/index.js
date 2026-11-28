@@ -9,7 +9,16 @@ export { HongguoDownloadClient, resolveConfig } from './client.js';
 
 /** Register the pinned open-source engine in the initiating session's scope. */
 export function apply(ctx, config = {}) {
-  const client = new HongguoDownloadClient(resolveConfig(config), { subprocess: ctx.subprocess });
+  // The Muse account plugin provides the source service when it is mounted; `remoteMode` decides what happens without it.
+  const remote = {
+    available: signal => ctx.get('museSource')?.available(signal) ?? false,
+    fetch: (job, control) => {
+      const source = ctx.get('museSource');
+      if (source === undefined) throw Object.assign(new Error('Muse source service is not mounted'), { code: 'unavailable' });
+      return source.fetch(job, control);
+    },
+  };
+  const client = new HongguoDownloadClient(resolveConfig(config), { subprocess: ctx.subprocess, remote });
   const tasks = new HongguoTasks(config, { client, jobs: ctx.get('jobs'), agents: ctx.agents,
     resolvePolicy: agent => ctx.get('sandboxPolicy')?.resolve({ session: agent.session }) });
   const merger = new HongguoMerger({ tasks, subprocess: ctx.subprocess, config });

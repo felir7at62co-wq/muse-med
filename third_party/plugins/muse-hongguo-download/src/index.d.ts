@@ -13,6 +13,10 @@ export interface HongguoDownloadConfig {
   taskDirectory?: string; taskMaxRecords?: number; taskMaxStateBytes?: number; taskPollIntervalMs?: number;
   taskControlWaitMs?: number; taskLockWaitMs?: number;
   quality?: '1080p' | '720p' | 'auto'; sdkMaxHeight?: number | null; sdkSourceBudgetMs?: number;
+  /** `prefer` downloads through the Muse source service when it is signed in and answers, `only` never runs the local engine, `off` never asks the service. */
+  remoteMode?: 'off' | 'prefer' | 'only';
+  /** Use the service records for each request; `transcribe` accepts the service's small transcription copy. */
+  remotePurpose?: 'view' | 'edit' | 'transcribe';
   legacyBackend?: 'v1' | 'v2'; v2RuntimeDir?: string; v2StateDir?: string; v2Quality?: '1080p' | '720p' | '540p' | '480p' | '360p';
   v2PollIntervalMs?: number; v2RequestTimeoutMs?: number; v2StartupTimeoutMs?: number; v2ShutdownTimeoutMs?: number;
   v2MaxLineBytes?: number; v2MaxPendingRequests?: number; v2MaxEpisodesPerJob?: number; v2EpisodesAtOnce?: number; v2ConnectionsPerFile?: number;

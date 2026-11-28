@@ -58,6 +58,10 @@
 
 发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 `cloud.patch.yml.next` 有这一行，drop-in 指向了助手。
 
+### 经统一下载服务
+
+账号插件在云上和桌面一样提供统一下载服务的客户端。发布改装构建出的插件之后，云上的下载先试[统一下载服务](../../services/muse-source/README.zh.md)，服务暂时接不了时回到本机引擎。同一次发布在这一行里加上 `remotePurpose: transcribe`，让云上要转写小版本；并在 drop-in 里加上 `Environment=MUSE_SOURCE_CLIENT=cloud`，让服务把云上记为客户端。服务上线、已经为云上下载过之后，再在这一行加上 `remoteMode: only`：云上从此不再运行本机引擎，下载改为等服务。把云上登录的账号列进服务的 `botAccounts`，因为云上所有 Bot 都用这个账号下载。
+
 ## 发布之间保持服务在线
 
 以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive` 和 `address-missing`，由巡查读取并上报。`install.sh --remove` 移除定时器。
