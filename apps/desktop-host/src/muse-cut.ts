@@ -17,9 +17,9 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
-import { DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import z from '@deepseek-ai/schemastery'
-import { buildExportPlan, runExport, type Delivery } from './muse-cut-export.ts'
+import { buildExportPlan, runExport } from './muse-cut-export.ts'
+import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
 import { addVersion, cutDirectory, cutFilePath, listEpisodes, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
 import { fingerprintOf } from './muse-cut-files.ts'
@@ -71,15 +71,6 @@ export async function projectIn(workspace: string, project: string | undefined):
   return target
 }
 
-/** The delivery geometry the episode was prepared with, or the product default. */
-async function deliveryOf(project: string, episode: number): Promise<Delivery> {
-  const timeline = await readFile(join(project, 'editing', `${String(episode).padStart(2, '0')}-timeline.json`), 'utf8').then(text => JSON.parse(text.replace(/^\uFEFF/u, '')) as unknown, () => undefined)
-  const found = typeof timeline === 'object' && timeline !== null && 'delivery' in timeline ? (timeline as { delivery?: Partial<Delivery> }).delivery : undefined
-  const ok = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
-  if (found === undefined || !ok(found.width) || !ok(found.height) || !ok(found.fps)) return DEFAULT_DELIVERY
-  return { width: found.width, height: found.height, fps: found.fps }
-}
-
 /** Whether an ffmpeg can burn subtitles: it needs the `ass` filter, which comes with libass. */
 async function canBurn(ffmpeg: string): Promise<boolean> {
   return await new Promise<boolean>((done) => {
@@ -97,32 +88,6 @@ export interface ExportResult {
   readonly durationMs: number
   /** What the person should know: transitions that were approximated, subtitles that could not be burned. */
   readonly notes: readonly string[]
-}
-
-/** Videos the edit card reads and registers. ffmpeg is told to read them as mp4 files, so only these containers are accepted. */
-const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.m4v', '.mov'])
-
-/**
- * Check that every video a cut reads is a video file of the project.
- *
- * `cut.json` can be written by anyone who can write in the project, so a source is not trusted: it must be an absolute path that
- * leads, links followed, to an mp4 file inside the project folder. The cut that comes back names the real paths.
- * @param project - Absolute project root.
- * @param cut - The cut to export.
- * @returns The same cut with the real path of each source.
- * @throws When a source is not a video file of the project.
- */
-export async function withProjectSources(project: string, cut: CutState): Promise<CutState> {
-  const real = new Map<string, string>()
-  for (const source of new Set(cut.segments.map(segment => segment.src))) {
-    if (!isAbsolute(source)) throw new Error(`${source} is not an absolute path of a video of the project`)
-    const file = await realpath(source).catch(() => { throw new Error(`${source} was not found`) })
-    const inside = relative(project, file)
-    if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${source} is outside the project`)
-    if (!(await stat(file)).isFile() || !VIDEO_EXTENSIONS.has(extname(file).toLowerCase())) throw new Error(`${source} is not an mp4 file`)
-    real.set(source, file)
-  }
-  return { ...cut, segments: cut.segments.map(segment => ({ ...segment, src: real.get(segment.src) ?? segment.src })) }
 }
 
 /**
@@ -324,7 +289,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'muse_cut_card',
     description: '在聊天里显示剪辑卡片：左边是已做好的集数（新做好的集会自动加进来），右边是选中那一集的剪辑：裁剪、调序、删除片段，改字幕文字和时间，加转场，选一段重新生成，导出成片。'
-      + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。',
+      + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。'
+      + '用户说「导出剪映草稿」时，调用 jianying_draft，传 cut_file=项目里的 exports/cut/epNN/cut.json（用户在卡片里剪过才有这个文件）。',
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹（含 editing/、exports/）；默认当前工作区。' },
       episode: { type: 'integer', description: '先显示的集号；默认第一集已做好的。' },

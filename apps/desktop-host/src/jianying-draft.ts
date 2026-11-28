@@ -1,6 +1,6 @@
 /** Generate editable Jianying drafts with the selected bundled, managed backend. */
 import { access, readFile, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { draftDirectory } from '@deepseek-ai/dsh-drama-settings'
@@ -10,6 +10,12 @@ import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependenc
 import type { default as SubprocessRuntime, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
 import { defaultNamePrefix, runDraftBatch } from './jianying-batch.ts'
+import { writeFileSafely } from './muse-cut-files.ts'
+import { cutDraftRequest } from './muse-cut-jianying.ts'
+import { cutDirectory, cutFilePath } from './muse-cut-project.ts'
+import { deliveryOf, withProjectSources } from './muse-cut-sources.ts'
+import { loadCut, type CutState } from './muse-cut-state.ts'
+import { projectIn } from './muse-cut.ts'
 
 /** Deployment-owned interpreter, process limits and bundled resource location. */
 export interface Config {
@@ -82,7 +88,7 @@ export interface DraftInput {
 
 /** Resolved generator identity for an explicit audio source on the current platform. */
 export interface DraftBackend {
-  readonly script: 'generate_draft_request.py' | 'windows_aa_draft.py'
+  readonly script: 'generate_draft_request.py' | 'windows_aa_draft.py' | 'generate_cut_draft.py'
   readonly library: 'pyJianYingDraft' | 'aa-jianying'
 }
 
@@ -149,23 +155,16 @@ const DraftResult = z.object({
 })
 
 /**
- * Build one episode with its selected backend and verify the reported saved-project identity.
+ * Run one draft script with the bundled Python and check its answer.
  * @param subprocess - Managed process provider owning cancellation and teardown.
- * @param input - Bounded episode JSON file and saved editor root.
+ * @param input - Bounded request file and saved editor root.
+ * @param backend - Which script and library are expected to answer.
  * @param config - Bundled runtime and deployment limits.
  * @param signal - Calling tool cancellation.
- * @returns Saved draft paths and library identity; editor compatibility remains unverified.
+ * @returns The checked answer of the script and its raw JSON object.
  */
-export async function generateJianyingDraft(subprocess: SubprocessRuntime, input: DraftInput,
+async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, backend: DraftBackend,
   config: Config, signal?: AbortSignal) {
-  if (!isAbsolute(input.request_file) || !isAbsolute(input.drafts_dir)
-    || !(await stat(input.drafts_dir)).isDirectory()) throw new Error('Use an absolute request file and existing editor draft root')
-  const requestStat = await stat(input.request_file)
-  if (!requestStat.isFile() || requestStat.size > config.maxInputBytes) throw new Error('Draft request must be a regular file within the input limit')
-  const requestBytes = await readFile(input.request_file)
-  if (requestBytes.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
-  const request = resolveDraftRequest(requestBytes)
-  const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
   const python = config.pythonPath ?? (process.platform === 'win32'
     ? join(dirname(config.source), 'media', 'python', 'python.exe')
     : (await resolvePrimaryRuntime(config.source)).python)
@@ -229,6 +228,28 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
     || (backend.library === 'aa-jianying' && row.backend !== 'aa-jianying')) {
     throw new Error('Draft generator returned inconsistent saved-draft results')
   }
+  return { result, row }
+}
+
+/**
+ * Build one episode with its selected backend and verify the reported saved-project identity.
+ * @param subprocess - Managed process provider owning cancellation and teardown.
+ * @param input - Bounded episode JSON file and saved editor root.
+ * @param config - Bundled runtime and deployment limits.
+ * @param signal - Calling tool cancellation.
+ * @returns Saved draft paths and library identity; editor compatibility remains unverified.
+ */
+export async function generateJianyingDraft(subprocess: SubprocessRuntime, input: DraftInput,
+  config: Config, signal?: AbortSignal) {
+  if (!isAbsolute(input.request_file) || !isAbsolute(input.drafts_dir)
+    || !(await stat(input.drafts_dir)).isDirectory()) throw new Error('Use an absolute request file and existing editor draft root')
+  const requestStat = await stat(input.request_file)
+  if (!requestStat.isFile() || requestStat.size > config.maxInputBytes) throw new Error('Draft request must be a regular file within the input limit')
+  const requestBytes = await readFile(input.request_file)
+  if (requestBytes.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
+  const request = resolveDraftRequest(requestBytes)
+  const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
+  const { result } = await runDraftScript(subprocess, input, backend, config, signal)
   if (request.musicReminder !== undefined) {
     result.warnings = [...new Set([...result.warnings, request.musicReminder])]
     result.quality = 'needs_review'
@@ -243,6 +264,57 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
 /** Model-facing description: the batch call first, then the single-episode request file mode. */
 const DESCRIPTION = '生成可编辑剪映草稿。批量：传 source、project、episodes，可带 switches 与 name_prefix；用户消息里的 json 代码块给出 source、project、episodes、switches 时，照原样传入；工具读取 episode_subtitles 写出的字幕时钟回执，镜头时长、画面或声音变化时该集列入 refused（subtitles_stale 与 changed_shots），台词、人名、待核选择或字幕规则变化时为 subtitles_stale 与 changed_inputs，先重跑 episode_subtitles，不手改偏移；然后准备素材、逐集生成，已生成且输入未变的集返回 existing，输入变化时另存唯一名称的新候选。配乐取 editing/NN-bgm.wav（先用 bgm_match 选曲、drama_bgm 合成纯音乐底轨），缺配乐的集列入 music_missing。'
   + '单集模式：write JSON 请求文件，包含 project、episode、name_prefix、按镜头顺序的 videos、subtitle_srt、timeline；Windows 保留原视频声音时写 audio_mode=embedded 并省略 audio，使用 aa剪映后端。未声明模式或 audio_mode=independent 时仍用 pyJianYingDraft 并要求 audio 为未混 BGM 的完整主音轨；Mac 暂不支持 embedded。bgm 绝对路径配 bgm_role=music_only；确实不加配乐时写 music_decision=none、decision_reason。可选 ending_audio、ending_effect，以及 ending、watermark 布尔开关（false 去掉片尾或 AI 标识），所有文件用绝对路径。字幕须带同源时钟回执；人工字幕写 subtitle_source=manual。含对白的审查混音不能当配乐重复叠加。只处理指定集，不覆盖已有草稿；质量疑点返回 warnings 与 review_path 供核对。返回草稿路径与实际实现身份；editor_open_verified=false 表示尚未在剪映打开验收。'
+
+/**
+ * The project and the episode of a `cut.json` path.
+ * @param file - Absolute path of a cut file.
+ * @returns The project folder (three folders above the episode's) and the episode number.
+ * @throws When the path is not `<project>/exports/cut/epNN/cut.json`.
+ */
+export function projectOfCutFile(file: string): { project: string; episode: number } {
+  const folder = dirname(file)
+  const number = /^ep(\d+)$/u.exec(basename(folder))?.[1]
+  if (basename(file) !== 'cut.json' || number === undefined || basename(dirname(folder)) !== 'cut' || basename(dirname(dirname(folder))) !== 'exports') {
+    throw new ToolArgsError(['cut_file 应是项目里的 exports/cut/epNN/cut.json。'])
+  }
+  return { project: dirname(dirname(dirname(folder))), episode: Number(number) }
+}
+
+/** A value that came out of parsed JSON. */
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
+/** Added to the description: drafts from the edit card's cut. */
+const CUT_DESCRIPTION = '从剪辑卡片出草稿：传 cut_file（项目里 exports/cut/epNN/cut.json，用户在卡片里剪过的那一集），与 request_file、episodes 三选一。'
+  + '每一段按剪辑的入点出点放进视频轨并保留视频自带声音，字幕用剪辑后的字幕，转场换成剪映自带的；剪映里没有对应的转场不会悄悄丢，列在返回的 dropped_transitions 里（含原因），'
+  + '近似的转场写在 mapped_transitions 的 approximate 里，请把这两项告诉用户。这份草稿没有成片回执，质量固定为 needs_review，让用户在剪映里核对。'
+
+/**
+ * Build a draft from the saved cut of an episode.
+ * @param subprocess - Managed process provider owning cancellation and teardown.
+ * @param input - The project folder, its saved cut, the editor draft root and an optional name prefix.
+ * @param config - Bundled runtime and deployment limits.
+ * @param signal - Calling tool cancellation.
+ * @returns The saved draft, with the transitions that were placed and those that were left out.
+ */
+export async function generateCutDraft(subprocess: SubprocessRuntime,
+  input: { project: string; cut: CutState; draftsDir: string; namePrefix?: string }, config: Config, signal?: AbortSignal) {
+  if (!isAbsolute(input.draftsDir) || !(await stat(input.draftsDir)).isDirectory()) throw new Error('Use an existing absolute editor draft root')
+  const cut = await withProjectSources(input.project, input.cut)
+  const delivery = await deliveryOf(input.project, cut.episode)
+  const stamp = new Date().toISOString().replaceAll(/[-:]/gu, '').slice(0, 15)
+  const prefix = (input.namePrefix ?? `${basename(input.project)}-`).replaceAll(/[\\/]/gu, '-')
+  const request = cutDraftRequest(cut, { name: `${prefix}第${String(cut.episode).padStart(2, '0')}集-剪辑-${stamp}`, ...delivery,
+    ...config.subtitleFontFamily === undefined ? {} : { subtitleFont: config.subtitleFontFamily } })
+  const text = `${JSON.stringify(request, null, 2)}\n`
+  if (Buffer.byteLength(text) > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
+  const requestFile = join(cutDirectory(input.project, cut.episode), 'jianying-request.json')
+  await writeFileSafely(input.project, requestFile, text)
+  const { result, row } = await runDraftScript(subprocess, { request_file: requestFile, drafts_dir: input.draftsDir },
+    { script: 'generate_cut_draft.py', library: 'pyJianYingDraft' }, config, signal)
+  // The row is parsed JSON, so what is in a list is JSON.
+  const list = (value: unknown): JsonValue[] => (Array.isArray(value) ? value as JsonValue[] : [])
+  return { ...result, mapped_transitions: list(row['mapped_transitions']), dropped_transitions: list(row['dropped_transitions']) }
+}
 
 /** Loader identity for Desktop's single draft-building entry point. */
 export const name = 'desktop-jianying-draft'
@@ -274,7 +346,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'jianying_draft',
-    description: DESCRIPTION,
+    description: DESCRIPTION + CUT_DESCRIPTION,
     parameters: {
       source: { type: 'string', enum: ['local'], description: '批量模式：local=本机项目。' },
       project: { type: 'string', description: '批量模式：本机项目根目录（相对路径以工作区为基准）。' },
@@ -288,12 +360,24 @@ export function apply(ctx: Context, config: Config): void {
       } },
       name_prefix: { type: 'string', description: '批量模式草稿名前缀，默认项目目录名加 -。' },
       request_file: { type: 'string', description: '单集模式：已写好的单集 JSON 请求文件；相对路径以工作区为基准。' },
+      cut_file: { type: 'string', description: '剪辑卡片保存的剪辑（exports/cut/epNN/cut.json）；与 request_file、episodes 三选一。' },
       drafts_dir: { type: 'string', description: '剪映草稿根目录；默认取 drama_draft_dir 保存的目录。' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
     execute: async (args, exec) => {
       const cwd = exec.agent?.session.header.cwd ?? process.cwd()
+      if (args.cut_file !== undefined) {
+        if (args.episodes !== undefined || args.request_file !== undefined) throw new ToolArgsError(['cut_file、request_file 与 episodes 三选一。'])
+        const { project, episode } = projectOfCutFile(resolve(cwd, args.cut_file))
+        const real = await projectIn(cwd, project).catch((error: unknown) => {
+          throw new ToolArgsError([error instanceof Error ? error.message : String(error)])
+        })
+        const cut = await loadCut(cutFilePath(real, episode))
+        if (cut === undefined) throw new ToolArgsError([`第 ${String(episode)} 集还没有在剪辑卡片里保存过剪辑。`])
+        return await generateCutDraft(ctx.subprocess, { project: real, cut, draftsDir: await draftsRoot(args.drafts_dir, cwd),
+          ...args.name_prefix === undefined ? {} : { namePrefix: args.name_prefix } }, config, exec.signal)
+      }
       if (args.request_file !== undefined) {
         if (args.episodes !== undefined) throw new ToolArgsError(['request_file 与 episodes 二选一。'])
         return await generateJianyingDraft(ctx.subprocess, {

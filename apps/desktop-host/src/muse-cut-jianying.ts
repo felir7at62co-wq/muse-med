@@ -84,3 +84,76 @@ export function jianyingTransitions(cut: CutState): JianyingTransitions {
   }
   return { mapped, dropped }
 }
+
+/** One clip of the draft: which file, which stretch of it, and where it lies on the timeline. */
+export interface CutDraftSegment {
+  readonly id: string
+  readonly src: string
+  readonly src_in_us: number
+  readonly duration_us: number
+  readonly start_us: number
+  readonly volume: number
+}
+
+/** A transition the generator is asked to place on the clip before its seam. */
+export interface CutDraftTransition {
+  readonly type: string
+  readonly from: string
+  readonly to: string
+  /** The member of pyJianYingDraft's `TransitionType`. */
+  readonly name: string
+  readonly duration_us: number
+  readonly approximate?: string
+}
+
+/** What `generate_cut_draft.py` reads: the cut in microseconds, the transitions in 剪映's names, and the canvas. */
+export interface CutDraftRequest {
+  readonly name: string
+  readonly episode: number
+  readonly width: number
+  readonly height: number
+  readonly fps: number
+  readonly watermark: boolean
+  readonly subtitle_font?: string
+  readonly segments: readonly CutDraftSegment[]
+  readonly transitions: readonly CutDraftTransition[]
+  /** Transitions 剪映 has no equivalent for; the generator adds those it cannot place itself. */
+  readonly dropped_transitions: readonly DroppedTransition[]
+  readonly cues: readonly { readonly text: string; readonly start_us: number; readonly end_us: number }[]
+}
+
+/** What the draft is made with, besides the cut. */
+export interface CutDraftOptions {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly fps: number
+  readonly subtitleFont?: string
+}
+
+const us = (ms: number): number => Math.round(ms * 1000)
+
+/**
+ * The request the cut draft generator reads.
+ * @param cut - A cut whose sources were already checked to be videos of the project.
+ * @param options - The draft's name, the canvas and the subtitle font.
+ * @returns The request, with the transitions sorted into those 剪映 has and those it has none for.
+ */
+export function cutDraftRequest(cut: CutState, options: CutDraftOptions): CutDraftRequest {
+  const { mapped, dropped } = jianyingTransitions(cut)
+  return {
+    name: options.name, episode: cut.episode, width: options.width, height: options.height, fps: options.fps, watermark: cut.watermark,
+    ...options.subtitleFont === undefined ? {} : { subtitle_font: options.subtitleFont },
+    segments: cut.segments.map(segment => ({
+      id: segment.id, src: segment.src, src_in_us: us(segment.srcInMs), duration_us: us(segment.ms), start_us: us(segment.startMs),
+      volume: segment.volume,
+    })),
+    transitions: mapped.map(item => ({
+      type: item.type, from: item.from, to: item.to, name: item.name, duration_us: item.durationUs,
+      ...item.approximate === undefined ? {} : { approximate: item.approximate },
+    })),
+    dropped_transitions: dropped,
+    cues: cut.timelineCues.filter(piece => piece.endMs > piece.startMs && piece.text.trim() !== '')
+      .map(piece => ({ text: piece.text, start_us: us(piece.startMs), end_us: us(piece.endMs) })),
+  }
+}
