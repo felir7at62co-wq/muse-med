@@ -7,6 +7,8 @@ test('provider refusals preserve distinct recovery codes without echoing private
  const cases=[
   [429,{code:'insufficient_quota',message:'synthetic-private-key balance exhausted'},'insufficient_quota'],
   [429,{message:'Rate limit exceeded for synthetic-private-key'},'rate_limit_exceeded'],
+  [429,{message:'Your credit balance is running low for account org-synthetic-private-key',type:'exceeded_current_quota_error'},'insufficient_quota'],
+  [429,{message:'Your credit balance is running low synthetic-private-key'},'insufficient_quota'],
   [400,{message:'max_tokens exceeds maximum supported output'},'output_limit_exceeded'],
   [400,{message:'maximum context length exceeded'},'context_length_exceeded'],
   [400,{message:'余额不足 synthetic-private-key'},'insufficient_quota'],

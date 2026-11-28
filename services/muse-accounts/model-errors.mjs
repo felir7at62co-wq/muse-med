@@ -39,7 +39,9 @@ export function modelFailure(status,body){
  if((status===401||status===403)&&(tags.some(tag=>['insufficient_quota','insufficient_user_quota','insufficient_balance'].includes(tag))||/余额不足|额度不足/.test(detail)))code='insufficient_quota';
  else if(status===401||status===403)code='authentication_error';
  else if(status>=400&&status<500){
-  if(status===402||tags.some(tag=>['insufficient_quota','insufficient_balance','quota_exceeded'].includes(tag)))code='insufficient_quota';
+  // Moonshot (Kimi) behind 剧变 answers an empty supplier account with 429 `exceeded_current_quota_error` and "credit balance is running low".
+  if(status===402||tags.some(tag=>['insufficient_quota','insufficient_balance','quota_exceeded','exceeded_current_quota_error'].includes(tag))
+   ||/\bcredit balance is (?:running low|too low|insufficient|exhausted)\b/i.test(detail))code='insufficient_quota';
   else if(tags.some(tag=>['rate_limit_exceeded','rate_limit_error','too_many_requests'].includes(tag))
    ||/\b(?:rate[\s_-]+limit|(?:tokens?|requests?) per (?:minute|second))\b|请求(?:频率|速率)|并发.*(?:上限|限制)/i.test(detail))code='rate_limit_exceeded';
   else if(/\bcontext[\s_-]+(?:length|window)[\s_-]+(?:exceeded|overflow)\b|\bmaximum context length\b|上下文.*(?:超过|超出|上限)/i.test(detail))code='context_length_exceeded';
