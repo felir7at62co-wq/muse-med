@@ -49,15 +49,15 @@ test('call listings check their filters, page newest first and keep to the accou
 test('the connector client sends the viewer\'s own cookie, the site origin on writes, and never puts the token in an error',async()=>{
  const seen=[];
  const fetch=async(url,init)=>{seen.push({url,init});
-  if(init.method==='GET')return Response.json([{id:'nexus',state:'ready',checkedAt:'2026-11-27T10:00:00Z',reason:null},{id:'other',state:'ready'},{id:'jubian',state:'odd',reason:'x\ny'}]);
-  if(init.method==='PUT')return JSON.parse(init.body).token==='bad-token'?new Response('{}',{status:400}):Response.json({id:'nexus',state:'failed',reason:'token 不对'});
-  return Response.json({ok:true});};
+  if(init.method==='GET')return Response.json({connectors:[{id:'nexus',state:'ready',checked_at:1764237600000,reason:null},{id:'other',state:'ready'},{id:'drama-shell',state:'odd',checked_at:null,reason:'x\ny'}]});
+  if(init.method==='PUT')return JSON.parse(init.body).token==='bad-token'?Response.json({code:'invalid_request',reason:'请求参数不对'},{status:400}):Response.json({id:'nexus',state:'failed',checked_at:1764237600000,reason:'token 不对'});
+  return Response.json({id:'drama-shell',state:'none',checked_at:null,reason:null});};
  const source=createConnectorSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
  const states=await source.list('sess');
- assert.deepEqual(states.map(item=>[item.id,item.state]),[['nexus','ready'],['jubian','failed']]);
+ assert.deepEqual(states.map(item=>[item.id,item.state,item.checkedAt]),[['nexus','ready',1764237600000],['drama-shell','failed',null]]);
  assert.equal(states[1].reason,'x y');
  assert.equal(seen[0].init.headers.cookie,'__Host-muse=sess');
- assert.deepEqual(await source.save('sess','nexus',' secret-1 ',{origin:'https://muse.test'}),{id:'nexus',state:'failed',checkedAt:null,reason:'token 不对'});
+ assert.deepEqual(await source.save('sess','nexus',' secret-1 ',{origin:'https://muse.test'}),{id:'nexus',state:'failed',checkedAt:1764237600000,reason:'token 不对'});
  assert.equal(seen[1].url,'http://127.0.0.1:1/api/muse/connectors/nexus/token');assert.equal(seen[1].init.headers.origin,'https://muse.test');assert.equal(JSON.parse(seen[1].init.body).token,'secret-1');
  await assert.rejects(source.save('sess','nexus','bad-token',{origin:'https://muse.test'}),error=>error instanceof SourceError&&error.code==='rejected'&&!String(error.message+error.stack).includes('bad-token'));
  await assert.rejects(source.save('sess','nope','t',{origin:'https://muse.test'}),{code:'invalid'});
@@ -67,10 +67,10 @@ test('the connector client sends the viewer\'s own cookie, the site origin on wr
 });
 
 test('connector pages escape what they show and never echo a token',()=>{
- const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'failed',checkedAt:null,reason:'<b>连不上</b>'},{id:'jubian',state:'ready',checkedAt:'2026-11-27T10:00:00Z',reason:null}],focus:'nexus',error:{id:'nexus',code:'rejected'}});
+ const html=connectorsBody({base:'/console',csrf:'t',states:[{id:'nexus',state:'failed',checkedAt:null,reason:'<b>连不上</b>'},{id:'drama-shell',state:'ready',checkedAt:1764237600000,reason:null}],focus:'nexus',error:{id:'nexus',code:'rejected'}});
  assert.ok(html.includes('&lt;b&gt;连不上'));assert.ok(!html.includes('<b>连不上'));
  assert.match(html,/class="card cc on" id="nexus"/);assert.ok(html.includes('网关不收这个 token'));
- assert.equal((html.match(/type="password"/g)??[]).length,3);assert.ok(!/type="password"[^>]*value=/.test(html));
+ assert.equal((html.match(/type="password"/g)??[]).length,2,'one card for each connector the gateway keeps');assert.doesNotMatch(html,/剧变/);assert.ok(!/type="password"[^>]*value=/.test(html));
  assert.equal((html.match(/>删除</g)??[]).length,2,'only connectors with a stored token offer 删除');
  const calls=callsBody({base:'/console',items:[{id:'c',at:0,account:'u1',connector:'nexus',endpoint:'nexus/day',query:{keyword:'<i>x</i>'},result:'unauthorized',rows:null,bytes:null,ms:12,cached:false}],next:null,filters:{who:null,connector:null,result:null},people:null,nameOf:()=>'<u>甲</u>',connected:true});
  assert.ok(calls.includes('&lt;i&gt;x')&&calls.includes('&lt;u&gt;甲')&&calls.includes('已过期'));assert.ok(!calls.includes('<i>x'));

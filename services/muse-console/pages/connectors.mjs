@@ -19,22 +19,22 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 
 /**
  * The connector cards.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:string|null,reason:string|null}>,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway, the card asked for with `?c=`, and the last failed save.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the card asked for with `?c=`, and the last failed save.
  * @returns {string} Page body.
  */
 export function connectorsBody({base,csrf,states,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
- const cards=CONNECTORS.map(({id,name})=>{
-  const item=byId.get(id)??{state:'none',checkedAt:null,reason:null},[dot,label]=STATES[item.state]??STATES.failed;
+ const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
+  const item=byId.get(id),[dot,label]=STATES[item.state]??STATES.failed;
   const failed=error?.id===id?ERRORS[error.code]??ERRORS.unavailable:null;
   return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2>${escape(name)}</h2>
-<span class="st2"><span class="dot ${dot}" aria-hidden="true"></span>${escape(item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(Date.parse(item.checkedAt)))}</span>`:''}</span>
+<span class="st2"><span class="dot ${dot}" aria-hidden="true"></span>${escape(item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
 <form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="token"><button class="btn" type="submit">测试连接</button></form>
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
  }).join('');
  return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
-<div class="cards">${cards}</div>`;
+<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}</div>`;
 }
 
 /**

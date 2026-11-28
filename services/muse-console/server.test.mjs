@@ -217,7 +217,7 @@ test('with script departments set, scripts are for those departments and their s
 });
 
 test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
- const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null}],
+ const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null},{id:'drama-shell',state:'none',checkedAt:null,reason:null}],
   save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
  const app=await serve({connectors});
  try{

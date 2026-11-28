@@ -12,7 +12,7 @@
  */
 import {SourceError,jsonCaller,cookieHeader} from './sources.mjs';
 
-/** The connectors, in page order. */
+/** The connectors the console can name, in page order; the gateway says which it keeps (r41: 消耗 and 剧壳; 剧变 later). */
 export const CONNECTORS=Object.freeze([{id:'jubian',name:'剧变'},{id:'nexus',name:'消耗'},{id:'drama-shell',name:'剧壳'}]);
 /** States the gateway reports for a person's connector. */
 export const CONNECTOR_STATES=['none','ready','expired','failed'];
@@ -132,17 +132,18 @@ function queryOf(text){
 /**
  * Gateway connector state reader and token writer, always with the viewer's own session cookie.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:string|null,reason:string|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>}} Calls; failures are `SourceError`.
+ * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>}} Calls; failures are `SourceError`.
  */
 export function createConnectorSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=20_000}){
  const call=jsonCaller({origin,fetch:request,timeoutMs});
- const entry=item=>({id:item.id,state:CONNECTOR_STATES.includes(item?.state)?item.state:'failed',checkedAt:typeof item?.checkedAt==='string'?item.checkedAt.slice(0,40):null,
+ // r41 answers `{id, state, checked_at (ms), reason}` per connector.
+ const entry=item=>({id:item.id,state:CONNECTOR_STATES.includes(item?.state)?item.state:'failed',checkedAt:Number.isSafeInteger(item?.checked_at)&&item.checked_at>0?item.checked_at:null,
   reason:typeof item?.reason==='string'&&item.reason?item.reason.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,120):null});
  const check=(id,publicOrigin)=>{if(!IDS.has(id)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');};
  return {
   async list(cookie){
    const body=await call('GET','/api/muse/connectors',{cookie:cookieHeader(cookieName,cookie)});
-   const items=Array.isArray(body)?body:Array.isArray(body?.items)?body.items:null;
+   const items=Array.isArray(body?.connectors)?body.connectors:null;
    if(!items)throw new SourceError('bad_response',200);
    return items.filter(item=>IDS.has(item?.id)).map(entry);
   },
