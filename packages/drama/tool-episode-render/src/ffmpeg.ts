@@ -325,15 +325,26 @@ export function frameRateOf(stream: ProbedStream | undefined): number {
 }
 
 /**
- * Convert one path for use inside an ffmpeg filter argument.
+ * Write one path as the value of a filter option inside a filtergraph, for
+ * `key=<value>` or as the first, unnamed option.
  *
- * ffmpeg's filter parser treats `:` as an option separator and `\` as an escape,
- * so a Windows path reaches libass as `C\:/Windows/Fonts`.
- * @param path - The filesystem path to convert.
- * @returns The path with forward slashes and an escaped drive colon.
+ * ffmpeg reads a filtergraph twice ("Notes on filtergraph escaping" in the
+ * ffmpeg manual): the graph parser splits it into filters at `[`, `]`, `,` and
+ * `;` outside quotes, and each filter's option parser splits its options at
+ * `:` and `=`, drops whitespace at both ends, and reads `\` and `'` as escapes
+ * again. The path is escaped for the option parser and then quoted for the
+ * graph parser, with each `'` written as `'\''`, so every character of it
+ * reaches the filter as it is and none can end the option or the filter. A
+ * Windows path is written with forward slashes, so `C:\Fonts` reaches libass
+ * as `C:/Fonts`; a backslash in a POSIX path is kept.
+ * @param path - The filesystem path.
+ * @returns The quoted value, such as `'C\:/Windows/Fonts'`.
  */
-export function escapeFilterPath(path: string): string {
-  return path.split('\\').join('/').replace(/:/g, '\\:')
+export function filterPathValue(path: string): string {
+  const portable = /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(path) ? path.replaceAll('\\', '/') : path
+  const escaped = portable.replaceAll(/[\\':=]/gu, character => `\\${character}`)
+    .replace(/^[ \n\t\r]+|[ \n\t\r]+$/gu, ends => [...ends].map(character => `\\${character}`).join(''))
+  return `'${escaped.replaceAll("'", String.raw`'\''`)}'`
 }
 
 /**

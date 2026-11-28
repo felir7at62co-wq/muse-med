@@ -182,6 +182,11 @@ describe('subtitleBurnFilter', () => {
         + 'scale=1440:2560:flags=lanczos,tpad=stop_mode=clone:stop_duration=0.016666667,fps=60')
   })
 
+  it('keeps a quote in a project folder name inside the subtitle file path', () => {
+    expect(subtitleBurnFilter("/w/Tom's drama/display.ass", '/w/fonts'))
+      .toContain(String.raw`ass='/w/Tom\'\''s drama/display.ass':fontsdir='/w/fonts',`)
+  })
+
   it('regularizes the frame rate after the burn, never before it', () => {
     const filter = subtitleBurnFilter('/tmp/display.ass', '/tmp/fonts')
     const burn = filter.indexOf('ass=')

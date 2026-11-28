@@ -1,5 +1,7 @@
 /** The external-process edge: the spawn channel, the two ffmpeg wrappers, and ffprobe parsing. */
 
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -10,8 +12,8 @@ import {
   createMediaToolkit,
   createSpawnChannel,
   describeCommand,
-  escapeFilterPath,
   exitCodeOf,
+  filterPathValue,
   firstStreamOfType,
   frameRateOf,
   MediaCommandError,
@@ -254,13 +256,31 @@ describe('frameRateOf', () => {
   })
 })
 
-describe('escapeFilterPath', () => {
-  it('converts a Windows path for use inside a filter argument', () => {
-    expect(escapeFilterPath('C:\\Windows\\Fonts')).toBe('C\\:/Windows/Fonts')
+const haveFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0
+
+describe('filterPathValue', () => {
+  it('quotes a Windows path with forward slashes and an escaped drive colon', () => {
+    expect(filterPathValue('C:\\Windows\\Fonts')).toBe(String.raw`'C\:/Windows/Fonts'`)
   })
 
-  it('leaves a POSIX path with forward slashes', () => {
-    expect(escapeFilterPath('/usr/share/fonts')).toBe('/usr/share/fonts')
+  it('leaves an ordinary POSIX path as it is inside the quotes', () => {
+    expect(filterPathValue('/usr/share/fonts')).toBe("'/usr/share/fonts'")
+  })
+
+  it('escapes what would end the value, the option or the filter', () => {
+    expect(filterPathValue("/w/Tom's drama/x=y:z\\q ")).toBe(String.raw`'/w/Tom\'\''s drama/x\=y\:z\\q\ '`)
+  })
+
+  it.skipIf(!haveFfmpeg || process.platform === 'win32')('makes ffmpeg open the file the path names, whatever characters the folders hold', () => {
+    const root = mkdtempSync(join(tmpdir(), 'filter-path-'))
+    for (const name of ["Tom's drama", 'a:b', 'x,y;z[1]', 'e=f', 'back\\slash', " x',scale=8:8,", '工作间 %d']) {
+      const file = join(root, name, 'v.mp4')
+      mkdirSync(join(root, name))
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=32x32:rate=5:duration=1', '-pix_fmt', 'yuv420p', file])
+      // The `movie` filter reads its file option as `ass` and `fontsdir` do; a path that broke out would open another file or add a filter.
+      const run = spawnSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', `movie=${filterPathValue(file)},trim=end_frame=1`, '-f', 'null', '-'], { encoding: 'utf8' })
+      expect({ name, status: run.status, stderr: run.stderr.trim() }).toEqual({ name, status: 0, stderr: '' })
+    }
   })
 })
 

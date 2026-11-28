@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-tool-episode-render/delivery
  */
 
-import { escapeFilterPath } from './ffmpeg.ts'
+import { filterPathValue } from './ffmpeg.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
 import type { AudioMixSpec, EndingEffectTiming, RenderSettings, ResolvedAudioMixProfile, SubtitleRenderStyle, TimelineDelivery } from './types.ts'
 
@@ -328,7 +328,7 @@ export function endingEffectFilter(
  */
 export function subtitleBurnFilter(assPath: string, fontsDir: string, delivery: TimelineDelivery = DEFAULT_DELIVERY): string {
   return `scale=${String(delivery.width * 2)}:${String(delivery.height * 2)}:flags=lanczos,`
-    + `ass='${escapeFilterPath(assPath)}':fontsdir='${escapeFilterPath(fontsDir)}',`
+    + `ass=${filterPathValue(assPath)}:fontsdir=${filterPathValue(fontsDir)},`
     + `scale=${String(delivery.width)}:${String(delivery.height)}:flags=lanczos,`
     + `tpad=stop_mode=clone:stop_duration=${(1 / delivery.fps).toFixed(9)},`
     + `fps=${String(delivery.fps)}`
