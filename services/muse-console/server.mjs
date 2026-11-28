@@ -21,7 +21,7 @@ import {answerApi} from './api.mjs';
 import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
-import {formToken,readForm} from './forms.mjs';
+import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from './pagedata.mjs';
@@ -32,7 +32,7 @@ import {createFeedbackSource,createDataSource,createMarketSource} from './source
 import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,editEpisode,finalizeScript} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -59,6 +59,20 @@ export function contextOf(viewer,deps){
  // With MUSE_CONSOLE_SCRIPTS_DEPARTMENTS set, scripts are for those departments plus the owner and full administrators.
  const departments=deps.config.scriptsDepartments,readsScripts=scope.all||!departments||inDepartments(copy,viewer.account.id,departments);
  return {...deps,viewer,names,leads,scope,readsScripts,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
+}
+
+/**
+ * Whether the viewer may change a script on the web (edit an episode, 定稿): whoever made it or saved a version of it,
+ * a lead who sees its maker, and the owner and full administrators.
+ * @param {object} ctx Request context.
+ * @param {{provenance:object|null,versions:{account:string|null}[]}} found Script from `getScript`.
+ * @returns {boolean} Whether the viewer may change it.
+ */
+function canEditScript(ctx,found){
+ if(manages(ctx.scope))return true;
+ const maker=found.provenance?.made_by_account??null;
+ if(maker===ctx.me.id||found.versions.some(version=>version.account===ctx.me.id))return true;
+ return ctx.scope.role==='lead'&&maker!==null&&!!ctx.scope.sees?.has(maker);
 }
 
 function navOf(ctx){
@@ -136,7 +150,44 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {platform,period,date:answer.view?.date??date??'',rows,ours:ours(),updatedAt:latest?.observedAt?Date.parse(latest.observedAt):null};
  }
 
+ // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
+ function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200}={}){
+  const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
+  const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
+  const canEdit=canEditScript(ctx,found);
+  send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
+   body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
+    canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice})}));
+ }
+
+ // Saving an episode edited on the web, or 定稿, by someone who may change the script.
+ async function scriptPost(req,res,ctx,match){
+  if(!ctx.readsScripts)throw status('forbidden',403);
+  const found=getScript(state,Number(match[1]));
+  if(!found)throw status('not_found',404);
+  if(!canEditScript(ctx,found))throw status('forbidden',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:match[2]?MAX_EDIT_FORM_BYTES:undefined});
+  const here=base+'/scripts/'+found.script.id,subject=String(found.script.id);
+  if(match[3]){
+   if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});
+   redirect(res,here);return;
+  }
+  const order=Number(match[2]),from=/^\d{1,5}$/.test(form.get('from')??'')?Number(form.get('from')):0,content=form.get('content')??'';
+  try{
+   const saved=editEpisode(state,{id:found.script.id,order,content,baseVersion:Number(form.get('version')),account:ctx.me.id,name:ctx.me.name,now:ctx.now});
+   if(saved.created)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,after:{episode:order,version:saved.version}});
+   redirect(res,here+(from?'?from='+from:'')+'#e'+order);
+  }catch(error){
+   // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
+   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。'}[error?.message];
+   if(!notice)throw error;
+   scriptPage(res,ctx,getScript(state,found.script.id),{from,edit:order,draft:content.replace(/\r\n?/g,'\n'),notice,code:error.status});
+  }
+ }
+
  async function handlePost(req,res,ctx,path){
+  const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
+  if(script){await scriptPost(req,res,ctx,script);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -226,10 +277,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if((path==='/scripts'||path.startsWith('/scripts/'))&&!ctx.readsScripts)throw status('forbidden',403);
    if(path==='/scripts'){
-    const statusParam={final:'final',transcribing:'transcribing',review:'checking',checking:'checking'}[params.get('status')]??'';
+    // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
+    const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-    const listing=listScripts(state,{status:statusParam||undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
-    page(res,ctx,{active:'scripts',title:'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:params.get('status')??'',sort,q,next:listing.next})});return;
+    const listing=listScripts(state,{status:filter&&filter!=='mine'?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
+    page(res,ctx,{active:'scripts',title:'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
@@ -242,15 +294,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,text,'text/markdown; charset=utf-8',{'content-disposition':`attachment; filename="script-${found.script.id}.md"; filename*=UTF-8''${encodeURIComponent(found.script.title)}.md`});return;
     }
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
-    const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
-    const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
-    page(res,ctx,{active:'scripts',title:found.script.title,body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,version:part.version,episodes:part.episodes,total:part.total,from,next:more})});return;
+    scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
   }catch(error){
    const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
-   const text=code===403?'这一页只对管理员或相关的人开放。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
-   send(res,[400,403,404,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':'出错了',text}));
+   const text=code===403?'这一页只对管理员或相关的人开放。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
+   send(res,[400,403,404,409,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':code===409?'没有改成':'出错了',text}));
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };

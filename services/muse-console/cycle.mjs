@@ -10,7 +10,7 @@ import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoC
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
-import {dramaKey,setOrigin} from './scripts.mjs';
+import {dramaKey,setOrigin,editsSince} from './scripts.mjs';
 
 /**
  * Lead links from the stored organization copy and the assigned departments.
@@ -87,6 +87,8 @@ export function fileAge(path,now){
  * - The cloud workspace's library (default): each folder is one transcription, keyed by folder name.
  * - The 剧壳 import folder (`shell`): each folder is one official script, keyed by the `shellId` in its `说明.json`;
  *   a folder without a valid `说明.json` is skipped until it has one.
+ * Episodes changed in the console since the last folder copy (web edits, Muse hand-ins) keep their console text, and a
+ * 定稿 made on the web is not lowered by the folder's description.
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
@@ -109,14 +111,18 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
    const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
-   const result=addVersion(state,{scriptKey,meta,episodes:episodes.map(({order,title,content})=>({order,title,content})),submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder});
+   // Episodes changed in the console since the last folder copy keep their console text over the folder's.
+   const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
+   for(const [order,episode] of editsSince(state,scriptKey,[shell?'shell':'folder']))copy.set(order,episode);
+   const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder,keepFinal:true});
    if(result.created)versions++;
    // Where it came from: the drama named in the folder, the Bot that transcribed it, or the 剧壳 import with its spend.
    setOrigin(state,result.id,shell
     ?{drama_title:info.originalTitle??info.title,drama_platform:info.platform,drama_work_id:info.workId,made_by_bot:'剧壳导入',episodes_scope:'whole',
      spend_fen:typeof info.spendYuan==='number'?Math.round(info.spendYuan*100):null,spend_through:info.spendThrough,spend_fetched_at:info.importedAt?Date.parse(info.importedAt):null}
     :{drama_title:info?.title??folder,drama_platform:info?.platform??(info?.workId?.includes(':')?info.workId.split(':')[0]:null),drama_work_id:info?.workId,made_by_bot:info?.by,episodes_scope:'whole'},now);
-   state.prepare('UPDATE scripts SET status=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
+   // A person's 定稿 on the web stays whatever the folder's description says.
+   state.prepare('UPDATE scripts SET status=CASE WHEN final_at IS NOT NULL THEN status ELSE ? END,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
     .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);
   }
   state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(syncKey,Math.floor(mtime));

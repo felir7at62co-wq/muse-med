@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {parseInfo,parseReadme,parseShellInfo,dramaKey,provenanceOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {parseInfo,parseReadme,parseShellInfo,dramaKey,provenanceOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -265,4 +265,60 @@ test('each script takes the spend of its original drama, a 换梗 by the drama i
   assert.equal(spend(bare.id),999,'without a recorded drama the title is used');
   assert.deepEqual(refreshDramaSpend(db,records,6),{matched:3,updated:0},'the same fetch is not written twice');
  }finally{db.close();records.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an episode edited on the web is the next version, says which episode changed, and refuses a stale save',()=>{
+ const {dir,db}=store();
+ try{
+  const first=addVersion(db,{scriptKey:'k',meta:{title:'灶上有名',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'一'},{order:2,title:'第2集',content:'二'}],submittedBy:'转写1',submittedAt:1,source:'folder'});
+  assert.throws(()=>editEpisode(db,{id:first.id,order:2,content:'新的二',baseVersion:0,account:'u3',name:'丙',now:2}),{message:'version_changed',status:409},'a version the editor did not see is never overwritten');
+  assert.throws(()=>editEpisode(db,{id:first.id,order:2,content:' \r\n ',baseVersion:1,account:'u3',name:'丙',now:2}),{status:400});
+  assert.throws(()=>editEpisode(db,{id:first.id,order:9,content:'x',baseVersion:1,account:'u3',name:'丙',now:2}),{status:404});
+  const saved=editEpisode(db,{id:first.id,order:2,content:'新的\r\n二',baseVersion:1,account:'u3',name:'丙',now:2});
+  assert.deepEqual(saved,{version:2,created:true});
+  assert.deepEqual(editEpisode(db,{id:first.id,order:2,content:'新的\n二',baseVersion:2,account:'u3',name:'丙',now:3}),{version:2,created:false},'the same text adds no version');
+  const {script,versions}=getScript(db,first.id);
+  assert.deepEqual(versions.map(version=>[version.number,version.source,version.account,version.changed]),[[2,'web','u3',[2]],[1,'folder',null,null]]);
+  assert.equal(getEpisodes(db,first.id,null,0,20).episodes[1].content,'新的\n二','line breaks are stored as \\n');
+  assert.equal(getEpisodes(db,first.id,1,0,20).episodes[1].content,'二','the text before stays in the older version');
+  assert.deepEqual([script.title,script.kind,script.status],['灶上有名','transcribe','checking'],'an edit keeps the title, kind and status');
+  assert.deepEqual(changedOrders([{order:1,title:'a',content:'x'},{order:2,title:'b',content:'y'}],[{order:2,title:'b',content:'z'},{order:3,title:'c',content:'w'}]),[1,2,3]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('定稿 on the web holds against the folder, keeps web edits, and 我的 and 改编中 filter the list',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'灶上有名'));writeFileSync(join(root,'灶上有名','说明.json'),JSON.stringify({...good,title:'灶上有名',status:'transcribing'}));
+  writeFileSync(join(root,'灶上有名','第001集.md'),'一');writeFileSync(join(root,'灶上有名','第002集.md'),'二');
+  utimesSync(join(root,'灶上有名'),1000,1000);
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='folder:灶上有名'").get().id;
+  editEpisode(db,{id,order:2,content:'人改过的二',baseVersion:1,account:'u3',name:'丙',now:2});
+  assert.deepEqual(finalizeScript(db,{id,account:'u3',now:3}),{changed:true});
+  assert.deepEqual(finalizeScript(db,{id,account:'u3',now:4}),{changed:false});
+  // The Bot adds an episode and rewrites episode 2; its description still says transcribing.
+  writeFileSync(join(root,'灶上有名','第002集.md'),'Bot 又改的二');writeFileSync(join(root,'灶上有名','第003集.md'),'三');utimesSync(join(root,'灶上有名'),2000,2000);
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  const after=getEpisodes(db,id,null,0,20).episodes.map(episode=>episode.content);
+  assert.deepEqual(after,['一','人改过的二','三'],'the folder brings new episodes and does not drop the web edit');
+  assert.equal(db.prepare('SELECT status FROM scripts WHERE id=?').get(id).status,'final','a person\'s 定稿 is not lowered by the folder');
+  assert.deepEqual(getScript(db,id).versions[0].changed,[3]);
+  // Another sync of the same folder adds nothing.
+  utimesSync(join(root,'灶上有名'),3000,3000);syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  assert.equal(getScript(db,id).versions.length,3);
+  const swap=handIn(db,{body:{title:'人间烟火小厨娘',kind:'swap',status:'checking',parent:{scriptId:id,version:1},episodes:[{order:1,content:'换过梗的一'}]},account:'u4',accountName:'丁',group:'一组',canEditAny:false,now:5});
+  const missing=addVersion(db,{scriptKey:'folder:无说明',meta:{title:'无说明',status:'missing'},episodes:[{order:1,title:'',content:'x'}],submittedAt:6,source:'folder'});
+  assert.throws(()=>finalizeScript(db,{id:missing.id,account:'u3',now:7}),{status:409},'a folder without its description cannot be marked final');
+  assert.equal(stateOf({status:'checking',kind:'swap'}),'adapting');assert.equal(stateOf({status:'final',kind:'swap'}),'final');
+  const titles=options=>listScripts(db,options).rows.map(row=>row.title);
+  assert.deepEqual(titles({status:'adapting'}),['人间烟火小厨娘']);
+  assert.deepEqual(titles({status:'checking'}),[],'a draft made from another script is 改编中, not 待查');
+  assert.deepEqual(titles({mine:'u3'}),['灶上有名'],'what I saved a version of is mine');
+  assert.deepEqual(titles({mine:'u4'}),['人间烟火小厨娘'],'what I handed in is mine');
+  assert.deepEqual(getScript(db,id).children.map(child=>[child.id,child.kind,child.version]),[[swap.id,'swap',1]],'the original lists the scripts made from it');
+  // A later draft from Muse is not final any more.
+  handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:8});
+  assert.deepEqual(Object.values(db.prepare('SELECT status,final_at FROM scripts WHERE id=?').get(id)),['checking',null]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
 });

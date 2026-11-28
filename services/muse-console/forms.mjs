@@ -6,6 +6,8 @@ import {createHmac,createHash,timingSafeEqual} from 'node:crypto';
 
 /** Largest form body accepted, in bytes. */
 export const MAX_FORM_BYTES=16_384;
+/** Largest body of the form that saves one episode edited on the web; percent-encoded, a Chinese character takes nine bytes. */
+export const MAX_EDIT_FORM_BYTES=2*1024*1024;
 
 /**
  * Token for the forms on pages shown to one session.
@@ -20,15 +22,15 @@ export function formToken(secret,session){
 /**
  * Read and check one posted form.
  * @param {import('node:http').IncomingMessage} req Request.
- * @param {{secret:Buffer,session:string,publicOrigin:string}} check Form secret, the viewer's session and the site origin.
+ * @param {{secret:Buffer,session:string,publicOrigin:string,max?:number}} check Form secret, the viewer's session, the site origin and the largest body in bytes (default MAX_FORM_BYTES).
  * @returns {Promise<URLSearchParams>} Form fields without the token.
  */
-export async function readForm(req,{secret,session,publicOrigin}){
+export async function readForm(req,{secret,session,publicOrigin,max=MAX_FORM_BYTES}){
  const refuse=code=>Object.assign(Error(code),{status:403});
  if(req.headers.origin!==publicOrigin)throw refuse('form_origin');
  if(!String(req.headers['content-type']??'').startsWith('application/x-www-form-urlencoded'))throw Object.assign(Error('form_type'),{status:415});
  const chunks=[];let size=0;
- for await(const chunk of req){size+=chunk.length;if(size>MAX_FORM_BYTES)throw Object.assign(Error('form_too_large'),{status:413});chunks.push(chunk);}
+ for await(const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(Error('form_too_large'),{status:413});chunks.push(chunk);}
  const form=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
  const sent=Buffer.from(form.get('csrf')??''),expected=Buffer.from(formToken(secret,session));
  if(sent.length!==expected.length||!timingSafeEqual(sent,expected))throw refuse('form_token');

@@ -52,8 +52,8 @@ const answers={
  },
  scripts(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);
-  const status={final:'final',transcribing:'transcribing',checking:'checking'}[ctx.params.get('status')];
-  const listing=listScripts(ctx.state,{status,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
+  const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>row),next:listing.next};
  },
  script(ctx){
@@ -63,9 +63,9 @@ const answers={
   if(!found)throw fail('not_found',404);
   const version=/^\d{1,6}$/.test(ctx.params.get('version')??'')?Number(ctx.params.get('version')):null;
   const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
-  const {script_key,source_ref,...script}=found.script;
+  const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:shown,versions:found.versions,related:found.related,provenance:found.provenance,lineage:found.lineage,episodes};
+  return {script:shown,versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,provenance:found.provenance,lineage:found.lineage,episodes};
  },
 };
 

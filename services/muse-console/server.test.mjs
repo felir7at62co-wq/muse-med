@@ -19,6 +19,7 @@ import {setQuota,setDepartmentQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
+import {handIn,addVersion} from './scripts.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -295,5 +296,44 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
   assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
   assert.match(html,/<span class="two"><b>&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+ }finally{await app.close();}
+});
+
+test('whoever made a script, their lead and administrators edit an episode on the web and mark it final; others only read',async()=>{
+ const app=await serve();
+ try{
+  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',canEditAny:false,now:Date.now()});
+  const bots=addVersion(app.state,{scriptKey:'folder:灶上有名',meta:{title:'灶上有名',status:'transcribing',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'转写'}],submittedBy:'转写1',submittedAt:Date.now(),source:'folder'});
+  const page=async(who,path)=>(await app.get(who,path)).text();
+  const here='/console/scripts/'+mine.id;
+  const own=await page('c',here);
+  assert.match(own,/改这一集/);assert.match(own,new RegExp(`<form method="post" action="${here}/final">`));assert.match(own,/改编中/);
+  for(const who of ['lead','adm'])assert.match(await page(who,here),/改这一集/,who+' may change it');
+  const other=await page('d',here);
+  assert.doesNotMatch(other,/改这一集|\/final"/,'someone else only reads and downloads');
+  assert.doesNotMatch(await page('d',here+'?edit=1'),/<textarea/,'the edit form is only for people who may change it');
+  assert.doesNotMatch(await page('c','/console/scripts/'+bots.id),/改这一集/,'a transcription by a Bot is changed by administrators');
+  const form=await page('c',here+'?edit=2');
+  assert.match(form,/<details class="ep" id="e2" open>/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
+  // A long episode needs more than the 16 KB other forms get.
+  const long='改过的第二集。'.repeat(500);
+  assert.equal((await app.post('d',here+'/episodes/2',{content:long,version:'1'})).status,403);
+  assert.equal((await app.post('c',here+'/episodes/2',{content:long,version:'1'},{token:''})).status,403,'no session token, no change');
+  const saved=await app.post('c',here+'/episodes/2',{content:long,version:'1',from:'0'});
+  assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),here+'#e2');
+  const after=await page('c',here);
+  assert.match(after,/v2<\/a>/);assert.match(after,/&lt;丙&gt; · 网页 · 第 2 集/);assert.ok(after.includes(long.slice(0,70)));
+  // Saving over a version that moved on shows the form again with what was typed, not an error page.
+  const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1'});
+  assert.equal(stale.status,409);
+  const again=await stale.text();
+  assert.match(again,/有了新版本/);assert.match(again,/组长改的第一集<\/textarea>/);assert.match(again,/name="version" value="2"/);
+  assert.equal((await app.post('c',here+'/final',{})).status,303);
+  const final=await page('c',here);
+  assert.doesNotMatch(final,/\/final"/);assert.match(final,/定稿/);
+  // 「我的」 lists what the viewer made or saved a version of.
+  const list=await page('c','/console/scripts?status=mine');
+  assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
+  assert.ok(!(await page('d','/console/scripts?status=mine')).includes('人间烟火小厨娘'));
  }finally{await app.close();}
 });

@@ -248,6 +248,13 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // Later columns: the drama an official script and its transcriptions share, the script and version a script was made from, and the 剧壳 import details.
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
  for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // A person's 定稿 on the web: who and when. The transcription folder never lowers a status set this way.
+ for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode
+ // orders that differ from the version before it (JSON array; null for a first version).
+ const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
+ for(const [column,type] of [['account','TEXT'],['changed_json','TEXT']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
+ db.exec('CREATE INDEX IF NOT EXISTS script_versions_account ON script_versions(account)');
  // Kinds were first written as official/adaptation and transcriptions had none; keep one vocabulary.
  db.exec(`UPDATE scripts SET kind='shell' WHERE kind='official';UPDATE scripts SET kind='adapt' WHERE kind='adaptation';
   UPDATE scripts SET kind='transcribe' WHERE kind IS NULL AND script_key LIKE 'folder:%';`);
@@ -273,13 +280,26 @@ function normalize(episodes){
 }
 
 /**
+ * Episode orders that differ between two versions: added, removed, retitled or with other text.
+ * @param {{order:number,title:string,content:string}[]} before Earlier episodes.
+ * @param {{order:number,title:string,content:string}[]} after Later episodes.
+ * @returns {number[]} Orders, ascending.
+ */
+export function changedOrders(before,after){
+ const old=new Map(before.map(episode=>[episode.order,episode])),orders=new Set([...old.keys(),...after.map(episode=>episode.order)]);
+ const now=new Map(after.map(episode=>[episode.order,episode]));
+ return [...orders].filter(order=>{const a=old.get(order),b=now.get(order);return !a||!b||a.title!==b.title||a.content!==b.content;}).sort((x,y)=>x-y);
+}
+
+/**
  * Add a version of a script, creating the script on first sight. Idempotent: a version whose episodes hash like the latest version adds nothing.
  * With `number`, that exact version number is used (import); an existing number with the same hash is skipped, with another hash it throws.
+ * Each version records which episodes differ from the version before it.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{scriptKey:string,meta:{title:string,platform?:string,workId?:string,kind?:string,style?:string,status?:string,episodesTotal?:number,durationSeconds?:number,createdAt?:number,dramaKey?:string,origin?:object},episodes:{order:number,title:string,content:string}[],submittedBy?:string,submittedAt:number,source?:string,sourceRef?:string,number?:number}} entry The version.
+ * @param {{scriptKey:string,meta:{title:string,platform?:string,workId?:string,kind?:string,style?:string,status?:string,episodesTotal?:number,durationSeconds?:number,createdAt?:number,dramaKey?:string,origin?:object},episodes:{order:number,title:string,content:string}[],submittedBy?:string,account?:string,submittedAt:number,source?:string,sourceRef?:string,number?:number,keepFinal?:boolean}} entry The version; `account` is the signed-in account that saved it, and with `keepFinal` a 定稿 made on the web keeps its status whatever `meta.status` says.
  * @returns {{id:number,version:number,created:boolean}} Script id, version number now current or matched, and whether a row was written.
  */
-export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,source,sourceRef,number}){
+export function addVersion(db,{scriptKey,meta,episodes,submittedBy,account,submittedAt,source,sourceRef,number,keepFinal=false}){
  if(typeof scriptKey!=='string'||!scriptKey||typeof meta?.title!=='string'||!meta.title)throw new Error('scriptKey and meta.title are required');
  const list=normalize(episodes),sha=episodesSha256(list),chars=list.reduce((sum,episode)=>sum+[...episode.content].length,0);
  const own=!db.isTransaction;
@@ -305,10 +325,12 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,s
    if(latest?.sha256===sha){if(own)db.exec('COMMIT');return {id:script.id,version:latest.number,created:false};}
    version=(latest?.number??0)+1;
   }
-  db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,sha256,submitted_by,submitted_at,source) VALUES(?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,sha,submittedBy??null,submittedAt,source??null);
+  const before=db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number<? ORDER BY number DESC LIMIT 1').get(script.id,version);
+  const changed=before?JSON.stringify(changedOrders(JSON.parse(before.episodes_json),list)):null;
+  db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,sha256,submitted_by,submitted_at,source,account,changed_json) VALUES(?,?,?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,sha,submittedBy??null,submittedAt,source??null,account??null,changed);
   if(version>=(latest?.number??0)){
-   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=COALESCE(?,status),episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
-    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
+   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=CASE WHEN ? AND final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
+    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,keepFinal?1:0,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
   }else db.prepare('UPDATE scripts SET updated_at=max(updated_at,?) WHERE id=?').run(submittedAt,script.id);
   if(own)db.exec('COMMIT');
   return {id:script.id,version,created:true};
@@ -319,6 +341,14 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,s
 }
 
 const SORTS=['heat','finished','chars'];
+/** Kinds made from another script; until 定稿 they read 改编中. */
+export const MADE_FROM_KINDS=['swap','adapt','refine'];
+/**
+ * The state a script is shown and filtered by: 定稿, else 改编中 for a script made from another, else its own status.
+ * @param {{status:string,kind?:string|null}} row Script row.
+ * @returns {'final'|'adapting'|'transcribing'|'checking'|'missing'|string} State.
+ */
+export const stateOf=row=>row.status==='final'?'final':MADE_FROM_KINDS.includes(row.kind)?'adapting':row.status;
 
 // Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id.
 function officials(db){
@@ -336,19 +366,19 @@ const officialOf=(row,links)=>row.kind&&row.kind!=='transcribe'?null:links.byKey
 /**
  * List scripts (no episode bodies).
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * Official scripts come first; a transcription of a drama that has an official script is left out unless `all` is true (it is shown on the official script's page).
- * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>,all?:boolean}} [options] `status` filters ('final','transcribing','checking','missing'); `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
- * @returns {{rows:object[],next:string|null}} Rows with `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
+ * Official scripts come first; a transcription of a drama that has an official script is left out unless `all` is true or `mine` matches it (it is shown on the official script's page).
+ * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>,all?:boolean,mine?:string}} [options] `status` filters by `stateOf` ('final','adapting','transcribing','checking','missing'); `mine` keeps the scripts that account made or saved a version of; `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
+ * @returns {{rows:object[],next:string|null}} Rows with `state`, `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine}={}){
  const links=officials(db);
  const clauses=[],params=[];
- const statuses=[status].flat().filter(Boolean);
- if(statuses.length){clauses.push(`status IN (${statuses.map(()=>'?').join(',')})`);params.push(...statuses);}
+ const states=new Set([status].flat().filter(Boolean));
+ if(mine){clauses.push('(id IN (SELECT script_id FROM script_origin WHERE made_by_account=?) OR id IN (SELECT script_id FROM script_versions WHERE account=?))');params.push(mine,mine);}
  if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
  const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
-  .map(row=>({...row,officialId:officialOf(row,links),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
-  .filter(row=>all||row.officialId===null);
+  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .filter(row=>(!states.size||states.has(row.state))&&(all||mine||row.officialId===null));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>(b.kind==='shell')-(a.kind==='shell')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
@@ -373,19 +403,21 @@ export function scriptStats(db){
  * One script with its version list.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} id Script id.
- * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],provenance:object|null,lineage:object[]}|null} Row (with the 剧壳 import details in `origin`), versions newest first, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), where it came from and the scripts it was made from; or null.
+ * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,account:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],children:{id:number,title:string,kind:string|null,version:number|null}[],provenance:object|null,lineage:object[]}|null} Row (with `state`, and the 剧壳 import details in `origin`), versions newest first with the episodes each changed, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), the scripts made from this one, where it came from and the scripts it was made from; or null.
  */
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
  if(!script)return null;
- const versions=db.prepare('SELECT number,chars,sha256,submitted_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id);
+ const versions=db.prepare('SELECT number,chars,sha256,submitted_by,account,changed_json,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id)
+  .map(({changed_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null}));
+ const children=db.prepare('SELECT id,title,kind,parent_version version FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id);
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
  const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
  const related=script.kind==='shell'
   ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
  const {origin:provenance,lineage}=provenanceOf(db,script.id);
- return {script:{...script,origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,provenance,lineage};
+ return {script:{...script,state:stateOf(script),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,provenance,lineage};
 }
 
 /**
@@ -514,11 +546,87 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
   if(guess)from={scriptId:guess.id,version:guess.current_version,inferred:true};
  }
  const scriptKey=target?.script_key??'muse:'+randomUUID();
- const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,submittedAt:now,source:'muse',sourceRef:bot??null});
+ const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,submittedAt:now,source:'muse',sourceRef:bot??null});
+ // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
+ if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
  if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=? WHERE id=?').run(from.scriptId,from.version,stored.id);
  setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
   made_by_account:account,made_by_bot:bot,group_name:group,episodes_scope:scope},now);
  return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from};
+}
+
+/** Longest episode text that can be edited on the web, in characters. */
+export const WEB_EPISODE_MAX=100_000;
+const fail=(code,status)=>Object.assign(Error(code),{status});
+
+/**
+ * Save one episode edited on the web as a new version (`source` 'web'); the text before stays in the older versions.
+ * Refused with 409 when the script has a newer version than the one the editor opened, so a save never drops someone
+ * else's version.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,order:number,content:string,baseVersion:number,account:string,name:string,now:number}} edit Script, episode order, the new text (line breaks are stored as \n), the version the editor saw, and who saves it.
+ * @returns {{version:number,created:boolean}} The current version afterwards and whether a version was added.
+ */
+export function editEpisode(db,{id,order,content,baseVersion,account,name,now}){
+ const text=String(content??'').replace(/\r\n?/g,'\n');
+ if(!text.trim()||[...text].length>WEB_EPISODE_MAX)throw fail('invalid_content',400);
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+  if(!script)throw fail('script_not_found',404);
+  if(script.current_version!==baseVersion)throw fail('version_changed',409);
+  const list=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(id,script.current_version).episodes_json);
+  const at=list.findIndex(episode=>episode.order===order);
+  if(at<0)throw fail('episode_not_found',404);
+  let result={version:script.current_version,created:false};
+  if(list[at].content!==text){
+   list[at]={...list[at],content:text};
+   const stored=addVersion(db,{scriptKey:script.script_key,meta:{title:script.title,dramaKey:script.drama_key??undefined},episodes:list,submittedBy:name,account,submittedAt:now,source:'web'});
+   result={version:stored.version,created:stored.created};
+  }
+  db.exec('COMMIT');
+  return result;
+ }catch(error){
+  if(db.isTransaction)db.exec('ROLLBACK');
+  throw error;
+ }
+}
+
+/**
+ * Mark a script final from the web (定稿) with who and when. A final script is left as it is; a folder without its
+ * description (缺说明) cannot be marked final.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number}} input Script and who marks it.
+ * @returns {{changed:boolean}} Whether the status changed.
+ */
+export function finalizeScript(db,{id,account,now}){
+ const script=db.prepare('SELECT status FROM scripts WHERE id=?').get(id);
+ if(!script)throw fail('script_not_found',404);
+ if(script.status==='final')return {changed:false};
+ if(script.status==='missing')throw fail('not_finalizable',409);
+ db.prepare("UPDATE scripts SET status='final',final_by=?,final_at=?,updated_at=max(updated_at,?) WHERE id=?").run(account,now,now,id);
+ return {changed:true};
+}
+
+/**
+ * The episodes changed in the console (web edits, Muse hand-ins) since the script last came from one of `sources`,
+ * with their current text. Folder sync puts them back over a newer folder copy, so the folder never drops them.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {string} scriptKey Script.
+ * @param {string[]} sources Version sources that are the folder's own copies.
+ * @returns {Map<number,{order:number,title:string,content:string}>} Episodes by order; empty when nothing changed here.
+ */
+export function editsSince(db,scriptKey,sources){
+ const script=db.prepare('SELECT id,current_version FROM scripts WHERE script_key=?').get(scriptKey);
+ if(!script)return new Map();
+ const orders=new Set();
+ for(const version of db.prepare('SELECT source,changed_json FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id)){
+  if(sources.includes(version.source))break;
+  for(const order of JSON.parse(version.changed_json??'[]'))orders.add(order);
+ }
+ if(!orders.size)return new Map();
+ const current=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(script.id,script.current_version).episodes_json);
+ return new Map(current.filter(episode=>orders.has(episode.order)).map(episode=>[episode.order,episode]));
 }
 
 /**
