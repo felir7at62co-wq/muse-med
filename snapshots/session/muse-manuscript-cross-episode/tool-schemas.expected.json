@@ -438,9 +438,9 @@
               "type": "string"
             }
           },
-          "current_session_only": {
+          "all_sessions": {
             "type": "boolean",
-            "description": "release可选：只释放本会话交付的基线，其他会话的基线保留。"
+            "description": "release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。"
           },
           "candidate_paths": {
             "type": "array",

@@ -192,8 +192,8 @@ const argumentsSchema = z.strictObject({
   candidate_paths: z.array(z.string().min(1)).min(1).optional(),
   max_growth_percent: z.number().min(0).optional(),
   change_id: z.string().optional(), authorization_quote: z.string().optional(),
-  /** Release only baselines this session owns; other sessions keep theirs. */
-  current_session_only: z.boolean().optional(),
+  /** Release baselines delivered by other Sessions too; this Session's own go by default. */
+  all_sessions: z.boolean().optional(),
   documents: materialDocumentsSchema.optional(),
   transcript_sources: transcriptSourcesSchema.optional(), characters: transcriptCharactersSchema.optional(),
   characters_path: z.string().min(1).refine(path => path.trim().length > 0).optional(),
@@ -437,18 +437,24 @@ export class ManuscriptRevisions {
       }
       return JSON.stringify(await this.transact(cwd, signal, (ledger) => {
         const removed: { path: string; session: string }[] = [], kept: Ledger['baselines'] = []
+        const foreign = new Set<string>()
         for (const entry of ledger.baselines) {
-          const targeted = targets.has(entry.path) && (args.current_session_only !== true || entry.session === agent.id)
-          if (targeted) removed.push({ path: entry.path, session: entry.session })
-          else kept.push(entry)
+          if (targets.has(entry.path) && (args.all_sessions === true || entry.session === agent.id)) {
+            removed.push({ path: entry.path, session: entry.session })
+            continue
+          }
+          if (targets.has(entry.path)) foreign.add(entry.session)
+          kept.push(entry)
         }
         if (!removed.length) {
-          throw Error('MANUSCRIPT_RELEASE_MISSING: 这些路径没有对应的交付基线；路径必须与交付时完全一致，'
-            + '限定当前会话时还须确实由本会话交付。')
+          throw Error('MANUSCRIPT_RELEASE_MISSING: 这些路径没有本会话交付的基线；路径必须与交付时完全一致，'
+            + (foreign.size ? '同名的其他会话基线默认保留，确需一起释放时显式设 all_sessions: true。' : '本会话确实交付过该文稿才有基线。'))
         }
         ledger.baselines = kept
-        return { state: 'released', removed, retained: { count: kept.length, max: this.config.maxDocuments },
-          notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。' }
+        const sessions = [...new Set(removed.map(entry => entry.session))]
+        return { state: 'released', removed, sessions, retained: { count: kept.length, max: this.config.maxDocuments },
+          notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。'
+            + (foreign.size ? '其他会话交付的同名基线仍保留；确需释放时显式设 all_sessions: true。' : '') }
       }))
     }
     return this.transact(cwd, signal, async (ledger) => {
@@ -590,7 +596,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       baseline_path: { type: 'string', description: '实际上一稿路径；同路径返稿已有交付快照时可省略。' },
       revised_path: { type: 'string', description: '用户最新返稿的真实本地路径。' },
       source_paths: { type: 'array', items: { type: 'string' }, description: 'snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。' },
-      current_session_only: { type: 'boolean', description: 'release可选：只释放本会话交付的基线，其他会话的基线保留。' },
+      all_sessions: { type: 'boolean', description: 'release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。' },
       candidate_paths: { type: 'array', items: { type: 'string' }, description: '完整候选正文，按交付顺序；delivery是实际待交付文件；measure与source_paths覆盖相同范围。' },
       max_growth_percent: { type: 'number', description: '仅measure：本轮明确对照的增长百分比上限。参考区间不是修字配额，不为凑数字删必要情节或添复述；以用户篇幅要求和实际统计口径为准。未提供则标明未设置，不推断目标。' },
     },

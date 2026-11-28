@@ -428,9 +428,9 @@ it('releases through the published tool schema, counting only the baselines a de
   await f.ctx.plugin(RevisionPlugin, f.config)
   await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
   const schema = JSON.stringify(f.ctx.tools.schemas(f.agent).find(tool => tool.name === 'manuscript_revision'))
-  for (const name of ['release', 'current_session_only']) expect(schema).toContain(name)
+  for (const name of ['release', 'all_sessions']) expect(schema).toContain(name)
   const result = await executeModelToolFixture(f.ctx, { signal, callId: ToolCallId('release-baseline'),
-    name: 'manuscript_revision', arguments: { action: 'release', source_paths: ['baseline.md'], current_session_only: true },
+    name: 'manuscript_revision', arguments: { action: 'release', source_paths: ['baseline.md'], all_sessions: true },
     agent: f.agent })
   expect(result.isError).toBe(false)
   const body = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
@@ -470,6 +470,24 @@ it.skipIf(process.platform === 'win32')('releases a deleted episode through a di
     await limited.request({ action: 'release', source_paths: ['episode/第1集.md'] }, aliased, signal)))
   expect(released.state).toBe('released')
   expect(released.removed).toEqual([{ path: stored, session: aliased.id }])
+})
+
+it('releases only this Session’s baselines and names whose baselines it released', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await f.revisions.delivered(f.root, other.id, ['returned.md'], signal)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    sessions: z.array(z.string()), retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['baseline.md', 'returned.md'] }, f.agent, signal)))
+  expect(released.removed).toEqual([{ path: await realpath(join(f.root, 'baseline.md')), session: f.agent.id }])
+  expect(released.sessions).toEqual([f.agent.id])
+  expect(released.retained.count).toBe(1)
+  const explicit = z.object({ removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    sessions: z.array(z.string()) }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['returned.md'], all_sessions: true }, f.agent, signal)))
+  expect(explicit.removed).toEqual([{ path: await realpath(join(f.root, 'returned.md')), session: other.id }])
+  expect(explicit.sessions).toEqual([other.id])
 })
 
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
