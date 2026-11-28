@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError} from './sources.mjs';
-import {feedbackBody,dataBody,skillsBody} from './pages/sources.mjs';
+import {feedbackBody,skillsBody} from './pages/sources.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
@@ -140,15 +140,6 @@ test('feedback body escapes, shows status words and gates the form',()=>{
  const readonly=feedbackBody({...feedbackArgs,canManage:false});
  assert.ok(!readonly.includes('<form'));assert.ok(!readonly.includes('csrf'));
  assert.match(feedbackBody({...feedbackArgs,selected:null,items:[],canManage:true}),/没有意见/);
-});
-
-test('data body renders movement, sparkline and our column',()=>{
- const rows=[{workId:'w1',title:'剧<1>',meta:'都市',heat:12345,rank:1,change:3,isNew:false,ranks:[5,4,null,3,2,1,1]},{workId:'w2',title:'新剧',meta:'',heat:null,rank:2,change:null,isNew:true,ranks:[null,null,null,null,null,null,2]},{workId:'w3',title:'旧',meta:'',heat:1,rank:3,change:-2,isNew:false,ranks:[]}];
- const html=dataBody({base:'/console',platform:'hongguo',period:'day',date:'2026-11-26',rows,ours:new Map([['w1','script'],['新剧','running']]),updatedAt:0});
- assert.ok(!html.includes('剧<1>'));assert.match(html,/剧&lt;1&gt;/);
- for(const word of ['↑ 3','↓ 2','新上榜','有剧本','转写中','没有'])assert.ok(html.includes(word),word);
- assert.match(html,/<polyline /);assert.match(html,/aria-label="近 7 天名次 5、4、无/);
- assert.match(html,/<script|/);assert.ok(!html.includes('<script'));
 });
 
 test('skills body shows the review queue only to reviewers',()=>{

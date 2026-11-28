@@ -31,7 +31,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,jobs=[]}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,jobs=[]}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -61,7 +61,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -533,5 +533,55 @@ test('two levels: administrators give a group its amount, the lead shares it out
   // People outside groups get their quota on the same page.
   assert.equal((await app.post('own','/console/quota/people',{add:'u4',add_yuan:'20'})).status,303);
   assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u4'").get().monthly_fen,2000);
+ }finally{await app.close();}
+});
+
+test('the data board reads the station with the viewer\'s sign-in: trend, our scripts, an opened row\'s 30 days, the reserve, and settings for administrators',async()=>{
+ const seen=[],work=(id,title,rank,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[{label:'逆袭'}],metrics:[{key:'heat',label:'热度',value:123456},{key:'fav',label:'收藏',value:9000}],rank,rankChange:null,sourceUrl:'https://example.test/'+id,...extra});
+ const dayView=(date,items)=>({platform:'hongguo',board:'热播榜',period:'day',date,start:date,end:date,days:[{date,observedAt:date+'T10:00:00Z'}],previous:{date:'x',observedAt:'x'},items});
+ const days=['2026-11-28','2026-11-27','2026-11-26'];
+ const ranks={'2026-11-26':[3,1],'2026-11-27':[2,null],'2026-11-28':[1,2]};
+ const viewOf=date=>dayView(date,[['hongguo:1','<盛夏芬德拉>'],['hongguo:2','新剧']].map(([id,title],index)=>({position:ranks[date][index],daysOnBoard:1,averageRank:null,bestRank:null,lastDate:date,work:work(id,title,ranks[date][index],{rankChange:index===0?1:null})})).filter(item=>item.position!==null));
+ const data={
+  boards:async(cookie,{platform,period,date,board})=>{seen.push(cookie);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
+  days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
+  day:async(cookie,{date})=>viewOf(date),
+  work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
+  hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
+  settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
+  saveSettings:async(cookie,settings,context)=>{seen.push(['save',cookie,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
+ };
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  addVersion(app.state,{scriptKey:'web:换梗',meta:{title:'新剧换梗',workId:'hongguo:2',status:'checking',kind:'swap'},episodes:[{order:1,title:'',content:'y'}],submittedAt:2,source:'muse'});
+  const board=await (await app.get('c','/console/data')).text();
+  assert.deepEqual(seen,['c'],'read with the viewer\'s own session');
+  assert.match(board,/&lt;盛夏芬德拉&gt;/);assert.ok(!board.includes('<盛夏芬德拉>'));
+  assert.match(board,/aria-label="近 3 天名次 3、2、1"/,'the last collected days, oldest first');
+  assert.match(board,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'our script, linked');
+  assert.match(board,/<div class="row hov" id="w-hongguo:1"/,'a row is not a link, so the link to our script inside it is not nested');
+  assert.match(board,/<a class="open" href="[^"]*open=hongguo%3A1#w-hongguo%3A1" aria-expanded="false">&lt;盛夏芬德拉&gt;<\/a>/);
+  assert.match(board,/id="w-hongguo:2"[^]*?<span class="sd none"><i><\/i>没有<\/span>/,'an adaptation made from a drama is not our copy of it');
+  assert.match(board,/新上榜/);assert.match(board,/↑ 1/);assert.match(board,/12.3万/);
+  assert.match(board,/href="\/console\/data\?platform=hongguo&amp;board=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;period=day&amp;date=2026-11-27"/,'one day back');
+  assert.doesNotMatch(board,/转写<\/button>|立即转写/,'no transcription button (owner 11-27)');
+  const opened=await (await app.get('c','/console/data?open=hongguo%3A1')).text();
+  assert.match(opened,/aria-label="近 30 天名次"/);assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
+  const reserve=await (await app.get('c','/console/data?view=reserve')).text();
+  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve,/<button/);
+  assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
+  const failed=await (await app.get('c','/console/data?view=reserve&filter=failed')).text();
+  assert.match(failed,/储备<\/span><span class="sv big">9/,'the reserve\'s size does not shrink with the filter');
+  assert.doesNotMatch(failed,/列出前/);assert.match(reserve,/列出前 1 部，共 9 部/,'a longer reserve says how much is listed');
+  assert.equal((await app.get('c','/console/data?view=settings')).status,403,'settings are for administrators');
+  assert.doesNotMatch(await (await app.get('c','/console/data')).text(),/view=settings/);
+  const settings=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(settings,/<option value="6" selected>6 小时<\/option>/);assert.match(settings,/立刻采一次/);
+  assert.equal((await app.post('c','/console/data/settings',{hours:'2'})).status,403);
+  assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
+  assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
  }finally{await app.close();}
 });

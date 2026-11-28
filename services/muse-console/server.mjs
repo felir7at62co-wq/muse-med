@@ -29,13 +29,14 @@ import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pag
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
-import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {dataBoardBody,reserveBody,dataSettingsBody} from './pages/data.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,editEpisode,finalizeScript} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,editEpisode,finalizeScript,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
@@ -139,22 +140,59 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {filter,counts,items:shown.slice(0,60),selected,weeks};
  }
 
- function ours(){
-  const map=new Map();
-  for(const row of state.prepare('SELECT title,work_id,status FROM scripts').all()){const mark=row.status==='final'?'script':'running';if(row.work_id)map.set(row.work_id,mark);map.set(row.title,map.get(row.title)??mark);}
-  return map;
+ // The library's copy of each drama (剧壳 official first, then a transcription; an adaptation made from a drama is
+ // not that drama), by station work id and by the one written form of its title.
+ function scriptsForData(){
+  const byWork=new Map(),byTitle=new Map();
+  for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','transcribe') ORDER BY kind='shell' DESC,updated_at DESC").all()){
+   const script={id:row.id,state:row.status==='final'?'final':'running',episodes:row.episodes,total:row.episodes_total,version:row.current_version};
+   if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,script);
+   const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
+  }
+  return work=>byWork.get(work.id)??byTitle.get(dramaKey(work.title))??null;
  }
+ const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
+ const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
 
- async function dataPage(ctx,params){
-  const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
+ async function dataBoardPage(ctx,params){
+  const cookie=ctx.viewer.session,platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
   const period=['day','week','month'].includes(params.get('period'))?params.get('period'):'day';
-  const date=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined;
-  const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date});
-  const rows=(answer.view?.items??[]).slice(0,100).map(item=>({workId:item.work?.platform&&item.work?.sourceId?item.work.platform+':'+item.work.sourceId:'',title:item.work?.title??'（无标题）',
-   meta:[...(item.work?.tags??[]).slice(0,2),period==='day'?null:'在榜 '+item.daysOnBoard+' 天'].filter(Boolean).join(' · '),
-   heat:item.work?.metrics?.find(metric=>metric?.key==='heat')?.value??null,rank:item.position??null,change:period==='day'?item.work?.rankChange??null:null,isNew:false,ranks:[]}));
-  const latest=answer.view?.days?.at(-1);
-  return {platform,period,date:answer.view?.date??date??'',rows,ours:ours(),updatedAt:latest?.observedAt?Date.parse(latest.observedAt):null};
+  const wanted=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined,board=(params.get('board')??'').slice(0,200)||undefined;
+  const answer=await sources.data.boards(cookie,{platform,period,date:wanted,board});
+  const view=answer.view,scriptOf=scriptsForData();
+  const base={platform,boards:answer.boards,board:answer.board,period,q:(params.get('q')??'').trim().slice(0,50),open:params.get('open')??null};
+  if(!view)return {...base,date:'',rows:[],detail:null,updatedAt:null,notice:answer.board?'这个榜单还没有采集记录':'这个平台还没有榜单'};
+  const days=await sources.data.days(cookie,{platform,board:answer.board});
+  const latest=days[0]?.date??view.date;
+  // Day: the previous and next collected days; week and month: the period before and after.
+  const at=days.findIndex(day=>day.date===view.date);
+  const older=period==='day'?(at<0?null:days[at+1]?.date??null):shiftDate(view.start,-1)>=(days.at(-1)?.date??view.start)?shiftDate(view.start,-1):null;
+  const newer=period==='day'?(at>0?days[at-1].date:null):shiftDate(view.end,1)<=latest?shiftDate(view.end,1):null;
+  // The 7-day trend: the ranks of the last 7 collected days up to the shown day.
+  let trend=new Map();
+  if(period==='day'){
+   const shown=at<0?[{date:view.date}]:days.slice(at,at+7).reverse();
+   const views=await Promise.all(shown.map(day=>day.date===view.date?view:sources.data.day(cookie,{platform,board:answer.board,date:day.date}).catch(()=>null)));
+   trend=new Map(view.items.map(item=>[item.work.id,views.map(dayView=>dayView?.items.find(entry=>entry.work.id===item.work.id)?.position??null)]));
+  }
+  const rows=view.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position??null,title:item.work.title??'（无标题）',
+   meta:[...(item.work.topics??[]).map(topic=>topic.label),...item.work.tags].filter((value,index,list)=>value&&list.indexOf(value)===index).slice(0,3).join(' · '),
+   metrics:(item.work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),change:period==='day'?item.work.rankChange??null:null,isNew:period==='day'&&view.previous!==null&&item.work.rankChange===null&&item.position!==null,
+   ranks:trend.get(item.work.id)??[],script:scriptOf(item.work),daysOnBoard:item.daysOnBoard,averageRank:item.averageRank??null,bestRank:item.bestRank??null}));
+  let detail=null;
+  if(base.open&&rows.some(row=>row.id===base.open)){
+   const work=await sources.data.work(cookie,{id:base.open,board:answer.board});
+   if(work){
+    const lastOfDay=new Map();for(const observation of work.observations)lastOfDay.set(beijingDate(observation.observedAt),observation.rank??null);
+    const end=view.date,from=shiftDate(end,-29),series=[];
+    for(let date=from;date<=end;date=shiftDate(date,1))series.push({date,rank:lastOfDay.has(date)?lastOfDay.get(date):null});
+    const ranks=series.map(day=>day.rank).filter(rank=>rank!==null);
+    detail={days:series,metrics:work.work.metrics??[],first:work.observations[0]?beijingDate(work.observations[0].observedAt):null,onBoard:ranks.length,best:ranks.length?Math.min(...ranks):null,
+     topics:(work.work.topics??[]).map(topic=>topic.label).join('、'),sourceUrl:/^https:\/\//.test(work.work.sourceUrl??'')?work.work.sourceUrl:null};
+   }
+  }
+  const last=view.days?.at(-1);
+  return {...base,date:view.date,start:view.start,end:view.end,older,newer,rows,detail,updatedAt:last?.observedAt?Date.parse(last.observedAt):null,notice:null};
  }
 
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
@@ -399,6 +437,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
+  if((path==='/data/settings'||path==='/data/collect')&&sources.data){
+   // The station checks the viewer's own role again; these forms are for the owner and full administrators.
+   if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(ctx.viewer.session,{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
+   await sources.data.collect(ctx.viewer.session,form.get('platform')??'',{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:form.get('platform')??''});redirect(res,base+'/data?view=settings&done=2');return;
+  }
   if(path==='/feedback/update'&&sources.feedback){
    const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
    await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
@@ -484,7 +527,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
-   if(path==='/data'&&sources.data){page(res,ctx,{active:'data',title:'数据榜',body:dataBody({base,...await dataPage(ctx,params)})});return;}
+   if(path==='/data'&&sources.data){
+    const view=params.get('view'),admin=manages(ctx.scope);
+    if(view==='reserve'){
+     const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
+     const board=await sources.data.hits(ctx.viewer.session,{filter}),every=filter==='all'?board:await sources.data.hits(ctx.viewer.session,{filter:'all',limit:1});
+     const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
+     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,readsScripts:ctx.readsScripts,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
+    }
+    if(view==='settings'){
+     if(!admin)throw status('administrator_required',403);
+     const [settings,collectors]=await Promise.all([sources.data.settings(ctx.viewer.session),sources.data.collectors(ctx.viewer.session)]);
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,notice:params.get('done')==='1'?'已保存':params.get('done')==='2'?'已开始采集，过一会儿刷新':null})});return;
+    }
+    page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,readsScripts:ctx.readsScripts,...await dataBoardPage(ctx,params)})});return;
+   }
    if(path==='/skills'&&sources.market){
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
