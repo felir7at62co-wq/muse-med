@@ -10,6 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import generate_cut_draft as generator
 
 
+class Material:
+    """A video file as the library reads it: its path and its length in microseconds."""
+    def __init__(self, path, duration):
+        self.path, self.duration = path, duration
+
+    def __eq__(self, other):
+        return isinstance(other, Material) and (self.path, self.duration) == (other.path, other.duration)
+
+
 class Span:
     def __init__(self, start, duration):
         self.start, self.duration = start, duration
@@ -62,17 +71,22 @@ class Folder:
         return Script(self.log)
 
 
-def library(log, transitions=('叠化', '闪黑', '向左'), fonts=None):
+def library(log, transitions=('叠化', '闪黑', '向左'), fonts=None, lengths=None, fail_on_save=False):
     kinds = SimpleNamespace(**{name: name for name in transitions})
+
+    def save(script, path):
+        if fail_on_save:
+            raise ValueError('New segment overlaps with existing segment')
+        script.save()
     draft = SimpleNamespace(
-        DraftFolder=lambda root: Folder(root, log), VideoMaterial=lambda path: ('material', path),
+        DraftFolder=lambda root: Folder(root, log), VideoMaterial=lambda path: Material(path, (lengths or {}).get(Path(path).name, 60_000_000)),
         VideoSegment=Clip, TextSegment=Text, TrackType=SimpleNamespace(video='video', text='text'), TransitionType=kinds,
         FontType=fonts or [])
     return SimpleNamespace(
         draft=draft, Timerange=Span, TrackSpec=lambda kind, name: (kind, name), TextStyle=lambda **kw: kw, TextBorder=lambda **kw: kw,
         ClipSettings=lambda **kw: kw, LocalFontTextSegment=LocalText,
         assign_new_draft_identity=lambda script, path: log.append(('identity', path.name)),
-        save_verified_draft=lambda script, path: script.save(),
+        save_verified_draft=save,
         append_draft_watermark=lambda script, duration, canvas: log.append(('watermark', duration, canvas)),
         draft_font_choice=lambda name: {'binding': 'local_file', 'path': '/fonts/x.ttf', 'warnings': []} if name == '朱雀仿宋'
         else {'warnings': [f'请求字体“{name}”没有绑定']},
@@ -93,12 +107,15 @@ def request(directory, **extra):
 
 
 class CutDraftTests(unittest.TestCase):
-    def build(self, **extra):
+    def build(self, lengths=None, **extra):
         with tempfile.TemporaryDirectory() as directory:
             log = []
             body = request(directory, **extra)
-            result = generator.build(body, directory, library(log))
+            result = generator.build(body, directory, library(log, lengths=lengths))
             return result, log, directory
+
+    def clips(self, log):
+        return [entry[2] for entry in log if entry[0] == 'add' and entry[1] == '视频轨道']
 
     def test_makes_one_clip_per_segment_with_its_own_stretch_volume_and_place(self):
         result, log, _ = self.build()
@@ -199,6 +216,42 @@ class CutDraftTests(unittest.TestCase):
                 build(name='taken')
             with self.assertRaisesRegex(generator.CutDraftError, 'existing absolute folder'):
                 generator.build(request(directory), str(Path(directory) / 'none'), library([]))
+
+    def test_a_clip_that_runs_a_millisecond_into_the_next_ends_where_the_next_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = request(directory)
+            body['segments'][0]['duration_us'] = 4_001_000
+            log = []
+            generator.build(body, directory, library(log))
+            self.assertEqual([(c.target.start, c.target.duration) for c in self.clips(log)],
+                             [(0, 4_000_000), (4_000_000, 4_600_000), (8_600_000, 5_300_000)])
+
+    def test_a_clip_past_the_end_of_its_file_is_shortened_to_it_and_the_person_is_told(self):
+        result, log, _ = self.build(lengths={'source.mp4': 13_000_000})
+        last = self.clips(log)[-1]
+        self.assertEqual((last.target.start, last.target.duration, last.source.start, last.source.duration), (8_600_000, 4_400_000, 8_600_000, 4_400_000))
+        self.assertIn(('watermark', 13_000_000, {'width': 1080, 'height': 1920}), log, 'the notice ends with the picture')
+        self.assertTrue(any('视频比剪辑短 0.90 秒' in w for w in result['warnings']))
+        # Less than a frame is rounding, and is not worth a word.
+        quiet, _, _ = self.build(lengths={'source.mp4': 13_890_000})
+        self.assertFalse(any('视频比剪辑短' in w for w in quiet['warnings']))
+
+    def test_subtitle_lines_that_overlap_or_outlast_the_picture_are_cut_where_they_meet(self):
+        _, log, _ = self.build(lengths={'source.mp4': 13_000_000}, cues=[
+            {'text': '一', 'start_us': 0, 'end_us': 2_500_000}, {'text': '二', 'start_us': 2_000_000, 'end_us': 3_000_000},
+            {'text': '三', 'start_us': 12_500_000, 'end_us': 14_000_000}, {'text': '四', 'start_us': 13_200_000, 'end_us': 13_500_000}])
+        texts = [entry[2] for entry in log if entry[0] == 'add' and entry[1] == '字幕轨道']
+        self.assertEqual([(t.text, t.span.start, t.span.duration) for t in texts],
+                         [('一', 0, 2_000_000), ('二', 2_000_000, 1_000_000), ('三', 12_500_000, 500_000)])
+
+    def test_a_draft_that_cannot_be_made_leaves_nothing_in_the_draft_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'overlaps'):
+                generator.build(request(directory), directory, library([], fail_on_save=True))
+            self.assertFalse((Path(directory) / 'ep01-剪辑').exists())
+            with self.assertRaisesRegex(generator.CutDraftError, '从它的视频结束以后开始'):
+                generator.build(request(directory), directory, library([], lengths={'source.mp4': 8_000_000}))
+            self.assertEqual(sorted(path.name for path in Path(directory).iterdir()), ['source.mp4'])
 
     def test_the_command_line_reads_a_bounded_request_and_reports_a_failure_as_json(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,6 +1,6 @@
 /** A 剪映 draft from the saved cut of the edit card: the request that is written, and what is read back from the generator. */
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -137,4 +137,39 @@ it.runIf(realPython !== undefined)('makes a real draft with the real pyJianYingD
   expect(carried).toMatchObject([{ name: '叠化', duration: 500_000 }])
   expect(content.tracks.find(track => track.name === '字幕轨道')?.segments).toHaveLength(1)
   expect(content.tracks.find(track => track.name === 'AI内容标识')?.segments[0]?.target_timerange.duration).toBe(9_500_000)
+}, 120000)
+
+it.runIf(realPython !== undefined)('the real pyJianYingDraft takes a cut rounded a millisecond apart, a clip past its file and overlapping lines; a failure leaves nothing', async () => {
+  if (realPython === undefined) throw new Error('DSH_TEST_PYJIANYINGDRAFT_PYTHON is not set')
+  const f = await fixture()
+  const source = join(f.project, 'e3.mp4')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=270x480:rate=30:duration=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source])
+  const config = { ...f.config, pythonPath: realPython }
+  // As an older card saved it: each clip a millisecond into the next, the last one past the end of the 10 s file,
+  // and two lines that overlap.
+  const segment = (id: string, startMs: number, ms: number) => ({
+    id, segment: id, src: source, srcInMs: startMs, srcOutMs: startMs + ms, episodeFromMs: startMs, startMs, ms, volume: 1,
+  })
+  const line = (text: string, startMs: number, endMs: number) => ({ cue: text, text, startMs, endMs })
+  const awkward = {
+    ...cutOf(source, []), totalMs: 10_067, segments: [segment('seg:a', 0, 3334), segment('seg:b', 3333, 3335), segment('seg:c', 6667, 3400)],
+    cues: [], timelineCues: [line('一', 0, 2000), line('二', 1500, 3000)],
+  }
+  const result = await generateCutDraft(f.ctx.subprocess, { project: f.project, cut: awkward, draftsDir: f.drafts, namePrefix: 'awkward-' }, config)
+  expect(result).toMatchObject({ success: true, drafts_created: 1 })
+  const content = JSON.parse(await readFile(join(result.drafts[0]?.path ?? '', 'draft_content.json'), 'utf8')) as {
+    tracks: { type: string; name: string; segments: { target_timerange: { start: number; duration: number } }[] }[]
+  }
+  const video = content.tracks.find(track => track.type === 'video')?.segments.map(item => [item.target_timerange.start, item.target_timerange.duration]) ?? []
+  expect(video.slice(0, 2)).toEqual([[0, 3_333_000], [3_333_000, 3_334_000]])
+  expect((video[2]?.[0] ?? 0) + (video[2]?.[1] ?? 0)).toBeLessThanOrEqual(10_000_000)
+  expect(content.tracks.find(track => track.name === '字幕轨道')?.segments.map(item => [item.target_timerange.start, item.target_timerange.duration]))
+    .toEqual([[0, 1_500_000], [1_500_000, 1_500_000]])
+  // A cut whose clip starts after the end of its file cannot be a draft: the answer says why, and the draft root keeps nothing of it.
+  const before = await readdir(f.drafts)
+  const late = { ...awkward, segments: [segment('seg:a', 0, 3000), { ...segment('seg:b', 3000, 2000), srcInMs: 11_000, srcOutMs: 13_000 }] }
+  await expect(generateCutDraft(f.ctx.subprocess, { project: f.project, cut: late, draftsDir: f.drafts, namePrefix: 'late-' }, config))
+    .rejects.toThrow(/从它的视频结束以后开始/)
+  expect(await readdir(f.drafts)).toEqual(before)
 }, 120000)

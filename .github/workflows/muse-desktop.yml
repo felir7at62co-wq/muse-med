@@ -125,6 +125,8 @@ jobs:
         run: node --test third_party/plugins/download-pack.test.mjs third_party/plugins/muse-fanqie-download/tests/client.test.js apps/desktop/tests/hongguo-live-smoke.test.mjs apps/desktop/tests/fanqie-live-smoke.test.mjs
       - name: Check bundled 3D anime skill preflight
         run: python -B -m unittest discover -s packages/drama/skills/tests/anime_3d
+      - name: Check the 剪映 draft builders, including the edit card's
+        run: python -B -m unittest discover -s packages/drama/skills/skills/tweet-drama-draft-build/tests -p "test_*.py"
       - name: Check offline OCR process protocol
         run: python -B -m unittest discover -s packages/perception/tool-video-inspect/tests -p test_ocr_bridge.py
       - name: Check Mac raw-source cache preparation

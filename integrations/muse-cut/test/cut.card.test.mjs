@@ -7,6 +7,7 @@ import { copyFor } from '../card/copy.ts'
 import { splitTimelineItem } from '../../../third_party/openchatcut-card/src/editor/reducerOverwrite.ts'
 import { TRANSITIONS, lookAt, offeredTransitions, xfadeFor } from '../card/transitions.ts'
 import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
+import { cutDraftRequest } from '../../../apps/desktop-host/src/muse-cut-jianying.ts'
 
 const shots = list => list.map((ms, index) => ({ id: `s${String(index + 1)}`, ms }))
 const episode = { number: 3, state: 'done', video: 'file:///e3.mp4', shots: shots([2000, 2500, 5000, 1000, 1500, 3000]) }
@@ -203,4 +204,41 @@ test('the card speaks the language of the page: Chinese for any Chinese tag, Eng
   assert.equal(copyFor('en')('Episode {n}', { n: 3 }), 'Episode 3')
   assert.equal(copyFor(undefined)('Show in Finder'), 'Show in Finder')
   assert.equal(copyFor('zh-CN')('Episode {n}'), '第 {n} 集', 'a placeholder without a value stays as it is')
+})
+
+test('across many episodes cut from awkward frame counts, every clip ends exactly where the next starts, in the cut and in the 剪映 request', () => {
+  // A small fixed-seed generator, so the episodes are the same on every run.
+  let seed = 20261128
+  const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+  let checked = 0
+  for (let run = 0; run < 400; run += 1) {
+    const count = 3 + Math.floor(next() * 10)
+    let at = 0
+    const items = []
+    for (let index = 0; index < count; index += 1) {
+      const frames = 30 + Math.floor(next() * 150)
+      const srcIn = Math.floor(next() * 200)
+      const base = { name: String(index), src: 'file:///e.mp4', srcInFrame: srcIn, durationInFrames: frames, startFrame: at, volume: 1, props: { epBaseMs: 0, segment: `seg:s${String(index)}` } }
+      items.push({ ...base, id: `seg:s${String(index)}`, track: 'V1', kind: 'video' }, { ...base, id: `seg:s${String(index)}~a`, track: 'A1', kind: 'audio' })
+      at += frames
+    }
+    const lines = [{ id: 'c1', startMs: 0, endMs: 900_000, text: '一句贯穿全集的字幕' }]
+    const cut = cutFrom(JSON.parse(JSON.stringify(cutOf(1, { fps: 30, items, transitions: [] }, lines))))
+    cut.segments.forEach((segment, index) => {
+      const following = cut.segments[index + 1]
+      if (following !== undefined) assert.equal(segment.startMs + segment.ms, following.startMs, `run ${String(run)}: segment ${String(index)} meets the next`)
+      assert.equal(segment.srcOutMs - segment.srcInMs, segment.ms, 'the stretch of the file is as long as the clip')
+    })
+    cut.timelineCues.forEach((piece, index) => {
+      const following = cut.timelineCues[index + 1]
+      if (following !== undefined) assert.ok(piece.endMs <= following.startMs, `run ${String(run)}: a subtitle piece ends before the next starts`)
+    })
+    const request = cutDraftRequest(cut, { name: 'x', width: 1080, height: 1920, fps: 30 })
+    request.segments.forEach((segment, index) => {
+      const following = request.segments[index + 1]
+      if (following !== undefined) assert.equal(segment.start_us + segment.duration_us, following.start_us)
+    })
+    checked += 1
+  }
+  assert.equal(checked, 400)
 })

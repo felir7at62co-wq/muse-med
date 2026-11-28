@@ -227,20 +227,36 @@ export function playedOf(state: StateLike): PlayedSegment[] {
  */
 export function placeCues(cues: readonly Cue[], state: StateLike): PlacedCue[] {
   const items = pictureItems(state)
-  const starts = closedStarts(state)
+  const spans = closedSpans(state)
   const placed: PlacedCue[] = []
   for (const cue of cues) {
     for (const [index, item] of items.entries()) {
+      const span = spans[index]
+      if (span === undefined) continue
       const from = episodeFromMs(item, state.fps)
-      const length = toMs(item.durationInFrames, state.fps)
       const start = Math.max(cue.startMs, from)
-      const end = Math.min(cue.endMs, from + length)
+      const end = Math.min(cue.endMs, from + span.ms)
       if (end - start < 1) continue
-      const at = toMs(starts[index] ?? 0, state.fps) - from
+      const at = span.startMs - from
       placed.push({ cue: cue.id, startMs: start + at, endMs: end + at, text: cue.text })
     }
   }
   return placed.toSorted((left, right) => left.startMs - right.startMs)
+}
+
+/**
+ * Where each picture clip starts and how long it is on the closed timeline, in milliseconds. The start and the end are each rounded
+ * once from the frame they fall on, so a clip ends exactly where the next one starts; rounding the start and the length apart could
+ * make one end a millisecond after the next starts, which a 剪映 draft refuses.
+ * @param state - The timeline state.
+ * @returns For each picture clip, in timeline order, its start and its length.
+ */
+export function closedSpans(state: StateLike): { readonly startMs: number; readonly ms: number }[] {
+  const items = pictureItems(state)
+  return closedStarts(state).map((start, index) => {
+    const startMs = toMs(start, state.fps)
+    return { startMs, ms: toMs(start + (items[index]?.durationInFrames ?? 0), state.fps) - startMs }
+  })
 }
 
 /**
@@ -253,13 +269,17 @@ export function placeCues(cues: readonly Cue[], state: StateLike): PlacedCue[] {
  */
 export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean } = {}): CutState {
   const items = pictureItems(state)
-  const starts = closedStarts(state)
+  const spans = closedSpans(state)
   const volumeOf = (item: ItemLike): number => state.items.find(other => other.track === 'A1' && other.startFrame === item.startFrame)?.volume ?? 1
-  const segments: CutSegment[] = items.map((item, index) => ({
-    id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs: toMs(item.srcInFrame ?? 0, state.fps),
-    srcOutMs: toMs((item.srcInFrame ?? 0) + item.durationInFrames, state.fps), episodeFromMs: episodeFromMs(item, state.fps),
-    startMs: toMs(starts[index] ?? 0, state.fps), ms: toMs(item.durationInFrames, state.fps), volume: volumeOf(item),
-  }))
+  const segments: CutSegment[] = items.map((item, index) => {
+    const span = spans[index] ?? { startMs: 0, ms: toMs(item.durationInFrames, state.fps) }
+    const srcInMs = toMs(item.srcInFrame ?? 0, state.fps)
+    // The stretch of the file is as long as the clip on the timeline, so the two never disagree by a millisecond of rounding.
+    return {
+      id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs, srcOutMs: srcInMs + span.ms, episodeFromMs: episodeFromMs(item, state.fps),
+      startMs: span.startMs, ms: span.ms, volume: volumeOf(item),
+    }
+  })
   const transitions: CutTransition[] = (state.transitions ?? []).filter(transition => transition.enabled !== false).flatMap((transition) => {
     if (!items.some(item => item.id === transition.incomingItemId) || !items.some(item => item.id === transition.outgoingItemId)) return []
     const direction = transition.direction ?? 'left'

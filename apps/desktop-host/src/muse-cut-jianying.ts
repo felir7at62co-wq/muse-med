@@ -71,7 +71,8 @@ export function jianyingTransitions(cut: CutState): JianyingTransitions {
   const mapped: JianyingTransition[] = []
   const dropped: DroppedTransition[] = []
   for (const transition of cut.transitions) {
-    const equivalent = EQUIVALENTS[transition.type]
+    // The type comes from cut.json, so only the table's own entries count, never a property every object has.
+    const equivalent = Object.hasOwn(EQUIVALENTS, transition.type) ? EQUIVALENTS[transition.type] : undefined
     if (equivalent === undefined) {
       dropped.push({ type: transition.type, from: transition.from, to: transition.to, reason: '剪映里没有对应的转场' })
       continue
@@ -133,27 +134,68 @@ export interface CutDraftOptions {
 
 const us = (ms: number): number => Math.round(ms * 1000)
 
+/** Rounding of a millisecond either way, which two neighbouring segments may differ by in a cut saved by an older card. */
+const ROUNDING_US = 1000
+
+/**
+ * The segments of a cut as clips of one 剪映 track, which takes no overlap: each clip ends where the next one starts when the two
+ * differ by a millisecond of rounding, a clip that runs further into the next one is cut there, and a real gap stays.
+ * @param cut - The cut.
+ * @returns The clips in timeline order.
+ * @throws When two segments start at the same time, which no card makes.
+ */
+export function cutDraftSegments(cut: CutState): CutDraftSegment[] {
+  const ordered = cut.segments.toSorted((left, right) => left.startMs - right.startMs)
+  return ordered.map((segment, index) => {
+    const start = us(segment.startMs)
+    const own = us(segment.ms)
+    const next = ordered[index + 1]
+    const room = next === undefined ? own : us(next.startMs) - start
+    const duration = Math.abs(room - own) <= ROUNDING_US ? room : Math.min(own, room)
+    if (duration <= 0) throw new Error(`片段 ${segment.id} 和下一段在时间线上同时开始，没法放进剪映草稿`)
+    return {
+      id: segment.id, src: segment.src, src_in_us: us(segment.srcInMs), duration_us: duration, start_us: start, volume: segment.volume,
+    }
+  })
+}
+
+/**
+ * The subtitle lines of a cut as pieces of one 剪映 text track, which takes no overlap either: a line still showing when the next one
+ * starts ends there, and nothing goes past the end of the picture.
+ * @param cut - The cut.
+ * @param endUs - Where the picture ends.
+ * @returns The lines in time order, without empty ones.
+ */
+export function cutDraftCues(cut: CutState, endUs: number): CutDraftRequest['cues'] {
+  const lines = cut.timelineCues.filter(piece => piece.text.trim() !== '')
+    .map(piece => ({ text: piece.text, start_us: us(piece.startMs), end_us: Math.min(us(piece.endMs), endUs) }))
+    .toSorted((left, right) => left.start_us - right.start_us)
+  return lines.flatMap((line, index) => {
+    const end = Math.min(line.end_us, lines[index + 1]?.start_us ?? line.end_us)
+    return end - line.start_us >= ROUNDING_US ? [{ ...line, end_us: end }] : []
+  })
+}
+
 /**
  * The request the cut draft generator reads.
  * @param cut - A cut whose sources were already checked to be videos of the project.
  * @param options - The draft's name, the canvas and the subtitle font.
  * @returns The request, with the transitions sorted into those 剪映 has and those it has none for.
+ * @throws When two segments of the cut start at the same time.
  */
 export function cutDraftRequest(cut: CutState, options: CutDraftOptions): CutDraftRequest {
   const { mapped, dropped } = jianyingTransitions(cut)
+  const segments = cutDraftSegments(cut)
+  const last = segments.at(-1)
   return {
     name: options.name, episode: cut.episode, width: options.width, height: options.height, fps: options.fps, watermark: cut.watermark,
     ...options.subtitleFont === undefined ? {} : { subtitle_font: options.subtitleFont },
-    segments: cut.segments.map(segment => ({
-      id: segment.id, src: segment.src, src_in_us: us(segment.srcInMs), duration_us: us(segment.ms), start_us: us(segment.startMs),
-      volume: segment.volume,
-    })),
+    segments,
     transitions: mapped.map(item => ({
       type: item.type, from: item.from, to: item.to, name: item.name, duration_us: item.durationUs,
       ...item.approximate === undefined ? {} : { approximate: item.approximate },
     })),
     dropped_transitions: dropped,
-    cues: cut.timelineCues.filter(piece => piece.endMs > piece.startMs && piece.text.trim() !== '')
-      .map(piece => ({ text: piece.text, start_us: us(piece.startMs), end_us: us(piece.endMs) })),
+    cues: cutDraftCues(cut, last === undefined ? 0 : last.start_us + last.duration_us),
   }
 }
