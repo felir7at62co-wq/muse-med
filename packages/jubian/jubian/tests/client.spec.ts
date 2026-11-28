@@ -3,7 +3,7 @@ import { JubianClient } from '../src/client.ts'
 import { JubianError } from '../src/error.ts'
 
 // What a caller is told when no usable token is there: where the user saves one.
-const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under Settings → Connectors → Jubian, '
+const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under Settings → 剧变 (Jubian), '
   + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"'
 
 const TOKEN = 'eyJhbGci.payload.sig'
@@ -238,11 +238,23 @@ describe('JubianClient.request', () => {
     const transport = vi.fn<typeof fetch>(async () => jsonResponse({ code: 200, data: null }))
     const subject = client(transport, async () => { throw new Error(TOKEN) })
     await expect(subject.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: SIGN_IN,
+      code: 'AUTHENTICATION_REQUIRED',
+      message: `${SIGN_IN}: the local credential store could not be read`,
     })
     expect(transport).not.toHaveBeenCalled()
   })
 
+
+  it('names which leg of sign-in failed, and never the stored value', async () => {
+    const empty = client(async () => jsonResponse({ code: 200, data: null }), async () => '')
+    await expect(empty.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: no Jubian token is stored`,
+    })
+    const unusable = client(async () => jsonResponse({ code: 200, data: null }), async () => `${TOKEN} trailing`)
+    await expect(unusable.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: the stored value cannot be used as a bearer token; save the token again`,
+    })
+  })
   it('rejects an empty successful response and retains its transport evidence', async () => {
     const message: unknown = expect.stringContaining('0 bytes')
     await expect(client(async () => new Response(null, { status: 200 })).request({ method: 'GET', path: '/x' }))

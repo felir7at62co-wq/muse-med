@@ -329,9 +329,12 @@ export class JubianClient {
 
   private async resolveToken(): Promise<string> {
     let stored: string
-    try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED') }
+    try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED', 'the local credential store could not be read') }
     const trimmed = trimBearerToken(stored)
-    if (!isUsableBearerToken(trimmed)) throw new JubianError('AUTHENTICATION_REQUIRED')
+    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', 'no Jubian token is stored')
+    if (!isUsableBearerToken(trimmed)) {
+      throw new JubianError('AUTHENTICATION_REQUIRED', 'the stored value cannot be used as a bearer token; save the token again')
+    }
     return trimmed
   }
 
