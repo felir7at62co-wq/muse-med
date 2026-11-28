@@ -1489,6 +1489,8 @@ async function storyboardCreationDirectory(explicit: string | undefined, workspa
  * `save` preserves the provider snapshot with generation disabled. `generate`
  * prepares a native preview or submits that preview under its own fingerprint;
  * keys from the former direct-generation path only replay the original ledger.
+ * `get` reports a provider-stated absent card as `status: 'absent'`, and an
+ * optional `script_id` the card does not belong to as `status: 'project_mismatch'`.
  * @param client - Jubian transport.
  * @param ledger - Write-path ledger.
  * @param args - Dispatched on `method`.
@@ -1611,8 +1613,22 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           + '再 edit_preview/edit_batch_preview → edit_apply 原位填写；仅已有卡不足或用户明确要求新增时 create/create_batch。空项目无需模型配置或手工样本。' }
     }
     case 'get': {
-      const result = await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId()}` })
-      return { storyboard: readStoryboard(result.data, storyboardId()) }
+      const requestedId = storyboardId()
+      const expectedScript = args.script_id === undefined ? undefined : positiveInteger(args.script_id)
+      const result = await client.request({ method: 'GET', path: `/aigc/storyboard/${requestedId}` })
+      // The provider states an absent card with its own successful data:null; nothing else is absence.
+      if (result.data === null) {
+        return { storyboard: null, storyboard_id: requestedId, status: 'absent',
+          next: '剧变没有这张分镜卡。先按当前 script_id 用 list 核对 ID；不存在的 ID 不能修改、删除或准备生成，也不要换项目重试。' }
+      }
+      const storyboard = readStoryboard(result.data, requestedId)
+      // A card from another project is not handed back as if it belonged to the requested one.
+      if (expectedScript !== undefined && storyboard.script_id !== expectedScript) {
+        return { storyboard: null, storyboard_id: requestedId, status: 'project_mismatch',
+          script_id: expectedScript, actual_script_id: storyboard.script_id,
+          next: `该分镜卡属于剧变项目 ${storyboard.script_id}，不是请求的 ${expectedScript}；不要用另一项目的卡修改、删除或准备生成。` }
+      }
+      return { storyboard }
     }
     case 'create': {
       requireKey(args.idempotency_key)

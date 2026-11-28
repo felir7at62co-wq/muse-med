@@ -2179,6 +2179,31 @@ describe('jubian_storyboard', () => {
     expect((result.storyboard as { content_duration_ms: number }).content_duration_ms).toBe(7000)
   })
 
+  it('reports an absent card instead of a contract refusal', async () => {
+    const { client, calls } = stubClient(() => null)
+    const absent = await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953 })
+    expect(absent).toMatchObject({ storyboard: null, storyboard_id: 916953, status: 'absent' })
+    expect(String(absent.next)).toContain('list')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('GET')
+    expect(calls[0]?.path).toContain('/aigc/storyboard/916953')
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('refuses a card from another project and keeps the requested one readable', async () => {
+    const { client, calls } = stubClient(() => STORYBOARD)
+    expect(await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 2709 }))
+      .toMatchObject({ storyboard: null, storyboard_id: 916953, status: 'project_mismatch',
+        script_id: 2709, actual_script_id: 2708 })
+    expect(calls).toHaveLength(1)
+    await expect(storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 0 }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(calls).toHaveLength(1)
+    expect(await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 2708 }))
+      .toMatchObject({ storyboard: { storyboard_id: 916953, script_id: 2708 } })
+    expect(calls).toHaveLength(2)
+  })
+
   it('creates from a frozen JSON body file', async () => {
     const bodyPath = join(root, 'storyboard.json')
     await writeFile(bodyPath, JSON.stringify({ scriptId: 2708, episodeCount: 4, isGenerate: 0 }))
