@@ -537,7 +537,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  * @param options Listening gateway, provider service, and owned model resources.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,feedbackProcessor,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const sockets=new Set();let completion;
  const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
@@ -693,7 +693,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,feedbackProcessor,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
+ installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));
