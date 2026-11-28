@@ -97,7 +97,8 @@ export function syncFolders({state,library,addVersion,shell=false}){
   if(shell&&!info)continue;
   const syncKey=(shell?'shell/':'')+folder;
   const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(syncKey)?.mtime;
-  if(seen!==undefined&&Number(seen)>=mtime)continue;
+  // Times are stored in whole milliseconds; compare the same way, or every folder is read again on every pass.
+  if(seen!==undefined&&Number(seen)>=Math.floor(mtime))continue;
   const orders=library.orders(folder)??[],episodes=[];
   for(let at=0;at<orders.length;at+=20)episodes.push(...(library.episodes(folder,orders[at],20)??[]));
   read++;

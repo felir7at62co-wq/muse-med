@@ -222,3 +222,13 @@ test('an imported official script comes first and gathers the transcriptions of 
   assert.equal(db.prepare("SELECT current_version v FROM scripts WHERE script_key='shell:shell-77'").get().v,2);
  }finally{db.close();for(const path of [dir,shellRoot,root])rmSync(path,{recursive:true,force:true});}
 });
+
+test('an unchanged library is not read again on the next pass',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'甲'));writeFileSync(join(root,'甲','README.md'),'# 甲\n');writeFileSync(join(root,'甲','第1集.md'),'一');
+  utimesSync(join(root,'甲','第1集.md'),new Date(1_700_000_000_123.7),new Date(1_700_000_000_123.7));
+  assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,1);
+  assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,0,'a fractional file time does not count as a change');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
