@@ -555,6 +555,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-connector/invalid-response': {}
     'muse-connector/timeout': {}
     'muse-connector/unavailable': {}
+    'muse-connector/create-uncertain': {}
     'muse-admin/sign-in-required': {}
     'muse-admin/administrator-required': {}
     'muse-admin/console-unavailable': {}

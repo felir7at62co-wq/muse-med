@@ -46,6 +46,7 @@ const GUIDANCE: Record<MuseConnectorFailure, string> = {
   'invalid-response': '服务器返回了无法识别的结果。Muse 可能需要更新。',
   timeout: '请求超时，没有取到结果。稍后再试。',
   unavailable: '暂时连不上服务器。稍后再试。',
+  'create-uncertain': '上次建剧没有收到剧壳的结果，剧壳里可能已经有这部剧了，没有再建。',
 }
 
 function failed(error: unknown) {
