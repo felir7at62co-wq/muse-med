@@ -13,6 +13,8 @@ export interface HongguoDownloadConfig {
   taskDirectory?: string; taskMaxRecords?: number; taskMaxStateBytes?: number; taskPollIntervalMs?: number;
   taskControlWaitMs?: number; taskLockWaitMs?: number;
   quality?: '1080p' | '720p' | 'auto'; sdkMaxHeight?: number | null; sdkSourceBudgetMs?: number;
+  /** Most episodes one `danmaku` command reads, pages (about 30 s of playback each) read per episode, and episode-list pages read to find them. */
+  danmakuMaxEpisodes?: number; danmakuMaxPages?: number; danmakuCatalogPages?: number;
   /** `prefer` downloads through the Muse source service when it is signed in and answers, `only` never runs the local engine, `off` never asks the service. */
   remoteMode?: 'off' | 'prefer' | 'only';
   /** Use the service records for each request; `transcribe` accepts the service's small transcription copy. */

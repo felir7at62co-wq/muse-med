@@ -23,6 +23,7 @@ const ranges = {
   mediaBatchSize: [1, 5], mediaConnections: [1, 4], mediaConnectionLimit: [1, 32],
   mediaSegmentMinBytes: [65536, 1073741824],
   emptySourceCooldownMs: [1000, 600000], resumeSearchDepth: [0, 8], resumeSearchEntries: [1, 100000],
+  danmakuMaxEpisodes: [1, 50], danmakuMaxPages: [1, 200], danmakuCatalogPages: [1, 100],
 };
 const defaults = {
   maxMergeEpisodes: 1000, maxMergeBytes: 8589934592, mergeTimeoutMs: 7200000,
@@ -48,6 +49,7 @@ const defaults = {
   maxResponseBytes: 8388608, maxEpisodeBytes: 1073741824, maxSeries: 10, concurrency: 3, retries: 2,
   mediaProcessGraceMs: 1000,
   retryDelayMs: 1500, sourceRetries: 2, sourceRetryDelayMs: 2000, deferredSourceCooldownMs: 60000,
+  danmakuMaxEpisodes: 20, danmakuMaxPages: 20, danmakuCatalogPages: 20,
 };
 
 /** Resolve all settings before calls; optional credentials are read only via their environment variable name. */

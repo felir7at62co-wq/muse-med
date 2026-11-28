@@ -8,10 +8,11 @@ import { HongguoTasks } from './tasks.js';
 import { HongguoMerger } from './merger.js';
 import { validTaskId, validRunId } from './task-store.js';
 import { DownloadError, safeError } from './errors.js';
+import { readDanmaku } from './danmaku.js';
 
 export const name = 'muse-hongguo-cli';
 export const inject = ['cmdlineArgs', 'subprocess', 'sandboxPolicy'];
-const commands = ['info', 'download', 'jobs', 'list', 'status', 'pause', 'resume', 'cancel', 'retry', 'remove', 'merge'];
+const commands = ['info', 'download', 'danmaku', 'jobs', 'list', 'status', 'pause', 'resume', 'cancel', 'retry', 'remove', 'merge'];
 const controlCommands = new Set(['status', 'pause', 'resume', 'cancel', 'retry', 'remove']);
 const fail = message => { throw new DownloadError('invalid_arguments', message); };
 const help = `Usage: dsh --profile hongguo <command> [options]
@@ -19,6 +20,7 @@ const help = `Usage: dsh --profile hongguo <command> [options]
 Commands:
   info --series <id>                  inspect a catalog without downloading
   download --series <id>              download and wait; repeat --series for more titles
+  danmaku --series <id> -e <1,2>      read the danmaku of some episodes of one title
   jobs                               list tasks in this workspace
   status <task-id>                    inspect a task and its current run
   pause|cancel <task-id>              request a stop and report its acknowledgement
@@ -62,7 +64,7 @@ export function parseCliArguments(args) {
   } });
   if (values.help) return { command: 'help' };
   const command = positionals[0];
-  if (!commands.includes(command)) fail('Choose info, download, jobs, status, pause, resume, cancel, retry, remove or merge; use --help');
+  if (!commands.includes(command)) fail('Choose info, download, danmaku, jobs, status, pause, resume, cancel, retry, remove or merge; use --help');
   const control = controlCommands.has(command), taskBound = control || command === 'merge';
   if (positionals.length !== (taskBound ? 2 : 1)) fail(taskBound ? 'This command requires exactly one task ID' : 'Unexpected positional arguments');
   if (taskBound && !validTaskId(positionals[1])) fail('Task ID must be an ID returned by the task library');
@@ -71,6 +73,7 @@ export function parseCliArguments(args) {
   if (command === 'info' || command === 'download') { accepted.add('series'); accepted.add('source-mode'); }
   if (command === 'merge') for (const key of ['series', 'episodes', 'mode', 'output']) accepted.add(key);
   if (command === 'download') for (const key of ['episodes', 'quality', 'output']) accepted.add(key);
+  if (command === 'danmaku') for (const key of ['series', 'episodes']) accepted.add(key);
   if (command === 'pause' || command === 'cancel') for (const key of ['run-id', 'request-id']) accepted.add(key);
   if (Object.keys(values).some(key => !accepted.has(key))) fail('An option does not apply to this command');
   for (const key of ['owner-session', 'run-id', 'request-id', 'output']) {
@@ -87,6 +90,9 @@ export function parseCliArguments(args) {
     || !values.output.toLowerCase().endsWith('.mp4') || values.output.toLowerCase() === '.mp4')) fail('merge output must be a basename.mp4 inside the original checkpoint directory');
   const seriesIds = values.series;
   if (command === 'merge' && seriesIds !== undefined && (seriesIds.length !== 1 || !seriesIds[0].trim() || seriesIds[0].includes('\0'))) fail('merge accepts exactly one --series from the source task');
+  if (command === 'danmaku' && (seriesIds?.length !== 1 || !/^\d+$/.test(seriesIds[0]) || values.episodes === undefined)) {
+    fail('danmaku takes exactly one decimal --series and --episodes');
+  }
   if (command === 'info' || command === 'download') {
     if (!seriesIds?.length || new Set(seriesIds).size !== seriesIds.length
       || seriesIds.some(id => !id || id.includes('\0') || (sourceMode !== 'manifest' && !/^\d+$/.test(id)))) fail('Provide nonduplicate --series IDs; Hongguo IDs must be decimal strings');
@@ -102,7 +108,9 @@ export function parseCliArguments(args) {
     ...(episodes ? { episodes } : {}), ...(values.quality ? { quality: values.quality } : {}), ...(values.output ? { outputDir: values.output } : {}) };
   const merge = command === 'merge' ? { taskId: positionals[1], ...(seriesIds ? { seriesId: seriesIds[0] } : {}),
     ...(episodes ? { episodes } : {}), ...(values.mode ? { mode: values.mode } : {}), ...(values.output ? { outputFile: values.output } : {}) } : undefined;
+  const danmaku = command === 'danmaku' ? { seriesId: seriesIds[0], episodes } : undefined;
   return { command: command === 'jobs' ? 'list' : command, download, taskId: taskBound ? positionals[1] : undefined, ...(merge ? { merge } : {}),
+    ...(danmaku ? { danmaku } : {}),
     permissionMode, selectedOwnerSessionId: values['owner-session'], expectedRunId: values['run-id'], requestId: values['request-id'] };
 }
 
@@ -152,6 +160,7 @@ export async function executeCliCommand(request, client, tasks, caller, signal, 
     return merger.merge(request.merge, caller, signal);
   }
   if (request.command === 'info') return client.info(request.download, signal);
+  if (request.command === 'danmaku') return readDanmaku(request.danmaku, client.config, signal);
   if (request.command === 'download') return tasks.download(request.download, caller, { signal, onProgress });
   const args = { action: request.command, ...(request.taskId ? { taskId: request.taskId } : {}) };
   if (request.command === 'pause' || request.command === 'cancel') {
