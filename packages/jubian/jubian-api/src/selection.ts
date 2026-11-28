@@ -259,8 +259,14 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
     .map(marker => ({ name: markerLabel(audioNamesByKey.get(marker.key) ?? marker.name), key: markerLabel(marker.key) }))
   const promptKeys = markers.map(marker => marker.key)
     .filter(key => !preservedKeys.includes(key) && !audioNamesByKey.has(key))
-  if (promptKeys.join('\u0000') !== keys.join('\u0000')) {
-    throw new JubianError('INVALID_ARGUMENT', `PRE_PUT_MARKER_MISMATCH: prompt image keys=${JSON.stringify(promptKeys)}, selection keys=${JSON.stringify(keys)}; no PUT sent`)
+  const difference = promptKeys.findIndex((key, index) => key !== keys[index])
+  if (difference !== -1 || promptKeys.length !== keys.length) {
+    const index = difference === -1 ? promptKeys.length : difference
+    const expected = promptKeys[index] === undefined ? 'end of list' : JSON.stringify(promptKeys[index])
+    const actual = keys[index] === undefined ? 'end of list' : JSON.stringify(keys[index])
+    throw new JubianError('INVALID_ARGUMENT',
+      `PRE_PUT_MARKER_MISMATCH: prompt keys=${JSON.stringify(promptKeys)}, selection keys=${JSON.stringify(keys)}. `
+      + `Image selections must follow the keys’ first appearance in the saved prompt. At position ${index + 1}: expected ${expected}, received ${actual}; no PUT sent`)
   }
 
   const rowsByParent = new Map<string, Record<string, unknown>[]>()
