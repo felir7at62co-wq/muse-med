@@ -546,6 +546,42 @@ it('reports one unreadable returned baseline once instead of on every turn', asy
   expect(JSON.stringify(restored.messages.at(-1))).toContain('甲：证据就在这里，别再骗我。')
 })
 
+it('releases baselines while the ledger is over its size limit', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const canonical = await realpath(f.root)
+  const entry = (name: string) => ({ path: join(canonical, name), sha256: 'a'.repeat(64), text: '填充'.repeat(700), session: f.agent.id })
+  await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines: [entry('ep1.md'), entry('ep2.md')], reviews: {} }))
+  const limited = new ManuscriptRevisions(Config({ maxLedgerBytes: 4096 }))
+  await expect(limited.refresh(f.root, f.agent.id, signal)).rejects.toThrow(/MANUSCRIPT_LEDGER_SIZE: .*ledger\.json/u)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    unmatched: z.array(z.string()), retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    await limited.request({ action: 'release', source_paths: ['ep1.md', 'ep2.md'] }, f.agent, signal)))
+  expect(released.removed).toHaveLength(2)
+  expect(released.unmatched).toEqual([])
+  expect(released.retained.count).toBe(0)
+  expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines).toEqual([])
+})
+
+it('names the ledger file when a release cannot shrink it under the limit', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const baselines = [{ path: join(await realpath(f.root), 'ep1.md'), sha256: 'b'.repeat(64), text: '保留稿', session: f.agent.id }]
+  await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines, reviews: {}, archive: 'x'.repeat(4096) }))
+  const limited = new ManuscriptRevisions(Config({ maxLedgerBytes: 4096 }))
+  const error: unknown = await limited.request({ action: 'release', source_paths: ['ep1.md'] }, f.agent, signal)
+    .catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).message).toContain('MANUSCRIPT_LEDGER_SIZE')
+  expect((error as Error).message).toContain(ledgerPath)
+  expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines)
+    .toEqual(baselines)
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })

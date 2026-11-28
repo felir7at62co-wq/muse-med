@@ -245,7 +245,18 @@ function renderReview(review: Review, config: Config): string {
 export class ManuscriptRevisions {
   constructor(private readonly config: Config) {}
 
-  private async transact<T>(cwd: string, signal: AbortSignal, run: (ledger: Ledger) => T | Promise<T>): Promise<T> {
+  /**
+   * Read, mutate, and atomically rewrite the workspace ledger under its lock.
+   * An operation that only removes entries may read a ledger already over `maxLedgerBytes`; every
+   * other operation refuses it, and no operation writes a result that stays over the limit.
+   * @param cwd - Session workspace.
+   * @param signal - Operation cancellation.
+   * @param run - Mutation applied to the parsed ledger; its result reaches the caller after the write.
+   * @param policy - `shrinkable` admits an oversized read because the caller can only make the ledger smaller.
+   * @returns The mutation's result, after the ledger file is written.
+   */
+  private async transact<T>(cwd: string, signal: AbortSignal, run: (ledger: Ledger) => T | Promise<T>,
+    policy?: 'shrinkable'): Promise<T> {
     const directory = join(await realpath(cwd), '.muse', 'manuscript-revisions')
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const file = join(directory, 'ledger.json')
@@ -253,7 +264,11 @@ export class ManuscriptRevisions {
       signal.throwIfAborted()
       let ledger: Ledger
       try {
-        if ((await stat(file)).size > this.config.maxLedgerBytes) throw Error('MANUSCRIPT_LEDGER_SIZE: 保留记录过大。')
+        const size = (await stat(file)).size
+        if (size > this.config.maxLedgerBytes && policy !== 'shrinkable') {
+          throw Error(`MANUSCRIPT_LEDGER_SIZE: 保留记录 ${size} 字节，超过上限 ${this.config.maxLedgerBytes} 字节；`
+            + `${file} 未改写。先释放不再需要的交付基线（manuscript_revision release），仍超限时需人工清理该文件。`)
+        }
         ledger = ledgerSchema.parse(JSON.parse(await readFile(file, { signal, encoding: 'utf8' })))
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
@@ -262,7 +277,11 @@ export class ManuscriptRevisions {
       const before = JSON.stringify(ledger)
       const result = await run(ledger)
       const after = JSON.stringify(ledger)
-      if (Buffer.byteLength(after) > this.config.maxLedgerBytes) throw Error('MANUSCRIPT_LEDGER_SIZE: 保留记录过大，未清理已有保护。')
+      const afterBytes = Buffer.byteLength(after)
+      if (afterBytes > this.config.maxLedgerBytes) {
+        throw Error(`MANUSCRIPT_LEDGER_SIZE: 本次改动后 ${afterBytes} 字节，仍超过上限 ${this.config.maxLedgerBytes} 字节；`
+          + `${file} 未改写，需人工清理该文件（release 只能移除交付基线）。`)
+      }
       signal.throwIfAborted()
       if (before !== after) await writeFileAtomic(file, `${after}\n`, { mode: 0o600, dirMode: 0o700 })
       return result
@@ -462,7 +481,7 @@ export class ManuscriptRevisions {
         return { state: 'released', removed, sessions, unmatched, retained: { count: kept.length, max: this.config.maxDocuments },
           notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。'
             + (foreign.size ? '其他会话交付的同名基线仍保留；确需释放时显式设 all_sessions: true。' : '') }
-      }))
+      }, 'shrinkable'))
     }
     return this.transact(cwd, signal, async (ledger) => {
       if (args.action === 'compare') {
