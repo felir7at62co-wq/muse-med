@@ -57,3 +57,10 @@
 - `r40-build.sh` 在 r38 发布版（全是实文件）的副本上，从脚本里写定的 `main` 提交构建 `<发布根目录>/20261127-r40`；写入目标解析到新目录之外或是链接时就停止。
 - `make-models-1128.py`（root）写出模型目录 `models-1128`：在 `models-1126` 的基础上加 `deepseek-v4.1-flash-abliterated`、`kimi-k3.1-pro` 和 `kimi-k3.1-pro-highspeed`。只打印 ID、数量和摘要。
 - `r40.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after` 和 `undo` 几种模式。试跑用单独的 `muse-r40-staging.service`，监听 `127.0.0.1:19395`，有自己的测试账号和目录。没有通过的 `stage-check` 记录时 `activate` 拒绝执行；它只重启一次，健康检查失败就回到上一发布版；`undo` 删除 r40 的 drop-in 并重启一次。
+
+## r41 发布脚本
+
+2026-11-28 的 r41 发布保留 r40 的 drop-in，只在它后面加一个 drop-in：改发布版路径，并用 `LoadCredential=` 把连接器钥匙文件交给网关。它的服务器脚本放在 [`r41-20261128/`](r41-20261128/)；提交、路径和 drop-in 名称都按那次发布写死在脚本里。
+
+- `r41-build.sh` 在线上 r40 发布版的副本上，从脚本里写定的 `main` 提交构建 `<发布根目录>/20261128-r41`，写入路径检查和 r40 的构建一样。
+- `r41.py`（root）的模式和 r40 相同。`check` 和 `activate` 只用 `lstat` 看 `/etc/muse/connector.key`（root:root、0600、大小能装下 32 字节钥匙），从不打开它；不符合时 `activate` 拒绝执行。`stage` 给试跑单元一把自己的临时钥匙。`stage-check` 多查连接器状态、用假 token 测真实的 nexus 和剧壳、过期、剧本直链限制、调用记录、静态加密、删除，以及上游拒绝时带原因并写进日志。`undo` 删掉 r41 的 drop-in，回到 r40。

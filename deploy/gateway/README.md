@@ -57,3 +57,10 @@ The r40 release of 2026-11-28 changed more than the two directories the drivers 
 - `r40-build.sh` builds `<release root>/20261127-r40` from the `main` commit fixed in the script on a copy of the r38 release, whose files are real files, and stops when a write target resolves outside the new directory or is a link.
 - `make-models-1128.py` (root) writes the model directory `models-1128`: `models-1126` plus `deepseek-v4.1-flash-abliterated`, `kimi-k3.1-pro` and `kimi-k3.1-pro-highspeed`. It prints ids, counts and digests only.
 - `r40.py` (root) has the modes `check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after` and `undo`. Staging runs `muse-r40-staging.service` on `127.0.0.1:19395` with its own test account and directory. `activate` refuses without a passing `stage-check` record, restarts once and returns to the previous release when the health check fails; `undo` removes the r40 drop-in and restarts once.
+
+## Release r41 scripts
+
+The r41 release of 2026-11-28 keeps r40's drop-in and adds one drop-in after it that changes the release path and hands the connector key file to the gateway through `LoadCredential=`. Its server scripts are in [`r41-20261128/`](r41-20261128/); the commit, paths and drop-in name are fixed in them for that release.
+
+- `r41-build.sh` builds `<release root>/20261128-r41` from the `main` commit fixed in the script on a copy of the live r40 release, with the same write-path guard as r40's build.
+- `r41.py` (root) has r40's modes. `check` and `activate` look at `/etc/muse/connector.key` with `lstat` only (root:root, 0600, a size that can hold a 32-byte key) and never open it; `activate` refuses until it is right. `stage` gives the staging unit its own temporary key. `stage-check` adds connector states, a fake token tested against the real nexus and 剧壳, expiry, the script-link guard, call records, sealing at rest, delete, and an upstream refusal answered with its reason and logged. `undo` removes r41's drop-in and returns to r40.
