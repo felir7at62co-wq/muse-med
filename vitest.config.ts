@@ -139,6 +139,8 @@ const testIncludes = [
   'apps/*/tests/**/*.spec.{ts,tsx}',
   'scripts/**/*.spec.ts',
   'website/tests/**/*.spec.ts',
+  // The edit card's own logic, which the Desktop Host serves as a built bundle.
+  'integrations/muse-cut/test/**/*.test.mjs',
 ]
 
 // The instrumented coverage gate sets this env; the exempt heavy suites then

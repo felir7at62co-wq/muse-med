@@ -1,6 +1,6 @@
-// Following the jobs that make new versions of shots. Run with: node --test
+// Following the jobs that make new versions of shots. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { Cut } from '../src/cut.ts'
 import { Regenerations } from '../src/regeneration.ts'
 

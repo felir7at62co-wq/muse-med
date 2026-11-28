@@ -24,8 +24,13 @@ interface Entry {
 
 const byDirection = (prefix: string) => (direction: Direction): string => `${prefix}${direction}`
 
+/** OpenChatCut's visual transition types. */
+export type TransitionKind = 'cross-dissolve' | 'dip-to-black' | 'flash' | 'dip-to-color' | 'soft-wipe' | 'clean-line-wipe' | 'whip-pan'
+  | 'circle-wipe' | 'anticipation-zoom' | 'organic-dissolve' | 'glitch-cut' | 'luma-blend' | 'page-curl' | 'rack-focus' | 'impact-shake'
+  | 'radial-blur' | 'custom-shader'
+
 /** OpenChatCut's visual transition types, and what renders each. */
-export const TRANSITIONS: Readonly<Record<string, Entry>> = {
+export const TRANSITIONS: Readonly<Record<TransitionKind, Entry>> = {
   'cross-dissolve': { xfade: 'fade', fit: 'exact', label: '叠化' },
   'dip-to-black': { xfade: 'fadeblack', fit: 'exact', label: '闪黑' },
   flash: { xfade: 'fadewhite', fit: 'exact', label: '闪白' },
@@ -52,17 +57,26 @@ export const TRANSITIONS: Readonly<Record<string, Entry>> = {
  * @returns The `xfade` name, how close it is, and what the look loses.
  */
 export function xfadeFor(type: string, direction: Direction = 'left'): { name: string; fit: Fit; drops?: string } {
-  const entry = TRANSITIONS[type] ?? TRANSITIONS['custom-shader']
-  const name = typeof entry?.xfade === 'function' ? entry.xfade(direction) : (entry?.xfade ?? 'fade')
-  return { name, fit: entry?.fit ?? 'fallback', ...(entry?.drops === undefined ? {} : { drops: entry.drops }) }
+  const entry = isTransitionKind(type) ? TRANSITIONS[type] : TRANSITIONS['custom-shader']
+  const name = typeof entry.xfade === 'function' ? entry.xfade(direction) : entry.xfade
+  return { name, fit: entry.fit, ...(entry.drops === undefined ? {} : { drops: entry.drops }) }
+}
+
+/**
+ * Whether a type read from a saved cut is one of OpenChatCut's transition types.
+ * @param type - The type as saved.
+ * @returns True for a type of {@link TRANSITIONS}, and never for a property every object has.
+ */
+export function isTransitionKind(type: string): type is TransitionKind {
+  return Object.hasOwn(TRANSITIONS, type)
 }
 
 /**
  * The types the card offers, with their labels.
  * @returns Pairs of type and label, for the types Muse renders itself.
  */
-export function offeredTransitions(): [string, string][] {
-  return Object.entries(TRANSITIONS).flatMap(([type, entry]) => (entry.label === undefined ? [] : [[type, entry.label] as [string, string]]))
+export function offeredTransitions(): [TransitionKind, string][] {
+  return Object.entries(TRANSITIONS).flatMap(([type, entry]): [TransitionKind, string][] => (entry.label === undefined || !isTransitionKind(type) ? [] : [[type, entry.label]]))
 }
 
 /** The look of the two pictures at one moment of a transition. */

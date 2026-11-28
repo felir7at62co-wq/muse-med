@@ -8,10 +8,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
-import { baseSegmentId, closedAt, cutOf, episodeFromMs, pictureItems, placeCues, playedOf } from './cut.ts'
+import { closedAt, cutOf, pictureItems, placeCues, playedOf, segmentOfClip, versionPlacements } from './cut.ts'
 import type { Cue, CutState, StateLike } from './cut.ts'
-import { FPS, docOf, segmentsOfEpisode } from './episode.ts'
-import type { EpisodeData } from './episode.ts'
+import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
+import type { EpisodeData, LeftCut } from './episode.ts'
 import { SequencePlayer } from './player.ts'
 import { offeredTransitions } from './transitions.ts'
 
@@ -42,9 +42,10 @@ interface Commands {
   addTransition(incomingItemId: string, type: string): string
   setTransition(id: string, patch: Record<string, unknown>): void
   removeTransition(id: string): void
-  relinkTimelineItem(id: string, next: { src: string; name: string; kind: string }): unknown
+  /** `durationInFrames` is the length of the new file, which the editor keeps the clip within. */
+  relinkTimelineItem(id: string, next: { src: string; name: string; kind: string; durationInFrames: number }): unknown
   updateItemProps(id: string, patch: Record<string, unknown>): void
-  setItemTiming(id: string, timing: { srcInFrame?: number }): void
+  setItemTiming(id: string, timing: { srcInFrame?: number; durationInFrames?: number }): void
 }
 interface EditorLike { readonly state: StateLike & { readonly selectedId: string | null }; readonly commands: Commands }
 
@@ -61,8 +62,8 @@ function Making({ episode }: { episode: EpisodeData }): React.JSX.Element {
   return <div className="ec-making"><div className="ec-bigwrap"><div className="ec-big" style={{ '--p': episode.progress ?? 0 } as React.CSSProperties} /><b>{episode.state === 'make' ? `${String(episode.progress ?? 0)}%` : ''}</b></div></div>
 }
 
-function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): React.JSX.Element {
-  const editor = useEditor(useMemo(() => docOf(episode), [])) as unknown as EditorLike
+function Edit({ episode, host, onCut }: { episode: EpisodeData; host: CardHost; onCut: (cut: CutState) => void }): React.JSX.Element {
+  const editor: EditorLike = useEditor(useMemo(() => docOf(episode), []))
   const player = useMemo(() => new SequencePlayer(), [])
   const playerRef = useRef(player)
   const stage = useRef<HTMLDivElement>(null)
@@ -110,6 +111,7 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
   const unsaved = useRef<CutState | undefined>(undefined)
   const savedKey = useRef<string | undefined>(undefined)
   useEffect(() => {
+    onCut(cut)
     const key = JSON.stringify(cut)
     if (savedKey.current === undefined) { savedKey.current = key; return undefined }
     if (key === savedKey.current) { unsaved.current = undefined; return undefined }
@@ -120,7 +122,7 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
   useEffect(() => () => {
     if (unsaved.current !== undefined) host.save?.(unsaved.current)
   }, [])
-  // A regenerated segment replaces the picture of its clips in place; the edits around it stay.
+  // A regenerated segment replaces the picture of its clips in place; the edits around it stay, and a new file of another length is fitted.
   const applied = useRef(new Set<string>())
   useEffect(() => {
     for (const [segment, version] of Object.entries(episode.versions ?? {})) {
@@ -128,26 +130,27 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
       if (applied.current.has(key)) continue
       applied.current.add(key)
       const fromMs = segmentsOfEpisode(episode).find(item => item.id === segment)?.fromMs ?? 0
-      for (const item of state.items.filter(other => baseSegmentId(other.id) === segment)) {
-        // A clip that already plays this version (a cut that was saved and restored) is left as it is; moving it again would shift its start.
-        if (item.src === version.src) continue
-        // Where the clip starts on the clock of the episode, whichever file it played until now; in the new file that clock starts at the segment.
-        const onEpisode = episodeFromMs(item, FPS)
-        editor.commands.relinkTimelineItem(item.id, { src: version.src, name: version.src.split('/').pop() ?? version.src, kind: item.kind })
-        editor.commands.updateItemProps(item.id, { epBaseMs: fromMs })
-        editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, Math.round((onEpisode - fromMs) * FPS / 1000)) })
+      for (const placement of versionPlacements(state.items, { id: segment, fromMs, src: version.src, ms: version.ms }, FPS)) {
+        const kind = state.items.find(item => item.id === placement.id)?.kind ?? 'video'
+        editor.commands.relinkTimelineItem(placement.id, { src: placement.src, name: placement.src.split('/').pop() ?? placement.src, kind, durationInFrames: placement.sourceFrames })
+        editor.commands.updateItemProps(placement.id, { epBaseMs: placement.epBaseMs })
+        editor.commands.setItemTiming(placement.id, { srcInFrame: placement.srcInFrame, durationInFrames: placement.durationInFrames })
       }
     }
   }, [episode.versions])
 
   const segments = segmentsOfEpisode(episode)
   const pictures = pictureItems(state)
-  const selected = state.selectedId === null ? undefined : pictures.find(item => item.id === state.selectedId || `${item.id}~a` === state.selectedId)
-  const chosen = selected === undefined ? undefined : segments.find(segment => segment.id === baseSegmentId(selected.id))
+  // A clip of the audio track selects the picture that plays beside it.
+  const selectedItem = state.selectedId === null ? undefined : state.items.find(item => item.id === state.selectedId)
+  const selected = selectedItem === undefined ? undefined : pictures.find(item => item.id === selectedItem.id) ?? pictures.find(item => item.startFrame === selectedItem.startFrame)
+  const chosen = selected === undefined ? undefined : segments.find(segment => segment.id === segmentOfClip(selected))
   const busy = chosen !== undefined && (episode.busy ?? []).includes(chosen.id)
-  const request: RegenerateRequest | undefined = chosen === undefined || selected === undefined
+  // The new video replaces the whole segment from its start, so it is asked for at the length of the segment; the clips of the
+  // segment then keep their trims in it.
+  const request: RegenerateRequest | undefined = chosen === undefined
     ? undefined
-    : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map(shot => shot.id), fromMs: chosen.fromMs, ms: Math.round(selected.durationInFrames * 1000 / FPS) }
+    : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map(shot => shot.id), fromMs: chosen.fromMs, ms: chosen.ms }
   const position = selected === undefined ? -1 : pictures.indexOf(selected)
   const into = selected === undefined ? undefined : (state.transitions ?? []).find(transition => transition.incomingItemId === selected.id)
 
@@ -213,6 +216,9 @@ export function Card({ episodes, host }: { episodes: readonly EpisodeData[]; hos
   const listed = episodes.filter(item => item.state !== 'wait')
   const [chosen, setChosen] = useState<number | undefined>(undefined)
   const episode = listed.find(item => item.number === chosen) ?? listed.find(item => item.state === 'done') ?? listed[0]
+  // Where each episode was left: going back to one starts from there, not from the cut the page last read, which can be older
+  // than the edits this card saves a moment after they are made.
+  const left = useRef(new Map<number, LeftCut>())
   return <section className="ec" tabIndex={-1}>
     <nav className="ec-eps" aria-label="集">
       {listed.map(item => <button key={item.number} type="button" className={`ec-ep${item.number === episode?.number ? ' on' : ''}`} onClick={() => { setChosen(item.number) }}>
@@ -220,6 +226,7 @@ export function Card({ episodes, host }: { episodes: readonly EpisodeData[]; hos
         <span className="ec-st">{item.state === 'done' ? <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.500 10.500 3.600 3.500 7.400-8" /></svg> : <Ring percent={item.progress ?? 0} />}</span>
       </button>)}
     </nav>
-    {episode === undefined ? null : episode.state === 'done' ? <Edit key={`${String(episode.number)}:${String(episode.epoch ?? 0)}`} episode={episode} host={host} /> : <div className="ec-pane"><div className="ec-top"><h1>{`第 ${String(episode.number)} 集`}</h1></div><Making episode={episode} /></div>}
+    {episode === undefined ? null : episode.state === 'done' ? <Edit key={`${String(episode.number)}:${String(episode.epoch ?? 0)}`} episode={reopened(episode, left.current.get(episode.number))} host={host}
+      onCut={(cut) => { left.current.set(episode.number, { epoch: episode.epoch ?? 0, cut }) }} /> : <div className="ec-pane"><div className="ec-top"><h1>{`第 ${String(episode.number)} 集`}</h1></div><Making episode={episode} /></div>}
   </section>
 }

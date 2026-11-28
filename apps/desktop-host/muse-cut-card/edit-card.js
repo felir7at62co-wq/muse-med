@@ -27902,12 +27902,15 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "custom-shader": { xfade: "fade", fit: "fallback", drops: "the custom shader" }
   };
   function xfadeFor(type, direction = "left") {
-    const entry = TRANSITIONS[type] ?? TRANSITIONS["custom-shader"];
-    const name = typeof entry?.xfade === "function" ? entry.xfade(direction) : entry?.xfade ?? "fade";
-    return { name, fit: entry?.fit ?? "fallback", ...entry?.drops === void 0 ? {} : { drops: entry.drops } };
+    const entry = isTransitionKind(type) ? TRANSITIONS[type] : TRANSITIONS["custom-shader"];
+    const name = typeof entry.xfade === "function" ? entry.xfade(direction) : entry.xfade;
+    return { name, fit: entry.fit, ...entry.drops === void 0 ? {} : { drops: entry.drops } };
+  }
+  function isTransitionKind(type) {
+    return Object.hasOwn(TRANSITIONS, type);
   }
   function offeredTransitions() {
-    return Object.entries(TRANSITIONS).flatMap(([type, entry]) => entry.label === void 0 ? [] : [[type, entry.label]]);
+    return Object.entries(TRANSITIONS).flatMap(([type, entry]) => entry.label === void 0 || !isTransitionKind(type) ? [] : [[type, entry.label]]);
   }
   var clamp = (value) => Math.min(1, Math.max(0, value));
   function lookAt(xfade, progress) {
@@ -27936,7 +27939,20 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   // cut.ts
   var toMs = (frames2, fps) => Math.round(frames2 * 1e3 / fps);
   function baseSegmentId(itemId) {
-    return itemId.replace(/~a$/u, "").replace(/~\d+$/u, "");
+    return itemId.replace(/~a$/u, "");
+  }
+  function segmentOfClip(item) {
+    const segment = item.props?.["segment"];
+    return typeof segment === "string" && segment !== "" ? segment : baseSegmentId(item.id);
+  }
+  function versionPlacements(items, segment, fps) {
+    const sourceFrames = Math.max(1, Math.floor(segment.ms * fps / 1e3));
+    return items.filter((item) => segmentOfClip(item) === segment.id && item.src !== segment.src).map((item) => {
+      const wanted = Math.max(0, Math.round((episodeFromMs(item, fps) - segment.fromMs) * fps / 1e3));
+      const durationInFrames = Math.min(item.durationInFrames, sourceFrames);
+      const srcInFrame = Math.min(wanted, sourceFrames - durationInFrames);
+      return { id: item.id, src: segment.src, sourceFrames, epBaseMs: segment.fromMs, srcInFrame, durationInFrames };
+    });
   }
   function pictureItems(state) {
     return state.items.filter((item) => item.track === "V1" && item.kind === "video").toSorted((left, right) => left.startFrame - right.startFrame);
@@ -27995,7 +28011,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const volumeOf = (item) => state.items.find((other) => other.track === "A1" && other.startFrame === item.startFrame)?.volume ?? 1;
     const segments = items.map((item, index) => ({
       id: item.id,
-      segment: baseSegmentId(item.id),
+      segment: segmentOfClip(item),
       src: item.src ?? "",
       srcInMs: toMs(item.srcInFrame ?? 0, state.fps),
       srcOutMs: toMs((item.srcInFrame ?? 0) + item.durationInFrames, state.fps),
@@ -28095,7 +28111,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         durationInFrames,
         startFrame: start,
         volume: 1,
-        props: { epBaseMs: episode.versions?.[segment.id] === void 0 ? 0 : segment.fromMs }
+        props: { epBaseMs: episode.versions?.[segment.id] === void 0 ? 0 : segment.fromMs, segment: segment.id }
       };
       start += durationInFrames;
       return [{ ...base, id: segment.id, track: "V1", kind: "video" }, { ...base, id: `${segment.id}~a`, track: "A1", kind: "audio" }];
@@ -28160,22 +28176,29 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         durationInFrames,
         startFrame: start,
         volume: segment.volume,
-        props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs) }
+        props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs), segment: segment.segment ?? segment.id.replace(/~a$/u, "") }
       };
       start += durationInFrames;
       return [{ ...base, id: segment.id, track: "V1", kind: "video" }, { ...base, id: `${segment.id}~a`, track: "A1", kind: "audio" }];
     });
     const ids = new Set(saved.segments.map((segment) => segment.id));
-    const transitions = saved.transitions.filter((transition) => ids.has(transition.from) && ids.has(transition.to)).map((transition, index) => ({
-      id: `t${String(index + 1)}`,
-      type: transition.type,
-      durationInFrames: frames(transition.ms),
-      outgoingItemId: transition.from,
-      incomingItemId: transition.to,
-      trackId: "V1",
-      direction: transition.direction
-    }));
+    const transitions = saved.transitions.flatMap((transition, index) => {
+      const type = transition.type;
+      if (!ids.has(transition.from) || !ids.has(transition.to) || !isTransitionKind(type)) return [];
+      return [{
+        id: `t${String(index + 1)}`,
+        type,
+        durationInFrames: frames(transition.ms),
+        outgoingItemId: transition.from,
+        incomingItemId: transition.to,
+        trackId: "V1",
+        direction: transition.direction
+      }];
+    });
     return projectOf(episode, items, assets, transitions);
+  }
+  function reopened(episode, left) {
+    return left !== void 0 && left.epoch === (episode.epoch ?? 0) ? { ...episode, cut: left.cut } : episode;
   }
 
   // player.ts
@@ -28418,7 +28441,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: episode.state === "make" ? `${String(episode.progress ?? 0)}%` : "" })
     ] }) });
   }
-  function Edit({ episode, host }) {
+  function Edit({ episode, host, onCut }) {
     const editor = useEditor((0, import_react22.useMemo)(() => docOf(episode), []));
     const player = (0, import_react22.useMemo)(() => new SequencePlayer(), []);
     const playerRef = (0, import_react22.useRef)(player);
@@ -28468,6 +28491,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const unsaved = (0, import_react22.useRef)(void 0);
     const savedKey = (0, import_react22.useRef)(void 0);
     (0, import_react22.useEffect)(() => {
+      onCut(cut);
       const key = JSON.stringify(cut);
       if (savedKey.current === void 0) {
         savedKey.current = key;
@@ -28497,21 +28521,21 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         if (applied.current.has(key)) continue;
         applied.current.add(key);
         const fromMs = segmentsOfEpisode(episode).find((item) => item.id === segment)?.fromMs ?? 0;
-        for (const item of state.items.filter((other) => baseSegmentId(other.id) === segment)) {
-          if (item.src === version.src) continue;
-          const onEpisode = episodeFromMs(item, FPS);
-          editor.commands.relinkTimelineItem(item.id, { src: version.src, name: version.src.split("/").pop() ?? version.src, kind: item.kind });
-          editor.commands.updateItemProps(item.id, { epBaseMs: fromMs });
-          editor.commands.setItemTiming(item.id, { srcInFrame: Math.max(0, Math.round((onEpisode - fromMs) * FPS / 1e3)) });
+        for (const placement of versionPlacements(state.items, { id: segment, fromMs, src: version.src, ms: version.ms }, FPS)) {
+          const kind = state.items.find((item) => item.id === placement.id)?.kind ?? "video";
+          editor.commands.relinkTimelineItem(placement.id, { src: placement.src, name: placement.src.split("/").pop() ?? placement.src, kind, durationInFrames: placement.sourceFrames });
+          editor.commands.updateItemProps(placement.id, { epBaseMs: placement.epBaseMs });
+          editor.commands.setItemTiming(placement.id, { srcInFrame: placement.srcInFrame, durationInFrames: placement.durationInFrames });
         }
       }
     }, [episode.versions]);
     const segments = segmentsOfEpisode(episode);
     const pictures = pictureItems(state);
-    const selected = state.selectedId === null ? void 0 : pictures.find((item) => item.id === state.selectedId || `${item.id}~a` === state.selectedId);
-    const chosen = selected === void 0 ? void 0 : segments.find((segment) => segment.id === baseSegmentId(selected.id));
+    const selectedItem = state.selectedId === null ? void 0 : state.items.find((item) => item.id === state.selectedId);
+    const selected = selectedItem === void 0 ? void 0 : pictures.find((item) => item.id === selectedItem.id) ?? pictures.find((item) => item.startFrame === selectedItem.startFrame);
+    const chosen = selected === void 0 ? void 0 : segments.find((segment) => segment.id === segmentOfClip(selected));
     const busy = chosen !== void 0 && (episode.busy ?? []).includes(chosen.id);
-    const request = chosen === void 0 || selected === void 0 ? void 0 : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map((shot) => shot.id), fromMs: chosen.fromMs, ms: Math.round(selected.durationInFrames * 1e3 / FPS) };
+    const request = chosen === void 0 ? void 0 : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map((shot) => shot.id), fromMs: chosen.fromMs, ms: chosen.ms };
     const position = selected === void 0 ? -1 : pictures.indexOf(selected);
     const into = selected === void 0 ? void 0 : (state.transitions ?? []).find((transition) => transition.incomingItemId === selected.id);
     const setTransition = (type) => {
@@ -28600,6 +28624,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const listed = episodes.filter((item) => item.state !== "wait");
     const [chosen, setChosen] = (0, import_react22.useState)(void 0);
     const episode = listed.find((item) => item.number === chosen) ?? listed.find((item) => item.state === "done") ?? listed[0];
+    const left = (0, import_react22.useRef)(/* @__PURE__ */ new Map());
     return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("section", { className: "ec", tabIndex: -1, children: [
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("nav", { className: "ec-eps", "aria-label": "\u96C6", children: listed.map((item) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: `ec-ep${item.number === episode?.number ? " on" : ""}`, onClick: () => {
         setChosen(item.number);
@@ -28607,7 +28632,17 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `\u7B2C ${String(item.number)} \u96C6` }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "m4.500 10.500 3.600 3.500 7.400-8" }) }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: item.progress ?? 0 }) })
       ] }, item.number)) }),
-      episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Edit, { episode, host }, `${String(episode.number)}:${String(episode.epoch ?? 0)}`) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
+      episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        Edit,
+        {
+          episode: reopened(episode, left.current.get(episode.number)),
+          host,
+          onCut: (cut) => {
+            left.current.set(episode.number, { epoch: episode.epoch ?? 0, cut });
+          }
+        },
+        `${String(episode.number)}:${String(episode.epoch ?? 0)}`
+      ) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-top", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: `\u7B2C ${String(episode.number)} \u96C6` }) }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Making, { episode })
       ] })

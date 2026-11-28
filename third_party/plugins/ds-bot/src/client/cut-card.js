@@ -3,7 +3,7 @@
 // /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports
 // through /api/muse-cut/export, plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 
 export { CUT_TOOL }
 
@@ -35,6 +35,9 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   const epochs = new Map()
   const pending = new Map()
   const saving = new Set()
+  // The last cut this card handed over for each episode: a card that is made again (the frame moved in the page) starts the
+  // episode from it, not from the last list of the host, which may come from before the save.
+  const own = new Map()
   let stopped = false
   let timer
   let card
@@ -44,6 +47,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   const idle = async (episode) => { while (saving.has(episode)) await new Promise(resolve => setTimeout(resolve, 20)) }
   // The cut on disk is newer than the one the card started from: the card takes it and says so.
   const takeNewer = (episode, answer) => {
+    own.delete(episode)
     known.set(episode, answer.revision ?? 0)
     epochs.set(episode, (epochs.get(episode) ?? 0) + 1)
     latest = latest.map(item => (item.number === episode ? { ...item, cut: answer.cut ?? undefined } : item))
@@ -52,6 +56,8 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   }
   // Saves of one episode go one after the other, each from the revision the one before made; edits that wait are merged into the last.
   const queueSave = (cut) => {
+    own.set(cut.episode, wireCut(cut))
+    latest = withOwnCuts(latest, own, known).episodes
     pending.set(cut.episode, cut)
     if (saving.has(cut.episode)) return
     saving.add(cut.episode)
@@ -80,6 +86,8 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     },
     save: queueSave,
     export: (cut) => {
+      own.set(cut.episode, wireCut(cut))
+      latest = withOwnCuts(latest, own, known).episodes
       note('正在导出…')
       void idle(cut.episode).then(() => post('api/muse-cut/export', sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
         if (answer.conflict === true) takeNewer(cut.episode, answer)
@@ -91,6 +99,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     },
     reset: (episode) => {
       pending.delete(episode)
+      own.delete(episode)
       void idle(episode).then(() => post('api/muse-cut/reset', sessionBody({ episode }))).then((answer) => {
         if (answer.error !== undefined) { note(`没能重新开始：${answer.error}`); return }
         known.set(episode, 0)
@@ -105,8 +114,10 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), { credentials: 'same-origin' })
       if (!response.ok) throw new Error(`${response.status}`)
       const body = await response.json()
-      latest = body.episodes
-      for (const episode of latest) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
+      for (const episode of body.episodes) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
+      const merged = withOwnCuts(body.episodes, own, known)
+      for (const number of merged.superseded) own.delete(number)
+      latest = merged.episodes
       if (!stopped) show()
     } catch (error) {
       if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`)

@@ -1,8 +1,9 @@
-// The state of an edited episode and the transitions Muse renders itself. Run with: node --test
+// The state of an edited episode and the transitions Muse renders itself. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { baseSegmentId, closedAt, cutOf, episodeFromMs, placeCues, playedOf } from '../card/cut.ts'
-import { docOf } from '../card/episode.ts'
+import { test } from 'vitest'
+import { closedAt, cutOf, episodeFromMs, placeCues, playedOf, segmentOfClip, versionPlacements } from '../card/cut.ts'
+import { docOf, reopened } from '../card/episode.ts'
+import { splitTimelineItem } from '../../../third_party/openchatcut-card/src/editor/reducerOverwrite.ts'
 import { TRANSITIONS, lookAt, offeredTransitions, xfadeFor } from '../card/transitions.ts'
 import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
 
@@ -104,10 +105,64 @@ test('a regenerated clip keeps its place on the episode clock', () => {
   assert.equal(episodeFromMs({ ...item, srcInFrame: 30 }, 30), 5500, 'trimming a second off its start moves its place on the clock by a second')
 })
 
-test('a clip split in two keeps the segment of the production', () => {
-  assert.equal(baseSegmentId('seg:s3~2'), 'seg:s3')
-  assert.equal(baseSegmentId('seg:s3~a'), 'seg:s3')
-  assert.equal(baseSegmentId('seg:s3'), 'seg:s3')
+test('a clip split in two by the timeline keeps the segment of the production in both halves, and so does a restored cut', () => {
+  const state = stateOf()
+  const clip = state.items.find(item => item.id === 'seg:s3')
+  // The timeline gives the new half an id of its own; the props it copies to both halves name the segment.
+  const [left, right] = splitTimelineItem(state, clip, clip.startFrame + 60, 'item_7f3a')
+  assert.equal(right.id, 'item_7f3a')
+  assert.deepEqual([segmentOfClip(left), segmentOfClip(right)], ['seg:s3', 'seg:s3'])
+  assert.equal(segmentOfClip(state.items.find(item => item.id === 'seg:s3~a')), 'seg:s3')
+  const split = { ...state, items: state.items.flatMap(item => (item.id === clip.id ? [left, right] : [item])) }
+  const cut = cutOf(3, split, cues)
+  assert.deepEqual(cut.segments.map(segment => [segment.id, segment.segment]), [['seg:s1', 'seg:s1'], ['seg:s3', 'seg:s3'], ['item_7f3a', 'seg:s3'], ['seg:s4', 'seg:s4']])
+  const restored = docOf({ ...episode, cut }).timelines[0].items
+  assert.deepEqual(restored.filter(item => item.track === 'V1').map(segmentOfClip), ['seg:s1', 'seg:s3', 'seg:s3', 'seg:s4'])
+  // A clip made before the card kept the segment in its props is named by its id.
+  assert.equal(segmentOfClip({ id: 'seg:s9~a' }), 'seg:s9')
+})
+
+test('a new video of a segment plays in its clips from where each clip starts in the segment, fitted to the length of the video', () => {
+  const at = (frames, from, src = 'file:///e3.mp4') => ({ id: `c${String(frames)}`, track: 'V1', kind: 'video', startFrame: 0, durationInFrames: frames, srcInFrame: from, src, props: { segment: 'seg:s3', epBaseMs: 0 } })
+  // The segment starts 4.5 s into the episode and is 5 s long.
+  const place = (item, ms) => versionPlacements([item], { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms }, 30)[0]
+  // Untrimmed, and a new video of the same length: it plays from the start.
+  assert.deepEqual(place(at(150, 135), 5000), { id: 'c150', src: 'file:///new.mp4', sourceFrames: 150, epBaseMs: 4500, srcInFrame: 0, durationInFrames: 150 })
+  // Three seconds trimmed off its start: it plays from three seconds into the new video.
+  assert.equal(place(at(60, 225), 5000).srcInFrame, 90)
+  // The new video is shorter than the rest of the clip: the clip moves back so it ends with the video.
+  assert.deepEqual([place(at(60, 225), 2500).srcInFrame, place(at(60, 225), 2500).durationInFrames], [15, 60])
+  // The new video is shorter than the whole clip: the clip is shortened to it.
+  assert.deepEqual([place(at(150, 135), 4000).srcInFrame, place(at(150, 135), 4000).durationInFrames], [0, 120])
+  // A longer new video leaves the clip as long as it was.
+  assert.deepEqual([place(at(60, 225), 9000).srcInFrame, place(at(60, 225), 9000).durationInFrames], [90, 60])
+  // Its place on the clock of the episode stays where it was, so its subtitle lines stay with it.
+  const moved = { ...at(60, 225), src: 'file:///new.mp4', props: { segment: 'seg:s3', epBaseMs: 4500 }, srcInFrame: place(at(60, 225), 5000).srcInFrame }
+  assert.equal(episodeFromMs(moved, 30), episodeFromMs(at(60, 225), 30))
+})
+
+test('a clip that already plays the new video of its segment, as a restored cut does, is not moved again', () => {
+  const regenerated = { ...episode, versions: { 'seg:s3': { src: 'file:///new.mp4', ms: 5000 } } }
+  const items = docOf(regenerated).timelines[0].items
+  assert.deepEqual(versionPlacements(items, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30), [])
+  const saved = cutOf(3, { fps: 30, items, transitions: [] }, cues)
+  const restored = docOf({ ...regenerated, cut: saved }).timelines[0].items
+  assert.deepEqual(versionPlacements(restored, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30), [])
+  // Before the version, both the picture and the sound of the segment are placed.
+  const before = docOf(episode).timelines[0].items
+  assert.deepEqual(versionPlacements(before, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30).map(placement => placement.id), ['seg:s3', 'seg:s3~a'])
+})
+
+test('going back to an episode starts from where the card left it, unless the page started the episode again', () => {
+  const state = stateOf()
+  const left = { epoch: 0, cut: cutOf(3, { ...state, items: state.items.filter(item => !item.id.startsWith('seg:s3')) }, cues) }
+  // The page still has the cut it read before the card's last edit was saved.
+  const page = { ...episode, cut: cutOf(3, state, cues), epoch: 0 }
+  const again = docOf(reopened(page, left)).timelines[0].items.filter(item => item.track === 'V1').map(item => item.id)
+  assert.deepEqual(again, ['seg:s1', 'seg:s4'])
+  // The page started the episode again (a newer cut saved elsewhere, or a reset): the card follows the page.
+  assert.equal(reopened({ ...page, epoch: 1 }, left).cut, page.cut)
+  assert.equal(reopened(page, undefined), page)
 })
 
 test('a saved cut restores the clips, the transitions and the lines as they were left', () => {

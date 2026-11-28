@@ -1,6 +1,6 @@
-// The segments of an episode and its timeline project. Run with: node --test
+// The segments of an episode and its timeline project. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { docOf, playedSegments, segmentOfItem } from '../card/episode.ts'
 import { segmentsOf } from '../card/segments.ts'
 

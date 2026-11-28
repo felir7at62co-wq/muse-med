@@ -62,6 +62,26 @@ export function wireCut(cut) {
 }
 
 /**
+ * The episodes as the card starts them. A cut this card handed to the host stays the one an episode starts from until the host
+ * has a newer one saved from somewhere else: what the host lists can be older than a save the card made a moment ago.
+ * @param {readonly object[]} polled - The episodes as the host lists them, each with the cut saved on disk (and its revision).
+ * @param {ReadonlyMap<number, object>} own - The last cut this card handed over for an episode, with file paths.
+ * @param {ReadonlyMap<number, number>} known - The revision of the saved cut each episode's edits in this card are based on.
+ * @returns {{ episodes: object[], superseded: number[] }} The episodes with the card's own cuts in their place, and the episodes
+ *   whose own cut the host has replaced with a newer one (the card should forget it).
+ */
+export function withOwnCuts(polled, own, known) {
+  const superseded = []
+  const episodes = polled.map((episode) => {
+    const mine = own.get(episode.number)
+    if (mine === undefined) return episode
+    if ((episode.cut?.revision ?? 0) > (known.get(episode.number) ?? 0)) { superseded.push(episode.number); return episode }
+    return { ...episode, cut: mine }
+  })
+  return { episodes, superseded }
+}
+
+/**
  * The video packages (`EPnn-P<n>`) the shots of a request belong to, so the Bot can find their storyboard cards.
  * @param {readonly {id: string, package?: number}[]} shots - The shots of the episode, as the host lists them.
  * @param {readonly string[]} ids - The shots of the request.

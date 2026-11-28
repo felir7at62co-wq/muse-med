@@ -8,6 +8,8 @@
  */
 import { segmentsOf } from './segments.ts'
 import type { Segment, Shot } from './segments.ts'
+import { isTransitionKind } from './transitions.ts'
+import type { Direction, TransitionKind } from './transitions.ts'
 
 /** Frames per second of the timeline. */
 export const FPS = 30
@@ -23,6 +25,8 @@ export interface SavedCut {
   readonly segments: readonly {
     readonly id: string; readonly src: string; readonly srcInMs: number; readonly srcOutMs: number
     readonly episodeFromMs: number; readonly startMs: number; readonly ms: number; readonly volume: number
+    /** The segment of the production the clip comes from; a cut saved before it was kept names it by the clip's id. */
+    readonly segment?: string
   }[]
   readonly transitions: readonly { readonly type: string; readonly ms: number; readonly direction: 'left' | 'right' | 'up' | 'down'; readonly from: string; readonly to: string }[]
   readonly cues: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string }[]
@@ -95,21 +99,21 @@ const frames = (ms: number): number => Math.max(1, Math.round(ms * FPS / 1000))
  * @param episode - A finished episode.
  * @returns The project document for the timeline's editor.
  */
-export function docOf(episode: EpisodeData): Record<string, unknown> {
+export function docOf(episode: EpisodeData): ProjectDocument {
   if (episode.cut !== undefined && episode.cut.segments.length > 0) return docFromCut(episode, episode.cut)
   const played = playedSegments(episode)
   const total = played.reduce((sum, segment) => sum + segment.ms, 0)
   const sources = [...new Set(played.map(segment => segment.src))]
-  const assets = sources.map(src => ({
+  const assets = sources.map((src): ProjectAsset => ({
     id: `asset:${src}`, name: src.split('/').pop() ?? src, kind: 'video', src,
     durationInFrames: frames(played.filter(segment => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcFromMs + segment.ms), total)),
   }))
   let start = 0
-  const items = played.flatMap((segment, index) => {
+  const items = played.flatMap((segment, index): ProjectItem[] => {
     const durationInFrames = frames(segment.ms)
     const base = {
       name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`, srcInFrame: Math.round(segment.srcFromMs * FPS / 1000),
-      durationInFrames, startFrame: start, volume: 1, props: { epBaseMs: episode.versions?.[segment.id] === undefined ? 0 : segment.fromMs },
+      durationInFrames, startFrame: start, volume: 1, props: { epBaseMs: episode.versions?.[segment.id] === undefined ? 0 : segment.fromMs, segment: segment.id },
     }
     start += durationInFrames
     return [{ ...base, id: segment.id, track: 'V1', kind: 'video' }, { ...base, id: `${segment.id}~a`, track: 'A1', kind: 'audio' }]
@@ -123,7 +127,7 @@ export function docOf(episode: EpisodeData): Record<string, unknown> {
   }
 }
 
-function projectOf(episode: EpisodeData, items: unknown[], assets: unknown[], transitions: unknown[]): Record<string, unknown> {
+function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAsset[], transitions: ProjectTransition[]): ProjectDocument {
   return {
     version: 3, assets, mediaFolders: [], activeTimelineId: 'ep',
     timelines: [{
@@ -139,27 +143,32 @@ function projectOf(episode: EpisodeData, items: unknown[], assets: unknown[], tr
  * @param saved - The saved edit state.
  * @returns The project document: the clips in their saved order and lengths, with the transitions between them.
  */
-function docFromCut(episode: EpisodeData, saved: SavedCut): Record<string, unknown> {
+function docFromCut(episode: EpisodeData, saved: SavedCut): ProjectDocument {
   const sources = [...new Set(saved.segments.map(segment => segment.src))]
-  const assets = sources.map(src => ({
+  const assets = sources.map((src): ProjectAsset => ({
     id: `asset:${src}`, name: src.split('/').pop() ?? src, kind: 'video', src,
     durationInFrames: frames(saved.segments.filter(segment => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcOutMs), 0)),
   }))
   let start = 0
-  const items = saved.segments.flatMap((segment, index) => {
+  const items = saved.segments.flatMap((segment, index): ProjectItem[] => {
     const durationInFrames = frames(segment.ms)
     const base = {
       name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`, srcInFrame: Math.round(segment.srcInMs * FPS / 1000),
-      durationInFrames, startFrame: start, volume: segment.volume, props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs) },
+      durationInFrames, startFrame: start, volume: segment.volume,
+      props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs), segment: segment.segment ?? segment.id.replace(/~a$/u, '') },
     }
     start += durationInFrames
     return [{ ...base, id: segment.id, track: 'V1', kind: 'video' }, { ...base, id: `${segment.id}~a`, track: 'A1', kind: 'audio' }]
   })
   const ids = new Set(saved.segments.map(segment => segment.id))
-  const transitions = saved.transitions.filter(transition => ids.has(transition.from) && ids.has(transition.to)).map((transition, index) => ({
-    id: `t${String(index + 1)}`, type: transition.type, durationInFrames: frames(transition.ms), outgoingItemId: transition.from, incomingItemId: transition.to,
-    trackId: 'V1', direction: transition.direction,
-  }))
+  const transitions = saved.transitions.flatMap((transition, index): ProjectTransition[] => {
+    const type = transition.type
+    if (!ids.has(transition.from) || !ids.has(transition.to) || !isTransitionKind(type)) return []
+    return [{
+      id: `t${String(index + 1)}`, type, durationInFrames: frames(transition.ms), outgoingItemId: transition.from, incomingItemId: transition.to,
+      trackId: 'V1', direction: transition.direction,
+    }]
+  })
   return projectOf(episode, items, assets, transitions)
 }
 
@@ -170,4 +179,70 @@ function docFromCut(episode: EpisodeData, saved: SavedCut): Record<string, unkno
  */
 export function segmentOfItem(itemId: string): string {
   return itemId.endsWith('~a') ? itemId.slice(0, -2) : itemId
+}
+
+/** A video file of the timeline project. */
+export interface ProjectAsset {
+  id: string
+  name: string
+  kind: 'video'
+  src: string
+  durationInFrames: number
+}
+
+/** A clip of the timeline project: the picture of a segment on the video track, or its sound on the audio track. */
+export interface ProjectItem {
+  id: string
+  name: string
+  track: 'V1' | 'A1'
+  kind: 'video' | 'audio'
+  src: string
+  sourceAssetId: string
+  srcInFrame: number
+  durationInFrames: number
+  startFrame: number
+  volume: number
+  /** `epBaseMs`, where the file starts on the clock of the episode, and `segment`, the segment of the production. */
+  props: Record<string, unknown>
+}
+
+/** A transition of the timeline project, between two clips of the video track. */
+export interface ProjectTransition {
+  id: string
+  type: TransitionKind
+  durationInFrames: number
+  outgoingItemId: string
+  incomingItemId: string
+  trackId: 'V1'
+  direction: Direction
+}
+
+/** The timeline project the card gives OpenChatCut's editor: one timeline with a video and an audio track. */
+export interface ProjectDocument {
+  version: 3
+  assets: ProjectAsset[]
+  mediaFolders: []
+  activeTimelineId: string
+  timelines: {
+    id: string; name: string; order: number; fps: number; width: number; height: number
+    items: ProjectItem[]; transitions?: ProjectTransition[]
+    tracks: { V1: { kind: 'video' }; A1: { kind: 'audio' } }; trackOrder: string[]; selectedId: null
+  }[]
+}
+
+/** Where an episode was left in the card, and in which epoch of it. */
+export interface LeftCut {
+  readonly epoch: number
+  readonly cut: SavedCut
+}
+
+/**
+ * The episode as the card opens it again.
+ * @param episode - The episode as the page gives it.
+ * @param left - Where the card left this episode, when it was open before.
+ * @returns The episode with the cut the card left it at, while the page has not started the episode again (its epoch is the same);
+ *   else the episode as the page gives it. The page's cut can be older than the card's last edits, which it saves a moment later.
+ */
+export function reopened(episode: EpisodeData, left: LeftCut | undefined): EpisodeData {
+  return left !== undefined && left.epoch === (episode.epoch ?? 0) ? { ...episode, cut: left.cut } : episode
 }

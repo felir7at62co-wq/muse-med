@@ -243,6 +243,13 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 
 原生工具挂载期间，其常驻系统指导也传入续做会话：重新读取当前草稿技能，使用原生请求文件入口，不沿用历史绝对开发路径或 `DraftGenerator` Shell 方案。独立对白导入成功后才静音源视频，已有草稿不会自动迁移。这是 Agent 指导，不是 Shell 拦截、新增审批，也不能证明自主运行的模型始终遵循。
 
+<a id="edit-card"></a>
+## 剪辑卡片
+
+Office 组合还注册剪辑卡片。`muse_cut_card` 在聊天里显示短剧项目已做好的集数，`muse_cut_export` 把卡片里剪好的一集导出成视频，`muse_cut_version` 登记重新生成的片段。卡片把剪辑保存到 `exports/cut/epNN/cut.json` 并带版本号，旧卡片不能覆盖较新的剪辑；在同一张卡片里重新打开一集，从这张卡片最后一次的编辑开始。重新生成按整个片段的长度请求。新视频让每个片段保持它在整集时间轴上的位置，并按实际长度放入。
+
+ffmpeg 在 Host 里处理 Bot 能改动的文件。它只从磁盘读取 mp4 和 mov 文件，从不在 Bot 可写的文件夹里写入。它写在 `stagingDirectory`（默认是 harness 缓存文件夹里的 `muse-cut`）下新建的文件夹里，再由 Host 把做好的文件移进项目；目标位置若是链接，会被替换而不会被跟随。`stagingDirectory` 位于会话工作区内时会被拒绝。缩略图条和声音峰值取自 ffmpeg 的标准输出。`exportTimeoutMs`（30 分钟）、`joinTimeoutMs`（10 分钟）和 `previewTimeoutMs`（2 分钟）限制每次运行的时长。卸载插件会停下所有运行，等每个进程都退出后才返回。导出的每一段都保持计划的长度：视频比片段短时停在最后一帧，导出结果会注明。没有 libass 的 ffmpeg 导出时不烧字幕，并会说明。
+
 <a id="episode-execution-supervision"></a>
 ## 整集执行监督
 

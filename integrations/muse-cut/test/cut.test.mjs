@@ -1,6 +1,6 @@
-// MuseCut: arrival, split, join, versions, undo. These tests define the behaviour of src/cut.ts. Run with: node --test
+// MuseCut: arrival, split, join, versions, undo. These tests define the behaviour of src/cut.ts. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { Cut, MIN_CLIP_MS, covers, rangeOf } from '../src/cut.ts'
 
 const A0 = { key: 'A0', video: 'A', from: 0, to: 13900, source: 'a0', lo: 0, hi: 13900 }

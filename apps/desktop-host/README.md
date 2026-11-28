@@ -242,6 +242,13 @@ Native draft configuration `maxBgmGain` defaults to 8 (accepted range 0–8); Mu
 
 While the native tool is mounted, its standing system guidance also reaches continued conversations: reload the current draft skill and use the native request-file entry instead of historical absolute development paths or `DraftGenerator` shell recipes. Independent dialogue import must succeed before source-video sound is muted; existing drafts are not migrated. This is Agent guidance, not shell interception, a new approval step, or proof that a free-running model will always follow it.
 
+<a id="edit-card"></a>
+## Edit card
+
+The Office composition also registers the edit card. `muse_cut_card` shows a short-drama project's finished episodes in the chat, `muse_cut_export` writes the video of an episode cut in the card, and `muse_cut_version` registers a regenerated segment. The card saves `exports/cut/epNN/cut.json` with a revision, so an older card cannot overwrite a newer cut; reopening an episode in the same card starts from that card's last edit. A regenerated segment is requested at the segment's full length. The new video keeps each clip's place on the episode clock and is fitted to its actual length.
+
+ffmpeg runs in the Host on files the Bot can change. It reads only mp4 and mov files from disk and never writes in a folder the Bot may write. It writes in a new folder under `stagingDirectory` (default: `muse-cut` in the harness cache folder), and the Host moves the finished file into the project, replacing any link at the destination instead of following it. A `stagingDirectory` inside the session workspace is refused. Frame strips and sound peaks come from ffmpeg's standard output. `exportTimeoutMs` (30 minutes), `joinTimeoutMs` (10 minutes) and `previewTimeoutMs` (2 minutes) bound each run. Unloading the plugin stops every run and returns after each process exits. Every exported segment keeps its planned length: a video shorter than its segment holds its last frame, and the export notes this. An ffmpeg without libass exports without burned subtitles and reports that.
+
 <a id="episode-execution-supervision"></a>
 ## Episode execution supervision
 

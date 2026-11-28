@@ -103,12 +103,57 @@ export interface CutState {
 const toMs = (frames: number, fps: number): number => Math.round(frames * 1000 / fps)
 
 /**
- * The segment of the production that a clip belongs to.
+ * The segment of the production that a clip belongs to, from its id alone.
  * @param itemId - The id of a clip.
- * @returns The id without the marks that splitting and the audio track add.
+ * @returns The id without the mark the audio track adds.
  */
 export function baseSegmentId(itemId: string): string {
-  return itemId.replace(/~a$/u, '').replace(/~\d+$/u, '')
+  return itemId.replace(/~a$/u, '')
+}
+
+/**
+ * The segment of the production that a clip belongs to. The card writes it into the props of every clip it makes, and the
+ * timeline copies the props to both halves of a clip it splits, whose new half gets an id of its own.
+ * @param item - A clip on the video or the audio track.
+ * @returns The segment id of its props, or the one its id names (a clip made before the card kept it in the props).
+ */
+export function segmentOfClip(item: Pick<ItemLike, 'id' | 'props'>): string {
+  const segment = item.props?.['segment']
+  return typeof segment === 'string' && segment !== '' ? segment : baseSegmentId(item.id)
+}
+
+/** How a clip plays a video that replaces its segment. */
+export interface VersionPlacement {
+  readonly id: string
+  readonly src: string
+  /** Frames of the new video. */
+  readonly sourceFrames: number
+  /** Where the new video starts on the clock of the episode: the start of the segment. */
+  readonly epBaseMs: number
+  readonly srcInFrame: number
+  readonly durationInFrames: number
+}
+
+/**
+ * Where the clips of a segment play a video that replaces the segment.
+ *
+ * The new video starts where the segment starts on the clock of the episode, so a clip keeps its place on that clock: a clip that
+ * began a second into the segment begins a second into the new video. A video of another length than the segment is fitted: a clip
+ * that would run past its end is moved back so that it ends with the video, and a clip longer than the whole video is shortened to
+ * it. A clip that already plays the video (a cut that was saved and restored) is left as it is.
+ * @param items - The clips of the timeline.
+ * @param segment - The segment that was made again, its start on the clock of the episode, and the new video.
+ * @param fps - Frames per second of the timeline.
+ * @returns How each clip of the segment that does not play the video yet plays it, video and audio clips alike.
+ */
+export function versionPlacements(items: readonly ItemLike[], segment: { readonly id: string; readonly fromMs: number; readonly src: string; readonly ms: number }, fps: number): VersionPlacement[] {
+  const sourceFrames = Math.max(1, Math.floor(segment.ms * fps / 1000))
+  return items.filter(item => segmentOfClip(item) === segment.id && item.src !== segment.src).map((item) => {
+    const wanted = Math.max(0, Math.round((episodeFromMs(item, fps) - segment.fromMs) * fps / 1000))
+    const durationInFrames = Math.min(item.durationInFrames, sourceFrames)
+    const srcInFrame = Math.min(wanted, sourceFrames - durationInFrames)
+    return { id: item.id, src: segment.src, sourceFrames, epBaseMs: segment.fromMs, srcInFrame, durationInFrames }
+  })
 }
 
 /**
@@ -211,7 +256,7 @@ export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], o
   const starts = closedStarts(state)
   const volumeOf = (item: ItemLike): number => state.items.find(other => other.track === 'A1' && other.startFrame === item.startFrame)?.volume ?? 1
   const segments: CutSegment[] = items.map((item, index) => ({
-    id: item.id, segment: baseSegmentId(item.id), src: item.src ?? '', srcInMs: toMs(item.srcInFrame ?? 0, state.fps),
+    id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs: toMs(item.srcInFrame ?? 0, state.fps),
     srcOutMs: toMs((item.srcInFrame ?? 0) + item.durationInFrames, state.fps), episodeFromMs: episodeFromMs(item, state.fps),
     startMs: toMs(starts[index] ?? 0, state.fps), ms: toMs(item.durationInFrames, state.fps), volume: volumeOf(item),
   }))
