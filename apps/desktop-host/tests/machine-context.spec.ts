@@ -113,7 +113,8 @@ it.skipIf(process.platform === 'win32')('probes the system, the shell, opted-in 
   const run = (env: NodeJS.ProcessEnv, probe = command): MachineContext.MachineFacts | undefined =>
     MachineContext.parseFacts(execFileSync('sh', ['-c', probe], { env, encoding: 'utf8' }), scope)
   const facts = run({ ...process.env, HOME: home })
-  expect(facts?.os).toMatch(/^(Linux|Darwin) /u)
+  // The system fact is the kernel name and the machine type only; `uname -a` or `-n` would add the host name.
+  expect(facts?.os).toMatch(/^(Linux|Darwin) [A-Za-z0-9_]+$/u)
   expect(facts?.shell).toMatch(/^(sh|bash|dash|zsh)$/u)
   // Patterns and negations name no computer; the key path on the IdentityFile line is never reported.
   expect(facts?.ssh).toEqual(['owner-mac', 'build-box', 'equals-form', 'compact-form', 'quoted-alias', 'lower-case'])
@@ -282,6 +283,18 @@ it('lets requests proceed when the first probe is slow or no shell exists', asyn
   expect(await bare.text()).toBe('')
   await bare.ctx.plugin(FakeShell)
   await vi.waitFor(async () => { expect(await bare.text()).toContain('系统 Linux x86_64，shell bash。') })
+})
+
+it('reads no SSH configuration and lists no mount parents with the default configuration', async () => {
+  const { ctx, shell, text } = await mount()
+  await ctx.plugin(MachineContext, {})
+  const command = shell?.specs[0]?.command ?? ''
+  for (const word of ['.ssh/config', '/Volumes', '/mnt', '/media']) expect(command).not.toContain(word)
+  // The fake shell still answers with an SSH alias; without the opt-in it is dropped.
+  const runtime = await text()
+  expect(runtime).toContain('系统 Linux x86_64，shell bash。')
+  expect(runtime).not.toContain('owner-mac')
+  expect(runtime).not.toContain('ssh 配置')
 })
 
 it('refuses command names and durations that cannot be used at plugin load', async () => {
