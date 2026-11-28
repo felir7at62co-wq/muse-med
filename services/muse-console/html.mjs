@@ -12,12 +12,27 @@ export const clock=ms=>ms?new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asi
 export const day=ms=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});
 export const seconds=ms=>ms===null||ms===undefined?'—':(ms/1000).toFixed(1)+' 秒';
 export const percent=(part,whole)=>whole?(100*part/whole).toFixed(part/whole<0.01&&part>0?2:1)+'%':'—';
-const PALETTE=['#4d6bfe','#e8770e','#16a36a','#8a63d2','#d6457a','#0e9aa7','#6b6b6b'];
+// Avatar tints; no violet (owner). Slate takes the place the violet had.
+const PALETTE=['#4d6bfe','#e8770e','#16a36a','#5b7083','#d6457a','#0e9aa7','#6b6b6b'];
+/**
+ * A status pill: a coloured dot and the word on a tint of the same colour.
+ * @param {'ok'|'run'|'warn'|'bad'|'off'} state Meaning: done, in progress, needs a look, failed, nothing yet.
+ * @param {string} label Word shown.
+ * @returns {string} HTML.
+ */
+export const pill=(state,label)=>`<span class="pill p-${['ok','run','warn','bad','off'].includes(state)?state:'off'}"><i aria-hidden="true"></i>${escape(label)}</span>`;
+/**
+ * A tinted tag.
+ * @param {'gray'|'blue'|'teal'|'green'|'olive'|'orange'|'red'|'rose'} color One of the eight tag colours.
+ * @param {string} label Text.
+ * @returns {string} HTML.
+ */
+export const chip=(color,label)=>`<span class="tg c-${['gray','blue','teal','green','olive','orange','red','rose'].includes(color)?color:'gray'}">${escape(label)}</span>`;
 export const tint=key=>{let hash=0;for(const char of String(key))hash=(hash*31+char.codePointAt(0))>>>0;return PALETTE[hash%PALETTE.length];};
 export const initial=name=>[...String(name||'?').replace(/^账号 /,'')][0]??'?';
 
-const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8)}
-@media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12)}}
+const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8);--k-video:#4d6bfe;--k-image:#0097a7;--k-language:#8a8a1a;--link:#3355e0;--head:rgba(20,20,20,.035)}
+@media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12);--k-video:#6584f5;--k-image:#19a3b0;--k-language:#a6a63a;--link:#8aa2ff;--head:rgba(255,255,255,.045)}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--main);color:var(--ink);font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -61,7 +76,7 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .tw{overflow-x:auto;border-radius:12px}
 .row{display:grid;gap:16px;align-items:center;padding:8px 16px;min-height:58px;border-top:.5px solid var(--line)}
 .row.th{min-height:38px;font-size:12px;color:var(--ink2);border-top:0}
-.rec{grid-template-columns:76px minmax(150px,1fr) minmax(210px,1.6fr) minmax(180px,1.2fr) 70px 90px 16px;min-width:960px}
+.rec{grid-template-columns:76px minmax(150px,1fr) minmax(210px,1.6fr) minmax(180px,1.2fr) 70px 90px 84px;min-width:1030px}
 .svc{grid-template-columns:16px minmax(180px,1.4fr) minmax(200px,1.4fr) 90px minmax(160px,1fr);min-width:760px}
 .rt{grid-template-columns:16px minmax(180px,1.4fr) 110px 90px 90px 100px;min-width:640px}
 .tm{font-variant-numeric:tabular-nums;color:var(--ink2)}
@@ -102,6 +117,15 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .rnum b{font-weight:500}.rnum span{font-size:12px;color:var(--ink2)}
 .msg{max-width:440px;margin:15vh auto 0;padding:28px;display:flex;flex-direction:column;gap:12px}
 .msg h1{font-size:18px}
+.row.th{background:var(--head);font-weight:500}
+.st{color:var(--ink);font-weight:600}
+a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hover,.l1 a:hover{text-decoration:underline;text-underline-offset:2px}
+.tg{display:inline-flex;align-items:center;font-size:12px;line-height:16px;padding:1px 6px;border-radius:4px;white-space:nowrap;background:color-mix(in srgb,var(--tc) 13%,transparent);color:color-mix(in srgb,var(--tc) 72%,var(--ink));font-weight:500}
+.c-gray{--tc:#777}.c-blue{--tc:#4d6bfe}.c-teal{--tc:#0097a7}.c-green{--tc:#00a35a}.c-olive{--tc:#8a8a1a}.c-orange{--tc:#d9730d}.c-red{--tc:#d61f33}.c-rose{--tc:#c2477a}.tg.c-gray{background:var(--tag);color:var(--ink2)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;padding:1px 9px 1px 8px;border-radius:999px;white-space:nowrap;font-weight:500;background:color-mix(in srgb,var(--tc) 13%,transparent);color:color-mix(in srgb,var(--tc) 76%,var(--ink))}
+.pill i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--tc)}
+.two .tg{color:color-mix(in srgb,var(--tc) 72%,var(--ink));overflow:visible}.two .tg.c-gray{color:var(--ink2)}.two .l1{gap:6px}
+.p-ok{--tc:var(--green)}.p-run{--tc:var(--accent)}.p-warn{--tc:var(--amber)}.p-bad{--tc:var(--danger)}.p-off{--tc:#8a8a8a}
 @media (max-width:760px){.side{max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.nav{flex-direction:row;overflow-x:auto}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child{grid-column:1 / -1}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -169,7 +193,7 @@ export function recordsBody({base,range,ranges,totals,filters,options,rows,next,
 <span class="two"><b class="mono" style="color:var(--ink)">输入 ${number(row.input_tokens)} · 输出 ${number(row.output_tokens)}</b><span>缓存命中 ${hit}</span></span>
 <span class="num off">${seconds(row.finished_at?row.finished_at-row.started_at:null)}</span>
 <span class="num${row.cost?'':' off'}">${yuan(row.cost)}</span>
-<span class="dot ${state}" role="img" aria-label="${escape(label)}"></span></div>`;
+${pill(state,label)}</div>`;
  });
  return `<div class="head"><h1>生成记录</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>

@@ -5,7 +5,8 @@
 import {escape,number,yuan,time,day,percent,tint,initial,seg} from '../html.mjs';
 
 /** Series colours: language, image, video. */
-export const KINDS=[{id:'language',label:'语言',color:'#4d6bfe'},{id:'image',label:'图片',color:'#e8770e'},{id:'video',label:'视频',color:'#0e9aa7'}];
+// Mockup colours, kept apart from the amber of 「快用完」: language olive, image teal, video blue; light and dark come from the theme.
+export const KINDS=[{id:'language',label:'语言',color:'var(--k-language)'},{id:'image',label:'图片',color:'var(--k-image)'},{id:'video',label:'视频',color:'var(--k-video)'}];
 
 /** Classes these bodies add to the console stylesheet. */
 export const USAGE_CSS=`.stk{display:flex;flex-direction:column-reverse;gap:2px;width:72%;max-width:22px;border-radius:4px 4px 0 0;overflow:hidden}.stk i{display:block;width:100%}

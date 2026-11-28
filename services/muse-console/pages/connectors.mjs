@@ -1,11 +1,11 @@
 /** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
-import {escape,number,time,seg} from '../html.mjs';
+import {escape,number,time,seg,pill,chip} from '../html.mjs';
 import {CONNECTORS} from '../connectors.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}
-.cc h2{margin:0;font-size:15px}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .st2 .dot{justify-self:auto}
+.cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc h2 i{width:10px;height:10px;border-radius:3px;background:var(--tc)}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .st2 .dot{justify-self:auto}
 .cc form{display:flex;gap:8px;margin:0}.cc input{flex:1;min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .cc .bad{color:var(--danger);font-size:12px}
 .calls{grid-template-columns:120px minmax(90px,.7fr) 70px minmax(130px,.9fr) minmax(160px,1.2fr) 80px 60px 70px;min-width:900px}`;
@@ -17,6 +17,7 @@ const ERRORS={connector_not_configured:'连接器服务还没配置好，请联�
  unavailable:'网关暂时没有响应',timeout:'网关暂时没有响应',unreachable:'网关暂时没有响应',bad_response:'网关暂时没有响应',rate_limited:'太频繁了，稍后再试'};
 const RESULTS={ok:['ok','成功'],unauthorized:['warn','已过期'],failed:['bad','失败']};
 const nameOf=id=>CONNECTORS.find(item=>item.id===id)?.name??id;
+const TINTS={jubian:'rose',nexus:'blue','drama-shell':'teal'};
 const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
 
 /**
@@ -29,8 +30,8 @@ export function connectorsBody({base,csrf,states,focus=null,error=null}){
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),[dot,label]=STATES[item.state]??STATES.failed;
   const failed=error?.id===id?ERRORS[error.code]??ERRORS.unavailable:null;
-  return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2>${escape(name)}</h2>
-<span class="st2"><span class="dot ${dot}" aria-hidden="true"></span>${escape(item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
+  return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2 class="c-${TINTS[id]??'gray'}"><i aria-hidden="true"></i>${escape(name)}</h2>
+<span class="st2">${pill(dot,item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
 <form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="token"><button class="btn" type="submit">测试连接</button></form>
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
@@ -48,8 +49,8 @@ export function callsBody({base,items,next,filters,people,nameOf:personName,conn
  const link=changes=>base+'/connectors/calls'+query({who:filters.who,connector:filters.connector,result:filters.result,...changes});
  const lines=items.map(item=>{
   const [dot,label]=RESULTS[item.result]??['off',item.result],asked=Object.values(item.query).join(' · ');
-  return `<div class="row calls"><span class="tm">${escape(time(item.at))}</span><span class="l1">${escape(personName(item.account))}</span><span>${escape(nameOf(item.connector))}</span><span class="note">${escape(item.endpoint)}</span><span class="l1">${escape(asked||'—')}</span>
-<span class="st2"><span class="dot ${dot}" aria-hidden="true"></span>${escape(label)}</span><span class="num">${item.rows===null?'—':number(item.rows)}</span><span class="num off">${item.ms===null?'—':number(item.ms)+' ms'}</span></div>`;
+  return `<div class="row calls"><span class="tm">${escape(time(item.at))}</span><span class="l1">${escape(personName(item.account))}</span><span>${chip(TINTS[item.connector]??'gray',nameOf(item.connector))}</span><span class="note">${escape(item.endpoint)}</span><span class="l1">${escape(asked||'—')}</span>
+<span>${pill(dot,label)}</span><span class="num">${item.rows===null?'—':number(item.rows)}</span><span class="num off">${item.ms===null?'—':number(item.ms)+' ms'}</span></div>`;
  }).join('');
  const pickPerson=people?`<form method="get" action="${escape(base+'/connectors/calls')}"><input type="hidden" name="connector" value="${escape(filters.connector??'')}"><input type="hidden" name="result" value="${escape(filters.result??'')}"><select name="who" aria-label="谁"><option value="">全部</option>${people.map(([id,name])=>`<option value="${escape(id)}"${filters.who===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn" type="submit">看</button></form>`:'';
  const empty=connected?'没有记录':'还没有记录';

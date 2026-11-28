@@ -1,5 +1,5 @@
 /** Script library pages: the list (剧本库) and one drama. No script; every dynamic value passes through `escape`. Episodes open in place through `details`. */
-import {escape,number,time,day,seg,icon,ICONS} from '../html.mjs';
+import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
 import {LOW_DENSITY} from '../scripts.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
@@ -18,6 +18,9 @@ details.ep[open]>summary .pv{display:none}
 @media (max-width:760px){.text{padding-left:16px}}`;
 
 const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],checking:['warn','待查'],missing:['off','缺说明']};
+// Each platform keeps one tint so a list reads at a glance.
+const PLATFORMS={hongguo:['red','红果'],douyin:['teal','抖音'],fanqie:['orange','番茄'],qimao:['blue','七猫'],lvpaopao:['green','绿泡泡']};
+const platformChip=platform=>platform?chip(...(PLATFORMS[platform]??['gray',platform])):'';
 const WARN='<path d="M8 2.2 14.3 13H1.7zM8 6.5v3.2M8 11.4h.01"></path>';
 // How a version came in; the cloud library copy is the usual way and gets no word.
 const SOURCES={workshop:'剧本工坊',web:'网页',muse:'Muse'};
@@ -37,11 +40,11 @@ export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=nul
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span>${escape([row.platform,row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${platformChip(row.platform)}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
-<span class="st2"><span class="dot ${state}" aria-hidden="true"></span>${escape(label)}</span>
+${pill(state,label)}
 <span class="note">${rank?'#'+number(rank):'—'}</span>
 <a href="${escape(base+'/scripts/'+row.id+'/download')}" aria-label="下载">${icon(ICONS.download)}</a></div>`;
  });
@@ -69,7 +72,7 @@ export function scriptBody({base,script,versions,version,episodes,next=null}){
  const lines=episodes.map(episode=>`<details class="ep" id="e${episode.order}"><summary class="row eps hov"><span class="num">${number(episode.order)}</span><span class="two"><b>${escape(episode.title)}</b><span class="pv">${escape([...episode.content].slice(0,80).join('').replace(/\s+/g,' '))}</span></span><span class="num off">${number([...episode.content].length)}</span></summary><div class="text">${escape(episode.content)}</div></details>`);
  const all=script.episodes_total||script.episodes;
  const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span></div>`;
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1><span class="tag">${escape(script.platform??'')}</span><span class="st2"><span class="dot ${state}" aria-hidden="true"></span>${escape(label)}</span>${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 <a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${facts}
 <div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>
