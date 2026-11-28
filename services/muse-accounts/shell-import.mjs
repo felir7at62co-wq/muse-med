@@ -6,7 +6,7 @@
  *  - matches it to exactly one 剧壳 drama by normalized title (剧目 first, then 上线剧名); none or several → skipped;
  *  - lists the drama's script files; none → skipped;
  *  - downloads them through 剧壳's signed links, turns them into text and episodes, and writes
- *    `<root>/<title>/第NNN集.md` plus `说明.json` (provenance: 剧壳导入, the 剧壳 id, both original names, the spend and
+ *    `<root>/<title>/第NNN集.md` plus `说明.json` (its origin record: 剧壳导入, the 剧壳 id, both original names, the spend and
  *    the time) for the console to copy into the library. A drama whose files did not change is not written again.
  * Match results, including skips, are reused for a day, so most runs make few upstream calls. Dramas are handled one at
  * a time with a pause between them. Every upstream call is recorded like a person's own call. A 401 marks that
