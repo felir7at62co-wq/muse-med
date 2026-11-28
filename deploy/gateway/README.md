@@ -75,3 +75,10 @@ The r41 release of 2026-11-28 keeps r40's drop-in and adds one drop-in after it 
 
 - `r41-build.sh` builds `<release root>/20261128-r41` from the `main` commit fixed in the script on a copy of the live r40 release, with the same write-path guard as r40's build.
 - `r41.py` (root) has r40's modes. `check` and `activate` look at `/etc/muse/connector.key` with `lstat` only (root:root, 0600, a size that can hold a 32-byte key) and never open it; `activate` refuses until it is right. `stage` gives the staging unit its own temporary key. `stage-check` adds connector states, a fake token tested against the real nexus and 剧壳, expiry, the script-link guard, call records, sealing at rest, delete, and an upstream refusal answered with its reason and logged. `undo` removes r41's drop-in and returns to r40.
+
+## Release r41.1 and r42 scripts
+
+Both releases keep every earlier drop-in and add one after it; their server scripts are in [`r41.1-20261128/`](r41.1-20261128/) and [`r42-20261128/`](r42-20261128/), with the commit, paths and drop-in names fixed for that release. Each `*-build.sh` builds the new release directory from the live release with the write-path checks of r40's build. `r411.py` and `r42.py` (root) have the modes of r41 (`check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after`, `undo`); `stage-check` runs every check of the release before it plus its own.
+
+- r41.1: connector bases are explicit, a connector token goes over plain http only for a connector the owner named (`--allow-plaintext=nexus,drama-shell` on `activate`), and a connector moves to https by itself once its host serves it. `undo` returns to r41.
+- r42: chat is never stopped by the quota list, a supplier out of credit reads as unavailable, 剧变's request id is kept, `gpt-6.1-sol` is public, and the 剧壳 upload routes have their own per-minute limit. `undo` returns to r41.1, where an account on a fresh stop list is refused chat again although the reason the console wrote says chat continues; read `check` for the stop list before undoing.
