@@ -81,7 +81,7 @@ export function completedFromCheckpoint(value){
 export function createHongguoAdapter(options){
  const timeoutMs=options.runTimeoutMs??1200000;
  const env=childEnv(options.env??{},options.source);
- const profileFor=purpose=>purpose==='transcribe'&&options.profiles.transcribe?options.profiles.transcribe:options.profiles.default;
+ const capped=small=>small===true&&Boolean(options.profiles.transcribe);
 
  async function verified(episode,root){
   if(!isAbsolute(episode.path))return null;
@@ -95,17 +95,19 @@ export function createHongguoAdapter(options){
 
  return {
   /**
-   * Download episodes of one work into `workDir` and report the verified ones.
-   * @param {{workId:string,episodes:number[],quality:string,purpose?:string,workDir:string,signal:AbortSignal}} job What to fetch.
-   * @returns {Promise<{episodes:object[],failures:object[],engineRevision?:string}>} Verified files and per-episode failures.
+   * Download episodes of one work into `workDir` and report the verified ones. `small` asks for the transcription copy:
+   * the capped profile runs when one is configured, and `capped` in the answer says whether it did.
+   * @param {{workId:string,episodes:number[],quality:string,small?:boolean,workDir:string,signal:AbortSignal}} job What to fetch.
+   * @returns {Promise<{episodes:object[],failures:object[],engineRevision?:string,capped:boolean}>} Verified files and per-episode failures.
    */
   async download(job){
    const root=await realpath(job.workDir);
+   const small=capped(job.small);
    const run=await runCommand({command:options.command,
-    args:['--profile',profileFor(job.purpose),'hongguo','download','--series',job.workId,'--episodes',job.episodes.join(','),'--quality',job.quality,'--output','out','--json'],
+    args:['--profile',small?options.profiles.transcribe:options.profiles.default,'hongguo','download','--series',job.workId,'--episodes',job.episodes.join(','),'--quality',job.quality,'--output','out','--json'],
     cwd:root,env,signal:job.signal,timeoutMs,spawn:options.spawn});
    const result=run.result;
-   if(!result)return {episodes:[],engineRevision:options.engineRevision,
+   if(!result)return {episodes:[],engineRevision:options.engineRevision,capped:small,
     failures:[{episode:null,code:job.signal.aborted?'cancelled':'no_output',message:`下载命令没有给出结果（退出码 ${run.code}）`,retryable:true,limit:false}]};
    let reported=[];
    if(result.ok===true)reported=(result.items??[]).flatMap(item=>item.episodes??[]).map(e=>({...e,index:e.index}));
@@ -128,7 +130,7 @@ export function createHongguoAdapter(options){
     for(const n of missing)failures.push({episode:n,code,message:String(result.message??'下载没有完成该集').slice(0,300),
      retryable:result.retryable!==false&&!NOT_RETRYABLE.has(code),limit});
    }
-   return {episodes,failures,engineRevision:options.engineRevision};
+   return {episodes,failures,engineRevision:options.engineRevision,capped:small};
   },
 
   /**

@@ -155,7 +155,7 @@ export function createService(deps){
   /** A fresh signed link for one stored episode (service key). @returns {{url:string,expiresAt:number}|null} */
   linkFor(platform,workId,episode){
    if(!PLATFORMS.includes(platform)||!/^\d{1,32}$/.test(workId)||!Number.isInteger(episode))return null;
-   const object=store.findObject(platform,workId,episode,'auto',now());
+   const object=store.bestObject(platform,workId,episode,now());
    if(!object)return null;
    return {url:objects.link(object.tos_key,deps.linkSeconds),expiresAt:now()+deps.linkSeconds*1000};
   },

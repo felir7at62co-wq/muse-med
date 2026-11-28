@@ -57,7 +57,7 @@ export async function episodeFile(dir,episode,options={}){
 export function scriptedAdapter(script,catalog={title:'测试剧',episodeCount:5}){
  const calls=[],infoCalls=[];
  return {calls,infoCalls,
-  async download(job){calls.push({workId:job.workId,episodes:[...job.episodes],quality:job.quality,purpose:job.purpose});return {engineRevision:'rev1',...await script(job)};},
+  async download(job){calls.push({workId:job.workId,episodes:[...job.episodes],quality:job.quality,small:job.small});return {engineRevision:'rev1',capped:job.small===true,...await script(job)};},
   async info(workId){infoCalls.push(workId);return catalog;},
  };
 }

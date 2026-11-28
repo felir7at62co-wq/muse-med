@@ -13,6 +13,9 @@ const KEY='ab'.repeat(32);
 const tokens={'alice-token-0000000000':{accountId:'acc-alice',username:'alice',admin:false},'admin-token-00000000000':{accountId:'acc-admin',username:'admin',admin:true},
  'bob-token-000000000000':{accountId:'acc-bob',username:'bob',admin:false},'lead-token-0000000000':{accountId:'acc-lead',username:'lead',admin:false}};
 
+const open=new Set();
+test.afterEach(async()=>{for(const done of open)await done();open.clear();});
+
 async function boot(options={}){
  const store=memoryStore(),objects=memoryObjects(),time=clock(),workDir=await tempDir();
  const adapter=scriptedAdapter(async job=>({episodes:await Promise.all(job.episodes.map(e=>episodeFile(job.workDir,e)))}),{title:'测试剧',episodeCount:3});
@@ -29,7 +32,9 @@ async function boot(options={}){
   const response=await fetch(base+path,{method,headers:{...(token?{'x-muse-account-token':token}:{}),...(body?{'content-type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined});
   return {status:response.status,body:await response.json()};
  };
- const done=async()=>{await runner.stop();await new Promise(resolve=>server.close(resolve));};
+ let closed=false;
+ const done=async()=>{if(closed)return;closed=true;open.delete(done);await runner.stop();await new Promise(resolve=>server.close(resolve));};
+ open.add(done);
  return {call,store,runner,done,time,adapter};
 }
 const P='/api/muse-client/source/';
@@ -62,13 +67,18 @@ test('a download of a whole work: accepted, then ready with links', async()=>{
  assert.equal(status.status,200);
  assert.equal(status.body.state,'done');
  assert.ok(status.body.episodes.every(e=>e.state==='ready'&&e.url.startsWith('https://tos.example/')));
- const again=await t.call(P+'downloads',{method:'POST',token:alice,body:{workId:'770'}});
+ const again=await t.call(P+'downloads',{method:'POST',token:alice,body:{workId:'770',purpose:'transcribe'}});
  assert.equal(again.status,200);
  assert.equal(again.body.state,'done');
  assert.equal(t.adapter.calls.length,1);
  const quota=await t.call(P+'status',{token:alice});
  assert.equal(quota.body.usedToday,3);
  assert.equal(quota.body.remainingToday,197);
+ // Viewing needs a full copy, so the small transcription copy does not serve it.
+ const viewing=await t.call(P+'downloads',{method:'POST',token:alice,body:{workId:'770'}});
+ assert.equal(viewing.status,202);
+ await wait(t.runner);
+ assert.deepEqual(t.adapter.calls.map(c=>c.small),[true,false]);
  await t.done();
 });
 

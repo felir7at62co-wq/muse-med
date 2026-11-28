@@ -46,7 +46,7 @@ export function createRunner(options){
    if(store.findObject(want.platform,want.work_id,want.episode,want.quality,now())){store.deleteWant(want.platform,want.work_id,want.episode,want.quality);continue;}
    const key=`${groupKey(want)}:${want.quality}`;
    const g=groups.get(key)??{platform:want.platform,workId:want.work_id,quality:want.quality,priority:want.priority,firstAt:want.first_at,
-    account:want.first_account,purpose:want.purpose,wants:[]};
+    account:want.first_account,wants:[]};
    g.wants.push(want);
    g.priority=Math.max(g.priority,want.priority);
    if(want.first_at<g.firstAt){g.firstAt=want.first_at;g.account=want.first_account;}
@@ -92,7 +92,9 @@ export function createRunner(options){
   const timeout=setTimeout(()=>controller.abort(new Error('run timed out')),options.runTimeoutMs);
   let result;
   try{
-   result=await adapter.download({workId:group.workId,episodes,quality:group.quality,purpose:group.purpose,workDir,signal:controller.signal});
+   // The `small` tier is transcription at `auto`: the adapter may use its capped profile and says whether it did.
+   const small=group.quality==='small';
+   result=await adapter.download({workId:group.workId,episodes,quality:small?'auto':group.quality,small,workDir,signal:controller.signal});
   }catch(error){
    result={episodes:[],failures:[{episode:null,code:controller.signal.aborted?'cancelled':'adapter_failed',message:String(error?.message??error),retryable:true,limit:false}]};
   }finally{clearTimeout(timeout);}
@@ -110,7 +112,7 @@ export function createRunner(options){
      if(!after||after.bytes!==item.bytes)throw new Error('TOS did not confirm the uploaded size');
      const created=now();
      store.addObject({platform:group.platform,workId:group.workId,episode:item.episode,width:item.width,height:item.height,shortEdge,durationMs:item.durationMs,
-      codec:item.videoCodec,bytes:item.bytes,sha256:item.sha256,tosKey:key,engineRevision:result.engineRevision,createdAt:created,
+      codec:item.videoCodec,bytes:item.bytes,sha256:item.sha256,tosKey:key,engineRevision:result.engineRevision,capped:result.capped===true,createdAt:created,
       expiresAt:created+settings.retentionDays*86400000});
      for(const w of wants.filter(x=>x.episode===item.episode))store.deleteWant(w.platform,w.work_id,w.episode,w.quality);
      done.add(item.episode);

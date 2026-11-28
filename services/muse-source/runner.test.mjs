@@ -41,6 +41,20 @@ test('a run uploads each verified episode once, records it, and removes the temp
  assert.equal(attempt.engine_revision,'rev1');
 });
 
+test('a transcription request runs the small tier; an editor afterwards gets a separate full run', async()=>{
+ const t=await setup(okScript);
+ createRequest(t.store,{account:alice,input:{...base,purpose:'transcribe'},episodes:[1],title:null,now:t.time.now()});
+ await settle(t.runner);
+ assert.deepEqual(t.adapter.calls.map(c=>[c.quality,c.small]),[['auto',true]]);
+ assert.equal(t.store.findObject('hongguo','770',1,'small',t.time.now()).capped,1);
+ assert.equal(t.store.findObject('hongguo','770',1,'auto',t.time.now()),undefined);
+ const editor=createRequest(t.store,{account:bob,input:base,episodes:[1],title:null,now:t.time.now()});
+ assert.equal(editor.queued,1);
+ await settle(t.runner);
+ assert.deepEqual(t.adapter.calls.map(c=>[c.quality,c.small]),[['auto',true],['auto',false]]);
+ assert.equal(t.store.findObject('hongguo','770',1,'auto',t.time.now()).capped,0);
+});
+
 test('a second request for stored episodes starts no run', async()=>{
  const t=await setup(okScript);
  createRequest(t.store,{account:alice,input:base,episodes:[1,2],title:null,now:t.time.now()});

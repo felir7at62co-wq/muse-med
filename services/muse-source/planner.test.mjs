@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RequestError,createRequest,dayOf,describeRequest,parseRequest} from './planner.mjs';
+import {RequestError,createRequest,dayOf,describeRequest,parseRequest,tierOf} from './planner.mjs';
 import {T0,DAY,memoryStore} from './fixtures.mjs';
 
 const alice={id:'acc-alice',name:'alice'};
@@ -86,6 +86,41 @@ test('quality: a 720p file serves auto and 720p but not 1080p; an auto want is n
  assert.equal(p720.hits,1);
  assert.equal(p1080.hits,0);
  assert.equal(p1080.queued,1);
+});
+
+test('the small transcription copy serves transcription only; editors get or wait for a full copy', ()=>{
+ const store=memoryStore();
+ stored(store,1,{width:480,height:854,shortEdge:480,capped:true});
+ const transcribe={...input,purpose:'transcribe'};
+ assert.equal(tierOf('auto','transcribe'),'small');
+ assert.equal(tierOf('720p','transcribe'),'720p');
+ assert.equal(tierOf('auto','edit'),'auto');
+ assert.equal(createRequest(store,{account:alice,input:transcribe,episodes:[1],title:null,now:T0}).hits,1);
+ const editor=createRequest(store,{account:bob,input:{...input,purpose:'edit'},episodes:[1,2],title:null,now:T0});
+ assert.deepEqual({hits:editor.hits,queued:editor.queued},{hits:0,queued:2});
+ assert.equal(store.want('hongguo','770',1,'auto').state,'queued');
+ // Transcription joins the editor's full download of episode 2 instead of starting its own.
+ const joined=createRequest(store,{account:alice,input:transcribe,episodes:[2],title:null,now:T0});
+ assert.deepEqual({joined:joined.joined,queued:joined.queued},{joined:1,queued:0});
+ assert.equal(store.want('hongguo','770',2,'small'),undefined);
+ // An editor never joins a transcription download.
+ const store2=memoryStore();
+ createRequest(store2,{account:alice,input:transcribe,episodes:[3],title:null,now:T0});
+ const later=createRequest(store2,{account:bob,input,episodes:[3],title:null,now:T0});
+ assert.deepEqual({joined:later.joined,queued:later.queued},{joined:0,queued:1});
+ const described=describeRequest(store,store.request(editor.id),view);
+ assert.deepEqual(described.episodes.map(e=>e.state),['queued','queued']);
+});
+
+test('a request description carries the work\'s known episode count and each ready file\'s codec', ()=>{
+ const store=memoryStore();
+ stored(store,1,{codec:'h264'});
+ const unknown=createRequest(store,{account:alice,input,episodes:[1],title:null,now:T0});
+ assert.equal(describeRequest(store,store.request(unknown.id),view).episodeCount,null);
+ store.setWork('hongguo','770','T',80,T0);
+ const described=describeRequest(store,store.request(unknown.id),view);
+ assert.equal(described.episodeCount,80);
+ assert.equal(described.episodes[0].codec,'h264');
 });
 
 test('expired objects are not reused and a final failure is shown with its code', ()=>{

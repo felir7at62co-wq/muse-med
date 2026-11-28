@@ -19,6 +19,16 @@ export class RequestError extends Error{
 }
 
 /**
+ * The tier of file a request needs. Transcription at `auto` takes any stored copy, including the small one the capped
+ * transcription profile makes; every other request needs an uncapped copy, so editors never receive the small copy.
+ * Wants and the object lookup are keyed by tier.
+ * @param {string} quality Requested quality.
+ * @param {string} purpose Requested purpose.
+ * @returns {'small'|'auto'|'720p'|'1080p'} Tier.
+ */
+export function tierOf(quality,purpose){return purpose==='transcribe'&&quality==='auto'?'small':quality;}
+
+/**
  * The calendar day in China Standard Time, which is when daily allowances reset.
  * @param {number} now Milliseconds since the epoch.
  * @returns {string} `YYYY-MM-DD`.
@@ -64,18 +74,19 @@ export function createRequest(store,job){
  const {cap,bot}=allowanceFor(settings,job.account.id);
  const priority=bot?100:0;
  const {platform,workId,quality,purpose}=job.input;
+ const tier=tierOf(quality,purpose);
  const day=dayOf(job.now);
  return store.transaction(()=>{
   const fresh=[];
   let hits=0,joined=0;
   for(const episode of job.episodes){
-   const object=store.findObject(platform,workId,episode,quality,job.now);
+   const object=store.findObject(platform,workId,episode,tier,job.now);
    if(object){
     hits++;
     store.touchObject(object.id,job.now,job.now+settings.retentionDays*86400000);
     continue;
    }
-   const running=store.wantsFor(platform,workId,episode,quality).filter(w=>w.state!=='failed');
+   const running=store.wantsFor(platform,workId,episode,tier).filter(w=>w.state!=='failed');
    if(running.length){
     joined++;
     for(const w of running)store.raisePriority(platform,workId,episode,w.quality,priority);
@@ -85,7 +96,7 @@ export function createRequest(store,job){
   }
   const allowance=Math.max(0,cap-store.usedOn(job.account.id,day));
   const take=new Set(fresh.slice(0,allowance));
-  for(const episode of take)store.addWant({platform,workId,episode,quality,priority,purpose,account:job.account.id,at:job.now});
+  for(const episode of take)store.addWant({platform,workId,episode,quality:tier,priority,purpose,account:job.account.id,at:job.now});
   if(take.size)store.addUsage(job.account.id,day,take.size);
   const id=job.id??randomUUID();
   const skipped=new Set(fresh.filter(e=>!take.has(e)));
@@ -103,14 +114,15 @@ export function createRequest(store,job){
  * @returns {object} Request with per-episode states and links, safe to send to the owner.
  */
 export function describeRequest(store,request,view){
+ const tier=tierOf(request.quality,request.purpose);
  const episodes=store.requestEpisodes(request.id).map(row=>{
   if(row.skipped)return {episode:row.episode,state:'skipped'};
-  const object=store.findObject(request.platform,request.work_id,row.episode,request.quality,view.now);
+  const object=store.findObject(request.platform,request.work_id,row.episode,tier,view.now);
   if(object){
    return {episode:row.episode,state:'ready',bytes:object.bytes,sha256:object.sha256,width:object.width,height:object.height,
-    durationMs:object.duration_ms,url:view.link(object.tos_key,view.linkSeconds),expiresAt:view.now+view.linkSeconds*1000};
+    durationMs:object.duration_ms,codec:object.codec,url:view.link(object.tos_key,view.linkSeconds),expiresAt:view.now+view.linkSeconds*1000};
   }
-  const wants=store.wantsFor(request.platform,request.work_id,row.episode,request.quality);
+  const wants=store.wantsFor(request.platform,request.work_id,row.episode,tier);
   const order={running:0,queued:1,failed:2};
   const want=wants.sort((a,b)=>order[a.state]-order[b.state])[0];
   if(!want)return {episode:row.episode,state:'missing'};
@@ -119,7 +131,8 @@ export function describeRequest(store,request,view){
  });
  const count=state=>episodes.filter(e=>e.state===state).length;
  const open=count('queued')+count('running');
- return {id:request.id,platform:request.platform,workId:request.work_id,title:request.title,quality:request.quality,purpose:request.purpose,
+ return {id:request.id,platform:request.platform,workId:request.work_id,title:request.title,
+  episodeCount:store.work(request.platform,request.work_id)?.episode_count??null,quality:request.quality,purpose:request.purpose,
   createdAt:request.created_at,state:open?'preparing':count('skipped')&&!count('ready')&&!count('failed')&&!count('missing')?'skipped':count('failed')||count('missing')||count('skipped')?'partial':'done',
   total:request.episodes_total,ready:count('ready'),preparing:open,failed:count('failed')+count('missing'),skipped:count('skipped'),episodes};
 }

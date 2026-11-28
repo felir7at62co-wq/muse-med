@@ -35,6 +35,23 @@ test('objects: the best qualifying unexpired object wins, duplicates are ignored
  assert.equal(store.expireObjects(T0+2*DAY),2);
 });
 
+test('tiers: transcription takes the smallest copy, other tiers only full copies, and the same bytes uncapped clear the mark', ()=>{
+ const store=memoryStore();
+ const add=(sha,edge,capped)=>store.addObject({platform:'hongguo',workId:'1',episode:1,width:edge,height:edge*2,shortEdge:edge,bytes:1,sha256:sha.padEnd(64,'0'),
+  tosKey:`k/${sha}`,capped,createdAt:T0,expiresAt:T0+DAY});
+ add('s',480,true);
+ assert.equal(store.findObject('hongguo','1',1,'small',T0).tos_key,'k/s');
+ assert.equal(store.findObject('hongguo','1',1,'auto',T0),undefined);
+ assert.equal(store.bestObject('hongguo','1',1,T0).tos_key,'k/s');
+ add('f',720,false);
+ assert.equal(store.findObject('hongguo','1',1,'small',T0).tos_key,'k/s');
+ assert.equal(store.findObject('hongguo','1',1,'auto',T0).tos_key,'k/f');
+ assert.equal(store.bestObject('hongguo','1',1,T0).tos_key,'k/f');
+ assert.equal(add('s',480,true).capped,1);
+ assert.equal(add('s',480,false).capped,0);
+ assert.equal(add('s',480,true).capped,0);
+});
+
 test('transactions roll back and the schema version is checked', ()=>{
  const store=memoryStore();
  assert.throws(()=>store.transaction(()=>{store.addUsage('a','2026-11-28',1);throw new Error('boom');}),/boom/);

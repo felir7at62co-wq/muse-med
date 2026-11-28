@@ -52,7 +52,7 @@ async function setup(mode,extra={}){
   runTimeoutMs:5000,engineRevision:'rev9',source:{PATH:process.env.PATH,SECRET_TOKEN:'nope'},...extra});
  return {adapter,workDir,dir};
 }
-const job=(workDir,extra={})=>({workId:'770',episodes:[1,2],quality:'auto',purpose:'view',workDir,signal:new AbortController().signal,...extra});
+const job=(workDir,extra={})=>({workId:'770',episodes:[1,2],quality:'auto',workDir,signal:new AbortController().signal,...extra});
 
 test('a successful command yields verified episodes with their measurements', async()=>{
  const {adapter,workDir}=await setup('ok');
@@ -65,10 +65,15 @@ test('a successful command yields verified episodes with their measurements', as
  assert.match(args,/download --series 770 --episodes 1,2 --quality auto --output out --json/);
 });
 
-test('the transcription purpose uses the capped profile', async()=>{
+test('the transcription copy uses the capped profile and says so; without that profile it is a full copy', async()=>{
  const {adapter,workDir}=await setup('ok');
- await adapter.download(job(workDir,{purpose:'transcribe'}));
+ assert.equal((await adapter.download(job(workDir))).capped,false);
+ assert.equal((await adapter.download(job(workDir,{small:true}))).capped,true);
  assert.match(await readFile(join(workDir,'profile.txt'),'utf8'),/^hongguo-480 /);
+ const plain=await setup('ok',{profiles:{default:'hongguo',transcribe:null}});
+ const result=await plain.adapter.download(job(plain.workDir,{small:true}));
+ assert.equal(result.capped,false);
+ assert.match(await readFile(join(plain.workDir,'profile.txt'),'utf8'),/^hongguo /);
 });
 
 test('a failed command still yields the episodes its checkpoint recorded, and fails the others', async()=>{

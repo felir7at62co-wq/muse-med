@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS settings_log(id INTEGER PRIMARY KEY,at INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS objects(
  id INTEGER PRIMARY KEY,platform TEXT NOT NULL,work_id TEXT NOT NULL,episode INTEGER NOT NULL,
  width INTEGER,height INTEGER,short_edge INTEGER,duration_ms INTEGER,codec TEXT,
- bytes INTEGER NOT NULL,sha256 TEXT NOT NULL,tos_key TEXT NOT NULL,engine_revision TEXT,
+ bytes INTEGER NOT NULL,sha256 TEXT NOT NULL,tos_key TEXT NOT NULL,engine_revision TEXT,capped INTEGER NOT NULL DEFAULT 0,
  created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,last_used_at INTEGER,
  UNIQUE(platform,work_id,episode,sha256));
 CREATE INDEX IF NOT EXISTS objects_lookup ON objects(platform,work_id,episode);
@@ -37,8 +37,24 @@ CREATE TABLE IF NOT EXISTS usage(account_id TEXT NOT NULL,day TEXT NOT NULL,epis
 CREATE TABLE IF NOT EXISTS works(platform TEXT NOT NULL,work_id TEXT NOT NULL,title TEXT,episode_count INTEGER NOT NULL,fetched_at INTEGER NOT NULL,PRIMARY KEY(platform,work_id));
 `;
 
-/** Value of a quality request as the shortest edge a stored object must reach. */
-export const QUALITY_EDGE={auto:0,'720p':720,'1080p':1080};
+/**
+ * Shortest edge a stored object must reach for each tier. `small` is the transcription tier: any stored copy serves it,
+ * including one downloaded with the capped transcription profile. Every other tier needs an uncapped copy.
+ */
+export const QUALITY_EDGE={small:0,auto:0,'720p':720,'1080p':1080};
+
+/**
+ * Whether a want of tier `row` brings in a file that serves a request of tier `tier`.
+ * @param {string} row Tier of the queued or running want.
+ * @param {string} tier Tier of the new request.
+ * @returns {boolean} True when joining the want satisfies the request.
+ */
+export function wantServes(row,tier){
+ if(tier==='small')return true;
+ if(row==='small')return false;
+ if(row==='auto')return QUALITY_EDGE[tier]===0;
+ return QUALITY_EDGE[row]>=QUALITY_EDGE[tier];
+}
 
 /**
  * Open (and create) the database.
@@ -91,28 +107,48 @@ export class Store{
 
  // ---- objects
  /**
-  * The newest stored object that satisfies a quality request and has not expired.
+  * The unexpired stored object that serves a tier: for `small` the smallest copy, otherwise the best uncapped copy that
+  * reaches the tier's shortest edge.
   * @param {string} platform Platform id.
   * @param {string} workId Work id.
   * @param {number} episode Episode number.
-  * @param {'auto'|'720p'|'1080p'} quality Requested quality.
+  * @param {'small'|'auto'|'720p'|'1080p'} tier Requested tier.
   * @param {number} now Milliseconds.
   * @returns {object|undefined} Object row.
   */
- findObject(platform,workId,episode,quality,now){
-  const edge=QUALITY_EDGE[quality];
-  return this.db.prepare(`SELECT * FROM objects WHERE platform=? AND work_id=? AND episode=? AND expires_at>? AND (?=0 OR COALESCE(short_edge,0)>=?)
-   ORDER BY COALESCE(short_edge,0) DESC,created_at DESC LIMIT 1`).get(platform,workId,episode,now,edge,edge);
+ findObject(platform,workId,episode,tier,now){
+  const edge=QUALITY_EDGE[tier],small=tier==='small'?1:0;
+  return this.db.prepare(`SELECT * FROM objects WHERE platform=? AND work_id=? AND episode=? AND expires_at>? AND (?=1 OR capped=0)
+   AND (?=0 OR COALESCE(short_edge,0)>=?) ORDER BY (CASE WHEN ?=1 THEN COALESCE(short_edge,0) ELSE -COALESCE(short_edge,0) END),created_at DESC LIMIT 1`)
+   .get(platform,workId,episode,now,small,edge,edge,small);
+ }
+
+ /**
+  * The best unexpired copy of an episode, capped or not, for people viewing it in the console.
+  * @param {string} platform Platform id.
+  * @param {string} workId Work id.
+  * @param {number} episode Episode number.
+  * @param {number} now Milliseconds.
+  * @returns {object|undefined} Object row.
+  */
+ bestObject(platform,workId,episode,now){
+  return this.db.prepare(`SELECT * FROM objects WHERE platform=? AND work_id=? AND episode=? AND expires_at>?
+   ORDER BY COALESCE(short_edge,0) DESC,created_at DESC LIMIT 1`).get(platform,workId,episode,now);
  }
 
  /** @param {number} id @returns {object|undefined} Object row. */
  object(id){return this.db.prepare('SELECT * FROM objects WHERE id=?').get(id);}
 
- /** Insert a verified object, or return the existing row for the same bytes. @param {object} o @returns {object} */
+ /**
+  * Insert a verified object, or return the existing row for the same bytes. The same bytes from an uncapped download
+  * prove the copy is not reduced, so the existing row stops counting as capped.
+  * @param {object} o Object facts.
+  * @returns {object} Object row.
+  */
  addObject(o){
-  this.db.prepare(`INSERT OR IGNORE INTO objects(platform,work_id,episode,width,height,short_edge,duration_ms,codec,bytes,sha256,tos_key,engine_revision,created_at,expires_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(o.platform,o.workId,o.episode,o.width??null,o.height??null,o.shortEdge??null,o.durationMs??null,o.codec??null,
-    o.bytes,o.sha256,o.tosKey,o.engineRevision??null,o.createdAt,o.expiresAt);
+  this.db.prepare(`INSERT INTO objects(platform,work_id,episode,width,height,short_edge,duration_ms,codec,bytes,sha256,tos_key,engine_revision,capped,created_at,expires_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(platform,work_id,episode,sha256) DO UPDATE SET capped=MIN(capped,excluded.capped)`).run(o.platform,o.workId,o.episode,o.width??null,o.height??null,o.shortEdge??null,o.durationMs??null,o.codec??null,
+    o.bytes,o.sha256,o.tosKey,o.engineRevision??null,o.capped?1:0,o.createdAt,o.expiresAt);
   return this.db.prepare('SELECT * FROM objects WHERE platform=? AND work_id=? AND episode=? AND sha256=?').get(o.platform,o.workId,o.episode,o.sha256);
  }
 
@@ -128,11 +164,10 @@ export class Store{
   return this.db.prepare('SELECT * FROM wants WHERE platform=? AND work_id=? AND episode=? AND quality=?').get(platform,workId,episode,quality);
  }
 
- /** Wants that could satisfy a quality request (same or higher fixed quality). @returns {object[]} */
- wantsFor(platform,workId,episode,quality){
-  const edge=QUALITY_EDGE[quality];
+ /** Wants whose file would serve a request of this tier (see `wantServes`). @returns {object[]} */
+ wantsFor(platform,workId,episode,tier){
   return this.db.prepare('SELECT * FROM wants WHERE platform=? AND work_id=? AND episode=?').all(platform,workId,episode)
-   .filter(row=>row.quality==='auto'?edge===0:QUALITY_EDGE[row.quality]>=edge);
+   .filter(row=>wantServes(row.quality,tier));
  }
 
  /** Create a queued want. @param {object} w @returns {void} */
