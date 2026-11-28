@@ -180,6 +180,19 @@ test('a pre-response quota refusal closes its upstream before switching and reme
  assert.deepEqual(first.usage,[{input:{accountId,provider:route,model,entry:'legacy'},report:{outcome:'completed',sample:null,complete:true,httpStatus:200}}]);
 });
 
+test('after 百炼 refuses, the 剧变 attempt that answers keeps its request id and the request names it',{timeout:10000},async t=>{
+ const config=await fixture(t),first=await relay(t,config);
+ const acceptedId='202611280740386271597238268d9d6vGCWsZsS';
+ const calls=mockUpstream(t,call=>call.supplier==='bailian'?{status:429}:{status:200,headers:{'x-oneapi-request-id':acceptedId}});
+ assert.equal(await (await first.post({key:sessionFor('bailian'),body:{stream:true}})).text(),'data: [DONE]\n\n');
+ await first.waitForRecords(1);
+ assert.deepEqual(calls.map(call=>call.supplier),['bailian','jubian']);
+ // The id belongs to the second, accepted 剧变 attempt, never to the refused 百炼 one.
+ assert.deepEqual(first.records[0].supplier_attempts,
+  [{supplier:'bailian',upstream_status:429,failover:'upstream_http'},{supplier:'jubian',upstream_status:200,upstream_request_id:acceptedId}]);
+ assert.equal(first.records[0].upstream_request_id,acceptedId);
+});
+
 test('a transient HTTP 500 falls back once and two refusals keep the original affinity',{timeout:10000},async t=>{
  const config=await fixture(t),{post,waitForRecords,records}=await relay(t,config);
  let bothFail=true;

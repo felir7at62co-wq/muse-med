@@ -7,7 +7,8 @@
  * millisecond. Prompts are kept only as the gateway stores them: `prompt_preview` (first 120 characters, returned)
  * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway, and the
  * storage path (`key`) is never passed on. `carded` is 1 when the person confirmed an approval card for the job.
- * `attempts_json` lists the channels the gateway tried in order (`model`, `error_kind`, `at`, `possible_double_charge`); it is
+ * `attempts_json` lists the channels the gateway tried in order (`model`, `error_kind`, `at`, `possible_double_charge`, and
+ * `upstream_request_id` when 剧变 named the refused or unusable call); it is
  * kept for administrators and not part of the generation answers. `model` and the cost belong to the channel that delivered.
  * `cost_fen` is the gateway's quote (`estimated`) until settled (`exact`); a refunded failure is 0 `exact`; null is unpriced.
  */
