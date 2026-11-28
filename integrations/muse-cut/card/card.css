@@ -26,3 +26,4 @@
 .ec-bigwrap{position:relative;width:76px;height:76px;display:grid;place-items:center}
 .ec-big{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line) 0);-webkit-mask:radial-gradient(circle,transparent 31px,#000 32px);mask:radial-gradient(circle,transparent 31px,#000 32px)}
 .ec-bigwrap b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.ec:focus{outline:none}
