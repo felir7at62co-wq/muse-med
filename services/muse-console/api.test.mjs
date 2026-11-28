@@ -196,3 +196,22 @@ test('Muse hands in scripts with their provenance; parents are taken from the dr
   assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).provenance.state,'known','an original script needs no drama');
  }finally{await app.close();}
 });
+
+test('the fields the desktop Muse reads stay as they are (identity lane, main 65458f9f2d)',async()=>{
+ const app=await serve();
+ const has=(object,keys,label)=>{for(const key of keys)assert.ok(Object.hasOwn(object,key),label+'.'+key);};
+ try{
+  const usage=await (await app.api('tok-own','usage?range=7d')).json();
+  assert.equal(usage.version,2);has(usage,['totals','series','people','models','mediaConnected','exportedAt','range'],'usage');
+  has(usage.totals,['tokens','chatCalls','imageFen','videoFen','images','videos','unpriced','totalFen'],'usage.totals');has(usage.totals.tokens,['input','output','cacheRead'],'usage.totals.tokens');
+  has(usage.series[0],['dayStart','tokens','image','video'],'usage.series');
+  for(const row of usage.people)has(row,['account','name','department','tokens','calls','split','totalFen','images','videos','unpriced'],'usage.people');
+  for(const row of usage.models)has(row,row.kind==='language'?['kind','provider','model','tokens','count','unit']:['kind','provider','model','fen','count','unit','unpriced'],'usage.models');
+  const people=await (await app.api('tok-own','people')).json();
+  assert.equal(people.version,2);has(people,['organizationAt','members'],'people');for(const row of people.members)has(row,['id','name','department','disabled','lead'],'people.members');
+  const systems=await (await app.api('tok-own','systems')).json();
+  assert.equal(systems.version,2);has(systems,['services','routes'],'systems');
+  const records=await (await app.api('tok-own','records')).json();
+  assert.equal(records.version,2);has(records,['range','rows','next','exportedAt'],'records');
+ }finally{await app.close();}
+});
