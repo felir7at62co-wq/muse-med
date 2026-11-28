@@ -138,7 +138,9 @@ it('pins Messages Files offload and inline fallback in assembled requests', asyn
     }
     const normalizedAccess = accessText(result.cwd)
     const fileImage = { type: 'image', source: { type: 'file', file_id: 'file-api-snapshot-1' } }
-    const offloadedImage = `[image omitted to fit request image limits; ${attachmentId}.${normalizedAccess}]`
+    const omittedImage = (access: string): string => `[image omitted to fit request image limits; ${attachmentId}.`
+      + ` No visual evidence was included for this image. Do not describe its contents from metadata.${access}]`
+    const offloadedImage = omittedImage(normalizedAccess)
     const imageHandle = `Image ${attachmentId}; request preview 1x1px.${normalizedAccess}`
     const runtimeContext = (cwd: string): string => '<system-reminder>\nThe following information describes your current session:\n\n'
       + `Current working directory: ${JSON.stringify(cwd)}.\n\n`
@@ -203,7 +205,7 @@ it('pins Messages Files offload and inline fallback in assembled requests', asyn
     const fallbackAccess = accessText(fallback.cwd)
     expect(fallbackInput?.content).toEqual([
       { type: 'text', text: 'Compare the older image ' },
-      { type: 'text', text: `[image omitted to fit request image limits; ${attachmentId}.${fallbackAccess}]` },
+      { type: 'text', text: omittedImage(fallbackAccess) },
       { type: 'text', text: ' with the newer image ' },
       { type: 'text', text: `Image ${attachmentId}; request preview 1x1px.${fallbackAccess}` },
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } },
