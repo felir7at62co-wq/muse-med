@@ -7,17 +7,31 @@
  * from the SSH configuration and mounted volume names are reported only where the deployment turns
  * them on. The host name, login user and home directory are never read, since every fact here reaches
  * the model provider. The probe never opens a connection and never reads a key file.
+ *
+ * The agent loop appends a new runtime-context snapshot when this text changes and keeps the earlier ones
+ * in the history it sends. Before each step, any earlier snapshot whose machine description holds facts
+ * the current configuration does not report, such as the host name, login user and home directory of an
+ * older probe, is replaced in place by the same snapshot with the current description.
  */
 import { setTimeout as delay } from 'node:timers/promises'
+import { z as zod } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { freezeMessage } from '@deepseek-ai/dsh-llm'
+import type { ContextSnapshotSection, MessageSource, UserMessage } from '@deepseek-ai/dsh-llm'
+import { isReplacementSurfaceEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+// Type-only: the `compaction/prune` shadow-price event.
+import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-shell'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-token-meter'
 
 /** Cordis plugin identity. */
 export const name = 'muse-machine-context'
-/** Scoped system-prompt registry receiving the runtime context. */
-export const inject = ['systemPrompt']
+/** Scoped system-prompt registry, the snapshot projection registry and the token meter pricing replaced snapshots. */
+export const inject = ['systemPrompt', 'sessionProjections', 'tokenMeter']
 
 /** Runtime-context name shared with the session log's recorded sections. */
 export const MACHINE_CONTEXT = 'muse:machine'
@@ -102,6 +116,8 @@ emit() {
 }`,
     'emit os "$(uname -sm 2>/dev/null)"',
     'sh_name=$(ps -p $$ -o comm= 2>/dev/null)',
+    // A sandbox that refuses the setuid `ps` still names the shell that `-c` started.
+    'if [ -z "$sh_name" ]; then sh_name=$0; fi',
     'sh_name=${sh_name##*/}',
     'emit shell "${sh_name#-}"',
   ]
@@ -167,6 +183,19 @@ export function parseFacts(stdout: string, scope: Omit<ProbeScope, 'tools'>): Ma
     tools: lists.tool, missing: lists.missing }
 }
 
+/** First line of every machine description, including the descriptions of the probe that read the host name. */
+const HEADER = '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：'
+/** Value printed for a system the probe did not name. */
+const UNKNOWN = '未知'
+const SSH_PREFIX = 'ssh 配置里的主机：'
+const SSH_SUFFIX = '。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。'
+const SSH_NONE = '未探测到 SSH 主机别名。'
+const VOLUMES_PREFIX = '/Volumes、/mnt、/media 下的目录：'
+const TOOLS_PREFIX = '已装的命令：'
+const MISSING_SEPARATOR = '；没找到：'
+/** The probe's system line: the kernel name and machine type only, then the shell name when known. */
+const SYSTEM_LINE = /^系统 ([^\s，。、；]+ [^\s，。、；]+|未知)(?:，shell ([^\s，。、；]+))?。$/u
+
 /**
  * Word the runtime context. The note comes first because it is the deployment's statement of whose
  * machine this is; the probed lines follow.
@@ -178,20 +207,58 @@ export function renderMachineContext(note: string, facts: MachineFacts | undefin
   const lines: string[] = []
   if (note.length > 0) lines.push(note)
   if (facts !== undefined) {
-    lines.push(`系统 ${facts.os.length > 0 ? facts.os : '未知'}${facts.shell.length > 0 ? `，shell ${facts.shell}` : ''}。`)
-    if (facts.ssh !== undefined) {
-      lines.push(facts.ssh.length > 0
-        ? `ssh 配置里的主机：${facts.ssh.join('、')}。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。`
-        : '未探测到 SSH 主机别名。')
-    }
-    if (facts.volumes !== undefined) lines.push(`/Volumes、/mnt、/media 下的目录：${facts.volumes.length > 0 ? facts.volumes.join('、') : '无'}。`)
+    lines.push(`系统 ${facts.os.length > 0 ? facts.os : UNKNOWN}${facts.shell.length > 0 ? `，shell ${facts.shell}` : ''}。`)
+    if (facts.ssh !== undefined) lines.push(facts.ssh.length > 0 ? `${SSH_PREFIX}${facts.ssh.join('、')}${SSH_SUFFIX}` : SSH_NONE)
+    if (facts.volumes !== undefined) lines.push(`${VOLUMES_PREFIX}${facts.volumes.length > 0 ? facts.volumes.join('、') : '无'}。`)
     if (facts.tools.length > 0 || facts.missing.length > 0) {
-      lines.push(`已装的命令：${facts.tools.length > 0 ? facts.tools.join('、') : '无'}`
-        + `${facts.missing.length > 0 ? `；没找到：${facts.missing.join('、')}` : ''}。`)
+      lines.push(`${TOOLS_PREFIX}${facts.tools.length > 0 ? facts.tools.join('、') : '无'}`
+        + `${facts.missing.length > 0 ? `${MISSING_SEPARATOR}${facts.missing.join('、')}` : ''}。`)
     }
   }
   if (lines.length === 0) return ''
-  return `本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：\n${lines.join('\n')}`
+  return `${HEADER}\n${lines.join('\n')}`
+}
+
+/**
+ * Whether a recorded machine description reports only what the current configuration reports: the
+ * note, the system and shell, the SSH aliases and volumes where turned on, and command names. The
+ * text must be exactly what {@link renderMachineContext} words for some facts; a description from an
+ * older probe, which also named the host, login user and home directory, never qualifies.
+ * @param text - A `muse:machine` section recorded in the session.
+ * @param note - The deployment note in effect.
+ * @param scope - Whether SSH aliases and volumes may be reported.
+ * @returns whether the text may stay in the history sent to the model.
+ */
+export function machineContextWithin(text: string, note: string, scope: Omit<ProbeScope, 'tools'>): boolean {
+  const lines = text.split('\n')
+  if (lines.shift() !== HEADER) return false
+  if (note.length > 0 && lines.splice(0, note.split('\n').length).join('\n') !== note) return false
+  if (lines.length === 0) return note.length > 0
+  const system = SYSTEM_LINE.exec(lines.shift() ?? '')
+  if (system === null) return false
+  const os = system[1] ?? UNKNOWN
+  const facts: { os: string; shell: string; ssh?: string[]; volumes?: string[]; tools: string[]; missing: string[] } = {
+    os: os === UNKNOWN ? '' : os, shell: system[2] ?? '', tools: [], missing: [],
+  }
+  let line = lines.shift()
+  if (line !== undefined && (line === SSH_NONE || (line.startsWith(SSH_PREFIX) && line.endsWith(SSH_SUFFIX)))) {
+    if (!scope.sshHosts) return false
+    facts.ssh = line === SSH_NONE ? [] : line.slice(SSH_PREFIX.length, -SSH_SUFFIX.length).split('、')
+    line = lines.shift()
+  }
+  if (line?.startsWith(VOLUMES_PREFIX) === true && line.endsWith('。')) {
+    if (!scope.volumes) return false
+    const listed = line.slice(VOLUMES_PREFIX.length, -1)
+    facts.volumes = listed === '无' ? [] : listed.split('、')
+    line = lines.shift()
+  }
+  if (line?.startsWith(TOOLS_PREFIX) === true && line.endsWith('。')) {
+    const [found = '', missing] = line.slice(TOOLS_PREFIX.length, -1).split(MISSING_SEPARATOR)
+    facts.tools = found === '无' ? [] : found.split('、')
+    facts.missing = missing === undefined ? [] : missing.split('、')
+    line = lines.shift()
+  }
+  return line === undefined && renderMachineContext(note, facts) === text
 }
 
 function validate(config: Required<Config>): void {
@@ -208,17 +275,140 @@ function validate(config: Required<Config>): void {
   }
 }
 
+/** Runtime-context snapshots the session has committed and not yet shadowed, in commit order. */
+const snapshotNodesSchema = zod.object({
+  nodes: zod.array(zod.object({
+    seq: zod.number().int().nonnegative(),
+    id: zod.string(),
+    /** The snapshot's `muse:machine` text, or null when it has none. */
+    machine: zod.string().nullable(),
+  })),
+})
+type SnapshotNodes = zod.infer<typeof snapshotNodesSchema>
+
+/** Whether a message comes from the agent loop's runtime context, under any form. */
+function isRuntimeContext(source: MessageSource): boolean {
+  // The agent loop's published declarations omit the module that declares this kind, so it is compared as text.
+  const kind: string = source.kind
+  return kind === 'runtime-context'
+}
+
+/** The contributions of a runtime-context snapshot; undefined for any other source or form. */
+function snapshotSectionsOf(source: MessageSource): readonly ContextSnapshotSection[] | undefined {
+  return isRuntimeContext(source) && 'form' in source && source.form === 'snapshot' ? source.sections : undefined
+}
+
+/**
+ * The snapshots one session still carries. A replacement that cites a tracked snapshot removes it;
+ * a replacement that is itself a snapshot is tracked again under its own sequence. The state grows
+ * with the snapshots in the history, which compaction shadows.
+ */
+const snapshotNodesProjection = {
+  key: 'museMachineSnapshots',
+  stateVersion: 1,
+  stateSchema: snapshotNodesSchema,
+  init: () => ({ nodes: [] }),
+  apply: (state: SnapshotNodes, event: SessionEvent): SnapshotNodes => {
+    const shadowed = new Set<number>(isReplacementSurfaceEvent(event) ? event.sourceEventSeqs ?? [] : [])
+    const kept = state.nodes.filter(node => !shadowed.has(node.seq))
+    if (event.type === 'user/message' && isRuntimeContext(event.data.source)) {
+      const machine = snapshotSectionsOf(event.data.source)?.find(section => section.name === MACHINE_CONTEXT)?.text ?? null
+      return { nodes: [...kept, { seq: event.seq, id: event.data.id, machine }] }
+    }
+    return kept.length === state.nodes.length ? state : { nodes: kept }
+  },
+} satisfies ProjectionDefinition<'museMachineSnapshots', SnapshotNodes>
+
+/** The closing tag the agent loop puts after a snapshot's sections. */
+const SNAPSHOT_END = '\n</system-reminder>'
+
+/** The agent loop's escaping of closing tags inside a snapshot's joined sections. */
+function snapshotBody(sections: readonly ContextSnapshotSection[]): string {
+  return sections.map(section => section.text).join('\n\n').replace(/<\/system-reminder\s*>/giu, tag => `<\\${tag.slice(1)}`)
+}
+
+/**
+ * Copy a recorded snapshot with another machine description, keeping its wording, its other
+ * sections and its identity.
+ * @param message - The snapshot as the model receives it.
+ * @param machine - The description to put in place of the recorded one.
+ * @returns the replacement, or undefined when the message is not a snapshot framed as the agent loop frames one.
+ */
+function withMachineContext(message: UserMessage, machine: string): UserMessage | undefined {
+  const [block] = message.content
+  const recordedSections = snapshotSectionsOf(message.source)
+  if (message.content.length !== 1 || block?.type !== 'text' || recordedSections === undefined) return undefined
+  const recorded = `${snapshotBody(recordedSections)}${SNAPSHOT_END}`
+  if (!block.text.endsWith(recorded)) return undefined
+  const sections = recordedSections.map(section => section.name === MACHINE_CONTEXT ? { name: section.name, text: machine } : section)
+  return freezeMessage({
+    ...message,
+    content: [{ ...block, text: `${block.text.slice(0, -recorded.length)}${snapshotBody(sections)}${SNAPSHOT_END}` }],
+    source: { ...message.source, sections },
+  })
+}
+
+/**
+ * Replace earlier snapshots whose machine description reports more than the current configuration.
+ *
+ * The agent loop treats the last snapshot it saw committed as the one it compares the next context
+ * with. So whenever an earlier snapshot is replaced, the snapshot latest in the history is committed
+ * again last, unchanged when its own description already qualifies. Each replacement follows a
+ * `compaction/prune` event that prices the replaced snapshot.
+ * @param ctx - Preset scope with the token meter.
+ * @param session - The session about to send its next request.
+ * @param nodes - The session's tracked snapshots.
+ * @param current - The description to put in place of a disallowed one.
+ * @param within - Whether a recorded description may stay.
+ * @returns how many disallowed descriptions were replaced.
+ * @throws when a disallowed snapshot cannot be read back, is framed otherwise, or a replacement is refused.
+ */
+function replaceDisallowedSnapshots(ctx: Context, session: Session, nodes: SnapshotNodes['nodes'], current: string,
+  within: (text: string) => boolean): number {
+  const disallowed = (machine: string | null): boolean => machine !== null && machine !== current && !within(machine)
+  if (!nodes.some(node => disallowed(node.machine))) return 0
+  const position = new Map<number, number>(session.surface.nodes.map((seq, index) => [seq, index]))
+  const present = nodes.filter(node => position.has(node.seq))
+    .sort((left, right) => (position.get(left.seq) ?? 0) - (position.get(right.seq) ?? 0))
+  const latest = present.at(-1)
+  if (!present.some(node => disallowed(node.machine))) return 0
+  const messages = new Map<string, UserMessage>(session.deriveMessages().flatMap(message => message.role === 'user' ? [[message.id, message] as const] : []))
+  let replaced = 0
+  for (const node of present) {
+    const redact = disallowed(node.machine)
+    if (!redact && node !== latest) continue
+    const message = messages.get(node.id)
+    if (message === undefined) throw new Error(`runtime-context snapshot at seq ${String(node.seq)} is not in the derived history`)
+    const replacement = redact ? withMachineContext(message, current) : message
+    if (replacement === undefined) throw new Error(`runtime-context snapshot at seq ${String(node.seq)} is not framed as a snapshot`)
+    const seq = SessionSeq(node.seq)
+    session.append('compaction/prune', {
+      shadowedRange: { start: seq, end: seq },
+      shadowedSeqs: [seq],
+      shadowedTokenCount: ctx.tokenMeter.estimateMessage(message),
+    })
+    session.append('user/message', replacement, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] })
+    if (redact) replaced++
+  }
+  return replaced
+}
+
 /**
  * Register the machine context and keep its facts current for the lifetime of `ctx`.
  *
  * A probe runs when the preset mounts and again on the first request after `refreshIntervalMs`.
- * The context text is whatever the latest finished probe reported; the agent loop records it in
- * the session log and replaces the earlier snapshot when it changes. A missing `shell` service, a
- * rejected command or a failed command keeps the previous facts and never fails a request.
- * @param ctx - Preset scope; disposal cancels a running probe and removes the context.
+ * The context text is whatever the latest finished probe reported; the agent loop appends a new
+ * snapshot to the session log when it changes. A missing `shell` service, a rejected command or a
+ * failed command keeps the previous facts and never fails a request; a probe that names no shell
+ * logs one warning until a later probe names it again. After the other `agent/pre-step` listeners
+ * admit a step, earlier snapshots whose description this configuration would not report are
+ * replaced with the current description, or with an unknown system when nothing is known yet. A
+ * failed replacement is logged, and descriptions that still need replacing are tried again before
+ * the next step.
+ * @param ctx - Preset scope; disposal cancels a running probe and removes the context and the hook.
  * @param input - Deployment note, command names, optional facts and timing.
  * @returns once the first probe finished or `firstProbeWaitMs` elapsed.
- * @throws when a command name or a duration is invalid.
+ * @throws when a command name or a duration is invalid, or the snapshot projection cannot register.
  */
 export async function apply(ctx: Context, input: Config = {}): Promise<void> {
   const config: Required<Config> = {
@@ -236,6 +426,8 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
   let facts: MachineFacts | undefined
   let settledAt: number | undefined
   let running: Promise<void> | undefined
+  let shellUnnamed = false
+  const snapshots: ProjectionHandle<SnapshotNodes> = await ctx.sessionProjections.register(snapshotNodesProjection)
 
   const probe = (): Promise<void> => {
     running ??= Promise.resolve().then(async () => {
@@ -247,7 +439,10 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
         const result = await (await shell.execute(spec)).result()
         if (disposed.signal.aborted || result.exitCode !== 0 || result.timedOut || result.aborted || result.stdout.truncated) return
         const next = parseFacts(result.stdout.text, config)
-        if (next !== undefined) facts = next
+        if (next === undefined) return
+        facts = next
+        if (next.shell.length === 0 && !shellUnnamed) ctx.logger.warn('machine probe named no shell: neither ps nor $0 reported one')
+        shellUnnamed = next.shell.length === 0
       } catch (error: unknown) {
         // Machine facts are optional context: a refused or broken probe keeps the previous facts.
         if (!disposed.signal.aborted) ctx.logger.warn(`machine probe failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -273,6 +468,19 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
       return renderMachineContext(config.note, facts)
     },
   }), 'muse-machine-context: context')
+  const within = (text: string): boolean => machineContextWithin(text, config.note, config)
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const described = renderMachineContext(config.note, facts)
+    const current = described.length > 0 ? described : renderMachineContext('', { os: '', shell: '', tools: [], missing: [] })
+    try {
+      replaceDisallowedSnapshots(ctx, agent.session, snapshots.stateOf(agent.session).nodes, current, within)
+    } catch (error: unknown) {
+      ctx.logger.warn(`machine context kept an earlier snapshot it should replace: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return decision
+  })
 
   const waited = new AbortController()
   try {

@@ -168,6 +168,9 @@
       "path": "../../packages/compaction/compaction"
     },
     {
+      "path": "../../packages/llm/token-meter"
+    },
+    {
       "path": "../../packages/computer-use/computer-use"
     },
     {

@@ -10,11 +10,13 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import LocalFs from '@deepseek-ai/dsh-fs-local'
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
+import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import Tools from '@deepseek-ai/dsh-tools'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
@@ -82,6 +84,8 @@ async function mount(withShell = true) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(TokenMeter)
   let shell: FakeShell | undefined
   if (withShell) {
     await ctx.plugin(FakeShell)
@@ -189,6 +193,65 @@ it('words the note first, then the probed facts, and says nothing without either
   expect(bare).toContain('已装的命令：无；没找到：ssh。')
   expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('shell\tzsh\n', NONE))).toContain('系统 未知，shell zsh。')
   expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tLinux\n', NONE))).not.toContain('已装的命令')
+})
+
+/** A description in the wording of the probe that also read the host name, login user and home directory. */
+const OLD_PROBE_TEXT = [
+  '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
+  '系统 Darwin arm64，主机名 writer-mbp，登录用户 writer，主目录 /Users/writer。',
+  'ssh 配置里的主机：cloud-1。没有替你试连；要用那台电脑上的文件或命令时自己连，连不上再说明。',
+  '/Volumes、/mnt、/media 下的目录：/Volumes/Work。',
+  '已装的命令：ssh。',
+].join('\n')
+
+it('keeps a recorded description only when the current configuration reports all of it', () => {
+  const desktop = MachineContext.renderMachineContext('', MachineContext.parseFacts(CLOUD, NONE))
+  const cloud = MachineContext.renderMachineContext('公司的云上服务器。', MachineContext.parseFacts(CLOUD, ALL))
+  expect(MachineContext.machineContextWithin(desktop, '', NONE)).toBe(true)
+  expect(MachineContext.machineContextWithin(cloud, '公司的云上服务器。', ALL)).toBe(true)
+  expect(MachineContext.machineContextWithin(MachineContext.renderMachineContext('多行\n说明。', undefined), '多行\n说明。', NONE)).toBe(true)
+  expect(MachineContext.machineContextWithin(MachineContext.renderMachineContext('', { os: '', shell: '', tools: [], missing: [] }), '', NONE)).toBe(true)
+  // The older probe's host, user and home line, and its own SSH wording, never qualify.
+  expect(MachineContext.machineContextWithin(OLD_PROBE_TEXT, '', ALL)).toBe(false)
+  expect(MachineContext.machineContextWithin(OLD_PROBE_TEXT.replace(/，主机名.*。$/mu, '。'), '', ALL)).toBe(false)
+  // Facts the deployment has since turned off, or a note it has since changed, do not stay either.
+  expect(MachineContext.machineContextWithin(cloud, '公司的云上服务器。', NONE)).toBe(false)
+  expect(MachineContext.machineContextWithin(cloud, '另一台机器。', ALL)).toBe(false)
+  expect(MachineContext.machineContextWithin(desktop.replace('系统 Linux x86_64', '系统 Linux x86_64 writer-mbp'), '', NONE)).toBe(false)
+  expect(MachineContext.machineContextWithin(`${desktop}\n主目录 /Users/Admin。`, '', NONE)).toBe(false)
+  expect(MachineContext.machineContextWithin('', '', NONE)).toBe(false)
+})
+
+it.skipIf(process.platform === 'win32')('names the shell from $0 when ps cannot run', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'muse-machine-bin-'))
+  onTestFinished(() => { rmSync(bin, { recursive: true, force: true }) })
+  // A ps that fails, as the setuid binary does inside the macOS Seatbelt sandbox.
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const command = MachineContext.probeCommand({ tools: [], ...NONE })
+  const stdout = execFileSync('/bin/sh', ['-c', command], { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }, encoding: 'utf8' })
+  expect(MachineContext.parseFacts(stdout, NONE)?.shell).toBe('sh')
+})
+
+it('warns once when a probe names no shell, and again only after one named it', async () => {
+  const { ctx, shell } = await mount()
+  if (shell === undefined) throw new Error('The fake shell is missing')
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  shell.result = runResult('os\tDarwin arm64\n')
+  await ctx.plugin(MachineContext, { refreshIntervalMs: 0 })
+  const unnamed = 'machine probe named no shell: neither ps nor $0 reported one'
+  expect(warn).toHaveBeenCalledWith(unnamed)
+  const text = async (): Promise<string> => renderContextSnapshot(await ctx.systemPrompt.assemble())
+  const probes = shell.specs.length
+  await text()
+  await vi.waitFor(() => { expect(shell.specs.length).toBeGreaterThan(probes) })
+  await vi.waitFor(() => { expect(warn.mock.calls.filter(([message]) => message === unnamed)).toHaveLength(1) })
+  shell.result = runResult(CLOUD)
+  await vi.waitFor(async () => { expect(await text()).toContain('shell bash') })
+  shell.result = runResult('os\tDarwin arm64\n')
+  await vi.waitFor(async () => {
+    await text()
+    expect(warn.mock.calls.filter(([message]) => message === unnamed)).toHaveLength(2)
+  })
 })
 
 it('delivers the first probe as runtime context and removes it with the plugin', async () => {
@@ -313,7 +376,7 @@ it('reaches the model as a runtime-context snapshot when an agent preset mounts 
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
   ], builtins: { prompt: SystemPrompt, tools: Tools, machine: MachineContext } })
   try {
-    await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections)
+    await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(TokenMeter)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(LocalFs, { cwd: home })
     await ctx.plugin(WorkingDirectory, { defaultDirectory: home }).await()
@@ -344,4 +407,124 @@ it('reaches the model as a runtime-context snapshot when an agent preset mounts 
       '已装的命令：ssh；没找到：rsync。',
     ].join('\n'))
   } finally { await ctx.fiber.dispose() }
+})
+
+/** Boot the real agent loop with this plugin in a preset, the way Desktop mounts it. */
+async function presetLoop(config: MachineContext.Config) {
+  const fixture = await configurationFixture({ hmr: false, rows: [
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+  ], builtins: { prompt: SystemPrompt, tools: Tools, machine: MachineContext } })
+  const { ctx, home } = fixture
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(TokenMeter)
+  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(LocalFs, { cwd: home })
+  await ctx.plugin(WorkingDirectory, { defaultDirectory: home }).await()
+  await ctx.plugin(FakeShell)
+  await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] }).await()
+  await ctx.plugin(AgentPresets, { default: 'lean' })
+  const remove = await ctx.agentPresets.register({ id: 'lean', plugins: [{ name: 'cordis:machine', config }] })
+  ctx.effect(() => remove)
+  await ctx.loader.await()
+  return { ctx, home }
+}
+
+/** The text of every runtime-context snapshot in one request, in order. */
+function snapshotTexts(request: { messages: readonly RequestMessage[] }): string[] {
+  return request.messages.filter(message => message.role === 'user' && message.source?.kind === 'runtime-context')
+    .map(message => message.content.map(part => part.type === 'text' ? part.text : '').join(''))
+}
+
+it('replaces an older probe\'s snapshot in a resumed session, so no request carries its host details', async () => {
+  const { ctx, home } = await presetLoop({})
+  const adapter = new MockAdapter([textResponse('好的。'), textResponse('还在。')])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  // A session from the older probe: its committed snapshot named the host, the login user and the home directory.
+  const agent = await ctx.agentLoop.create(SessionId('machine-old-probe'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  const session = agent.session
+  const old = createUserMessage({
+    source: { kind: 'runtime-context', form: 'snapshot', sections: [
+      { name: 'working-directory:current', text: `Current working directory: "${home}".` },
+      { name: MachineContext.MACHINE_CONTEXT, text: OLD_PROBE_TEXT },
+    ] },
+    content: [{ type: 'text', text: `<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: "${home}".\n\n${OLD_PROBE_TEXT}\n</system-reminder>` }],
+  })
+  const recorded = session.append('user/message', old, { surfaceOp: 'append' })
+  session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '上次的事。' }] }), { surfaceOp: 'append' })
+  await ctx.agentPresets.mount(agent.ctx, 'lean')
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '看看我 Mac 上工作间里的文件。' }] }))
+  await agent.whenIdle()
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '再看一次。' }] }))
+  await agent.whenIdle()
+
+  expect(adapter.requests).toHaveLength(2)
+  for (const request of adapter.requests) {
+    const sent = JSON.stringify(request.messages)
+    for (const fact of ['writer-mbp', '主机名', '登录用户', '主目录', '/Users/writer', 'cloud-1', '/Volumes/Work']) expect(sent).not.toContain(fact)
+  }
+  const current = MachineContext.renderMachineContext('', MachineContext.parseFacts(CLOUD, NONE))
+  // The recorded snapshot keeps its place and identity; only its machine description changed.
+  const texts = snapshotTexts(adapter.requests[0]!)
+  expect(texts[0]).toBe(`<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: "${home}".\n\n${current}\n</system-reminder>`)
+  expect(adapter.requests[0]!.messages.find(message => message.source?.kind === 'runtime-context')?.id).toBe(old.id)
+  // The log keeps the original event, shadowed by a priced replacement that cites it.
+  const events = session.snapshotEvents()
+  const replacement = events.find(event => event.type === 'user/message' && event.sourceEventSeqs?.includes(recorded.seq) === true)
+  expect(replacement).toMatchObject({ surfaceOp: { op: 'replace', startSeq: recorded.seq, endSeq: recorded.seq } })
+  expect(events[(replacement?.seq ?? 0) - 1]).toMatchObject({ type: 'compaction/prune', data: { shadowedSeqs: [recorded.seq] } })
+  expect(session.surface.nodes).not.toContain(recorded.seq)
+  // The next step adds no snapshot: the current context equals the one already sent.
+  expect(snapshotTexts(adapter.requests[1]!)).toEqual(snapshotTexts(adapter.requests[0]!))
+})
+
+it('commits the newest snapshot last again after replacing an older one, so the loop compares against it', async () => {
+  const { ctx, home } = await presetLoop({})
+  const adapter = new MockAdapter([textResponse('好的。'), textResponse('还在。')])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const agent = await ctx.agentLoop.create(SessionId('machine-two-snapshots'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  const session = agent.session
+  const snapshot = (machine: string, intro: string) => createUserMessage({
+    source: { kind: 'runtime-context', form: 'snapshot', sections: [{ name: MachineContext.MACHINE_CONTEXT, text: machine }] },
+    content: [{ type: 'text', text: `<system-reminder>\n${intro}\n\n${machine}\n</system-reminder>` }],
+  })
+  const say = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  // The older probe's snapshot, then a later one already in the current wording but from another shell.
+  const older = session.append('user/message', snapshot(OLD_PROBE_TEXT, 'The following information describes your current session:'), { surfaceOp: 'append' })
+  session.append('user/message', say('上次的事。'), { surfaceOp: 'append' })
+  const later = MachineContext.renderMachineContext('', { os: 'Linux x86_64', shell: 'zsh', tools: [], missing: [] })
+  const newer = session.append('user/message', snapshot(later, 'The following information describes your current session. It replaces earlier versions of this context, including any retained in conversation summaries.'), { surfaceOp: 'append' })
+  await ctx.agentPresets.mount(agent.ctx, 'lean')
+  agent.followup(say('看看文件。'))
+  await agent.whenIdle()
+  agent.followup(say('再看一次。'))
+  await agent.whenIdle()
+
+  for (const request of adapter.requests) expect(JSON.stringify(request.messages)).not.toContain('writer-mbp')
+  const current = MachineContext.renderMachineContext('', MachineContext.parseFacts(CLOUD, NONE))
+  const texts = snapshotTexts(adapter.requests[0]!)
+  // The older snapshot carries the current description; the newer one is unchanged and still precedes the update.
+  expect(texts[0]).toContain(current)
+  expect(texts[1]).toContain(later)
+  expect(texts.at(-1)).toContain(current)
+  expect(texts).toHaveLength(3)
+  // Both recorded snapshots are shadowed by priced replacements; the loop then compared against the newer one.
+  const replaced = session.snapshotEvents().filter(event => event.type === 'compaction/prune').map(event => event.data.shadowedSeqs)
+  expect(replaced).toEqual([[older.seq], [newer.seq]])
+  // A second step sends the same snapshots again: nothing is appended twice.
+  expect(snapshotTexts(adapter.requests[1]!)).toEqual(texts)
+})
+
+it('keeps every snapshot unchanged when the session never carried a disallowed description', async () => {
+  const { ctx, home } = await presetLoop({ note: '公司的云上服务器。', sshHosts: true })
+  const adapter = new MockAdapter([textResponse('好的。'), textResponse('还在。')])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const agent = await ctx.agentLoop.create(SessionId('machine-current'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  await ctx.agentPresets.mount(agent.ctx, 'lean')
+  for (const text of ['第一件事。', '第二件事。']) {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await agent.whenIdle()
+  }
+  expect(agent.session.snapshotEvents().some(event => event.type === 'compaction/prune')).toBe(false)
+  expect(snapshotTexts(adapter.requests[1]!)).toEqual(snapshotTexts(adapter.requests[0]!))
+  expect(snapshotTexts(adapter.requests[0]!).join('\n')).toContain('ssh 配置里的主机：owner-mac。')
 })
