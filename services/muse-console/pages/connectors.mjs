@@ -11,7 +11,9 @@ export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(au
 .calls{grid-template-columns:120px minmax(90px,.7fr) 70px minmax(130px,.9fr) minmax(160px,1.2fr) 80px 60px 70px;min-width:900px}`;
 
 const STATES={ready:['ok','已连接'],expired:['warn','已过期'],failed:['bad','失败'],none:['off','没填']};
-const ERRORS={rejected:'没存上：网关不收这个 token',invalid:'没存上：token 不对',not_found:'网关还没有这一功能',signin:'请重新登录',forbidden:'没有权限',
+// The gateway's own codes first (r41), then the console's reading of the HTTP status.
+const ERRORS={connector_not_configured:'连接器服务还没配置好，请联系管理员',invalid_request:'没存上：token 格式不对',connector_upstream_failed:'对方服务暂时连不上，请稍后再试',
+ rejected:'没存上：网关不收这个 token',invalid:'没存上：token 不对',not_found:'网关还没有这一功能',signin:'请重新登录',forbidden:'没有权限',
  unavailable:'网关暂时没有响应',timeout:'网关暂时没有响应',unreachable:'网关暂时没有响应',bad_response:'网关暂时没有响应',rate_limited:'太频繁了，稍后再试'};
 const RESULTS={ok:['ok','成功'],unauthorized:['warn','已过期'],failed:['bad','失败']};
 const nameOf=id=>CONNECTORS.find(item=>item.id===id)?.name??id;

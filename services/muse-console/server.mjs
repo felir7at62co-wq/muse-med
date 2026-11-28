@@ -147,7 +147,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const done=path==='/connectors/token'?await sources.connectors.save(ctx.viewer.session,id,form.get('token')??'',{origin:config.publicOrigin}):(await sources.connectors.remove(ctx.viewer.session,id,{origin:config.publicOrigin}),{state:'none'});
     recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:id,after:{action:path==='/connectors/token'?'save':'delete',state:done.state}});
     redirect(res,back({}));
-   }catch(error){if(error?.name!=='SourceError')throw error;redirect(res,back({e:error.code}));}
+   }catch(error){if(error?.name!=='SourceError')throw error;redirect(res,back({e:error.detail??error.code}));}
    return;
   }
   const amount=()=>{const text=(form.get('yuan')??'').trim();if(!text)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw status('invalid_amount',400);return Math.round(Number(text)*100);};

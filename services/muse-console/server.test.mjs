@@ -218,7 +218,7 @@ test('with script departments set, scripts are for those departments and their s
 
 test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
  const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null},{id:'drama-shell',state:'none',checkedAt:null,reason:null}],
-  save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
+  save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);if(token==='later')throw new SourceError('unavailable',503,'connector_not_configured');saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
  const app=await serve({connectors});
  try{
   const page=await (await app.get('c','/console/connectors?c=nexus')).text();
@@ -230,6 +230,10 @@ test('everyone keeps their own connector tokens through the gateway and sees onl
   const refused=await app.post('c','/console/connectors/token',{connector:'nexus',token:'nope'});
   assert.equal(refused.headers.get('location'),'/console/connectors?c=nexus&e=rejected#nexus');
   assert.match(await (await app.get('c','/console/connectors?c=nexus&e=rejected')).text(),/网关不收这个 token/);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'later'})).headers.get('location'),'/console/connectors?c=nexus&e=connector_not_configured#nexus','the gateway\'s own code is kept');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=connector_not_configured')).text(),/连接器服务还没配置好/);
+  assert.doesNotMatch(await (await app.get('c','/console/connectors?c=nexus&e=%3Cb%3E')).text(),/class="bad"/,'a parameter that is not a code shows nothing');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=made_up')).text(),/<span class="bad">网关暂时没有响应<\/span>/,'an unknown code shows a fixed text, never the parameter');
   assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{from:'https://evil.test'})).status,403);
   assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{token:'forged'})).status,403);
   assert.equal((await app.post('c','/console/connectors/token',{connector:'other',token:'x'})).status,400);

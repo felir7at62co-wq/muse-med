@@ -18,8 +18,9 @@ export class SourceError extends Error{
  /**
   * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid.
   * @param {number} [upstream] HTTP status the service answered, when it answered.
+  * @param {string|null} [detail] The service's own error code (`code` of a JSON error answer, lower-case letters and underscores), when it gave one.
   */
- constructor(code,upstream){super(code);this.name='SourceError';this.code=code;this.upstream=upstream??null;this.status=code==='invalid'?400:502;}
+ constructor(code,upstream,detail){super(code);this.name='SourceError';this.code=code;this.upstream=upstream??null;this.detail=detail??null;this.status=code==='invalid'?400:502;}
 }
 const reasonOf=status=>status===401||status===303?'signin':status===403?'forbidden':status===404?'not_found':status===409?'conflict':status===429?'rate_limited':status>=500?'unavailable':'rejected';
 const sha=value=>createHash('sha256').update(String(value)).digest('hex');
@@ -36,7 +37,12 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
   let response;
   try{response=await request(origin+path,init);}
   catch(error){throw new SourceError(error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'unreachable');}
-  if(response.status!==200){await response.body?.cancel().catch(()=>{});throw new SourceError(reasonOf(response.status),response.status);}
+  if(response.status!==200){
+   // Keep only the service's own error code; its text is never passed on.
+   let detail=null;
+   try{const text=await response.text();const code=text.length<=2048?JSON.parse(text)?.code:null;detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;}catch{/* not a JSON error answer: the status says enough */}
+   throw new SourceError(reasonOf(response.status),response.status,detail);
+  }
   try{return await response.json();}
   catch{throw new SourceError('bad_response',200);}
  };

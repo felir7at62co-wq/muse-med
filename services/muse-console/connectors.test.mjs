@@ -59,7 +59,7 @@ test('the connector client sends the viewer\'s own cookie, the site origin on wr
  assert.equal(seen[0].init.headers.cookie,'__Host-muse=sess');
  assert.deepEqual(await source.save('sess','nexus',' secret-1 ',{origin:'https://muse.test'}),{id:'nexus',state:'failed',checkedAt:1764237600000,reason:'token 不对'});
  assert.equal(seen[1].url,'http://127.0.0.1:1/api/muse/connectors/nexus/token');assert.equal(seen[1].init.headers.origin,'https://muse.test');assert.equal(JSON.parse(seen[1].init.body).token,'secret-1');
- await assert.rejects(source.save('sess','nexus','bad-token',{origin:'https://muse.test'}),error=>error instanceof SourceError&&error.code==='rejected'&&!String(error.message+error.stack).includes('bad-token'));
+ await assert.rejects(source.save('sess','nexus','bad-token',{origin:'https://muse.test'}),error=>error instanceof SourceError&&error.code==='rejected'&&error.detail==='invalid_request'&&!String(error.message+error.stack).includes('bad-token'));
  await assert.rejects(source.save('sess','nope','t',{origin:'https://muse.test'}),{code:'invalid'});
  await assert.rejects(source.save('sess','nexus','a\nb',{origin:'https://muse.test'}),{code:'invalid'});
  await source.remove('sess','drama-shell',{origin:'https://muse.test'});
