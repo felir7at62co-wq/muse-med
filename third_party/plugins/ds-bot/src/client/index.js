@@ -63,6 +63,7 @@ import { ErrorToast, FEEDBACK_CSS, signInExpiry } from './feedback.js'
 import { ABOUT_CSS } from './about.js'
 import { MEMBER_CSS, MemberDock } from './member-status.js'
 import { FILES_TREE_CSS } from './files-tree.js'
+import { FILE_VIEW_CSS, workFileAddress } from './file-view.js'
 import { TERMINAL_CSS } from './terminal-cards.js'
 import { BACKGROUND_CSS } from './background-panel.js'
 import { TASK_CSS } from './task-board.js'
@@ -1085,6 +1086,36 @@ export function apply(ctx) {
       actions.reportError(error, 'right-sidebar')
     }
   }
+  // Muse: a file tab's full preview is DSH's own file preview, in the right column of the
+  // Session on screen: the file's conversation part opens first when another one is, and the
+  // column takes the drawer's space. The tab is asked for once that Session's column is mounted.
+  actions.canFullPreview = () => ctx.get('sidebarRight') !== undefined
+  actions.openFullPreview = (session, path) => {
+    const sidebar = ctx.get('sidebarRight')
+    if (sidebar === undefined) throw new Error(t('This window cannot open the full preview.'))
+    const address = workFileAddress(session, path)
+    actions.closePanel()
+    if (mainView() !== session) actions.openSession(session)
+    const opened = () => {
+      if (mainView() !== session) return false
+      try {
+        sidebar.openResource(address)
+      } catch {
+        // The Session's column is still mounting; the next try asks again.
+        return false
+      }
+      return true
+    }
+    if (opened()) return
+    let left = 60
+    const timer = setInterval(() => {
+      if (opened()) clearInterval(timer)
+      else if ((left -= 1) <= 0) {
+        clearInterval(timer)
+        actions.notice(t('This window cannot open the full preview.'))
+      }
+    }, 100)
+  }
 
   // The drawer and DSH's right column never share the window: whichever the
   // user asked for last wins. The column's state is read off the frame's
@@ -1199,7 +1230,7 @@ export function apply(ctx) {
   // The shell group's sheets. Strip and panel styles also serve the side-chat tabs, which need no bridge.
   const SHELL_SHEETS = [
     [SHELL_CSS, 'shell'],
-    [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
+    [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + FILE_VIEW_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
     [SECRET_CSS + CONNECTOR_CSS + CONNECTORS_PAGE_CSS, 'secrets'],
     [LEARNING_CSS, 'learning'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],

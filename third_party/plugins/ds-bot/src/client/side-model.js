@@ -171,13 +171,15 @@ export function drawerTools({ bot, canTerminal, computer }) {
   return keys
 }
 export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side: 'Side chat', terminal: 'Terminal', files: 'Files', computer: 'Computer' }
-// The drawer tab a panel shows: its details unless the state names another row tab or an open
-// terminal (`terminal:<id>`); a retired destination opens on Details.
-export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:')) ? tab : 'details')
+// The drawer tab a panel shows: its details unless the state names another row tab, an open
+// terminal (`terminal:<id>`) or an open file (`file:<key>`); a retired destination opens on Details.
+export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:') || tab.startsWith('file:')) ? tab : 'details')
 // The open terminal a drawer tab key names, or null; `terminal` alone is the list of them.
 export const terminalOfTab = tab => (typeof tab === 'string' && tab.startsWith('terminal:') ? tab.slice('terminal:'.length) : null)
-// The row tab the Bot's own strip tab goes back to: the list an opened terminal came from.
-export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : drawerTabOf(tab))
+// Muse: the open file tab a drawer tab key names, or null; `files` alone is the file tree.
+export const fileOfTab = tab => (typeof tab === 'string' && tab.startsWith('file:') ? tab.slice('file:'.length) : null)
+// The row tab the Bot's own strip tab goes back to: the list an opened terminal or file came from.
+export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : fileOfTab(tab) !== null ? 'files' : drawerTabOf(tab))
 // The cards of a Bot's Terminal tab: every terminal the Host lists for the conversation, then
 // the open tabs whose terminal it has not listed yet. `terminalOf(tab)` is a tab's terminal id.
 export function terminalCards(listed, tabs, terminalOf) {
