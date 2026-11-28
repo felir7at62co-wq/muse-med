@@ -152,7 +152,7 @@ Use list_agents({}) to find your collaborator agents and their names.
 
 #### 模型看到什么
 
-接受时返回 `interrupt requested for agent <agent>`，回显 `agent` 参数。未授权的调用方——self、sibling、陈旧或非 ancestor——会成为指明拒绝原因的出错结果；目标不存在或已结算仍渲染接受行。
+接受时返回 `interrupt requested for agent <agent>; the stop is not settled yet. Call wait_agent next.`，回显 `agent` 参数。该调用只请求停止，工具描述与这条回执都要求把 `wait_agent` 作为下一步，停止才算结算。未授权的调用方——self、sibling、陈旧或非 ancestor——会成为指明拒绝原因的出错结果；目标不存在或已结算仍渲染接受行。
 
 #### Token 影响
 

@@ -152,7 +152,7 @@ Identity and communication guidance follow inherited history as logged runtime c
 
 #### What the model sees
 
-`interrupt requested for agent <agent>` on acceptance, echoing the `agent` argument. An unauthorized caller — self, sibling, stale, or non-ancestor — is an errored result naming the rejection; an absent or settled target still renders the acceptance line.
+`interrupt requested for agent <agent>; the stop is not settled yet. Call wait_agent next.` on acceptance, echoing the `agent` argument. The call only requests the stop, and both the tool description and this receipt require `wait_agent` as the next step before the stop counts as settled. An unauthorized caller — self, sibling, stale, or non-ancestor — is an errored result naming the rejection; an absent or settled target still renders the acceptance line.
 
 #### Token effect
 

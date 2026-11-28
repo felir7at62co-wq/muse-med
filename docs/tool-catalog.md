@@ -4344,7 +4344,7 @@ The load-time `toolName` selects the delegation name (default `subagent`); `mode
 
 ### `interrupt_agent`
 
-Ask a subagent to stop its current work. This call returns without waiting for it to stop. You can continue a local subagent's conversation later with send_message. External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.
+Ask a subagent to stop its current work. This call returns after requesting the stop, not after the subagent stops: the stop is settled only when wait_agent reports the change, so call wait_agent next. You can continue a local subagent's conversation later with send_message. External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.
 
 ```json
 {

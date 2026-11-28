@@ -119,7 +119,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.tools.register(defineTool({
     name: 'interrupt_agent',
     description:
-      'Ask a subagent to stop its current work. This call returns without waiting for it to stop. '
+      'Ask a subagent to stop its current work. This call returns after requesting the stop, not after the subagent stops: '
+      + 'the stop is settled only when wait_agent reports the change, so call wait_agent next. '
       + 'You can continue a local subagent\'s conversation later with send_message. '
       + 'External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.',
     parameters: {
@@ -139,7 +140,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       render: (args, _value) => [{
         type: 'text',
-        text: `interrupt requested for agent ${args.agent}`,
+        text: `interrupt requested for agent ${args.agent}; the stop is not settled yet. Call wait_agent next.`,
       }],
     },
     async execute(args, exec) {
