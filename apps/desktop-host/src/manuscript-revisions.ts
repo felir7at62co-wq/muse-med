@@ -352,7 +352,9 @@ export class ManuscriptRevisions {
         }
       }
       for (const saved of ledger.baselines.filter(entry => entry.session === session)) {
-        const { session: _owner, ...baseline } = saved
+        // Carry only the three documented fields: a field a person added to a baseline entry stays in
+        // that table, because reviews reject unknown keys on the next read.
+        const baseline: ManuscriptDocument = { path: saved.path, text: saved.text, sha256: saved.sha256 }
         let revised: ManuscriptDocument
         try { revised = await readManuscript(baseline.path, cwd, this.config, signal) }
         catch (error) {
