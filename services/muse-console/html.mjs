@@ -153,7 +153,7 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
  records:'<path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"></path>',
- tasks:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',
+ tasks:'<rect x="2.5" y="2.5" width="3" height="11" rx="1"></rect><rect x="6.5" y="2.5" width="3" height="7" rx="1"></rect><rect x="10.5" y="2.5" width="3" height="9" rx="1"></rect>',
  spend:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
  services:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
  accounts:'<circle cx="8" cy="5.5" r="2.6"></circle><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"></path>',

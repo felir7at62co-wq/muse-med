@@ -23,7 +23,7 @@ import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
-import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.mjs';
+import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from './pagedata.mjs';
 import {usageBody,personBody,quotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
@@ -37,6 +37,9 @@ import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,editEpisode,finalizeScript} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
+import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
+import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
+import {tasksBody} from './pages/tasks.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
@@ -46,7 +49,7 @@ const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,tasksSchema];
 
 /**
  * Who is asking and what they may see.
@@ -83,7 +86,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
-  [item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
+  [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
   [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[]],
  ];
@@ -169,6 +172,112 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
+ // ---- 任务表 ----
+ // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
+ function taskState(params,{tags,groups,allGroups}){
+  const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
+  const view=['table','board','people'].includes(params.get('view'))?params.get('view'):'timeline';
+  const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
+  const group=allGroups&&groups.has(params.get('group'))?params.get('group'):null;
+  const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
+  const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
+  const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=TAG_SETS[params.get('set')]?params.get('set'):'sheet';
+  return {view,sheet,group,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{view:view==='timeline'?null:view,sheet,group,q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+ }
+ function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
+  const st=taskState(params,{tags,groups:place.groups,allGroups:rights.allGroups});
+  if(form?.id&&form.id!=='new')st.open=form.id;
+  if(form?.id==='new')st.new=true;
+  const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts});
+  const tagCounts=new Map();
+  for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
+  const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
+  const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
+  if(st.rail==='tags'&&!rights.tags)st.rail='log';
+  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
+   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
+   quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
+  send(res,code,layout({active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ }
+ // Where a task form goes back to: a task table address of this console, else the table itself.
+ const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
+ const backParams=back=>new URL(back,'http://console.invalid').searchParams;
+ // The values of the assign form, as saveTask takes them.
+ function taskFields(form){
+  const fields={};
+  for(const key of ['title','rename','note','novel','project','editor','asset','group','week','start','due','script','episodes','style','rights','sheet'])if(form.has(key))fields[key]=form.get(key);
+  fields.gens=form.getAll('gens');fields.delivered=form.get('delivered')==='1';
+  return fields;
+ }
+ async function tasksPost(req,res,ctx,path){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const back=tasksBack(form.get('back')),actor=ctx.me.id,now=ctx.now;
+  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)};
+  const done=(anchor='')=>redirect(res,back+anchor);
+  if(path==='/tasks/new'){
+   if(!rights.create)throw status('forbidden',403);
+   const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
+   if(!rights.allGroups)fields.group=actor;
+   try{const made=createTask(state,{actor,fields,now,checks});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
+   catch(error){if(error?.status!==400)throw error;tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
+   return;
+  }
+  if(path==='/tasks/undo'||path==='/tasks/restore'){
+   if(path==='/tasks/undo'){
+    const batches=String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50);
+    if(!batches.length)throw status('invalid',400);
+    // Every row of every batch must be one the viewer may undo.
+    for(const row of state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))if(!rights.undoes({task:row.task,set:row.set}))throw status('forbidden',403);
+    undoBatches(state,{batches,actor,now});done();return;
+   }
+   const batch=Number(form.get('batch'));if(!Number.isSafeInteger(batch))throw status('invalid',400);
+   if(form.get('set')){if(!rights.tags||!TAG_SETS[form.get('set')])throw status('forbidden',403);restoreSet(state,{set:form.get('set'),batch,actor,now});done();return;}
+   const task=getTask(state,Number(form.get('task')));if(!task||!rights.undoes({task:task.id,set:null}))throw status('forbidden',403);
+   restoreTask(state,{task:task.id,batch,actor,now});done();return;
+  }
+  const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
+  if(tag){
+   if(!rights.tags)throw status('forbidden',403);
+   try{
+    if(tag[1])addTag(state,{set:form.get('set')??'',name:form.get('name')??'',color:form.get('color')??'',actor,now});
+    else{const id=Number(tag[2]);({rename:()=>renameTag(state,{id,name:form.get('name')??'',actor,now}),color:()=>colorTag(state,{id,color:form.get('color')??'',actor,now}),
+     move:()=>moveTag(state,{id,to:Number(form.get('to')),actor,now}),drop:()=>dropTag(state,{id,to:form.get('to')||null,actor,now})})[tag[3]]();}
+   }catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
+   done();return;
+  }
+  const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
+  if(!row)throw status('not_found',404);
+  const task=getTask(state,Number(row[1]));
+  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw status(task?'forbidden':'not_found',task?403:404);
+  if(row[2]==='delete'){deleteTask(state,{id:task.id,actor,now});done();return;}
+  if(row[2]==='again'){
+   if(!rights.create)throw status('forbidden',403);
+   const made=createTask(state,{actor,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:actor,style:form.get('style')??''},now,checks,from:task.id});
+   done('#t'+made.id);return;
+  }
+  const fields=taskFields(form);
+  if(!rights.allGroups)fields.group=task.group;
+  try{
+   // A tag named in a 「新建标签」 box is added first and chosen.
+   for(const set of Object.keys(TAG_SETS)){const name=(form.get('new_'+set)??'').trim();if(name&&rights.tags){const color=TAG_COLORS.includes(form.get('new_'+set+'_color'))?form.get('new_'+set+'_color'):'blue';fields[set]=String(addTag(state,{set,name,color,actor,now}).id);}}
+   saveTask(state,{id:task.id,version:Number(form.get('version')),actor,changes:fields,now,checks});
+   done('#t'+task.id);
+  }catch(error){
+   if(error?.status===409&&error.message==='version_changed'){
+    const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(task.id)?.actor;
+    tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:getTask(state,task.id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
+   }
+   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:{...task,...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
+   throw error;
+  }
+ }
+ // Form text back into the shapes the assign window shows.
+ const formValues=fields=>({...fields,episodes:fields.episodes===''||fields.episodes===undefined?null:Number(fields.episodes),script:fields.script?Number(fields.script):null,
+  style:fields.style?Number(fields.style):null,rights:fields.rights?Number(fields.rights):null,sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
+
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200}={}){
   const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
@@ -205,6 +314,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  async function handlePost(req,res,ctx,path){
+  if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
@@ -283,6 +393,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
+   if(path==='/tasks'){tasksPage(res,ctx,params);return;}
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
     const data=listProjects(ctx.records(),{scope:ctx.scope,state});

@@ -418,3 +418,77 @@ test('projects come from the recorded project of each generation; people see the
   try{const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');}finally{await down.close();}
  }finally{await app.close();}
 });
+
+test('the task table: a lead adds and assigns rows of their group, members see their group, a stale save is refused with the form, and the record undoes',async()=>{
+ const app=await serve();
+ try{
+  const html=async(who,path)=>(await app.get(who,path)).text();
+  // u2 (组长乙) leads 一组: u2 and u3. u4 is in no group. The owner sees everything.
+  assert.match(await html('c','/console/tasks'),/<h1>任务表<\/h1>/);
+  assert.doesNotMatch(await html('c','/console/tasks'),/新建/,'a member does not add rows');
+  assert.match(await html('lead','/console/tasks'),/新建/);
+  assert.equal((await app.post('c','/console/tasks/new',{title:'偷偷加的',back:'/console/tasks'})).status,403);
+  const made=await app.post('lead','/console/tasks/new',{title:'人间烟火小厨娘',episodes:'80',back:'/console/tasks'});
+  assert.equal(made.status,303);
+  const id=Number(made.headers.get('location').match(/#t(\d+)$/)[1]);
+  const other=await app.post('own','/console/tasks/new',{title:'丁的剧',group:'',back:'/console/tasks'});
+  const otherId=Number(other.headers.get('location').match(/#t(\d+)$/)[1]);
+  const member=await html('c','/console/tasks?view=table');
+  assert.ok(member.includes('人间烟火小厨娘'),'a member sees their group\'s rows');
+  assert.ok(!member.includes('丁的剧'),'and not a row of no group they are on');
+  assert.ok(!member.includes(`href="/console/tasks?view=table&amp;open=${id}#t${id}"`),'a member opens no assign window');
+  assert.ok((await html('own','/console/tasks?view=table')).includes('丁的剧'));
+  // The lead opens the window: it floats right after the row.
+  const open=await html('lead',`/console/tasks?view=table&open=${id}`);
+  assert.match(open,new RegExp(`id="t${id}"[^]*?<dialog open class="pop"`));
+  assert.match(open,/name="version" value="1"/);
+  assert.match(open,/<input type="checkbox" name="gens" value="u3">/,'the group\'s people are offered');
+  const save=fields=>app.post('lead',`/console/tasks/${id}`,{back:'/console/tasks?view=table',...fields});
+  const first=await save({version:'1',title:'人间烟火小厨娘',editor:'u3',start:'2026-11-24',due:'2026-11-28',gens:'u3'});
+  assert.equal(first.status,303);assert.equal(first.headers.get('location'),`/console/tasks?view=table#t${id}`);
+  // A second editor still holding version 1 is refused and shown the row as it is now.
+  const stale=await app.post('own',`/console/tasks/${id}`,{back:'/console/tasks?view=table',version:'1',title:'人间烟火小厨娘',due:'2026-12-30'});
+  assert.equal(stale.status,409);
+  const again=await stale.text();
+  assert.match(again,/刚被组长乙改过/);assert.match(again,/<dialog open class="pop"/);assert.match(again,/name="due" value="2026-11-28"/);
+  assert.equal((await app.post('d',`/console/tasks/${id}`,{back:'/console/tasks',version:'2',title:'x'})).status,403,'someone outside the group cannot change it');
+  assert.equal((await save({version:'2',title:'人间烟火小厨娘',due:'2026-11-20',start:'2026-11-24'})).status,400,'a due day before the start is refused');
+  // A new tag typed in the window is added and chosen.
+  assert.equal((await save({version:'2',title:'人间烟火小厨娘',editor:'u3',start:'2026-11-24',due:'2026-11-28',gens:'u3',new_style:'水墨',new_style_color:'teal'})).status,303);
+  const table=await html('lead','/console/tasks?view=table');
+  assert.match(table,/<span class="tg c-teal">水墨<\/span>/);
+  // The record: the lead's saves, undone one at a time.
+  const log=await html('lead',`/console/tasks?rail=log&rf=${id}`);
+  assert.match(log,/<aside class="rail card"/);assert.match(log,/编辑<\/span><span class="cv"><span class="note">空<\/span><i class="ar2" aria-hidden="true">→<\/i>&lt;丙&gt;/);
+  const batches=[...log.matchAll(/name="batches" value="([\d,]+)"/g)].map(match=>match[1]);
+  assert.ok(batches.length>=2);
+  assert.equal((await app.post('c','/console/tasks/undo',{batches:batches[0],back:'/console/tasks'})).status,403,'members only read the record');
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:batches[0],back:`/console/tasks?rail=log&rf=${id}`})).status,303);
+  assert.doesNotMatch(await html('lead','/console/tasks?view=table'),/水墨<\/span><\/span><span class="note"/,'the style save is undone');
+  assert.match(await html('lead',`/console/tasks?rail=log&rf=${id}`),/已撤回/);
+  // Tags: rename and delete with the rows moved, as the lead.
+  const tags=await html('lead','/console/tasks?rail=tags&set=style');
+  const tagId=Number(tags.match(/action="\/console\/tasks\/tags\/(\d+)\/rename"[^>]*><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="back" value="[^"]*"><input type="text" name="name" value="水墨"/)[1]);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/rename`,{name:'水墨风',back:'/console/tasks?rail=tags&set=style'})).status,303);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/rename`,{name:'真人',back:'/console/tasks?rail=tags&set=style'})).status,409,'a name taken in the set');
+  assert.equal((await app.post('c',`/console/tasks/tags/${tagId}/drop`,{to:'',back:'/console/tasks'})).status,403);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/drop`,{to:'',back:'/console/tasks?rail=tags&set=style'})).status,303);
+  assert.doesNotMatch(await html('lead','/console/tasks?rail=tags&set=style'),/水墨风/);
+  // Delete the row, then bring it back from the record.
+  assert.equal((await app.post('lead',`/console/tasks/${id}/delete`,{back:'/console/tasks'})).status,303);
+  assert.ok(!(await html('lead','/console/tasks?view=table')).includes('人间烟火小厨娘'));
+  const gone=await html('lead','/console/tasks?rail=log');
+  const undoGone=gone.match(/删掉<\/span><span class="cv">这一行<\/span><\/div><\/div><div class="ha"><form method="post" action="\/console\/tasks\/undo"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="batches" value="(\d+)"/)[1];
+  await app.post('lead','/console/tasks/undo',{batches:undoGone,back:'/console/tasks'});
+  assert.ok((await html('lead','/console/tasks?view=table')).includes('人间烟火小厨娘'),'the row is back');
+  for(const view of ['timeline','board','people'])assert.equal((await app.get('own','/console/tasks'+(view==='timeline'?'':'?view='+view))).status,200,view);
+  // A lead cannot undo a batch of a row outside their group, however old.
+  const foreign=await html('own','/console/tasks?rail=log&rf='+otherId);
+  const foreignBatch=foreign.match(/name="batches" value="(\d+)"/)[1];
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:foreignBatch,back:'/console/tasks'})).status,403);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:foreignBatch,back:'https://evil.test/'})).status,403);
+  const away=await app.post('own','/console/tasks/undo',{batches:'999999',back:'//evil.test/'});
+  assert.equal(away.headers.get('location'),'/console/tasks','an outside address to go back to is replaced by the table');
+  assert.ok(otherId>id);
+ }finally{await app.close();}
+});

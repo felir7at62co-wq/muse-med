@@ -3,7 +3,8 @@
  *
  * The caller sends that person's own Muse account token; the gateway says who it is and the console applies the same
  * role rule as the pages (access.mjs), so an agent sees exactly what its person sees. Everything is read-only except
- * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes.
+ * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes. The task
+ * table is read with `tasks` and `tasks/history` under the page's rules.
  * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it.
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
  * returned at most 20 episodes per request.
@@ -13,6 +14,8 @@ import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,handIn} from './scripts.mjs';
 import {serviceStates} from './status.mjs';
+import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
+import {STAGES} from './tasks.mjs';
 
 const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
@@ -55,6 +58,19 @@ const answers={
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
   const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>row),next:listing.next};
+ },
+ tasks(ctx){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
+  const rows=visibleRows(ctx,{rights,facts:factsReader(ctx)});
+  return {groups:[...place.groups].map(([lead,name])=>({lead,name,members:[...place.members.get(lead)??[]]})),tags:Object.fromEntries(Object.entries(tags.sets).map(([set,list])=>[set,list.map(({id,name,color})=>({id,name,color}))])),
+   rows:rows.map(({task,stage,facts})=>({id:task.id,title:task.title,rename:task.rename,note:task.note,novel:task.novel,episodes:task.episodes,editor:task.editor,gens:task.gens,asset:task.asset,group:task.group,week:task.week,start:task.start,due:task.due,
+    style:tagName(task.style),rights:tagName(task.rights),sheet:tagName(task.sheet),script:task.script,project:facts.projectName,delivered:task.delivered,stage:{name:STAGES[stage.i],...stage.total?{done:stage.done??0,total:stage.total}:{}},version:task.version}))};
+ },
+ 'tasks/history'(ctx){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place),task=/^\d{1,9}$/.test(ctx.params.get('task')??'')?Number(ctx.params.get('task')):null;
+  const {entries}=visibleLog(ctx,{rights,rf:task??(ctx.params.get('tags')==='1'?'tags':''),peek:null});
+  return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,
+   changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
  },
  script(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);

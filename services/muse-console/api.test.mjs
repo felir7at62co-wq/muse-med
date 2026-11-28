@@ -9,6 +9,7 @@ import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {createTask,saveTask} from './tasks.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
@@ -49,7 +50,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
- return {api,origin,records,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {api,origin,records,state,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
@@ -213,5 +214,24 @@ test('the fields the desktop Muse reads stay as they are (identity lane, main 65
   assert.equal(systems.version,2);has(systems,['services','routes'],'systems');
   const records=await (await app.api('tok-own','records')).json();
   assert.equal(records.version,2);has(records,['range','rows','next','exportedAt'],'records');
+ }finally{await app.close();}
+});
+
+test('Muse reads the task table and its record under the page\'s rules',async()=>{
+ const app=await serve();
+ try{
+  const own=createTask(app.state,{actor:'u2',fields:{title:'一组的剧',group:'u2',episodes:80},now:1}).id;
+  createTask(app.state,{actor:'u0',fields:{title:'没分组的剧'},now:1});
+  saveTask(app.state,{id:own,version:1,actor:'u2',changes:{editor:'u3',due:'2026-11-28'},now:2});
+  const read=async(token,path)=>(await app.api(token,path)).json();
+  const member=await read('tok-c','tasks');
+  assert.equal(member.version,2);assert.deepEqual(member.rows.map(row=>row.title),['一组的剧'],'a member sees their group\'s rows');
+  assert.deepEqual(member.rows[0].stage,{name:'待排'});assert.equal(member.rows[0].editor,'u3');
+  assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
+  assert.equal((await read('tok-own','tasks')).rows.length,2);
+  assert.deepEqual((await read('tok-d','tasks')).rows,[],'someone on no row and in no group sees none');
+  const history=await read('tok-c',`tasks/history?task=${own}`);
+  assert.deepEqual(history.entries.map(entry=>entry.changes.map(change=>change.kind+(change.field?':'+change.field:'')).join()),['set:editor,set:due','new']);
+  assert.equal((await app.api('tok-c','tasks',{origin:'https://evil.test'})).status,403,'a web page cannot read it');
  }finally{await app.close();}
 });
