@@ -93,9 +93,19 @@ export function accountFilter(scope,wanted=null){
  * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number}} input Roles, lead links and time.
  * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>}} File content.
  */
-export function viewersDocument({roles,leads,now}){
- const sees={};
- for(const [lead,members] of [...leads].sort(([a],[b])=>a<b?-1:1))if(lead!==roles.owner&&!roles.admins.includes(lead))sees[lead]=[...members.keys()].sort();
+export function viewersDocument({roles,leads,now,org=null}){
+ const sees={},members=org?.members??[];
+ // A project belongs to the department of whoever made it (owner 11-28), so everyone sharing any department with a
+ // person may open that person's pictures. Leads keep seeing their members as before.
+ const departmentOf=account=>new Set((members.find(member=>member.id===account)?.departmentPaths??[]).flatMap(path=>path.map(node=>node.id)));
+ const byDepartment=new Map();
+ for(const member of members)for(const id of departmentOf(member.id)){const list=byDepartment.get(id)??[];list.push(member.id);byDepartment.set(id,list);}
+ for(const member of members){
+  if(member.id===roles.owner||roles.admins.includes(member.id))continue;
+  const set=new Set([member.id,...(leads.get(member.id)?.keys()??[])]);
+  for(const id of departmentOf(member.id))for(const other of byDepartment.get(id)??[])set.add(other);
+  sees[member.id]=[...set].sort();
+ }
  return {version:1,generated_at:now,all:[roles.owner,...roles.admins],sees};
 }
 

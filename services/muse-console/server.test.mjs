@@ -140,10 +140,11 @@ test('lead assignments rewrite the viewers file the gateway reads',async()=>{
  const app=await serve();
  try{
   writeViewers({config:app.config,org:app.org,state:app.state,now:1});
-  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3']}});
+  const same=['u2','u3','u4'];
+  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:same,u3:same,u4:same}},'everyone in the same department may open the others\' pictures');
   assert.equal((await app.post('adm','/console/leads',{lead:'u4',department:'d1',action:'add'})).status,303);
   const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
-  assert.deepEqual(file.sees,{u2:['u3'],u4:['u2','u3']});
+  assert.deepEqual(file.sees,{u2:same,u3:same,u4:same});
  }finally{await app.close();}
 });
 

@@ -26,7 +26,7 @@ export const currentLeads=({org,state})=>leadMembers(org.current()??{members:[]}
  */
 export function writeViewers({config,org,state,now}){
  if(!config.viewersFile)return false;
- writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now})));
+ writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;
 }
 
