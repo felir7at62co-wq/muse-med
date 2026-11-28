@@ -141,7 +141,6 @@ const hidden=csrf=>`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
 const yuanInput=fenValue=>fenValue===null||fenValue===undefined?'':String(fenValue/100);
 
 const money=(name,fenValue,label)=>`<label class="money"><span>¥</span><input name="${escape(name)}" inputmode="decimal" placeholder="—" value="${escape(yuanInput(fenValue))}" aria-label="${escape(label)}"></label>`;
-const splitOf=row=>row.split??{image:0,video:0};
 const usedBar=(split,whole)=>{const base=Math.max(whole||0,split.image+split.video,1);return `<span class="sb" role="img" aria-label="视频 ${fen(split.video)}，图片 ${fen(split.image)}"><i style="background:var(--k-video);width:${(100*split.video/base).toFixed(2)}%"></i><i style="background:var(--k-image);width:${(100*split.image/base).toFixed(2)}%"></i></span>`;};
 const quotaLegend=`<span class="leg"><span class="sw" style="background:var(--k-video)"></span>视频</span><span class="leg"><span class="sw" style="background:var(--k-image)"></span>图片</span>`;
 
@@ -156,7 +155,7 @@ export function adminQuotaBody({base,csrf,open,month,poolsFen,groups,others,coun
  const flags=group=>[['near','warn','快用完'],['stop','bad',enforced?'已停':'用完'],['unset','bad',enforced?'没分，已停':'没分']].map(([key,state,word])=>group.counts[key]?pill(state,word+' '+group.counts[key]):'').filter(Boolean).join(' ');
  const groupRows=groups.map(group=>{
   const opened=open===group.lead;
-  const members=opened?group.members.map(row=>`<div class="row qm"><a class="who" href="${escape(personHref(row.account))}"><span class="av mini" style="background:${tint(row.account)};width:20px;height:20px;font-size:10px" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,'')}</a><span class="num off">${row.kind==='free'?'不设上限':row.quotaFen===null?'没分':fen(row.quotaFen)}</span><span></span><span class="used">${usedBar({image:0,video:row.usedFen},row.quotaFen)}<span>${fen(row.usedFen)} ${statusPill(row,enforced)}</span></span></div>`).join(''):'';
+  const members=opened?group.members.map(row=>`<div class="row qm"><a class="who" href="${escape(personHref(row.account))}"><span class="av mini" style="background:${tint(row.account)};width:20px;height:20px;font-size:10px" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,'')}</a><span class="num off">${row.kind==='free'?'不设上限':row.quotaFen===null?'没分':fen(row.quotaFen)}</span><span></span><span class="used">${usedBar(row.split,row.quotaFen)}<span>${fen(row.usedFen)} ${statusPill(row,enforced)}</span></span></div>`).join(''):'';
   return `<div class="row qg"><a class="who" href="${escape(base+'/quota'+(opened?'':'?open='+encodeURIComponent(group.lead)))}" aria-expanded="${opened}"><span class="av" style="background:${tint(group.lead)}" aria-hidden="true">${escape(initial(group.leadName))}</span><span class="two"><b>${escape(group.name)}</b><span>${escape(group.leadName)} · ${number(group.members.length)} 人</span></span></a>
 ${money('pool_'+group.lead,group.poolFen,group.name+' 本月额度（元）')}
 <span class="num${group.poolFen!==null&&group.givenFen>group.poolFen?' bad':' off'}">${fen(group.givenFen)}</span>
@@ -164,7 +163,7 @@ ${money('pool_'+group.lead,group.poolFen,group.name+' 本月额度（元）')}
  }).join('');
  const otherRows=others.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,row.department)}</a>
 ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row.account,row.source==='person'?row.quotaFen:null,row.name+' 本月生成额度（元）')}
-<span class="used">${usedBar({image:0,video:row.usedFen},row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}${row.source&&row.source!=='person'?' · 部门统一':''}</span></span>
+<span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}${row.source&&row.source!=='person'?' · 部门统一':''}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
  const defaultRows=defaults.map(item=>`<div class="log"><span>${escape(item.departmentName)}</span><span>${fen(item.fen)} / 人 / 月</span><span class="tm"><form method="post" action="${escape(base+'/quota/department')}" style="display:inline">${hidden(csrf)}<input type="hidden" name="department" value="${escape(item.department)}"><input type="hidden" name="yuan" value=""><button class="btn" type="submit" style="height:26px;padding:0 10px">清掉</button></form></span></div>`);
  const leadRows=leads.map(item=>`<div class="log"><span><b>${escape(item.name)}</b></span><span>${item.departments.length?item.departments.map(dep=>escape(dep.name)+(dep.source==='manager'?'（飞书上级）':'')).join('、'):'—'} · 看 ${number(item.members)} 人</span><span class="tm">${escape(item.note??'')}</span></div>`);
@@ -207,7 +206,7 @@ export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpr
  const free=(poolFen??0)-givenFen;
  const lines=rows.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,noteOf(row,lead))}</a>
 ${money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
-<span class="used">${usedBar({image:0,video:row.usedFen},row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
+<span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
  return `<div class="head"><h1>用量管理</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}

@@ -140,7 +140,7 @@ function monthOf(ctx){
  const statusOf=account=>quotaStatus({account,owner,...month});
  return {db,...month,statusOf};
 }
-const personRow=(ctx,account,status)=>({account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null});
+const personRow=(ctx,account,status,spend)=>{const item=spend.get(account);return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,split:{image:item?.imageFen??0,video:item?.videoFen??0}};};
 const sumOf=(rows,key)=>rows.reduce((total,row)=>total+(row[key]??0),0);
 
 /**
@@ -153,15 +153,15 @@ function adminQuotaData(ctx){
  const {db,spend,statusOf}=monthOf(ctx),place=groupsOf(ctx),pools=groupQuotas(ctx.state);
  const inGroups=new Set([...place.members.values()].flatMap(set=>[...set]));
  const groups=[...place.groups].map(([lead,name])=>{
-  const members=[...place.members.get(lead)].map(account=>personRow(ctx,account,statusOf(account))).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen);
+  const members=[...place.members.get(lead)].map(account=>personRow(ctx,account,statusOf(account),spend)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen);
   const pool=pools.get(lead);
   return {lead,name,leadName:ctx.names.nameOf(lead),poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
-   split:members.reduce((total,row)=>{const item=spend.get(row.account);return {image:total.image+(item?.imageFen??0),video:total.video+(item?.videoFen??0)};},{image:0,video:0}),
+   split:members.reduce((total,row)=>({image:total.image+row.split.image,video:total.video+row.split.video}),{image:0,video:0}),
    counts:{near:members.filter(row=>row.kind==='near').length,stop:members.filter(row=>row.kind==='stop').length,unset:members.filter(row=>row.kind==='unset').length},members};
  });
  // People outside every group: listed when they have a quota or spent this month; the rest are offered in the picker.
  const outside=ctx.names.members.filter(member=>!member.disabled&&!inGroups.has(member.id));
- const others=outside.map(member=>personRow(ctx,member.id,statusOf(member.id))).filter(row=>row.quotaFen!==null||row.usedFen||row.kind==='free').sort((a,b)=>b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ const others=outside.map(member=>personRow(ctx,member.id,statusOf(member.id),spend)).filter(row=>row.quotaFen!==null||row.usedFen||row.kind==='free').sort((a,b)=>b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
  const everyone=[...groups.flatMap(group=>group.members),...others];
  const departmentName=new Map(ctx.names.departmentOptions);
  const defaults=ctx.state.prepare('SELECT department,monthly_fen fen,set_by setBy,set_at setAt FROM quota_defaults ORDER BY department').all().map(row=>({...row,fen:Number(row.fen),departmentName:departmentName.get(row.department)??row.department}));
@@ -185,8 +185,8 @@ function adminQuotaData(ctx){
  * @returns {object} Page data (`view` 'lead').
  */
 function leadQuotaData(ctx){
- const {statusOf}=monthOf(ctx),place=groupsOf(ctx),lead=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
- const rows=[...(place.members.get(lead)??[lead])].map(account=>personRow(ctx,account,statusOf(account))).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
+ const rows=[...(place.members.get(lead)??[lead])].map(account=>personRow(ctx,account,statusOf(account),spend)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
  return {view:'lead',lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
 }
 
