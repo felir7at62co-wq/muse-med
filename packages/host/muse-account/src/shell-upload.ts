@@ -615,7 +615,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       drama_type: { type: 'string', enum: ['live_comic', 'anime', 'digital_human'], description: '新建时的类型：live_comic 真人漫剧（默认），anime 动漫剧目，digital_human 数字真人。' },
       drama_id: { type: 'string', description: '传到剧壳里本组已有的一部剧：填它的编号。不填时，这个文件夹传过就接着传到上次那部，没传过就新建。' },
       new_drama: { type: 'boolean', description: 'true 新建一部剧，即使这个文件夹已经传到过一部（上次那部不能用了，或上次建剧没收到结果、用户确认剧壳里没有时用）。' },
-      dry_run: { type: 'boolean', description: 'true 只列出会传什么，不问也不传。' },
+      dry_run: { type: 'boolean', description: 'true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.title ?? args.folder, kind: args.dry_run === true ? 'read' : 'execute' }),
@@ -692,7 +692,8 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         const failed: Array<{ name: string; reason: string }> = [], uncertain: Array<{ name: string; reason: string }> = []
         const result = (state: string, notes: string[], extra: Record<string, JsonValue> = {}): Record<string, JsonValue> => ({
           state, drama: { id, title: drama.title, group: drama.group }, uploaded,
-          ...plan.held.length ? { alreadyInShell: plan.held.length } : {}, failed,
+          ...plan.held.length ? { alreadyInShell: plan.held.length } : {},
+          ...skipped.length ? { notUploaded: skipped.slice(0, 50).map(file => ({ name: file.name, reason: file.reason })) } : {}, failed,
           ...uncertain.length ? { uncertain } : {}, ...extra, notes })
         for (const planned of plan.send) {
           signal.throwIfAborted()
@@ -723,7 +724,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           failed.length || uncertain.length ? '' : '整部剧已传到剧壳。',
           failed.length ? '有文件没传上，再调一次会只传没传上的。' : '',
           uncertain.length ? '有文件没收到剧壳的回答，可能已经登记了：再调一次会先对照剧壳里的文件，同名同内容的不会再传。' : '',
-          skipped.length ? `${skipped.length} 个文件没有传，原因见 dry_run。` : '',
+          skipped.length ? `${skipped.length} 个文件没有传：${skipped.slice(0, 5).map(file => `${file.name}（${file.reason}）`).join('、')}${skipped.length > 5 ? ` 等 ${skipped.length} 个` : ''}。` : '',
         ].filter(Boolean))
       } catch (error) {
         if (signal.aborted) throw error

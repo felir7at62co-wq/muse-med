@@ -255,7 +255,7 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
     },
     "dry_run": {
       "type": "boolean",
-      "description": "true 只列出会传什么，不问也不传。"
+      "description": "true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。"
     }
   },
   "required": [

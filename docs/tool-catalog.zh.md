@@ -259,7 +259,7 @@
     },
     "dry_run": {
       "type": "boolean",
-      "description": "true 只列出会传什么，不问也不传。"
+      "description": "true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。"
     }
   },
   "required": [
@@ -1979,11 +1979,12 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
   "properties": {
     "method": {
       "type": "string",
-      "description": "start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
+      "description": "start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张回执，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
       "enum": [
         "start",
         "inspect",
-        "status"
+        "status",
+        "refresh"
       ]
     },
     "project": {
@@ -2008,6 +2009,13 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
     "receipt": {
       "type": "string",
       "description": "inspect/status 必填：start 返回的 transcript/jobs 收据路径；相对路径以 project 为基准。"
+    },
+    "receipts": {
+      "type": "array",
+      "description": "refresh 必填（1–100 张）：要一次刷新的收据路径，相对路径以 project 为基准；逐张实时查询，任何一张出错不影响其余。",
+      "items": {
+        "type": "string"
+      }
     },
     "language": {
       "type": "string",
