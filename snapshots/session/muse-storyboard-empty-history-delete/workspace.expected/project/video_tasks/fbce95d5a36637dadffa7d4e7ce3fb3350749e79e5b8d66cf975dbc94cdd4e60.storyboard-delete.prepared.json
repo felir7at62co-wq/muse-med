@@ -8,7 +8,7 @@
   "targets": [
     {
       "storyboard_id": 701,
-      "snapshot_hash": "ed9831e83201c71c1f23df92078708fbae07518bc74aad64d8a90fe41a2d3207",
+      "snapshot_hash": "01eb55b2afa2cac55d9552b862bfdaa0b364592b072a01f26ebfde4bc4cf6b3a",
       "name": "Empty target",
       "episode_id": 35,
       "duration": null,
@@ -16,8 +16,9 @@
       "material_count": 0,
       "tasks": [],
       "active_generation": false,
+      "unverified_generation": [],
       "has_generated_media": false
     }
   ],
-  "fingerprint": "d479c771001726d8743a30b8a3a8d15d194bb149d7cebf5cca50f4a0d83fddd1"
+  "fingerprint": "fbce95d5a36637dadffa7d4e7ce3fb3350749e79e5b8d66cf975dbc94cdd4e60"
 }

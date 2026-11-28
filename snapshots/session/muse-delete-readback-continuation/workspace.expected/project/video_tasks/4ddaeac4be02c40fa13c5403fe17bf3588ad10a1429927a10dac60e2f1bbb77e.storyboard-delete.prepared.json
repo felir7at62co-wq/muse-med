@@ -8,7 +8,7 @@
   "targets": [
     {
       "storyboard_id": 701,
-      "snapshot_hash": "36579aa5b450f838b2df85a868263479577d586bebbe0de863714e4c299a9ac9",
+      "snapshot_hash": "5eeef5bc69de0d1cc6b26d7108708aff627056db5f9fff5fd7e44fb123813b42",
       "name": "Offline target 701",
       "episode_id": 35,
       "duration": null,
@@ -16,11 +16,12 @@
       "material_count": 0,
       "tasks": [],
       "active_generation": false,
+      "unverified_generation": [],
       "has_generated_media": false
     },
     {
       "storyboard_id": 702,
-      "snapshot_hash": "e4a74d75907b3b05b12a3c748370316585cc6bd95be5531b1fff74b970f8f14b",
+      "snapshot_hash": "be04a5d25d83d5f3f65d0bb1390773bdbb5ba3080aff5bfccff99efef5d6c78e",
       "name": "Offline target 702",
       "episode_id": 35,
       "duration": null,
@@ -28,8 +29,9 @@
       "material_count": 0,
       "tasks": [],
       "active_generation": false,
+      "unverified_generation": [],
       "has_generated_media": false
     }
   ],
-  "fingerprint": "f4502d354e6442813df2a808b273c4a0c09e2e58eba9e865ef4d3322811f08f6"
+  "fingerprint": "4ddaeac4be02c40fa13c5403fe17bf3588ad10a1429927a10dac60e2f1bbb77e"
 }

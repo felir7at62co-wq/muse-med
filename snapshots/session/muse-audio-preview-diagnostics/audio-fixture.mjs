@@ -15,7 +15,7 @@ const model = { platformId: 'YU_DIAN', modelId: 'doubao-seedance-2-5-260628', st
   ratio: '9:16', resolution: '480p', genNum: 1,
   prompt: '@[周海生](lead)说话，声线参考@[周海生](voice)', materialList: [image, audio] }
 const expected = 'prepare_video stage=preview_validation; paid_request_sent=false; '
-  + 'Audio reference sortOrder must match its consecutive group position and prompt key order'
+  + 'Audio reference materialKey="voice" fileName=<none>: sortOrder 2 must match its consecutive group position 1 and prompt key order'
 
 /** Mount one malformed saved audio reference and verify the next model request receives its local constraint. @param ctx - Headless services. */
 export async function apply(ctx) {

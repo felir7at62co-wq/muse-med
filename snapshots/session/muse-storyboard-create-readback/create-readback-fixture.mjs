@@ -12,6 +12,14 @@ export function apply(ctx) {
   save()
   ctx.effect(() => {
     const original = globalThis.fetch
+    // The ledger derives record ids from the clock and exposes them to the model;
+    // pin the clock so create_batch reports the same ids on every replay.
+    const OriginalDate = Date
+    class FixtureDate extends OriginalDate {
+      constructor(...args) { super(...(args.length === 0 ? [1795893256346] : args)) }
+      static now() { return 1795893256346 }
+    }
+    globalThis.Date = FixtureDate
     /** @type {typeof globalThis.fetch} */
     const fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input.toString())
