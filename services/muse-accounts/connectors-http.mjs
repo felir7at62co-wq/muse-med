@@ -5,6 +5,7 @@
  */
 import {CONNECTORS} from './connector-store.mjs';
 import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
+import {shellWriteRoute} from './connectors-shell-write.mjs';
 
 const REASONS={
  connector_not_configured:'连接器服务还没配置好，请联系管理员',
@@ -109,6 +110,8 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
    send(200,{connectors:store.states(account)});return true;
   }
+  // 剧壳 upload control calls (create, presign, register, multipart) live in their own module and go through use().
+  if(await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable??=new Map(),account,now}))return true;
   const connector=parts[0];
   if(parts.length===2&&parts[1]==='token'&&CONNECTORS.includes(connector)){
    if(req.method==='DELETE'){send(200,store.remove(account,connector));return true;}

@@ -1,6 +1,8 @@
-/** Fixed read calls to the two connector upstreams with a person's own token.
- * nexus (RuoYi `finder` module) answers drama ad spend; 剧壳 (the drama-shell FastAPI service) answers drama search,
- * script file lists and signed file links. Only these reads exist: no other path, method or write is reachable.
+/** Fixed calls to the two connector upstreams with a person's own token.
+ * nexus (RuoYi `finder` module) answers drama ad spend, per day or summed over a range; 剧壳 (the drama-shell FastAPI service)
+ * answers drama search, script file lists and signed file links, and takes the control calls of an upload (`shellWrite`:
+ * who am I, create a drama, read one, list its files, presign, register, instant upload, multipart init/complete/abort).
+ * No other path or method is reachable: nothing deletes, renames or edits, and file bytes never pass through here.
  * A refusal throws {@link ConnectorUpstreamError} whose kind is `unauthorized`, `not_found` or `failed`; no upstream text
  * leaves this module.
  */
@@ -19,7 +21,7 @@ const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 /** Create the upstream readers.
  * @param {object} options `bases` (`{nexus, 'drama-shell'}`, no trailing slash, read at every call so a startup https check can
  *  switch them) or `nexusBase` and `shellBase`; `timeoutMs`, `maxBytes` per reply, optional `fetch`, `pageSize` and `maxPages` for nexus.
- * @returns {object} `nexus.test|day` and `shell.test|search|scripts|fileUrl`; each resolves with the mapped value and the reply bytes read.
+ * @returns {object} `nexus.test|day|cumulative`, `shell.test|search|scripts|fileUrl` and `shellWrite.*`; each resolves with the mapped value and the reply bytes read.
  */
 export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeoutMs=30000,maxBytes=16*1024*1024,fetch:fetcher=globalThis.fetch,pageSize=1000,maxPages=200}){
  const bases=given??{nexus:nexusBase,'drama-shell':shellBase};
@@ -72,6 +74,20 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
    }catch(error){if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized')throw error;summary=null;}
    return {value:{rows,summary},bytes};
   },
+  /** Each drama's spend summed over an inclusive date range, read page by page (the 剧壳 import reads launch to yesterday). */
+  async cumulative(token,{from,to},{signal}={}){
+   const rows=[];let bytes=0;
+   for(let page=1;;page++){
+    if(page>maxPages)throw new ConnectorUpstreamError('failed');
+    const query=new URLSearchParams({pageNum:String(page),pageSize:String(pageSize),orderByColumn:'all_expend',isAsc:'descending'});
+    const result=ruoyi(await call(bases.nexus+'/finder/dramaExpend/list?'+query,{token,method:'POST',body:{dateStart:from,dateEnd:to},signal}));
+    bytes+=result.bytes;
+    const chunk=Array.isArray(result.value?.rows)?result.value.rows:[],total=Number(result.value?.total);
+    for(const item of chunk)rows.push({drama:text(item?.dramaName,200),online:text(item?.onlineName,200),type:text(item?.dramaType,200),total:amount(item?.allExpend)});
+    if(!chunk.length||!Number.isFinite(total)||rows.length>=total)break;
+   }
+   return {value:{rows},bytes};
+  },
  };
  const shell={
   async test(token,{signal}={}){const result=await call(bases['drama-shell']+'/dramas?page=1&page_size=1',{token,signal});return {value:null,bytes:result.bytes};},
@@ -99,7 +115,36 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
    return {value:{url,expires_at:typeof expires==='number'||typeof expires==='string'?expires:null},bytes:result.bytes};
   },
  };
- return {nexus,shell};
+ const groupOf=value=>typeof value==='object'&&value!==null?optionalText(value.name??value.title,200):optionalText(value,200);
+ const fileOf=item=>({id:Number.isSafeInteger(item?.id)&&item.id>=0?item.id:text(item?.id,64),name:text(item?.file_name,300),resource_type:text(item?.resource_type,40),
+  episode:Number.isSafeInteger(item?.episode_no)?item.episode_no:null,bytes:count(item?.file_size)??count(item?.size),md5:optionalText(item?.file_md5,64),status:optionalText(item?.status,40)});
+ const dramaOf=item=>({id:Number.isSafeInteger(item?.id)&&item.id>=0?item.id:text(item?.id,64),title:text(item?.title,300),episodes:count(item?.episode_count),
+  can_manage:item?.can_manage===true,group:groupOf(item?.owner_group),status:optionalText(item?.status,40)});
+ const signed=value=>typeof value==='string'&&value.length<=8192&&/^https?:\/\//.test(value)?value:null;
+ const at=drama=>bases['drama-shell']+'/dramas/'+encodeURIComponent(drama);
+ const post=(url,token,body)=>call(url,{token,method:'POST',body});
+ const shellWrite={
+  async me(token){const result=await call(bases['drama-shell']+'/auth/me',{token});const v=result.value;
+   return {value:{name:optionalText(v?.username??v?.nickname??v?.name,100),group:groupOf(v?.group??v?.owner_group??v?.team)??optionalText(v?.group_name,200)},bytes:result.bytes};},
+  async create(token,body){const result=await post(bases['drama-shell']+'/dramas',token,body);return {value:dramaOf(result.value),bytes:result.bytes};},
+  async drama(token,drama){const result=await call(at(drama),{token});return {value:dramaOf(result.value),bytes:result.bytes};},
+  async files(token,drama){const result=await call(at(drama)+'/files',{token});const list=Array.isArray(result.value)?result.value:Array.isArray(result.value?.items)?result.value.items:[];
+   return {value:{items:list.slice(0,5000).map(fileOf)},bytes:result.bytes};},
+  async presign(token,drama,body){const result=await post(at(drama)+'/files/presign-put',token,body);const v=result.value;
+   const headers=v?.headers&&typeof v.headers==='object'?Object.fromEntries(Object.entries(v.headers).filter(([key,item])=>typeof item==='string'&&/^[A-Za-z0-9-]{1,64}$/.test(key)).slice(0,20)):{};
+   const url=signed(v?.upload_url);if(!url&&v?.demo!==true)throw new ConnectorUpstreamError('failed');
+   return {value:{upload_url:url,headers,object_key:text(v?.object_key,1000),demo:v?.demo===true},bytes:result.bytes};},
+  async register(token,drama,body){const result=await post(at(drama)+'/files',token,body);return {value:fileOf(result.value),bytes:result.bytes};},
+  async instant(token,drama,body){const result=await post(at(drama)+'/files/instant',token,body);
+   return {value:{hit:result.value?.hit===true,file:result.value?.file?fileOf(result.value.file):null},bytes:result.bytes};},
+  async multipartInit(token,drama,body){const result=await post(at(drama)+'/files/multipart/init',token,body);const v=result.value;
+   const urls=Array.isArray(v?.part_urls)?v.part_urls.map(signed):[];
+   if(!urls.length||urls.some(url=>url===null))throw new ConnectorUpstreamError('failed');
+   return {value:{object_key:text(v?.object_key,1000),upload_id:text(v?.upload_id,1000),part_urls:urls},bytes:result.bytes};},
+  async multipartComplete(token,drama,body){const result=await post(at(drama)+'/files/multipart/complete',token,body);return {value:fileOf(result.value),bytes:result.bytes};},
+  async multipartAbort(token,drama,body){const result=await post(at(drama)+'/files/multipart/abort',token,body);return {value:{aborted:true},bytes:result.bytes};},
+ };
+ return {nexus,shell,shellWrite};
 }
 
 // A path per connector that answers JSON without a token (a 401 is fine), used only to see whether https works.

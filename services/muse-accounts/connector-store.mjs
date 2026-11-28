@@ -11,7 +11,12 @@ import {join} from 'node:path';
 /** Connectors whose tokens the gateway keeps. */
 export const CONNECTORS=['nexus','drama-shell'];
 /** Endpoints a call record may name. */
-export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search','drama-shell/scripts','drama-shell/file-url'];
+export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search','drama-shell/scripts','drama-shell/file-url',
+ // 剧壳 upload control calls (connectors-shell-write.mjs).
+ 'drama-shell/me','drama-shell/create','drama-shell/drama','drama-shell/files','drama-shell/presign','drama-shell/register','drama-shell/instant',
+ 'drama-shell/multipart-init','drama-shell/multipart-complete','drama-shell/multipart-abort',
+ // The 剧壳 import job (shell-import.mjs), run as its own command with the owner's tokens.
+ 'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url'];
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);
 
 /** Read a 32-byte key from a private regular file: raw bytes, 64 hex characters or base64.
