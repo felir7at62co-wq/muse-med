@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REFUSED_TEXT, type DataReading } from '../src/data-protocol.ts'
-import { createDataFeed, FAST_MS, HIDDEN_MS, pageDataFeed, readThroughRoute, STILL_MS, type DataFeedHost } from '../src/client/data-feed.ts'
+import { createDataFeed, FAST_MS, HIDDEN_MS, pageDataFeed, readThroughRoute, type DataFeedHost, type RouteFetch, STILL_MS } from '../src/client/data-feed.ts'
 
 /** A clock and a service under the test's hand. */
 function world() {
@@ -118,7 +118,7 @@ describe('the route', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
   it('asks as the page, with the reader\'s zone', async () => {
-    const fetchImpl = vi.fn(async () => Response.json({ reading: { at: 5, data: { n: 1 } } })) as unknown as typeof fetch
+    const fetchImpl = vi.fn<RouteFetch>(async () => Response.json({ reading: { at: 5, data: { n: 1 } } }))
     expect(await readThroughRoute({ ...board, params: { q: 'x' } }, fetchImpl)).toEqual({ at: 5, data: { n: 1 } })
     const [url, init] = vi.mocked(fetchImpl).mock.calls[0]!
     expect(String(url)).toBe(new URL('api/dsh-visualize/data', document.baseURI).href)
@@ -128,7 +128,7 @@ describe('the route', () => {
 
   it('takes a forbidden read for a refusal', async () => {
     const forbidden = async () => Response.json({ code: 'no-card' }, { status: 403 })
-    expect(await readThroughRoute(board, forbidden as unknown as typeof fetch)).toEqual({ at: expect.any(Number), failure: REFUSED_TEXT, refused: true })
+    expect(await readThroughRoute(board, forbidden)).toEqual({ at: expect.any(Number), failure: REFUSED_TEXT, refused: true })
   })
 
   it('reads an unknown source, a malformed answer and an unreachable host as a failure', async () => {
@@ -136,7 +136,7 @@ describe('the route', () => {
       async () => new Response('', { status: 404 }), async () => Response.json({}), async () => new Response('x'),
       async () => { throw new TypeError('offline') },
     ]) {
-      expect(await readThroughRoute(board, answer as unknown as typeof fetch)).toMatchObject({ failure: '暂时读不到' })
+      expect(await readThroughRoute(board, answer)).toMatchObject({ failure: '暂时读不到' })
     }
   })
 

@@ -92,7 +92,8 @@ export function apply(ctx: Context, config: Config): void {
     toolSaid = said()
     disposeTool = ctx.tools.register(tool())
   }
-  const events = ctx as unknown as { on(name: 'loader/volatile-update', listener: () => void): unknown }
+  // The event is declared by the Loader, which this package does not depend on.
+  const events = ctx as Context & { on(name: 'loader/volatile-update', listener: () => void): unknown }
   events.on('loader/volatile-update', retell)
   // Sources arrive one by one as other plugins start: say them once, after the last of a run.
   let telling = false
@@ -136,7 +137,7 @@ interface GlobalRow {
  */
 function injectPageConfig(ctx: Context, style: () => StyleId): void {
   // The event is declared by the host web server, which this package does not depend on.
-  const events = ctx as unknown as { on(name: 'webserver/index-inject', listener: (table: GlobalRow[]) => void): unknown }
+  const events = ctx as Context & { on(name: 'webserver/index-inject', listener: (table: GlobalRow[]) => void): unknown }
   events.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: PAGE_CONFIG_GLOBAL, value: { style: style() } })
   })

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { apply, boundData, Config, handleDataRequest, recordedCard, UNAVAILABLE, VisualizeBridge, type CardLookup, type DataCaller, type DataSource } from '../src/bridge.ts'
 import { DATA_ROUTE_PATH, MEDIA_ROUTE_PATH, REFUSED_TEXT, type CardData } from '../src/data-protocol.ts'
 
@@ -230,7 +230,8 @@ describe('the route', () => {
     bridge.register(source('secret'))
     const ask = async (body: unknown) => {
       const response = await handleDataRequest(bridge, post(body))
-      return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() as unknown }
+      const payload: unknown = await response.json()
+      return { status: response.status, cache: response.headers.get('cache-control'), body: payload }
     }
     return { bridge, read, ask }
   }
@@ -336,7 +337,8 @@ describe('the record', () => {
     const provided: Record<string, unknown> = {}
     const dispose = vi.fn()
     const observeSession = vi.fn(async () => ({ events: [result('call-1', meta(declared))], [Symbol.dispose]: dispose }))
-    const host = (query: unknown) => ({ provide: (name: string, value: unknown) => { provided[name] = value }, get: () => query, inject: () => undefined }) as unknown as Context
+    // A real context underneath; the plugin only reads, provides and injects what is given here.
+    const host = (query: unknown) => Object.assign(new Context(), { provide: (name: string, value: unknown) => { provided[name] = value }, get: () => query, inject: () => undefined })
     apply(host({ observeSession }), config())
     expect(await (provided['visualizeBridge'] as VisualizeBridge).card('s', 'call-1')).toEqual(declared)
     expect(observeSession).toHaveBeenCalledWith('s', { signal: expect.any(AbortSignal), projectionMode: 'none' })
@@ -352,13 +354,14 @@ describe('the plugin', () => {
     const provided: Record<string, unknown> = {}
     const routes: { path: string; methods: readonly string[]; fetch: (request: Request) => Promise<Response> }[] = []
     const undo: (() => unknown)[] = []
-    const host = (fetch: unknown) => ({
+    // A real context underneath; the plugin only reads, provides and injects what is given here.
+    const host = (fetch: unknown) => Object.assign(new Context(), {
       provide: (name: string, value: unknown) => { provided[name] = value },
       inject: (_names: string[], attach: (scope: unknown) => void) => attach({
         get: () => fetch === undefined ? undefined : { fetch },
         effect: (run: () => () => unknown) => { undo.push(run()) },
       }),
-    }) as unknown as Context
+    })
     apply(host(undefined), config())
     expect(routes).toEqual([])
     apply(host({}), config())

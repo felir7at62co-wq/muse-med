@@ -28,7 +28,7 @@ async function show(fragment: string, data: CardData[] = [BOARD], options: { dat
 const text = (frame: RunningFrame, selector: string): string | undefined => frame.document.querySelector(selector)?.textContent ?? undefined
 const attr = (frame: RunningFrame, selector: string, name: string): string | null | undefined => frame.document.querySelector(selector)?.getAttribute(name)
 async function reading(frame: RunningFrame, id: number, body: object, source: unknown = frame.window, token = 'data:1'): Promise<void> {
-  frame.window.dispatchEvent(new (frame.window as unknown as { MessageEvent: typeof MessageEvent }).MessageEvent('message', {
+  frame.window.dispatchEvent(new frame.window.MessageEvent('message', {
     data: { type: READING_MESSAGE_TYPE, token, id, reading: body },
     source: source as Window,
   }))
@@ -115,7 +115,7 @@ describe('in the frame', () => {
 describe('a link', () => {
   const click = (frame: RunningFrame, selector: string, type = 'click'): boolean => {
     const target = frame.document.querySelector(selector)!
-    const event = new (frame.window as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent(type, { bubbles: true, cancelable: true })
+    const event = new frame.window.MouseEvent(type, { bubbles: true, cancelable: true })
     target.dispatchEvent(event)
     return event.defaultPrevented
   }

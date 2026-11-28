@@ -349,7 +349,6 @@ describe('unknown assertion source discovery', () => {
 
   it.each([
     ['dsh-feishu', 'tests'], ['dsh-im', 'tests'],
-    ['dsh-plugin-subscriptions', 'test'], ['dsh-visualize', 'tests'],
   ])('excludes only the pinned %s source directory while checking owned adapters and neighboring plugins', (plugin, upstreamTests) => {
     const root = fixture()
     write(root, `third_party/plugins/${plugin}/src/index.ts`, assertion)
@@ -365,16 +364,26 @@ describe('unknown assertion source discovery', () => {
       `third_party/plugins/${plugin}-owned/src/index.ts`,
       `third_party/plugins/${plugin}.ts`,
     ]
-    if (plugin === 'dsh-plugin-subscriptions' || plugin === 'dsh-visualize') {
-      owned.push(
-        `third_party/plugins/${plugin}/overlays/muse.ts`,
-        `third_party/plugins/${plugin}/checks/muse.ts`,
-        `third_party/plugins/${plugin}/compatibility/muse.ts`,
-        `third_party/plugins/${plugin}/tsdown.config.ts`,
-      )
-    }
     for (const file of owned) write(root, file, assertion)
     expect(scanUnknownCasts(root).map(cast => cast.file)).toEqual(owned.toSorted())
+    expect(() => verifyNoUnknownCasts(root)).toThrow(/new assertions to unknown/u)
+  })
+
+  it.each([
+    ['dsh-plugin-subscriptions', 'test'], ['dsh-visualize', 'tests'],
+  ])('checks every file of the maintained %s plugin, whose origin lock covers only pinned upstream text', (plugin, testDirectory) => {
+    const root = fixture()
+    const files = [
+      `third_party/plugins/${plugin}/src/index.ts`,
+      `third_party/plugins/${plugin}/${testDirectory}/bridge.spec.ts`,
+      `third_party/plugins/${plugin}/overlays/muse.ts`,
+      `third_party/plugins/${plugin}/checks/muse.ts`,
+      `third_party/plugins/${plugin}/compatibility/muse.ts`,
+      `third_party/plugins/${plugin}/tsdown.config.ts`,
+    ]
+    for (const file of files) write(root, file, assertion)
+    git(root, 'add', '.')
+    expect(scanUnknownCasts(root).map(cast => cast.file)).toEqual(files.toSorted())
     expect(() => verifyNoUnknownCasts(root)).toThrow(/new assertions to unknown/u)
   })
 

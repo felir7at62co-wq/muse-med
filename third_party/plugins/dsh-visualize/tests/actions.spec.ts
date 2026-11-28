@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
 import { ACTION_MESSAGE_TYPE, ACTION_REPLY_TYPE, actionArgsFrom, actionsOf, readActionMessage, type CardData } from '../src/data-protocol.ts'
 import { buildFrameDoc } from '../src/shell.ts'
@@ -54,10 +54,11 @@ describe('the tool', () => {
   function setup(listed: boolean) {
     const bridge = new VisualizeBridge(listed ? CONFIG : { ...CONFIG, actions: [] }, () => 7)
     bridge.register(board)
-    const ctx = {
+    // A real context for everything the tool does not read; these two stand in for the host's.
+    const ctx = Object.assign(new Context(), {
       get: () => undefined,
       fs: { resolve: async (path: string) => ({ displayPath: path, path }), readText: async () => '', writeText: async () => ({ version: 1 }) },
-    } as unknown as Context
+    })
     const tool = visualizeTool(ctx, 10_000, 'whale', { delivery: () => false }, () => bridge)
     const call = (args: Record<string, unknown>) => tool.execute(args as never, {
       callId: 'call-1', agent: { session: { header: { id: 'conversation', cwd: '/work' }, deriveMessages: () => [{ role: 'user', source: { kind: 'user' } }] } },
@@ -117,7 +118,7 @@ describe('in the frame', () => {
     await frame.settle()
   }
   async function answer(frame: RunningFrame, id: number, outcome: object, source: unknown = frame.window): Promise<void> {
-    frame.window.dispatchEvent(new (frame.window as unknown as { MessageEvent: typeof MessageEvent }).MessageEvent('message', {
+    frame.window.dispatchEvent(new frame.window.MessageEvent('message', {
       data: { type: ACTION_REPLY_TYPE, token: 'data:1', id, ...outcome }, source: source as Window,
     }))
     await frame.settle()

@@ -202,8 +202,13 @@ describe('the height report', () => {
     let box = 100, scroll = 150, viewport = 48
     let observed: (() => void) | undefined
     const { window, posted } = runFrame(buildFrameDoc({ ...BASE, fragment: '' }), (win) => {
-      ;(win as unknown as Record<string, unknown>)['ResizeObserver'] = class { constructor(run: () => void) { observed = run } observe() {} disconnect() {} }
-      const root = (win as unknown as { HTMLHtmlElement: typeof HTMLHtmlElement }).HTMLHtmlElement.prototype
+      win.ResizeObserver = class {
+        constructor(run: ResizeObserverCallback) { observed = () => { run([], this) } }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      const root = win.HTMLHtmlElement.prototype
       Object.defineProperty(root, 'scrollHeight', { get: () => Math.max(scroll, viewport) })
       Object.defineProperty(root, 'clientHeight', { get: () => viewport })
       root.getBoundingClientRect = () => ({ height: box }) as DOMRect

@@ -20,7 +20,10 @@ describe('a card in a bubble', () => {
   const roots: Root[] = []
   beforeAll(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+    window.matchMedia = (query: string): MediaQueryList => ({
+      matches: false, media: query, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+    })
   })
   afterEach(() => {
     act(() => { for (const root of roots.splice(0)) root.unmount() })
