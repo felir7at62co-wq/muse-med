@@ -165,6 +165,11 @@ test('going back to an episode starts from where the card left it, unless the pa
   // The page started the episode again (a newer cut saved elsewhere, or a reset): the card follows the page.
   assert.equal(reopened({ ...page, epoch: 1 }, left).cut, page.cut)
   assert.equal(reopened(page, undefined), page)
+  // The same epoch, but the page has a newer cut: someone saved it while the card was away, so the page's is shown, not the card's.
+  const newer = { ...page, cut: { ...page.cut, revision: (left.cut.revision ?? 0) + 1 } }
+  assert.equal(reopened(newer, left).cut, newer.cut)
+  // A page cut that is the card's, or older, leaves the card's own edits in place.
+  assert.equal(reopened({ ...page, cut: { ...page.cut, revision: left.cut.revision } }, left).cut, left.cut)
 })
 
 test('a saved cut restores the clips, the transitions and the lines as they were left', () => {

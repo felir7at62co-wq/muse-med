@@ -30,6 +30,8 @@ export interface SavedCut {
   }[]
   readonly transitions: readonly { readonly type: string; readonly ms: number; readonly direction: 'left' | 'right' | 'up' | 'down'; readonly from: string; readonly to: string }[]
   readonly cues: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string }[]
+  /** How many times the host saved this cut; a page's copy with a higher one was saved after the card last saw it. */
+  readonly revision?: number
 }
 
 /** One episode of a request. */
@@ -240,9 +242,11 @@ export interface LeftCut {
  * The episode as the card opens it again.
  * @param episode - The episode as the page gives it.
  * @param left - Where the card left this episode, when it was open before.
- * @returns The episode with the cut the card left it at, while the page has not started the episode again (its epoch is the same);
- *   else the episode as the page gives it. The page's cut can be older than the card's last edits, which it saves a moment later.
+ * @returns The episode with the cut the card left it at, while the page has not started the episode again (its epoch is the same) and
+ *   has no newer cut. The page's cut is usually older than the card's last edits, which it saves a moment later; when it is newer,
+ *   someone else saved the cut while the card was away, and the page's is the one to show. Without a left cut, the page's.
  */
 export function reopened(episode: EpisodeData, left: LeftCut | undefined): EpisodeData {
-  return left !== undefined && left.epoch === (episode.epoch ?? 0) ? { ...episode, cut: left.cut } : episode
+  if (left === undefined || left.epoch !== (episode.epoch ?? 0)) return episode
+  return (episode.cut?.revision ?? 0) > (left.cut.revision ?? 0) ? episode : { ...episode, cut: left.cut }
 }
