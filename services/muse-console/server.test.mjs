@@ -13,7 +13,7 @@ import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openState,formSecret,changes} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
-import {setLeadDepartment} from './access.mjs';
+import {setLeadDepartment,viewersDocument} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
@@ -140,12 +140,21 @@ test('lead assignments rewrite the viewers file the gateway reads',async()=>{
  const app=await serve();
  try{
   writeViewers({config:app.config,org:app.org,state:app.state,now:1});
-  const same=['u2','u3','u4'];
-  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:same,u3:same,u4:same}},'everyone in the same department may open the others\' pictures');
+  // 一组 (u2, u3) open each other's pictures; 二组's u4 shares only 制作部 above them and sees neither.
+  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3'],u3:['u2']}},'colleagues of one department, never of the department above');
   assert.equal((await app.post('adm','/console/leads',{lead:'u4',department:'d1',action:'add'})).status,303);
   const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
-  assert.deepEqual(file.sees,{u2:same,u3:same,u4:same});
+  assert.deepEqual(file.sees,{u2:['u3'],u3:['u2'],u4:['u2','u3']},'a lead also opens the pictures of the department they lead');
  }finally{await app.close();}
+});
+
+test('the company root never makes everyone colleagues, and a sub-department sees the department above it',()=>{
+ const root={id:'0',name:'企业（根部门）'},path=(...ids)=>[root,...ids.map(id=>({id,name:id}))];
+ const members=[{id:'a',departmentPaths:[path('杭州','AIGC','曾佳好组')]},{id:'b',departmentPaths:[path('杭州','AIGC','曾佳好组')]},
+  {id:'c',departmentPaths:[path('杭州','AIGC','另一组')]},{id:'d',departmentPaths:[path('杭州','AIGC')]},{id:'e',departmentPaths:[[root]]}];
+ const {sees}=viewersDocument({roles:{owner:'o',admins:[]},leads:new Map(),now:1,org:{members}});
+ assert.deepEqual(sees,{a:['b','d'],b:['a','d'],c:['d']},'only shared departments; d works in AIGC itself, so AIGC\'s sub-departments open d\'s pictures');
+ assert.equal(sees.e,undefined,'someone only under the root shares no department');
 });
 
 test('feedback lists escape text and offer the change form only to managers',async()=>{
