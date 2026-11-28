@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFeedbackSource,createDataSource,createMarketSource,SourceError} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError} from './sources.mjs';
 import {feedbackBody,dataBody,skillsBody} from './pages/sources.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
@@ -35,6 +35,20 @@ test('feedback update sends PATCH body, Origin and maps refusals and faults',asy
  }
  await assert.rejects(source.update('tok',ID,{status:'bogus',revision:1},{origin:'o'}),{code:'invalid'});
  assert.equal(source.attachmentPath(ID,1),`/api/muse.feedback/${ID}/attachments/1`);
+});
+
+test('media links are asked for with the viewer cookie and the public Origin, and only https links are kept',async()=>{
+ const ref=n=>'go_'+'a'.repeat(24)+'_'+n;
+ const {fetch,calls}=fake(()=>json({items:[{ref:ref(0),ok:true,url:'https://tos.test/a.png?sig',kind:'image'},{ref:ref(1),ok:true,url:'http://tos.test/b.png'},{ref:ref(2),ok:false,code:'not_found'},{ref:'go_other',ok:true,url:'https://tos.test/c.png'}]}));
+ const source=createMediaSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ const links=await source.sign('tok',[ref(0),ref(1),ref(2),ref(0),'bad'],'thumb',{origin:'https://m.example'});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].init.method,'POST');
+ assert.equal(calls[0].url.pathname,'/api/muse/gen/media');
+ assert.equal(calls[0].init.headers.cookie,'__Host-muse=tok');
+ assert.equal(calls[0].init.headers.origin,'https://m.example','the gateway refuses a POST without its public Origin');
+ assert.deepEqual(JSON.parse(calls[0].init.body),{refs:[ref(0),ref(1),ref(2)],size:'thumb'});
+ assert.deepEqual([...links],[[ref(0),{url:'https://tos.test/a.png?sig',kind:'image'}]]);
 });
 
 test('transport failures become 502 errors without leaking text',async()=>{

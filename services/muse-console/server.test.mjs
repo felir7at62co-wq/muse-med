@@ -390,7 +390,7 @@ test('projects come from the recorded project of each generation; people see the
   {id:'j5',account:'u3',prompt:'没归项目',fen:40,outputs:[{ref:ref(5),kind:'image'}],ago:5000},
   {id:'j6',account:'u3',project:'<坏名字>',purpose:'asset',status:'failed',prompt:'失败的',fen:0,ago:4000}];
  const asked=[];
- const media={sign:async(cookie,refs,size)=>{asked.push([cookie,size,refs.length]);return new Map(refs.filter(item=>item!==ref(2)).map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]));}};
+ const media={sign:async(cookie,refs,size,context)=>{asked.push([cookie,size,refs.length,context?.origin]);return new Map(refs.filter(item=>item!==ref(2)).map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]));}};
  const app=await serve({jobs,media});
  try{
   const list=async who=>(await app.get(who,'/console/projects')).text();
@@ -421,6 +421,7 @@ test('projects come from the recorded project of each generation; people see the
   const projectAssets=await (await app.get('c','/console/assets?p='+encodeURIComponent('人间烟火小厨娘'))).text();
   assert.match(projectAssets,/<details class="ad">/);assert.match(projectAssets,/白清枚 全身/);assert.match(projectAssets,/gpt-image-2.6/);
   assert.ok(asked.every(([cookie])=>['c','own','d','lead'].includes(cookie)),'links are asked for with the viewer\'s own session');
+  assert.ok(asked.length>0&&asked.every(([,,,origin])=>origin===PUBLIC),'links are asked for with the site\'s public Origin, which the gateway needs on every POST');
   const down=await serve({jobs,media:{sign:async()=>{throw new SourceError('unreachable');}}});
   try{const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');}finally{await down.close();}
  }finally{await app.close();}

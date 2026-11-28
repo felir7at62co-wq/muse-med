@@ -163,7 +163,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const links=new Map();
   if(!sources.media||!refs.length)return links;
   const unique=[...new Set(refs)];
-  try{for(let at=0;at<unique.length;at+=120)for(const [ref,link] of await sources.media.sign(ctx.viewer.session,unique.slice(at,at+120),size))links.set(ref,link);}
+  try{for(let at=0;at<unique.length;at+=120)for(const [ref,link] of await sources.media.sign(ctx.viewer.session,unique.slice(at,at+120),size,{origin:config.publicOrigin}))links.set(ref,link);}
   catch(error){if(error?.name!=='SourceError')throw error;console.error(JSON.stringify({level:'warn',code:'media_links_unavailable',reason:error.code}));}
   return links;
  }

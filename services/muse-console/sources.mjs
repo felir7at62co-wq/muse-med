@@ -248,7 +248,7 @@ export function createComputersSource({origin,cookieName,fetch:request=globalThi
  * Signed links to generation outputs (gateway route `POST /api/muse/gen/media`), asked for with the viewer's own sign-in,
  * so the gateway decides whose outputs this viewer may open; the console never sees a storage path.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{sign:(cookie:string,refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string,kind:string|null}>>}} Signer.
+ * @returns {{sign:(cookie:string,refs:string[],size:'thumb'|'full',context:{origin:string})=>Promise<Map<string,{url:string,kind:string|null}>>}} Signer.
  */
 export function createMediaSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
  const call=jsonCaller({origin,fetch:request,timeoutMs});
@@ -258,12 +258,13 @@ export function createMediaSource({origin,cookieName,fetch:request=globalThis.fe
    * @param {string} cookie Viewer's session cookie value.
    * @param {string[]} refs Output refs (`go_…`).
    * @param {'thumb'|'full'} size A small preview or the file itself.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on every POST.
    * @returns {Promise<Map<string,{url:string,kind:string|null}>>} Signed https links by ref, valid for about an hour.
    */
-  async sign(cookie,refs,size){
+  async sign(cookie,refs,size,{origin:publicOrigin}){
    const wanted=[...new Set(refs.filter(ref=>typeof ref==='string'&&/^go_[0-9a-f]{24}_[0-9]{1,2}$/.test(ref)))].slice(0,120);
    if(!wanted.length||!['thumb','full'].includes(size))return new Map();
-   const body=await call('POST','/api/muse/gen/media',{cookie:cookieHeader(cookieName,cookie),body:{refs:wanted,size}});
+   const body=await call('POST','/api/muse/gen/media',{cookie:cookieHeader(cookieName,cookie),body:{refs:wanted,size},headers:{origin:publicOrigin}});
    if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
    const links=new Map();
    for(const item of body.items){
