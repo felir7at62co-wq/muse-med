@@ -14,8 +14,21 @@
 .ec-dot{width:5px;height:5px;border-radius:50%;background:var(--ec-ink3)}
 .ec-ring{display:inline-block;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line) 0);-webkit-mask:radial-gradient(circle,transparent 40%,#000 44%);mask:radial-gradient(circle,transparent 40%,#000 44%)}
 .ec-pane{padding:14px 18px 0;display:flex;flex-direction:column;gap:8px;min-width:0}
-.ec-top{display:flex;align-items:baseline;justify-content:space-between}.ec-top h1{font-size:15px;font-weight:600;margin:0}.ec-total{color:var(--ec-ink3);font-size:13px;font-variant-numeric:tabular-nums}
+.ec-top{display:flex;align-items:center;gap:10px}.ec-top h1{margin-right:auto}.ec-top h1{font-size:15px;font-weight:600;margin:0}.ec-total{color:var(--ec-ink3);font-size:13px;font-variant-numeric:tabular-nums}
+.ec-center{display:flex;justify-content:center;gap:16px;align-items:flex-start}
 .ec-stagewrap{display:flex;justify-content:center}
+.ec-sub{position:absolute;left:6%;right:6%;bottom:10%;text-align:center;font-weight:600;font-size:13px;line-height:1.35;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000;pointer-events:none;z-index:3}
+.ec-mark{position:absolute;right:7%;bottom:3.5%;font-size:9px;color:#fff;opacity:.7;z-index:3;pointer-events:none}
+.ec-cues{width:250px;height:clamp(240px,38vh,340px);overflow:auto;display:flex;flex-direction:column;gap:6px}
+.ec-cue{background:var(--ec-side);border-radius:12px;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
+.ec-times{display:flex;gap:6px}
+.ec-cue input{font:inherit;color:var(--ec-ink);background:transparent;border:.5px solid var(--ec-line);border-radius:8px;padding:2px 6px;min-width:0}
+.ec-times input{width:56px;font-variant-numeric:tabular-nums;color:var(--ec-ink3)}
+.ec-text{width:100%}
+.ec-sel{height:34px;border-radius:999px;border:.5px solid var(--ec-line);background:var(--ec-side);color:var(--ec-ink);font:inherit;padding:0 12px}
+.ec-gap{flex:1}
+.ec-white{background:var(--ec-side);color:var(--ec-ink);height:28px;padding:0 12px;font-size:13px}
+.ec-top .ec-white{margin-left:10px}
 .ec-stage{position:relative;height:clamp(240px,38vh,340px);aspect-ratio:9/16;border-radius:16px;overflow:hidden;background:#000}
 .ec-bar{display:flex;justify-content:flex-end;align-items:center;min-height:34px}
 .ec-pill{height:34px;padding:0 16px;border-radius:999px;background:var(--ec-user);color:var(--ec-user-ink);display:inline-flex;align-items:center;gap:8px;font-weight:500}

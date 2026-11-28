@@ -32,6 +32,8 @@ export interface EpisodeData {
   readonly versions?: Readonly<Record<string, SegmentVersion>>
   /** Segments that are being regenerated, by segment id. */
   readonly busy?: readonly string[]
+  /** The subtitle lines, on the clock of the finished episode. */
+  readonly cues?: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string }[]
 }
 
 /** What the preview plays for one segment. */
@@ -42,6 +44,8 @@ export interface PlayedSegment {
   readonly src: string
   /** Where in `src` the segment starts. */
   readonly srcFromMs: number
+  /** The transition into this segment from the one before it, centred on the seam. */
+  readonly transition?: { readonly xfade: string; readonly ms: number }
 }
 
 /**
@@ -88,7 +92,7 @@ export function docOf(episode: EpisodeData): Record<string, unknown> {
     const durationInFrames = frames(segment.ms)
     const base = {
       name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`, srcInFrame: Math.round(segment.srcFromMs * FPS / 1000),
-      durationInFrames, startFrame: start, volume: 1, props: {},
+      durationInFrames, startFrame: start, volume: 1, props: { epBaseMs: episode.versions?.[segment.id] === undefined ? 0 : segment.fromMs },
     }
     start += durationInFrames
     return [{ ...base, id: segment.id, track: 'V1', kind: 'video' }, { ...base, id: `${segment.id}~a`, track: 'A1', kind: 'audio' }]

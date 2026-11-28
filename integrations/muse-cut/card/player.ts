@@ -1,41 +1,57 @@
 /**
- * The preview of an episode. It plays the segments one after the other from their video files and answers the
- * timeline the way a player does: seek, play, pause, toggle, the current frame, and the events `frameupdate`, `play`,
- * `pause` and `ended`. Muse code; it replaces the Remotion player of the upstream editor.
+ * The preview of an episode. It plays the segments one after the other from their video files, shows a transition
+ * between two segments as an approximation made with CSS, and answers the timeline the way a player does: seek, play,
+ * pause, toggle, the current frame, and the events `frameupdate`, `play`, `pause` and `ended`. Muse code; it replaces
+ * the Remotion player of the upstream editor.
+ *
+ * A transition is centred on the seam between two segments: for half its length before the seam the next segment is
+ * already playing on top of the one that ends, and for half after it the one that ended is still under. The preview
+ * shows the effect while playing; while paused or after a seek it shows the picture of the segment under the playhead.
  *
  * @module
  */
 import { FPS } from './episode.ts'
 import type { PlayedSegment } from './episode.ts'
+import { lookAt } from './transitions.ts'
 
 type Listener = (event: { detail: { frame: number } }) => void
+
+function makeVideo(): HTMLVideoElement {
+  const video = document.createElement('video')
+  video.playsInline = true
+  video.preload = 'auto'
+  video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000'
+  return video
+}
 
 /** Plays an episode as its list of segments. */
 export class SequencePlayer {
   /** The element that holds the picture; the timeline listens on it for media events. */
   readonly node: HTMLDivElement = document.createElement('div')
-  readonly #video: HTMLVideoElement = document.createElement('video')
+  #main = makeVideo()
+  #next = makeVideo()
   readonly #listeners = new Map<string, Set<Listener>>()
   #segments: readonly PlayedSegment[] = []
   #index = 0
   #ms = 0
   #playing = false
   #request = 0
+  /** The seam being played over, when a transition is on. */
+  #over: { readonly to: number; readonly start: number; readonly ms: number; readonly xfade: string } | undefined
 
   constructor() {
-    this.node.style.cssText = 'position:absolute;inset:0'
-    this.#video.playsInline = true
-    this.#video.preload = 'auto'
-    this.#video.style.cssText = 'width:100%;height:100%;object-fit:cover;background:#000'
-    this.node.append(this.#video)
+    this.node.style.cssText = 'position:absolute;inset:0;overflow:hidden;background:#000'
+    this.#next.style.display = 'none'
+    this.node.append(this.#main, this.#next)
   }
 
   /**
    * Replace the segments to play. The place in the episode stays.
-   * @param segments - The segments, with the file and the start of each.
+   * @param segments - The segments, with the file, the start of each and the transition into it.
    */
   setSegments(segments: readonly PlayedSegment[]): void {
     this.#segments = segments
+    this.#endOver()
     this.#show(this.#segmentAt(this.#ms), this.#ms)
   }
 
@@ -45,17 +61,20 @@ export class SequencePlayer {
     return found
   }
 
+  #load(video: HTMLVideoElement, src: string, at: number): void {
+    if (video.dataset['src'] !== src) {
+      video.dataset['src'] = src
+      video.src = src
+    }
+    if (video.readyState >= 1) video.currentTime = at
+    else video.addEventListener('loadedmetadata', () => { video.currentTime = at }, { once: true })
+  }
+
   #show(index: number, ms: number): void {
     const segment = this.#segments[index]
     if (segment === undefined) return
     this.#index = index
-    const at = (segment.srcFromMs + Math.max(0, ms - segment.fromMs)) / 1000
-    if (this.#video.dataset.src !== segment.src) {
-      this.#video.dataset.src = segment.src
-      this.#video.src = segment.src
-    }
-    if (this.#video.readyState >= 1) this.#video.currentTime = at
-    else this.#video.addEventListener('loadedmetadata', () => { this.#video.currentTime = at }, { once: true })
+    this.#load(this.#main, segment.src, (segment.srcFromMs + Math.max(0, ms - segment.fromMs)) / 1000)
   }
 
   #emit(type: string): void {
@@ -68,6 +87,7 @@ export class SequencePlayer {
    * @param frame - The frame, at 30 per second.
    */
   seekTo(frame: number): void {
+    this.#endOver()
     this.#ms = Math.max(0, frame * 1000 / FPS)
     this.#show(this.#segmentAt(this.#ms), this.#ms)
     this.#emit('frameupdate')
@@ -93,7 +113,7 @@ export class SequencePlayer {
     const last = this.#segments.at(-1)
     if (last !== undefined && this.#ms >= last.fromMs + last.ms - 50) this.seekTo(0)
     this.#playing = true
-    void this.#video.play().catch(() => undefined)
+    void this.#main.play().catch(() => undefined)
     this.#emit('play')
     this.#request = requestAnimationFrame(() => { this.#tick() })
   }
@@ -103,7 +123,8 @@ export class SequencePlayer {
     if (!this.#playing) return
     this.#playing = false
     cancelAnimationFrame(this.#request)
-    this.#video.pause()
+    this.#main.pause()
+    this.#next.pause()
     this.#emit('pause')
   }
 
@@ -113,17 +134,72 @@ export class SequencePlayer {
     else this.play()
   }
 
+  #endOver(): void {
+    this.#over = undefined
+    this.#next.pause()
+    this.#next.style.display = 'none'
+    for (const video of [this.#main, this.#next]) { video.style.cssText = video.style.cssText.replace(/(?:opacity|clip-path|transform):[^;]*;?/gu, ''); video.volume = 1 }
+    this.node.style.background = '#000'
+  }
+
+  #startOver(toIndex: number, start: number, ms: number, xfade: string): void {
+    const incoming = this.#segments[toIndex]
+    if (incoming === undefined) return
+    this.#over = { to: toIndex, start, ms, xfade }
+    // The incoming segment starts half a transition early, as far as its file reaches back.
+    const back = Math.max(0, incoming.srcFromMs - ms / 2)
+    this.#load(this.#next, incoming.src, back / 1000)
+    this.#next.style.display = ''
+    // A file that does not reach back far enough waits, so that it is not ahead of the timeline.
+    const lead = ms / 2 - incoming.srcFromMs
+    if (lead > 0) setTimeout(() => { if (this.#over?.to === toIndex) void this.#next.play().catch(() => undefined) }, lead)
+    else void this.#next.play().catch(() => undefined)
+  }
+
+  #applyOver(over: { readonly start: number; readonly ms: number; readonly xfade: string }, ms: number): void {
+    const progress = (ms - over.start) / over.ms
+    const look = lookAt(over.xfade, progress)
+    const apply = (video: HTMLVideoElement, style: Readonly<Record<string, string>>): void => {
+      video.style.opacity = style['opacity'] ?? '1'
+      video.style.clipPath = style['clipPath'] ?? ''
+      video.style.transform = style['transform'] ?? ''
+    }
+    apply(this.#main, look.outgoing)
+    apply(this.#next, look.incoming)
+    this.#main.volume = Math.min(1, Math.max(0, 1 - progress))
+    this.#next.volume = Math.min(1, Math.max(0, progress))
+    if (look.backdrop !== undefined) this.node.style.background = look.backdrop
+  }
+
+  #finishOver(): void {
+    const over = this.#over
+    if (over === undefined) return
+    const spare = this.#main
+    this.#main = this.#next
+    this.#next = spare
+    this.#index = over.to
+    this.#endOver()
+  }
+
   #tick(): void {
     if (!this.#playing) return
     const segment = this.#segments[this.#index]
     if (segment !== undefined) {
-      const ms = segment.fromMs + this.#video.currentTime * 1000 - segment.srcFromMs
-      if (ms >= segment.fromMs + segment.ms - 30) {
-        const next = this.#segments[this.#index + 1]
+      const ms = segment.fromMs + this.#main.currentTime * 1000 - segment.srcFromMs
+      const next = this.#segments[this.#index + 1]
+      const wanted = next?.transition
+      if (this.#over !== undefined) {
+        this.#ms = Math.max(0, ms)
+        this.#applyOver(this.#over, this.#ms)
+        if (this.#ms >= this.#over.start + this.#over.ms) this.#finishOver()
+      } else if (next !== undefined && wanted !== undefined && ms >= next.fromMs - wanted.ms / 2) {
+        this.#startOver(this.#index + 1, next.fromMs - wanted.ms / 2, wanted.ms, wanted.xfade)
+        this.#ms = Math.max(0, ms)
+      } else if (ms >= segment.fromMs + segment.ms - 30) {
         if (next === undefined) {
           this.#ms = segment.fromMs + segment.ms
           this.#playing = false
-          this.#video.pause()
+          this.#main.pause()
           this.#emit('frameupdate')
           this.#emit('ended')
           return
@@ -133,7 +209,7 @@ export class SequencePlayer {
         if (goesOn) this.#index += 1
         else {
           this.#show(this.#index + 1, next.fromMs)
-          void this.#video.play().catch(() => undefined)
+          void this.#main.play().catch(() => undefined)
         }
       } else this.#ms = Math.max(0, ms)
     }
@@ -161,11 +237,10 @@ export class SequencePlayer {
     this.#listeners.get(type)?.delete(listener)
   }
 
-  /** Stop and let go of the video. */
+  /** Stop and let go of the videos. */
   destroy(): void {
     this.pause()
-    this.#video.removeAttribute('src')
-    this.#video.load()
+    for (const video of [this.#main, this.#next]) { video.removeAttribute('src'); video.load() }
     this.node.remove()
   }
 }
