@@ -1,4 +1,5 @@
 /** A 剪映 draft from the saved cut of the edit card: the request that is written, and what is read back from the generator. */
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -103,3 +104,36 @@ it('refuses a cut that reads a video outside the project, a request too large, a
   await expect(draft(inside, { ...f.config, maxInputBytes: 100 })).rejects.toThrow(/input limit/)
   await expect(draft(inside, f.config, join(f.root, 'nothing'))).rejects.toThrow()
 })
+
+const realPython = process.env['DSH_TEST_PYJIANYINGDRAFT_PYTHON']
+
+it.runIf(realPython !== undefined)('makes a real draft with the real pyJianYingDraft: clips, volumes, transitions, subtitles and the notice', async () => {
+  const f = await fixture()
+  const source = join(f.project, 'e3.mp4')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=270x480:rate=30:duration=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source])
+  const cut = { ...cutOf(source, [seam('cross-dissolve', 500, 'seg:s1', 'seg:s3'), seam('rack-focus', 500, 'seg:s1', 'seg:s3')]), totalMs: 9500 }
+  const result = await generateCutDraft(f.ctx.subprocess, { project: f.project, cut, draftsDir: f.drafts, namePrefix: 'real-' }, { ...f.config, pythonPath: realPython })
+  expect(result).toMatchObject({ success: true, quality: 'needs_review', library: { name: 'pyJianYingDraft', version: '0.3.1' } })
+  expect(result.mapped_transitions).toMatchObject([{ type: 'cross-dissolve', name: '叠化' }])
+  expect(result.dropped_transitions).toMatchObject([{ type: 'rack-focus' }])
+  interface Range { start: number; duration: number }
+  interface Segment { target_timerange: Range; source_timerange?: Range; volume: number; extra_material_refs: string[] }
+  const content = JSON.parse(await readFile(join(result.drafts[0]?.path ?? '', 'draft_content.json'), 'utf8')) as {
+    canvas_config: { width: number; height: number }
+    materials: { transitions: { id: string; name: string; duration: number }[] }
+    tracks: { type: string; name: string; segments: Segment[] }[]
+  }
+  expect(content.canvas_config).toMatchObject({ width: 720, height: 1280 })
+  const clips = content.tracks.find(track => track.type === 'video')
+  const placed = clips?.segments.map(({ target_timerange: target, source_timerange: source, volume }) => [
+    target.start, target.duration, source?.start, volume,
+  ])
+  expect(placed)
+    .toEqual([[0, 4_000_000, 0, 1], [4_000_000, 5_500_000, 4_000_000, 0.5]])
+  const refs = clips?.segments[0]?.extra_material_refs ?? []
+  const carried = refs.map(ref => content.materials.transitions.find(item => item.id === ref)).filter(Boolean)
+  expect(carried).toMatchObject([{ name: '叠化', duration: 500_000 }])
+  expect(content.tracks.find(track => track.name === '字幕轨道')?.segments).toHaveLength(1)
+  expect(content.tracks.find(track => track.name === 'AI内容标识')?.segments[0]?.target_timerange.duration).toBe(9_500_000)
+}, 120000)
