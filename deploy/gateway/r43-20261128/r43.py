@@ -1,7 +1,7 @@
 """Gateway switch r42 -> r43: a supplier out of money answers 503 upstream_unavailable with Retry-After: 3600, 剧变's request id
  stays with the attempt it belongs to, a damaged feedback record is skipped at start instead of stopping the gateway, and a 剧壳
  drama is created once per request id (PUT .../drama-shell/creates/<id>, recorded in creates.sqlite beside the connector databases)
- (commit d2c2f79cbb); the 剧壳 import fixes in that commit reach the import through its own timer (shell-import-timer.py), not through
+ (commit 35780d0ea9); the 剧壳 import fixes in that commit reach the import through its own timer (shell-import-timer.py), not through
  this release. Studio runs from r43's own copy: MUSE_STUDIO_CONFIG names <r43>/studio-config.json, r23's settings with r43's
  backend and web roots, and the backend's node_modules is a real copy of r5's. The retired MUSE_FEEDBACK_AI_CONFIG is unset, and
  activate moves its file into /root/retired-20261128/. Root, on the server. The r40, r41, r41.1 and r42 drop-ins stay (r42's holds
@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-COMMIT = 'd2c2f79cbbda5106e81265c09789318b657b8d27'
+COMMIT = '35780d0ea9ba8e5501c5d29264fbf9ebd8f06cfa'
 OPS = Path('/opt/muse/platform/operations/gateway-r43-20261128')
 UNIT, PORT, HOST, ORIGIN = 'muse-minimal-accounts.service', 19389, 'muse.aigc-pipeline.cn', 'https://muse.aigc-pipeline.cn'
 D = Path('/etc/systemd/system/muse-minimal-accounts.service.d')
@@ -730,6 +730,75 @@ def restore_feedback_ai():
     return f'moved back to {FEEDBACK_AI}: {described(entry_state(FEEDBACK_AI))}'
 
 
+
+
+SITE_CONFIG = Path('/etc/nginx/sites-enabled/muse.aigc-pipeline.cn.conf')
+VIA_HEADER_LINE = 'proxy_set_header X-Muse-Via "";'
+GATEWAY_PASS = 'proxy_pass http://127.0.0.1:19389;'
+
+
+def nginx_via(action):
+    """Make nginx drop a public `x-muse-via` request header, or take that back; returns one line for the log.
+
+    Every location that proxies to the gateway gets `proxy_set_header X-Muse-Via "";`, and nginx does not forward a
+    header whose value is empty. Only a process on this host that calls the loopback port directly can mark a feedback
+    change as made for Muse. `apply` backs the file up under /root, then checks `nginx -t` and aborts after restoring the
+    original when nginx refuses it; `undo` reports its own failure instead, because a rollback must not depend on it.
+    A successful change reloads nginx, which keeps existing connections open."""
+    try: original = SITE_CONFIG.read_text(encoding='utf-8')
+    except OSError as e:
+        problem = f'{SITE_CONFIG} is unreadable ({type(e).__name__})'
+        if action == 'apply': sys.exit('STOP: ' + problem)
+        return problem
+    lines = original.splitlines(keepends=True)
+    added, skipped = [], []
+    if action == 'apply':
+        out, current, i = [], None, 0
+        while i < len(lines):
+            line = lines[i]
+            head = line.strip()
+            if head.startswith('location ') and head.endswith('{'): current = head[:-1].strip()
+            out.append(line)
+            if head == GATEWAY_PASS:
+                close = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == '}'), None)
+                block = lines[i + 1:close] if close is not None else []
+                if any(item.strip() == VIA_HEADER_LINE for item in block):
+                    skipped.append(current)
+                else:
+                    last = i
+                    for offset, item in enumerate(block):
+                        if item.strip().startswith('proxy_set_header'): last = i + 1 + offset
+                    indent = lines[last][:len(lines[last]) - len(lines[last].lstrip())]
+                    out.append(f'{indent}{VIA_HEADER_LINE}\n')
+                    added.append(current)
+            i += 1
+        updated = ''.join(out)
+    elif action == 'undo':
+        updated = ''.join(line for line in lines if line.strip() != VIA_HEADER_LINE)
+    else:
+        return f'unknown action {action}'
+    if updated == original:
+        return f'nothing to change ({len(skipped)} location(s) already marked)' if action == 'apply' else 'nothing to remove'
+    backup = Path('/root') / f'nginx-backup-{time.strftime("%Y%m%dT%H%M%S")}'
+    backup.mkdir(mode=0o700, exist_ok=True)
+    (backup / SITE_CONFIG.name).write_text(original, encoding='utf-8')
+    SITE_CONFIG.write_text(updated, encoding='utf-8')
+    check = subprocess.run(['nginx', '-t'], capture_output=True, text=True)
+    if check.returncode != 0:
+        SITE_CONFIG.write_text(original, encoding='utf-8')
+        problem = ('nginx -t rejected the change; the original file is back: '
+                   + ' / '.join((check.stderr or check.stdout).strip().splitlines()[-3:]))
+        if action == 'apply': sys.exit('STOP: ' + problem)
+        return problem
+    reloaded = subprocess.run(['systemctl', 'reload', 'nginx'], capture_output=True, text=True)
+    if reloaded.returncode != 0:
+        SITE_CONFIG.write_text(original, encoding='utf-8')
+        if action == 'apply': sys.exit(f'STOP: reloading nginx failed ({reloaded.returncode}); the original file is back')
+        return f'reloading nginx failed ({reloaded.returncode}); the original file is back'
+    if action == 'apply':
+        return (f'{len(added)} location(s) marked (backup {backup})' + (f'; already marked: {", ".join(skipped)}' if skipped else ''))
+    return f'marker lines removed, nginx reloaded (backup {backup})'
+
 # ---- journal and access log ----
 def journal_text(unit, since):
     return subprocess.run(['journalctl', '-u', unit, '--since', since, '--no-pager', '-o', 'cat'], capture_output=True, text=True, errors='replace').stdout
@@ -1212,6 +1281,7 @@ def activate():
         print(f'== stage-check record {rec.get("at")}: ' + ('all passed' if not failed else 'FAILED ' + ' '.join(failed)))
     if P: sys.exit('STOP: ' + '; '.join(P))
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
+    print('== nginx: ' + nginx_via('apply'), flush=True)
     write(OURS, dropin()); reload()
     try: files, unset, envs, creds = [p for p, _ in bus('EnvironmentFiles')], bus('UnsetEnvironment'), bus('Environment'), [tuple(c) for c in bus('LoadCredential')]
     except (RuntimeError, ValueError, KeyError): files, unset, envs, creds = [], [], [], []
@@ -1293,6 +1363,7 @@ def undo():
     if P: sys.exit('STOP: ' + '; '.join(P))
     if dry: print('dry run: preconditions hold; nothing changed'); return
     if back: print('feedback AI file: ' + restore_feedback_ai(), flush=True)
+    print('nginx: ' + nginx_via('undo'), flush=True)
     OURS.unlink(); reload()
     if show('WorkingDirectory') != R42: sys.exit('STOP: after removing the drop-in the unit does not point at r42; nothing restarted; needs a person')
     try: print(json.dumps(health(R42, timeout=55, kill_after=20)))

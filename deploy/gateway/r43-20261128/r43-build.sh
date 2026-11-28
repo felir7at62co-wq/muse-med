@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build r43 = the live r42 release with services/muse-accounts and muse-libtv-cli.mjs taken from commit d2c2f79cbb, in a NEW release
+# Build r43 = the live r42 release with services/muse-accounts and muse-libtv-cli.mjs taken from commit 35780d0ea9, in a NEW release
 # directory with a Studio of its own. Since r42 (106b56917e): Retry-After on a supplier out of money (6feab8931f), 剧变's request id
 # kept with its own attempt (18b5d6aa16), a damaged feedback record skipped at start (8f1ecb9ede), and a 剧壳 drama created once per
 # request id with its records in shell-creates.mjs's creates.sqlite (3c0712d5b8, started again by ce68e21002); the 剧壳 import fixes
@@ -11,11 +11,11 @@
 # r5, r23 or the r42 release; never restarts anything.
 #
 # Inputs, uploaded by the gateway session into $OPS/incoming/ (made on the Mac, where git runs):
-#   muse-accounts-d2c2f79cbb.tar   git archive of services/muse-accounts at d2c2f79cbb
-#   muse-libtv-cli-d2c2f79cbb.tar  git archive of integrations/localminidrama/compatibility/muse-libtv-cli.mjs at d2c2f79cbb
+#   muse-accounts-35780d0ea9.tar   git archive of services/muse-accounts at 35780d0ea9
+#   muse-libtv-cli-35780d0ea9.tar  git archive of integrations/localminidrama/compatibility/muse-libtv-cli.mjs at 35780d0ea9
 #   SHA256SUMS                     shasum -a 256 of both tarballs
 # Exact commands on the Mac (zsh):
-#   R="/Users/Admin/工作间/aa muse-med dev"; O="$R/.artifacts/gateway-r43/ops/out"; C=d2c2f79cbb
+#   R="/Users/Admin/工作间/aa muse-med dev"; O="$R/.artifacts/gateway-r43/ops/out"; C=35780d0ea9
 #   mkdir -p "$O" && git -C "$R" cat-file -e "$C^{commit}"
 #   # C must contain r42's commit, or r42's gateway changes silently go back:
 #   git -C "$R" merge-base --is-ancestor 106b56917e "$C" || exit 1
@@ -39,8 +39,8 @@ R23=$R/20261115-r23-tool-finish     # MUSE_STUDIO_CONFIG names $R23/studio-confi
 R5_MODULES=$R/20261113-r5/studio/backend-node/node_modules    # where r23's and r42's backend-node/node_modules links point
 BACKEND=studio/backend-node
 WEB=studio/frontweb/dist
-C=d2c2f79cbb
-C_FULL=d2c2f79cbbda5106e81265c09789318b657b8d27
+C=35780d0ea9
+C_FULL=35780d0ea9ba8e5501c5d29264fbf9ebd8f06cfa
 IN=$OPS/incoming
 TAR_A=$IN/muse-accounts-$C.tar
 TAR_L=$IN/muse-libtv-cli-$C.tar

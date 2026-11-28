@@ -320,7 +320,80 @@ def restore_feedback_ai():
     return f'moved back to {FEEDBACK_AI}: {described(entry_state(FEEDBACK_AI))}'
 
 
+
+
+SITE_CONFIG = Path('/etc/nginx/sites-enabled/muse.aigc-pipeline.cn.conf')
+VIA_HEADER_LINE = 'proxy_set_header X-Muse-Via "";'
+GATEWAY_PASS = 'proxy_pass http://127.0.0.1:19389;'
+
+
+def nginx_via(action):
+    """Make nginx drop a public `x-muse-via` request header, or take that back; returns one line for the log.
+
+    Every location that proxies to the gateway gets `proxy_set_header X-Muse-Via "";`, and nginx does not forward a
+    header whose value is empty. Only a process on this host that calls the loopback port directly can mark a feedback
+    change as made for Muse. `apply` backs the file up under /root, then checks `nginx -t` and aborts after restoring the
+    original when nginx refuses it; `undo` reports its own failure instead, because a rollback must not depend on it.
+    A successful change reloads nginx, which keeps existing connections open."""
+    try: original = SITE_CONFIG.read_text(encoding='utf-8')
+    except OSError as e:
+        problem = f'{SITE_CONFIG} is unreadable ({type(e).__name__})'
+        if action == 'apply': sys.exit('STOP: ' + problem)
+        return problem
+    lines = original.splitlines(keepends=True)
+    added, skipped = [], []
+    if action == 'apply':
+        out, current, i = [], None, 0
+        while i < len(lines):
+            line = lines[i]
+            head = line.strip()
+            if head.startswith('location ') and head.endswith('{'): current = head[:-1].strip()
+            out.append(line)
+            if head == GATEWAY_PASS:
+                close = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == '}'), None)
+                block = lines[i + 1:close] if close is not None else []
+                if any(item.strip() == VIA_HEADER_LINE for item in block):
+                    skipped.append(current)
+                else:
+                    last = i
+                    for offset, item in enumerate(block):
+                        if item.strip().startswith('proxy_set_header'): last = i + 1 + offset
+                    indent = lines[last][:len(lines[last]) - len(lines[last].lstrip())]
+                    out.append(f'{indent}{VIA_HEADER_LINE}\n')
+                    added.append(current)
+            i += 1
+        updated = ''.join(out)
+    elif action == 'undo':
+        updated = ''.join(line for line in lines if line.strip() != VIA_HEADER_LINE)
+    else:
+        return f'unknown action {action}'
+    if updated == original:
+        return f'nothing to change ({len(skipped)} location(s) already marked)' if action == 'apply' else 'nothing to remove'
+    backup = Path('/root') / f'nginx-backup-{time.strftime("%Y%m%dT%H%M%S")}'
+    backup.mkdir(mode=0o700, exist_ok=True)
+    (backup / SITE_CONFIG.name).write_text(original, encoding='utf-8')
+    SITE_CONFIG.write_text(updated, encoding='utf-8')
+    check = subprocess.run(['nginx', '-t'], capture_output=True, text=True)
+    if check.returncode != 0:
+        SITE_CONFIG.write_text(original, encoding='utf-8')
+        problem = ('nginx -t rejected the change; the original file is back: '
+                   + ' / '.join((check.stderr or check.stdout).strip().splitlines()[-3:]))
+        if action == 'apply': sys.exit('STOP: ' + problem)
+        return problem
+    reloaded = subprocess.run(['systemctl', 'reload', 'nginx'], capture_output=True, text=True)
+    if reloaded.returncode != 0:
+        SITE_CONFIG.write_text(original, encoding='utf-8')
+        if action == 'apply': sys.exit(f'STOP: reloading nginx failed ({reloaded.returncode}); the original file is back')
+        return f'reloading nginx failed ({reloaded.returncode}); the original file is back'
+    if action == 'apply':
+        return (f'{len(added)} location(s) marked (backup {backup})' + (f'; already marked: {", ".join(skipped)}' if skipped else ''))
+    return f'marker lines removed, nginx reloaded (backup {backup})'
+
 ''')
+
+
+py = sub(py, "    write(OURS, dropin()); reload()",
+         "    print('== nginx: ' + nginx_via('apply'), flush=True)\n    write(OURS, dropin()); reload()")
 
 # ---- staging (MUSE_STUDIO_CONFIG stays unset there, as in r42)
 py = sub(py, "f'--description=Muse gateway r42 staging (127.0.0.1:{SPORT}; state in /var/lib/muse/staging-r42)']",
@@ -678,6 +751,10 @@ for old, allowed in (('r41.1-manifest', 0), ('r42-manifest', 1), ('r42-diff', 0)
     if sh.count(old) != allowed: sys.exit(f'STOP: r43-build.sh names {old} {sh.count(old)} times, not {allowed}')    # 1: the removal line
 for word in ('feedback-processor', 'feedbackProcessor', 'FEEDBACK_PROCESSOR', '/usr/local/sbin', 'RuntimeDirectory', '/drama-shell/dramas\''):
     if word in py or word in sh: sys.exit(f'STOP: the r43 scripts still name {word}')
+
+# The after()->main() block above carries its own undo(), so this runs after that replacement.
+py = sub(py, "    OURS.unlink(); reload()\n    if show('WorkingDirectory')",
+         "    print('nginx: ' + nginx_via('undo'), flush=True)\n    OURS.unlink(); reload()\n    if show('WorkingDirectory')")
 
 for name, text in (('r43.py', py), ('r43-build.sh', sh)):
     path = HERE / name
