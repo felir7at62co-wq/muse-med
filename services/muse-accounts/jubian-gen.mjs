@@ -9,8 +9,8 @@ import {resolveSearchKey} from './web-search.mjs';
  * `content_rejected` (moderation), `rejected` (other 4xx), `not_found` (task id unknown), `source_failed` (our own reference read failed mid-upload, request incomplete), `not_configured`.
  */
 export class JubianGenError extends Error{
- /** @param {string} kind Failure class. @param {object} [details] `{status, code}`; `code` is the provider's short error code when it is a plain token. */
- constructor(kind,{status,code}={}){super('剧变 generation failed: '+kind+(status?` (HTTP ${status})`:''));this.name='JubianGenError';this.kind=kind;if(status)this.status=status;if(code)this.code=code;}
+ /** @param {string} kind Failure class. @param {object} [details] `{status, code, requestId}`; `code` is the provider's short error code when it is a plain token, `requestId` 剧变's `X-Oneapi-Request-Id` when the failed answer carried one. */
+ constructor(kind,{status,code,requestId}={}){super('剧变 generation failed: '+kind+(status?` (HTTP ${status})`:''));this.name='JubianGenError';this.kind=kind;if(status)this.status=status;if(code)this.code=code;if(requestId)this.requestId=requestId;}
 }
 /** Failure kinds after which 剧变 certainly did not run the request. */
 export const UNSENT_KINDS=Object.freeze(['unsent','source_failed','not_configured']);
@@ -43,7 +43,7 @@ export function classifyJubianFailure(status,text){
 
 /** HTTPS exchange pinned to public IPv4 answers, without redirects, with one deadline and a bounded response.
  * @param {object} request `{url, method, headers, body, timeoutMs, maxBytes, signal}`; `body` is a string, Buffer, or `{length, chunks:()=>AsyncIterable<Uint8Array>}`.
- * @returns {Promise<{status:number, contentType:string, body:Buffer}>} The answer; non-2xx bodies are cut at 64 KiB.
+ * @returns {Promise<{status:number, contentType:string, requestId:string, body:Buffer}>} The answer; `requestId` is 剧变's `X-Oneapi-Request-Id`, empty when absent; non-2xx bodies are cut at 64 KiB.
  * @throws {JubianGenError} `unsent`, `timeout`, `network`, `aborted`, `source_failed` or `bad_response`.
  */
 export function httpsTransport({url,method,headers,body,timeoutMs,maxBytes,signal}){
@@ -107,10 +107,11 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
  async function exchange(path,{method='POST',headers={},body,timeoutMs,maxBytes=1024*1024,signal,onRequestId}){
   const secret=auth();
   const answer=await transport({url:base+path,method,headers:{accept:'application/json',authorization:'Bearer '+secret,...headers},body,timeoutMs,maxBytes,signal});
-  // 剧变's request id keys its per-call charge log; a refused call may be charged too, so it is reported before the status check.
-  if(typeof answer.requestId==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(answer.requestId))onRequestId?.(answer.requestId);
-  if(answer.status<200||answer.status>299)throw classifyJubianFailure(answer.status,answer.body.toString('utf8'));
-  const value=json(answer.body);if(!plain(value))throw new JubianGenError('bad_response',{status:answer.status});
+  // 剧变's request id keys its per-call charge log; a refused or unusable answer carries it on the thrown error.
+  const requestId=typeof answer.requestId==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(answer.requestId)?answer.requestId:undefined;
+  if(requestId)onRequestId?.(requestId);
+  if(answer.status<200||answer.status>299){const error=classifyJubianFailure(answer.status,answer.body.toString('utf8'));if(requestId)error.requestId=requestId;throw error;}
+  const value=json(answer.body);if(!plain(value))throw new JubianGenError('bad_response',{status:answer.status,requestId});
   return value;
  }
  function openaiImages(value){
@@ -143,32 +144,34 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    * @param {object} input `{model, protocol:'openai'|'gemini', prompt, n, size?, aspect?, imageSize?, refs:[{bytes, mime, open:()=>Promise<AsyncIterable<Uint8Array>>}], signal}`.
    * @returns {Promise<{images:Array<{b64?:string,url?:string,mime?:string}>, usage?:object, requestId?:string}>} Results as 剧变 returned them, normalized
    *  token usage, and 剧变's request id (`X-Oneapi-Request-Id`) when it sent one.
-   * @throws {JubianGenError} Classified failure.
+   * @throws {JubianGenError} Classified failure, with `requestId` when 剧变 named the failed call.
    */
   async images({model,protocol,prompt,n=1,size,aspect,imageSize,refs=[],signal}){
    let requestId;
    const common={timeoutMs:limits.image,maxBytes:maxImageResponseBytes,signal,onRequestId:id=>{requestId=id;}};
    let value;
-   if(protocol==='gemini'){
-    const config={responseModalities:['IMAGE'],...aspect?{imageConfig:{aspectRatio:aspect,...imageSize?{imageSize}:{}}}:{}};
-    const head=textOf(`{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}`),tail=textOf(`]}],"generationConfig":${JSON.stringify(config)}}`);
-    const pieces=refs.map(ref=>({open:textOf(`,{"inlineData":{"mimeType":${JSON.stringify(ref.mime)},"data":"`),close:textOf('"}}'),ref}));
-    const length=head.length+tail.length+pieces.reduce((sum,piece)=>sum+piece.open.length+piece.close.length+base64Length(piece.ref.bytes),0);
-    const chunks=async function*(){yield head;for(const piece of pieces){yield piece.open;yield* base64Of(await piece.ref.open());yield piece.close;}yield tail;};
-    value=geminiImages(await exchange(`/v1beta/models/${encodeURIComponent(model)}:generateContent`,{...common,headers:{'content-type':'application/json'},body:{length,chunks}}));
-   }else if(refs.length){
-    const boundary='----muse'+Math.random().toString(16).slice(2)+Date.now().toString(16);
-    const field=(name,content)=>textOf(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${content}\r\n`);
-    const fields=[field('model',model),field('prompt',prompt),field('n',String(n)),...size?[field('size',size)]:[]];
-    const parts=refs.map((ref,index)=>({head:textOf(`--${boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="ref_${index}.${ref.mime.split('/')[1]??'png'}"\r\nContent-Type: ${ref.mime}\r\n\r\n`),ref}));
-    const end=textOf(`\r\n--${boundary}--\r\n`),crlf=textOf('\r\n');
-    const length=fields.reduce((sum,item)=>sum+item.length,0)+parts.reduce((sum,part)=>sum+part.head.length+part.ref.bytes+crlf.length,0)-crlf.length+end.length;
-    const chunks=async function*(){for(const item of fields)yield item;for(let i=0;i<parts.length;i++){yield parts[i].head;yield* await parts[i].ref.open();if(i<parts.length-1)yield crlf;}yield end;};
-    value=openaiImages(await exchange('/v1/images/edits',{...common,headers:{'content-type':'multipart/form-data; boundary='+boundary},body:{length,chunks}}));
-   }else{
-    value=openaiImages(await exchange('/v1/images/generations',{...common,headers:{'content-type':'application/json'},body:JSON.stringify({model,prompt,n,...size?{size}:{}})}));
-   }
-   if(!value.images.length)throw new JubianGenError('bad_response',{status:200});
+   try{
+    if(protocol==='gemini'){
+     const config={responseModalities:['IMAGE'],...aspect?{imageConfig:{aspectRatio:aspect,...imageSize?{imageSize}:{}}}:{}};
+     const head=textOf(`{"contents":[{"parts":[{"text":${JSON.stringify(prompt)}}`),tail=textOf(`]}],"generationConfig":${JSON.stringify(config)}}`);
+     const pieces=refs.map(ref=>({open:textOf(`,{"inlineData":{"mimeType":${JSON.stringify(ref.mime)},"data":"`),close:textOf('"}}'),ref}));
+     const length=head.length+tail.length+pieces.reduce((sum,piece)=>sum+piece.open.length+piece.close.length+base64Length(piece.ref.bytes),0);
+     const chunks=async function*(){yield head;for(const piece of pieces){yield piece.open;yield* base64Of(await piece.ref.open());yield piece.close;}yield tail;};
+     value=geminiImages(await exchange(`/v1beta/models/${encodeURIComponent(model)}:generateContent`,{...common,headers:{'content-type':'application/json'},body:{length,chunks}}));
+    }else if(refs.length){
+     const boundary='----muse'+Math.random().toString(16).slice(2)+Date.now().toString(16);
+     const field=(name,content)=>textOf(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${content}\r\n`);
+     const fields=[field('model',model),field('prompt',prompt),field('n',String(n)),...size?[field('size',size)]:[]];
+     const parts=refs.map((ref,index)=>({head:textOf(`--${boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="ref_${index}.${ref.mime.split('/')[1]??'png'}"\r\nContent-Type: ${ref.mime}\r\n\r\n`),ref}));
+     const end=textOf(`\r\n--${boundary}--\r\n`),crlf=textOf('\r\n');
+     const length=fields.reduce((sum,item)=>sum+item.length,0)+parts.reduce((sum,part)=>sum+part.head.length+part.ref.bytes+crlf.length,0)-crlf.length+end.length;
+     const chunks=async function*(){for(const item of fields)yield item;for(let i=0;i<parts.length;i++){yield parts[i].head;yield* await parts[i].ref.open();if(i<parts.length-1)yield crlf;}yield end;};
+     value=openaiImages(await exchange('/v1/images/edits',{...common,headers:{'content-type':'multipart/form-data; boundary='+boundary},body:{length,chunks}}));
+    }else{
+     value=openaiImages(await exchange('/v1/images/generations',{...common,headers:{'content-type':'application/json'},body:JSON.stringify({model,prompt,n,...size?{size}:{}})}));
+    }
+    if(!value.images.length)throw new JubianGenError('bad_response',{status:200});
+   }catch(error){if(requestId&&error instanceof JubianGenError)error.requestId??=requestId;throw error;}
    return requestId?{...value,requestId}:value;
   },
   /** Submit one Seedance clip. Parameters ride in the prompt tail (`--resolution --duration --ratio --audio`), the form Jingliu ran in production; flags the user typed are removed first.

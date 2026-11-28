@@ -75,8 +75,8 @@ function metadataParser({stream,accept,done,truncated}){
 
 /** Create one metadata record for an actual incoming model HTTP request.
  * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
- * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier names its request
- * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log), and `upstream_error` after an upstream refusal:
+ * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier of the final attempt names its request
+ * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log; with supplier routing each attempt in `supplier_attempts` keeps the id its own supplier sent), and `upstream_error` after an upstream refusal:
  * the provider's own `code`, `type` and first 120 characters of `message`, with every supplier key replaced by `<redacted>`.
  * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
@@ -136,6 +136,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(name!=='jubian'&&name!=='bailian')return;
    record.model_supplier=name;
    record.upstream_status=null;
+   delete record.upstream_request_id;
    record.supplier_attempts??=[];
    if(record.supplier_attempts.length<2)record.supplier_attempts.push({supplier:name,upstream_status:null});
   },
@@ -148,7 +149,12 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
-  upstreamRequestId(value){const id=safe(value,UPSTREAM_REQUEST_ID);if(id!==null)record.upstream_request_id=id;},
+  upstreamRequestId(value){
+   const id=safe(value,UPSTREAM_REQUEST_ID);if(id===null)return;
+   record.upstream_request_id=id;
+   const attempt=record.supplier_attempts?.at(-1);
+   if(attempt)attempt.upstream_request_id=id;
+  },
   upstreamError(detail){
    if(!object(detail))return;
    const text=(value,limit)=>{

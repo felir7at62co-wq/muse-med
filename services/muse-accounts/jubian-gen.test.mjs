@@ -117,3 +117,12 @@ test('an image result carries 剧变 request id, the key of its per-call charge 
  const odd=client({body:one,requestId:'not an id; <script>'});assert.equal((await odd.gen.images({model:'gpt-image-2',prompt:'p'})).requestId,undefined);
  const none=client({body:one});assert.equal('requestId' in await none.gen.images({model:'gpt-image-2',prompt:'p'}),false);
 });
+
+test('a refused or unusable image answer keeps 剧变 request id on the thrown error',async()=>{
+ const id='202611280740359535911728268d9d6gguX8a0C',input={model:'gpt-image-2',prompt:'p'};
+ const failing=answer=>client(answer).gen.images(input);
+ await assert.rejects(failing({status:400,body:{error:{code:'content_policy_violation'}},requestId:id}),error=>error.kind==='content_rejected'&&error.requestId===id);
+ await assert.rejects(failing({body:'not json',requestId:id}),error=>error.kind==='bad_response'&&error.requestId===id);
+ await assert.rejects(failing({body:{data:[]},requestId:id}),error=>error.kind==='bad_response'&&error.requestId===id);
+ await assert.rejects(failing({status:400,body:{error:{code:'content_policy_violation'}}}),error=>error.kind==='content_rejected'&&!('requestId' in error));
+});

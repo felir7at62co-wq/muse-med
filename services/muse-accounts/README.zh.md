@@ -28,7 +28,7 @@ kind: "package-reference"
 
 桌面端和云端中转在响应结束后记录供应商回报的用量。桌面端从不直接调用供应商，因此网关不接受客户端上报用量，也不存在 `POST /api/muse.account/usage`。
 
-用量记录保存在私有目录 `MUSE_USAGE_ROOT`，默认是账号文件旁的 `usage`；`MUSE_USAGE_QUERY_DAYS` 限定单次查询的天数，默认 366。供管理员查看的请求元数据保存在 SQLite 文件 `MUSE_MODEL_USAGE_FILE`，默认是账号文件旁的 `model-usage/requests.sqlite`。两者都放在发布目录之外并跨部署保留，各由一个网关进程写入。记录不含消息、生成内容、账号 Cookie 或供应商凭据。供应商未回报用量时会留下缺口，因此这些合计不是供应商账单。
+用量记录保存在私有目录 `MUSE_USAGE_ROOT`，默认是账号文件旁的 `usage`；`MUSE_USAGE_QUERY_DAYS` 限定单次查询的天数，默认 366。供管理员查看的逐次模型用量（账号、模型、结果和供应商回报的 token 数）保存在 SQLite 文件 `MUSE_MODEL_USAGE_FILE`，默认是账号文件旁的 `model-usage/requests.sqlite`。两者都放在发布目录之外并跨部署保留，各由一个网关进程写入。记录不含消息、生成内容、账号 Cookie 或供应商凭据。供应商未回报用量时会留下缺口，因此这些合计不是供应商账单。
 
 <a id="production-source"></a>
 ## 生产源码
@@ -275,7 +275,7 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 
 两个模型中转入口将 `x-muse-client-request-id` 严格校验为 UUID，并为每次 HTTP 请求生成独立的 `server_request_id`，通过 `x-muse-server-request-id` 返回。诊断把这些标识关联到收到与转发的请求字节数、请求与实际模型 ID、HTTP 状态、长度受限的响应标识、提供方原始结束原因及可用的数值用量。客户端标识重复可能表示 SDK 重试，不代表同一次 HTTP 尝试。
 
-有界响应观察器保持转发字节不变，记录是否看到了 `[DONE]`、普通 EOF、取消或传输错误。元数据过大或格式无效时保持不可用，不作为语义核对成功。诊断不包含请求和响应正文、凭据、Cookie、完整标头或异常原文；例外是上游拒绝后的 `upstream_error`：提供方的 `code`、`type` 和 `message` 前 120 个字符，供应商密钥替换为 `<redacted>`，只留在服务器日志里，不进用量账本，也不回给客户端；供应商给出自己的请求编号时（剧变的 `X-Oneapi-Request-Id`，也是剧变逐条扣费记录的键），metadata 记为 `upstream_request_id`，用量账本的结果记为 `upstreamRequestId`，剧变出图任务完成后在 `units_json` 里记为 `upstream_request_id`；不保存原始请求或 SSE 正文，不证明稿件质量，也不改变准入、重试与计费。网关改动的部署与桌面构建分别进行。
+有界响应观察器保持转发字节不变，记录是否看到了 `[DONE]`、普通 EOF、取消或传输错误。元数据过大或格式无效时保持不可用，不作为语义核对成功。诊断不包含请求和响应正文、凭据、Cookie、完整标头或异常原文；例外是上游拒绝后的 `upstream_error`：提供方的 `code`、`type` 和 `message` 前 120 个字符，供应商密钥替换为 `<redacted>`，只留在服务器日志里，不进用量账本，也不回给客户端；供应商给出自己的请求编号时（剧变的 `X-Oneapi-Request-Id`，也是剧变逐条扣费记录的键），诊断记录（服务器日志里的 `[muse-model-metadata]` 行）把最后一次供应商尝试的编号记为 `upstream_request_id`，`supplier_attempts` 里每次尝试各记自己的编号；用量账本的结果把最后一次尝试的编号记为 `upstreamRequestId`；剧变出图任务完成时把它记在 `units_json` 的 `upstream_request_id` 里，剧变拒绝或回了不能用的结果时记在那次尝试的 `attempts_json` 条目里；不保存原始请求或 SSE 正文，不证明稿件质量，也不改变准入、重试与计费。网关改动的部署与桌面构建分别进行。
 
 ### 模型上游连接
 

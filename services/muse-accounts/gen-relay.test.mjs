@@ -447,3 +447,13 @@ test('a finished image job keeps 剧变 request id beside its token usage, so it
  const units=JSON.parse(s.store.get(first.body.job_id).units_json);
  assert.equal(units.upstream_request_id,'202611280740386271597238268d9d6vGCWsZsS');assert.equal(units.tokens_in,82);
 });
+
+test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{
+ const id='202611280740386271597238268d9d6vGCWsZsS';
+ const s=await setup(t,{jubian:fakeJubian({images:async()=>{throw new JubianGenError('content_rejected',{status:400,requestId:id});}})});
+ const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'charge-2',prompt:PROMPT,carded:false}});
+ const view=await s.settled(first.body.job_id);
+ assert.equal(view.state,'failed');assert.equal(view.error.kind,'content_rejected');
+ assert.deepEqual(JSON.parse(s.store.get(first.body.job_id).attempts_json).map(item=>item.upstream_request_id),[id]);
+ assert.doesNotMatch(JSON.stringify(view),new RegExp(id));
+});

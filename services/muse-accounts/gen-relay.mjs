@@ -444,7 +444,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});}
    catch(error){
     const kind=error instanceof JubianGenError?error.kind:'network';
-    const attempt={model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{}};
+    const attempt={model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{},...error instanceof JubianGenError&&error.requestId?{upstream_request_id:error.requestId}:{}};
     attempts.push(attempt);mark(model,kind);store.update(id,{attempts_json:JSON.stringify(attempts)},['running']);
     console.error(`[muse-gen] job ${id} attempt ${model} ${kind}${failureDetail(error)}`);
     if(!params.explicit&&!closed&&kind!=='aborted'&&models.image.moveOn.includes(kind))continue;

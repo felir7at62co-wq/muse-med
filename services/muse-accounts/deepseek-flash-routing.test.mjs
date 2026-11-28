@@ -97,7 +97,7 @@ function mockUpstream(t,answer){
     const chunks=result.chunks??[Buffer.from(result.status===200?'data: [DONE]\n\n':'{"error":{"message":"fixture"}}')];
     const response=Readable.from(chunks);
     response.statusCode=result.status;
-    response.headers={'content-type':result.contentType??'text/event-stream'};
+    response.headers={'content-type':result.contentType??'text/event-stream',...result.headers};
     receive(response);
    });
    return request;
@@ -158,7 +158,8 @@ test('two sessions take distinct lines, retain affinity and send only their supp
 
 test('a pre-response quota refusal closes its upstream before switching and remembers the alternate across restart',{timeout:10000},async t=>{
  const config=await fixture(t),first=await relay(t,config);
- const calls=mockUpstream(t,call=>({status:call.supplier==='jubian'?429:200}));
+ const refusedId='202611280740359535911728268d9d6gguX8a0C';
+ const calls=mockUpstream(t,call=>call.supplier==='jubian'?{status:429,headers:{'x-oneapi-request-id':refusedId}}:{status:200});
  const key=sessionFor('jubian');
  assert.equal(await (await first.post({key,body:{stream:true}})).text(),'data: [DONE]\n\n');
  await config.flashRouting.flush();
@@ -170,8 +171,10 @@ test('a pre-response quota refusal closes its upstream before switching and reme
  const restarted=await relay(t,{...config,flashRouting});
  assert.equal(await (await restarted.post({key,body:{stream:true}})).text(),'data: [DONE]\n\n');
  assert.deepEqual(calls.map(call=>call.supplier),['jubian','bailian','bailian']);
+ // The refused 剧变 attempt keeps its own request id; the accepted 百炼 answer named none, so the request has none.
  assert.deepEqual(first.records[0].supplier_attempts,
-  [{supplier:'jubian',upstream_status:429,failover:'upstream_http'},{supplier:'bailian',upstream_status:200}]);
+  [{supplier:'jubian',upstream_status:429,failover:'upstream_http',upstream_request_id:refusedId},{supplier:'bailian',upstream_status:200}]);
+ assert.equal('upstream_request_id' in first.records[0],false);
  assert.equal(first.records[0].error_kind,null);
  // Usage metering records the shared entry and the accepted attempt, not the refused one.
  assert.deepEqual(first.usage,[{input:{accountId,provider:route,model,entry:'legacy'},report:{outcome:'completed',sample:null,complete:true,httpStatus:200}}]);
