@@ -200,11 +200,22 @@ export interface SaveOptions {
   readonly sources?: Readonly<Record<string, string>>
 }
 
+/** The parts of a cut a save compares: the edit itself, without the revision, and the marks of its videos. */
+function sameCut(left: CutState, right: CutState): boolean {
+  const part = (cut: CutState): string => JSON.stringify([
+    cut.version, cut.episode, cut.fps, cut.watermark, cut.segments, cut.transitions, cut.cues, cut.timelineCues, cut.totalMs,
+    Object.entries(cut.sources ?? {}).toSorted(([left], [right]) => left.localeCompare(right)),
+  ])
+  return part(left) === part(right)
+}
+
 /**
  * Write a cut so a reader never sees half a file and a link in the way is not followed.
  *
- * The cut on disk gets the next revision. Two saves at once must be run one after the other by the caller, since the revision is read
- * before it is written.
+ * A save that changes nothing keeps the revision it finds and leaves the file as it is: the card saves after every edit, and an
+ * export saves the cut it is about to make, so a revision that moved without a change would make the card's next save look out of
+ * date and lose its edit. The cut on disk gets the next revision when the edit or the marks of its videos differ.
+ * Two saves at once must be run one after the other by the caller, since the revision is read before it is written.
  * @param root - The project folder.
  * @param path - Where `cut.json` goes; its folder is made.
  * @param cut - The state to keep; checked first, so a bad state never replaces a good file.
@@ -214,11 +225,21 @@ export interface SaveOptions {
  */
 export async function saveCut(root: string, path: string, cut: unknown, options: SaveOptions = {}): Promise<CutState> {
   const checked = cutFrom(JSON.parse(JSON.stringify(cut)))
-  // A file that cannot be read is not a cut anyone could be saving over, so it counts as none and is replaced.
-  const existing = await loadCut(path).catch(() => undefined)
+  // A file that is not a cut is put aside before the card's cut replaces it: it may be an edit someone made by hand with one field
+  // wrong, and refusing the save would leave the card unable to save at all while the edits made before this one are lost.
+  let existing: CutState | undefined
+  let broken = false
+  try {
+    existing = await loadCut(path)
+  } catch {
+    broken = true
+    await setCutAside(root, path)
+  }
   const revision = existing?.revision ?? 0
-  if (options.base !== undefined && options.base !== revision) throw new CutConflict(existing)
-  const written: CutState = { ...checked, revision: revision + 1, ...options.sources === undefined ? {} : { sources: options.sources } }
+  if (!broken && options.base !== undefined && options.base !== revision) throw new CutConflict(existing)
+  const next: CutState = { ...checked, ...options.sources === undefined ? {} : { sources: options.sources } }
+  if (existing !== undefined && sameCut(existing, next)) return { ...next, revision }
+  const written: CutState = { ...next, revision: revision + 1 }
   await writeFileSafely(root, path, `${JSON.stringify(written, null, 2)}\n`)
   return written
 }

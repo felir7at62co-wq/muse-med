@@ -337,23 +337,39 @@ export function registerCard(scope: CardScope, config: Config): void {
     exporting.set(key, work)
     try { return await work } finally { if (exporting.get(key) === work) exporting.delete(key) }
   }
-  const saving = new Map<string, Promise<unknown>>()
-  /** Saves of one cut run one after the other, since the revision is read before it is written. */
-  const saveInTurn = async (project: string, cut: unknown, base: unknown): Promise<CutState> => {
+  const cutTurn = new Map<string, Promise<unknown>>()
+  /** Work on one cut file runs one piece after another: a save reads the revision before it writes it, and a reset renames the file. */
+  const inCutTurn = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
+    const before = cutTurn.get(path) ?? Promise.resolve()
+    const run = before.catch(() => undefined).then(work)
+    cutTurn.set(path, run)
+    try { return await run } finally { if (cutTurn.get(path) === run) cutTurn.delete(path) }
+  }
+  /**
+   * Save a cut the card sent, and optionally mark its videos as read now.
+   * The marks of the videos are the ones the cut was aligned to, not the ones of its files now: an edit moves, trims or reorders
+   * clips of videos it already reads, so taking the marks again would clear "the video changed" without the cut being aligned to it.
+   * A file the saved cut does not have yet is marked now, and one it no longer reads loses its mark.
+   * @param project - The project folder.
+   * @param cut - The cut to keep.
+   * @param base - The revision the cut was made from, when the card names one.
+   * @param aligned - Whether this save is the one the cut is used from now: an export does, and takes every mark again.
+   * @returns The cut as written, with its revision.
+   */
+  const saveInTurn = async (project: string, cut: unknown, base: unknown, aligned = false): Promise<CutState> => {
     const checked = cutFrom(cut)
     const path = cutFilePath(project, checked.episode)
-    const before = saving.get(path) ?? Promise.resolve()
-    const work = before.catch(() => undefined).then(async () => {
-      // Only the project's own files are looked at: the card names the files, and the marks go back to it with the episodes.
+    return await inCutTurn(path, async () => {
+      const kept = await loadCut(path).catch(() => undefined)
       const sources: Record<string, string> = {}
       for (const file of new Set(checked.segments.map(segment => segment.src))) {
         const mark = await projectFingerprint(project, file)
-        if (mark.kind === 'file') sources[file] = mark.key
+        if (mark.kind !== 'file') continue
+        const known = kept?.sources?.[file]
+        sources[file] = aligned || known === undefined ? mark.key : known
       }
       return await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
     })
-    saving.set(path, work)
-    try { return await work } finally { if (saving.get(path) === work) saving.delete(path) }
   }
   const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: error.current }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
@@ -444,8 +460,11 @@ export function registerCard(scope: CardScope, config: Config): void {
     const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
     if (project instanceof Response) return project
     if (typeof body?.episode !== 'number' || !Number.isInteger(body.episode) || body.episode < 1) return refuse(400, 'episode required')
+    const path = cutFilePath(project, body.episode)
     try {
-      return json({ reset: await setCutAside(project, cutFilePath(project, body.episode)) })
+      // In the same turn as the saves of this cut: a save that was read before the reset must not write the old cut back after it, and
+      // the card's next save starts from revision 0 again.
+      return json({ reset: await inCutTurn(path, async () => await setCutAside(project, path)) })
     } catch (error) { return refuse(500, messageOf(error)) }
   })
 
@@ -454,7 +473,9 @@ export function registerCard(scope: CardScope, config: Config): void {
     const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
     if (project instanceof Response) return project
     try {
-      const saved = await saveInTurn(project, body?.cut, body?.base)
+      // The export saves the cut only when it is not the one on disk already, and takes the marks of its videos again either way: it
+      // reads those files now, so they are the ones this video was made from, and the card's later edits keep that answer.
+      const saved = await saveInTurn(project, body?.cut, body?.base, true)
       return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)

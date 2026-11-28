@@ -147,10 +147,31 @@ it('each save gets the next revision, a save from an older revision is refused w
   expect([(refused as CutConflict).revision, (refused as CutConflict).current?.totalMs]).toEqual([2, 8601])
   expect((await loadCut(path))?.totalMs).toBe(8601)
   await expect(saveCut(dir, path, cut(), { base: 0 })).rejects.toBeInstanceOf(CutConflict)
-  expect((await saveCut(dir, path, cut())).revision).toBe(3)
-  // A file that is not a cut is replaced, since nobody can be saving over it.
+  // The same cut again is not an edit: the revision the card knows stays valid, so its next save is not mistaken for an old one.
+  expect((await saveCut(dir, path, { ...cut(), totalMs: 8601 }, { base: 2, sources: { '/p/e3.mp4': '4:12' } })).revision).toBe(2)
+  expect((await saveCut(dir, path, { ...cut(), totalMs: 8602 }, { base: 2 })).revision).toBe(3)
+})
+
+it('a save takes the marks of its videos as part of the cut: another mark is another cut', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cut-'))
+  const path = cutPath(dir, 3)
+  expect((await saveCut(dir, path, cut(), { sources: { '/p/e3.mp4': '4:12' } })).revision).toBe(1)
+  expect((await saveCut(dir, path, cut(), { base: 1, sources: { '/p/e3.mp4': '4:12' } })).revision).toBe(1)
+  expect((await saveCut(dir, path, cut(), { base: 1, sources: { '/p/e3.mp4': '9:99' } })).revision).toBe(2)
+  expect((await saveCut(dir, path, cut(), { base: 2 })).revision).toBe(3)
+})
+
+it('a file that is not a cut is put aside and the card’s cut is saved over it, so no edits are lost', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cut-'))
+  const path = cutPath(dir, 3)
+  await saveCut(dir, path, cut())
   await writeFile(path, '{ not json')
-  expect((await saveCut(dir, path, cut(), { base: 0 })).revision).toBe(1)
+  const saved = await saveCut(dir, path, { ...cut(), totalMs: 8601 }, { base: 1 })
+  expect([saved.revision, saved.totalMs]).toEqual([1, 8601])
+  expect((await loadCut(path))?.totalMs).toBe(8601)
+  const names = await readdir(join(dir, 'ep03'))
+  expect(names.filter(name => /^cut\.replaced-.*\.json$/u.test(name))).toHaveLength(1)
+  expect(await readFile(join(dir, 'ep03', names.find(name => name.startsWith('cut.replaced-')) ?? ''), 'utf8')).toBe('{ not json')
 })
 
 it('the revision and the marks of the videos are checked like the rest', () => {

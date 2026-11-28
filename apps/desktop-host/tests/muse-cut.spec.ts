@@ -7,7 +7,7 @@ import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepse
 import { expect, it } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
-import type { CutState } from '../src/muse-cut-state.ts'
+import { loadCut, type CutState } from '../src/muse-cut-state.ts'
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -463,9 +463,69 @@ it('a save names the revision it started from: an old card cannot overwrite a ne
   expect(((await (await send({ ...cutOf(1, source), totalMs: 4002 })).json()) as { revision: number }).revision).toBe(3)
   expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).sources).toEqual({ [source]: expect.stringMatching(/^\d+:\d+$/u) as string })
   // Saves that come at once are run one after the other, so each sees the revision the one before wrote.
-  const burst = await Promise.all([3, 4, 5].map(async () => await send(cutOf(1, source), undefined)))
+  const burst = await Promise.all([3, 4, 5].map(async totalMs => await send({ ...cutOf(1, source), totalMs }, undefined)))
   const revisions = await Promise.all(burst.map(async answer => ((await answer.json()) as { revision: number }).revision))
   expect(revisions.toSorted()).toEqual([4, 5, 6])
+})
+
+it('an export saves the cut it is about to make without changing a cut that is already saved, so the card’s next edit is not a conflict', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const cut = cutOf(1, join(real, 'e1.mp4'))
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))).json()).toEqual({ saved: true, revision: 1 })
+  if (process.platform !== 'win32') {
+    const exported = await (routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut, base: 1 }))
+    expect(await exported.json()).toMatchObject({ revision: 1 })
+  }
+  // The card's edit after an export still starts from the revision it knows, and lands.
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cut, totalMs: 4001 }, base: 1 }))).json()).toEqual({ saved: true, revision: 2 })
+  // An export whose marks of the videos are what the cut does not have yet writes them, so that is a newer cut.
+  const marked = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
+  expect(Object.keys(marked.sources ?? {})).toEqual([join(real, 'e1.mp4')])
+})
+
+it('an edit keeps the mark of a changed video: only an export, which reads the videos, marks them as the ones the cut is for', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 5_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const listed = async () => (await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json()) as { episodes: { video: string; stale?: string[] }[] }
+  const video = ((await listed()).episodes[0] as { video: string }).video
+  const save = routes.get('/api/muse-cut/save') as Handler
+  await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(1, video), base: 0 }))
+  await writeFile(video, 'the picture was made again, and it is longer')
+  expect((await listed()).episodes[0]?.stale).toEqual([video])
+  // The user trims something: the mark stays the one the cut was aligned to, so the warning stays until the cut is aligned again.
+  const trimmed = cutOf(1, video)
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...trimmed, totalMs: trimmed.totalMs - 500 }, base: 1 }))).json()).toEqual({ saved: true, revision: 2 })
+  expect((await listed()).episodes[0]?.stale).toEqual([video])
+})
+
+it('a reset waits for the save it ran into, so the cut it puts aside is not written back after it', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const { routes } = await mounted({}, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const reset = routes.get('/api/muse-cut/reset') as Handler
+  const cut = cutOf(1, join(real, 'e1.mp4'))
+  await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))
+  const answers = await Promise.all([
+    save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cut, totalMs: 4100 }, base: 1 })),
+    reset(post('/api/muse-cut/reset', { sessionId: 'S1', project: 'drama', episode: 1 })),
+  ])
+  // Whichever ran first, the reset has the last word: no cut is left behind, and the card's next save starts from revision 1 again.
+  // A save that ran after the reset is refused, since the revision it started from is gone.
+  expect([200, 409]).toContain(answers[0]?.status)
+  expect(answers[1]?.status).toBe(200)
+  expect(await loadCut(cutFilePath(real, 1))).toBeUndefined()
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))).json()).toEqual({ saved: true, revision: 1 })
 })
 
 it('never looks at a file outside the project for a cut: no size or time of it is kept, sent or compared', async () => {
