@@ -338,7 +338,8 @@ export class UserQuestionService extends TypertRemoteService {
       }
     }
     const noAnswerer = () => Promise.reject(new UserQuestionError(
-      'no user-questions answerer accepted the request',
+      'no connected client is showing this session, so a question card cannot be answered; '
+      + 'ask the question in your reply instead, or in a Bot conversation use ask_user',
       'NO_PROVIDER',
     ))
     try {

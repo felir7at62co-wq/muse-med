@@ -892,7 +892,7 @@ describe('exit_plan_mode', () => {
     const { ctx, agent } = await setupWithReview()
     const result = await callExit(ctx, agent)
     expect(result.isError).toBe(true)
-    expect(result.content).toEqual([{ type: 'text', text: 'Error: no user-questions answerer accepted the request' }])
+    expect(result.content).toEqual([{ type: 'text', text: 'Error: no connected client is showing this session, so a question card cannot be answered; ask the question in your reply instead, or in a Bot conversation use ask_user' }])
     expect(foldPlanMode(agent.session.snapshotEvents())).toBe(true)
   })
 
