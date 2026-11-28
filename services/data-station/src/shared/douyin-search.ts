@@ -50,6 +50,10 @@ export interface DouyinPage<T> {
   items: T[];
   cursor: string | null;
   hasMore: boolean;
+  /** Whether this page came from the station's 24-hour cache instead of a new Douyin search. */
+  cached: boolean;
+  /** When the station read this page from Douyin, ISO time; a cached page keeps the time of the first read. */
+  observedAt: string;
 }
 
 /** Whether this deployment can search Douyin. */
@@ -57,22 +61,17 @@ export interface DouyinSearchStatus {
   enabled: boolean;
 }
 
-/** The administrator's saved search settings and the current verification pause; kept across restarts. */
+/** The administrator's saved search limits; kept across restarts. The verification pause is kept with the managed account. */
 export interface DouyinSearchSettings {
   perHour: number;
   perDay: number;
   /** An administrator turned every search off until they turn it on again. */
   stopped: boolean;
-  /** End of the pause after Douyin asked for verification, ISO time, or null. */
-  pausedUntil: string | null;
-  /** When Douyin last asked for verification, ISO time, or null. */
-  lastRiskAt: string | null;
 }
 
 /** What the administrator page shows. */
 export interface DouyinSearchState extends DouyinSearchSettings {
-  /** Searches started in the last rolling hour and day. */
+  /** Searches started in the last rolling hour and day; cached pages are not counted. */
   lastHour: number;
   lastDay: number;
-  pauseMinutes: number;
 }

@@ -1,10 +1,16 @@
+import type { PGlite } from '@electric-sql/pglite';
 import type { Work } from '../shared/types.ts';
-import type { DouyinAccount, DouyinMix, DouyinPage, DouyinPost, DouyinSearchSettings, DouyinSearchState, HongguoMatch } from '../shared/douyin-search.ts';
+import type {
+  DouyinAccount, DouyinMix, DouyinPage, DouyinPost, DouyinSearchSettings, DouyinSearchState, HongguoMatch,
+} from '../shared/douyin-search.ts';
 
 /** A refused or failed Douyin search, carrying the HTTP status and the member-facing reason. */
 export class DouyinSearchError extends Error {
-  /** @param code DTK error code when DTK refused the read, such as `UPSTREAM_RISK_CONTROL`. */
-  constructor(message: string, readonly status: 400 | 429 | 502 | 503 | 504, readonly code?: string) {
+  /**
+   * @param code Station or DTK code a caller can act on, such as `SEARCH_PAUSED` or `UPSTREAM_RISK_CONTROL`.
+   * @param resumeAt When a paused search can run again, ISO time.
+   */
+  constructor(message: string, readonly status: 400 | 429 | 502 | 503 | 504, readonly code?: string, readonly resumeAt?: string) {
     super(message);
     this.name = 'DouyinSearchError';
   }
@@ -87,18 +93,7 @@ export class DtkReader {
     return known ? new DouyinSearchError(known.message, known.status, code) : new DouyinSearchError('抖音搜索暂时不可用，请稍后再试', 502, code || undefined);
   }
 
-  /**
-   * Reads one Douyin list endpoint.
-   * @param path Path under `/api/v1/douyin/`, for example `search/posts`.
-   * @param query Query parameters for that endpoint.
-   * @returns The endpoint's `data` value.
-   */
-  async read(path: string, query: Record<string, string>): Promise<unknown> {
-    const search = new URLSearchParams({ ...query, wait: String(this.#waitSeconds) });
-    const { status, body } = await this.#get(`/api/v1/douyin/${path}?${search}`);
-    if (body.success !== true) throw DtkReader.#failure(body.error);
-    if (status === 200) return body.data;
-    const task = status === 202 && body.data && typeof body.data === 'object' ? (body.data as { task_id?: unknown }).task_id : undefined;
+  async #settle(task: unknown): Promise<unknown> {
     if (typeof task !== 'string' || !/^[0-9a-f-]{36}$/.test(task)) throw new DouyinSearchError('抖音搜索服务返回了无法识别的内容', 502);
     const deadline = this.#now() + this.#maxWaitMs;
     while (this.#now() < deadline) {
@@ -111,19 +106,32 @@ export class DtkReader {
     }
     throw new DouyinSearchError('抖音搜索还在排队，请稍后再试', 504);
   }
+
+  /**
+   * Reads one Douyin list endpoint.
+   * @param path Path under `/api/v1/douyin/`, for example `search/posts`.
+   * @param query Query parameters for that endpoint.
+   * @returns The endpoint's `data` value.
+   */
+  async read(path: string, query: Record<string, string>): Promise<unknown> {
+    const search = new URLSearchParams({ ...query, wait: String(this.#waitSeconds) });
+    const { status, body } = await this.#get(`/api/v1/douyin/${path}?${search}`);
+    if (body.success !== true) throw DtkReader.#failure(body.error);
+    if (status === 200) return body.data;
+    return this.#settle(status === 202 && body.data && typeof body.data === 'object' ? (body.data as { task_id?: unknown }).task_id : undefined);
+  }
+
 }
 
 const HOUR = 3_600_000;
 const beijingTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** Limits shared by every Douyin search the station makes, because one signed-in Douyin account serves them all. */
+/** Limits shared by every Douyin search the station makes. */
 export interface DouyinSearchBudgetOptions {
   /** Searches allowed in any rolling hour. */
   perHour: number;
   /** Searches allowed in any rolling 24 hours. */
   perDay: number;
-  /** How long every search stops after Douyin asks for verification. */
-  pauseMs: number;
   now?: () => number;
   /** Receives the settings after every change, so they survive a restart. */
   save?: (settings: DouyinSearchSettings) => Promise<void>;
@@ -131,14 +139,12 @@ export interface DouyinSearchBudgetOptions {
 
 /**
  * Wraps a DTK reader so `search/*` reads, from members and from hit selection alike, stay within an hourly and a daily
- * budget and stop for `pauseMs` after DTK reports `UPSTREAM_RISK_CONTROL`. Other reads pass through unchanged.
- * The administrator can change the limits, stop every search and end a verification pause; those settings and the pause
- * are passed to `save`. The search counts live in memory and start over when the station restarts.
+ * budget. A page answered from the station's cache never reaches this budget. Other reads pass through unchanged.
+ * The administrator can change the limits and stop every search; those settings are passed to `save`.
+ * The search counts live in memory and start over when the station restarts.
  */
 export class DouyinSearchBudget {
   #starts: number[] = [];
-  #pausedUntil = 0;
-  #lastRiskAt: number | null = null;
   #stopped = false;
   #perHour: number;
   #perDay: number;
@@ -146,7 +152,6 @@ export class DouyinSearchBudget {
 
   constructor(readonly reader: Pick<DtkReader, 'read'>, readonly options: DouyinSearchBudgetOptions) {
     DouyinSearchBudget.#check(options.perHour, options.perDay);
-    if (!Number.isInteger(options.pauseMs) || options.pauseMs < 0) throw new Error('Invalid Douyin search budget');
     this.#perHour = options.perHour;
     this.#perDay = options.perDay;
     this.#now = options.now ?? Date.now;
@@ -162,64 +167,105 @@ export class DouyinSearchBudget {
     this.#perHour = saved.perHour;
     this.#perDay = saved.perDay;
     this.#stopped = saved.stopped;
-    this.#pausedUntil = saved.pausedUntil ? Date.parse(saved.pausedUntil) : 0;
-    this.#lastRiskAt = saved.lastRiskAt ? Date.parse(saved.lastRiskAt) : null;
   }
 
   #settings(): DouyinSearchSettings {
-    const now = this.#now();
-    return { perHour: this.#perHour, perDay: this.#perDay, stopped: this.#stopped,
-      pausedUntil: now < this.#pausedUntil ? new Date(this.#pausedUntil).toISOString() : null,
-      lastRiskAt: this.#lastRiskAt === null ? null : new Date(this.#lastRiskAt).toISOString() };
+    return { perHour: this.#perHour, perDay: this.#perDay, stopped: this.#stopped };
   }
 
-  /** Current limits, pause, stop switch and the searches started in the last hour and day. */
+  /** Current limits, the stop switch and the searches started in the last hour and day. */
   state(): DouyinSearchState {
     const now = this.#now();
     this.#starts = this.#starts.filter(at => now - at < 24 * HOUR);
-    return { ...this.#settings(), lastHour: this.#starts.filter(at => now - at < HOUR).length, lastDay: this.#starts.length,
-      pauseMinutes: Math.round(this.options.pauseMs / 60_000) };
+    return { ...this.#settings(), lastHour: this.#starts.filter(at => now - at < HOUR).length, lastDay: this.#starts.length };
   }
 
   /**
    * Applies an administrator's change and saves the settings.
-   * @param change New limits, the stop switch, or `resume` to end a verification pause after the account was verified.
+   * @param change New limits or the stop switch.
    * @throws When the limits are out of range; nothing changes then.
    */
-  async configure(change: { perHour?: number; perDay?: number; stopped?: boolean; resume?: boolean }): Promise<DouyinSearchState> {
+  async configure(change: { perHour?: number; perDay?: number; stopped?: boolean }): Promise<DouyinSearchState> {
     const perHour = change.perHour ?? this.#perHour, perDay = change.perDay ?? this.#perDay;
     DouyinSearchBudget.#check(perHour, perDay);
     this.#perHour = perHour;
     this.#perDay = perDay;
     if (change.stopped !== undefined) this.#stopped = change.stopped;
-    if (change.resume) this.#pausedUntil = 0;
     await this.options.save?.(this.#settings());
     return this.state();
   }
 
   /**
-   * Reads one DTK endpoint; a search is refused before it reaches DTK while paused or over budget.
+   * Reads one DTK endpoint; a search is refused before it reaches DTK while over budget or stopped.
    * @param path Path under `/api/v1/douyin/`.
    * @param query Query parameters for that endpoint.
    */
   async read(path: string, query: Record<string, string>): Promise<unknown> {
     if (!path.startsWith('search/')) return this.reader.read(path, query);
-    const { lastHour, lastDay, pausedUntil } = this.state();
+    const { lastHour, lastDay } = this.state();
     if (this.#stopped) throw new DouyinSearchError('管理员已暂停抖音搜索', 503, 'SEARCH_STOPPED');
-    if (pausedUntil) throw new DouyinSearchError(`抖音要求验证，全站搜索暂停到 ${beijingTime.format(new Date(pausedUntil))}`, 503, 'SEARCH_PAUSED');
     if (lastHour >= this.#perHour) throw new DouyinSearchError(`抖音搜索已达每小时 ${this.#perHour} 次的上限，请稍后再试`, 429, 'SEARCH_BUDGET');
     if (lastDay >= this.#perDay) throw new DouyinSearchError(`抖音搜索已达每天 ${this.#perDay} 次的上限，请明天再试`, 429, 'SEARCH_BUDGET');
     this.#starts.push(this.#now());
-    try { return await this.reader.read(path, query); }
-    catch (error) {
-      if (error instanceof DouyinSearchError && error.code === 'UPSTREAM_RISK_CONTROL') {
-        this.#lastRiskAt = this.#now();
-        this.#pausedUntil = this.#lastRiskAt + this.options.pauseMs;
-        console.error(`[muse-data-web] douyin search paused until ${new Date(this.#pausedUntil).toISOString()}: risk control`);
-        await this.options.save?.(this.#settings()).catch(() => console.error('[muse-data-web] douyin search pause was not saved'));
-      }
-      throw error;
-    }
+    return this.reader.read(path, query);
+  }
+}
+
+/**
+ * Successful search pages kept in the station's database for a fixed time, so a drama title several people search costs
+ * Douyin one read.
+ */
+export class DouyinSearchCache {
+  readonly #ttlMs: number;
+  readonly #now: () => number;
+  #initialized: Promise<void> | undefined;
+
+  /**
+   * @param database - The station's PGlite database.
+   * @param options - How long a page stays usable and the clock.
+   */
+  constructor(readonly database: Pick<PGlite, 'query'>, readonly options: { ttlMs: number; now?: () => number }) {
+    if (!Number.isInteger(options.ttlMs) || options.ttlMs < 60_000) throw new Error('Invalid Douyin search cache lifetime');
+    this.#ttlMs = options.ttlMs;
+    this.#now = options.now ?? Date.now;
+  }
+
+  /** Creates the cache table once. */
+  initialize(): Promise<void> {
+    this.#initialized ??= this.database.query(`
+      CREATE TABLE IF NOT EXISTS douyin_search_cache (key text PRIMARY KEY, payload jsonb NOT NULL, observed_at timestamptz NOT NULL)
+    `).then(() => undefined);
+    return this.#initialized;
+  }
+
+  /**
+   * Reads one cached page.
+   * @param key - Read kind, normalized words and cursor.
+   * @returns The stored page and when Douyin answered it, or null when absent or older than the cache lifetime.
+   */
+  async get(key: string): Promise<{ data: unknown; observedAt: string } | null> {
+    await this.initialize();
+    const result = await this.database.query<{ payload: unknown; observed_at: string }>('SELECT payload, observed_at FROM douyin_search_cache WHERE key=$1', [key]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const observedAt = new Date(row.observed_at).toISOString();
+    if (this.#now() - Date.parse(observedAt) >= this.#ttlMs) return null;
+    return { data: row.payload, observedAt };
+  }
+
+  /**
+   * Stores one successful page and drops pages older than the cache lifetime.
+   * @param key - Search kind, normalized words and cursor.
+   * @param data - The page DTK answered.
+   * @returns When the page was observed.
+   */
+  async put(key: string, data: unknown): Promise<string> {
+    await this.initialize();
+    const observedAt = new Date(this.#now()).toISOString();
+    await this.database.query(`INSERT INTO douyin_search_cache(key,payload,observed_at) VALUES($1,$2::jsonb,$3::timestamptz)
+      ON CONFLICT(key) DO UPDATE SET payload=EXCLUDED.payload, observed_at=EXCLUDED.observed_at`, [key, JSON.stringify(data), observedAt]);
+    await this.database.query('DELETE FROM douyin_search_cache WHERE observed_at <= $1::timestamptz', [new Date(this.#now() - this.#ttlMs).toISOString()]);
+    return observedAt;
   }
 }
 
@@ -326,12 +372,20 @@ export class DouyinSearchService {
   readonly #maxInFlight: number;
   readonly #now: () => number;
 
+  readonly #cache: DouyinSearchCache | undefined;
+
+  /**
+   * @param reader - Budgeted DTK reads behind the account pause.
+   * @param findHongguo - Looks up this station's Hongguo works by title key.
+   * @param options - Per-member and station-wide limits, the clock, and the search-page cache.
+   */
   constructor(readonly reader: Pick<DtkReader, 'read'>, readonly findHongguo: (keys: readonly string[], key: (title: string) => string) => Promise<ReadonlyMap<string, Work>>, options: {
-    perMinute?: number; maxInFlight?: number; now?: () => number;
+    perMinute?: number; maxInFlight?: number; now?: () => number; cache?: DouyinSearchCache;
   } = {}) {
     this.#perMinute = options.perMinute ?? 20;
     this.#maxInFlight = options.maxInFlight ?? 4;
     this.#now = options.now ?? Date.now;
+    this.#cache = options.cache;
   }
 
   async #admit<T>(member: string, work: () => Promise<T>): Promise<T> {
@@ -351,6 +405,11 @@ export class DouyinSearchService {
     return keyword;
   }
 
+  /** Words a cache key compares on: width-folded, lower-case, with runs of spaces collapsed. */
+  static #normalized(keyword: string): string {
+    return keyword.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
   static #cursor(value: string | undefined): Record<string, string> {
     if (value === undefined || value === '') return {};
     if (value.length > 512 || !/^[\x21-\x7e]+$/.test(value)) throw new DouyinSearchError('翻页位置无效，请重新搜索', 400);
@@ -366,7 +425,25 @@ export class DouyinSearchService {
     return { items, cursor, hasMore: hasMore && cursor !== null };
   }
 
-  async #posts(data: unknown): Promise<DouyinPage<DouyinPost>> {
+  /**
+   * Reads one search page through the cache, so a page Douyin already answered costs no new read.
+   * @param path - DTK search path.
+   * @param query - Query parameters, without the cursor.
+   * @param cursor - Cursor of the requested page, when it is not the first.
+   * @returns The page and when it was observed.
+   */
+  async #cached(path: string, query: Record<string, string>, cursor: string | undefined): Promise<{ data: unknown; observedAt: string; cached: boolean }> {
+    const words = DouyinSearchService.#normalized(query.keyword ?? query.mix_id ?? '');
+    const key = [path, words, DouyinSearchService.#normalized(cursor ?? '')].join('\n');
+    const hit = await this.#cache?.get(key);
+    if (hit) return { data: hit.data, observedAt: hit.observedAt, cached: true };
+    const data = await this.reader.read(path, query);
+    // Only a successful page is kept: a refusal may say nothing about the next attempt.
+    const observedAt = await this.#cache?.put(key, data) ?? new Date(this.#now()).toISOString();
+    return { data, observedAt, cached: false };
+  }
+
+  async #posts(data: unknown, observedAt: string, cached: boolean): Promise<DouyinPage<DouyinPost>> {
     const page = DouyinSearchService.#page(data);
     const posts = page.items.map(douyinPost).filter(post => post !== null);
     const candidates = posts.map(hongguoCandidates);
@@ -376,7 +453,7 @@ export class DouyinSearchService {
         const key = candidates[index]!.find(candidate => found.has(candidate));
         return { ...post, hongguo: key ? match(found.get(key)!) : null };
       }),
-      cursor: page.cursor, hasMore: page.hasMore,
+      cursor: page.cursor, hasMore: page.hasMore, cached, observedAt,
     };
   }
 
@@ -387,8 +464,12 @@ export class DouyinSearchService {
    * @param cursor Cursor from the previous page.
    */
   searchPosts(member: string, keyword: string, cursor?: string): Promise<DouyinPage<DouyinPost>> {
-    const query = { keyword: DouyinSearchService.#keyword(keyword), count: '10', include_raw: 'true', ...DouyinSearchService.#cursor(cursor) };
-    return this.#admit(member, async () => this.#posts(await this.reader.read('search/posts', query)));
+    const words = DouyinSearchService.#keyword(keyword);
+    const query = { keyword: words, count: '10', include_raw: 'true', ...DouyinSearchService.#cursor(cursor) };
+    return this.#admit(member, async () => {
+      const page = await this.#cached('search/posts', query, cursor);
+      return this.#posts(page.data, page.observedAt, page.cached);
+    });
   }
 
   /**
@@ -398,10 +479,13 @@ export class DouyinSearchService {
    * @param cursor Cursor from the previous page.
    */
   searchAccounts(member: string, keyword: string, cursor?: string): Promise<DouyinPage<DouyinAccount>> {
-    const query = { keyword: DouyinSearchService.#keyword(keyword), count: '10', ...DouyinSearchService.#cursor(cursor) };
+    const words = DouyinSearchService.#keyword(keyword);
+    const query = { keyword: words, count: '10', ...DouyinSearchService.#cursor(cursor) };
     return this.#admit(member, async () => {
-      const page = DouyinSearchService.#page(await this.reader.read('search/users', query));
-      return { items: page.items.map(douyinAccount).filter(account => account !== null), cursor: page.cursor, hasMore: page.hasMore };
+      const page = await this.#cached('search/users', query, cursor);
+      const view = DouyinSearchService.#page(page.data);
+      return { items: view.items.map(douyinAccount).filter(account => account !== null), cursor: view.cursor, hasMore: view.hasMore,
+        cached: page.cached, observedAt: page.observedAt };
     });
   }
 
@@ -414,6 +498,9 @@ export class DouyinSearchService {
   mixPosts(member: string, mixId: string, cursor?: string): Promise<DouyinPage<DouyinPost>> {
     if (!/^\d{1,32}$/.test(mixId)) throw new DouyinSearchError('合集编号无效', 400);
     const query = { mix_id: mixId, count: '20', include_raw: 'true', ...DouyinSearchService.#cursor(cursor) };
-    return this.#admit(member, async () => this.#posts(await this.reader.read('mix/posts', query)));
+    return this.#admit(member, async () => {
+      const page = await this.#cached('mix/posts', query, cursor);
+      return this.#posts(page.data, page.observedAt, page.cached);
+    });
   }
 }

@@ -27,7 +27,7 @@ test('shows a scheduled retry and refreshes it into a download link without resu
     if (url.pathname === '/api/works') return json({ items: [], total: 0, page: 1, limit: 10, categories: [], boards: [] });
     if (url.pathname === '/api/douyin/status') return json({ enabled: true });
     if (url.pathname === '/api/douyin/downloads/status') return json({ enabled: true, access: 'public', linkSeconds: 3600, dailyLimit: 50, usedToday: 1, unlimited: false, maxMixEpisodes: 300 } satisfies DouyinDownloadStatus);
-    if (url.pathname === '/api/douyin/search') return json({ items: [post(current.awemeId, 2)], cursor: null, hasMore: false } satisfies DouyinPage<DouyinPost>);
+    if (url.pathname === '/api/douyin/search') return json({ items: [post(current.awemeId, 2)], cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
     if (url.pathname === '/api/douyin/downloads') {
       if (route.request().method() === 'POST') submissions++;
       return json([current]);
@@ -67,8 +67,8 @@ test('downloads a post or a whole series; each button becomes a direct link once
     if (url.pathname === '/api/works') return json({ items: [], total: 0, page: 1, limit: 10, categories: [], boards: [] });
     if (url.pathname === '/api/douyin/status') return json({ enabled: true });
     if (url.pathname === '/api/douyin/downloads/status') return json({ enabled: true, access: 'public', linkSeconds: 3600, dailyLimit: 50, usedToday: log.length, unlimited: false, maxMixEpisodes: 300 } satisfies DouyinDownloadStatus);
-    if (url.pathname === '/api/douyin/search') return json({ items: [post('7570000000000000002', 2)], cursor: null, hasMore: false } satisfies DouyinPage<DouyinPost>);
-    if (url.pathname === '/api/douyin/mix') return json({ items: [1, 2, 3].map(n => post(`757000000000000000${n}`, n)), cursor: null, hasMore: false } satisfies DouyinPage<DouyinPost>);
+    if (url.pathname === '/api/douyin/search') return json({ items: [post('7570000000000000002', 2)], cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
+    if (url.pathname === '/api/douyin/mix') return json({ items: [1, 2, 3].map(n => post(`757000000000000000${n}`, n)), cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
     if (url.pathname === '/api/douyin/downloads' && route.request().method() === 'GET') {
       const ids = url.searchParams.get('awemeIds')?.split(',');
       return json(ids ? log.filter(item => ids.includes(item.awemeId)) : log);

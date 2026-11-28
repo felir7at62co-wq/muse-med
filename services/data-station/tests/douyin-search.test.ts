@@ -121,7 +121,7 @@ describe('Douyin search budget', () => {
   it('caps searches per rolling hour and day and lets other reads through', async () => {
     let clock = 0;
     const reads: string[] = [];
-    const budget = new DouyinSearchBudget({ read: async path => { reads.push(path); return { items: [] }; } }, { perHour: 2, perDay: 3, pauseMs: HOUR, now: () => clock });
+    const budget = new DouyinSearchBudget({ read: async path => { reads.push(path); return { items: [] }; } }, { perHour: 2, perDay: 3, now: () => clock });
     await budget.read('search/posts', {});
     await budget.read('search/users', {});
     await expect(budget.read('search/posts', {})).rejects.toMatchObject({ status: 429, code: 'SEARCH_BUDGET', message: expect.stringContaining('每小时 2 次') });
@@ -130,59 +130,29 @@ describe('Douyin search budget', () => {
     clock = HOUR;
     await budget.read('search/posts', {});
     await expect(budget.read('search/posts', {})).rejects.toMatchObject({ code: 'SEARCH_BUDGET', message: expect.stringContaining('每天 3 次') });
-    expect(budget.state()).toMatchObject({ lastHour: 1, lastDay: 3, pausedUntil: null });
+    expect(budget.state()).toEqual({ perHour: 2, perDay: 3, stopped: false, lastHour: 1, lastDay: 3 });
     clock = 24 * HOUR;
     await budget.read('search/posts', {});
     expect(reads).toEqual(['search/posts', 'search/users', 'video', 'hashtag', 'search/posts', 'search/posts']);
   });
 
-  it('stops every search for the pause after Douyin asks for verification', async () => {
-    let clock = Date.parse('2026-11-16T02:00:00.000Z');
-    let refuse = true;
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const budget = new DouyinSearchBudget({ read: async () => {
-      if (refuse) throw new DouyinSearchError('抖音要求验证，暂时无法搜索，请过几分钟再试', 503, 'UPSTREAM_RISK_CONTROL');
-      return {};
-    } }, { perHour: 10, perDay: 100, pauseMs: 6 * HOUR, now: () => clock });
-    await expect(budget.read('search/posts', {})).rejects.toMatchObject({ code: 'UPSTREAM_RISK_CONTROL' });
-    refuse = false;
-    await expect(budget.read('search/posts', {})).rejects.toMatchObject({ status: 503, code: 'SEARCH_PAUSED', message: expect.stringContaining('16:00') });
-    await expect(budget.read('video', {})).resolves.toEqual({});
-    expect(budget.state().pausedUntil).toBe('2026-11-16T08:00:00.000Z');
-    clock += 6 * HOUR;
-    await expect(budget.read('search/posts', {})).resolves.toEqual({});
-    expect(errors).toHaveBeenCalledTimes(1);
-    errors.mockRestore();
-    const other = new DouyinSearchBudget({ read: async () => { throw new DouyinSearchError('x', 429, 'RATE_LIMITED'); } }, { perHour: 1, perDay: 1, pauseMs: HOUR });
-    await expect(other.read('search/posts', {})).rejects.toMatchObject({ code: 'RATE_LIMITED' });
-    expect(other.state().pausedUntil).toBeNull();
-  });
-
-  it('lets the administrator change limits, stop searches and end a pause, and saves the settings', async () => {
-    let clock = Date.parse('2026-11-16T02:00:00.000Z');
+  it('lets the administrator change limits and stop searches, saves the settings and restores them after a restart', async () => {
     const saved: unknown[] = [];
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    let refuse = true;
-    const budget = new DouyinSearchBudget({ read: async () => { if (refuse) throw new DouyinSearchError('x', 503, 'UPSTREAM_RISK_CONTROL'); return {}; } },
-      { perHour: 6, perDay: 100, pauseMs: 6 * HOUR, now: () => clock, save: async settings => { saved.push(settings); } });
-    await expect(budget.read('search/posts', {})).rejects.toMatchObject({ code: 'UPSTREAM_RISK_CONTROL' });
-    expect(saved.at(-1)).toEqual({ perHour: 6, perDay: 100, stopped: false, pausedUntil: '2026-11-16T08:00:00.000Z', lastRiskAt: '2026-11-16T02:00:00.000Z' });
-    refuse = false;
-    expect(await budget.configure({ resume: true, perHour: 3, perDay: 30 })).toMatchObject({ perHour: 3, perDay: 30, pausedUntil: null, lastHour: 1, lastDay: 1, pauseMinutes: 360 });
+    const budget = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100, save: async settings => { saved.push(settings); } });
+    expect(await budget.configure({ perHour: 3, perDay: 30 })).toEqual({ perHour: 3, perDay: 30, stopped: false, lastHour: 0, lastDay: 0 });
+    expect(saved.at(-1)).toEqual({ perHour: 3, perDay: 30, stopped: false });
     await budget.configure({ stopped: true });
     await expect(budget.read('search/users', {})).rejects.toMatchObject({ status: 503, code: 'SEARCH_STOPPED' });
     await expect(budget.read('video', {})).resolves.toEqual({});
     await expect(budget.configure({ perHour: 50 })).rejects.toThrow('Invalid');
     expect(budget.state().perHour).toBe(3);
-    const restarted = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100, pauseMs: HOUR, now: () => clock });
+    const restarted = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100 });
     restarted.restore(saved.at(-1) as Parameters<DouyinSearchBudget['restore']>[0]);
-    expect(restarted.state()).toMatchObject({ perHour: 3, perDay: 30, stopped: true, pausedUntil: null, lastRiskAt: '2026-11-16T02:00:00.000Z', lastHour: 0 });
-    restarted.restore({ perHour: 6, perDay: 100, stopped: false, pausedUntil: '2026-11-16T08:00:00.000Z', lastRiskAt: null });
-    await expect(restarted.read('search/posts', {})).rejects.toMatchObject({ code: 'SEARCH_PAUSED' });
-    clock += 7 * HOUR;
+    expect(restarted.state()).toEqual({ perHour: 3, perDay: 30, stopped: true, lastHour: 0, lastDay: 0 });
+    // Settings saved before the managed account still restore; their pause is now kept with the account.
+    restarted.restore({ perHour: 6, perDay: 100, stopped: false, pausedUntil: '2026-11-16T08:00:00.000Z', lastRiskAt: null } as Parameters<DouyinSearchBudget['restore']>[0]);
     await expect(restarted.read('search/posts', {})).resolves.toEqual({});
-    expect(() => restarted.restore({ perHour: 0, perDay: 1, stopped: false, pausedUntil: null, lastRiskAt: null })).toThrow('Invalid');
-    errors.mockRestore();
+    expect(() => restarted.restore({ perHour: 0, perDay: 1, stopped: false })).toThrow('Invalid');
   });
 
   it('serves the search settings to the administrator only and keeps them in the database', async () => {
@@ -191,17 +161,17 @@ describe('Douyin search budget', () => {
       const repository = new DataRepository(database);
       await repository.initialize({ seedDemo: false });
       const users: Record<string, { id: string; name: string; role: 'admin' | 'member' }> = { admin: { id: 'a', name: '管理员', role: 'admin' }, member: { id: 'm', name: '成员', role: 'member' } };
-      const budget = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100, pauseMs: HOUR, save: settings => repository.saveDouyinSearchSettings(settings) });
+      const budget = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100, save: settings => repository.saveDouyinSearchSettings(settings) });
       const { app } = createApp({ repository, douyinSearchAdmin: budget, identity: async request => users[request.headers.get('test-user') ?? ''] ?? null });
       const call = (user: string, method = 'GET', body?: unknown) => app.request('http://127.0.0.1:4317/api/admin/douyin-search',
         { method, headers: { 'test-user': user, 'content-type': 'application/json', origin: 'http://127.0.0.1:4317' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       expect((await call('member')).status).toBe(403);
       expect((await call('member', 'PUT', { stopped: true })).status).toBe(403);
-      expect(await (await call('admin')).json()).toMatchObject({ perHour: 6, perDay: 100, stopped: false, pausedUntil: null, lastHour: 0 });
+      expect(await (await call('admin')).json()).toEqual({ perHour: 6, perDay: 100, stopped: false, lastHour: 0, lastDay: 0 });
       expect(await (await call('admin', 'PUT', { stopped: true, perHour: 4, perDay: 40 })).json()).toMatchObject({ perHour: 4, perDay: 40, stopped: true });
-      expect(await repository.douyinSearchSettings()).toEqual({ perHour: 4, perDay: 40, stopped: true, pausedUntil: null, lastRiskAt: null });
+      expect(await repository.douyinSearchSettings()).toEqual({ perHour: 4, perDay: 40, stopped: true });
       expect((await call('admin', 'PUT', { perDay: 2 })).status).toBe(400);
-      expect((await call('admin', 'PUT', { resume: false })).status).toBe(400);
+      expect((await call('admin', 'PUT', { resume: true })).status).toBe(400);
       expect((await call('admin', 'PUT', { surprise: 1 })).status).toBe(400);
       const { app: off } = createApp({ repository, identity: async () => users.admin! });
       expect((await off.request('http://127.0.0.1:4317/api/admin/douyin-search')).status).toBe(503);
@@ -210,11 +180,12 @@ describe('Douyin search budget', () => {
   });
 
   it('refuses invalid limits and reads them from configuration', () => {
-    expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 0, perDay: 1, pauseMs: 0 })).toThrow('Invalid');
-    expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 5, perDay: 4, pauseMs: 0 })).toThrow('Invalid');
-    expect(resolveConfig({}).douyinSearchBudget).toEqual({ perHour: 6, perDay: 100, pauseMs: 6 * HOUR });
-    expect(resolveConfig({ MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: '20', MUSE_DATA_DOUYIN_SEARCH_PER_DAY: '200', MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: '30' }).douyinSearchBudget)
-      .toEqual({ perHour: 20, perDay: 200, pauseMs: 30 * 60_000 });
+    expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 0, perDay: 1 })).toThrow('Invalid');
+    expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 5, perDay: 4 })).toThrow('Invalid');
+    expect(resolveConfig({}).douyinSearchBudget).toEqual({ perHour: 6, perDay: 100 });
+    expect(resolveConfig({}).douyinIdentityPauseMs).toBe(6 * HOUR);
+    expect(resolveConfig({ MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: '20', MUSE_DATA_DOUYIN_SEARCH_PER_DAY: '200', MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: '30' }))
+      .toMatchObject({ douyinSearchBudget: { perHour: 20, perDay: 200 }, douyinIdentityPauseMs: 30 * 60_000 });
     expect(() => resolveConfig({ MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: '20', MUSE_DATA_DOUYIN_SEARCH_PER_DAY: '10' })).toThrow(/PER_DAY/);
   });
 });
@@ -239,7 +210,7 @@ describe('Douyin search service', () => {
     await service.searchAccounts('member-a', '短剧');
     await service.searchAccounts('member-a', '短剧');
     await expect(service.searchAccounts('member-a', '短剧')).rejects.toMatchObject({ status: 429 });
-    await expect(service.searchAccounts('member-b', '短剧')).resolves.toEqual({ items: [], cursor: null, hasMore: false });
+    await expect(service.searchAccounts('member-b', '短剧')).resolves.toMatchObject({ items: [], cursor: null, hasMore: false, cached: false });
     clock = 60_001;
     await expect(service.searchAccounts('member-a', '短剧')).resolves.toBeDefined();
     expect(() => service.searchPosts('member-c', '   ')).toThrow(DouyinSearchError);
