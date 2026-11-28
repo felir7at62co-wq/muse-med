@@ -1,6 +1,6 @@
 /** Plain text of a script file and its split into episodes, for the 剧壳 import.
  * A `.docx` is read as a zip without extra dependencies: the central directory names `word/document.xml`, which is
- * stored or deflated; its paragraphs become lines. A `.txt` is read as UTF-8. Other formats (old `.doc`, `.pdf`) are
+ * stored or deflated; its paragraphs become lines. A `.txt` is read as UTF-8, or as GB18030 (which covers GBK) when it is not UTF-8. Other formats (old `.doc`, `.pdf`) are
  * refused with a fixed reason. Episodes start at a line that begins with 「第N集」 (Arabic or Chinese numerals).
  */
 import {inflateRawSync} from 'node:zlib';
@@ -68,8 +68,12 @@ export function scriptText(name,file){
  const ext=(/\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]??'').toLowerCase();
  if(ext==='docx')return docxText(file);
  if(ext==='txt'||ext==='md'){
-  const text=new TextDecoder('utf-8',{fatal:false}).decode(file).replace(/^﻿/,'');
-  if(text.includes('�'))throw new ScriptTextError('txt 不是 UTF-8');
+  let text;
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(file).replace(/^﻿/,'');}
+  catch(utf8Error){
+   // Many Chinese scripts are saved as GBK; GB18030 decodes GBK and is the only other encoding tried.
+   try{text=new TextDecoder('gb18030',{fatal:true}).decode(file);}catch(gbError){throw new ScriptTextError('txt 既不是 UTF-8 也不是 GBK');}
+  }
   return text.replace(/\r\n?/g,'\n').trim();
  }
  throw new ScriptTextError(ext?'不支持 .'+ext+' 格式':'不认识的文件格式');

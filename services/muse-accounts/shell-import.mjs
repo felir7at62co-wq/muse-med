@@ -151,9 +151,12 @@ export function createShellImport({store,upstreams,secure,account,root,db,thresh
   if(shas.every(sha=>have.has(sha)))return {unchanged:true};
   const texts=read.filter(item=>!item.synopsis).map(item=>({file:item.file,text:scriptText(item.file.name,item.bytes)}));
   let split=splitEpisodes(texts.map(item=>item.text).join('\n\n'));
-  // Several files without 「第N集」 headings: each file with an episode number is one episode.
-  if(!split.split&&texts.length>1&&texts.every(item=>Number.isSafeInteger(item.file.episode)))
-   split={split:true,episodes:texts.map(item=>({number:item.file.episode,content:item.text}))};
+  // Several files without 「第N集」 headings: each file with an episode number is one episode; files of the same number are joined.
+  if(!split.split&&texts.length>1&&texts.every(item=>Number.isSafeInteger(item.file.episode))){
+   const byNumber=new Map();
+   for(const item of texts)byNumber.set(item.file.episode,byNumber.has(item.file.episode)?byNumber.get(item.file.episode)+'\n\n'+item.text:item.text);
+   split={split:true,episodes:[...byNumber].sort(([a],[b])=>a-b).map(([number,content])=>({number,content}))};
+  }
   if(split.episodes.some(episode=>Buffer.byteLength(episode.content)+1>MAX_EPISODE_BYTES))return {skipped:'单集超过 2 MB'};
   const synopsis=read.find(item=>item.synopsis);
   let synopsisText=null;

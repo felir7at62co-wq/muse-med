@@ -26,7 +26,9 @@ function docx(paragraphs){
  return Buffer.concat([body,directory,end]);
 }
 
-test('a docx becomes its paragraphs, a txt its UTF-8 text, and other formats are refused',()=>{
+test('a docx becomes its paragraphs, a txt its UTF-8 or GBK text, and other formats are refused',()=>{
+ assert.equal(scriptText('a.txt',Buffer.from([0xb2,0xb9,0xb3,0xe4])),'补充');
+ assert.throws(()=>scriptText('a.txt',Buffer.from([0xff,0xff,0xff])),error=>error instanceof ScriptTextError&&error.reason==='txt 既不是 UTF-8 也不是 GBK');
  assert.equal(docxText(docx(['第1集','人物 & 场景','<旁白>'])),'第1集\n人物 & 场景\n<旁白>');
  assert.equal(scriptText('a.txt',Buffer.from('﻿第1集\r\n台词')),'第1集\n台词');
  assert.throws(()=>scriptText('a.doc',Buffer.from('x')),error=>error instanceof ScriptTextError&&error.reason==='不支持 .doc 格式');
@@ -57,8 +59,9 @@ async function fake(t){
    {dramaName:'小剧',onlineName:'小剧',dramaType:'外采',allExpend:499999}],
   dramas:[{id:1539,title:'烟火里见真心'},{id:20,title:'二十年之约'},{id:31,title:'同名剧'},{id:32,title:'同名剧'},{id:40,title:'无剧本'}],
   files:{1539:[{id:7001,file_name:'烟火里见真心.docx',resource_type:'script',file_size:1},{id:7002,file_name:'简介.docx',resource_type:'script'},{id:7003,file_name:'成片1.mp4',resource_type:'final'}],
-   20:[{id:7101,file_name:'第1集.txt',resource_type:'script',episode_no:1},{id:7102,file_name:'第2集.txt',resource_type:'script',episode_no:2}],40:[]},
-  blobs:{7001:docx(['烟火里见真心','第1集','台词一','第2集','台词二']),7002:docx(['一句话简介']),7101:Buffer.from('开场台词'),7102:Buffer.from('结尾台词')}};
+   20:[{id:7101,file_name:'第1集.txt',resource_type:'script',episode_no:1},{id:7102,file_name:'第2集.txt',resource_type:'script',episode_no:2},
+    {id:7103,file_name:'第2集补.txt',resource_type:'script',episode_no:2}],40:[]},
+  blobs:{7001:docx(['烟火里见真心','第1集','台词一','第2集','台词二']),7002:docx(['一句话简介']),7101:Buffer.from('开场台词'),7102:Buffer.from('结尾台词'),7103:Buffer.from([0xb2,0xb9,0xb3,0xe4])}};
  let base;
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://x');state.hits.set(url.pathname,(state.hits.get(url.pathname)??0)+1);
@@ -110,10 +113,10 @@ test('a run imports high-spend dramas whose title matches one 剧壳 drama, and 
  assert.ok(info.files.every(file=>/^[0-9a-f]{64}$/.test(file.sha256)&&Number.isSafeInteger(file.bytes)&&Object.keys(file).length===3));
  assert.deepEqual((await readdir(join(f.root,'剧壳-1539'))).sort(),['第001集.md','第002集.md','说明.json']);
  assert.match(await readFile(join(f.root,'剧壳-1539','第002集.md'),'utf8'),/第2集\n台词二/);
- // Matched by 上线剧名 after 剧目 found nothing; files without headings become one episode each by their number.
+ // Matched by 上线剧名 after 剧目 found nothing; files without headings become one episode each by their number, and a GBK file of the same number is joined.
  const twenty=JSON.parse(await readFile(join(f.root,'剧壳-20','说明.json'),'utf8'));
  assert.equal(twenty.title,'二十年之约');assert.equal(twenty.originalTitle,'以二十年为期');assert.equal(twenty.onlineTitle,'二十年之约');
- assert.equal(await readFile(join(f.root,'剧壳-20','第002集.md'),'utf8'),'结尾台词\n');
+ assert.equal(await readFile(join(f.root,'剧壳-20','第002集.md'),'utf8'),'结尾台词\n\n补充\n');
  assert.deepEqual(f.db.prepare('SELECT drama,reason FROM shell_import_skips ORDER BY drama').all().map(row=>[row.drama,row.reason]),
   [['同名剧','剧壳里有 2 部同名'],['无剧本','剧壳里没有剧本文件']]);
  // The video file is never linked; every upstream call is recorded for the owner.
