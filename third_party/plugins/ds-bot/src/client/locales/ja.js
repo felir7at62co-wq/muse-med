@@ -1906,6 +1906,19 @@ export const JA = {
   'Disable {name}? Their signed-in sessions will be revoked.': '{name} を停止しますか？サインイン中のセッションは無効になります。',
   'Enable {name}?': '{name} を有効にしますか？',
   'Loading members…': 'メンバーを読み込み中…',
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "編集カード",
+  "The edit card is not installed": "編集カードがインストールされていません",
+  "The edit card did not close cleanly: {reason}": "編集カードをきれいに閉じられませんでした：{reason}",
+  "The episodes could not be read: {reason}": "エピソードを読み込めませんでした：{reason}",
+  "The cut could not be saved: {reason}": "カットを保存できませんでした：{reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "このエピソードのカットは別の場所で変更されました。カードは最新のものを表示しています",
+  "The request could not reach the Bot: {reason}": "Bot にリクエストを届けられませんでした：{reason}",
+  "The episode could not start again: {reason}": "エピソードをやり直せませんでした：{reason}",
+  "The video was not exported: {reason}": "動画を書き出せませんでした：{reason}",
+  "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "先に剪映の下書きフォルダーを設定してください：Muse に設定を依頼してください",
+  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}",
 }
 
 export const HOST_ERRORS_JA = [

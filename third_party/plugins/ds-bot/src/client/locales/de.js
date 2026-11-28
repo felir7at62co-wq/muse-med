@@ -1938,6 +1938,19 @@ export const DE = {
   'Disable {name}? Their signed-in sessions will be revoked.': '{name} deaktivieren? Die angemeldeten Sitzungen werden widerrufen.',
   'Enable {name}?': '{name} aktivieren?',
   'Loading members…': 'Mitglieder werden geladen…',
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "Schnittkarte",
+  "The edit card is not installed": "Die Schnittkarte ist nicht installiert",
+  "The edit card did not close cleanly: {reason}": "Die Schnittkarte wurde nicht sauber geschlossen: {reason}",
+  "The episodes could not be read: {reason}": "Die Episoden konnten nicht gelesen werden: {reason}",
+  "The cut could not be saved: {reason}": "Der Schnitt konnte nicht gespeichert werden: {reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "Der Schnitt dieser Episode wurde anderswo geändert; die Karte zeigt den neuesten",
+  "The request could not reach the Bot: {reason}": "Die Anfrage konnte den Bot nicht erreichen: {reason}",
+  "The episode could not start again: {reason}": "Die Episode konnte nicht neu beginnen: {reason}",
+  "The video was not exported: {reason}": "Das Video wurde nicht exportiert: {reason}",
+  "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "Wähle zuerst den 剪映-Entwurfsordner: bitte Muse, ihn einzustellen",
+  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}",
 }
 
 export const HOST_ERRORS_DE = [
