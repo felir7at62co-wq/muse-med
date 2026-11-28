@@ -50,7 +50,8 @@ it('maps named refusals and keeps the gateway sentence only for codes it owns', 
   const upstream = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: '供应商暂时不可用' }, { status: 503 }))
   await expect(upstream.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'upstream-unavailable' })
   const conflict = await fixture(() => Response.json({ code: 'request_conflict' }, { status: 409 }))
-  await expect(conflict.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'request-conflict' })
+  // On a paid submission a conflict over the key means an earlier submission may stand, so acceptance is unknown.
+  await expect(conflict.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
   const unknown = await fixture(() => Response.json({ code: 'internal', reason: 'stack trace secret' }, { status: 400 }))
   await expect(unknown.client.quote('image', { prompt: 'p' })).rejects.toMatchObject({ code: 'invalid-input', reason: undefined })
   const limited = await fixture(() => new Response('{}', { status: 429, headers: { 'retry-after': '7' } }))
@@ -198,4 +199,17 @@ it('keeps the gateway\'s sentence for a model it does not run, and the reason on
   const listed = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
     video: { models: [{ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } }] } }))
   expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+})
+
+it('reports a paid submission whose key conflicts or whose 2xx receipt cannot be read as possibly accepted', async () => {
+  const conflict = await fixture(() => Response.json({ code: 'request_conflict', reason: '这个 request_id 已经用过，参数不一样' }, { status: 409 }))
+  await expect(conflict.client.submit('image', key, { prompt: 'p' }, true)).rejects.toMatchObject({ code: 'uncertain',
+    reason: '这个 request_id 已经用过，参数不一样' })
+  const unreadable = await fixture(() => new Response('{"job_id":', { status: 202, headers: { 'content-type': 'application/json' } }))
+  await expect(unreadable.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  const broken = await fixture(() => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('connection reset')) } }),
+    { status: 202, headers: { 'content-type': 'application/json' } }))
+  await expect(broken.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  const read = await fixture(() => new Response('{"job_id":', { status: 200, headers: { 'content-type': 'application/json' } }))
+  await expect(read.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'invalid-response' })
 })

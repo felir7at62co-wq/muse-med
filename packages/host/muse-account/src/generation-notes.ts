@@ -111,7 +111,7 @@ export function modelNotes(models: MuseGenerationModels): string[] {
  */
 export function quotaNote(quota: MuseGenerationQuota): string | undefined {
   const blocked = quota.blocked ? `现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : undefined
-  if (quota.limit_fen === null || quota.enforced === false) return blocked
+  if (quota.limit_fen === null || quota.enforced !== true) return blocked
   const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次未计价`
   const stale = quota.stale ? '；额度名单已过期，现在不按额度拦' : ''
   return `本月生成额度还剩约 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用约 ¥${yuanText(quota.used_fen ?? 0)}，`

@@ -993,7 +993,8 @@ export class MuseVideoBatches {
         case 'failed': case 'canceled':
           shot.state = 'failed'
           shot.cost = jobCost(job)
-          this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.fen,
+          // Only an exact cost is told as charged; an estimate is held for a possible charge and stays unknown here.
+          this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.state === 'exact' ? shot.cost.fen : null,
             text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
             ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
             ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })

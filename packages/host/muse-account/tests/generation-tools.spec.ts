@@ -75,6 +75,8 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
     return JSON.parse(JSON.stringify((result as { value: unknown }).value)) as Record<string, unknown>
   }
   return { ctx, client, fiber, cwd,
+    raw: async (name: string, args: object, signal: AbortSignal) =>
+      await executeToolFixture(ctx, { name, arguments: args, callId: ToolCallId(`gen-${++next}`), signal }),
     call: async (name: string, args: object) => await run(name, args, false),
     callAs: async (name: string, args: object) => await run(name, args, true),
     save: async (args: object) => await run('generation_job', { action: 'save', ...args }, true) }
@@ -162,14 +164,15 @@ it('says which items were refused before submission, what the accepted ones cost
     jobs: [{ job_id: 'job-1' }, { index: 2, code: 'quota-exhausted', reason: '本月额度已用完' }, { index: 3, code: 'quota-exhausted' }] })
   expect((partial.jobs as object[]).some(item => 'guidance' in item)).toBe(false)
   expect(String(partial.guidance)).toContain('without charging them again')
-  expect(partial.summary).toBe('共 3 条；受理 1 条，报价 ¥0.10；2 条没提交、没扣钱；1 条还在出')
+  expect(partial.summary).toBe('共 3 条；受理 1 条，报价 ¥0.10；2 条这次没受理，这次没扣钱；1 条还在出')
   f.client.submit.mockReset().mockRejectedValue(new MuseGenerationError('upstream-unavailable', '供应商暂时不可用', undefined, 'muse-image'))
   const failed = await f.call('video_upscale', { request_id: 'u', source: 'out-1' })
   expect(failed).toMatchObject({ state: 'failed', accepted: 0, of: 1, accepted_fen: 0, not_submitted: [1],
     jobs: [{ code: 'upstream-unavailable', reason: '供应商暂时不可用', hint: 'muse-image' }],
     failures: { 'upstream-unavailable': expect.stringContaining('muse-image picks a working channel itself') as string } })
-  expect(String(failed.guidance)).toMatch(/^No item was accepted and nothing was charged\./u)
-  expect(failed.summary).toBe('共 1 条；1 条没提交、没扣钱')
+  expect(String(failed.guidance)).toMatch(/^No item was accepted in this call, and this call charged nothing\./u)
+  expect(String(failed.guidance)).toContain('may still hold that earlier submission')
+  expect(failed.summary).toBe('共 1 条；1 条这次没受理，这次没扣钱')
   expect(String(failed.guidance)).not.toContain('A finished item')
 })
 
@@ -480,7 +483,9 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   f.client.quota.mockResolvedValue({ ...quota, enforced: false })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('quota')
   // Before quotas are enforced, and for a person without a quota, there is no quota information to show.
-  for (const silent of [{ ...quota, enforced: false }, { ...quota, limit_fen: null, used_fen: null, left_fen: null, enforced: false }]) {
+  const silences = [{ ...quota, enforced: false }, { ...quota, enforced: null },
+    { ...quota, limit_fen: null, used_fen: null, left_fen: null, enforced: false }]
+  for (const silent of silences) {
     f.client.quota.mockResolvedValue(silent)
     const listed = await f.call('generation_job', { action: 'models' })
     expect(listed).not.toHaveProperty('quota')
@@ -534,4 +539,40 @@ it('says plainly that a price is not known yet, asks as for a large amount, and 
   f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
     image: { models: [{ id: 'gpt-image-2.6-sunburst', unavailable: { reason: '供应商停用这个模型' } }, { id: 'gpt-image-2.5-sunburst', status: 'available' }] } })
   expect((await f.call('generation_job', { action: 'models' })).notes).toEqual(['gpt-image-2.6-sunburst 暂不可用：供应商停用这个模型'])
+})
+
+it('keeps the receipts when the call is stopped while it waits for the images, and says a retry may meet an earlier charge', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 5_000 })
+  f.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
+  f.client.submit.mockResolvedValue(receipt('job-1', 'pic'))
+  f.client.job.mockResolvedValue({ ...job('running', []), kind: 'image' })
+  const stop = new AbortController()
+  const pending = f.raw('image_generate', { request_id: 'pic', items: [{ prompt: '雨夜' }] }, stop.signal)
+  await vi.waitFor(() => { expect(f.client.job).toHaveBeenCalled() })
+  stop.abort()
+  const stopped = await pending as { isError: boolean; content: Array<{ text: string }> }
+  expect(stopped.isError).toBe(true)
+  expect(stopped.content[0]?.text).toContain('调用在提交或等待出图时被停止')
+  expect(stopped.content[0]?.text).toContain('"job_id":"job-1"')
+  expect(stopped.content[0]?.text).toContain('"request_id":"pic"')
+  // A retry that meets the gateway's rate limit is refused in this call, which says nothing about an earlier charge.
+  const limited = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  limited.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
+  limited.client.submit.mockRejectedValue(new MuseGenerationError('rate-limited', undefined, 60))
+  const refused = await limited.call('image_generate', { request_id: 'pic', items: [{ prompt: '雨夜' }] })
+  expect(refused).toMatchObject({ state: 'failed', not_submitted: [1], summary: '共 1 条；1 条这次没受理，这次没扣钱' })
+  expect(String(refused.guidance)).toContain('never submit the same work under a new request_id')
+})
+
+it('marks an estimated cost as an estimate in short rows and in the call summary', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 2_000 })
+  const estimated: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-3'), kind: 'image', state: 'done',
+    outputs: [{ ref: ref('out-3'), type: 'image' }], cost: { fen: 40, state: 'estimated', basis: '按报价估算' } }
+  f.client.list.mockResolvedValue({ items: [estimated], next: null })
+  expect((await f.call('generation_job', { action: 'list' })).items).toEqual([expect.objectContaining({ cost_fen: 40, cost_state: 'estimated' })])
+  f.client.quote.mockResolvedValue({ fen: 40, basis: '按张' })
+  f.client.submit.mockResolvedValue(receipt('job-3', 'est'))
+  f.client.job.mockResolvedValue(estimated)
+  expect((await f.call('image_generate', { request_id: 'est', items: [{ prompt: 'a' }] })).summary)
+    .toBe('共 1 条；受理 1 条，报价 ¥0.40；出完 1 条，花费（含估计） ¥0.40（这几条报价 ¥0.40）')
 })

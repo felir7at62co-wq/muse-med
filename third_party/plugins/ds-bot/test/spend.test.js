@@ -252,3 +252,10 @@ test('preview says beforehand whether a spend would be asked and why, without as
   assert.match(away.why, /没有人能确认，会被拒绝。$/u)
   assert.equal(questions.length, 0)
 })
+
+test('preview says a spend would be refused where no money card can be shown', async (t) => {
+  const { provided, exec, stop } = await start({ approval: false })
+  t.after(stop)
+  assert.deepEqual(provided.museSpend.preview({ exec: exec(), fen: undefined }),
+    { card: true, why: '价格没有算出来，按大额处理，要主人确认，但这里不能弹出确认，会被拒绝。' })
+})

@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
 import type {
@@ -97,7 +98,7 @@ const SIGNING_REFUSALS: Readonly<Record<string, SaveCode>> = { gone: 'gone', for
 const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string>>> = {
   'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console; quota_left_fen, when given, is what is left this month.',
   'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
-  uncertain: 'Acceptance is unknown. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work.',
+  uncertain: 'Acceptance is unknown, and it may already have been charged. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.',
   'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
   'sign-in-required': 'The Muse login is missing or expired. Ask the person to sign in again.',
   'rate-limited': 'The gateway asked to wait before the next request.',
@@ -106,17 +107,29 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
 }
 
+/**
+ * A submitting call stopped while it submitted or waited, carrying what the gateway accepted. The tool pipeline records a
+ * coded error thrown after a stop as the call's result, so the receipts reach the conversation instead of a bare abort.
+ */
+class GenerationStopped extends HarnessError {
+  /** @param result - The call's result at the stop: accepted items with their job IDs, uncertain and unsent items. */
+  constructor(result: object) {
+    super(`调用在提交或等待出图时被停止。已受理的项可能已经扣费：用 generation_job get 加 job_id 跟进；uncertain 里的项用同一个 request_id 原样再发读回；绝不换新的 request_id 重交。当时的结果：${JSON.stringify(result)}`,
+      'MUSE_GENERATION_STOPPED')
+  }
+}
+
 /** What a submitting call's top-level state means; fen is the whole call's quote and accepted_fen the accepted items' share. */
 const SUBMITTED: Readonly<Record<'submitted' | 'partial' | 'uncertain' | 'failed', string>> = {
   submitted: 'Every item was accepted.',
   partial: 'Not every item was accepted; accepted_fen is the quote of the accepted ones.',
   uncertain: 'Whether the gateway accepted the items is not known; none was confirmed.',
-  failed: 'No item was accepted and nothing was charged.',
+  failed: 'No item was accepted in this call, and this call charged nothing.',
 }
-const REFUSED = 'Items in not_submitted were refused before submission and cost nothing; failures explains each code. Calling again with the same request_id and identical arguments submits them anew'
+const REFUSED = 'Items in not_submitted were refused in this call and cost nothing in it; failures explains each code. A request_id submitted in an earlier call may still hold that earlier submission, which may have been charged: read it back with the same request_id and identical arguments, or find it with generation_job list, and never submit the same work under a new request_id. Calling again with the same request_id and identical arguments submits the refused items anew where nothing stands under their keys'
 const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the money card then shows the whole call\'s quote.'
 const NOT_CONFIRMED = 'Nothing was submitted or charged. The same call can be sent again unchanged once the person agrees.'
-const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id.'
+const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted and charged: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
 /**
@@ -450,14 +463,16 @@ function tally(of: number, accepted: readonly Submitted[], acceptedFen: number |
   priced: ReadonlyArray<{ fen: number | null }>, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number): string {
   const parts = [`共 ${of} 条`]
   if (accepted.length > 0) parts.push(`受理 ${accepted.length} 条，报价 ${yuan(acceptedFen)}`)
-  if (refused > 0) parts.push(`${refused} 条没提交、没扣钱`)
+  if (refused > 0) parts.push(`${refused} 条这次没受理，这次没扣钱`)
   if (uncertain > 0) parts.push(`${uncertain} 条不确定是否受理`)
   if (finished !== undefined && accepted.length > 0) {
     const made = [...finished.entries()].filter(([, settled]) => settled.job.state === 'done')
     if (made.length > 0) {
       const spent = sum(made.map(([, settled]) => settled.job.cost?.fen ?? null))
       const quoted = sum(made.map(([index]) => priced[index]?.fen ?? null))
-      parts.push(`出完 ${made.length} 条，花费 ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
+      // An estimated cost is held, not settled, so the line says the amount is partly an estimate.
+      const estimated = made.some(([, settled]) => settled.job.cost?.state !== 'exact')
+      parts.push(`出完 ${made.length} 条，花费${estimated ? '（含估计）' : ''} ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
     }
     if (finished.size > made.length) parts.push(`${finished.size - made.length} 条没出结果`)
     const open = accepted.length - finished.size
@@ -554,7 +569,7 @@ function compactJob(job: MuseGenerationJob) {
   return { job_id: job.job_id, kind: job.kind, state: job.state, ...(present(job.model) ? { model: job.model } : {}),
     ...(present(job.project) ? { project: job.project } : {}), ...(present(job.episode) ? { episode: job.episode } : {}),
     ...(prompt === '' ? {} : { prompt }), ...(job.outputs.length === 0 ? {} : { refs: job.outputs.map(output => output.ref) }),
-    ...(job.cost === undefined ? {} : { cost_fen: job.cost.fen }),
+    ...(job.cost === undefined ? {} : { cost_fen: job.cost.fen, ...(job.cost.state === 'exact' ? {} : { cost_state: job.cost.state }) }),
     ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text,
       ...(job.error.hint === undefined ? {} : { hint: job.error.hint }) } }),
     ...(present(job.finished_at) ? { finished_at: job.finished_at } : {}) }
@@ -631,7 +646,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   /** What is left of this month's quota, and after a price, when the gateway stops at the quota now. */
   function quotaAfter(quota: MuseGenerationQuota | undefined, fen: number | null): object {
-    if (quota === undefined || quota.left_fen === null || quota.enforced === false || quota.stale) return {}
+    if (quota === undefined || quota.left_fen === null || quota.enforced !== true || quota.stale) return {}
     const after = fen === null ? null : quota.left_fen - fen
     return { quota: { left_fen: quota.left_fen, after_fen: after,
       ...(after !== null && after < 0 ? { note: `报价超过本月剩余额度（约 ¥${(quota.left_fen / 100).toFixed(2)}），提交会被拒` } : {}) } }
@@ -676,19 +691,29 @@ export function mountMuseGenerationTools(ctx: Context,
       total)
     if ('refused' in decision) return generationResult({ state: 'not-confirmed', reason: decision.refused, guidance: NOT_CONFIRMED })
     exec.signal.throwIfAborted()
+    // Read live: a stop can come during any await below.
+    const stopped = (): boolean => exec.signal.aborted
     const outcomes = await pool(bodies, options.concurrency, async (body, index) => {
       const key = brandString<MuseGenerationRequestId>(planned.length === 1 ? base : `${base}-${index + 1}`)
+      // After a stop nothing more is sent; an item whose request was under way may have been accepted.
+      if (stopped()) return { index: index + 1, request_id: key, ...generationFailure(new MuseGenerationError('unavailable', '停止后没有提交')) }
       try {
         const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal)
         const { index: _index, ...quoted } = priced[index] ?? { index }
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
-        exec.signal.throwIfAborted()
-        return { index: index + 1, request_id: key, ...generationFailure(error) }
+        return { index: index + 1, request_id: key, ...generationFailure(stopped() ? new MuseGenerationError('uncertain') : error) }
       }
     })
-    const finished = operation === 'image' ? await settle(exec, outcomes, priced) : undefined
-    return generationResult(submission(outcomes, priced, total, decision.carded, finished, options.imageWaitMs))
+    let finished: Map<number, Settled> | undefined
+    if (operation === 'image' && !stopped()) {
+      try { finished = await settle(exec, outcomes, priced) }
+      catch (error) { if (!stopped()) throw error }
+    }
+    const result = submission(outcomes, priced, total, decision.carded, finished, options.imageWaitMs)
+    // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
+    if (stopped()) throw new GenerationStopped(result)
+    return generationResult(result)
   }
 
   /**
@@ -865,7 +890,11 @@ export function mountMuseGenerationTools(ctx: Context,
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
         return await run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) {
+        if (error instanceof GenerationStopped) throw error
+        exec.signal.throwIfAborted()
+        return generationResult(generationFailure(error))
+      }
     },
   }))
 
@@ -897,7 +926,11 @@ export function mountMuseGenerationTools(ctx: Context,
           ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
           ...(args.purpose === undefined ? {} : { purpose: args.purpose }), ...episodeTag(args.episode),
           ...generationProject(args.project) } }], args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) {
+        if (error instanceof GenerationStopped) throw error
+        exec.signal.throwIfAborted()
+        return generationResult(generationFailure(error))
+      }
     },
   }))
 
@@ -925,7 +958,11 @@ export function mountMuseGenerationTools(ctx: Context,
         return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
           ...(region === undefined ? {} : { region }), ...(args.purpose === undefined ? {} : { purpose: args.purpose }),
           ...episodeTag(args.episode), ...generationProject(args.project) } }], args.quote === true)
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) {
+        if (error instanceof GenerationStopped) throw error
+        exec.signal.throwIfAborted()
+        return generationResult(generationFailure(error))
+      }
     },
   }))
 

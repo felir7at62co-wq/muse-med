@@ -98,7 +98,9 @@ export function install(rt) {
         : counted(kind, windowMs) + fen >= limit ? `${current.windowMinutes} 分钟内已经不问就花了的钱加上这一笔，达到了确认门槛 ${threshold}` : undefined
     if (reason === undefined) return { card: false, why: `低于确认门槛 ${threshold}，不问主人直接提交。` }
     const away = ownerChatRefusal(rt, exec)
-    return { card: true, why: away === undefined ? `${reason}，会在花钱卡上问主人。` : `${reason}，要主人确认，但${away}，没有人能确认，会被拒绝。` }
+    if (away !== undefined) return { card: true, why: `${reason}，要主人确认，但${away}，没有人能确认，会被拒绝。` }
+    if (typeof approvalOf()?.requestMoney !== 'function') return { card: true, why: `${reason}，要主人确认，但这里不能弹出确认，会被拒绝。` }
+    return { card: true, why: `${reason}，会在花钱卡上问主人。` }
   }
 
   rt.spend = { limits, confirm, ask, preview, setLimits }

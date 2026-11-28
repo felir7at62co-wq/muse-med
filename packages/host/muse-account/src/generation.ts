@@ -174,7 +174,8 @@ export class MuseGenerationClient {
 
   /**
    * Send one authenticated JSON request.
-   * @param paid - A paid submission: every transport or server failure after sending leaves acceptance unknown.
+   * @param paid - A paid submission: every transport or server failure after sending, a conflict over its key, and a reply
+   * that cannot be read leave acceptance unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
     signal: AbortSignal | undefined, paid = false): Promise<T> {
@@ -202,9 +203,19 @@ export class MuseGenerationClient {
         const refused = await this.refusal(response, this.options.maxReplyBytes)
         // Only a refusal the gateway names, or a client error, proves a paid submission was not accepted.
         if (paid && !refused.named && response.status >= 500) throw new MuseGenerationError('uncertain')
+        // A conflict means the key already holds a submission, which may be an earlier one that was accepted and charged.
+        if (paid && refused.error.code === 'request-conflict') throw new MuseGenerationError('uncertain', refused.error.reason)
         throw refused.error
       }
-      const parsed = schema.safeParse(await bounded(response, this.options.maxReplyBytes))
+      let reply: unknown
+      try { reply = await bounded(response, this.options.maxReplyBytes) }
+      catch (error) {
+        // The gateway answered 2xx, so a paid submission may have been accepted although its receipt cannot be read.
+        if (!paid) throw error
+        signal?.throwIfAborted()
+        throw new MuseGenerationError('uncertain')
+      }
+      const parsed = schema.safeParse(reply)
       if (!parsed.success) throw new MuseGenerationError(paid ? 'uncertain' : 'invalid-response')
       return parsed.data
     } catch (error) {
