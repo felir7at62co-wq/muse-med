@@ -2,7 +2,7 @@
 import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { FAILED_STATUSES, SUCCESS_STATUSES, stableSha256, taskStatusOf } from '@deepseek-ai/dsh-jubian-api'
+import { FAILED_STATUSES, SUCCESS_STATUSES, stableJson, stableSha256, taskStatusOf } from '@deepseek-ai/dsh-jubian-api'
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
 import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
@@ -11,6 +11,12 @@ import { deletionTasks } from './storyboard-delete-tasks.ts'
 import type { DeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
 
 type Row = Record<string, unknown>
+/** One task state as the preview shows it: identity, status and current result identity. */
+interface TaskEvidence {
+  id: number | string | null
+  status: string
+  result_id: number | string | null
+}
 interface Target {
   storyboard_id: number
   snapshot_hash: string
@@ -19,7 +25,7 @@ interface Target {
   duration: unknown
   prompt: unknown
   material_count: number | null
-  tasks: Row[]
+  tasks: TaskEvidence[]
   active_generation: boolean
   has_generated_media: boolean
 }
@@ -54,6 +60,73 @@ function parsed(value: unknown): unknown {
   try { return JSON.parse(value) }
   catch { return { unreadable: 'JSON', raw: value } }
 }
+/** Server-owned card fields the provider rewrites on every save; they never identify content. */
+const CARD_AUDIT_FIELDS = new Set(['updateTime', 'updateBy', 'createTime', 'createBy', 'isGenerate'])
+/** Copy a board without its server audit fields, so an unrelated save cannot change the content hash. */
+function cardContent(board: Row): Row {
+  return Object.fromEntries(Object.entries(board).filter(([field]) => !CARD_AUDIT_FIELDS.has(field)))
+}
+/** Read a task identity for review while preserving the provider's numeric form. */
+function taskIdentity(task: Row): number | string | null {
+  const value = task.id ?? task.taskId ?? task.aigcVideoTaskId
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+/** Read the current result entry's id; rotating media URLs do not change the result. */
+function resultIdentity(task: Row): number | string | null {
+  const results = task.resultList
+  if (!Array.isArray(results) || results.length === 0) return null
+  const current: unknown = results[0]
+  if (!current || typeof current !== 'object' || Array.isArray(current)) return null
+  const entry = current as Row
+  const value = entry.firstResultId ?? entry.lastResultId
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+/** Every parent task and its embedded children, each as one row. */
+function taskStates(tasks: Row[]): Row[] {
+  return tasks.flatMap((task) => {
+    const children = task.subTaskList
+    if (children === undefined || children === null) return [task]
+    if (!Array.isArray(children)) return fail('Unreadable task children; deletion remains unverified')
+    return [task, ...children.map(row)]
+  })
+}
+/**
+ * One stable entry per distinct task state: provider order and repeated rows cannot
+ * churn the fingerprint, while a changed status or result identity still does.
+ */
+function taskEvidence(tasks: Row[]): TaskEvidence[] {
+  const unique = new Map<string, TaskEvidence>()
+  for (const task of tasks) {
+    const evidence: TaskEvidence = { id: taskIdentity(task), status: taskStatusOf(task), result_id: resultIdentity(task) }
+    unique.set(stableJson(evidence), evidence)
+  }
+  return [...unique.values()].sort((left, right) => compareIdentity(left.id, right.id)
+    || compareText(left.status, right.status) || compareIdentity(left.result_id, right.result_id))
+}
+/** Order provider identities numerically, then by text, with an absent identity last. */
+function compareIdentity(left: number | string | null, right: number | string | null): number {
+  if (left === right) return 0
+  if (left === null) return 1
+  if (right === null) return -1
+  if (typeof left === 'number' && typeof right === 'number') return left - right
+  if (typeof left === 'string' && typeof right === 'string') return compareText(left, right)
+  return typeof left === 'number' ? -1 : 1
+}
+function compareText(left: string, right: string): number { return left < right ? -1 : left > right ? 1 : 0 }
+/** Read one persisted task entry; the prepared file is a durable, hand-editable boundary. */
+function parseTaskEvidence(value: unknown): TaskEvidence {
+  const task = row(value)
+  if (typeof task.status !== 'string') fail('Invalid inspected task evidence')
+  const identity = (field: unknown, name: string): number | string | null => {
+    if (field === null) return null
+    if (typeof field === 'number' && Number.isSafeInteger(field)) return field
+    if (typeof field === 'string' && field.trim()) return field
+    return fail(`Invalid inspected task ${name}`)
+  }
+  return { id: identity(task.id, 'id'), status: task.status, result_id: identity(task.result_id, 'result identity') }
+}
 async function readBoard(client: JubianClient, scriptId: number, id: number): Promise<Row | null> {
   const data = (await client.request({ method: 'GET', path: `/aigc/storyboard/${id}` })).data
   if (data === null) return null
@@ -69,21 +142,21 @@ async function inspect(client: JubianClient, scriptId: number, id: number, taskS
   const config = configValue && typeof configValue === 'object' && !Array.isArray(configValue) ? row(configValue) : {}
   const materials = parsed(board.storyboardMaterialList)
   const terminal = [...SUCCESS_STATUSES, ...FAILED_STATUSES] as readonly string[]
-  const taskStates = tasks.flatMap((task) => {
-    const children = task.subTaskList
-    if (children === undefined || children === null) return [task]
-    if (!Array.isArray(children)) return fail('Unreadable task children; deletion remains unverified')
-    return [task, ...children.map(row)]
-  })
-  return { storyboard_id: id, snapshot_hash: stableSha256({ board, tasks }),
+  const states = taskStates(tasks)
+  const evidence = taskEvidence(states)
+  return { storyboard_id: id, snapshot_hash: stableSha256({ board: cardContent(board), tasks: evidence }),
     name: board.storyboardName ?? null, episode_id: board.episodeId ?? null,
     duration: config.duration ?? null, prompt: config.prompt ?? null,
     material_count: Array.isArray(materials) ? materials.length : materials === null || materials === undefined ? 0 : null,
-    tasks, active_generation: taskStates.some(task => !terminal.includes(taskStatusOf(task))),
+    tasks: evidence, active_generation: states.some(task => !terminal.includes(taskStatusOf(task))),
     has_generated_media: tasks.length > 0 || ['resultVideoUrl', 'videoUrl', 'tosVideoUrl'].some(key => Boolean(board[key])) }
 }
 function destination(root: string, fingerprint: string): string { return join(root, 'video_tasks', `${fingerprint}.storyboard-delete.prepared.json`) }
-function digest(plan: Omit<Plan, 'fingerprint'>): string { return stableSha256(plan) }
+/** Hash only reviewed identity and content; reworded authorization stays in the plan, not its key. */
+function digest(plan: Omit<Plan, 'fingerprint'>): string {
+  return stableSha256({ version: plan.version, operation: plan.operation, script_id: plan.script_id,
+    include_generated_media: plan.include_generated_media, targets: plan.targets })
+}
 function removalRequest(scriptId: number, target: Target): Row {
   return { storyboard_id: target.storyboard_id, script_id: scriptId, snapshot_hash: target.snapshot_hash }
 }
@@ -109,7 +182,8 @@ function parsePlan(value: unknown, maxItems: number): Plan {
       return { storyboard_id: positiveInteger(target.storyboard_id), snapshot_hash: target.snapshot_hash,
         name: target.name, episode_id: target.episode_id, duration: target.duration, prompt: target.prompt,
         material_count: typeof target.material_count === 'number' ? target.material_count : null,
-        tasks: target.tasks.map(row), active_generation: target.active_generation, has_generated_media: target.has_generated_media }
+        tasks: target.tasks.map(parseTaskEvidence), active_generation: target.active_generation,
+        has_generated_media: target.has_generated_media }
     }) }
   const fingerprint = digest(plan)
   if (valueRow.fingerprint !== fingerprint) fail('Deletion preview fingerprint mismatch')

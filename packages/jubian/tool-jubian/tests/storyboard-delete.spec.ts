@@ -1,5 +1,5 @@
 /** Exact-target inspection, stale protection and replay of storyboard deletion. */
-import { appendFile, mkdtemp, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -190,17 +190,59 @@ it('refuses reordered or fingerprint-tampered deletion previews', async () => {
   await expect(apply(plan)).rejects.toThrow('fingerprint')
 })
 
-it.each(['project', 'key'] as const)('refuses a valid preview whose %s differs from the invocation', async (field) => {
+/** The reviewed identity and card content a deletion preview fingerprints; its reason stays outside. */
+const reviewed = (plan: Record<string, unknown>): Record<string, unknown> => ({
+  version: plan.version, operation: plan.operation, script_id: plan.script_id,
+  include_generated_media: plan.include_generated_media, targets: plan.targets,
+})
+
+it('refuses a valid preview whose project differs from the invocation', async () => {
   const plan = await preview()
   const { fingerprint: _fingerprint, preview_path: _path, paid_requests: _paid, status: _status,
     requires_generated_authorization: _generated, next: _next, ...unsigned } = plan
-  const changed = field === 'project' ? { ...unsigned, script_id: 999 } : { ...unsigned, delete_reason: 'another approved scope' }
-  const fingerprint = stableSha256(changed)
-  const path = field === 'project' ? join(root, 'video_tasks', `${fingerprint}.storyboard-delete.prepared.json`) : String(plan.preview_path)
+  const changed = { ...unsigned, script_id: 999 }
+  const fingerprint = stableSha256(reviewed(changed))
+  const path = join(root, 'video_tasks', `${fingerprint}.storyboard-delete.prepared.json`)
   await writeFile(path, JSON.stringify({ ...changed, fingerprint }))
-  await expect(apply(plan, { preview_path: path, ...(field === 'project' ? { idempotency_key: fingerprint } : {}) }))
+  await expect(apply(plan, { preview_path: path, idempotency_key: fingerprint }))
     .rejects.toThrow('mismatch')
   expect(deletes).toEqual([])
+})
+
+it('keeps the preview fingerprint stable when the provider rewrites card audit fields', async () => {
+  const first = await preview()
+  boards = boards.map(board => ({ ...board, updateTime: '2026-11-28 09:00:00', updateBy: 'console',
+    createTime: '2026-11-27 08:00:00', createBy: 'console', isGenerate: 0 }))
+  const second = await preview()
+  expect(second.fingerprint).toBe(first.fingerprint)
+  expect(await apply(second)).toMatchObject({ status: 'deleted' })
+})
+
+it('keeps the preview fingerprint stable when linked task rows arrive in another order', async () => {
+  linked = [{ id: 77, taskStatus: 'succeeded', resultList: [{ firstResultId: 900 }] }, { id: 78, taskStatus: 'failed' }]
+  const first = await preview()
+  linked = [linked[1]!, linked[0]!]
+  expect((await preview()).fingerprint).toBe(first.fingerprint)
+})
+
+it.each([
+  { label: 'status', change: { taskStatus: 'failed' } },
+  { label: 'result identity', change: { resultList: [{ firstResultId: 901 }] } },
+])('changes the preview fingerprint when the current task $label changes', async ({ change }) => {
+  linked = [{ id: 77, taskStatus: 'succeeded', resultList: [{ firstResultId: 900 }] }]
+  const first = await preview()
+  linked = [{ ...linked[0], ...change }]
+  expect((await preview()).fingerprint).not.toBe(first.fingerprint)
+})
+
+it('records a reworded delete reason without changing the reviewed fingerprint', async () => {
+  const first = await preview()
+  const second = await preview({ delete_reason: '改用新的删除原因', authorization_basis: '用户再次确认同一范围' })
+  expect(second.fingerprint).toBe(first.fingerprint)
+  const persisted: unknown = JSON.parse(await readFile(String(second.preview_path), 'utf8'))
+  expect(persisted).toMatchObject({ delete_reason: '改用新的删除原因', authorization_basis: '用户再次确认同一范围',
+    fingerprint: first.fingerprint })
+  expect(await apply(second)).toMatchObject({ status: 'deleted' })
 })
 
 /** Record a reviewed deletion intent without claiming that a provider response was received. */

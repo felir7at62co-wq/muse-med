@@ -308,7 +308,7 @@ it('accepts complete list pages and uses a task list identity when its detail om
 it('accepts explicit parent ownership with an unidentified child and rejects a changed detail identity', async () => {
   tasks = [{ id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }]
   details.set(20, { id: 20, scriptId: 2708, storyboardId: 1, subTaskList: [{ storyboardId: null }], taskStatus: 'failed' })
-  expect(await preview()).toMatchObject({ targets: [{ tasks: [{ id: 20 }] }] })
+  expect(await preview()).toMatchObject({ targets: [{ tasks: [{ id: 20, status: 'failed' }, { id: null, status: '' }] }] })
   details.set(20, { id: 20, scriptId: 2708, storyboardId: 2 })
   await expect(preview()).rejects.toThrow('storyboard changed')
   expect(mutations()).toEqual([])
