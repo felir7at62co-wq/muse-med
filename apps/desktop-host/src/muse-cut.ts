@@ -257,7 +257,8 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'muse_cut_version',
-    description: '把重新生成好的片段视频登记给剪辑卡片，卡片会把这一段换成新版本（旧版本可撤回）。重新生成并下载完成后调用。segment 是卡片请求里给的片段编号（如 seg:s3）。',
+    description: '把重新生成好的片段视频登记给剪辑卡片，卡片会把这一段换成新版本。重新生成并下载完成后调用。segment 是卡片请求里给的片段编号（如 seg:s3）；'
+      + '新视频必须正好是这一段的画面和声音（从 0 秒开始，时长就是它的长度）。',
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹；默认当前工作区。' },
       episode: { type: 'integer', required: true, description: '集号。' },

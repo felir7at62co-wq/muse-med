@@ -44442,9 +44442,14 @@ function episodeOf(episode, url, busy = /* @__PURE__ */ new Set()) {
 function wireCut(cut) {
   return { ...cut, segments: cut.segments.map((segment) => ({ ...segment, src: pathOfVideo(segment.src) })) };
 }
-function regenerateText(request) {
+function packagesOf(shots, ids) {
+  const found = shots.filter((shot) => ids.includes(shot.id) && typeof shot.package === "number").map((shot) => shot.package);
+  return [...new Set(found)].toSorted((left, right) => left - right);
+}
+function regenerateText(request, packages = []) {
   const seconds = (request.ms / 1e3).toFixed(1);
-  return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
+  const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
+  return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
 function exportNote(result) {
   if (result.error !== void 0) return `导出失败：${result.error}`;
@@ -44482,7 +44487,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       const set = busy.get(request.episode) ?? /* @__PURE__ */ new Set();
       busy.set(request.episode, set.add(request.segment));
       show2();
-      void Promise.resolve(send?.(regenerateText(request))).catch((error) => {
+      const shots = latest.find((episode) => episode.number === request.episode)?.shots ?? [];
+      void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots)))).catch((error) => {
         set.delete(request.segment);
         show2();
         note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`);

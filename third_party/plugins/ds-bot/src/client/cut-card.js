@@ -3,7 +3,7 @@
 // /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports
 // through /api/muse-cut/export, plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportNote, hostUrl, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
 
 export { CUT_TOOL }
 
@@ -44,7 +44,8 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       const set = busy.get(request.episode) ?? new Set()
       busy.set(request.episode, set.add(request.segment))
       show()
-      void Promise.resolve(send?.(regenerateText(request)))
+      const shots = latest.find(episode => episode.number === request.episode)?.shots ?? []
+      void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots))))
         .catch((error) => { set.delete(request.segment); show(); note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`) })
     },
     save: (cut) => { void post('api/muse-cut/save', sessionBody({ cut: wireCut(cut) })).then((answer) => { if (answer.error !== undefined) note(`没能保存剪辑：${answer.error}`) }) },

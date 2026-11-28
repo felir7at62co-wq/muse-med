@@ -35,9 +35,10 @@ it('gives each authored shot its share of the real length of its package, and th
   expect(shots.map(shot => shot.id)).toEqual(['s1', 's2', 's3', 's4', 'p3'])
   expect(shots.slice(0, 3).reduce((sum, shot) => sum + shot.ms, 0)).toBe(10_100)
   expect(shots[0]?.ms).toBe(3030)
+  expect(shots.map(shot => shot.package)).toEqual([1, 1, 1, 2, 3])
   expect(shots[3]?.ms).toBe(5000)
   expect(shots[4]?.ms).toBe(3000)
-  expect(shotsOf(clips, undefined).map(shot => [shot.id, shot.ms])).toEqual([['p1', 10_100], ['p2', 5000], ['p3', 3000]])
+  expect(shotsOf(clips, undefined).map(shot => [shot.id, shot.ms, shot.package])).toEqual([['p1', 10_100, 1], ['p2', 5000, 2], ['p3', 3000, 3]])
 })
 
 /** A project with episode 1 finished, episode 2 only prepared, and episode 3 with a broken timeline. */

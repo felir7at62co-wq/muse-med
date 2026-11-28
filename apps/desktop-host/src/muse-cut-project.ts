@@ -18,6 +18,8 @@ import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 export interface EpisodeShot {
   readonly id: string
   readonly ms: number
+  /** The video package (one generated video, `EPnn-P<package>`) the shot belongs to. */
+  readonly package: number
 }
 
 /** A segment that was made again: the new file and how long it plays. */
@@ -118,12 +120,12 @@ export function shotsOf(clips: readonly Clip[], matched: unknown): EpisodeShot[]
     const ms = Math.round(clip.durationUs / 1000)
     const numbers = (tasks[clip.shot - 1] ?? []).filter(shot => planned.has(shot))
     const total = numbers.reduce((sum, shot) => sum + (planned.get(shot) ?? 0), 0)
-    if (numbers.length === 0 || total <= 0) return [{ id: `p${String(clip.shot)}`, ms }]
+    if (numbers.length === 0 || total <= 0) return [{ id: `p${String(clip.shot)}`, ms, package: clip.shot }]
     let used = 0
     return numbers.map((shot, at): EpisodeShot => {
       const share = at === numbers.length - 1 ? ms - used : Math.round(ms * (planned.get(shot) ?? 0) / total)
       used += share
-      return { id: `s${String(shot)}`, ms: Math.max(1, share) }
+      return { id: `s${String(shot)}`, ms: Math.max(1, share), package: clip.shot }
     })
   })
 }

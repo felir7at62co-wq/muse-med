@@ -1,7 +1,7 @@
 // What the edit card shows of the host's episodes, what it hands back, and the message that asks for a segment to be made again.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { episodeOf, exportNote, hostUrl, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
+import { episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
 
 const BASE = 'https://muse.example/app/'
 const url = path => videoUrl('S 1', path, BASE)
@@ -42,6 +42,15 @@ test('the saved cut goes back to the host with file paths, not addresses', () =>
 test('the request names the episode, the segment, its shots and length, and what the Bot does next', () => {
   const text = regenerateText({ episode: 3, segment: 'seg:s4', shots: ['s4', 's5'], fromMs: 9500, ms: 5300 })
   for (const part of ['第 3 集', 'seg:s4', '镜头 s4、s5', '约 5.3 秒', '合成一条视频', '确认卡', 'muse_cut_version', 'episode=3', 'segment=seg:s4']) assert.ok(text.includes(part), part)
+})
+
+test('the request also names the video packages of the shots, when the host knows them', () => {
+  const shots = [{ id: 's1', package: 1 }, { id: 's2', package: 1 }, { id: 's3', package: 2 }, { id: 'p9' }]
+  assert.deepEqual(packagesOf(shots, ['s3', 's2', 'p9', 'zz']), [1, 2])
+  assert.deepEqual(packagesOf([], ['s1']), [])
+  const request = { episode: 3, segment: 'seg:s2', shots: ['s2', 's3'], fromMs: 0, ms: 4500 }
+  assert.ok(regenerateText(request, [1, 2]).includes('（它们在视频包 EP03-P1、EP03-P2 里）'))
+  assert.equal(regenerateText(request).includes('视频包'), false)
 })
 
 test('the export note names the file and carries what the host says, or the failure', () => {
