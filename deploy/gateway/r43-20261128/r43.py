@@ -1178,7 +1178,7 @@ def stage_check():
     staged, began = entry_state(cdir / 'creates.sqlite'), time.mktime(time.strptime(info['at'], '%Y-%m-%d %H:%M:%S'))
     # Staging may only write its own connector folder. A live creates.sqlite is a leak while the unit still runs r42 (which never makes one);
     # one written after r43 has started belongs to the live gateway.
-    try: leak = os.lstat(LIVE_CONNECTORS / 'creates.sqlite').st_ctime >= began and show('WorkingDirectory') == R42
+    try: leak = os.lstat(Path(LIVE_CONNECTORS) / 'creates.sqlite').st_ctime >= began and show('WorkingDirectory') == R42
     except FileNotFoundError: leak = None
     ok('shell-creates-staging-only', staged is not None and staged[:3] == ('file', USER, '0600') and not leak,
        f'{cdir}/creates.sqlite: {described(staged)}; live connector folder: '
