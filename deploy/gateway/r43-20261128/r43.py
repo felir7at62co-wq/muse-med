@@ -1,7 +1,7 @@
 """Gateway switch r42 -> r43: a supplier out of money answers 503 upstream_unavailable with Retry-After: 3600, 剧变's request id
  stays with the attempt it belongs to, a damaged feedback record is skipped at start instead of stopping the gateway, and a 剧壳
  drama is created once per request id (PUT .../drama-shell/creates/<id>, recorded in creates.sqlite beside the connector databases)
- (commit 35780d0ea9); the 剧壳 import fixes in that commit reach the import through its own timer (shell-import-timer.py), not through
+ (commit 75ff437b25); the 剧壳 import fixes in that commit reach the import through its own timer (shell-import-timer.py), not through
  this release. Studio runs from r43's own copy: MUSE_STUDIO_CONFIG names <r43>/studio-config.json, r23's settings with r43's
  backend and web roots, and the backend's node_modules is a real copy of r5's. The retired MUSE_FEEDBACK_AI_CONFIG is unset, and
  activate moves its file into /root/retired-20261128/. Root, on the server. The r40, r41, r41.1 and r42 drop-ins stay (r42's holds
@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-COMMIT = '35780d0ea9ba8e5501c5d29264fbf9ebd8f06cfa'
+COMMIT = '75ff437b254d8abf7e9b8c1eea3b6a7d64911fb1'
 OPS = Path('/opt/muse/platform/operations/gateway-r43-20261128')
 UNIT, PORT, HOST, ORIGIN = 'muse-minimal-accounts.service', 19389, 'muse.aigc-pipeline.cn', 'https://muse.aigc-pipeline.cn'
 D = Path('/etc/systemd/system/muse-minimal-accounts.service.d')
