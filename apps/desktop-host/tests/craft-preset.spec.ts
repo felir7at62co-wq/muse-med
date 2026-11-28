@@ -53,7 +53,7 @@ const REPLACED = [
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
   // The lean skills route premise rewrites separately and confine refinement edits to the candidate.
-  compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗或洗稿先读 screenplay-format 写作品质，再动稿。'),
+  compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、二创先读 screenplay-format 写作品质，再动稿。'),
   compact('在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
@@ -193,13 +193,27 @@ it('lets one launch start new sessions on a selectable trial preset and refuses 
 it('gives the lean preset a data-first 换梗 skill and a refine skill that cleans transcribed scripts', () => {
   const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill]))
   const retrope = skills.get('muse-retrope')
-  expect(retrope?.description).toMatch(/换梗、洗稿、融梗、二创、仿写/u)
+  expect(retrope?.description).toMatch(/换梗、二创、融梗、仿写/u)
+  expect(retrope?.description).toMatch(/用户说「洗稿」也按换梗处理/u)
   expect(retrope?.content).toMatch(/用 tool_search 找能用的数据工具.*`hongguo_rankings`/su)
   expect(retrope?.content).toMatch(/用 ask_user_question 弹一张卡问一次.*「按这个写」「我要改」/su)
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
   const refine = skills.get('muse-script-refine')
-  expect(refine?.description).toMatch(/换梗、洗稿、二创用 muse-retrope/u)
+  expect(refine?.description).toMatch(/换梗、二创用 muse-retrope/u)
   expect(refine?.content).toMatch(/## 转写稿先处理这几样.*只留第一次出场或明显变化时的一句.*泛称.*能从本集或前后集认出是谁就写名字.*衣着、配饰前后集不一致：放过，不问/su)
   expect(refine?.content).toMatch(/用户要求“没有问题的地方保持原样”或明确指定保留项时，按其要求保留原文/u)
   expect(refine?.content).toMatch(/无法判断时保留原标记/u)
+})
+
+// Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.
+it('names 洗稿 only as the user word that selects the 换梗 skill', async () => {
+  const skills = Craft.readCraftSkills()
+  const mentions = skills.flatMap(skill => [skill.description, skill.content].filter(text => text.includes('洗稿'))
+    .map(text => `${skill.name}: ${text === skill.description ? 'description' : 'content'}`))
+  expect(mentions).toEqual(['muse-retrope: description'])
+  expect(skills.find(skill => skill.name === 'muse-retrope')?.content).toMatch(/只用「换梗」「二创」「改编」/u)
+  for (const path of ['../presets/short-drama/agent.cordis.yml', '../presets/short-drama-v2/agent.cordis.yml',
+    '../skills/screenplay-format/references/writing-quality.md']) {
+    expect(await readFile(new URL(path, import.meta.url), 'utf8')).not.toContain('洗稿')
+  }
 })

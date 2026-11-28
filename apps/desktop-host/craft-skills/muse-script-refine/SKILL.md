@@ -1,6 +1,6 @@
 ---
 name: muse-script-refine
-description: 用户要求精修、润色、去AI味、统一人称或称呼、查逻辑漏洞、修前后矛盾，对象是已有的剧本或正文稿（包括转写稿）时使用。新写、改编、视频转写不用这个技能；换梗、洗稿、二创用 muse-retrope。
+description: 用户要求精修、润色、去AI味、统一人称或称呼、查逻辑漏洞、修前后矛盾，对象是已有的剧本或正文稿（包括转写稿）时使用。新写、改编、视频转写不用这个技能；换梗、二创用 muse-retrope。
 ---
 
 # 剧本精修
@@ -53,4 +53,4 @@ description: 用户要求精修、润色、去AI味、统一人称或称呼、�
 
 ## 相关技能
 
-精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、洗稿、二创加载 muse-retrope。逐处回读精修稿，确认改动与上下文一致。
+精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、二创加载 muse-retrope。逐处回读精修稿，确认改动与上下文一致。

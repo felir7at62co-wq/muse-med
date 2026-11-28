@@ -87,7 +87,7 @@ it('keeps general guidance and runtime facts without restricting inherited or la
     expect(prompt).toContain(config.prefix)
     expect(prompt).toContain('你是 muse-med 短剧编导 Agent。')
     expect(config.prefix).not.toContain('deepseek-flash')
-    expect(prompt).toMatch(/整部或多集剧本的转写、改编或洗稿时，在收到请求的这一轮调用 create_goal/u)
+    expect(prompt).toMatch(/整部或多集剧本的转写、改编或换梗时，在收到请求的这一轮调用 create_goal/u)
     expect(prompt).toContain('不因提示词长、镜头多、固定秒数或已有空卡数量机械拆包')
     expect(prompt).toContain('先决定内容、时长和包数，再填写已有视频卡')
     expect(prompt).toContain('多余空卡不用，卡不足才新增，不为少建卡强行合包')
