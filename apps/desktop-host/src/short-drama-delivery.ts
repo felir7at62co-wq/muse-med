@@ -236,7 +236,9 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
       continue
     }
     if (basename(dirname(selected)) !== '01_可交付视频') {
-      throw Error('short_drama_delivery_unstaged: 本集工作成片尚未归集。请用 drama_render stage_delivery 复验同集成片、字幕、时间线和草稿，再交付其返回的 candidate 视频。')
+      throw Error('short_drama_delivery_unstaged: 本集工作成片尚未归集到正式交付位置，临时合成文件不能直接交付。'
+        + '正式成片是本集目录 01_可交付视频/ 下的 第N集.mp4；只有 exports/、export/、final/、01_可交付视频/ 和 00-交付上传/ 下的短剧视频按正式交付检查，'
+        + '00-交付上传/ 只放与归档成片字节一致的上传副本。请先把临时文件归集到该位置：运行 drama_render stage_delivery 复验同集成片、字幕、时间线和草稿，再交付工具返回的 candidate 视频。')
     }
     const episodeDir = dirname(dirname(selected)), receiptPath = resolve(episodeDir, RECEIPT)
     if (!(await optionalFile(receiptPath))) throw Error('short_drama_delivery_unstaged: 本集缺少成片与草稿回执，请先完成 stage_delivery。')
