@@ -16,7 +16,7 @@ const { outputFiles } = await build({
   stdin: {
     contents: [
       "export { TeamSidebar } from './src/client/sidebar.js'",
-      "export { ContextMenu } from './src/client/context-menu.js'",
+      "export { ContextMenu, answersQuestion, CONFIRM_DELAY_MS } from './src/client/context-menu.js'",
       "export { BotAvatar } from './src/client/mark.js'",
       "export { SHELL_CSS } from './src/client/styles.js'",
     ].join('\n'),
@@ -40,7 +40,7 @@ runInNewContext(outputFiles[0].text, {
   window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
 })
-const { TeamSidebar, ContextMenu, BotAvatar, SHELL_CSS } = module.exports
+const { TeamSidebar, ContextMenu, BotAvatar, SHELL_CSS, answersQuestion, CONFIRM_DELAY_MS } = module.exports
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -292,9 +292,22 @@ test('the Delete item keeps its key during confirmation and asks again in a reop
     fresh.props.onClick()
     assert.deepEqual(calls, [])
     const [ready] = deletions(reopened)
-    ready.props.onClick()
+    // The second click of a double-click on Delete lands on the question: it does nothing.
+    ready.props.onClick({ detail: 2 })
+    assert.deepEqual(calls, [])
+    ready.props.onClick({ detail: 1 })
     assert.deepEqual(calls, ['close', ['delete', 'writer']])
   } finally { react.useState = useState }
+})
+
+// A double-click on Delete must not answer the question its first click raised in the same
+// place: a click that soon after, or the second of a double-click, does nothing.
+test('the Delete question takes no click right after it appears, nor a double-click\'s second', () => {
+  assert.ok(CONFIRM_DELAY_MS >= 300)
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS - 1, 1), false)
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 2), false)
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 1), true)
+  assert.equal(answersQuestion(1000, 5000), true)
 })
 
 test('a section\'s add list leaves every Main Bot out', () => {

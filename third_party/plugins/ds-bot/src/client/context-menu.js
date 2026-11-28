@@ -29,6 +29,18 @@ function sectionMoveItems(entry, roster, actions) {
   ].filter(Boolean)
 }
 
+// Muse: the question Delete turns into takes no click this soon after it appears, nor the
+// second click of a double-click: a double-click on Delete would otherwise answer it.
+export const CONFIRM_DELAY_MS = 350
+/**
+ * Whether a click answers the Delete question.
+ * @param {number} askedAt - when the question appeared (ms)
+ * @param {number} now - when the click came (ms)
+ * @param {number} clicks - the click's count in a row (`event.detail`)
+ * @returns {boolean}
+ */
+export const answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS
+
 export function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   useEscape(() => actions.closeMenu())
   const ref = useRef(null)
@@ -44,6 +56,7 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
   // Muse: Delete on a Bot asks once: the first press turns the item into the question.
   const [confirmation, setConfirmation] = useState(null)
   const confirming = confirmation === menu && !leaving
+  const askedAt = useRef(0)
   const tick = useViewport()
   useLayoutEffect(() => {
     const box = ref.current?.getBoundingClientRect()
@@ -85,7 +98,14 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
       room ? [t('Delete group'), TrashIcon, () => actions.deleteRoom(menu.id), true] : null,
       bot && !isMainBot
         ? [confirming ? t('Delete {name}?', { name: bot.name }) : t('Delete'), TrashIcon,
-            confirming ? () => actions.deleteBot(bot.id) : () => setConfirmation(menu), true, false, !confirming, 'delete-bot']
+            confirming
+              ? (event) => {
+                  if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return undefined
+                  actions.closeMenu()
+                  return actions.deleteBot(bot.id)
+                }
+              : () => { askedAt.current = Date.now(); setConfirmation(menu) },
+            true, false, true, 'delete-bot']
         : null,
     ],
   ].map(group => group.filter(Boolean)).filter(group => group.length > 0)
@@ -96,7 +116,7 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
       group.map(([label, Icon, run, danger, checked, stay, itemKey]) => h('button', {
         key: itemKey ?? label, type: 'button', role: 'menuitem', disabled: leaving, className: danger ? 'bt-danger' : undefined,
         onKeyDown: itemKey === 'delete-bot' ? (event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault() } : undefined,
-        onClick: () => { if (!stay) actions.closeMenu(); void Promise.resolve(run()).catch(error => actions.reportError(error, 'menu')) },
+        onClick: (event) => { if (!stay) actions.closeMenu(); void Promise.resolve(run(event)).catch(error => actions.reportError(error, 'menu')) },
       }, h(Icon), h('span', { className: 'bt-menu-label' }, label), checked ? h('span', { className: 'bt-menu-check' }, h(CheckIcon)) : null)))))
 }
 

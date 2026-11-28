@@ -46451,6 +46451,8 @@ function sectionMoveItems(entry, roster, actions) {
     }]
   ].filter(Boolean);
 }
+var CONFIRM_DELAY_MS = 350;
+var answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
 function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   useEscape(() => actions.closeMenu());
   const ref = (0, import_react79.useRef)(null);
@@ -46472,6 +46474,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   const [place, setPlace] = (0, import_react79.useState)({ left: menu.x, top: menu.y });
   const [confirmation, setConfirmation] = (0, import_react79.useState)(null);
   const confirming = confirmation === menu && !leaving;
+  const askedAt = (0, import_react79.useRef)(0);
   const tick = useViewport();
   (0, import_react79.useLayoutEffect)(() => {
     const box = ref.current?.getBoundingClientRect();
@@ -46510,10 +46513,17 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
       bot && !isMainBot ? [
         confirming ? t("Delete {name}?", { name: bot.name }) : t("Delete"),
         TrashIcon,
-        confirming ? () => actions.deleteBot(bot.id) : () => setConfirmation(menu),
+        confirming ? (event) => {
+          if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return void 0;
+          actions.closeMenu();
+          return actions.deleteBot(bot.id);
+        } : () => {
+          askedAt.current = Date.now();
+          setConfirmation(menu);
+        },
         true,
         false,
-        !confirming,
+        true,
         "delete-bot"
       ] : null
     ]
@@ -46535,9 +46545,9 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         onKeyDown: itemKey === "delete-bot" ? (event) => {
           if (event.key === "Enter" && event.repeat) event.preventDefault();
         } : void 0,
-        onClick: () => {
+        onClick: (event) => {
           if (!stay) actions.closeMenu();
-          void Promise.resolve(run2()).catch((error) => actions.reportError(error, "menu"));
+          void Promise.resolve(run2(event)).catch((error) => actions.reportError(error, "menu"));
         }
       }, (0, import_react79.createElement)(Icon), (0, import_react79.createElement)("span", { className: "bt-menu-label" }, label), checked ? (0, import_react79.createElement)("span", { className: "bt-menu-check" }, (0, import_react79.createElement)(CheckIcon)) : null))
     ))
