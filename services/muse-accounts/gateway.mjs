@@ -622,7 +622,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const flashRouting=await openDeepSeekFlashRouting({configFile:process.env.MUSE_DEEPSEEK_FLASH_ROUTING,
   affinityFile:join(dirname(accountFile),'deepseek-flash-affinity.json'),globalModels});
  const modelUsage=await openModelUsage(process.env.MUSE_MODEL_USAGE_FILE??join(dirname(accountFile),'model-usage','requests.sqlite'));
- // Generation relay and quota stop: the stop list also guards the Desktop model relay; any generation failure at startup leaves the gateway running with `/api/muse/gen/*` answering 503.
+ // Generation relay and quota stop: the stop list guards generation submits only (chat never checks it); any generation failure at startup leaves the gateway running with `/api/muse/gen/*` answering 503.
  const genAccess=resolveGenAccessOptions(process.env);
  const quotaStop=createStopList({file:genAccess.blockedFile,staleOpen:genAccess.staleOpen}),genViewers=createViewers({file:genAccess.viewersFile});
  let genRelay;

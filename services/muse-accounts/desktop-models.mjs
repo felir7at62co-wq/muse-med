@@ -61,7 +61,7 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
 }
 
 /** Own model requests by login session so logout, account revocation and expiry cancel them.
- * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock, optional synchronous metadata sink and optional quota stop list (`check(accountId)` resolving `{reason}` for a stopped account).
+ * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock and optional synchronous metadata sink. Chat checks no quota stop list.
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */

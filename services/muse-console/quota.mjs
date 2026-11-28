@@ -2,7 +2,7 @@
  * Monthly quotas per person: one amount in fen for paid generation (images, upscale and erase, video). Chat is not
  * charged and has no limit (owner 11-28); its use is shown in tokens on the usage pages.
  *
- * Owner rule (2026-11-26): when a person's quota is used up the gateway stops their model, image and video requests
+ * Owner rule (2026-11-26): when a person's quota is used up the gateway stops their image, upscale, erase and video submits
  * until the owner or a full administrator raises it; before that, reminders go to the person, their lead and the
  * owner. The console computes usage every minute and writes the stop list the gateway reads (`stopListDocument`);
  * the gateway refuses with 402 `quota_exhausted`. No quota set means no limit. Amounts are fen (integers).

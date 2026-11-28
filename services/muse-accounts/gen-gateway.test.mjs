@@ -24,8 +24,10 @@ const chat=(base,token)=>fetch(base+'/api/desktop-models/studio/chat/completions
 
 test('chat is unlimited: an account on the quota stop list still reaches the supplier through the Desktop relay',async t=>{
  let forwarded=0;
- const {base,login}=await start(t,{modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
+ const quotaStop={check:async id=>stopped.has(id)?{reason:'你本月的生成额度 ¥10 已用完（已用 ¥12），生图、生视频先停，聊天照常'}:null},stopped=new Set();
+ const {base,store,login}=await start(t,{quotaStop,modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
  const blocked=await login('blocked'),editor=await login('editor');
+ stopped.add(store.list().find(account=>account.username==='blocked').id);
  assert.equal((await chat(base,blocked)).status,200);assert.equal(forwarded,1);
  assert.equal((await chat(base,editor)).status,200);assert.equal(forwarded,2);
  const providers=await fetch(base+'/api/desktop-models/providers',{headers:{authorization:'Bearer '+blocked}});

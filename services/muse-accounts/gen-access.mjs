@@ -1,4 +1,4 @@
-/** Quota stop list and record viewers for the generation relay and the model relays: two small files the console writes, reread by mtime at most every 30 s and held in memory. */
+/** Quota stop list and record viewers for the generation relay: two small files the console writes, reread by mtime at most every 30 s and held in memory. */
 import {stat,readFile} from 'node:fs/promises';
 
 /** 402 `quota_exhausted` text when the stop list gives no reason or amounts. */

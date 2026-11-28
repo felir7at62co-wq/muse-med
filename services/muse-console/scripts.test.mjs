@@ -227,7 +227,9 @@ test('an unchanged library is not read again on the next pass',()=>{
  const {dir,db}=store(),root=tmp();
  try{
   mkdirSync(join(root,'甲'));writeFileSync(join(root,'甲','README.md'),'# 甲\n');writeFileSync(join(root,'甲','第1集.md'),'一');
-  utimesSync(join(root,'甲','第1集.md'),new Date(1_700_000_000_123.7),new Date(1_700_000_000_123.7));
+  // Numeric seconds keep the sub-millisecond part a Date would drop; the folder and its files all get the same fractional time.
+  const fractional=1_900_000_000.1234567;
+  for(const path of [join(root,'甲','README.md'),join(root,'甲','第1集.md'),join(root,'甲')])utimesSync(path,fractional,fractional);
   assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,1);
   assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,0,'a fractional file time does not count as a change');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
