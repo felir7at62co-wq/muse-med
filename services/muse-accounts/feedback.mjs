@@ -105,19 +105,27 @@ export async function openFeedback(root){
    await mkdir(staging,{mode:0o700});try{for(const file of files)await writeFile(join(staging,file.meta.file),file.data,{flag:'wx',mode:0o600});await writeFile(join(staging,'record.json'),JSON.stringify(item),{flag:'wx',mode:0o600});await rename(staging,target);}catch(error){await rm(staging,{recursive:true,force:true});throw error;}
    records.set(id,item);if(requestId!==undefined)requests.set(requestKey(actor.id,requestId),id);return structuredClone(item);
   }),
-  update:(actor,id,input)=>serial(async()=>{
+  /** Set status and reply under a revision check, as an administrator.
+   * @param {object} actor Administrator.
+   * @param {string} id Feedback identifier.
+   * @param {object} input `{status, reply, revision}`.
+   * @param {{via?:'muse'}} [options] `via: 'muse'` marks the history entry as made through Muse.
+   * @returns {Promise<object>} The committed feedback.
+   */
+  update:(actor,id,input,{via}={})=>serial(async()=>{
    if(!actor.admin)fail('仅管理员可处理意见',403);const item=get(actor,id);if(input?.revision!==item.revision)fail('意见已变化，请刷新重试',409);
    if(!states.has(input.status)||typeof(input.reply??'')!=='string'||(input.reply??'').length>2000)fail('处理状态或回复无效');if(item.history.length>=200)fail('处理记录已达上限');
-   item.status=input.status;item.reply=input.reply??'';item.updatedAt=new Date().toISOString();item.revision++;if(!['resolved','closed'].includes(item.status))delete item.archivedAt;item.history.push({at:item.updatedAt,by:actor.username,status:item.status,reply:item.reply});
+   item.status=input.status;item.reply=input.reply??'';item.updatedAt=new Date().toISOString();item.revision++;if(!['resolved','closed'].includes(item.status))delete item.archivedAt;item.history.push({at:item.updatedAt,by:actor.username,status:item.status,reply:item.reply,...via==='muse'?{via}:{}});
    return save(item);
   }),
   /** Archive only completed feedback; revision checks preserve intervening administrator edits.
    * @param {object} actor Administrator.
    * @param {string} id Feedback identifier.
    * @param {object} input Expected revision and desired archived boolean.
+   * @param {{via?:'muse'}} [options] `via: 'muse'` marks the history entry as made through Muse.
    * @returns {Promise<object>} The committed feedback, retaining its text and attachments.
    */
-  setArchived:(actor,id,input)=>serial(async()=>{
+  setArchived:(actor,id,input,{via}={})=>serial(async()=>{
    if(!actor.admin)fail('仅管理员可归档意见',403);const item=get(actor,id);
    if(input?.revision!==item.revision)fail('意见已变化，请刷新重试',409);
    if(typeof input.archived!=='boolean')fail('归档操作无效');
@@ -126,7 +134,7 @@ export async function openFeedback(root){
    if(item.history.length>=200)fail('处理记录已达上限');
    const at=new Date().toISOString();
    if(input.archived)item.archivedAt=at;else delete item.archivedAt;
-   item.updatedAt=at;item.revision++;item.history.push({at,by:actor.username,status:item.status,reply:item.reply,action:input.archived?'archive':'restore'});
+   item.updatedAt=at;item.revision++;item.history.push({at,by:actor.username,status:item.status,reply:item.reply,action:input.archived?'archive':'restore',...via==='muse'?{via}:{}});
    return save(item);
   }),
   attachment:async(actor,id,index)=>{const item=get(actor,id);if(!Number.isSafeInteger(index)||index<0||!item.attachments[index])fail('附件不存在',404);const meta=item.attachments[index];return {...meta,data:await readFile(join(root,id,meta.file))};},

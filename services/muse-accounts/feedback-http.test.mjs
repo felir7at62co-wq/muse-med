@@ -136,3 +136,37 @@ test('feedback HTTP rejects the retired inspection, duplicate and package operat
  ])assert.equal((await request(path,method,input)).status,405,path);
  assert.deepEqual(await (await request('/'+original.id)).json(),original);
 });
+test('a change the console makes for Muse is marked via muse in the history; nothing else is',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-feedback-via-http-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=await openStore(join(dir,'accounts'));
+ await store.create('admin','pw',{admin:true});await store.create('editor','pw');
+ const feedback=await openFeedback(join(dir,'feedback')),origin='https://muse.test';
+ const server=createAccountServer({store,feedback,publicOrigin:origin});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base='http://127.0.0.1:'+server.address().port,api=base+'/api/muse.feedback';
+ const login=async username=>(await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'}),redirect:'manual'})).headers.get('set-cookie').split(';')[0];
+ const admin=await login('admin'),editor=await login('editor');
+ const request=(cookie,suffix,method='GET',input,headers={})=>fetch(api+suffix,{method,headers:{origin,cookie,'content-type':'application/json',...headers},body:input===undefined?undefined:JSON.stringify(input)});
+ const created=await (await request(editor,'','POST',{title:'意见',body:'请处理',category:'bug'},{'x-muse-via':'muse'})).json();
+ assert.deepEqual(Object.keys(created.history[0]).sort(),['at','by','reply','status'],'a submission is never marked');
+ const viaMuse={'x-muse-via':'muse'};
+ const resolved=await (await request(admin,'/'+created.id,'PATCH',{status:'resolved',reply:'已修好',revision:1},viaMuse)).json();
+ assert.equal(resolved.history.at(-1).via,'muse');assert.equal(resolved.history.at(-1).by,'admin');
+ const archived=await (await request(admin,'/'+created.id+'/archive','POST',{revision:2,archived:true},viaMuse)).json();
+ assert.deepEqual([archived.history.at(-1).action,archived.history.at(-1).via],['archive','muse']);
+ // Any other value, a repeated header or an empty one is no mark; each round writes a new archive or restore entry.
+ for(const value of ['Muse','muse, muse','web','']){
+  const current=await (await request(admin,'/'+created.id)).json();
+  const next=await (await request(admin,'/'+created.id+'/archive','POST',{revision:current.revision,archived:!current.archivedAt},{'x-muse-via':value})).json();
+  assert.equal(next.revision,current.revision+1,'a new history entry was written');
+  assert.equal('via' in next.history.at(-1),false,JSON.stringify(value));
+ }
+ const web=await (await request(admin,'/'+created.id,'PATCH',{status:'closed',reply:'网页上关闭',revision:(await (await request(admin,'/'+created.id)).json()).revision})).json();
+ assert.equal('via' in web.history.at(-1),false,'a change made on the web page carries no via');
+ // The header grants nothing: a non-administrator is still refused.
+ assert.equal((await request(editor,'/'+created.id,'PATCH',{status:'new',reply:'',revision:web.revision},viaMuse)).status,403);
+ const exported=await (await request(admin,'/export')).json();
+ assert.deepEqual(exported.items[0].history.filter(entry=>entry.via).map(entry=>entry.action??'update'),['update','archive']);
+});

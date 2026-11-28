@@ -51,8 +51,10 @@ export async function feedbackRoute({req,res,path,actor,environment,feedback,rat
   let bytes=0;const chunks=[];for await(const chunk of req){bytes+=chunk.length;if(bytes>limit){send(413,{error:'提交内容过大'});return true;}chunks.push(chunk);}
   let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');}catch(error){reject('提交格式不正确');}
   if(!input||typeof input!=='object'||Array.isArray(input))reject('提交格式不正确');
-  if(archive)send(200,await feedback.setArchived(actor,match[1],input));
-  else send(create?201:200,create?await feedback.create(actor,input):await feedback.update(actor,match[1],input));
+  // The console adds `x-muse-via: muse` to the changes it makes for Muse; nginx removes the header from public requests. It marks history only.
+  const via=req.headers['x-muse-via']==='muse'?{via:'muse'}:{};
+  if(archive)send(200,await feedback.setArchived(actor,match[1],input,via));
+  else send(create?201:200,create?await feedback.create(actor,input):await feedback.update(actor,match[1],input,via));
  }catch(error){if(res.headersSent||res.destroyed)res.destroy();else send(error.status||500,{error:error.status?error.message:'意见保存或读取失败，请稍后重试'});}
  return true;
 }

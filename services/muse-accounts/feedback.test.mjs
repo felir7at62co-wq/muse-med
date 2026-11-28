@@ -163,3 +163,18 @@ test('an unreadable record file still stops opening the inbox',{skip:process.pla
  await chmod(file,0o000);
  try{await assert.rejects(openFeedback(root),error=>error.code==='EACCES');}finally{await chmod(file,0o600);}
 });
+test('the store marks a history entry via muse only when asked to',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-via-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=await openFeedback(root);
+ const item=await store.create(alice,{title:'意见',category:'bug',body:'内容'});
+ const marked=await store.update(admin,item.id,{status:'planned',reply:'排期',revision:1},{via:'muse'});
+ assert.equal(marked.history.at(-1).via,'muse');
+ const plain=await store.update(admin,item.id,{status:'resolved',reply:'好了',revision:2});
+ assert.equal('via' in plain.history.at(-1),false);
+ const other=await store.update(admin,item.id,{status:'closed',reply:'关闭',revision:3},{via:'web'});
+ assert.equal('via' in other.history.at(-1),false,'only muse is recorded');
+ const archived=await store.setArchived(admin,item.id,{revision:4,archived:true},{via:'muse'});
+ assert.deepEqual([archived.history.at(-1).action,archived.history.at(-1).via],['archive','muse']);
+ assert.equal((await (await openFeedback(root)).get(admin,item.id)).history.at(-1).via,'muse','kept on disk');
+});
