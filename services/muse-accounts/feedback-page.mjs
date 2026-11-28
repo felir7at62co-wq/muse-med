@@ -1,4 +1,5 @@
 /** Feedback inbox and its administrator controls share one responsive page. */
+import {siteNavigation} from './site-shell.mjs';
 const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
 /** Render the authenticated page; feedback content is loaded as text by the client.
@@ -10,7 +11,7 @@ export function feedbackPage(account,environment){
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>意见箱 · MUSE</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/feedback/style.css"><script src="/feedback/client.js" defer></script></head>
 <body class="site-body page-feedback feedback-app" data-admin="${account.admin?'true':'false'}">
 <a class="skip-link" href="#main-content">跳到意见列表</a>
-<header class="site-topbar feedback-header"><div class="site-topbar-inner"><a class="site-brand" href="/workbench" aria-label="Muse 首页"><span class="site-brand-mark" aria-hidden="true"><svg viewBox="0 0 100 100"><path fill="currentColor" d="M40.1 4.4l1.5-.4 1.9.1 5.2 1.1 1.9.9 13.2 14.9 17.1-.8 5.2 1.1 1.8.9 1.7 1.6.7 2.4-.4 1.9-9.7 23.6 5.6 23.7.1 1.9-.6 1.4-2.1 1.8-2.3.5-19.9-1.8-16.6 15.5-1.9 1-1.9.3-7-1.5-2.6-2.1-.9-2.4-2.8-24.1-16-13.6-1.1-1.5-.5-1.9.4-1.9 1.2-1.5 18.9-13.6 7.1-24.6 1-1.7z"/><g fill="#fff" transform="rotate(-10 60 51)"><rect x="50" y="44" width="7" height="19" rx="3.5"/><rect x="62" y="40" width="7" height="19" rx="3.5"/></g></svg></span><span>Muse<span class="site-brand-caption">创作工作台</span></span></a><nav class="site-navigation" aria-label="主导航"><a href="/workbench">工作台</a><a href="/computers">我的电脑</a><a href="/feedback" aria-current="page">意见箱</a><a href="/data/">数据站</a>${account.admin?'<a href="/admin">用户管理</a><a href="/admin/usage">Token 用量</a>':''}<a class="site-identity" href="/account">${escape(account.username)}${environment==='development'?' · 开发版':''}</a></nav></div></header>
+${siteNavigation({active:'feedback',username:account.username+(environment==='development'?' · 开发版':''),admin:account.admin===true})}
 <main id="main-content" class="site-main feedback-shell">
 <h1 class="page-heading">意见箱</h1>
 <form class="feedback-compose" id="feedback-form" method="post">

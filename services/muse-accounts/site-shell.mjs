@@ -1,15 +1,18 @@
 /** Shared document and navigation for the account website; caller-owned content stays escaped by its renderer. */
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-// Existing Muse Bot star, DS Bot / Fei2411 and contributors, Apache-2.0.
-const mark='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M40.1 4.4l1.5-.4 1.9.1 5.2 1.1 1.9.9 13.2 14.9 17.1-.8 5.2 1.1 1.8.9 1.7 1.6.7 2.4-.4 1.9-9.7 23.6 5.6 23.7.1 1.9-.6 1.4-2.1 1.8-2.3.5-19.9-1.8-16.6 15.5-1.9 1-1.9.3-7-1.5-2.6-2.1-.9-2.4-2.8-24.1-16-13.6-1.1-1.5-.5-1.9.4-1.9 1.2-1.5 18.9-13.6 7.1-24.6 1-1.7z"/><g fill="#fff" transform="rotate(-10 60 51)"><rect x="50" y="44" width="7" height="19" rx="3.5"/><rect x="62" y="40" width="7" height="19" rx="3.5"/></g></svg>';
+// The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png served at /assets/muse-logo.png; never redrawn
+// or recoloured. The console (/console) shows the same image.
+const mark='<img class="site-brand-mark" src="/assets/muse-logo.png" alt="" width="22" height="22">';
 
 /** Render navigation without advertising administrator operations to ordinary users.
  * @param {object} options Known page identifier, account label and administrator visibility.
  * @returns {string} Escaped same-origin navigation HTML.
  */
 export function siteNavigation({active='',username='',admin=false,auth=false}={}){
- const links=[['workbench','/workbench','工作台'],['computers','/computers','我的电脑'],['feedback','/feedback','意见箱'],['data','/data/','数据站'],...(admin?[['users','/admin','用户管理'],['usage','/admin/usage','Token 用量']]:[])];
- return `<header class="site-topbar${auth?' site-topbar-auth':''}"><div class="site-topbar-inner"><a class="site-brand" href="${auth?'/login':'/workbench'}" aria-label="Muse 首页"><span class="site-brand-mark">${mark}</span><span>Muse<span class="site-brand-caption">创作工作台</span></span></a>${auth?'<span class="site-auth-caption">让灵感成形，让故事发生</span>':`<nav class="site-navigation" aria-label="主导航">${links.map(([id,href,label])=>`<a href="${href}"${active===id?' aria-current="page"':''}>${label}</a>`).join('')}<a class="site-identity" href="/account"${active==='account'?' aria-current="page"':''}>${escape(username||'我的账户')}</a></nav>`}</div></header>`;
+ // The same structure as the console: the console itself, the computers to operate remotely, the data station until it
+ // joins the console, and account management for administrators. Usage, records and feedback live in the console.
+ const links=[['console','/console/','管理台'],['computers','/computers','我的电脑'],['data','/data/','数据站'],...(admin?[['users','/admin','用户管理']]:[])];
+ return `<header class="site-topbar${auth?' site-topbar-auth':''}"><div class="site-topbar-inner"><a class="site-brand" href="${auth?'/login':'/console/'}" aria-label="Muse 首页">${mark}<span>Muse</span></a>${auth?'<span class="site-auth-caption">让灵感成形，让故事发生</span>':`<nav class="site-navigation" aria-label="主导航">${links.map(([id,href,label])=>`<a href="${href}"${active===id?' aria-current="page"':''}>${label}</a>`).join('')}<a class="site-identity" href="/account"${active==='account'?' aria-current="page"':''}>${escape(username||'我的账户')}</a></nav>`}</div></header>`;
 }
 
 /** Wrap already escaped page content in the website's shared shell and same-origin assets.

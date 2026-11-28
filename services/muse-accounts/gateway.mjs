@@ -188,6 +188,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(await desktopLogin.handle(req,res,path))return;
   if(asrStorage&&await asrStorage.handle(req,res))return;
   if(!mount&&await marketRoute(req,res,{market,path,currentSession:()=>session(req),originOK:required=>originOK(req,required),rate:limit=>rate(req,'market',limit),store,reply,admissionStopped}))return;
+  // The formal Muse spider for the site header, a byte copy of apps/web/public/muse-med-logo.png.
+  if(path==='/assets/muse-logo.png'&&['GET','HEAD'].includes(req.method)){const content=await readFile(new URL('./assets/muse-logo.png',import.meta.url));reply(res,200,req.method==='HEAD'?'':content,{'content-type':'image/png','content-length':String(content.byteLength),'cache-control':'public, max-age=86400'});return;}
   if(['/assets/admin-accounts.css','/assets/site-shell.css'].includes(path)){
    if(!['GET','HEAD'].includes(req.method)){reply(res,405,'',{allow:'GET, HEAD'});return;}
    const content=await readFile(new URL(path.endsWith('site-shell.css')?'./site-shell.css':'./admin-accounts.css',import.meta.url));
