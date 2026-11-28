@@ -250,6 +250,8 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // A person's 定稿 on the web: who and when. The transcription folder never lowers a status set this way.
  for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER'],['parent_inferred','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // Who is working on it: one person at a time, set by claiming it or by a lead, administrator or the owner.
+ for(const [column,type] of [['claim_account','TEXT'],['claim_at','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode
  // orders that differ from the version before it (JSON array; null for a first version).
  const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
@@ -370,15 +372,78 @@ const officialOf=(row,links)=>row.kind&&row.kind!=='transcribe'?null:links.byKey
  * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>,all?:boolean,mine?:string}} [options] `status` filters by `stateOf` ('final','adapting','transcribing','checking','missing'); `mine` keeps the scripts that account made or saved a version of; `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
  * @returns {{rows:object[],next:string|null}} Rows with `state`, `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine}={}){
+/** Who is working on a script: the account and when it was claimed, or null. */
+export const claimOf=row=>row?.claim_account?{account:row.claim_account,at:row.claim_at??null}:null;
+const claimFail=(code,claim)=>Object.assign(Error(code),{status:409,claim});
+/**
+ * Refuses a write to a script another account is working on.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @param {string} account Who is writing.
+ * @param {{force?:boolean}} [options] `force` lets a lead, administrator or the owner write anyway.
+ * @returns {{account:string,at:number|null}|null} The claim, or null when the script is free.
+ */
+export function assertClaimedByMe(db,id,account,{force=false}={}){
+ const row=db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id),claim=claimOf(row);
+ if(claim&&claim.account!==account&&!force)throw claimFail('claimed_by_other',claim);
+ return claim;
+}
+/**
+ * Claim a script for the person who will work on it; one claim at a time.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number}} input Script, the person claiming it and the time.
+ * @returns {{changed:boolean,claim:object}} The claim as it stands afterwards.
+ */
+export function claimScript(db,{id,account,now}){
+ const row=db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id);
+ if(!row)throw Object.assign(Error('script_not_found'),{status:404});
+ const claim=claimOf(row);
+ if(claim&&claim.account!==account)throw claimFail('claimed_by_other',claim);
+ if(claim)return {changed:false,claim};
+ db.prepare('UPDATE scripts SET claim_account=?,claim_at=? WHERE id=?').run(account,now,id);
+ return {changed:true,claim:{account,at:now}};
+}
+/**
+ * Give a script up, or take it away from the person who had it.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number,force?:boolean}} input Script, who is releasing and the time; `force` releases someone else's claim.
+ * @returns {{changed:boolean,claim:object|null}} The claim before, null when there was none.
+ */
+export function releaseClaim(db,{id,account,force=false}){
+ const row=db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id);
+ if(!row)throw Object.assign(Error('script_not_found'),{status:404});
+ const claim=claimOf(row);
+ if(!claim)return {changed:false,claim:null};
+ if(claim.account!==account&&!force)throw claimFail('claimed_by_other',claim);
+ db.prepare('UPDATE scripts SET claim_account=NULL,claim_at=NULL WHERE id=?').run(id);
+ return {changed:true,claim};
+}
+/**
+ * Give a script to another person, or clear it when `to` is null. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,to:string|null,now:number}} input Script, the account to claim it (null clears) and the time.
+ * @returns {{changed:boolean,claim:object|null}} The claim as it stands afterwards.
+ */
+export function assignClaim(db,{id,to,now}){
+ const row=db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id);
+ if(!row)throw Object.assign(Error('script_not_found'),{status:404});
+ const claim=claimOf(row);
+ if(to===null){if(!claim)return {changed:false,claim:null};db.prepare('UPDATE scripts SET claim_account=NULL,claim_at=NULL WHERE id=?').run(id);return {changed:true,claim:null};}
+ if(claim?.account===to)return {changed:false,claim};
+ db.prepare('UPDATE scripts SET claim_account=?,claim_at=? WHERE id=?').run(to,now,id);
+ return {changed:true,claim:{account:to,at:now}};
+}
+
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed}={}){
  const links=officials(db);
  const clauses=[],params=[];
  const states=new Set([status].flat().filter(Boolean));
  if(mine){clauses.push('(id IN (SELECT script_id FROM script_origin WHERE made_by_account=?) OR id IN (SELECT script_id FROM script_versions WHERE account=?))');params.push(mine,mine);}
+ if(claimed){clauses.push('claim_account=?');params.push(claimed);}
  if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
-  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
-  .filter(row=>(!states.size||states.has(row.state))&&(all||mine||row.officialId===null));
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,claim_account,claim_at,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOf(row),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .filter(row=>(!states.size||states.has(row.state))&&(all||mine||claimed||row.officialId===null));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>(b.kind==='shell')-(a.kind==='shell')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
@@ -417,7 +482,7 @@ export function getScript(db,id){
   ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
  const {origin:originRecord,lineage}=originRecordOf(db,script.id);
- return {script:{...script,state:stateOf(script),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
+ return {script:{...script,state:stateOf(script),claim:claimOf(script),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
 }
 
 /**
@@ -535,6 +600,7 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
   target=db.prepare('SELECT s.id,s.script_key,s.kind,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
   if(!canEditAny&&target.made_by_account!==account)throw Object.assign(Error('not_your_script'),{status:403});
+  assertClaimedByMe(db,target.id,account,{force:!!canEditAny});
  }
  let from=null;
  if(parent!==undefined&&parent!==null){
@@ -568,13 +634,14 @@ const fail=(code,status)=>Object.assign(Error(code),{status});
  * @param {{id:number,order:number,content:string,baseVersion:number,account:string,name:string,now:number}} edit Script, episode order, the new text (line breaks are stored as \n), the version the editor saw, and who saves it.
  * @returns {{version:number,created:boolean}} The current version afterwards and whether a version was added.
  */
-export function editEpisode(db,{id,order,content,baseVersion,account,name,now}){
+export function editEpisode(db,{id,order,content,baseVersion,account,name,now,force=false}){
  const text=String(content??'').replace(/\r\n?/g,'\n');
  if(!text.trim()||[...text].length>WEB_EPISODE_MAX)throw fail('invalid_content',400);
  db.exec('BEGIN IMMEDIATE');
  try{
   const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
   if(!script)throw fail('script_not_found',404);
+  assertClaimedByMe(db,id,account,{force});
   if(script.current_version!==baseVersion)throw fail('version_changed',409);
   const list=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(id,script.current_version).episodes_json);
   const at=list.findIndex(episode=>episode.order===order);
@@ -601,9 +668,10 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now}){
  * @param {{id:number,account:string,now:number,version:number}} input Script, who marks it, when, and the version shown.
  * @returns {{changed:boolean}} Whether the status changed.
  */
-export function finalizeScript(db,{id,account,now,version}){
+export function finalizeScript(db,{id,account,now,version,force=false}){
  const script=db.prepare('SELECT status,current_version FROM scripts WHERE id=?').get(id);
  if(!script)throw fail('script_not_found',404);
+ assertClaimedByMe(db,id,account,{force});
  if(script.current_version!==version)throw fail('version_changed',409);
  if(script.status==='final')return {changed:false};
  if(script.status==='missing')throw fail('not_finalizable',409);

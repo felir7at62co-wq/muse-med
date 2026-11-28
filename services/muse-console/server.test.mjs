@@ -640,3 +640,37 @@ test('用户管理 lists everyone with their role and department for the owner a
   assert.match(unset,/没分额度/,unset.includes('没有这样的账号')?'':'');
  }finally{await app.close();}
 });
+
+test('我的剧本: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本');
+  const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
+  assert.match(mine,/<h1>我的剧本<\/h1>/);assert.match(mine,/没有剧本/);
+  const page=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(page,/还没人认领/);assert.match(page,/action="\/console\/scripts\/1\/claim"[^]*?我来做/);
+  const claimed=await app.post('c','/console/scripts/1/claim',{});
+  assert.equal(claimed.status,303);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
+  assert.match(await (await app.get('c','/console/scripts?claimed=me')).text(),/<a href="\/console\/scripts\/1">/,'it is in 我的剧本');
+  const other=await app.post('d','/console/scripts/1/claim',{});
+  assert.equal(other.status,409,'someone else cannot take it');
+  assert.match(await (await app.get('d','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;/);
+  assert.equal((await app.post('d','/console/scripts/1/release',{})).status,403,'and cannot release it');
+  assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303,'its claimant can');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/还没人认领/);
+  assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u4'})).status,403,'a lead cannot hand it outside their group');
+  assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u3'})).status,303,'a lead gives it to a member');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
+  assert.equal((await app.post('c','/console/scripts/1/assign',{to:'u3'})).status,403,'only a lead or administrator hands it on');
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:''})).status,303,'the owner clears it');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/还没人认领/);
+  // A web edit by someone other than the claimant is refused; the claimant edits.
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
+  assert.equal((await app.post('own','/console/scripts/1/episodes/1',{version:'1',content:'主人补的一集'})).status,303,'the owner writes over a claim');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,403,'a lead who does not see the script is refused');
+ }finally{await app.close();}
+});
