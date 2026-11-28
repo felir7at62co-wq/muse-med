@@ -38,6 +38,7 @@ import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
+import { mountMuseShellUploadTool } from './shell-upload.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { bindUrlHost, normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
@@ -232,7 +233,7 @@ export interface Config {
   readonly generationRecords: boolean
   /**
    * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
-   * `drama_spend_query`, `drama_script_search` and `drama_script_download` tools. Tokens stay on the gateway.
+   * `drama_spend_query`, `drama_script_search`, `drama_script_download` and `drama_shell_upload` tools. Tokens stay on the gateway.
    */
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
@@ -251,6 +252,10 @@ export interface Config {
   readonly connectorMaxScriptFiles: number
   /** Deadline for downloading one script file. */
   readonly connectorDownloadTimeoutMs: number
+  /** Parts of one large file that `drama_shell_upload` sends to storage at once. */
+  readonly connectorUploadPartConcurrency: number
+  /** Deadline of one `drama_shell_upload` PUT to storage: a whole small file or one 5 MiB part. */
+  readonly connectorUploadPutTimeoutMs: number
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */
@@ -360,6 +365,8 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   connectorMaxScriptBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(52_428_800),
   connectorMaxScriptFiles: Schema.number().step(1).min(1).max(2000).default(300),
   connectorDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(300_000),
+  connectorUploadPartConcurrency: Schema.number().step(1).min(1).max(8).default(3),
+  connectorUploadPutTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(600_000),
   administrators: Schema.boolean().default(true),
   maskSignInToken: Schema.boolean().default(true),
   maskCredentialRefs: Schema.array(Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u)).default([]),
@@ -589,6 +596,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseConnectorTools(ctx, spend, client, {
       scriptDirectory: config.connectorScriptDirectory, maxScriptBytes: config.connectorMaxScriptBytes,
       maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs })
+    mountMuseShellUploadTool(ctx, client,
+      { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs })
     connectors = client
   }
   let administrators: MuseAdministratorsClient | undefined

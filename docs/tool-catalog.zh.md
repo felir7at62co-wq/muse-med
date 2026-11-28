@@ -19,7 +19,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search 与 data_station_requeue 所需的账号源站数据站、drama_spend_query、drama_script_search 与 drama_script_download 所需的、在管理台网页上存好的连接器 token | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写） | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。 |
+| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search 与 data_station_requeue 所需的账号源站数据站、drama_spend_query、drama_script_search、drama_script_download 与 drama_shell_upload 所需的、在管理台网页上存好的连接器 token、drama_shell_upload 所需的主人确认卡 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写）、drama_shell_upload 建的剧壳剧目和文件、上传文件夹里的 .剧壳上传.json 上传记录 | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，在这个人自己的剧壳组里建剧（或往本组的一部剧里加文件），文件直接传到剧壳的存储，按文件夹里的记录续传，从不删除。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -220,6 +220,52 @@
 
 来源：[`packages/host/muse-account/src/connector-tools.ts`](../packages/host/muse-account/src/connector-tools.ts)
 
+### `drama_shell_upload`
+
+把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧（或往本组已有的一部里加文件），再按类型传文件。成片 mp4/mov（集数从文件名里取，如「第3集.mp4」「03.mp4」）、剧本 docx/doc/txt、字幕 srt、海报 jpg/png/webp（文件名含「主角」的算主角图）、文件名含「高光」的视频算高光；别的文件不传。上传前在卡片上请用户确认一次：剧名、集数、各类文件数、剧壳里的组（只能是用户自己的组）、总大小。dry_run 只列计划不问也不传。文件直接从这台电脑传到剧壳的存储；已经在剧壳里的同名同内容文件不重传；中断后再调一次会接着传，不会重复建剧。不能删除或改剧壳里的任何东西。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "folder": {
+      "type": "string",
+      "description": "工作区里的文件夹路径，里面放这部剧要传的文件（可以有一两层子文件夹）。"
+    },
+    "title": {
+      "type": "string",
+      "description": "剧名；不填就用文件夹名（续传时用第一次的剧名）。"
+    },
+    "episodes": {
+      "type": "integer",
+      "description": "全剧集数；不填就按成片的最大集数算。"
+    },
+    "drama_type": {
+      "type": "string",
+      "description": "新建时的类型：live_comic 真人漫剧（默认），anime 动漫剧目，digital_human 数字真人。",
+      "enum": [
+        "live_comic",
+        "anime",
+        "digital_human"
+      ]
+    },
+    "drama_id": {
+      "type": "string",
+      "description": "往剧壳里本组已有的一部剧里加文件时填它的编号；不填就新建（续传时自动用上次建的那部）。"
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "true 只列出会传什么，不问也不传。"
+    }
+  },
+  "required": [
+    "folder"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse-account/src/shell-upload.ts)
+
 ### `drama_spend_query`
 
 查剧目投放消耗（连接器「消耗」，数据来自 nexus 后台的短剧消耗，用用户自己在网页上存的 token，只返回这个 token 查得到的数）。微信系 = 视频号端、视频号付费、视频号官小、腾讯ADQ，受众是下沉熟龄男女；巨量 = 抖音，受众是全年龄段。返回这段时间的总消耗、两组和五个渠道的合计、按剧目类型的合计、每天一条（今天是盘中数，标 intraday）、按消耗排的前 N 部剧，以及 notes 和 freshness：几点取的、哪几天没读到、明细和汇总对不对得上、下一步可以做什么。默认近 7 天、全部渠道、20 部；drama 按剧名筛，type 只看一种剧目类型，daily 填一部剧的准确剧名拿它每天的数。第一次查长时间段要逐天读，会慢一些。只读。
@@ -385,7 +431,7 @@
 
 来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。
+Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，在这个人自己的剧壳组里建剧（或往本组的一部剧里加文件），文件直接传到剧壳的存储，按文件夹里的记录续传，从不删除。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

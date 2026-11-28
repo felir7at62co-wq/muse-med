@@ -3014,7 +3014,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:69`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:71`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3183,7 +3183,7 @@ export interface Config {
   readonly generationRecords: boolean
   /**
    * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
-   * `drama_spend_query`, `drama_script_search` and `drama_script_download` tools. Tokens stay on the gateway.
+   * `drama_spend_query`, `drama_script_search`, `drama_script_download` and `drama_shell_upload` tools. Tokens stay on the gateway.
    */
   readonly connectors: boolean
   /** Deadline for one connector read and its complete reply. */
@@ -3202,6 +3202,10 @@ export interface Config {
   readonly connectorMaxScriptFiles: number
   /** Deadline for downloading one script file. */
   readonly connectorDownloadTimeoutMs: number
+  /** Parts of one large file that `drama_shell_upload` sends to storage at once. */
+  readonly connectorUploadPartConcurrency: number
+  /** Deadline of one `drama_shell_upload` PUT to storage: a whole small file or one 5 MiB part. */
+  readonly connectorUploadPutTimeoutMs: number
   /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
   readonly administrators: boolean
   /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */

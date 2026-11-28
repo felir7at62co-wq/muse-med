@@ -1,6 +1,8 @@
 /**
- * Connector reads through the company gateway: 消耗 (nexus drama ad spend) and 剧壳 (the Jubian drama-shell library).
- * Each person saves their own connector token on the web console; the gateway keeps it encrypted, attaches it to the
+ * Connector calls through the company gateway: 消耗 (nexus drama ad spend) and 剧壳 (the Jubian drama-shell library),
+ * including the control calls of a 剧壳 upload (create a drama, presign, register, multipart); file bytes go from this
+ * computer straight to the signed storage address, never through the gateway. Each person saves their own connector
+ * token on the web console; the gateway keeps it encrypted, attaches it to the
  * upstream call and records the call. This client only carries the signed-in Muse login, so the desktop never holds
  * a connector token and no reply carries one.
  */
@@ -13,7 +15,8 @@ export const MUSE_CONNECTORS = ['nexus', 'drama-shell'] as const
 /** One connector id. */
 export type MuseConnectorId = typeof MUSE_CONNECTORS[number]
 
-/** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. */
+/** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. `forbidden` also
+ * answers a write to a 剧壳 drama of another group. */
 export type MuseConnectorFailure =
   | 'sign-in-required' | 'not-connected' | 'expired' | 'not-configured' | 'upstream-failed' | 'rate-limited'
   | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable'
@@ -59,6 +62,17 @@ const search = z.object({ items: z.array(shellDrama).max(200), page: z.number().
 const script = z.object({ id, name: text(300), bytes: z.number().int().nonnegative().nullish(), episode: z.number().int().nullish() })
 const scripts = z.object({ items: z.array(script).max(2000) })
 const link = z.object({ url: z.url().max(8192), expires_at: instant })
+const shellMe = z.object({ name: text(100).nullable(), group: text(200).nullable() })
+const shellDramaInfo = z.object({ id, title: text(300), episodes: z.number().int().nonnegative().nullable(), can_manage: z.boolean(),
+  group: text(200).nullable(), status: text(40).nullable() })
+const shellFile = z.object({ id, name: text(300), resource_type: text(40), episode: z.number().int().nullable(),
+  bytes: z.number().int().nonnegative().nullable(),
+  md5: text(64).nullable(), status: text(40).nullable() })
+const shellFiles = z.object({ items: z.array(shellFile).max(5000) })
+const presigned = z.object({ upload_url: z.url().max(8192).nullable(), headers: z.record(z.string(), text(1000)), object_key: text(1000),
+  demo: z.boolean() })
+const instantAnswer = z.object({ hit: z.boolean(), file: shellFile.nullable() })
+const multipart = z.object({ object_key: text(1000), upload_id: text(1000), part_urls: z.array(z.url().max(8192)).min(1).max(10000) })
 
 /** One connector's state for this person. */
 export type MuseConnectorState = z.infer<typeof state>
@@ -72,6 +86,28 @@ export type MuseShellSearch = z.infer<typeof search>
 export type MuseShellScripts = z.infer<typeof scripts>
 /** A signed link to one script file. */
 export type MuseShellLink = z.infer<typeof link>
+/** The signed-in person in 剧壳: name and group. */
+export type MuseShellMe = z.infer<typeof shellMe>
+/** One 剧壳 drama as the upload routes describe it. */
+export type MuseShellDramaInfo = z.infer<typeof shellDramaInfo>
+/** One file of a 剧壳 drama. */
+export type MuseShellFile = z.infer<typeof shellFile>
+/** A signed address to PUT one small file to, with the headers 剧壳 asks for. */
+export type MuseShellPresigned = z.infer<typeof presigned>
+/** A started multipart upload with one signed address per part. */
+export type MuseShellMultipart = z.infer<typeof multipart>
+/** Fields of a new 剧壳 drama. */
+export interface MuseShellNewDrama { readonly title: string; readonly episode_count: number; readonly drama_type?: 'anime' | 'live_comic' | 'digital_human'; readonly market?: 'domestic' | 'overseas' }
+/** The name, kind and media type of a file about to be uploaded. */
+export interface MuseShellFileType { readonly file_name: string; readonly resource_type: string; readonly content_type: string }
+/** One uploaded file as 剧壳 registers it. */
+export interface MuseShellFileFields {
+  readonly file_name: string
+  readonly resource_type: string
+  readonly size: number
+  readonly file_md5: string
+  readonly episode_no?: number
+}
 
 const CODES: Record<string, MuseConnectorFailure> = {
   connector_expired: 'expired', connector_not_connected: 'not-connected', connector_upstream_failed: 'upstream-failed',
@@ -154,12 +190,105 @@ export class MuseConnectorClient {
     return await this.read(`/api/muse/connectors/drama-shell/files/${encodeURIComponent(fileId)}/url`, link)
   }
 
+  /** @returns The signed-in person's name and group in 剧壳. */
+  async shellMe(): Promise<MuseShellMe> {
+    return await this.read('/api/muse/connectors/drama-shell/me', shellMe)
+  }
+
+  /**
+   * Create a 剧壳 drama in the signed-in person's own group.
+   * @param drama - Title, episode count and kind.
+   * @returns The new drama.
+   */
+  async shellCreate(drama: MuseShellNewDrama): Promise<MuseShellDramaInfo> {
+    return await this.read('/api/muse/connectors/drama-shell/dramas', shellDramaInfo, drama)
+  }
+
+  /**
+   * @param dramaId - 剧壳 drama id.
+   * @returns The drama, with whether this person may add files to it.
+   */
+  async shellDrama(dramaId: string): Promise<MuseShellDramaInfo> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}`, shellDramaInfo)
+  }
+
+  /**
+   * @param dramaId - 剧壳 drama id.
+   * @returns Every file of the drama, of every kind.
+   */
+  async shellFiles(dramaId: string): Promise<MuseShellFile[]> {
+    return (await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files`, shellFiles)).items
+  }
+
+  /**
+   * Ask for a signed address to PUT one file of at most 5 MiB.
+   * @param dramaId - 剧壳 drama id.
+   * @param file - Name, kind and content type.
+   * @returns The address, its headers and the storage key to register.
+   */
+  async shellPresign(dramaId: string, file: MuseShellFileType): Promise<MuseShellPresigned> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files/presign`, presigned, file)
+  }
+
+  /**
+   * Register a file whose bytes were PUT to its signed address.
+   * @param dramaId - 剧壳 drama id.
+   * @param file - The storage key and the file's fields.
+   * @returns The registered file.
+   */
+  async shellRegister(dramaId: string, file: MuseShellFileFields & { object_key: string }): Promise<MuseShellFile> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files`, shellFile, file)
+  }
+
+  /**
+   * Register a file 剧壳 already holds with the same md5, without sending its bytes.
+   * @param dramaId - 剧壳 drama id.
+   * @param file - The file's fields.
+   * @returns Whether 剧壳 had it, and the registered file when it did.
+   */
+  async shellInstant(dramaId: string, file: MuseShellFileFields): Promise<z.infer<typeof instantAnswer>> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files/instant`, instantAnswer, file)
+  }
+
+  /**
+   * Start a multipart upload.
+   * @param dramaId - 剧壳 drama id.
+   * @param file - Name, kind, content type, part count and episode.
+   * @returns One signed address per part and the ids to complete or abort.
+   */
+  async shellMultipartInit(dramaId: string,
+    file: MuseShellFileType & { part_count: number; episode_no?: number }): Promise<MuseShellMultipart> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files/multipart/init`, multipart, file)
+  }
+
+  /**
+   * Finish a multipart upload and register the file.
+   * @param dramaId - 剧壳 drama id.
+   * @param file - The upload ids, each part's ETag and the file's fields.
+   * @returns The registered file.
+   */
+  async shellMultipartComplete(dramaId: string,
+    file: MuseShellFileFields & { object_key: string; upload_id: string; parts: Array<{ part_number: number; etag: string }> },
+  ): Promise<MuseShellFile> {
+    return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files/multipart/complete`, shellFile, file)
+  }
+
+  /**
+   * Give up a multipart upload.
+   * @param dramaId - 剧壳 drama id.
+   * @param upload - The upload ids.
+   */
+  async shellMultipartAbort(dramaId: string, upload: { object_key: string; upload_id: string }): Promise<void> {
+    await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files/multipart/abort`, z.object({ aborted: z.boolean() }), upload)
+  }
+
   /** Abort requests still running. */
   dispose(): void {
     this.stop.abort()
   }
 
-  private async read<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+  // A GET, or a POST of `body` as JSON when one is given.
+  private async read<T>(path: string, schema: z.ZodType<T>, body?: object): Promise<T> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConnectorError('unavailable') }
@@ -169,7 +298,8 @@ export class MuseConnectorClient {
     try {
       response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
         redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
-        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json' },
+        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
+        ...body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) },
       })
     } catch (_error) {
       throw new MuseConnectorError(timeout.aborted ? 'timeout' : 'unavailable')

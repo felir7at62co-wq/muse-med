@@ -15,7 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_search and data_station_requeue`, `connector tokens saved on the web console for drama_spend_query, drama_script_search and drama_script_download` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. |
+| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_search and data_station_requeue`, `connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload`, `owner confirmation card for drama_shell_upload` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member`, `剧壳 dramas and files created by drama_shell_upload`, `.剧壳上传.json upload record in the uploaded folder` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama in the person's own 剧壳 group (or adds files to one of its dramas) after one owner confirmation card, sends file bytes straight to 剧壳 storage, resumes from its folder record and never deletes. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -216,6 +216,52 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
 
 Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/muse-account/src/connector-tools.ts)
 
+### `drama_shell_upload`
+
+把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧（或往本组已有的一部里加文件），再按类型传文件。成片 mp4/mov（集数从文件名里取，如「第3集.mp4」「03.mp4」）、剧本 docx/doc/txt、字幕 srt、海报 jpg/png/webp（文件名含「主角」的算主角图）、文件名含「高光」的视频算高光；别的文件不传。上传前在卡片上请用户确认一次：剧名、集数、各类文件数、剧壳里的组（只能是用户自己的组）、总大小。dry_run 只列计划不问也不传。文件直接从这台电脑传到剧壳的存储；已经在剧壳里的同名同内容文件不重传；中断后再调一次会接着传，不会重复建剧。不能删除或改剧壳里的任何东西。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "folder": {
+      "type": "string",
+      "description": "工作区里的文件夹路径，里面放这部剧要传的文件（可以有一两层子文件夹）。"
+    },
+    "title": {
+      "type": "string",
+      "description": "剧名；不填就用文件夹名（续传时用第一次的剧名）。"
+    },
+    "episodes": {
+      "type": "integer",
+      "description": "全剧集数；不填就按成片的最大集数算。"
+    },
+    "drama_type": {
+      "type": "string",
+      "description": "新建时的类型：live_comic 真人漫剧（默认），anime 动漫剧目，digital_human 数字真人。",
+      "enum": [
+        "live_comic",
+        "anime",
+        "digital_human"
+      ]
+    },
+    "drama_id": {
+      "type": "string",
+      "description": "往剧壳里本组已有的一部剧里加文件时填它的编号；不填就新建（续传时自动用上次建的那部）。"
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "true 只列出会传什么，不问也不传。"
+    }
+  },
+  "required": [
+    "folder"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse-account/src/shell-upload.ts)
+
 ### `drama_spend_query`
 
 查剧目投放消耗（连接器「消耗」，数据来自 nexus 后台的短剧消耗，用用户自己在网页上存的 token，只返回这个 token 查得到的数）。微信系 = 视频号端、视频号付费、视频号官小、腾讯ADQ，受众是下沉熟龄男女；巨量 = 抖音，受众是全年龄段。返回这段时间的总消耗、两组和五个渠道的合计、按剧目类型的合计、每天一条（今天是盘中数，标 intraday）、按消耗排的前 N 部剧，以及 notes 和 freshness：几点取的、哪几天没读到、明细和汇总对不对得上、下一步可以做什么。默认近 7 天、全部渠道、20 部；drama 按剧名筛，type 只看一种剧目类型，daily 填一部剧的准确剧名拿它每天的数。第一次查长时间段要逐天读，会慢一些。只读。
@@ -381,7 +427,7 @@ Submit a product problem or suggestion to the Muse feedback inbox when the user 
 
 Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results.
+Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station's whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama in the person's own 剧壳 group (or adds files to one of its dramas) after one owner confirmation card, sends file bytes straight to 剧壳 storage, resumes from its folder record and never deletes.
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

@@ -97,6 +97,7 @@ import { Config as MuseAccountConfig, mountMuseFeedbackTools, type MuseAccountSe
 import { mountMuseDouyinTools } from '../packages/host/muse-account/src/douyin-tools.ts'
 import { mountMuseDataTools } from '../packages/host/muse-account/src/data-tools.ts'
 import { mountMuseConnectorTools } from '../packages/host/muse-account/src/connector-tools.ts'
+import { mountMuseShellUploadTool } from '../packages/host/muse-account/src/shell-upload.ts'
 import * as ToolShotScript from '@deepseek-ai/dsh-tool-shot-script'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
 import SettingsForms from '@deepseek-ai/dsh-settings'
@@ -267,9 +268,10 @@ const TOOL_PACKAGES: ToolPackage[] = [
       drama_spend_query: 'packages/host/muse-account/src/connector-tools.ts',
       drama_script_search: 'packages/host/muse-account/src/connector-tools.ts',
       drama_script_download: 'packages/host/muse-account/src/connector-tools.ts',
+      drama_shell_upload: 'packages/host/muse-account/src/shell-upload.ts',
     },
-    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search and data_station_requeue', 'connector tokens saved on the web console for drama_spend_query, drama_script_search and drama_script_download'],
-    writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member'],
+    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_search and data_station_requeue', 'connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload'],
+    writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member', '剧壳 dramas and files created by drama_shell_upload', '.剧壳上传.json upload record in the uploaded folder'],
     mount(ctx) {
       // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
       const defaults = MuseAccountConfig({ baseUrl: 'https://muse.invalid' })
@@ -287,9 +289,13 @@ const TOOL_PACKAGES: ToolPackage[] = [
       mountMuseConnectorTools(ctx, { query: gateway }, { shellSearch: gateway, shellScripts: gateway, shellFileUrl: gateway },
         { scriptDirectory: defaults.connectorScriptDirectory, maxScriptBytes: defaults.connectorMaxScriptBytes,
           maxScriptFiles: defaults.connectorMaxScriptFiles, downloadTimeoutMs: defaults.connectorDownloadTimeoutMs })
+      mountMuseShellUploadTool(ctx, { shellMe: gateway, shellCreate: gateway, shellDrama: gateway, shellFiles: gateway,
+        shellPresign: gateway, shellRegister: gateway, shellInstant: gateway, shellMultipartInit: gateway,
+        shellMultipartComplete: gateway, shellMultipartAbort: gateway },
+      { partConcurrency: defaults.connectorUploadPartConcurrency, putTimeoutMs: defaults.connectorUploadPutTimeoutMs })
       return Promise.resolve()
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results.',
+    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_search and data_station_requeue are deferred too: the first searches the station\'s whole collection (全收录), the second puts a Hongguo drama back at the front of the transcription queue (立即转写), both as the signed-in member. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama in the person\'s own 剧壳 group (or adds files to one of its dramas) after one owner confirmation card, sends file bytes straight to 剧壳 storage, resumes from its folder record and never deletes.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
