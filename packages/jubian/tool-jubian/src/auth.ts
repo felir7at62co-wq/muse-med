@@ -10,7 +10,7 @@ class JubianAuthenticationCheckError extends HarnessError {
 
   constructor(error: JubianError) {
     const next = error.code === 'AUTHENTICATION_REQUIRED'
-      ? 'Check the credential used by Muse. Renew it in 设置 → 剧变 or the chat card if the server rejected it; website sign-in alone does not update that value.'
+      ? 'Check the credential used by Muse. Renew it there if the server rejected it; website sign-in alone does not update that value.'
       : error.code === 'PERMISSION_DENIED'
         ? 'Access was denied; this does not prove login expiry. Check account access before signing in again.'
         : 'This failure does not prove login expiry. Check the reported connection or response error; no generation was submitted.'
