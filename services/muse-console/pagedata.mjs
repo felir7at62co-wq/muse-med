@@ -33,7 +33,7 @@ function chatPeople(db,prices,range,accountIds){
  * The usage overview for owners, administrators and leads (a lead sees their members only).
  * @param {object} ctx Request context: records, prices, scope, names, now.
  * @param {URLSearchParams} params `range` today|7d|month|last, `kind` all|language|image|video.
- * @returns {object} Totals, daily series, people and models: chat in tokens (input plus output), paid generation in fen.
+ * @returns {object} Totals, daily series, people, departments and models: chat in tokens (input plus output), paid generation in fen.
  */
 export function usageData(ctx,params){
  if(ctx.scope.role==='member')throw fail('own_page_only',403);
@@ -49,13 +49,17 @@ export function usageData(ctx,params){
   return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),split,totalFen:split.image+split.video,
    tokens:wanted('language')?totalTokens(item.tokens):0,calls:item.calls,images:m.images,videos:m.videos,unpriced:m.unpriced};
  }).filter(row=>row.totalFen>0||row.tokens>0||row.images+row.videos>0).sort(kind==='language'?(a,b)=>b.tokens-a.tokens:(a,b)=>b.totalFen-a.totalFen||b.tokens-a.tokens);
+ // The same figures summed per department, for rankings by department.
+ const departments=[...rows.reduce((map,row)=>{const key=row.department||'—',item=map.get(key)??{department:key,people:0,tokens:0,calls:0,totalFen:0,images:0,videos:0,unpriced:0};
+  item.people++;item.tokens+=row.tokens;item.calls+=row.calls;item.totalFen+=row.totalFen;item.images+=row.images;item.videos+=row.videos;item.unpriced+=row.unpriced;return map.set(key,item);},new Map()).values()]
+  .sort(kind==='language'?(a,b)=>b.tokens-a.tokens:(a,b)=>b.totalFen-a.totalFen||b.tokens-a.tokens);
  const models=[...(wanted('language')?byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,tokens:totalTokens(item.tokens),count:item.requests,unit:'次'})):[]),
   ...mediaByModel(db,{...span,accountIds}).filter(item=>wanted(item.kind))].sort((a,b)=>(b.fen??0)-(a.fen??0)||(b.tokens??0)-(a.tokens??0)||b.count-a.count);
  const mediaTotals=[...media.values()].reduce((sum,item)=>({imageFen:sum.imageFen+item.imageFen,videoFen:sum.videoFen+item.videoFen,images:sum.images+item.images,videos:sum.videos+item.videos,unpriced:sum.unpriced+item.unpriced}),noMedia());
  const totals={tokens:chat.tokens,chatCalls:chat.requests,...mediaTotals,totalFen:(wanted('image')?mediaTotals.imageFen:0)+(wanted('video')?mediaTotals.videoFen:0)};
  const daily=mediaDaily(db,{...span,accountIds});
  const series=dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0}));
- return {range,ranges:USAGE_RANGES,kind,totals,series,people:rows,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
+ return {range,ranges:USAGE_RANGES,kind,totals,series,people:rows,departments,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
 }
 
 /**

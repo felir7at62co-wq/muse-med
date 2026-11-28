@@ -121,7 +121,7 @@ export function mediaByModel(db,{from,to,accountIds=null}){
 }
 
 /**
- * Today's spend without an approval card per person, in fen, for the owner's daily reminder: all language spend plus
+ * Today's paid generation without an approval card per person, in fen, for the owner's daily reminder (chat is not charged):
  * generation jobs the gateway marked as without a card.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {{from:number,to:number}} range Today.

@@ -158,6 +158,8 @@ test('chat is counted in tokens, never money; money and quota are paid generatio
   assert.equal(usage.totals.languageFen,undefined);assert.deepEqual(Object.keys(usage.totals.tokens).sort(),['cacheRead','input','output']);
   assert.equal(usage.totals.totalFen,usage.totals.imageFen+usage.totals.videoFen,'the money total is images and video only');
   assert.ok(usage.models.filter(item=>item.kind==='language').every(item=>item.fen===undefined&&typeof item.tokens==='number'));
+  const byDepartment=Object.fromEntries(usage.departments.map(item=>[item.department,item]));
+  assert.equal(byDepartment['一组'].totalFen,usage.people.filter(item=>item.department==='一组').reduce((sum,item)=>sum+item.totalFen,0),'departments sum their people');
   const person=await (await app.api('tok-c','person')).json();
   assert.equal(person.totals.languageFen,undefined);assert.ok('tokens' in person.totals);
   const records=await (await app.api('tok-own','records')).json();
