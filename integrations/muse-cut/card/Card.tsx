@@ -34,6 +34,8 @@ export interface CardHost {
   save?(cut: CutState): void
   /** Export the episode as a video with the subtitles and the watermark burned in. */
   export?(cut: CutState): void
+  /** Throw the saved cut of an episode away and start it again from the shots. */
+  reset?(episode: number): void
 }
 
 interface Commands {
@@ -166,6 +168,10 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
     return first === undefined || last === undefined ? [] : [{ cue, first, last }]
   })
   return <div className="ec-pane">
+    {episode.stale !== true ? null : <div className="ec-warn" role="alert">
+      <span>这一集的视频在剪辑之后变过了，剪辑可能对不上画面</span>
+      {host.reset === undefined ? null : <button type="button" className="ec-pill" onClick={() => { unsaved.current = undefined; host.reset?.(episode.number) }}>重新开始</button>}
+    </div>}
     <div className="ec-top"><h1>{`第 ${String(episode.number)} 集`}</h1><span className="ec-total">{clock(total)}</span>
       {host.export === undefined ? null : <button type="button" className="ec-pill ec-white" onClick={() => { host.export?.(cut) }}>导出</button>}
     </div>
@@ -209,6 +215,6 @@ export function Card({ episodes, host }: { episodes: readonly EpisodeData[]; hos
         <span className="ec-st">{item.state === 'done' ? <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.500 10.500 3.600 3.500 7.400-8" /></svg> : <Ring percent={item.progress ?? 0} />}</span>
       </button>)}
     </nav>
-    {episode === undefined ? null : episode.state === 'done' ? <Edit key={episode.number} episode={episode} host={host} /> : <div className="ec-pane"><div className="ec-top"><h1>{`第 ${String(episode.number)} 集`}</h1></div><Making episode={episode} /></div>}
+    {episode === undefined ? null : episode.state === 'done' ? <Edit key={`${String(episode.number)}:${String(episode.epoch ?? 0)}`} episode={episode} host={host} /> : <div className="ec-pane"><div className="ec-top"><h1>{`第 ${String(episode.number)} 集`}</h1></div><Making episode={episode} /></div>}
   </section>
 }

@@ -28530,6 +28530,13 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return first === void 0 || last === void 0 ? [] : [{ cue, first, last }];
     });
     return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
+      episode.stale !== true ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-warn", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: "\u8FD9\u4E00\u96C6\u7684\u89C6\u9891\u5728\u526A\u8F91\u4E4B\u540E\u53D8\u8FC7\u4E86\uFF0C\u526A\u8F91\u53EF\u80FD\u5BF9\u4E0D\u4E0A\u753B\u9762" }),
+        host.reset === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-pill", onClick: () => {
+          unsaved.current = void 0;
+          host.reset?.(episode.number);
+        }, children: "\u91CD\u65B0\u5F00\u59CB" })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-top", children: [
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: `\u7B2C ${String(episode.number)} \u96C6` }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-total", children: clock(total) }),
@@ -28589,7 +28596,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `\u7B2C ${String(item.number)} \u96C6` }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "m4.500 10.500 3.600 3.500 7.400-8" }) }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: item.progress ?? 0 }) })
       ] }, item.number)) }),
-      episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Edit, { episode, host }, episode.number) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
+      episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Edit, { episode, host }, `${String(episode.number)}:${String(episode.epoch ?? 0)}`) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-top", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: `\u7B2C ${String(episode.number)} \u96C6` }) }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Making, { episode })
       ] })

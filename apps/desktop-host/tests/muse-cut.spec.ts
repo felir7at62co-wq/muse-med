@@ -46,11 +46,12 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the six routes', async () => {
+it('registers the card, export and version tools and the seven routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
-    '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/export',
+    '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/reset',
+    '/api/muse-cut/export',
   ])
 })
 
@@ -96,7 +97,7 @@ it('saves a valid cut where the 剪映 draft and the export read it and refuses 
   const done = await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(2) }))
   expect(done.status).toBe(200)
   const real = await (await import('node:fs/promises')).realpath(project)
-  expect(JSON.parse(await readFile(cutFilePath(real, 2), 'utf8'))).toEqual(cutOf(2))
+  expect(JSON.parse(await readFile(cutFilePath(real, 2), 'utf8'))).toMatchObject({ ...cutOf(2), revision: 1 })
   expect((await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cutOf(2), segments: [] } }))).status).toBe(400)
   expect((await save(post('/api/muse-cut/save', { sessionId: 'nope', project: 'drama', cut: cutOf(2) }))).status).toBe(404)
   expect((await save(new Request('http://host/api/muse-cut/save', { method: 'POST', body: '{' }))).status).toBe(404)
@@ -243,4 +244,55 @@ it('refuses a cut whose xfade name is not one of the transitions of the card', a
   const { routes } = await mounted({}, root)
   const hostile = { ...cutOf(2), transitions: [{ type: 'cross-dissolve', ms: 500, direction: 'left', from: 'seg:s1', to: 'seg:s1', xfade: 'fade,split', fit: 'exact' }] }
   expect((await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: hostile }))).status).toBe(400)
+})
+
+it('a save names the revision it started from: an old card cannot overwrite a newer cut, and is given the newer one', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const { routes } = await mounted({}, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const send = async (cut: CutState, base?: number) => await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, ...base === undefined ? {} : { base } }))
+  const source = join(real, 'e1.mp4')
+  const first = await send(cutOf(1, source), 0)
+  expect(await first.json()).toEqual({ saved: true, revision: 1 })
+  const second = await send({ ...cutOf(1, source), totalMs: 4001 }, 1)
+  expect(await second.json()).toEqual({ saved: true, revision: 2 })
+  const old = await send({ ...cutOf(1, source), totalMs: 9999 }, 1)
+  expect(old.status).toBe(409)
+  const refused = await old.json() as { conflict: boolean; revision: number; cut: CutState }
+  expect(refused).toMatchObject({ conflict: true, revision: 2, cut: { totalMs: 4001, revision: 2 } })
+  expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).totalMs).toBe(4001)
+  // Saving without a base (the tools, an older card) is not refused, and the videos the cut reads are marked in the file.
+  expect(((await (await send({ ...cutOf(1, source), totalMs: 4002 })).json()) as { revision: number }).revision).toBe(3)
+  expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).sources).toEqual({ [source]: expect.stringMatching(/^\d+:\d+$/u) as string })
+  // Saves that come at once are run one after the other, so each sees the revision the one before wrote.
+  const burst = await Promise.all([3, 4, 5].map(async () => await send(cutOf(1, source), undefined)))
+  const revisions = await Promise.all(burst.map(async answer => ((await answer.json()) as { revision: number }).revision))
+  expect(revisions.toSorted()).toEqual([4, 5, 6])
+})
+
+it('lists a cut as stale when a video it reads changed after it was saved, and a reset puts the cut aside', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 5_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({ ffmpegPath: await fakeFfmpeg(' T.. xfade  V->V\n') }, root)
+  const episodes = async () => (await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json()) as { episodes: { stale?: string[]; cut?: { revision: number } }[] }
+  const source = (await episodes()).episodes[0] as { video: string } & Awaited<ReturnType<typeof episodes>>['episodes'][0]
+  await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(1, source.video), base: 0 }))
+  expect((await episodes()).episodes[0]?.stale).toBeUndefined()
+  await writeFile(source.video, 'the picture was made again, and it is longer')
+  expect((await episodes()).episodes[0]?.stale).toEqual([source.video])
+  const reset = routes.get('/api/muse-cut/reset') as Handler
+  expect((await reset(post('/api/muse-cut/reset', { sessionId: 'S1', project: 'drama', episode: 'x' }))).status).toBe(400)
+  expect(await (await reset(post('/api/muse-cut/reset', { sessionId: 'S1', project: 'drama', episode: 1 }))).json()).toEqual({ reset: true })
+  expect(await (await reset(post('/api/muse-cut/reset', { sessionId: 'S1', project: 'drama', episode: 1 }))).json()).toEqual({ reset: false })
+  expect((await readdir(cutDirectory(real, 1))).filter(name => name.startsWith('cut.replaced-'))).toHaveLength(1)
+  const after = (await episodes()).episodes[0]
+  expect(after?.cut).toBeUndefined()
+  expect(after?.stale).toBeUndefined()
 })

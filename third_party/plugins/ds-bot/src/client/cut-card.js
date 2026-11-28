@@ -15,7 +15,7 @@ const SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="style
 const post = async (path, body) => {
   const response = await fetch(hostUrl(path), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const answer = await response.json().catch(() => ({}))
-  return response.ok ? answer : { error: answer.error ?? `${response.status}` }
+  return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}`, status: response.status }
 }
 
 /**
@@ -31,12 +31,44 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
   element.append(frame)
   const busy = new Map()
+  // The revision of the saved cut each episode is based on, set when the card first sees the episode and after each save; a save names
+  // it, so a card that is out of date cannot overwrite a newer cut. `epochs` makes the card start an episode again when that happens.
+  const known = new Map()
+  const epochs = new Map()
+  const pending = new Map()
+  const saving = new Set()
   let stopped = false
   let timer
   let card
   let latest = []
   const url = path => videoUrl(sessionId, path)
-  const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number))))
+  const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)))
+  const idle = async (episode) => { while (saving.has(episode)) await new Promise(resolve => setTimeout(resolve, 20)) }
+  // The cut on disk is newer than the one the card started from: the card takes it and says so.
+  const takeNewer = (episode, answer) => {
+    known.set(episode, answer.revision ?? 0)
+    epochs.set(episode, (epochs.get(episode) ?? 0) + 1)
+    latest = latest.map(item => (item.number === episode ? { ...item, cut: answer.cut ?? undefined } : item))
+    note('这一集的剪辑在别处改过了，已换成最新的')
+    show()
+  }
+  // Saves of one episode go one after the other, each from the revision the one before made; edits that wait are merged into the last.
+  const queueSave = (cut) => {
+    pending.set(cut.episode, cut)
+    if (saving.has(cut.episode)) return
+    saving.add(cut.episode)
+    void (async () => {
+      try {
+        while (pending.has(cut.episode)) {
+          const next = pending.get(cut.episode)
+          pending.delete(cut.episode)
+          const answer = await post('api/muse-cut/save', sessionBody({ cut: wireCut(next), base: known.get(cut.episode) }))
+          if (answer.conflict === true) { pending.delete(cut.episode); takeNewer(cut.episode, answer) } else if (answer.error !== undefined) note(`没能保存剪辑：${answer.error}`)
+          else if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+        }
+      } finally { saving.delete(cut.episode) }
+    })()
+  }
   const sessionBody = extra => ({ sessionId, project, ...extra })
   const host = {
     quote: () => null,
@@ -48,10 +80,26 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots))))
         .catch((error) => { set.delete(request.segment); show(); note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`) })
     },
-    save: (cut) => { void post('api/muse-cut/save', sessionBody({ cut: wireCut(cut) })).then((answer) => { if (answer.error !== undefined) note(`没能保存剪辑：${answer.error}`) }) },
+    save: queueSave,
     export: (cut) => {
       note('正在导出…')
-      void post('api/muse-cut/export', sessionBody({ cut: wireCut(cut) })).then(answer => note(exportNote(answer)))
+      void idle(cut.episode).then(() => post('api/muse-cut/export', sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
+        if (answer.conflict === true) takeNewer(cut.episode, answer)
+        else {
+          if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+          note(exportNote(answer))
+        }
+      })
+    },
+    reset: (episode) => {
+      pending.delete(episode)
+      void idle(episode).then(() => post('api/muse-cut/reset', sessionBody({ episode }))).then((answer) => {
+        if (answer.error !== undefined) { note(`没能重新开始：${answer.error}`); return }
+        known.set(episode, 0)
+        epochs.set(episode, (epochs.get(episode) ?? 0) + 1)
+        latest = latest.map(item => (item.number === episode ? { ...item, cut: undefined, stale: undefined } : item))
+        show()
+      })
     },
   }
   const load = async () => {
@@ -60,6 +108,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       if (!response.ok) throw new Error(`${response.status}`)
       const body = await response.json()
       latest = body.episodes
+      for (const episode of latest) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
       if (!stopped) show()
     } catch (error) {
       if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`)

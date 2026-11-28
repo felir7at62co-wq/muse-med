@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { cutFrom, cutPath, loadCut, saveCut, type CutState } from '../src/muse-cut-state.ts'
+import { CutConflict, cutFrom, cutPath, loadCut, saveCut, setCutAside, type CutState } from '../src/muse-cut-state.ts'
 
 const cut = (): CutState & Record<string, unknown> => ({
   version: 1, episode: 3, fps: 30, watermark: true, totalMs: 8600,
@@ -29,7 +29,7 @@ it('a cut that was saved is read back whole', async () => {
   expect(path.endsWith('ep03/cut.json')).toBe(true)
   expect(await loadCut(path)).toBeUndefined()
   await saveCut(dir, path, cut())
-  expect(await loadCut(path)).toEqual(cut())
+  expect(await loadCut(path)).toEqual({ ...cut(), revision: 1 })
 })
 
 it('a cut file with a byte-order mark is read, and a file that is not readable is an error', async () => {
@@ -133,4 +133,47 @@ it('a bad state never replaces a good file', async () => {
   await saveCut(dir, path, cut())
   await expect(saveCut(dir, path, { ...cut(), segments: [] })).rejects.toThrow(/non-empty/)
   expect((JSON.parse(await readFile(path, 'utf8')) as CutState).segments).toHaveLength(2)
+})
+
+it('each save gets the next revision, a save from an older revision is refused with the cut on disk, and nothing is overwritten', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cut-'))
+  const path = cutPath(dir, 3)
+  expect((await saveCut(dir, path, cut(), { base: 0 })).revision).toBe(1)
+  expect((await saveCut(dir, path, { ...cut(), totalMs: 8601 }, { base: 1, sources: { '/p/e3.mp4': '4:12' } })).revision).toBe(2)
+  const loaded = await loadCut(path)
+  expect([loaded?.revision, loaded?.totalMs, loaded?.sources]).toEqual([2, 8601, { '/p/e3.mp4': '4:12' }])
+  const refused = await saveCut(dir, path, { ...cut(), totalMs: 7000 }, { base: 1 }).catch((error: unknown) => error)
+  expect(refused).toBeInstanceOf(CutConflict)
+  expect([(refused as CutConflict).revision, (refused as CutConflict).current?.totalMs]).toEqual([2, 8601])
+  expect((await loadCut(path))?.totalMs).toBe(8601)
+  await expect(saveCut(dir, path, cut(), { base: 0 })).rejects.toBeInstanceOf(CutConflict)
+  expect((await saveCut(dir, path, cut())).revision).toBe(3)
+  // A file that is not a cut is replaced, since nobody can be saving over it.
+  await writeFile(path, '{ not json')
+  expect((await saveCut(dir, path, cut(), { base: 0 })).revision).toBe(1)
+})
+
+it('the revision and the marks of the videos are checked like the rest', () => {
+  expect(cutFrom({ ...cut(), revision: 4, sources: { '/p/a.mp4': '1:2' } })).toMatchObject({ revision: 4, sources: { '/p/a.mp4': '1:2' } })
+  for (const revision of [-1, 1.5, '2', 1e10, Number.NaN]) expect(() => cutFrom({ ...cut(), revision }), String(revision)).toThrow(/revision/)
+  expect(() => cutFrom({ ...cut(), sources: 'x' })).toThrow(/sources/)
+  expect(() => cutFrom({ ...cut(), sources: { '/p/a.mp4': 5 } })).toThrow(/source is wrong/)
+  expect(() => cutFrom({ ...cut(), sources: { ['x'.repeat(5000)]: '1' } })).toThrow(/source is wrong/)
+  expect(() => cutFrom({ ...cut(), sources: Object.fromEntries(Array.from({ length: 501 }, (_, n) => [`/p/${String(n)}.mp4`, '1:1'])) })).toThrow(/sources/)
+})
+
+it('puts a cut aside beside itself, reports when there is none, and refuses a link in the way', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cut-'))
+  const path = cutPath(dir, 3)
+  expect(await setCutAside(dir, path)).toBe(false)
+  await saveCut(dir, path, cut())
+  expect(await setCutAside(dir, path)).toBe(true)
+  const names = await readdir(join(dir, 'ep03'))
+  expect(names).toHaveLength(1)
+  expect(names[0]).toMatch(/^cut\.replaced-.*\.json$/u)
+  expect(await loadCut(path)).toBeUndefined()
+  const outside = await mkdtemp(join(tmpdir(), 'outside-'))
+  await rm(join(dir, 'ep03'), { recursive: true })
+  await symlink(outside, join(dir, 'ep03'))
+  await expect(setCutAside(dir, path)).rejects.toThrow(/link/)
 })

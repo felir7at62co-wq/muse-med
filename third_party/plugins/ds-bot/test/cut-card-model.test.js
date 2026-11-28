@@ -44,6 +44,20 @@ test('the request names the episode, the segment, its shots and length, and what
   for (const part of ['第 3 集', 'seg:s4', '镜头 s4、s5', '约 5.3 秒', '合成一条视频', '确认卡', 'muse_cut_version', 'episode=3', 'segment=seg:s4']) assert.ok(text.includes(part), part)
 })
 
+test('an episode carries the epoch that restarts the card on it, and a flag when the videos its cut reads changed', () => {
+  const ready = { number: 1, state: 'done', video: '/p/s.mp4', shots: [], cues: [] }
+  assert.equal(episodeOf(ready, url).epoch, 0)
+  assert.equal(episodeOf(ready, url, new Set(), 3).epoch, 3)
+  assert.equal('stale' in episodeOf(ready, url), false)
+  assert.equal('stale' in episodeOf({ ...ready, stale: [] }, url), false)
+  assert.equal(episodeOf({ ...ready, stale: ['/p/s.mp4'] }, url).stale, true)
+  assert.equal('stale' in episodeOf({ number: 2, state: 'make', stale: ['/p/s.mp4'] }, url), false, 'an episode that is not ready shows no warning')
+  const cut = { version: 1, revision: 7, sources: { '/p/s.mp4': '1:2' }, segments: [{ id: 'a', src: '/p/s.mp4' }] }
+  const shown = episodeOf({ ...ready, cut }, url)
+  assert.equal(shown.cut.revision, 7)
+  assert.deepEqual(shown.cut.sources, { '/p/s.mp4': '1:2' })
+})
+
 test('the request also names the video packages of the shots, when the host knows them', () => {
   const shots = [{ id: 's1', package: 1 }, { id: 's2', package: 1 }, { id: 's3', package: 2 }, { id: 'p9' }]
   assert.deepEqual(packagesOf(shots, ['s3', 's2', 'p9', 'zz']), [1, 2])

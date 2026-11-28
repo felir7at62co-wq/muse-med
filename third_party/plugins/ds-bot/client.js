@@ -44478,7 +44478,7 @@ function pathOfVideo(src) {
     return src;
   }
 }
-function episodeOf(episode, url, busy = /* @__PURE__ */ new Set()) {
+function episodeOf(episode, url, busy = /* @__PURE__ */ new Set(), epoch = 0) {
   const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]));
   const ready = episode.state === "done" && typeof episode.video === "string";
   return {
@@ -44487,7 +44487,9 @@ function episodeOf(episode, url, busy = /* @__PURE__ */ new Set()) {
     ...ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {},
     ...ready && episode.cut !== void 0 ? { cut: { ...episode.cut, segments: episode.cut.segments.map((segment) => ({ ...segment, src: url(segment.src) })) } } : {},
     versions,
-    busy: [...busy].filter((id) => versions[id] === void 0)
+    busy: [...busy].filter((id) => versions[id] === void 0),
+    epoch,
+    ...ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}
   };
 }
 function wireCut(cut) {
@@ -44516,7 +44518,7 @@ var SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesh
 var post = async (path2, body) => {
   const response = await fetch(hostUrl(path2), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const answer = await response.json().catch(() => ({}));
-  return response.ok ? answer : { error: answer.error ?? `${response.status}` };
+  return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}`, status: response.status };
 };
 function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   const frame = document.createElement("iframe");
@@ -44525,12 +44527,47 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   frame.style.cssText = `width:100%;height:${MIN_HEIGHT2}px;border:0;display:block;background:transparent`;
   element.append(frame);
   const busy = /* @__PURE__ */ new Map();
+  const known = /* @__PURE__ */ new Map();
+  const epochs = /* @__PURE__ */ new Map();
+  const pending = /* @__PURE__ */ new Map();
+  const saving = /* @__PURE__ */ new Set();
   let stopped = false;
   let timer;
   let card;
   let latest = [];
   const url = (path2) => videoUrl(sessionId, path2);
-  const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number))));
+  const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)));
+  const idle = async (episode) => {
+    while (saving.has(episode)) await new Promise((resolve2) => setTimeout(resolve2, 20));
+  };
+  const takeNewer = (episode, answer) => {
+    known.set(episode, answer.revision ?? 0);
+    epochs.set(episode, (epochs.get(episode) ?? 0) + 1);
+    latest = latest.map((item) => item.number === episode ? { ...item, cut: answer.cut ?? void 0 } : item);
+    note("这一集的剪辑在别处改过了，已换成最新的");
+    show2();
+  };
+  const queueSave = (cut) => {
+    pending.set(cut.episode, cut);
+    if (saving.has(cut.episode)) return;
+    saving.add(cut.episode);
+    void (async () => {
+      try {
+        while (pending.has(cut.episode)) {
+          const next = pending.get(cut.episode);
+          pending.delete(cut.episode);
+          const answer = await post("api/muse-cut/save", sessionBody({ cut: wireCut(next), base: known.get(cut.episode) }));
+          if (answer.conflict === true) {
+            pending.delete(cut.episode);
+            takeNewer(cut.episode, answer);
+          } else if (answer.error !== void 0) note(`没能保存剪辑：${answer.error}`);
+          else if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+        }
+      } finally {
+        saving.delete(cut.episode);
+      }
+    })();
+  };
   const sessionBody = (extra) => ({ sessionId, project, ...extra });
   const host = {
     quote: () => null,
@@ -44545,14 +44582,29 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
         note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`);
       });
     },
-    save: (cut) => {
-      void post("api/muse-cut/save", sessionBody({ cut: wireCut(cut) })).then((answer) => {
-        if (answer.error !== void 0) note(`没能保存剪辑：${answer.error}`);
-      });
-    },
+    save: queueSave,
     export: (cut) => {
       note("正在导出…");
-      void post("api/muse-cut/export", sessionBody({ cut: wireCut(cut) })).then((answer) => note(exportNote(answer)));
+      void idle(cut.episode).then(() => post("api/muse-cut/export", sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
+        if (answer.conflict === true) takeNewer(cut.episode, answer);
+        else {
+          if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+          note(exportNote(answer));
+        }
+      });
+    },
+    reset: (episode) => {
+      pending.delete(episode);
+      void idle(episode).then(() => post("api/muse-cut/reset", sessionBody({ episode }))).then((answer) => {
+        if (answer.error !== void 0) {
+          note(`没能重新开始：${answer.error}`);
+          return;
+        }
+        known.set(episode, 0);
+        epochs.set(episode, (epochs.get(episode) ?? 0) + 1);
+        latest = latest.map((item) => item.number === episode ? { ...item, cut: void 0, stale: void 0 } : item);
+        show2();
+      });
     }
   };
   const load = async () => {
@@ -44561,6 +44613,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       if (!response.ok) throw new Error(`${response.status}`);
       const body = await response.json();
       latest = body.episodes;
+      for (const episode of latest) if (episode.state === "done" && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0);
       if (!stopped) show2();
     } catch (error) {
       if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`);

@@ -22,7 +22,8 @@ import z from '@deepseek-ai/schemastery'
 import { buildExportPlan, runExport, type Delivery } from './muse-cut-export.ts'
 import { addVersion, cutDirectory, cutFilePath, listEpisodes, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
-import { cutFrom, loadCut, saveCut, type CutState } from './muse-cut-state.ts'
+import { fingerprintOf } from './muse-cut-files.ts'
+import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
 export interface Config {
@@ -145,6 +146,15 @@ export async function exportCut(project: string, cut: CutState, config: Config, 
   return { output, durationMs: plan.expectedMs, notes: [...plan.notes, ...(burn ? [] : ['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])] }
 }
 
+/** What the card sends to save or export a cut. */
+interface SaveBody {
+  readonly sessionId?: string
+  readonly project?: string
+  readonly cut?: unknown
+  /** The revision the cut was made from. */
+  readonly base?: unknown
+}
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: NO_STORE })
 const refuse = (status: number, message: string): Response => json({ error: message }, status)
@@ -172,6 +182,24 @@ export function apply(ctx: Context, config: Config): void {
     exporting.set(key, work)
     try { return await work } finally { if (exporting.get(key) === work) exporting.delete(key) }
   }
+  const saving = new Map<string, Promise<unknown>>()
+  /** Saves of one cut run one after the other, since the revision is read before it is written. */
+  const saveInTurn = async (project: string, cut: unknown, base: unknown): Promise<CutState> => {
+    const checked = cutFrom(cut)
+    const path = cutFilePath(project, checked.episode)
+    const before = saving.get(path) ?? Promise.resolve()
+    const work = before.catch(() => undefined).then(async () => {
+      const sources: Record<string, string> = {}
+      for (const file of new Set(checked.segments.map(segment => segment.src))) {
+        const key = await fingerprintOf(file).catch(() => undefined)
+        if (key !== undefined) sources[file] = key
+      }
+      return await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
+    })
+    saving.set(path, work)
+    try { return await work } finally { if (saving.get(path) === work) saving.delete(path) }
+  }
+  const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: error.current }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
   /** Episodes of one project; a second request while one runs shares it, because joining the pictures takes a while. */
   const episodesOf = (project: string): Promise<EpisodeView[]> => {
@@ -209,6 +237,7 @@ export function apply(ctx: Context, config: Config): void {
       return json({ project, episodes: (await episodesOf(project)).map(episode => ({
         number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source, cut: episode.cut,
         versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
+        ...episode.stale === undefined ? {} : { stale: episode.stale },
       })) })
     },
   }), 'muse-cut: /api/muse-cut/episodes')
@@ -245,28 +274,45 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/muse-cut/save', methods: ['POST'], requestBody: 'buffered',
     fetch: async (request) => {
-      const body = await request.json().catch(() => undefined) as { sessionId?: string; project?: string; cut?: unknown } | undefined
+      const body = await request.json().catch(() => undefined) as SaveBody | undefined
       const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
       if (project instanceof Response) return project
       try {
-        const cut = cutFrom(body?.cut)
-        await saveCut(project, cutFilePath(project, cut.episode), cut)
-        return json({ saved: true })
-      } catch (error) { return refuse(400, error instanceof Error ? error.message : String(error)) }
+        const saved = await saveInTurn(project, body?.cut, body?.base)
+        return json({ saved: true, revision: saved.revision })
+      } catch (error) {
+        if (error instanceof CutConflict) return conflictOf(error)
+        return refuse(400, messageOf(error))
+      }
     },
   }), 'muse-cut: /api/muse-cut/save')
 
   ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/muse-cut/reset', methods: ['POST'], requestBody: 'buffered',
+    fetch: async (request) => {
+      const body = await request.json().catch(() => undefined) as { sessionId?: string; project?: string; episode?: unknown } | undefined
+      const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+      if (project instanceof Response) return project
+      if (typeof body?.episode !== 'number' || !Number.isInteger(body.episode) || body.episode < 1) return refuse(400, 'episode required')
+      try {
+        return json({ reset: await setCutAside(project, cutFilePath(project, body.episode)) })
+      } catch (error) { return refuse(500, messageOf(error)) }
+    },
+  }), 'muse-cut: /api/muse-cut/reset')
+
+  ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/muse-cut/export', methods: ['POST'], requestBody: 'buffered',
     fetch: async (request) => {
-      const body = await request.json().catch(() => undefined) as { sessionId?: string; project?: string; cut?: unknown } | undefined
+      const body = await request.json().catch(() => undefined) as SaveBody | undefined
       const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
       if (project instanceof Response) return project
       try {
-        const cut = cutFrom(body?.cut)
-        await saveCut(project, cutFilePath(project, cut.episode), cut)
-        return json(await exportInTurn(project, cut, request.signal))
-      } catch (error) { return refuse(500, error instanceof Error ? error.message : String(error)) }
+        const saved = await saveInTurn(project, body?.cut, body?.base)
+        return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
+      } catch (error) {
+        if (error instanceof CutConflict) return conflictOf(error)
+        return refuse(500, messageOf(error))
+      }
     },
   }), 'muse-cut: /api/muse-cut/export')
 

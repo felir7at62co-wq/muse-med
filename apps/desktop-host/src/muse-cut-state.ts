@@ -8,9 +8,9 @@
  *
  * @module
  */
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { writeFileSafely } from './muse-cut-files.ts'
+import { readFile, rename } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { refuseLinks, writeFileSafely } from './muse-cut-files.ts'
 
 
 /** A direction a wipe or slide moves in. */
@@ -73,6 +73,10 @@ export interface CutState {
   /** The same lines placed on the edited timeline, ready to burn or to write into a draft. */
   readonly timelineCues: readonly PlacedCue[]
   readonly totalMs: number
+  /** How many times the host saved this cut; a save names the one it started from, so an old card cannot overwrite a newer cut. */
+  readonly revision?: number
+  /** The size and time of each video the segments read when the cut was saved, to see later that a video changed. */
+  readonly sources?: Readonly<Record<string, string>>
 }
 
 /** The `xfade` names the export may use: what a transition of the card renders as, and nothing else, since the name goes into a filter. */
@@ -88,6 +92,8 @@ const MAX_VOLUME = 4
 const MAX_CUE_CHARS = 2000
 const MAX_CUES = 5000
 const inRange = (value: unknown, low: number, high: number): value is number => finite(value) && value >= low && value <= high
+
+const MAX_SOURCES = 500
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -130,6 +136,17 @@ function transitionOf(value: unknown, where: string, ids: ReadonlySet<string>): 
   return { type, ms, direction, from, to, xfade, fit }
 }
 
+function sourcesOf(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || Object.keys(value).length > MAX_SOURCES) throw new Error('cut.json: sources must be a short list of files')
+  const sources: Record<string, string> = {}
+  for (const [file, key] of Object.entries(value)) {
+    if (file.length > 4096 || typeof key !== 'string' || key.length > 80) throw new Error('cut.json: a source is wrong')
+    sources[file] = key
+  }
+  return sources
+}
+
 /**
  * Check a parsed `cut.json`.
  * @param value - The parsed JSON.
@@ -158,20 +175,68 @@ export function cutFrom(value: unknown): CutState {
       || !inRange(entry['startMs'], 0, MAX_MS) || !inRange(entry['endMs'], 0, MAX_MS)) throw new Error(`cues[${String(index)}] is wrong`)
     return { id: entry['id'], startMs: entry['startMs'], endMs: entry['endMs'], text: entry['text'] }
   })
-  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed }
+  const revision = value['revision']
+  if (revision !== undefined && (!Number.isInteger(revision) || !inRange(revision, 0, 1e9))) throw new Error('cut.json: revision must be a whole number')
+  const sources = sourcesOf(value['sources'])
+  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed, ...revision === undefined ? {} : { revision: revision }, ...sources === undefined ? {} : { sources } }
+}
+
+/** A save that started from an older cut than the one on disk; carries the one on disk. */
+export class CutConflict extends Error {
+  readonly current: CutState | undefined
+  readonly revision: number
+
+  constructor(current: CutState | undefined) {
+    super('the cut of this episode was saved from somewhere else in the meantime')
+    this.current = current
+    this.revision = current?.revision ?? 0
+  }
+}
+
+/** What a save may say besides the cut. */
+export interface SaveOptions {
+  /** The revision the cut was made from. A cut on disk with another revision is not overwritten: {@link CutConflict}. */
+  readonly base?: number
+  /** The size and time of each video the segments read, kept with the cut. */
+  readonly sources?: Readonly<Record<string, string>>
 }
 
 /**
  * Write a cut so a reader never sees half a file and a link in the way is not followed.
+ *
+ * The cut on disk gets the next revision. Two saves at once must be run one after the other by the caller, since the revision is read
+ * before it is written.
  * @param root - The project folder.
  * @param path - Where `cut.json` goes; its folder is made.
  * @param cut - The state to keep; checked first, so a bad state never replaces a good file.
- * @returns The checked state.
+ * @param options - The revision the cut was made from and the videos it reads.
+ * @returns The checked state as written, with its revision.
+ * @throws {CutConflict} When `options.base` is not the revision on disk.
  */
-export async function saveCut(root: string, path: string, cut: unknown): Promise<CutState> {
+export async function saveCut(root: string, path: string, cut: unknown, options: SaveOptions = {}): Promise<CutState> {
   const checked = cutFrom(JSON.parse(JSON.stringify(cut)))
-  await writeFileSafely(root, path, `${JSON.stringify(checked, null, 2)}\n`)
-  return checked
+  // A file that cannot be read is not a cut anyone could be saving over, so it counts as none and is replaced.
+  const existing = await loadCut(path).catch(() => undefined)
+  const revision = existing?.revision ?? 0
+  if (options.base !== undefined && options.base !== revision) throw new CutConflict(existing)
+  const written: CutState = { ...checked, revision: revision + 1, ...options.sources === undefined ? {} : { sources: options.sources } }
+  await writeFileSafely(root, path, `${JSON.stringify(written, null, 2)}\n`)
+  return written
+}
+
+/**
+ * Put the saved cut of an episode aside, so the card starts again from the shots; the old file stays beside it.
+ * @param root - The project folder.
+ * @param path - The `cut.json` path.
+ * @returns Whether there was a cut to put aside.
+ */
+export async function setCutAside(root: string, path: string): Promise<boolean> {
+  await refuseLinks(root, dirname(path))
+  const aside = path.replace(/\.json$/u, `.replaced-${new Date().toISOString().replaceAll(/[:.]/gu, '-')}.json`)
+  return await rename(path, aside).then(() => true, (error: unknown) => {
+    if (isRecord(error) && error['code'] === 'ENOENT') return false
+    throw error
+  })
 }
 
 /**

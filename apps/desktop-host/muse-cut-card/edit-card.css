@@ -7544,3 +7544,17 @@ select {
 .ec:focus {
   outline: none;
 }
+.ec-warn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(240, 160, 40, .14);
+  color: inherit;
+  font-size: 12.5px;
+}
+.ec-warn span {
+  flex: 1;
+}

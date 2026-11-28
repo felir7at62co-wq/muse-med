@@ -40,6 +40,10 @@ export interface EpisodeData {
   readonly shots?: readonly Shot[]
   /** The edit state left by an earlier visit; the card starts from it instead of from the shots. */
   readonly cut?: SavedCut
+  /** Changes when the host wants the card to start this episode again from `cut` (the cut on disk changed under it). */
+  readonly epoch?: number
+  /** The videos the saved cut reads were changed after it was saved, so the cut may point at other content now. */
+  readonly stale?: boolean
   /** Regenerated segments by segment id. */
   readonly versions?: Readonly<Record<string, SegmentVersion>>
   /** Segments that are being regenerated, by segment id. */

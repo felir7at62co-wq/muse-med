@@ -37,16 +37,18 @@ export function pathOfVideo(src) {
  * @param {object} episode - The host's entry: number, state, shots, cues, video (a path), cut, versions.
  * @param {(path: string) => string} url - Turns a file path into the address the card plays.
  * @param {ReadonlySet<string>} [busy] - Segments that were asked for again and have no new version yet.
+ * @param {number} [epoch] - Goes up when the card has to start the episode again from its cut (the cut on disk changed under it).
  * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made.
  */
-export function episodeOf(episode, url, busy = new Set()) {
+export function episodeOf(episode, url, busy = new Set(), epoch = 0) {
   const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]))
   const ready = episode.state === 'done' && typeof episode.video === 'string'
   return {
     number: episode.number, state: ready ? 'done' : 'make',
     ...(ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {}),
     ...(ready && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: url(segment.src) })) } } : {}),
-    versions, busy: [...busy].filter(id => versions[id] === undefined),
+    versions, busy: [...busy].filter(id => versions[id] === undefined), epoch,
+    ...(ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}),
   }
 }
 

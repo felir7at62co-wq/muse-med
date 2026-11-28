@@ -10,7 +10,7 @@
  * @module
  */
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
@@ -33,6 +33,16 @@ export async function refuseLinks(root: string, path: string): Promise<void> {
     if (info.isSymbolicLink()) throw new Error(`${at} is a link; the edit card does not write through links`)
     if (index < parts.length - 1 && !info.isDirectory()) throw new Error(`${at} is not a folder`)
   }
+}
+
+/**
+ * A short mark of a file's content, to see later that it changed: its size and its time.
+ * @param path - The file.
+ * @returns `size:time`, or `undefined` when the file is not there.
+ */
+export async function fingerprintOf(path: string): Promise<string | undefined> {
+  const info = await stat(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
+  return info === undefined ? undefined : `${String(info.size)}:${String(Math.round(info.mtimeMs))}`
 }
 
 /**

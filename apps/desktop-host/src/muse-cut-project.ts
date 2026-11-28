@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process'
 import { access, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { ensureDirectory, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
+import { ensureDirectory, fingerprintOf, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
 /** One authored shot of an episode and how long it plays. */
@@ -43,6 +43,8 @@ export interface EpisodeView {
   readonly versions: Readonly<Record<string, SegmentVersion>>
   /** Why a finished episode could not be read, when it could not. */
   readonly problem?: string
+  /** The videos the saved cut reads that are not as they were when it was saved: the cut may point at other content now. */
+  readonly stale?: readonly string[]
 }
 
 interface Clip {
@@ -264,6 +266,19 @@ export async function addVersion(project: string, episode: number, segment: stri
 }
 
 /**
+ * The videos a saved cut reads that changed since it was saved.
+ * @param cut - The saved cut; one saved before sources were kept has no list and nothing is reported.
+ * @returns The files whose size or time differ from the saved ones, or that are gone.
+ */
+export async function staleSources(cut: CutState | undefined): Promise<string[]> {
+  const stale: string[] = []
+  for (const [file, key] of Object.entries(cut?.sources ?? {})) {
+    if (await fingerprintOf(file) !== key) stale.push(file)
+  }
+  return stale
+}
+
+/**
  * The episodes of a project that have a timeline, with what the card needs of each.
  * @param project - Project root.
  * @param run - What runs ffmpeg for the joined picture; without it the picture is not made.
@@ -285,7 +300,12 @@ export async function listEpisodes(project: string, run?: RunFfmpeg): Promise<Ep
       const cues = parseSrt(await readFile(join(project, 'editing', `${pad(number)}.srt`), 'utf8').catch(() => ''))
       const videos = await shotVideos(project, number, clips)
       const source = run === undefined ? undefined : await ensureSource(project, number, videos, run)
-      episodes.push({ number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut: await loadCut(cutFilePath(project, number)), versions: await readVersions(project, number) })
+      const cut = await loadCut(cutFilePath(project, number))
+      const stale = await staleSources(cut)
+      episodes.push({
+        number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut, versions: await readVersions(project, number),
+        ...stale.length === 0 ? {} : { stale },
+      })
     } catch (error) {
       // One broken episode must not hide the others; it is listed as not ready, with the reason, and its files are left as they are.
       episodes.push({ ...waiting, problem: error instanceof Error ? error.message : String(error) })
