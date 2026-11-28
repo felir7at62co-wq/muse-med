@@ -111,7 +111,11 @@ const NEXT_BATCH_LATER = '本批观察已记录；看视频的名额暂时都在
  */
 export interface ReviewRuntime {
   track<T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
-  capacity<T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T>
+  /**
+   * With `wait` false the work runs only if a slot is free now and fails at once with `VIDEO_INSPECT_BUSY` if none is;
+   * by default it waits in the queue.
+   */
+  capacity<T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>, wait?: boolean): Promise<T>
 }
 
 /**
@@ -169,7 +173,7 @@ function content(serialized: string, note: string | undefined): ContentBlock[] {
  * Register the Muse whole-episode video tool and actual image admission.
  * @param ctx - Agent-scoped tools and Host observation services.
  * @param config - Validated product settings; model arguments cannot reduce coverage.
- * @param run - Existing lifecycle owner that bounds media work and waits for shutdown.
+ * @param runtime - Call ownership and the shared media slots; see {@link ReviewRuntime}.
  * @param imageRoute - Requires the current Session's image-capable route.
  * @param toolName - Complete-review registration name; a companion preserves legacy sampling and its guards.
  */
@@ -509,13 +513,15 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
           if (args.method === 'metadata') return describe({ id: VideoReviewId(''), path, episode: args.episode ?? path, source_version: info.version,
             duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] })
           await imageRoute(ctx, { ...exec, signal })
-          review = { id: VideoReviewId(randomUUID()), path, episode: args.episode ?? path, source_version: info.version,
-            duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] }
-          saveReview(readReviews, session, review)
-          const base = review
+          const base: NonNullable<typeof review> = { id: VideoReviewId(randomUUID()), path, episode: args.episode ?? path,
+            source_version: info.version, duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] }
           const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
-          const frames = await runtime.capacity(exec, signal, media => scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg,
-            config, policy, media, (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) }))
+          // The new review replaces the previous one only once a slot is held, so a busy or cancelled wait leaves it in place.
+          const frames = await runtime.capacity(exec, signal, (media) => {
+            saveReview(readReviews, session, base)
+            return scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg, config, policy, media,
+              (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) })
+          })
           if ((await ctx.fs.stat(target, signal))?.version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: source changed while scanning')
           review = { ...base, scan_complete: true, scanned_until: metadata.duration_seconds, frames }
           saveReview(readReviews, session, review)
@@ -682,9 +688,11 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
             saveReview(readReviews, session, current)
           }
         }
-        // Only frames without a cached image run FFmpeg, so only they wait for a slot.
+        // Only frames without a cached image run FFmpeg, so only they need a slot; an observe continuing into the next
+        // batch takes one only when it is free now, since its observations are already saved.
         try {
-          await (next.every(frame => reviewImage(frame) !== undefined) ? extract(signal) : runtime.capacity(exec, signal, extract))
+          await (next.every(frame => reviewImage(frame) !== undefined) ? extract(signal)
+            : runtime.capacity(exec, signal, extract, args.method !== 'observe'))
         } catch (error) {
           // The observations of this call are saved; a busy pool only moves the next batch to a later next.
           if (args.method !== 'observe' || !(error instanceof HarnessError) || error.code !== 'VIDEO_INSPECT_BUSY') throw error

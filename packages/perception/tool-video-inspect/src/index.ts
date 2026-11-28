@@ -379,8 +379,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     try { return await operation(AbortSignal.any([owner.signal, exec.signal])) }
     finally { active.delete(owner); completion.resolve() }
   }
-  const capacity = async <T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-    const lease = await slots.acquire({ tool: exec.name, signal,
+  const capacity = async <T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>,
+    wait = true): Promise<T> => {
+    const lease = await slots.acquire({ tool: exec.name, signal, queue: wait,
       ...exec.agent === undefined ? {} : { sessionId: exec.agent.session.id } })
     try {
       signal.throwIfAborted()

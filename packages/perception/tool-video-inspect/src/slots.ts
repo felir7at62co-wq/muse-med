@@ -35,6 +35,11 @@ export interface SlotRequest {
   sessionId?: string
   /** Cancels the wait. */
   signal: AbortSignal
+  /**
+   * Whether this call joins the queue. A call that does not join takes a free slot at once and is told the pool is busy
+   * without waiting or keeping a place when none is free.
+   */
+  queue?: boolean
 }
 
 interface Holder {
@@ -105,14 +110,22 @@ export class SlotScheduler {
   }
 
   /**
-   * Wait for a slot.
-   * @param request - Calling tool, Session and cancellation.
+   * Wait for a slot, or with `queue: false`, take a free one without ever waiting.
+   * @param request - Calling tool, Session, cancellation and whether to join the queue.
    * @returns The held slot.
-   * @throws HarnessError `VIDEO_INSPECT_BUSY` carrying the caller's place and wait estimate when no slot frees within `waitMs`.
+   * @throws HarnessError `VIDEO_INSPECT_BUSY` carrying the caller's place and wait estimate when no slot frees within
+   * `waitMs`, or at once for a call that does not queue.
    */
   acquire(request: SlotRequest): Promise<SlotLease> {
     if (request.signal.aborted) return Promise.reject(abortReason(request.signal))
     this.purge()
+    if (request.queue === false) {
+      // Never ahead of a waiting caller: a free slot with callers still waiting belongs to them.
+      if (this.holders.size >= this.options.limit || this.queue.some(entry => entry.state === 'waiting')) {
+        return Promise.reject(this.busy(undefined, false))
+      }
+      return Promise.resolve(this.grant(request.tool, request.sessionId))
+    }
     const arrivedAt = this.takeTicket(request.sessionId) ?? this.now()
     if (this.holders.size < this.options.limit && !this.queue.some(entry => entry.state === 'waiting')) {
       return Promise.resolve(this.grant(request.tool, request.sessionId))
@@ -261,10 +274,10 @@ export class SlotScheduler {
     return sorted[Math.floor(sorted.length / 2)] ?? ASSUMED_HOLD_MS
   }
 
-  private busy(entry: Entry | undefined): HarnessError {
+  private busy(entry: Entry | undefined, waited = this.options.waitMs > 0): HarnessError {
     const { limit, waitMs, ticketMs } = this.options
     let text = `Video inspection is busy: all ${limit} inspection slots are in use`
-      + (waitMs === 0 ? '' : ` and none was freed within ${waitMs / 1000} seconds`)
+      + (waited ? ` and none was freed within ${waitMs / 1000} seconds` : '')
       + '. Call the tool again; the frames you are currently viewing remain in your context.'
     if (entry !== undefined) {
       const place = 1 + this.queue.filter(item => item.seq !== entry.seq && item.arrivedAt <= entry.arrivedAt).length
