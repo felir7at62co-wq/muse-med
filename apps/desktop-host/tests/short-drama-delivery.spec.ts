@@ -548,7 +548,9 @@ it('requires product subtitle evidence for a landscape candidate', async () => {
 it('rejects a claimed landscape timeline when its bound actual layout still describes portrait delivery', async () => {
   const f = await fixture()
   await changeCanvas(f, 1280, 720, true)
-  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('实测画布')
+  // Landscape candidates now carry the landscape product visual, so a portrait layout is refused
+  // as missing product evidence before the measured report is compared.
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('short_drama_delivery_evidence')
 })
 
 it.each([['font_size_px', 90], ['center_y_ratio', 0.5], ['center_y_ratio', 0.64]] as const)('rejects changed portrait product %s despite passing flags', async (field, value) => {

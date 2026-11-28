@@ -36,7 +36,7 @@ it.each([
 })
 
 it.each([
-  ['', 'credential_not_configured'], ['invalid whitespace', 'credential_invalid_format'],
+  ['', 'no Jubian token is stored'], ['invalid whitespace', 'cannot be used as a bearer token'],
 ])('distinguishes local credential failures without contacting the provider', async (value, reason) => {
   const transport = vi.fn<typeof fetch>()
   const client = new JubianClient({ credential: async () => value, fetch: transport })
@@ -51,7 +51,7 @@ it('keeps a credential-store failure private and distinct from a remote rejectio
   const transport = vi.fn<typeof fetch>()
   const client = new JubianClient({ credential: async () => { throw Error('private credential value') }, fetch: transport })
   const error: unknown = await catalogMethod(client, { method: 'auth' }).catch((failure: unknown) => failure)
-  const detail: unknown = expect.stringContaining('credential_resolution_failed')
+  const detail: unknown = expect.stringContaining('the local credential store could not be read')
   expect(error).toMatchObject({ code: 'AUTHENTICATION_REQUIRED', detail })
   expect(String(error)).not.toContain('private credential value')
   expect(transport).not.toHaveBeenCalled()
