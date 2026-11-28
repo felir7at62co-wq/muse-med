@@ -116,6 +116,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `douyinDownloadTool: true` 后，延迟加载的 `douyin_download` 是唯一的抖音视频下载工具。它把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，发送到 `baseUrl` 源站上 `douyinStationPath` 处的数据站；公网 `/data/` 代理会清空 `Authorization`，数据站拒绝带 `Origin` 的请求。请求不带 cookie、`Origin` 或请求人姓名，拒绝重定向，用 `douyinMaxReplyBytes` 限制完整 JSON 响应，并拒绝回显令牌的响应。数据站向 Muse 网关核对令牌，只放行成员名单中的账号，并把核对出的成员记为请求人。
 
+启用 `sourceService: true` 后，插件提供 `museSource` 服务：服务器上的统一下载服务把平台的每一集只下载一次并存好，再按已登录账号取用。红果下载插件在这个服务存在时使用它。一次取用向 `baseUrl` 源站上 `sourceServicePath` 处发一个请求，把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，带上作品、集数、画质和用途（`transcribe` 接受服务器的转写小版本，`edit` 和 `view` 只要完整版），并以 `sourceClient` 标明自己是哪个端。之后每隔 `sourcePollIntervalMs` 读一次这个请求，服务器存好一集就取一集：用服务给的签名存储链接下载，不带任何 Muse 凭据，不跟随重定向，受 `sourceFileTimeoutMs` 和 `sourceMaxFileBytes` 限制；大小或 SHA-256 与服务记录不一致的文件会被删除。调用方已经有同样字节的集不再重复下载。没有正在下载、也没有到点重试的集时就不再等待；失败的、因每日额度跳过的、以及要晚些才重试的集，连同服务器给出的代码和原因一起报告。等待期间服务最多可以连不上 `sourceOutageMs`。响应受 `sourceMaxReplyBytes` 限制，回显令牌的响应会被拒绝，取用过程中账号变了就以 `account-changed` 停止。卸载时先撤下这个服务，再中止并等每次取用都结束。
+
 启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。
 
 启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
@@ -218,6 +220,15 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `douyinMaxWaitSeconds` | 60 | `wait_seconds` 上限，范围 0–600。 |
 | `douyinPollIntervalMs` | 5,000 | 等待期间两次记录查询的间隔，范围 1,000–60,000 毫秒。 |
 | `douyinListLimit` | 300 | 一次查询请求的记录数，范围 1–500；数据站单页最多 500 条。 |
+| `sourceService` | `false` | 提供 `museSource`，经服务器上的统一下载服务下载；桌面默认启用。 |
+| `sourceServicePath` | `/api/muse-client/source` | 拼接到 `baseUrl` 源站的绝对路由前缀，路径段规则与 `douyinStationPath` 相同。 |
+| `sourceClient` | `desktop` | 服务记录的客户端标签：一个小写字母，后面最多 19 个小写字母或连字符；云上主机设为 `cloud`。 |
+| `sourceRequestTimeoutMs` | 20,000 | 单次服务请求及完整响应时限，范围 1,000–120,000 毫秒。 |
+| `sourcePollIntervalMs` | 3,000 | 服务器准备各集期间两次读取请求的间隔，范围 1,000–60,000 毫秒。 |
+| `sourceOutageMs` | 120,000 | 等待期间服务最长可连不上的时间，范围 0–3,600,000 毫秒。 |
+| `sourceMaxReplyBytes` | 4,194,304 | 服务完整 JSON 响应上限，范围 1 KiB–32 MiB。 |
+| `sourceFileTimeoutMs` | 600,000 | 下载一个已存好的分集文件的时限，范围 1,000–3,600,000 毫秒。 |
+| `sourceMaxFileBytes` | 1,073,741,824 | 从存储接受的最大分集文件；正的安全整数。 |
 | `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search` 和 `data_station_requeue`（立即转写）；桌面默认启用。 |
 | `dataStationPath` | `/data/api/muse-client/data` | 拼接到 `baseUrl` 源站的成员路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `dataRequestTimeoutMs` | 20,000 | 一次数据站读取或立即转写及其完整响应的时限，范围 1,000–120,000 毫秒。 |
