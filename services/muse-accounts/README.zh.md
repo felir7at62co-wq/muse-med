@@ -59,7 +59,7 @@ kind: "package-reference"
 <a id="muse-feedback-api"></a>
 ## 意见箱
 
-已登录账号可以在 `/feedback` 页面或通过 `POST /api/muse.feedback` 提交问题或建议，并通过 `GET /api/muse.feedback` 或 `GET /api/muse.feedback/<id>` 读取本人记录。管理员可查看全部记录、导出或归档意见，并在核对 revision 后更新状态与回复。管理台替 Muse 用户处理意见时，给这种请求加一个 `x-muse-via: muse` 请求头，只认这一个值：对应的处理历史多记 `via: "muse"`，`/feedback` 页面在回复或归档说明旁边显示「经 Muse」。别的请求不带 `via`；这个头不给任何权限，管理员检查、同源检查和写入限流都不变。从公网进来的请求，由 nginx 把这个头清掉。提交和处理须通过同源校验。收到用户反馈后，先评估再决定是否改动代码或发布版本。
+已登录账号可以在 `/feedback` 页面或通过 `POST /api/muse.feedback` 提交问题或建议，并通过 `GET /api/muse.feedback` 或 `GET /api/muse.feedback/<id>` 读取本人记录。管理员可查看全部记录、导出或归档意见，并在核对 revision 后更新状态与回复。管理台替 Muse 用户处理意见时，给这种请求加一个 `x-muse-via: muse` 请求头，只认这一个值：对应的处理历史多记 `via: "muse"`，`/feedback` 页面在回复或归档说明旁边显示「经 Muse」。别的请求不带 `via`；这个头不给任何权限，就算被冒充，也只是把一条本来就有权写的历史记错标签，管理员检查、同源检查和写入限流都不变。从公网进来的请求，由 nginx 把这个头清掉。提交和处理须通过同源校验。收到用户反馈后，先评估再决定是否改动代码或发布版本。
 
 网页用一个输入框提交意见，可选附上最多三个文件，每个不超过 2 MiB。第一行用作标题。页面加载提交脚本后启用「发送意见」。网页和 Agent 提交的意见均进入「待解决」。`GET /api/muse.feedback` 的 `status=unresolved` 筛选包含状态为 `new`、`reviewing` 或 `planned` 的记录。「已解决」和「已关闭」使用各自的精确状态筛选。更新状态时填写存储状态值。列表默认包含已归档记录，可通过 `view=active` 或 `view=archived` 缩小查询范围。
 
