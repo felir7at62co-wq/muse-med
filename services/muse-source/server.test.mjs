@@ -82,6 +82,21 @@ test('a download of a whole work: accepted, then ready with links', async()=>{
  await t.done();
 });
 
+test('a request for some episodes learns the work from the catalog, and goes ahead without it', async()=>{
+ const t=await boot();
+ const alice='alice-token-0000000000';
+ const some=await t.call(P+'downloads',{method:'POST',token:alice,body:{workId:'770',episodes:[2]}});
+ assert.equal(some.status,202);
+ assert.deepEqual([some.body.title,some.body.episodeCount,some.body.total],['测试剧',3,1]);
+ t.adapter.info=async()=>{throw new Error('catalog down');};
+ const other=await t.call(P+'downloads',{method:'POST',token:alice,body:{workId:'771',episodes:[1]}});
+ assert.equal(other.status,202);
+ assert.deepEqual([other.body.title,other.body.episodeCount],[null,null]);
+ await wait(t.runner);
+ assert.equal((await t.call(P+'downloads/'+other.body.id,{token:alice})).body.state,'done');
+ await t.done();
+});
+
 test('bad bodies are 400 and an over-large work is refused with advice', async()=>{
  const t=await boot();
  const alice='alice-token-0000000000';
@@ -133,7 +148,7 @@ test('the service key opens the console routes and nothing else does', async()=>
  const works=await t.call(S+'works?ids=hongguo:770,hongguo:999,bad',{headers:{'x-muse-source-key':KEY}});
  assert.equal(works.status,200);
  assert.deepEqual(works.body.works[0].readyEpisodes,[1,2]);
- assert.equal(works.body.works[0].title,null);
+ assert.deepEqual([works.body.works[0].title,works.body.works[0].episodeCount],['测试剧',3]);
  assert.deepEqual(works.body.works[1].readyEpisodes,[]);
  assert.equal(works.body.works[2].error,'invalid-id');
  const link=await t.call(S+'link/hongguo/770/1',{headers:{'x-muse-source-key':KEY}});

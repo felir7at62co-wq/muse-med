@@ -66,6 +66,10 @@ export function createService(deps){
     title=found.title;
     if(found.episodeCount>settings.maxEpisodesPerRequest)throw new RequestError(400,'too-many-episodes',`这部剧有 ${found.episodeCount} 集，一次最多 ${settings.maxEpisodesPerRequest} 集，请分批`);
     episodes=Array.from({length:found.episodeCount},(_,i)=>i+1);
+   }else{
+    // The catalog names the work and its episode count for the caller; a request for some episodes does not depend on it.
+    try{title=(await catalog(input.platform,input.workId)).title??title;}
+    catch(_error){/* An unavailable catalog leaves the cached title, if any; the episodes are still downloaded. */}
    }
    const origin=originHeader&&ORIGIN.test(originHeader)?originHeader:null;
    const created=createRequest(store,{account,input,episodes,title,origin,now:now()});
