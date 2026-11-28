@@ -15,11 +15,14 @@
   en: 6247e957f409f7e8
   zh: 3e3d05320a48d22c
 /muse-console/roles:
-  en: 0da3a5236ca0115f
-  zh: 34190bae44a992c4
+  en: 3ee1e81477693f07
+  zh: d69c12d42f39ae40
 /muse-console/muse-interface:
-  en: 2c54b4abfea3232f
-  zh: 207f32f9084ae7b9
+  en: 3c2e136711f0fddc
+  zh: 5d889bef095999ab
+/muse-console/muse-interface/muse-abilities:
+  en: 3e44629142eecb64
+  zh: 46fa0198033d877f
 /muse-console/muse-interface/the-inbox-command-on-one-person-s-own-computer:
   en: 947c098554872c98
   zh: 3924d30aad2222de

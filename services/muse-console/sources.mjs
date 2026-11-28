@@ -238,7 +238,7 @@ export function createDataSource({origin,cookieName,fetch:request=globalThis.fet
    * @returns {Promise<object>} Saved settings.
    */
   async saveSettings(cookie,{intervalHours},{origin:publicOrigin}){
-   if(!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>168||typeof publicOrigin!=='string')throw new SourceError('invalid');
+   if(!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>168||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
    answers.clear();
    return call('PUT','/api/admin/settings',{cookie:cookieHeader(cookieName,cookie),body:{intervalHours},headers:{origin:publicOrigin}});
   },
@@ -250,7 +250,7 @@ export function createDataSource({origin,cookieName,fetch:request=globalThis.fet
    * @returns {Promise<object>} The station's answer.
    */
   async collect(cookie,platform,{origin:publicOrigin}){
-   if(!PLATFORMS.includes(platform)||typeof publicOrigin!=='string')throw new SourceError('invalid');
+   if(!PLATFORMS.includes(platform)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
    return call('POST','/api/collectors/'+platform+'/run',{cookie:cookieHeader(cookieName,cookie),body:{},headers:{origin:publicOrigin},accept:[200,202]});
   },
   /**

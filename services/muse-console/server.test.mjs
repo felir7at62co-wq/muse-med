@@ -787,3 +787,25 @@ test('a project shown outside the script library\'s departments keeps its stage 
   assert.match(inside,/\/console\/scripts\/\d/,'the owner sees the script');
  }finally{await app.close();}
 });
+
+test('the data board shows 「我们」 to everyone but links scripts only inside the library\'s departments, and never changes the shared answer',async()=>{
+ const shared={platform:'hongguo',board:'热播榜',origin:'live',windowDays:8,days:['2026-11-28'],metric:{key:'heat',label:'热度'},works:2,untagged:0,updatedAt:'2026-11-28T10:00:00Z',generatedAt:'x',
+  themes:[{id:'revenge',label:'复仇',group:'plot',count:1,heat:9,change:null,since:null,series:[{date:'2026-11-28',count:1,heat:9}],works:[{id:'hongguo:1',title:'盛夏',rank:1}]}]};
+ const frozen=JSON.stringify(shared);
+ const work={id:'hongguo:1',sourceId:'1',platform:'hongguo',title:'盛夏',tags:[],topics:[],metrics:[],rank:1,rankChange:null};
+ const data={themes:async()=>shared,
+  boards:async()=>({platform:'hongguo',board:'热播榜',boards:['热播榜'],view:{date:'2026-11-28',start:'2026-11-28',end:'2026-11-28',days:[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],previous:null,items:[{position:1,work}]}}),
+  days:async()=>[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],day:async()=>null};
+ const app=await serve({data,scriptsDepartments:['d1']});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const inside=await (await app.get('c','/console/data')).text(),outside=await (await app.get('d','/console/data')).text();
+  assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
+  assert.match(outside,/<span class="sd have"><i><\/i>有剧本<\/span>/,'「我们」 is for everyone (owner 11-29)');
+  assert.doesNotMatch(outside,/href="\/console\/scripts\//,'but the link stays with the library\'s departments');
+  const topicInside=await (await app.get('c','/console/data?view=topics')).text();
+  assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
+  await app.get('d','/console/data?view=topics');
+  assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed by a viewer\'s page');
+ }finally{await app.close();}
+});

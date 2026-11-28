@@ -213,16 +213,19 @@ const TOPIC_SORTS=[['heat','按热度'],['change','按涨幅'],['count','按部�
  * @returns {string} Page body.
  */
 export function topicsBody({base,admin,readsScripts,platform,win,sort,open,board,notice}){
+ // A topic's series leaves out the collected days it was absent from; spread it over every collected day so a line
+ // breaks there instead of joining across.
+ const everyDay=topic=>{const byDate=new Map(topic.series.map(day=>[day.date,day]));return (board?.days??[]).filter(date=>date>=(topic.series[0]?.date??'')).map(date=>byDate.get(date)??{date,count:0,heat:null});};
  const link=changes=>base+'/data'+query({view:'topics',platform,win:win===7?null:win,sort:sort==='heat'&&!('sort' in changes)?null:sort,open:null,...changes});
  const metric=board?.metric?.label??'热度',themes=board?.themes??[];
  const order={heat:(a,b)=>(b.heat??-1)-(a.heat??-1),change:(a,b)=>(b.change??-Infinity)-(a.change??-Infinity),count:(a,b)=>b.count-a.count||(b.heat??-1)-(a.heat??-1)}[sort]??((a,b)=>(b.heat??-1)-(a.heat??-1));
  const rows=[...themes].sort(order),lead=Math.max(1,...themes.map(topic=>topic.count));
- const tiles=[...themes].sort((a,b)=>(b.heat??-1)-(a.heat??-1)).slice(0,8).map(topic=>`<a class="dt" href="${escape(link({open:topic.id}))}"${topic.id===open?' aria-current="page"':''}><span class="l1"><b>${escape(topic.label)}</b><span class="n">${number(topic.count)} 部</span></span><span class="l2"><span class="v">${big(topic.heat)}</span><span class="c">${upDown(topic.change)}</span>${sparkArea(topic.series.map(day=>day.heat))}</span></a>`).join('');
+ const tiles=[...themes].sort((a,b)=>(b.heat??-1)-(a.heat??-1)).slice(0,8).map(topic=>`<a class="dt" href="${escape(link({open:topic.id}))}"${topic.id===open?' aria-current="page"':''}><span class="l1"><b>${escape(topic.label)}</b><span class="n">${number(topic.count)} 部</span></span><span class="l2"><span class="v">${big(topic.heat)}</span><span class="c">${upDown(topic.change)}</span>${sparkArea(everyDay(topic).map(day=>day.heat))}</span></a>`).join('');
  const lines=rows.map(topic=>{
   const opened=topic.id===open;
   return `<div class="row tp hov" style="grid-template-columns:minmax(120px,1fr) minmax(130px,.9fr) 90px 132px 76px 64px"><span class="two"><b><a class="open" href="${escape(link({open:opened?null:topic.id}))}" aria-expanded="${opened}">${escape(topic.label)}</a></b></span>
-<span class="rbody"><span class="track"><i style="width:${(100*topic.count/lead).toFixed(1)}%"></i></span><span class="note">${number(topic.count)} 部</span></span><span class="num">${big(topic.heat)}</span>${sparkArea(topic.series.map(day=>day.heat))}<span>${upDown(topic.change)}</span><span class="${topic.ours?'':'note'}">${topic.ours?number(topic.ours)+' 部':'—'}</span></div>
-${opened?`<div class="xpw"><div class="xp">${heatChart(topic.series,metric)}<div class="wl2">${topic.works.slice(0,20).map(work=>`<span><i>${work.rank===null?'—':number(work.rank)}</i><b>${escape(work.title??'（无标题）')}</b>${oursCell(work.script,{base,readsScripts})}</span>`).join('')||'<span class="note">这段时间没有在榜的剧</span>'}</div></div></div>`:''}`;
+<span class="rbody"><span class="track"><i style="width:${(100*topic.count/lead).toFixed(1)}%"></i></span><span class="note">${number(topic.count)} 部</span></span><span class="num">${big(topic.heat)}</span>${sparkArea(everyDay(topic).map(day=>day.heat))}<span>${upDown(topic.change)}</span><span class="${topic.ours?'':'note'}">${topic.ours?number(topic.ours)+' 部':'—'}</span></div>
+${opened?`<div class="xpw"><div class="xp">${heatChart(everyDay(topic),metric)}<div class="wl2">${topic.works.slice(0,20).map(work=>`<span><i>${work.rank===null?'—':number(work.rank)}</i><b>${escape(work.title??'（无标题）')}</b>${oursCell(work.script,{base,readsScripts})}</span>`).join('')||'<span class="note">这段时间没有在榜的剧</span>'}</div></div></div>`:''}`;
  }).join('');
  return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'topics',admin)}<span class="sp"></span>${seg([['7','7 天'],['30','30 天']].map(([id,label])=>({label,on:String(win)===id,href:link({win:id==='7'?null:30})})),'看多久')}</div>
 ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}

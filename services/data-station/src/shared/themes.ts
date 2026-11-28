@@ -59,7 +59,7 @@ export interface ThemeRow {
   change: number | null;
   /** The earlier day `change` compares against: the topic's first day with heat in the window. */
   since: string | null;
-  /** Every collected day from the topic's first appearance in the window to its latest, oldest first; a day it was absent has heat null. */
+  /** The collected days of the window the topic appeared on, oldest first; a day it was absent from is left out (`ThemeBoard.days` lists every collected day). */
   series: ThemeDay[];
   /** Works carrying the topic on the latest collected day, by rank. */
   works: ThemeWork[];
