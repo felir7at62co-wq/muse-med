@@ -115,6 +115,33 @@ it('an approximate or fallback transition is named in the notes', () => {
   expect(plan.notes).toEqual(['page-curl: rendered as a dissolve (fade)', 'whip-pan: approximated (slideright)'])
 })
 
+it('a plain cut before a transition is given the same timebase on both sides, or ffmpeg refuses the xfade', () => {
+  const cut = cutWith([seam('cross-dissolve', 500, 'seg:s3', 'seg:s5', 'fade')])
+  const graph = graphOf(buildExportPlan(cut, { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
+  // The second seam is a concat, the third an xfade: the joined picture sits on ffmpeg's default timebase while a clip is on 1/fps.
+  expect(graph).toContain('concat=n=2:v=1:a=0[m1]')
+  expect(graph).toMatch(/\[m1\]settb=1\/30\[x2a\];\[v2\]settb=1\/30\[x2b\];\[x2a\]\[x2b\]xfade=transition=fade/u)
+})
+
+const haveFfmpeg = ((): boolean => {
+  try { execFileSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'pipe' }); return true } catch { return false }
+})()
+
+it.skipIf(!haveFfmpeg || process.platform === 'win32')('a real export of a plain cut followed by an xfade makes the video', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'muse-cut-mixed-'))
+  const source = join(dir, 'a0.mp4')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=216x384:rate=15:duration=6',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source])
+  const output = join(dir, 'e1.mp4')
+  const cut = cutWith([seam('cross-dissolve', 400, 'seg:s3', 'seg:s5', 'fade')], source)
+  const plan = buildExportPlan(cut, { output, fonts, delivery: { width: 216, height: 384, fps: 15 }, burn: false })
+  await runExport(plan, { timeoutMs: 120_000 })
+  const probed = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', output], { encoding: 'utf8' })
+  const probe = JSON.parse(probed) as { format: { duration: string }; streams: { codec_type: string }[] }
+  expect(Math.abs(Number(probe.format.duration) - 13.9)).toBeLessThan(0.2)
+  expect(probe.streams.map(stream => stream.codec_type).toSorted()).toEqual(['audio', 'video'])
+})
+
 it('burning adds the renderer\'s subtitle filter on the joined picture', () => {
   const plan = buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery })
   expect(graphOf(plan.args)).toMatch(/ass='\/out\/e1\.mp4\.ass':fontsdir='\/fonts'/u)

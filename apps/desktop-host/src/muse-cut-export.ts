@@ -172,7 +172,12 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
       parts.push(`[${accV}][${label.v}]concat=n=2:v=1:a=0[${outV}]`)
       parts.push(`[${accA}][${label.a}]concat=n=2:v=0:a=1[${outA}]`)
     } else {
-      parts.push(`[${accV}][${label.v}]xfade=transition=${join.xfade}:duration=${sec(join.ms)}:offset=${sec(segment.startMs - join.ms / 2)}[${outV}]`)
+      // Both sides are given the same timebase first: a concat leaves its output on ffmpeg's default 1/1000000 while a clip is on
+      // 1/fps, and xfade refuses two inputs whose timebases differ. It is the case as soon as a plain cut comes before a transition.
+      const tb = `settb=1/${String(delivery.fps)}`
+      parts.push(`[${accV}]${tb}[x${String(index)}a]`)
+      parts.push(`[${label.v}]${tb}[x${String(index)}b]`)
+      parts.push(`[x${String(index)}a][x${String(index)}b]xfade=transition=${join.xfade}:duration=${sec(join.ms)}:offset=${sec(segment.startMs - join.ms / 2)}[${outV}]`)
       parts.push(`[${accA}][${label.a}]acrossfade=d=${sec(join.ms)}:c1=tri:c2=tri[${outA}]`)
     }
     accV = outV
