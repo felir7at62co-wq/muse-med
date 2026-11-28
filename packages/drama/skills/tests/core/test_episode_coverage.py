@@ -189,6 +189,19 @@ class CoverageTests(unittest.TestCase):
                 restored = classify_source_lines(source + "\n▲光幕在新场景亮起。")
                 self.assertEqual(restored[4]["kind"], "state")
 
+    def test_scene_and_caption_headings_are_not_dialogue_speakers(self):
+        for header in ("场：1-1 公司大厅 日 内", "景:3-2 走廊 夜 外", "场：12", "景：日 内 客厅"):
+            with self.subTest(header=header):
+                rows = classify_source_lines("人物：江屹\n" + header + "\n江屹：我来了。")
+                self.assertEqual([row["kind"] for row in rows], ["scene", "scene", "dialogue"])
+        for caption in ("字幕：三年后", "字幕:十年后，旧梦重逢"):
+            with self.subTest(caption=caption):
+                rows = classify_source_lines("人物：江屹\n" + caption + "\n江屹：我来了。")
+                self.assertEqual([row["kind"] for row in rows], ["scene", "scene", "dialogue"])
+        rows = classify_source_lines("人物：江屹\n场：回忆\n江屹：我来了。")
+        self.assertIsNone(rows[1]["kind"])
+        self.assertIn("reason", rows[1])
+
     def test_real_cli_classification_audit_accept_gate_preserve_source(self):
         source = ("第03集\n3-1 办公室 日 内\n人物：小林\n"
                   "▲门牌上写着一行字：\n【事务部·主管】\n小林：新职位。")

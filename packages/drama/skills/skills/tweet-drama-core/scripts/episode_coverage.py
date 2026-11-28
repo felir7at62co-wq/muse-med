@@ -32,6 +32,10 @@ SHOT_MARKER = re.compile(r"^【镜头(\d+)】[ \t]*$", re.MULTILINE)
 SHOT_SPEECH = re.compile(r"^(台词|画外音|画外声|心声|旁白|解说|VO|OS|dialogue)[：:][ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 SOURCE_PREFIX = re.compile(r"^([^：:]{1,30})[：:]\s*(.+)$")
 EPISODE_HEADER = re.compile(r"^\s*(?:第\s*(\d+)\s*[集话回章]|(?:EP|EPISODE)\s*[._-]?\s*(\d+)\b)", re.IGNORECASE)
+SCENE_HEADING = re.compile(r"^(?:场|景)\s*[：:]")
+SCENE_NUMBER = re.compile(r"^\s*(?:第\s*\d{1,4}\s*场|\d{1,4}\s*[-－]\s*\d{1,3}|\d{1,3})(?![0-9])")
+DAY_NIGHT_LAYOUT = re.compile(r"(?:日|夜)\s*[/、，,\-－]?\s*(?:内|外)|(?:内|外)\s*[/、，,\-－]?\s*(?:日|夜)")
+SUBTITLE_HEADING = re.compile(r"^字幕\s*[：:]")
 AMBIGUOUS_ANNOTATION = re.compile(
     r"(?<![A-Za-z])(?:OS|VO)(?![A-Za-z])|画外|心声|旁白|独白|配音|变声|少年|青年|中年|老年|幼年|童年|成年|年前|年后"
     r"|分身|替身|冒充|假扮|伪装|代说|代言|附身|幻影|前世|今生|回忆|声线|身份|分饰|饰演"
@@ -101,7 +105,7 @@ PAIRED_PHYSICAL_ACTION = re.compile(
     r'''[^：:，,。.!！?？；;“”‘’"'「」『』\n]+)[。.!]?$'''
 )
 PHYSICAL_TRANSMISSION = re.compile(r"转告|通知|示意|交代|请求|命令|要求|提醒|解释|重复|表示|话|并|随后|接着|然后|同时")
-SKIP_SPEAKER = {"场景", "时间", "地点", "镜头", "画面", "动作", "人物", "状态", "环境", "转场", "备注", "说明"}
+SKIP_SPEAKER = {"场", "景", "字幕", "场景", "时间", "地点", "镜头", "画面", "动作", "人物", "状态", "环境", "转场", "备注", "说明"}
 PARSER_REPAIR_HINT = "识别能力缺口应保留原文并修复解析器；不改原文凑格式，不以人工备注代替accept/gate，不提供‘先跳过门禁’选项。pending期间不进行收费提交。"
 
 
@@ -298,6 +302,12 @@ def _non_speech_kind(line: str) -> str | None:
         return "heading"
     if EPISODE_HEADER.fullmatch(stripped) or re.fullmatch(r"(?:第\s*\d+\s*集|EP\s*\d+)[：:].+", stripped, re.IGNORECASE):
         return "heading"
+    scene = SCENE_HEADING.match(stripped)
+    if scene is not None and (SCENE_NUMBER.match(stripped[scene.end():])
+                              or DAY_NIGHT_LAYOUT.search(stripped[scene.end():])):
+        return "scene"
+    if SUBTITLE_HEADING.match(stripped):
+        return "scene"
     if re.match(r"^[0-9]{1,4}[-－]\d{1,3}(?:\s|$)", stripped) or CAST_PREFIX.fullmatch(stripped) or re.match(r"^(?:场景|场次|地点|时间|环境)\s*[：:]", stripped):
         return "scene"
     if stripped.startswith(("△", "▲")) or re.match(r"^(?:动作|画面)[：:]", stripped):

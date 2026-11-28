@@ -33,6 +33,12 @@ class SpeechPreflight(unittest.TestCase):
         self.assertFalse(result['coverage_acceptance'])
         return result
 
+    def test_scene_and_caption_headings_do_not_count_as_dialogue(self):
+        source = '第12集\n场：1-1 公司大厅 日 内\n字幕：三年后\n人物：江屹\n江屹：我来了。'
+        result = self.run_check(source, shot(1, '江屹', '我来了。'))
+        self.assertEqual('passed', result['status'], result)
+        self.assertEqual(1, len(result['source_speech']))
+
     def test_preserves_vo_tail_and_rejects_omitted_sentence(self):
         result = self.run_check('12-1 院子 日 外\n人物：刘福贵\n刘福贵 VO：他认真劈完。这是一种干完活后的踏实。',
                                 shot(1, '刘福贵', '他认真劈完。', 'vo'))
