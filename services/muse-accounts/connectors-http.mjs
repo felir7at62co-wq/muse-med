@@ -16,6 +16,7 @@ const REASONS={
  not_found:'没找到',
  forbidden:'这个文件不能下载：只能取刚列出的剧本文件',
 };
+const PLAINTEXT_REFUSED='对方只有明文 http，管理员没有批准用明文发送 token，这个连接器暂停使用';
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 
 /** Resolve connector settings from the environment.
@@ -27,18 +28,35 @@ export function resolveConnectorOptions(env,accountsDir){
  const positive=(name,fallback,max)=>{const value=env[name]===undefined||env[name]===''?fallback:Number(env[name]);
   if(!Number.isSafeInteger(value)||value<1||value>max)throw Error(name+' must be an integer from 1 to '+max);return value;};
  const base=(name,fallback)=>{const value=(env[name]||fallback).replace(/\/+$/,'');if(!/^https?:\/\/[^/?#]+(?:\/[^?#]*)?$/.test(value))throw Error(name+' must be an http(s) address');return value;};
+ const plaintext=(env.MUSE_CONNECTOR_PLAINTEXT_ALLOWED??'').split(',').map(item=>item.trim()).filter(Boolean);
+ for(const item of plaintext)if(!CONNECTORS.includes(item))throw Error('MUSE_CONNECTOR_PLAINTEXT_ALLOWED lists an unknown connector: '+item);
  return {dir:env.MUSE_CONNECTORS_DIR||accountsDir+'/connectors',keyFile:env.MUSE_CONNECTOR_KEY_FILE||undefined,
-  nexusBase:base('MUSE_NEXUS_BASE','http://nexus.tjhaozew.top/prod-api'),shellBase:base('MUSE_DRAMA_SHELL_BASE','http://drama-web.jubianai.net/api/v1'),
+  nexusBase:base('MUSE_NEXUS_BASE','https://nexus.tjhaozew.top/prod-api'),shellBase:base('MUSE_DRAMA_SHELL_BASE','https://drama-web.jubianai.net/api/v1'),
+  plaintextAllowed:[...new Set(plaintext)],
   timeoutMs:positive('MUSE_CONNECTOR_TIMEOUT_MS',30000,300000),readsPerMinute:positive('MUSE_CONNECTOR_READS_PER_MINUTE',60,6000),
   todayCacheMs:positive('MUSE_NEXUS_TODAY_CACHE_MS',600000,86400000),pastCacheMs:positive('MUSE_NEXUS_PAST_CACHE_MS',21600000,604800000)};
 }
 
 /** Create the connector service used by {@link connectorRoute}.
- * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, bounds from resolveConnectorOptions, optional `now`.
+ * A connector whose base is not `https:` never sends a token unless `plaintextAllowed` names it (the owner-approved
+ * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
+ * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
+ *  `plaintextAllowed` connectors, bounds from resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,readsPerMinute=60,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
- return {store,upstreams,readsPerMinute,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),rates:new Map()};
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],readsPerMinute=60,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+ const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
+ return {store,upstreams,secure,readsPerMinute,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),rates:new Map()};
+}
+
+/** One line for the startup log: which connectors send tokens over plain http (allowed) and which are refused.
+ * @param {object} options `bases` per connector and `plaintextAllowed`.
+ * @returns {string} Empty when every base is https.
+ */
+export function connectorTransportNote({bases,plaintextAllowed=[]}){
+ const plain=CONNECTORS.filter(connector=>!String(bases?.[connector]??'').startsWith('https://'));
+ const allowed=plain.filter(connector=>plaintextAllowed.includes(connector)),refused=plain.filter(connector=>!plaintextAllowed.includes(connector));
+ return [refused.length?'plain http refused for '+refused.join(', '):'',allowed.length?'plain http allowed by MUSE_CONNECTOR_PLAINTEXT_ALLOWED for '+allowed.join(', '):''].filter(Boolean).join('; ');
 }
 
 const beijingDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -64,6 +82,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
  // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
  async function use(connector,endpoint,query,read){
+  if(!connectors.secure(connector)){send(503,{code:'connector_not_configured',reason:PLAINTEXT_REFUSED});return;}
   const state=store.state(account,connector);
   if(state.state==='none'){fail(409,'connector_not_connected');return;}
   if(state.state==='expired'){fail(409,'connector_expired');return;}
@@ -96,6 +115,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>16384){fail(400,'invalid_request');return true;}chunks.push(chunk);}
    let token;try{token=JSON.parse(Buffer.concat(chunks).toString('utf8')).token;}catch(error){token=undefined;}
    token=typeof token==='string'?token.trim().replace(/^Bearer\s+/i,'').replace(/;+$/,''):'';
+   if(!connectors.secure(connector)){send(503,{code:'connector_not_configured',reason:PLAINTEXT_REFUSED});return true;}
    if(!token||token.length>8192||/[\s\x00-\x1f\x7f]/.test(token)){fail(400,'invalid_request');return true;}
    if(!allow()){fail(429,'rate_limited');return true;}
    const started=now();let state='ready',reason=null,result='ok',bytes=null;

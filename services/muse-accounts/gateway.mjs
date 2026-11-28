@@ -27,7 +27,7 @@ import {openFeedback} from './feedback.mjs';
 import {feedbackRoute} from './feedback-http.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
-import {connectorRoute,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
+import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
 import {openAdminAccess} from './admin-access.mjs';
 import {openStore,validId} from './store.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
@@ -629,9 +629,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
- console.error(connectorStore.configured?'[muse-connectors] ready':'[muse-connectors] not configured: '+connectorStore.reason);
+ const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase};
+ const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
+ console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({nexusBase:connectorOptions.nexusBase,shellBase:connectorOptions.shellBase,timeoutMs:connectorOptions.timeoutMs}),
-  readsPerMinute:connectorOptions.readsPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,readsPerMinute:connectorOptions.readsPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);
  const modelKeyPool=createModelKeyPool({keys:()=>globalModels?.credentialPool?.('zhipu-official')??[],...modelKeyPoolPolicy});
  const feedbackRoot=join(dirname(accountFile),'feedback');

@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
-import {connectorRoute,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
+import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
 
 const ACCOUNT='0123456789abcdef',DAY_MS=86400000;
 const beijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -47,12 +47,14 @@ async function upstream(t){
  return {state,base};
 }
 
-async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now}={}){
+async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell']}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
  const up=await upstream(t);
  const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
- const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),readsPerMinute,now});
+ // The fake upstreams are plain http on loopback, so the tests name both connectors as allowed unless a test says otherwise.
+ const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),
+  bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell'},plaintextAllowed,readsPerMinute,now});
  const session={id:ACCOUNT,token:'session-token'},bodies=[];
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
@@ -147,4 +149,19 @@ test('reads are bounded per person, and malformed input is refused before any up
  assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword=b')).status,429);
  assert.equal((await f.call('/api/muse/connectors/jubian/token',{method:'PUT',body:'{}'})).status,405);
  assert.equal((await f.call('/api/muse/connectors/unknown')).status,404);
+});
+
+test('a token is never sent to a plain http base unless the owner-approved override names that connector',async t=>{
+ const f=await gateway(t,{plaintextAllowed:['drama-shell']});
+ const refused=await f.put('nexus','tok-nexus');assert.equal(refused.status,503);assert.equal(refused.body.code,'connector_not_configured');assert.match(refused.body.reason,/明文 http/);
+ assert.equal(f.up.state.hits.get('/nexus/getInfo'),undefined,'nexus was never called');
+ assert.equal((await f.call('/api/muse/connectors')).body.connectors[0].state,'none');
+ assert.equal((await f.put('drama-shell','tok-shell')).body.state,'ready');
+ assert.deepEqual(resolveConnectorOptions({},'/a').plaintextAllowed,[]);
+ assert.equal(resolveConnectorOptions({},'/a').nexusBase,'https://nexus.tjhaozew.top/prod-api');
+ assert.equal(resolveConnectorOptions({},'/a').shellBase,'https://drama-web.jubianai.net/api/v1');
+ assert.deepEqual(resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'nexus, drama-shell,nexus'},'/a').plaintextAllowed,['nexus','drama-shell']);
+ assert.throws(()=>resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'jubian'},'/a'),/unknown connector/);
+ assert.equal(connectorTransportNote({bases:{nexus:'https://n','drama-shell':'https://s'}}),'');
+ assert.equal(connectorTransportNote({bases:{nexus:'http://n','drama-shell':'http://s'},plaintextAllowed:['drama-shell']}),'plain http refused for nexus; plain http allowed by MUSE_CONNECTOR_PLAINTEXT_ALLOWED for drama-shell');
 });
