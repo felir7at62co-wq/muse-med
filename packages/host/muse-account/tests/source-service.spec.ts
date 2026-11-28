@@ -356,3 +356,27 @@ it('cancels a waiting fetch on caller abort and on disposal, and settles before 
   expect(settled).toBe(true)
   await expect(waiting).rejects.toMatchObject({ code: 'cancelled' })
 })
+
+it('reads danmaku with the account token and returns one entry per requested episode in order', async () => {
+  const answer = { platform: 'hongguo', workId: '770', episodes: [
+    { episode: 2, ok: true, total: 5, pages: 1, truncated: false, items: [{ offsetMs: 800, text: '好看', likes: 1, plusOnes: 0 }] },
+    { episode: 1, ok: false, code: 'RATE_LIMITED', retryable: true },
+  ] }
+  const f = await fixture({ 'GET /danmaku': () => Response.json(answer) })
+  const episodes = await f.client.danmaku({ platform: 'hongguo', workId: '770', episodes: [2, 1] }, new AbortController().signal)
+  expect(episodes).toEqual(answer.episodes)
+  const sent = call(f.fetcher, 0)
+  expect(sent.url).toBe(`${prefix}/danmaku?platform=hongguo&workId=770&episodes=2%2C1`)
+  expect(sent.headers.get('x-muse-account-token')).toBe(token)
+  expect(sent.method).toBe('GET')
+})
+
+it('refuses a danmaku answer for other episodes and maps a refused read', async () => {
+  const request = { platform: 'hongguo', workId: '770', episodes: [1] } as const
+  const other = await fixture({ 'GET /danmaku': () => Response.json({ episodes: [{ episode: 3, ok: false, code: 'x', retryable: false }] }) })
+  await expect(other.client.danmaku(request, new AbortController().signal)).rejects.toMatchObject({ code: 'invalid-response' })
+  const refused = await fixture({ 'GET /danmaku': () => Response.json({ error: 'danmaku-unavailable', message: '暂时读不到弹幕' }, { status: 502 }) })
+  await expect(refused.client.danmaku(request, new AbortController().signal)).rejects.toMatchObject({ code: 'service-unavailable' })
+  const signedOut = await fixture({}, {}, false)
+  await expect(signedOut.client.danmaku(request, new AbortController().signal)).rejects.toMatchObject({ code: 'sign-in-required' })
+})

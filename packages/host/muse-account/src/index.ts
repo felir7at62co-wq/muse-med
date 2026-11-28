@@ -63,7 +63,8 @@ export type * from './generation-types.ts'
 export { MuseVideoBatches } from './video-batch.ts'
 export { MuseSourceClient, MuseSourceError } from './source-service.ts'
 export type {
-  MuseSource, MuseSourceControl, MuseSourceEpisode, MuseSourceEpisodeFacts, MuseSourceFailure, MuseSourceJob, MuseSourceOptions,
+  MuseSource, MuseSourceControl, MuseSourceDanmaku, MuseSourceDanmakuEpisode, MuseSourceDanmakuRead, MuseSourceDanmakuRefusal,
+  MuseSourceEpisode, MuseSourceEpisodeFacts, MuseSourceFailure, MuseSourceJob, MuseSourceOptions,
   MuseSourceProgress, MuseSourceResult, MuseSourceShortfall,
 } from './source-service.ts'
 

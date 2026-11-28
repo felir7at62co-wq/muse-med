@@ -105,7 +105,42 @@ export interface MuseSourceResult {
   readonly shortfalls: readonly MuseSourceShortfall[]
 }
 
-/** Platform downloads through the server's source service, for the signed-in account. */
+/** One danmaku entry; danmaku carry no sender. */
+export interface MuseSourceDanmaku {
+  /** Playback position in the episode, in milliseconds. */
+  readonly offsetMs: number
+  readonly text: string
+  readonly likes: number
+  readonly plusOnes: number
+  readonly createdAt?: string | undefined
+}
+
+/** One episode's danmaku as the server read them. */
+export interface MuseSourceDanmakuRead {
+  readonly episode: number
+  readonly ok: true
+  /** The platform's own count of the episode's danmaku, when it gives one; it is usually far above what it hands out. */
+  readonly total: number | null
+  /** Pages read, each about 30 seconds of playback. */
+  readonly pages: number
+  /** Whether more pages were left unread at the configured bound. */
+  readonly truncated: boolean
+  readonly items: readonly MuseSourceDanmaku[]
+}
+
+/** Why the platform did not give one episode's danmaku. */
+export interface MuseSourceDanmakuRefusal {
+  readonly episode: number
+  readonly ok: false
+  readonly code: string
+  /** Whether asking again later can succeed. */
+  readonly retryable: boolean
+}
+
+/** The danmaku of one episode, or why the platform did not give them. */
+export type MuseSourceDanmakuEpisode = MuseSourceDanmakuRead | MuseSourceDanmakuRefusal
+
+/** Platform downloads and data through the server's source service, for the signed-in account. */
 export interface MuseSource {
   /**
    * Whether the account is signed in and the service answers.
@@ -120,6 +155,14 @@ export interface MuseSource {
    * @returns Counts and the episodes not delivered.
    */
   fetch(job: MuseSourceJob, control: MuseSourceControl): Promise<MuseSourceResult>
+  /**
+   * Read the danmaku of some episodes of one work; the server reads the platform and reuses recent answers.
+   * @param request - Platform, work and episode numbers.
+   * @param signal - Caller cancellation.
+   * @returns One entry per requested episode, in the requested order.
+   */
+  danmaku(request: { readonly platform: 'hongguo'; readonly workId: string; readonly episodes: readonly number[] },
+    signal: AbortSignal): Promise<readonly MuseSourceDanmakuEpisode[]>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -172,6 +215,12 @@ const description = z.object({
   episodes: z.array(episodeState).max(100_000),
 })
 const status = z.object({ enabled: z.boolean() })
+const danmakuEntry = z.object({ offsetMs: count, text: text(400), likes: count, plusOnes: count, createdAt: text(64).optional() })
+const danmakuAnswer = z.object({ episodes: z.array(z.discriminatedUnion('ok', [
+  z.object({ episode: positive, ok: z.literal(true), total: count.nullable(), pages: count, truncated: z.boolean(),
+    items: z.array(danmakuEntry).max(10_000) }),
+  z.object({ episode: positive, ok: z.literal(false), code: text(64), retryable: z.boolean() }),
+])).max(100) })
 const refusal = z.object({ error: text(64), message: text(300) })
 
 type Description = z.output<typeof description>
@@ -265,6 +314,18 @@ export class MuseSourceClient implements MuseSource {
       }
       const shortfalls = current.episodes.flatMap(item => item.state === 'ready' || item.state === 'running' ? [] : [shortfall(item)])
       return { title: current.title, episodeCount: current.episodeCount ?? null, fetched, held, shortfalls }
+    })
+  }
+
+  async danmaku(request: { readonly platform: 'hongguo'; readonly workId: string; readonly episodes: readonly number[] },
+    signal: AbortSignal): Promise<readonly MuseSourceDanmakuEpisode[]> {
+    return await this.track(signal, async (operation) => {
+      const session = await this.session(operation)
+      const query = new URLSearchParams({ platform: request.platform, workId: request.workId, episodes: request.episodes.join(',') })
+      const answer = parsed(danmakuAnswer, await this.exchange(session, operation, `/danmaku?${query.toString()}`))
+      if (answer.episodes.length !== request.episodes.length
+        || answer.episodes.some((item, index) => item.episode !== request.episodes[index])) throw new MuseSourceError('invalid-response')
+      return answer.episodes
     })
   }
 
