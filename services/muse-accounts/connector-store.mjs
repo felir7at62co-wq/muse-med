@@ -15,14 +15,19 @@ export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search',
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);
 
 /** Read a 32-byte key from a private regular file: raw bytes, 64 hex characters or base64.
+ * Group and others may not have any access, except that a file inside systemd's credentials directory (`$CREDENTIALS_DIRECTORY`)
+ * may show the group read bit: systemd hands credentials over as 0440 root files and grants the service user read access by an ACL,
+ * whose mask appears as the group bits.
  * @param {string} file Key file path.
+ * @param {object} [env] Environment holding `CREDENTIALS_DIRECTORY`.
  * @returns {Promise<Buffer>} The key.
- * @throws {Error} When the file is missing, a link, readable by group or others, or not a 32-byte key.
+ * @throws {Error} When the file is missing, a link, open to group or others, or not a 32-byte key.
  */
-export async function readConnectorKey(file){
+export async function readConnectorKey(file,env=process.env){
  const info=await lstat(file);
  if(!info.isFile())throw Error('connector key file must be a regular file');
- if(process.platform!=='win32'&&(info.mode&0o077)!==0)throw Error('connector key file must not be readable by group or others');
+ const credentials=typeof env.CREDENTIALS_DIRECTORY==='string'&&env.CREDENTIALS_DIRECTORY.length>0&&file.startsWith(env.CREDENTIALS_DIRECTORY.replace(/\/*$/,'/'));
+ if(process.platform!=='win32'&&(info.mode&(credentials?0o037:0o077))!==0)throw Error('connector key file must not be readable by group or others');
  const raw=await readFile(file);
  if(raw.length===32)return raw;
  const text=raw.toString('utf8').trim();

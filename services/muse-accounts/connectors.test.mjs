@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
@@ -79,6 +79,13 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
   const file=join(dir,name);await writeFile(file,content,{mode:0o600});assert.equal((await readConnectorKey(file)).length,32);
  }
  const short=join(dir,'short');await writeFile(short,'abc',{mode:0o600});await assert.rejects(readConnectorKey(short),/32 bytes/);
+ // systemd credentials arrive as 0440 (the ACL mask shows as group read); only inside the credentials directory is that accepted.
+ const credentials=join(dir,'credentials');await mkdir(credentials);const handed=join(credentials,'connector-key');
+ await writeFile(handed,Buffer.alloc(32,4));await chmod(handed,0o440);
+ assert.equal((await readConnectorKey(handed,{CREDENTIALS_DIRECTORY:credentials})).length,32);
+ await assert.rejects(readConnectorKey(handed,{}),/group or others/);
+ await assert.rejects(readConnectorKey(handed,{CREDENTIALS_DIRECTORY:join(dir,'elsewhere')}),/group or others/);
+ await chmod(handed,0o444);await assert.rejects(readConnectorKey(handed,{CREDENTIALS_DIRECTORY:credentials}),/group or others/);
 });
 
 test('a nexus token is sealed, tested, used for paged day reads with a summary check, cached and recorded without the token',async t=>{

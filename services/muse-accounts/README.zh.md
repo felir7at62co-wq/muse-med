@@ -163,7 +163,7 @@ POST /api/jubian/voice-slots 的状态保存在 MUSE_VOICE_SLOTS_DIR，路径必
 - `GET .../drama-shell/search?keyword=&page=`、`.../drama-shell/dramas/{id}/scripts`（只列剧本文件）和 `.../drama-shell/files/{id}/url`（签名直链）。只有同一个人一小时内列出过的剧本文件才给直链。
 - 对方回 401，或 nexus 回 HTTP 200 加 `code: 401`，就把 token 标为 `expired`；之后的读取直接回 `connector_expired`，不再调对方，直到本人重新保存 token。每人每分钟最多 `MUSE_CONNECTOR_READS_PER_MINUTE`（默认 60）次读取和保存；调对方超过 `MUSE_CONNECTOR_TIMEOUT_MS`（默认 30000）就超时。
 
-token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；32 字节的钥匙（原始字节、64 位十六进制或 base64）从 `MUSE_CONNECTOR_KEY_FILE` 读，这个普通文件要网关用户能读、同组和其他人不能读，例如用 systemd `LoadCredential=` 传入。没有可用的钥匙时，所有连接器路由都回 503。每次碰到对方或命中按天缓存的读取、每次 token 测试，都在 `calls.sqlite` 的 `connector_calls` 里加一行（`id, account_id, connector, endpoint, query_json, at, result: ok|unauthorized|failed, rows, bytes, ms, cached`，按 `at` 建索引），不记 token，也不记回复内容。两个文件都是 0600，放在 `MUSE_CONNECTORS_DIR`（默认是账号文件旁的 `connectors`，0700）。`MUSE_NEXUS_BASE` 和 `MUSE_DRAMA_SHELL_BASE` 覆盖 `http://nexus.tjhaozew.top/prod-api` 与 `http://drama-web.jubianai.net/api/v1`；两个对方都是明文 HTTP。
+token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；32 字节的钥匙（原始字节、64 位十六进制或 base64）从 `MUSE_CONNECTOR_KEY_FILE` 读，这个普通文件要网关用户能读、同组和其他人不能读，例如用 systemd `LoadCredential=` 传入；在 `$CREDENTIALS_DIRECTORY` 里，systemd 的 ACL 掩码显示成的同组可读位不算违规。没有可用的钥匙时，所有连接器路由都回 503。每次碰到对方或命中按天缓存的读取、每次 token 测试，都在 `calls.sqlite` 的 `connector_calls` 里加一行（`id, account_id, connector, endpoint, query_json, at, result: ok|unauthorized|failed, rows, bytes, ms, cached`，按 `at` 建索引），不记 token，也不记回复内容。两个文件都是 0600，放在 `MUSE_CONNECTORS_DIR`（默认是账号文件旁的 `connectors`，0700）。`MUSE_NEXUS_BASE` 和 `MUSE_DRAMA_SHELL_BASE` 覆盖 `http://nexus.tjhaozew.top/prod-api` 与 `http://drama-web.jubianai.net/api/v1`；两个对方都是明文 HTTP。
 
 ## Release inputs
 
