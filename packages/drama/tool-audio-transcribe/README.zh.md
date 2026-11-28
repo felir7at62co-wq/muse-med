@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频或视频转成带时间戳的文字。`start` 先保存幂等任务收据，再请网关提交计费云端任务；它也接受 `inputs` 列表，一次调用提交多个文件，每个文件一张收据。`inspect` 只查询原任务，不再次上传音轨，完成后把 TXT、JSON 和 SRT 无覆盖地写入 `transcript/raw/`。原有 `status` 可能用同 ID 补传尚未受理的音轨并产生费用。
+Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频或视频转成带时间戳的文字。`start` 先保存幂等任务收据，再请网关提交计费云端任务；它也接受 `inputs` 列表，一次调用提交多个文件，每个文件一张收据。`inspect` 只查询原任务，不再次上传音轨，完成后把 TXT、JSON 和 SRT 无覆盖地写入 `transcript/raw/`。`refresh` 用一次只读调用刷新多张收据，逐张返回云端状态并发布已完成的结果。`status` 可能用同 ID 补传尚未受理的音轨并产生费用。
 
 ## 目录
 
@@ -28,6 +28,7 @@ Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频�
 {"method":"start","project":"<project root>","input":"<authorized local audio or video>","language":"zh","purpose":"screenplay"}
 {"method":"start","project":"<project root>","inputs":["<episode 1 media>","<episode 2 media>"],"language":"zh","purpose":"screenplay"}
 {"method":"inspect","project":"<same project root>","receipt":"<start receipt path>"}
+{"method":"refresh","project":"<same project root>","receipts":["<receipt 1>","<receipt 2>"]}
 ```
 
 字幕校时使用 `purpose: "subtitles"`，走极速识别；音视频转剧本使用 `"screenplay"`，走标准识别。新任务默认 `subtitles`。收据和每个音轨分段保存解析后的用途，查询与恢复使用该值。未完成任务不能改用途；同一原片确需另一用途且已获额外计费授权时，必须显式指定用途，新任务使用独立版本收据和任务 ID，旧任务保持不变。省略用途不会跨用途新建付费任务。无用途字段的旧收据在恢复时仍保留旧路由。网关选择标准版本与私有资源。视频转小说和剧本的语音来源优先用已授权 ASR；只有确认队列满时，才将尚未提交且有可靠可见文字的工作按实测速率分给 OCR，不设固定比例。已受理排队任务保留付费身份，排队本身不证明全池容量耗尽。无语音不是识别失败，OCR 与 ASR 保留独立来源，均不能证明未观察的画面动作；标准版本不自动视为质量等价或降级。
@@ -36,7 +37,7 @@ Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频�
 
 `start` 和 `status` 自行处理 `upload_busy` 与 `request_rate` 拒绝：拒绝带整秒 `retry_after` 时，在等待预算 `uploadRetryBudgetMs` 内等待该时长，再以同一 ID 重新提交同一暂存音轨。一个批次共用该预算，只有等待时间计入，长时间提取不会耗尽它。网关在记录 ID 之前拒绝这两类请求，且每个账号和 ID 最多发起一次计费提交，所以重试不会新建第二个任务。等待时长超过剩余预算的拒绝和其他拒绝立即返回；取消会停止等待。
 
-限流拒绝返回安全的 `error_code`、原收据，以及可选的 `retry_after_seconds` 和 `resume_status`。按建议等待后恢复原收据。`status` 先查询；网关确认任务尚未受理后，可能用原 ID 补传一次暂存音轨，产生识别费用。账号额度、登录过期和幂等冲突不提供立即恢复调用：先处理具体障碍，再明确恢复。`inspect` 和 `status` 可传 0–30 秒的 `wait_seconds`（默认 0），正数预算覆盖各分段的网关查询和等待，包括尚未返回的单次查询；0 表示只查一轮，各次请求仍遵守账号的状态查询时限。工具发布已完成结果或返回最后观测到的状态。`status` 仅首轮可以恢复上传，已确认的补传及其重试等待、本地产物发布另有各自限制；后续轮询均只读。取消会停止等待和后续查询。待完成结果提供 `resume_status` 与 `polling_note`；本地收据只是快照，不调用工具便不会更新。遇到 `inspect_receipt` 或需恢复上传时立即结束等待。分段结果返回已完成数与总分段数。可用的 `service_version`、`queued`、`error_code`、`provider_diagnostic` 与 `recovery` 会返回并保留到收据及音轨分段，旧收据可缺失这些字段。带 `resume_upload` 的失败收据仍可恢复：重复 `start` 返回原收据，一次明确的 `status` 最多对每段补传一次原 ID。`poll_original` 查询原任务，`wait` 保留原身份，`resume_upload` 只允许补传已确认尚未向供方提交的原 ID。`inspect_receipt` 停止盲等：已结束且 `no_query` 的极速请求无法靠等待补回丢失响应，绝不自动新建付费任务。客户端网络错误仍先回读网关，不能预判提供方状态；已受理任务的网关记录消失也不自动补传。分段结果显示阻塞分段的诊断，各原始分段的元数据仍在收据中。所有平台返回的绝对路径均使用 `/`。
+限流拒绝返回安全的 `error_code`、原收据，以及可选的 `retry_after_seconds` 和 `resume_status`。按建议等待后恢复原收据。`status` 先查询；网关确认任务尚未受理后，可能用原 ID 补传一次暂存音轨，产生识别费用。账号额度、登录过期和幂等冲突不提供立即恢复调用：先处理具体障碍，再明确恢复。`inspect` 和 `status` 可传 0–30 秒的 `wait_seconds`（默认 0），正数预算覆盖各分段的网关查询和等待，包括尚未返回的单次查询；0 表示只查一轮，各次请求仍遵守账号的状态查询时限。工具发布已完成结果或返回最后观测到的状态。`status` 仅首轮可以恢复上传，已确认的补传及其重试等待、本地产物发布另有各自限制；后续轮询均只读。取消会停止等待和后续查询。待完成结果提供 `resume_status` 与 `polling_note`；本地收据只是快照，不调用工具便不会更新。`remote_status_unknown` 出现在只读本地文件得到的结果上，表示本次没有查询云端；单看收据文件及其修改时间不能判断任务死活。`refresh` 一次查询 1–100 张收据，逐张实时回读并发布已完成结果，任一张出错只记在该张上；它绝不提交或补传音轨。每张收据还记录提交的音频秒数 `audio_seconds` 和分段数 `segment_count`，旧收据可缺失。遇到 `inspect_receipt` 或需恢复上传时立即结束等待。分段结果返回已完成数与总分段数。可用的 `service_version`、`queued`、`error_code`、`provider_diagnostic` 与 `recovery` 会返回并保留到收据及音轨分段，旧收据可缺失这些字段。带 `resume_upload` 的失败收据仍可恢复：重复 `start` 返回原收据，一次明确的 `status` 最多对每段补传一次原 ID。`poll_original` 查询原任务，`wait` 保留原身份，`resume_upload` 只允许补传已确认尚未向供方提交的原 ID。`inspect_receipt` 停止盲等：已结束且 `no_query` 的极速请求无法靠等待补回丢失响应，绝不自动新建付费任务。客户端网络错误仍先回读网关，不能预判提供方状态；已受理任务的网关记录消失也不自动补传。分段结果显示阻塞分段的诊断，各原始分段的元数据仍在收据中。所有平台返回的绝对路径均使用 `/`。
 
 `inspect` 查询网关从未受理的任务（例如首次上传被拒后）时，返回 `preparing`、`error_code: "job-not-found"`、指向同一收据 `status` 的 `resume_status`，以及不要删除收据的提示；不写入任何文件，也不上传。适用于未记录服务版本或恢复状态、暂存音轨仍在的 `prepared` 或 `uncertain` 收据，也适用于满足同样条件的分段，由 `diagnostic_job_id` 指明该段。无法恢复的缺失任务，即暂存音轨已过期、分段留存已过期，或收据已记录受理服务或恢复状态时，以 `job-not-found` 报错。
 
@@ -79,15 +80,15 @@ Host 账号服务读取绑定网关源地址的已保存会话，把音频发送
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-audio-transcribe)记录 start/status schema。结果包含状态、收据路径、任务 ID 和完成产物路径。完成回读另附说话人标签覆盖摘要，简短提示读取 `output_json` 并按时间码结合画面核对角色归属。通用持久化工具卡展示调用与结果。`queue_full` 结果在原样 JSON 前增加“Muse 转写队列已满，请稍后重试”，明确指向 Muse 自身队列，而非提供方容量；本地超时另附提示，指向原收据。批量结果的一行摘要按输入顺序标明各项状态，并列出本次未开始的数量。批量 start 返回按输入顺序排列的 `items`，每条是带 `input` 的单文件结果，或使批次停止的 `{input, error}`，另附 `not_started` 和一个共用的 `polling_note`；任一条目为 `queue_full` 时，队列提示只出现一次。`screenplay` 用途结果为 `silent` 时，JSON 前附一条提示：服务判为无语音不能证明本集没有对白，应以 `video_ocr` 核对硬字幕、以 `video_inspect` 核对口型和画面；确有对白时用单个 `input` 并带 `purpose: "screenplay"` 重转一次，新建计费版本，因为批次只返回原有 silent 收据；重转仍为 silent 时不再重转，以字幕和画面为准；批量结果中只出现一次。`inspect` 查询从未受理的任务时返回 `job-not-found`、`status` 调用参数和不要删除收据的提示。媒体字节、账号 cookie、对象 URL 和提供方凭据不进入参数或结果；工具调用及返回路径仍属于 Session 数据。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-audio-transcribe)记录 start/inspect/status/refresh schema。结果包含状态、收据路径、任务 ID、完成产物路径，以及可用时的 `audio_seconds`、`segment_count`；只读本地文件得到的结果另带 `remote_status_unknown`。`refresh` 返回按收据顺序排列的 `items`，每张给出实时状态或该张自己的错误。完成回读另附说话人标签覆盖摘要，简短提示读取 `output_json` 并按时间码结合画面核对角色归属。通用持久化工具卡展示调用与结果。`queue_full` 结果在原样 JSON 前增加“Muse 转写队列已满，请稍后重试”，明确指向 Muse 自身队列，而非提供方容量；本地超时另附提示，指向原收据。批量结果的一行摘要按输入顺序标明各项状态，并列出本次未开始的数量。批量 start 返回按输入顺序排列的 `items`，每条是带 `input` 的单文件结果，或使批次停止的 `{input, error}`，另附 `not_started` 和一个共用的 `polling_note`；任一条目为 `queue_full` 时，队列提示只出现一次。`screenplay` 用途结果为 `silent` 时，JSON 前附一条提示：服务判为无语音不能证明本集没有对白，应以 `video_ocr` 核对硬字幕、以 `video_inspect` 核对口型和画面；确有对白时用单个 `input` 并带 `purpose: "screenplay"` 重转一次，新建计费版本，因为批次只返回原有 silent 收据；重转仍为 silent 时不再重转，以字幕和画面为准；批量结果中只出现一次。`inspect` 查询从未受理的任务时返回 `job-not-found`、`status` 调用参数和不要删除收据的提示。媒体字节、账号 cookie、对象 URL 和提供方凭据不进入参数或结果；工具调用及返回路径仍属于 Session 数据。
 
 #### Token 影响
 
-可选用途枚举、`inputs` 参数和描述中关于批次的一句话增加有限的请求开销；每次结果增加简短状态、收据已有的用途和本地路径；完成回读另附固定大小的说话人计数与提示，队列拒绝或本地超时另增加一句解释。批次为每个已处理文件返回一个状态标签和结果，`not_started` 只列出未处理路径，轮询说明只附一条，总量受 `maxBatchInputs` 限制。展示批次分支的结果类型（如 PTC 提示）会在 `items` 内再列出一次结果字段。
+可选用途枚举、`inputs` 参数和描述中关于批次的一句话增加有限的请求开销；每次结果增加简短状态、收据已有的用途和本地路径；完成回读另附固定大小的说话人计数与提示，队列拒绝或本地超时另增加一句解释。批次为每个已处理文件返回一个状态标签和结果，`not_started` 只列出未处理路径，轮询说明只附一条，总量受 `maxBatchInputs` 限制。展示批次分支的结果类型（如 PTC 提示）会在 `items` 内再列出一次结果字段。刷新结果每条只加收据、状态、查询时间和产物路径，`refreshed` 只记条数。
 
 #### KV Cache 影响
 
-工具结果追加，不改写已有消息；描述和 schema（包括 `inputs` 与批次结果分支）属于可复用的请求前缀，改动它们会改变该前缀。
+工具结果追加，不改写已有消息；描述和 schema（包括 `inputs`、`receipts` 与批次、刷新结果分支）属于可复用的请求前缀，改动它们会改变该前缀。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

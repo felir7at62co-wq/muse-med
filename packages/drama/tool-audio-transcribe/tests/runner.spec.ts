@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import * as timers from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseAsrError, type MuseAsrJob } from '@deepseek-ai/dsh-muse-account'
-import { finishAudioTranscription, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioMediaOperations } from '../src/runner.ts'
+import { finishAudioTranscription, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioMediaOperations } from '../src/runner.ts'
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>() }))
@@ -1522,7 +1522,8 @@ it('returns complete and failed same-purpose receipts from a batch while a singl
   for (const receipt of [done.receipt, failed.receipt]) await finishAudioTranscription(f.project, receipt, f.account, undefined, false)
   const before = { encodes: f.calls.encodes.length, submits: f.calls.submits.length }
   const result = await startAudioTranscriptionBatch(f.project, f.inputs, 'zh', f.account, config, f.media)
-  expect(result.items).toEqual([
+  // Reused receipts also carry their recorded duration and an unverified-status marker.
+  expect(result.items).toMatchObject([
     { input: f.inputs[0], status: 'complete', receipt: done.receipt, job_id: done.job_id, purpose: 'subtitles' },
     { input: f.inputs[1], status: 'failed', receipt: failed.receipt, job_id: failed.job_id, purpose: 'subtitles', error_code: 'provider_rejected',
       recovery: { capability: 'none', next_action: 'inspect_receipt', automatic_resubmit: false } },
@@ -1596,7 +1597,7 @@ it('reuses a legacy complete receipt without a purpose as subtitles and starts a
   delete receipt.purpose
   await writeFile(legacy.receipt, JSON.stringify(receipt))
   const subtitles = await startAudioTranscriptionBatch(f.project, f.inputs, 'zh', f.account, config, f.media)
-  expect(subtitles.items).toEqual([{ input: f.inputs[0], status: 'complete', receipt: legacy.receipt, job_id: legacy.job_id }])
+  expect(subtitles.items).toMatchObject([{ input: f.inputs[0], status: 'complete', receipt: legacy.receipt, job_id: legacy.job_id }])
   expect(f.calls.submits).toHaveLength(1)
   const screenplay = await startAudioTranscriptionBatch(f.project, f.inputs, 'zh', f.account, config, f.media, 'screenplay')
   expect(screenplay.items).toEqual([expect.objectContaining({ status: 'processing', purpose: 'screenplay', receipt: join(f.jobs, 'ep1-v2.json').replaceAll('\\', '/') })])
@@ -1818,4 +1819,53 @@ it('neither reuses nor silently pays again over a finished legacy receipt that c
   expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt)
     .toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
   expect(f.counts().submits).toBe(2)
+})
+
+it('records the submitted audio seconds, part count and the last query time on the receipt', async () => {
+  const fixture = await setup()
+  const media = { probe: async () => 45, encode: async (_source: string, target: string) => { await writeFile(target, 'compressed audio') } }
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
+  expect(first).toMatchObject({ audio_seconds: 45, segment_count: 1 })
+  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ audio_seconds: 45, segment_count: 1 })
+  // Reusing a receipt answers from the file alone, so the status is marked unverified.
+  const reused = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
+  expect(reused).toMatchObject({ receipt: first.receipt, remote_status_unknown: true })
+  expect(fixture.counts()).toEqual({ submits: 1, queries: 0 })
+  fixture.setJob({ id: first.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: 'hi' }] })
+  const done = await finishAudioTranscription(fixture.project, first.receipt, fixture.account)
+  expect('remote_status_unknown' in done).toBe(false)
+  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ status: 'complete' })
+})
+
+it('records the whole submitted duration and the number of parts on a split receipt', async () => {
+  const fixture = await setup()
+  const media = { probe: async () => 25, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, { ...config, chunkSeconds: 10 }, media)
+  expect(first).toMatchObject({ audio_seconds: 25, segment_count: 3 })
+  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ audio_seconds: 25, segment_count: 3 })
+})
+
+it('refreshes many receipts in one call without submitting and reports each receipt on its own', async () => {
+  const fixture = await setup()
+  const other = join(fixture.project, 'source', 'second.mp4')
+  await writeFile(other, 'second fixture')
+  const states = new Map<string, MuseAsrJob>()
+  const account: AudioAccount = { ...fixture.account,
+    submitAudio: async (_file, id) => { const job: MuseAsrJob = { id, status: 'processing' }; states.set(id, job); return job },
+    audioStatus: async id => states.get(id)!,
+  }
+  const media = { probe: async () => 12, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', account, config, media)
+  const second = await startAudioTranscription(fixture.project, other, 'zh', account, config, media)
+  states.set(first.job_id, { id: first.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: 'hi' }] })
+  const refreshed = await refreshAudioTranscriptions(fixture.project, [first.receipt, second.receipt, 'transcript/jobs/missing-v1.json'], account, config)
+  expect(refreshed.items).toHaveLength(3)
+  expect(refreshed.items[0]).toMatchObject({ receipt: first.receipt, status: 'complete' })
+  expect(refreshed.items[0]!.output_txt).toContain('clip-v1.txt')
+  expect(refreshed.items[1]).toMatchObject({ receipt: second.receipt, status: 'processing' })
+  expect(typeof refreshed.items[2]!.error).toBe('string')
+  // Refreshing never creates or resumes a paid submission.
+  expect(states.size).toBe(2)
+  const receipt = JSON.parse(await readFile(second.receipt, 'utf8')) as { status?: string }
+  expect(receipt).toMatchObject({ status: 'processing' })
 })
