@@ -12,7 +12,7 @@
  */
 import {randomBytes} from 'node:crypto';
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
-import {abilitiesFor,shown,failureOf,STATUS,FEEDBACK_STATUSES,REPLY_MAX} from './muse-abilities.mjs';
+import {abilitiesFor,shown,failureOf,STATUS,FEEDBACK_STATUSES,REPLY_MAX,MONEY_UNIT} from './muse-abilities.mjs';
 
 /** How long a prepared change waits for its confirmation, and how many one account may hold. */
 const TTL_MS=600_000,HELD_PER_ACCOUNT=40;
@@ -159,14 +159,15 @@ function storeOf(deps){
  * @returns {Promise<{status:number,value:object}>} Status and JSON answer.
  */
 export async function answerMuse(ctx,name,body,params=new URLSearchParams()){
- const list=abilitiesFor({manage:ctx.scope.role==='owner'||ctx.scope.role==='admin',readsScripts:ctx.readsScripts});
+ const list=abilitiesFor({manage:ctx.scope.role==='owner'||ctx.scope.role==='admin',readsScripts:ctx.readsScripts,
+  role:ctx.scope.role,sources:ctx.sources??{}});
  const find=ability=>{
   const found=typeof ability==='string'?list.get(ability):undefined;
   if(found===undefined||found.available===false)throw fail('not_found');
   return found;
  };
  try{
-  if(name==='muse/abilities')return {status:200,value:{version:2,at:ctx.now,
+  if(name==='muse/abilities')return {status:200,value:{version:2,at:ctx.now,moneyUnit:MONEY_UNIT,
    me:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},abilities:[...list.values()].map(shown)}};
   if(name.startsWith('muse/abilities/')){
    // One read ability: its name in the path, its arguments in the query, numbers where a number is written.

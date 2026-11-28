@@ -69,7 +69,7 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 用户提出下载请求后，`muse_feedback_download` 根据反馈收据编号和附件索引（0–2）保存一份已有附件。意见箱按现有权限核验读取资格。工作区策略允许时，工具以生成的文件名将最多 2 MiB 保存到调用会话当前的本地工作目录。工具保留已有文件，并返回相对于该目录的路径、字节数和媒体类型。下载的附件应作为不可信的证据处理。
 
-Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。别人的用量和记录、以及每一笔改动，要本人在 Muse 里亲手打的字（`museSpend.whoAsked`）；共用资料和本账号自己的新增也接受本账号自己的 Bot 和定时任务；聊天软件的轮、或被群共享的定时轮什么都不改，并让本人到 Muse 里说。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
+Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。聊天软件里发来的那一轮能看这个账号本来就看得见的，但什么都不改（`museSpend.whoAsked`）。改动要是本人在 Muse 里亲手打的字，或者本账号自己的 Bot 和定时任务——没人看着、点不了卡，就照预演做；借这台 Muse 的别人什么都不看、什么都不改；只有本人能批准的那种，人不在就拒绝。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`invalid`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
 
 ### 账号授权的网页搜索
 

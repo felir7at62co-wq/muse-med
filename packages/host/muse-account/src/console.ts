@@ -44,6 +44,8 @@ const ability = z.object({
 })
 const abilitiesAnswer = z.object({
   version: z.literal(2), at: z.number(),
+  // Every amount in an ability's answer is in fen; the console states it once, here.
+  moneyUnit: z.literal('fen').optional(),
   me: z.object({ id: z.string().max(64), name: text, role: z.enum(['owner', 'admin', 'lead', 'member']) }),
   abilities: z.array(ability).max(200),
 })

@@ -42,6 +42,10 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`、`connector-calls`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。`usage` 用 `scope` 写明数字覆盖谁：主人和全权管理员是全员，否则是组长自己和本组成员，这样 agent 不会把一个组的数字当成全公司的。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口除了 `POST /console/api/scripts` 都不改数据。Muse 用这一个交剧本，JSON 里写：`title`；`kind`，取 transcribe、swap、adapt、refine、original 之一；可选的 `status`，checking（不写就是它）或 final；`drama`（title、platform、workId）；`parent`（scriptId、version）；要给已有剧本加一版时写 `scriptId`；`scope`，取 whole 或 episodes；`bot`；`episodes`。它只新加剧本或新加一版，同时记下出处：谁、哪个组、原剧、上一份；没给 parent 时，按 `drama.workId` 推断。它不删任何东西。剧本已经定稿时回 409 `final_locked`；那部剧别人认领了时回 409 `claimed_by_other`，带上 `claim`（account、name、at）。`scripts` 可以带 `status`（final、transcribing、adapting、checking、missing）、`mine=1` 和 `claimed=me`，每一行带上它的 `state` 和 `claim`，`script` 也带 `claim`。`tasks` 和 `tasks/history`（带 `task=<编号>` 或 `tags=1`）按页面一样的规矩读任务表。`script` 每次最多给 20 集，每个版本写着它改了哪几集。
 
+### Muse 的能力
+
+`/console/api/muse/abilities` 回答这个账号能做什么，一项一行。管理台的每个页面、表单和 JSON 接口在 `muse-abilities.mjs` 的表里都有一行：Muse 用哪个能力名调它，或者为什么 Muse 不能有。`muse-abilities.test.mjs` 从 `server.mjs` 读路由字面量、从 `answers.mjs` 读接口名，缺一行就红，所以新页面不能不说清 Muse 拿它做什么就上线。读走 `/console/api/muse/abilities/<能力名>?<参数>`，答的是页面同一份 JSON 孪生，页面和能力不会各说各的。金额一律是分，清单在 `moneyUnit` 里说一次。改分两步：`POST /console/api/muse/prepare {ability, …参数}` 先读那一项、检查参数，回卡片上的几行、一个只能用一次的 `token`，以及只有本人能做的 `ownerOnly: true`；`POST /console/api/muse/commit {token}` 照那份计划执行，这期间别人改过就回 `409 conflict`，不会覆盖。预演在内存里放十分钟，每个账号最多 40 份。意见箱的改动用看的人自己的 cookie 转给网关，并带上 `x-muse-via: muse`，只在处理历史里留「经 Muse」，不给任何权限。
+
 `generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
 
 ### 意见箱命令（跑在一个人自己的电脑上）
