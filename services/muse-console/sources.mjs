@@ -1,5 +1,5 @@
 /**
- * Read adapters for the feedback box, the data station and the skills market.
+ * Read adapters for the feedback box, the data station, the skills market and the computers of an account.
  *
  * Every call goes to an origin the configuration allows (loopback, or the site itself for the data station) and carries the viewer's OWN session cookie, so each
  * service decides what this viewer may see; the console holds no credential. Cookies and response bodies are never
@@ -217,6 +217,29 @@ export function createMarketSource({origin,catalogOrigin=origin,cookieName,fetch
     if(error instanceof SourceError&&(error.code==='forbidden'||error.code==='signin'))return {items:[],forbidden:true};
     throw error;
    }
+  },
+ };
+}
+
+const PLATFORM_NAMES=['win32','darwin','linux','unknown'];
+/**
+ * The computers this viewer's account is signed in on (gateway route `/api/desktop/devices`), for 我的电脑.
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{list:(cookie:string)=>Promise<{id:string,name:string,platform:string,lastSeenAt:number|null,online:boolean}[]>}} Reader.
+ */
+export function createComputersSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
+ const call=jsonCaller({origin,fetch:request,timeoutMs});
+ return {
+  /**
+   * The account's computers with whether each is connected now; the gateway answers only for the signed-in account.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<{id:string,name:string,platform:string,lastSeenAt:number|null,online:boolean}[]>} Computers as the gateway lists them.
+   */
+  async list(cookie){
+   const body=await call('GET','/api/desktop/devices',{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||!Array.isArray(body.devices))throw new SourceError('bad_response',200);
+   return body.devices.filter(device=>record(device)&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(device.id)&&typeof device.name==='string'&&device.name.length<=80).slice(0,1000)
+    .map(device=>({id:device.id,name:device.name,platform:PLATFORM_NAMES.includes(device.platform)?device.platform:'unknown',lastSeenAt:Number.isSafeInteger(device.lastSeenAt)?device.lastSeenAt:null,online:device.state==='online'}));
   },
  };
 }

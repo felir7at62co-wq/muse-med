@@ -31,7 +31,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -59,7 +59,7 @@ async function serve({scriptsDepartments=null,connectors=null}={}){
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -74,7 +74,7 @@ test('members see only their own usage and records, and none of the management p
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
   const own=await (await app.get('c','/console/usage/person')).text();
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/用量管理/);assert.match(own,/我的用量/);
-  assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'everyone reaches their computers from the sidebar, the only way into remote operation');
+  assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
   const records=await (await app.get('c','/console/records?range=today')).text();
@@ -335,5 +335,38 @@ test('whoever made a script, their lead and administrators edit an episode on th
   const list=await page('c','/console/scripts?status=mine');
   assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
   assert.ok(!(await page('d','/console/scripts?status=mine')).includes('人间烟火小厨娘'));
+ }finally{await app.close();}
+});
+
+test('every sidebar link stays in the console; only 账号 leaves for the gateway, so no tab asks for a computer',async()=>{
+ const app=await serve({computers:{list:async()=>[]}});
+ try{
+  for(const who of ['c','lead','own']){
+   const html=await (await app.get(who,'/console/usage/person')).text();
+   const nav=html.slice(html.indexOf('<div class="nav">'),html.indexOf('<div class="foot">'));
+   const links=[...nav.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
+   assert.ok(links.length>=4,who);
+   assert.deepEqual(links.filter(href=>!href.startsWith('/console/')),who==='own'?['/admin']:[],who+': '+links.join(' '));
+   assert.ok(links.includes('/console/computers'),'我的电脑 is a console page');
+  }
+ }finally{await app.close();}
+});
+
+test('我的电脑 lists the account\'s connected computers, the cloud Muse first, each with 进入 for remote use',async()=>{
+ const seen=[];
+ const devices=[{id:'11111111-1111-4111-8111-111111111111',name:'工作室 Mac Studio',platform:'darwin',lastSeenAt:1,online:true},{id:'22222222-2222-4222-8222-222222222222',name:'云上 Muse',platform:'linux',lastSeenAt:2,online:true},
+  {id:'33333333-3333-4333-8333-333333333333',name:'<旧电脑>',platform:'win32',lastSeenAt:3,online:false}];
+ const app=await serve({computers:{list:async cookie=>{seen.push(cookie);return devices;}}});
+ try{
+  const html=await (await app.get('own','/console/computers')).text();
+  assert.deepEqual(seen,['own'],'read with the viewer\'s own session');
+  assert.ok(html.indexOf('云上 Muse')<html.indexOf('工作室 Mac Studio'),'the cloud Muse comes first');
+  assert.match(html,/href="\/desktop\/22222222-2222-4222-8222-222222222222\/">进入<\/a>/);
+  assert.doesNotMatch(html,/旧电脑/,'a computer that is not connected is not listed');
+  assert.match(html,/aria-current="page"><svg[^]*?我的电脑/);
+  const none=await serve({computers:{list:async()=>[]}});
+  try{assert.match(await (await none.get('c','/console/computers')).text(),/没有登录着的电脑/);}finally{await none.close();}
+  const down=await serve({computers:{list:async()=>{throw new SourceError('unreachable');}}});
+  try{assert.equal((await down.get('c','/console/computers')).status,502,'a gateway that does not answer is said, not shown as an empty list');}finally{await down.close();}
  }finally{await app.close();}
 });
