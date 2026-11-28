@@ -73,6 +73,7 @@
     "skills/tweet-drama-draft-build/scripts/build_spoken_subtitles.py",
     "skills/tweet-drama-draft-build/scripts/draft_generator.py",
     "skills/tweet-drama-draft-build/scripts/generate_draft_request.py",
+    "skills/tweet-drama-draft-build/scripts/generate_cut_draft.py",
     "skills/tweet-drama-draft-build/scripts/draft_inputs.py",
     "skills/tweet-drama-draft-build/scripts/draft_fonts.py",
     "skills/tweet-drama-draft-build/scripts/jianying_draft.py",
