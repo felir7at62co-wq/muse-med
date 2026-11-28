@@ -34,6 +34,9 @@ export const ROUTES={
  '/records.csv':{ability:'records.save'},
  '/quota':{ability:'quota.view'},
  '/quota/person':{ability:'quota.set_person'},
+ '/quota/people':{ability:'quota.set_person'},
+ '/quota/groups':{ability:'quota.set_group'},
+ '/quota/members':{ability:'quota.set_person'},
  '/quota/department':{ability:'quota.set_department'},
  '/leads':{ability:'quota.set_lead'},
  '/server':{ability:'server.status'},
@@ -52,6 +55,9 @@ export const ROUTES={
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/data':{ability:'data.boards'},
+ '/data/settings':{ability:'data.settings'},
+ '/data/collect':{ability:'data.collect'},
+ '/admin':{ability:'people.list'},
  '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
  '/api/connector-calls':{ability:'connectors.calls'},
@@ -78,10 +84,10 @@ export const ROUTES={
  */
 export const PLANNED_ABILITIES=Object.freeze([
  'assets.list','assets.project','computers.list','computers.sign_out','connectors.calls','connectors.delete',
- 'connectors.states','data.boards','data.reserve','generations.list','people.list','projects.detail','projects.list',
- 'quota.set_department','quota.set_lead','quota.set_person','quota.view','records.list','records.save','scripts.hand_in',
- 'scripts.list','scripts.read','scripts.save','server.status','tasks.create','tasks.history','tasks.list','tasks.restore',
- 'tasks.undo','usage.overview','usage.person',
+ 'connectors.states','data.boards','data.collect','data.reserve','data.settings','generations.list','people.list',
+ 'projects.detail','projects.list','quota.set_department','quota.set_group','quota.set_lead','quota.set_person','quota.view',
+ 'records.list','records.save','scripts.hand_in','scripts.list','scripts.read','scripts.save','server.status',
+ 'tasks.create','tasks.history','tasks.list','tasks.restore','tasks.undo','usage.overview','usage.person',
 ]);
 
 /** HTTP status of each failure. */
