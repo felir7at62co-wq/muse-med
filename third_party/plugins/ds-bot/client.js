@@ -44472,15 +44472,19 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   let stopped = false;
   let timer;
   let card;
+  let latest = [];
   const url = (path2) => videoUrl(sessionId, path2);
+  const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number))));
   const sessionBody = (extra) => ({ sessionId, project, ...extra });
   const host = {
     quote: () => null,
     regenerate: (request) => {
       const set = busy.get(request.episode) ?? /* @__PURE__ */ new Set();
       busy.set(request.episode, set.add(request.segment));
+      show2();
       void Promise.resolve(send?.(regenerateText(request))).catch((error) => {
         set.delete(request.segment);
+        show2();
         note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`);
       });
     },
@@ -44499,7 +44503,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       const response = await fetch(hostUrl("api/muse-cut/episodes", { sessionId, project }), { credentials: "same-origin" });
       if (!response.ok) throw new Error(`${response.status}`);
       const body = await response.json();
-      if (!stopped) card?.update(body.episodes.map((episode) => episodeOf(episode, url, busy.get(episode.number))));
+      latest = body.episodes;
+      if (!stopped) show2();
     } catch (error) {
       if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`);
     }
