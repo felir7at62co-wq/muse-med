@@ -35,6 +35,8 @@ What was changed (2026-11-27)
   src/tracking/MotionTrackingDialog
   src/captions/translate
   src/multicam/sync
+  src/components/timeline/ClipContextMenu   (the card keeps three entries: split, delete, ripple delete; the upstream file is
+                  still here, unchanged, and is not built into the card)
 
 What is not here
   Remotion and every module that imports it (the preview player, the timeline as a Remotion video, GL transitions

@@ -15,7 +15,7 @@ const esbuildPath = arg('--esbuild') ?? join(nodeModules, 'esbuild')
 const { build } = createRequire(join(esbuildPath, 'package.json'))('./lib/main.js')
 
 const walk = dir => readdirSync(dir).flatMap(name => { const p = join(dir, name); return statSync(p).isDirectory() ? walk(p) : [p] })
-const stubs = new Map(walk(join(upstream, 'stubs')).map(file => [relative(join(upstream, 'stubs'), file).replace(/\.ts$/, ''), file]))
+const stubs = new Map(walk(join(upstream, 'stubs')).map(file => [relative(join(upstream, 'stubs'), file).replace(/\.tsx?$/, ''), file]))
 const exts = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
 
 const plugin = {
