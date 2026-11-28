@@ -15,7 +15,7 @@
  * and ends the run; nothing is retried. No model is called.
  */
 import {createHash} from 'node:crypto';
-import {mkdir,readdir,rename,rm,writeFile,chmod} from 'node:fs/promises';
+import {mkdir,readdir,rename,rm,stat,writeFile,chmod} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
@@ -240,17 +240,28 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
  // One drama's file list as 剧壳 gives it (id, name, size, md5, episode); equal lists mean the files did not change.
  const listingOf=files=>createHash('sha256').update(JSON.stringify(files.map(file=>[String(file.id),file.name,file.bytes??null,file.md5??null,file.episode??null])
   .sort((a,b)=>a[0].localeCompare(b[0])))).digest('hex');
+ // A previous outcome may only be reused while its folder is still there: an earlier run retires a folder it no longer
+ // imports, and the console reads only folders, so reusing the record without rewriting would hide the drama for good.
+ const folderExists=async shellId=>stat(join(root,'剧壳-'+safeName(shellId))).then(entry=>entry.isDirectory(),()=>false);
  async function importOne(group,found,through,previous){
   const listed=await call('drama-shell','import/shell-scripts',{drama_id:found.id},async token=>{const value=await upstreams.shell.scripts(token,found.id);return {...value,rows:value.value.items.length};});
   const files=listed.value.items,listing=listingOf(files);
   // A daily check of an unchanged list keeps the previous outcome without downloading anything. Only a list where 剧壳 gives every
   // file's md5 is trusted: without it a file rewritten in place under the same id, name and size would look unchanged.
   const trusted=files.length>0&&files.every(file=>typeof file.md5==='string'&&file.md5.length>0);
-  if(trusted&&previous?.listing===listing)return previous.skipped?{skipped:previous.skipped,listing}:{unchanged:true,listing};
-  const outcome=await importFiles(group,found,through,files);
-  return {...outcome,listing};
+  const intact=await folderExists(found.id);
+  if(intact&&trusted&&previous?.listing===listing)return previous.skipped?{skipped:previous.skipped,listing}:{unchanged:true,listing};
+  try{
+   const outcome=await importFiles(group,found,through,files,intact);
+   return {...outcome,listing};
+  }catch(error){
+   // A file that cannot be read stays unreadable until its bytes change, so its listing waits for the daily check;
+   // a download to try again next run is not pinned.
+   if(error instanceof ScriptTextError&&error.reason!=='下载失败'&&error.reason!=='下载内容与剧壳的校验值不一致')return {skipped:error.reason,listing};
+   throw error;
+  }
  }
- async function importFiles(group,found,through,files){
+ async function importFiles(group,found,through,files,intact){
   if(!files.length)return {skipped:'剧壳里没有剧本文件'};
   const scripts=files.filter(file=>!SYNOPSIS.test(file.name)),synopses=files.filter(file=>SYNOPSIS.test(file.name)&&!unreadableReason(file.name));
   if(!scripts.length)return {skipped:'剧壳里只有简介，没有剧本'};
@@ -260,11 +271,14 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   for(const file of [...scripts,...synopses.slice(0,1)]){
    const link=await call('drama-shell','import/shell-file-url',{drama_id:found.id,file_id:String(file.id)},async token=>await upstreams.shell.fileUrl(token,String(file.id)));
    const bytes=await download(link.value.url);
+   // 剧壳 lists the md5 of the file it stores; bytes that do not match it are not that file, so they are never written.
+   const digest=typeof file.md5==='string'&&/^[0-9a-f]{32}$/iu.test(file.md5)?file.md5.toLowerCase():null;
+   if(digest&&createHash('md5').update(bytes).digest('hex')!==digest)throw new ScriptTextError('下载内容与剧壳的校验值不一致');
    read.push({file,bytes,sha256:createHash('sha256').update(bytes).digest('hex'),synopsis:!scripts.includes(file)});
   }
   const shas=read.filter(item=>!item.synopsis).map(item=>item.sha256);
   const have=new Set(db.prepare('SELECT sha256 FROM shell_imports WHERE shell_id=?').all(found.id).map(item=>item.sha256));
-  if(shas.every(sha=>have.has(sha)))return {unchanged:true};
+  if(intact&&shas.every(sha=>have.has(sha)))return {unchanged:true};
   const plan=planEpisodes(read.filter(item=>!item.synopsis).map(item=>({episode:item.file.episode,sha256:item.sha256,text:scriptText(item.file.name,item.bytes)})));
   if(plan.skipped)return {skipped:plan.skipped};
   if(plan.episodes.some(episode=>Buffer.byteLength(episode.content)+1>MAX_EPISODE_BYTES))return {skipped:'单集超过 2 MB'};
@@ -283,8 +297,6 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   return {imported:true,episodes:plan.episodes.length};
  }
 
- // The 剧壳 id a 剧目 matched before, from the match cache, so a passing search failure keeps its folder.
- const folderIdsOf=group=>{const known=db.prepare('SELECT shell_id FROM shell_matches WHERE name_key=?').get(matchKey(group));return known?.shell_id?[known.shell_id]:[];};
  // Folders this run did not keep (written under earlier rules, matched another way since, or skipped now) move aside under a `.retired-`
  // name the console skips; nothing is deleted.
  async function retireStale(keep){
@@ -361,14 +373,18 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
      if(error instanceof Expired)throw error;
      const reason=error instanceof ScriptTextError?error.reason:'取剧本失败';
      skipped(reason);
-     // An unreadable file stays unreadable until it changes, so it waits for the daily check; a failed download is tried next run.
-     if(error instanceof ScriptTextError&&error.reason!=='下载失败')check(reason);else keep.add(found.id);
+     // An unreadable file stays unreadable until it changes, so it waits for the daily check; a download that failed or did
+     // not match 剧壳's md5 may be worth another try, so its folder stays and the next run asks again.
+     const retried=error instanceof ScriptTextError&&(error.reason==='下载失败'||error.reason==='下载内容与剧壳的校验值不一致');
+     if(error instanceof ScriptTextError&&!retried)check(reason);else keep.add(found.id);
      skip(group.drama,group.online,reason);
     }
    }
-   for(const item of groups)if(!matched.some(entry=>entry.group===item)&&failedSearches.has(item))for(const id of folderIdsOf(item))keep.add(id);
-   const retired=await retireStale(keep);
-   if(retired)log(`retired ${retired} folder(s) no longer imported under the current rules`);
+   // A run that read no drama, or could not search one, cannot say which folder it no longer imports: it keeps them all.
+   if(groups.length>0&&failedSearches.size===0){
+    const retired=await retireStale(keep);
+    if(retired)log(`retired ${retired} folder(s) no longer imported under the current rules`);
+   }
    log(`run done: ${counts.considered} over threshold, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped`);
    if(kinds.size)log('skipped by reason: '+JSON.stringify(Object.fromEntries([...kinds].sort((a,b)=>b[1]-a[1]))));
    return finish('ok',counts);

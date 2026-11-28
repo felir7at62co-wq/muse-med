@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import {existsSync} from 'node:fs';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -132,7 +133,7 @@ async function fake(t){
   }
   const files=/^\/shell\/dramas\/(\d+)\/files$/.exec(url.pathname);
   if(files)return json(200,(state.files[files[1]]??[]).map(file=>{const blob=state.blobs[file.id];
-   return blob&&!state.noMd5?{...file,file_size:blob.length,file_md5:createHash('md5').update(blob).digest('hex')}:file;}));
+   return blob&&!state.noMd5?{...file,file_size:blob.length,file_md5:state.badMd5?.has(file.id)?'0'.repeat(32):createHash('md5').update(blob).digest('hex')}:file;}));
   const link=/^\/shell\/files\/(\d+)\/url$/.exec(url.pathname);
   if(link)return json(200,{url:`${base}/storage/${link[1]}`,expires_at:1});
   json(404,{detail:'no'});
@@ -404,4 +405,49 @@ test('a drama search that stops at a cached skip still pauses after every search
  const job=f.another({pauseMs:7,sleep:async ms=>{pauses.push(ms);}});
  await job.run();
  assert.ok(pauses.filter(ms=>ms===7).length>=3,'searches of the four dramas are separated by pauses');
+});
+
+test('a read that saw no drama, or a search that failed, moves no folder aside',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ assert.deepEqual((await readdir(f.root)).sort(),['剧壳-1539','剧壳-20']);
+ // An empty spend read is indistinguishable from a maintenance window: the run keeps every folder.
+ f.state.spend=[];
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:0,imported:0,unchanged:0,skipped:0});
+ assert.deepEqual((await readdir(f.root)).sort(),['剧壳-1539','剧壳-20']);
+ // A drama whose search failed has no 剧壳 id this run, so the folders it might own are kept too.
+ f.state.spend.push({dramaName:'烟火里见真心',onlineName:'烟火里见真心',dramaType:'自制剧',allExpend:'3680000'});
+ t.assert;
+ const upstreams=createConnectorUpstreams({nexusBase:'http://unused',shellBase:'http://unused'});
+ const failing={...upstreams,nexus:{cumulative:async()=>({value:{rows:[{drama:'烟火里见真心',online:'烟火里见真心',total:3680000}]},bytes:1})},
+  shell:{search:async()=>{throw Error('HTTP 503');},scripts:async()=>({value:{items:[]},bytes:1}),fileUrl:async()=>({value:{url:'https://storage.example/x'},bytes:1})}};
+ const job=f.another({upstreams:failing});
+ f.advance(25*3600_000);
+ assert.deepEqual(await job.run(),{result:'ok',considered:1,imported:0,unchanged:0,skipped:1});
+ assert.deepEqual((await readdir(f.root)).sort(),['剧壳-1539','剧壳-20'],'the folder of a drama it could not search stays');
+});
+
+test('an unchanged file list still rebuilds a folder that is gone',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ const folder=join(f.root,'剧壳-1539');
+ assert.ok((await readdir(folder)).includes('第001集.md'));
+ await rm(folder,{recursive:true});
+ f.advance(25*3600_000);
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:4,imported:1,unchanged:1,skipped:2});
+ assert.deepEqual((await readdir(folder)).sort(),['第001集.md','第002集.md','说明.json'],'the folder comes back from the same list');
+});
+
+test('downloaded bytes that are not the file 剧壳 lists are never written',async t=>{
+ const f=await setup(t);
+ f.state.badMd5=new Set([7001]);
+ const first=await f.job.run();
+ assert.equal(first.imported,1,'only the drama whose files match is written');
+ assert.equal(existsSync(join(f.root,'剧壳-1539')),false,'nothing is written without the file 剧壳 vouches for');
+ const check=f.db.prepare('SELECT skipped FROM shell_checks WHERE shell_id=?').get('1539');
+ assert.equal(check,undefined,'a mismatch is retried, not pinned for a day');
+ f.state.badMd5=new Set();
+ f.advance(4*3600_000);
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:4,imported:1,unchanged:1,skipped:2});
+ assert.ok((await readdir(join(f.root,'剧壳-1539'))).includes('第002集.md'));
 });
