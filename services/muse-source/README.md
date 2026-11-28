@@ -56,7 +56,7 @@ One SQLite file holds the settings and their change log, the stored episodes (TO
 
 ## Deploy
 
-1. Create the user `muse-source`, `/var/lib/muse-source` (mode 0700) and `/opt/muse/source/current` with this directory and `npm ci --omit=dev` for the pinned `@volcengine/tos-sdk`.
+1. Create the user `muse-source`, `/var/lib/muse-source` (mode 0700) and `/opt/muse/source/current` with this directory, and install the pinned `@volcengine/tos-sdk` there with `pnpm install --prod --frozen-lockfile --ignore-workspace --ignore-scripts`.
 2. In the Volcengine console create a sub-account whose key may only read and write the prefix `muse-source/` of the bucket, put its two lines in `/etc/muse/source-tos.env`, and add a lifecycle rule that deletes objects under that prefix one day after `MUSE_SOURCE_RETENTION_DAYS` (31 days for the default 30).
 3. Provide the dsh runtime with the `hongguo` profile and a copy `hongguo-480` with `sdkMaxHeight` 480, and give the engine's native helper through `MUSE_SDK_PLAYBACK_BIN` in the child's configuration; the child runs with only `PATH`, `LANG`, `LC_ALL`, `TZ` and the variables set in the profile.
 4. Copy `deploy/source.example.env` to `/etc/muse/source.env`, install `deploy/muse-source.service`, add `deploy/nginx-source.conf` to the site, reload nginx and start the unit.
