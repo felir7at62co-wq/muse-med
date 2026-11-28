@@ -17,10 +17,12 @@ const optionalText=(value,limit)=>typeof value==='string'&&value.length?value.sl
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 
 /** Create the upstream readers.
- * @param {object} options `nexusBase` and `shellBase` (no trailing slash), `timeoutMs`, `maxBytes` per reply, optional `fetch`, `pageSize` and `maxPages` for nexus.
+ * @param {object} options `bases` (`{nexus, 'drama-shell'}`, no trailing slash, read at every call so a startup https check can
+ *  switch them) or `nexusBase` and `shellBase`; `timeoutMs`, `maxBytes` per reply, optional `fetch`, `pageSize` and `maxPages` for nexus.
  * @returns {object} `nexus.test|day` and `shell.test|search|scripts|fileUrl`; each resolves with the mapped value and the reply bytes read.
  */
-export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,maxBytes=16*1024*1024,fetch:fetcher=globalThis.fetch,pageSize=1000,maxPages=200}){
+export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeoutMs=30000,maxBytes=16*1024*1024,fetch:fetcher=globalThis.fetch,pageSize=1000,maxPages=200}){
+ const bases=given??{nexus:nexusBase,'drama-shell':shellBase};
  async function call(url,{token,method='GET',body,signal}){
   let response;
   try{
@@ -46,14 +48,14 @@ export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,ma
   return result;
  }
  const nexus={
-  async test(token,{signal}={}){const result=ruoyi(await call(nexusBase+'/getInfo',{token,signal}));return {value:null,bytes:result.bytes};},
+  async test(token,{signal}={}){const result=ruoyi(await call(bases.nexus+'/getInfo',{token,signal}));return {value:null,bytes:result.bytes};},
   /** Every drama's spend on one date, read page by page, checked against nexus' own summary. */
   async day(token,date,{signal}={}){
    const rows=[];let bytes=0;
    for(let page=1;;page++){
     if(page>maxPages)throw new ConnectorUpstreamError('failed');
     const query=new URLSearchParams({pageNum:String(page),pageSize:String(pageSize),orderByColumn:'all_expend',isAsc:'descending'});
-    const result=ruoyi(await call(nexusBase+'/finder/dramaExpend/list?'+query,{token,method:'POST',body:{dateStart:date,dateEnd:date},signal}));
+    const result=ruoyi(await call(bases.nexus+'/finder/dramaExpend/list?'+query,{token,method:'POST',body:{dateStart:date,dateEnd:date},signal}));
     bytes+=result.bytes;
     const chunk=Array.isArray(result.value?.rows)?result.value.rows:[],total=Number(result.value?.total);
     for(const item of chunk)rows.push({drama:text(item?.dramaName,200),online:text(item?.onlineName,200),type:text(item?.dramaType,200),
@@ -62,7 +64,7 @@ export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,ma
    }
    let summary=null;
    try{
-    const result=ruoyi(await call(nexusBase+'/finder/dramaExpend/summary',{token,method:'POST',body:{dateStart:date,dateEnd:date},signal}));bytes+=result.bytes;
+    const result=ruoyi(await call(bases.nexus+'/finder/dramaExpend/summary',{token,method:'POST',body:{dateStart:date,dateEnd:date},signal}));bytes+=result.bytes;
     const data=result.value?.data??result.value;
     const reported=[data?.allExpend,data?.all_expend,data?.total].map(value=>typeof value==='string'&&value.trim()?Number(value):value).find(value=>typeof value==='number'&&Number.isFinite(value));
     const detail=Math.round(rows.reduce((sum,row)=>sum+row.total,0)*10000)/10000;
@@ -72,9 +74,9 @@ export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,ma
   },
  };
  const shell={
-  async test(token,{signal}={}){const result=await call(shellBase+'/dramas?page=1&page_size=1',{token,signal});return {value:null,bytes:result.bytes};},
+  async test(token,{signal}={}){const result=await call(bases['drama-shell']+'/dramas?page=1&page_size=1',{token,signal});return {value:null,bytes:result.bytes};},
   async search(token,keyword,page,{signal,pageSize:size=20}={}){
-   const result=await call(shellBase+'/dramas?'+new URLSearchParams({keyword,page:String(page),page_size:String(size)}),{token,signal});
+   const result=await call(bases['drama-shell']+'/dramas?'+new URLSearchParams({keyword,page:String(page),page_size:String(size)}),{token,signal});
    const items=(Array.isArray(result.value?.items)?result.value.items:[]).slice(0,200).map(item=>({
     id:Number.isSafeInteger(item?.id)&&item.id>=0?item.id:text(item?.id,64),name:text(item?.title,300),episodes:count(item?.episode_count),
     status:optionalText(item?.status,60),market:optionalText(item?.market,60),summary:optionalText(item?.profile,4000),
@@ -83,14 +85,14 @@ export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,ma
    return {value:{items,page,has_more:Number.isFinite(total)?page*size<total:items.length===size},bytes:result.bytes};
   },
   async scripts(token,dramaId,{signal}={}){
-   const result=await call(shellBase+'/dramas/'+encodeURIComponent(dramaId)+'/files',{token,signal});
+   const result=await call(bases['drama-shell']+'/dramas/'+encodeURIComponent(dramaId)+'/files',{token,signal});
    const files=Array.isArray(result.value)?result.value:Array.isArray(result.value?.items)?result.value.items:[];
    const items=files.filter(file=>file?.resource_type==='script').slice(0,2000).map(file=>({
     id:Number.isSafeInteger(file?.id)&&file.id>=0?file.id:text(file?.id,64),name:text(file?.file_name,300),bytes:count(file?.file_size),episode:Number.isSafeInteger(file?.episode_no)?file.episode_no:null}));
    return {value:{items},bytes:result.bytes};
   },
   async fileUrl(token,fileId,{signal}={}){
-   const result=await call(shellBase+'/files/'+encodeURIComponent(fileId)+'/url',{token,signal});
+   const result=await call(bases['drama-shell']+'/files/'+encodeURIComponent(fileId)+'/url',{token,signal});
    const url=result.value?.url;
    if(typeof url!=='string'||url.length>8192||!/^https?:\/\//.test(url))throw new ConnectorUpstreamError('failed');
    const expires=result.value?.expires_at;
@@ -98,4 +100,28 @@ export function createConnectorUpstreams({nexusBase,shellBase,timeoutMs=30000,ma
   },
  };
  return {nexus,shell};
+}
+
+// A path per connector that answers JSON without a token (a 401 is fine), used only to see whether https works.
+const PROBE_PATHS={nexus:'/getInfo','drama-shell':'/dramas?page=1&page_size=1'};
+
+/** Whether a plain http connector base also works over https: one GET to its https form with certificate verification on and no
+ * credential, which counts only when a JSON reply comes back. Never sends a token.
+ * @param {string} connector Connector id.
+ * @param {string} base The current http base.
+ * @param {object} [options] Optional `fetch` and `timeoutMs` (default 8000).
+ * @returns {Promise<{ok:boolean,base:string,why:string}>} The https base and whether it can replace the http one.
+ */
+export async function probeHttpsBase(connector,base,{fetch:fetcher=globalThis.fetch,timeoutMs=8000}={}){
+ const secure=base.replace(/^http:\/\//,'https://');
+ if(!base.startsWith('http://')||!PROBE_PATHS[connector])return {ok:false,base:secure,why:'not an http base'};
+ try{
+  const response=await fetcher(secure+PROBE_PATHS[connector],{method:'GET',redirect:'manual',headers:{accept:'application/json'},signal:AbortSignal.timeout(timeoutMs)});
+  await response.body?.cancel();
+  const json=/^application\/json\b/i.test(response.headers.get('content-type')??'');
+  return json&&response.status<500?{ok:true,base:secure,why:'HTTP '+response.status+' JSON over verified TLS'}:{ok:false,base:secure,why:'HTTP '+response.status+(json?'':' without JSON')};
+ }catch(error){
+  const code=error?.cause?.code??error?.code??error?.name??'error';
+  return {ok:false,base:secure,why:String(code).slice(0,60)};
+ }
 }

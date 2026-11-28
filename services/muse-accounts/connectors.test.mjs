@@ -5,8 +5,8 @@ import {mkdir,mkdtemp,readFile,rm,writeFile,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openConnectorStore,readConnectorKey} from './connector-store.mjs';
-import {createConnectorUpstreams} from './connector-upstreams.mjs';
-import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions} from './connectors-http.mjs';
+import {createConnectorUpstreams,probeHttpsBase} from './connector-upstreams.mjs';
+import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
 
 const ACCOUNT='0123456789abcdef',DAY_MS=86400000;
 const beijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -164,4 +164,21 @@ test('a token is never sent to a plain http base unless the owner-approved overr
  assert.throws(()=>resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'jubian'},'/a'),/unknown connector/);
  assert.equal(connectorTransportNote({bases:{nexus:'https://n','drama-shell':'https://s'}}),'');
  assert.equal(connectorTransportNote({bases:{nexus:'http://n','drama-shell':'http://s'},plaintextAllowed:['drama-shell']}),'plain http refused for nexus; plain http allowed by MUSE_CONNECTOR_PLAINTEXT_ALLOWED for drama-shell');
+});
+
+test('a plain http base moves to https at startup only when a credential-free probe gets JSON over verified TLS',async()=>{
+ const seen=[];
+ const fetchJson=async(url,init)=>{seen.push({url,init});return new Response('{"code":401}',{status:401,headers:{'content-type':'application/json'}});};
+ const ok=await probeHttpsBase('nexus','http://n.example/prod-api',{fetch:fetchJson});
+ assert.deepEqual(ok,{ok:true,base:'https://n.example/prod-api',why:'HTTP 401 JSON over verified TLS'});
+ assert.equal(seen[0].url,'https://n.example/prod-api/getInfo');assert.equal(seen[0].init.headers.authorization,undefined,'no token while probing');
+ const html=await probeHttpsBase('nexus','http://n.example/prod-api',{fetch:async()=>new Response('<html>',{status:200,headers:{'content-type':'text/html'}})});
+ assert.equal(html.ok,false);
+ const tls=await probeHttpsBase('drama-shell','http://s.example/api/v1',{fetch:async()=>{throw Object.assign(new TypeError('fetch failed'),{cause:{code:'ERR_TLS_CERT_ALTNAME_INVALID'}});}});
+ assert.deepEqual(tls,{ok:false,base:'https://s.example/api/v1',why:'ERR_TLS_CERT_ALTNAME_INVALID'});
+ const bases={nexus:'http://n.example/prod-api','drama-shell':'http://s.example/api/v1'},lines=[];
+ await upgradeConnectorBases({bases,log:line=>lines.push(line),probe:async(connector,base)=>connector==='nexus'?{ok:true,base:base.replace('http:','https:'),why:'test'}:{ok:false,base,why:'ECONNREFUSED'}});
+ assert.deepEqual(bases,{nexus:'https://n.example/prod-api','drama-shell':'http://s.example/api/v1'});
+ assert.deepEqual(lines,['[muse-connectors] nexus now uses https (test)','[muse-connectors] drama-shell stays on plain http (https: ECONNREFUSED)']);
+ const already={nexus:'https://n','drama-shell':'https://s'};assert.deepEqual(await upgradeConnectorBases({bases:already,log:()=>{},probe:async()=>{throw Error('must not probe');}}),[]);
 });

@@ -4,7 +4,7 @@
  * reached an upstream or was answered from the day cache is recorded once when it ends.
  */
 import {CONNECTORS} from './connector-store.mjs';
-import {ConnectorUpstreamError} from './connector-upstreams.mjs';
+import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
 
 const REASONS={
  connector_not_configured:'连接器服务还没配置好，请联系管理员',
@@ -45,6 +45,7 @@ export function resolveConnectorOptions(env,accountsDir){
  * @returns {object} Service state shared by all requests.
  */
 export function createConnectors({store,upstreams,bases,plaintextAllowed=[],readsPerMinute=60,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+ // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
  return {store,upstreams,secure,readsPerMinute,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),rates:new Map()};
 }
@@ -191,4 +192,21 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   if(res.headersSent||res.destroyed)res.destroy();else fail(502,'connector_upstream_failed');
   return true;
  }
+}
+
+/** Switch each connector that runs on an http base to its https form when that works: one credential-free probe per connector
+ * at startup (see {@link probeHttpsBase}). `bases` is changed in place, so the upstream readers and the plain-http guard follow.
+ * @param {object} options `bases` per connector, optional `probe` (probeHttpsBase by default) and `log`.
+ * @returns {Promise<string[]>} One log line per probed connector.
+ */
+export async function upgradeConnectorBases({bases,probe=probeHttpsBase,log=line=>console.error(line)}){
+ const lines=[];
+ for(const connector of CONNECTORS){
+  const base=bases[connector];if(typeof base!=='string'||!base.startsWith('http://'))continue;
+  const result=await probe(connector,base);
+  if(result.ok)bases[connector]=result.base;
+  const line=result.ok?`[muse-connectors] ${connector} now uses https (${result.why})`:`[muse-connectors] ${connector} stays on plain http (https: ${result.why})`;
+  lines.push(line);log(line);
+ }
+ return lines;
 }
