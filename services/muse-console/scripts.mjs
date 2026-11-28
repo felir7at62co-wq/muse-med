@@ -99,6 +99,45 @@ export function parseReadme(text,folder){
  return info;
 }
 
+/** Kinds of scripts: the 剧壳 official script, a transcription, an adaptation of another script. */
+export const SCRIPT_KINDS=['official','transcription','adaptation'];
+/** Largest `说明.json` and episode file of the 剧壳 import folder; an unsplit script sits whole in 第001集. */
+export const SHELL_INFO_MAX=64*1024,SHELL_EPISODE_MAX=2*1024*1024;
+
+/**
+ * One written form of a drama's name, for linking an official script with the transcriptions of the same drama:
+ * NFKC, without title marks, punctuation, symbols and spaces, lower case, at most 100 characters.
+ * @param {string|null|undefined} title Drama name.
+ * @returns {string|null} The key, or null when nothing is left.
+ */
+export const dramaKey=title=>String(title??'').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase().slice(0,100)||null;
+
+const isoDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'));
+/**
+ * Validate the `说明.json` of a 剧壳 import folder (contract: .artifacts/web-console/剧壳导入-剧本库字段.md).
+ * Required: title, status 'final', source 'shell', kind 'official', shellId. Unknown keys are ignored; a known key of the wrong type makes the file invalid.
+ * @param {string} text File text.
+ * @returns {object|null} Checked fields (absent optional ones are null), or null when invalid.
+ */
+export function parseShellInfo(text){
+ if(typeof text!=='string'||Buffer.byteLength(text)>SHELL_INFO_MAX)return null;
+ let raw;
+ try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}catch{return null;}
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ if(!textOk(raw.title,200)||raw.status!=='final'||raw.source!=='shell'||raw.kind!=='official'||!textOk(raw.shellId,100))return null;
+ const optional=(value,check)=>value===undefined||value===null?null:check(value)?value:undefined;
+ const info={title:raw.title,status:'final',source:'shell',kind:'official',shellId:raw.shellId,
+  originalTitle:optional(raw.originalTitle,value=>textOk(value,200)),onlineTitle:optional(raw.onlineTitle,value=>textOk(value,200)),
+  platform:optional(raw.platform,value=>textOk(value,32)),workId:optional(raw.workId,value=>textOk(value,100)),
+  episodesTotal:optional(raw.episodesTotal,value=>Number.isInteger(value)&&value>=0&&value<=10000),episodesSplit:optional(raw.episodesSplit,value=>typeof value==='boolean'),
+  spendYuan:optional(raw.spendYuan,value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<1e12),spendThrough:optional(raw.spendThrough,isoDay),
+  importedAt:optional(raw.importedAt,value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value))),
+  files:optional(raw.files,value=>Array.isArray(value)&&value.length<=50&&value.every(file=>file&&textOk(file.name,200)&&/^[0-9a-f]{64}$/.test(file.sha256??'')&&Number.isSafeInteger(file.bytes)&&file.bytes>=0))};
+ if(Object.values(info).includes(undefined))return null;
+ if(info.files)info.files=info.files.map(({name,sha256,bytes})=>({name,sha256,bytes}));
+ return info;
+}
+
 // Episode files are `第N集.md` with the number padded to three digits or not padded at all.
 const orderOf=name=>{const match=/^第(\d{1,5})集\.md$/.exec(name);return match&&Number(match[1])>0?Number(match[1]):null;};
 const plainDir=path=>{try{const stat=lstatSync(path);return stat.isDirectory()&&!stat.isSymbolicLink()?stat:null;}catch{return null;}};
@@ -113,11 +152,12 @@ function readSmall(path,max){
 
 /**
  * Read-only view of the folder library `<root>/<剧名>/{说明.json|README.md,第N集.md}`.
- * @param {{root:string,now?:()=>number,ttlMs?:number,maxDramas?:number}} options Library root, clock, cache lifetime (default 10 minutes) and cap on listed dramas.
+ * @param {{root:string,now?:()=>number,ttlMs?:number,maxDramas?:number,shell?:boolean}} options Library root, clock, cache lifetime (default 10 minutes), cap on listed dramas, and whether this is the 剧壳 import folder (its `说明.json` follows `parseShellInfo`, files may be up to 2 MB, no README fallback).
  * @returns {{list:()=>{folder:string,info:object|null,mtime:number}[],orders:(folder:string)=>number[]|null,episodes:(folder:string,from:number,count:number)=>{order:number,title:string,content:string,chars:number}[]|null}} `list` reads only the first level (directories, no symlinks, no dot names) and is cached, newest first; `orders` returns the usable episode numbers (regular files up to 200 KB); `episodes` returns up to 20 episodes with order >= from, read on demand (unreadable files are skipped). Unknown folder names give null.
  */
-export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=2000}){
+export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=2000,shell=false}){
  let cache=null;
+ const episodeMax=shell?SHELL_EPISODE_MAX:EPISODE_MAX;
  function list(){
   if(cache&&now()-cache.at<ttlMs)return cache.rows;
   const rows=[];
@@ -127,9 +167,10 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
    if(name.startsWith('.')||name.includes('/')||name.includes('\0'))continue;
    const stat=plainDir(join(root,name));
    if(!stat)continue;
-   const file=readSmall(join(root,name,'说明.json'),INFO_MAX),readme=file?null:readSmall(join(root,name,'README.md'),INFO_MAX);
+   const file=readSmall(join(root,name,'说明.json'),shell?SHELL_INFO_MAX:INFO_MAX),readme=file||shell?null:readSmall(join(root,name,'README.md'),INFO_MAX);
+   const info=shell?(file?parseShellInfo(file.text):null):file?parseInfo(file.text):readme?parseReadme(readme.text,name):null;
    // Episode files may be rewritten in place, which leaves the folder's own time unchanged, so take the newest file time.
-   rows.push({folder:name,info:file?parseInfo(file.text):readme?parseReadme(readme.text,name):null,mtime:newest(join(root,name),stat.mtimeMs)});
+   rows.push({folder:name,info,mtime:newest(join(root,name),stat.mtimeMs)});
   }
   rows.sort((a,b)=>b.mtime-a.mtime||(a.folder<b.folder?-1:1));
   cache={at:now(),rows:rows.slice(0,maxDramas)};
@@ -142,7 +183,7 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
  }
  // Order to file name; when both `第1集.md` and `第001集.md` exist, the padded name wins.
  function files(folder){
-  const usable=name=>{try{const stat=lstatSync(join(root,folder,name));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=EPISODE_MAX;}catch{return false;}};
+  const usable=name=>{try{const stat=lstatSync(join(root,folder,name));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=episodeMax;}catch{return false;}};
   const map=new Map();
   let names=[];
   try{names=readdirSync(join(root,folder));}catch{return map;}
@@ -155,7 +196,7 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
   const wanted=[...names.keys()].sort((a,b)=>a-b).filter(order=>order>=(Number(from)||0)).slice(0,Math.min(Math.max(Math.floor(Number(count))||PAGE_MAX,1),PAGE_MAX));
   const out=[];
   for(const order of wanted){
-   const file=readSmall(join(root,folder,names.get(order)),EPISODE_MAX);
+   const file=readSmall(join(root,folder,names.get(order)),episodeMax);
    if(file)out.push({order,title:`第${order}集`,content:file.text,chars:[...file.text].length});
   }
   return out;
@@ -202,6 +243,12 @@ export function episodesSha256(episodes){
 export function scriptsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,script_key TEXT NOT NULL UNIQUE,title TEXT NOT NULL,platform TEXT,work_id TEXT,kind TEXT,style TEXT,episodes INTEGER NOT NULL DEFAULT 0,episodes_total INTEGER,duration_seconds REAL,chars INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,source TEXT,source_ref TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,current_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES scripts(id),number INTEGER NOT NULL,episodes_json TEXT NOT NULL,chars INTEGER NOT NULL,sha256 TEXT NOT NULL,submitted_by TEXT,submitted_at INTEGER NOT NULL,source TEXT,UNIQUE(script_id,number));`);
+ // Later columns: the drama an official script and its transcriptions share, the script an adaptation came from, and where an official script came from.
+ const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
+ for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ db.exec('CREATE INDEX IF NOT EXISTS scripts_drama ON scripts(drama_key)');
+ const fill=db.prepare('UPDATE scripts SET drama_key=? WHERE id=?');
+ for(const row of db.prepare('SELECT id,title FROM scripts WHERE drama_key IS NULL').all())fill.run(dramaKey(row.title),row.id);
 }
 
 function normalize(episodes){
@@ -219,7 +266,7 @@ function normalize(episodes){
  * Add a version of a script, creating the script on first sight. Idempotent: a version whose episodes hash like the latest version adds nothing.
  * With `number`, that exact version number is used (import); an existing number with the same hash is skipped, with another hash it throws.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{scriptKey:string,meta:{title:string,platform?:string,workId?:string,kind?:string,style?:string,status?:string,episodesTotal?:number,durationSeconds?:number,createdAt?:number},episodes:{order:number,title:string,content:string}[],submittedBy?:string,submittedAt:number,source?:string,sourceRef?:string,number?:number}} entry The version.
+ * @param {{scriptKey:string,meta:{title:string,platform?:string,workId?:string,kind?:string,style?:string,status?:string,episodesTotal?:number,durationSeconds?:number,createdAt?:number,dramaKey?:string,origin?:object},episodes:{order:number,title:string,content:string}[],submittedBy?:string,submittedAt:number,source?:string,sourceRef?:string,number?:number}} entry The version.
  * @returns {{id:number,version:number,created:boolean}} Script id, version number now current or matched, and whether a row was written.
  */
 export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,source,sourceRef,number}){
@@ -230,7 +277,7 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,s
  try{
   let script=db.prepare('SELECT * FROM scripts WHERE script_key=?').get(scriptKey);
   if(!script){
-   const run=db.prepare('INSERT INTO scripts(script_key,title,status,created_at,updated_at) VALUES(?,?,?,?,?)').run(scriptKey,meta.title,meta.status??'final',meta.createdAt??submittedAt,submittedAt);
+   const run=db.prepare('INSERT INTO scripts(script_key,title,status,created_at,updated_at,drama_key) VALUES(?,?,?,?,?,?)').run(scriptKey,meta.title,meta.status??'final',meta.createdAt??submittedAt,submittedAt,meta.dramaKey??dramaKey(meta.title));
    script={id:Number(run.lastInsertRowid),current_version:0,updated_at:submittedAt};
   }
   const latest=db.prepare('SELECT number,sha256 FROM script_versions WHERE script_id=? ORDER BY number DESC LIMIT 1').get(script.id);
@@ -250,8 +297,8 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,s
   }
   db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,sha256,submitted_by,submitted_at,source) VALUES(?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,sha,submittedBy??null,submittedAt,source??null);
   if(version>=(latest?.number??0)){
-   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=COALESCE(?,status),episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=? WHERE id=?`)
-    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,script.id);
+   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=COALESCE(?,status),episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
+    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
   }else db.prepare('UPDATE scripts SET updated_at=max(updated_at,?) WHERE id=?').run(submittedAt,script.id);
   if(own)db.exec('COMMIT');
   return {id:script.id,version,created:true};
@@ -263,22 +310,38 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,submittedAt,s
 
 const SORTS=['heat','finished','chars'];
 
+// Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id.
+function officials(db){
+ const byKey=new Map(),byWork=new Map();
+ for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind='official'").all()){
+  let origin={};try{origin=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable origin only loses its extra names */}
+  for(const key of [row.drama_key,dramaKey(row.title),dramaKey(origin.originalTitle),dramaKey(origin.onlineTitle)])if(key&&!byKey.has(key))byKey.set(key,row.id);
+  if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,row.id);
+ }
+ return {byKey,byWork};
+}
+// The official script a transcription belongs to, if any; official scripts and adaptations belong to none.
+const officialOf=(row,links)=>row.kind==='official'||row.kind==='adaptation'?null:links.byKey.get(row.drama_key)??(row.work_id?links.byWork.get(row.work_id):undefined)??null;
+
 /**
  * List scripts (no episode bodies).
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>}} [options] `status` filters ('final','transcribing','checking','missing'); `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
+ * Official scripts come first; a transcription of a drama that has an official script is left out unless `all` is true (it is shown on the official script's page).
+ * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>,all?:boolean}} [options] `status` filters ('final','transcribing','checking','missing'); `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
  * @returns {{rows:object[],next:string|null}} Rows with `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false}={}){
+ const links=officials(db);
  const clauses=[],params=[];
  const statuses=[status].flat().filter(Boolean);
  if(statuses.length){clauses.push(`status IN (${statuses.map(()=>'?').join(',')})`);params.push(...statuses);}
  if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
-  .map(row=>({...row,cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}));
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+  .map(row=>({...row,officialId:officialOf(row,links),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .filter(row=>all||row.officialId===null);
  const order=SORTS.includes(sort)?sort:'finished';
- rows.sort((a,b)=>order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
-  :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id);
+ rows.sort((a,b)=>(b.kind==='official')-(a.kind==='official')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
+  :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
  const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
  return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null};
 }
@@ -300,13 +363,18 @@ export function scriptStats(db){
  * One script with its version list.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} id Script id.
- * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,submitted_at:number,source:string|null,episodes:number}[]}|null} Row and versions newest first, or null.
+ * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[]}|null} Row (with `origin` parsed), versions newest first, and the scripts of the same drama: an official script lists its transcriptions, a transcription its official script; or null.
  */
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
  if(!script)return null;
  const versions=db.prepare('SELECT number,chars,sha256,submitted_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id);
- return {script:{...script,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions};
+ let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
+ const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
+ const related=script.kind==='official'
+  ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind NOT IN ('official','adaptation')) ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
+  :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
+ return {script:{...script,origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related};
 }
 
 /**

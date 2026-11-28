@@ -11,6 +11,7 @@ import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {byAccount} from './records.mjs';
 import {directory} from './views.mjs';
+import {dramaKey} from './scripts.mjs';
 
 /**
  * Lead links from the stored organization copy and the assigned departments.
@@ -83,28 +84,38 @@ export function fileAge(path,now){
 }
 
 /**
- * Mirror the cloud workspace's script folders into the console's script store. A drama is re-read only when its
- * folder or `说明.json` changed since the last sync; unchanged content adds no version.
- * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function}} deps State database, folder library and the store's version writer.
+ * Mirror a script folder library into the console's script store. A drama is re-read only when one of its files
+ * changed since the last sync; unchanged content adds no version.
+ * - The cloud workspace's library (default): each folder is one transcription, keyed by folder name.
+ * - The 剧壳 import folder (`shell`): each folder is one official script, keyed by the `shellId` in its `说明.json`;
+ *   a folder without a valid `说明.json` is skipped until it has one.
+ * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean}} deps State database, folder library, the store's version writer and which library this is.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
-export function syncFolders({state,library,addVersion}){
+export function syncFolders({state,library,addVersion,shell=false}){
  state.exec('CREATE TABLE IF NOT EXISTS folder_sync(folder TEXT PRIMARY KEY,mtime INTEGER NOT NULL)');
  let read=0,versions=0;
  for(const {folder,info,mtime} of library.list()){
-  const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(folder)?.mtime;
+  if(shell&&!info)continue;
+  const syncKey=(shell?'shell/':'')+folder;
+  const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(syncKey)?.mtime;
   if(seen!==undefined&&Number(seen)>=mtime)continue;
   const orders=library.orders(folder)??[],episodes=[];
   for(let at=0;at<orders.length;at+=20)episodes.push(...(library.episodes(folder,orders[at],20)??[]));
   read++;
   if(episodes.length){
-   const meta={title:info?.title??folder,platform:info?.platform,workId:info?.workId,status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
-   const result=addVersion(state,{scriptKey:'folder:'+folder,meta,episodes:episodes.map(({order,title,content})=>({order,title,content})),submittedBy:info?.by,submittedAt:mtime,source:'folder',sourceRef:folder});
+   const scriptKey=shell?'shell:'+info.shellId:'folder:'+folder;
+   const meta=shell
+    ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'official',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
+     origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
+    :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
+   const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
+   const result=addVersion(state,{scriptKey,meta,episodes:episodes.map(({order,title,content})=>({order,title,content})),submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder});
    if(result.created)versions++;
    state.prepare('UPDATE scripts SET status=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
-    .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,'folder:'+folder);
+    .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);
   }
-  state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(folder,Math.floor(mtime));
+  state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(syncKey,Math.floor(mtime));
  }
  return {read,versions};
 }

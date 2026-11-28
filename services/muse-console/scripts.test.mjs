@@ -5,8 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {parseInfo,parseReadme,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {parseInfo,parseReadme,parseShellInfo,dramaKey,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
+import {syncFolders} from './cycle.mjs';
 
 const tmp=()=>mkdtempSync(join(tmpdir(),'muse-scripts-'));
 const good={title:'盛夏',platform:'hongguo',workId:'hongguo:1',episodesTotal:30,episodesDone:30,durationSeconds:3600,chars:36000,status:'final',by:'转写1',finalizedAt:'2026-11-20T10:00:00Z',extra:1};
@@ -179,4 +180,45 @@ test('a cloud library folder with README.md and unpadded episode names is listed
 test('parseReadme falls back to the folder name and leaves unknown fields empty',()=>{
  const info=parseReadme('没有标题的说明\n- 完成集数：12 集\n',"家里家外");
  assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'final']);
+});
+
+const SHELL={title:'盛夏芬德拉',status:'final',source:'shell',kind:'official',shellId:'shell-77',originalTitle:'《盛夏 芬德拉》',onlineTitle:'盛夏芬德拉',spendYuan:612345.5,spendThrough:'2026-11-27',importedAt:'2026-11-28T06:00:00Z',episodesSplit:false,files:[{name:'盛夏.docx',sha256:'a'.repeat(64),bytes:1234}],extra:1};
+
+test('the 剧壳 import 说明.json follows its contract',()=>{
+ const info=parseShellInfo(JSON.stringify(SHELL));
+ assert.equal(info.shellId,'shell-77');assert.equal(info.spendYuan,612345.5);assert.equal(info.episodesSplit,false);assert.equal(info.extra,undefined);
+ for(const bad of [{...SHELL,kind:'transcription'},{...SHELL,source:'剧壳导入'},{...SHELL,shellId:''},{...SHELL,spendThrough:'昨天'},{...SHELL,files:[{name:'x',sha256:'zz',bytes:1}]},{...SHELL,episodesSplit:'no'}])
+  assert.equal(parseShellInfo(JSON.stringify(bad)),null,JSON.stringify(bad).slice(0,60));
+ assert.equal(dramaKey('《盛夏 芬德拉》'),dramaKey('盛夏芬德拉'));assert.equal(dramaKey('ＡＢ・c！'),'abc');assert.equal(dramaKey('  '),null);
+});
+
+test('an imported official script comes first and gathers the transcriptions of the same drama',()=>{
+ const {dir,db}=store(),shellRoot=tmp(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),'# 盛夏芬德拉\n');writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'转写的第一集');
+  mkdirSync(join(root,'另一部'));writeFileSync(join(root,'另一部','第1集.md'),'别的剧');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  mkdirSync(join(shellRoot,'任意名字'));writeFileSync(join(shellRoot,'任意名字','说明.json'),JSON.stringify(SHELL));
+  writeFileSync(join(shellRoot,'任意名字','第001集.md'),'正版全文'.repeat(70000));
+  mkdirSync(join(shellRoot,'没有说明'));writeFileSync(join(shellRoot,'没有说明','第1集.md'),'x');
+  mkdirSync(join(shellRoot,'.写到一半'));writeFileSync(join(shellRoot,'.写到一半','说明.json'),JSON.stringify({...SHELL,shellId:'half'}));writeFileSync(join(shellRoot,'.写到一半','第1集.md'),'x');
+  const shell=createFolderLibrary({root:shellRoot,shell:true});
+  assert.equal(syncFolders({state:db,library:shell,addVersion,shell:true}).read,1,'only folders with a valid 说明.json, never hidden ones');
+  const official=db.prepare("SELECT * FROM scripts WHERE script_key='shell:shell-77'").get();
+  assert.equal(official.kind,'official');assert.ok(official.chars>200*1024/3,'an unsplit script over 200 KB is read whole');
+  const listed=listScripts(db,{}).rows;
+  assert.deepEqual(listed.map(row=>row.title),['盛夏芬德拉','另一部'],'official first; its transcription is left out of the list');
+  assert.equal(listScripts(db,{all:true}).rows.length,3);
+  const one=getScript(db,official.id);
+  assert.deepEqual(one.related.map(item=>item.title),['盛夏芬德拉']);assert.equal(one.script.origin.shellId,'shell-77');
+  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind!=='official'&&row.title==='盛夏芬德拉');
+  assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[official.id]);
+  const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],related:one.related});
+  assert.match(page,/正版/);assert.match(page,/累计消耗 <b>¥612,346<\/b> · 截至 2026-11-27/);assert.match(page,/未分集/);assert.match(page,/转写版/);
+  assert.ok(page.includes('/console/scripts/'+transcription.id));assert.match(page,/剧目 <b>《盛夏 芬德拉》<\/b>/,'剧目 written differently from the title is shown');assert.doesNotMatch(page,/上线剧名 <b>/,'上线剧名 equal to the title is not repeated');
+  rmSync(join(shellRoot,'任意名字'),{recursive:true});mkdirSync(join(shellRoot,'改了名'));writeFileSync(join(shellRoot,'改了名','说明.json'),JSON.stringify({...SHELL,spendYuan:700000}));writeFileSync(join(shellRoot,'改了名','第001集.md'),'新的正版');
+  syncFolders({state:db,library:createFolderLibrary({root:shellRoot,shell:true}),addVersion,shell:true});
+  assert.equal(db.prepare("SELECT count(*) n FROM scripts WHERE kind='official'").get().n,1,'the same shellId in another folder is the same script');
+  assert.equal(db.prepare("SELECT current_version v FROM scripts WHERE script_key='shell:shell-77'").get().v,2);
+ }finally{db.close();for(const path of [dir,shellRoot,root])rmSync(path,{recursive:true,force:true});}
 });

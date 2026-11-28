@@ -140,6 +140,7 @@ export function loadConfig(env=process.env){
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
+  shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
   scriptsDepartments:departmentList(env,'MUSE_CONSOLE_SCRIPTS_DEPARTMENTS'),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),

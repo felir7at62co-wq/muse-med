@@ -243,7 +243,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
     const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
     const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
-    page(res,ctx,{active:'scripts',title:found.script.title,body:scriptBody({base,script:found.script,versions:found.versions,version:part.version,episodes:part.episodes,total:part.total,from,next:more})});return;
+    page(res,ctx,{active:'scripts',title:found.script.title,body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,version:part.version,episodes:part.episodes,total:part.total,from,next:more})});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
   }catch(error){
@@ -271,6 +271,7 @@ async function main(){
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;
+ const shellLibrary=config.shellImportRoot?createFolderLibrary({root:config.shellImportRoot,shell:true}):null;
  const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;
  const collector=door?createCollector({door,db:state}):null;
  const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door}));
@@ -281,7 +282,7 @@ async function main(){
   const key=skipped.join('\n');
   if(key!==skippedLogged){skippedLogged=key;if(skipped.length)console.warn(JSON.stringify({level:'warn',code:'quota_accounts_skipped',count:skipped.length,accounts:skipped.slice(0,5).map(account=>String(account).slice(0,64))}));}
  }catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const sync=()=>{if(!library)return;try{syncFolders({state,library,addVersion});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}};
+ const sync=()=>{for(const [lib,shell] of [[library,false],[shellLibrary,true]]){if(!lib)continue;try{syncFolders({state,library:lib,addVersion,shell});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}}};
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000)];
  viewers();tick();sync();collector?.start();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
