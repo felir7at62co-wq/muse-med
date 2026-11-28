@@ -9,8 +9,34 @@ export type ComputerControlState = 'active' | 'paused' | 'idle'
 
 const PREFIX = 'mcp__muse-computer__'
 const PAUSED = 'COMPUTER_USE_PAUSED_USER_INPUT: 检测到你正在使用鼠标或键盘，电脑操作已暂停。请在会话中回复后再继续。Do not retry, relaunch, or use shell input to bypass this pause. An in-flight action may have partially completed; inspect fresh state after the user resumes.'
-const ENDED = 'COMPUTER_USE_ENDED: 本次电脑操作已退出，提示框已关闭。Stop computer work and report that control was released. Do not resume without a fresh user instruction.'
+const ESCAPED = 'COMPUTER_USE_ESCAPED: 用户按下了 Esc，本次电脑操作已退出，提示框已关闭。The user pressed Escape to take the desktop back. Stop computer work and report that control was released. Do not resume without a fresh user instruction.'
+const ENDED = 'COMPUTER_USE_ENDED: end_session 已结束本次电脑会话，提示框已关闭。The owning session ended computer control. Stop computer work and report that control was released. Do not resume without a fresh user instruction.'
 const UNAVAILABLE = 'COMPUTER_USE_OBSERVER_UNAVAILABLE: Physical input observation is unavailable. Computer input is paused; do not bypass it using another tool.'
+
+/** Source fields read from a claimed message, widened so a plugin-declared source is readable. */
+export interface ClaimedMessageSource {
+  /** Producer-declared source kind. */
+  readonly kind: string
+  /** Bot-application sender name: the person who owns the desktop is named `You`. */
+  readonly senderName?: string
+}
+
+/**
+ * Whether one claimed message opens a turn a person asked for.
+ *
+ * Ordinary clients prompt as `user`, and an empty retry prompt is also the person's
+ * own request. The Bot application delivers a person's conversation message as its
+ * own `bot` relay, which names a Bot by its own name and the person `You`; a Bot
+ * chat therefore releases the latch exactly like a user prompt. Every generated
+ * source — a goal round, a schedule, a subagent settlement, an injected context —
+ * starts a turn nobody asked for at that moment and leaves the latch in place.
+ * @param source - producer-declared source of the claimed message.
+ * @returns whether the message is a person's own input.
+ */
+export function humanTurnSource(source: ClaimedMessageSource): boolean {
+  if (source.kind === 'user' || source.kind === 'retry') return true
+  return source.kind === 'bot' && source.senderName === 'You'
+}
 
 /** Send shell state and require an acknowledgement before input starts.
  * @returns Publisher and async-safe listener cleanup.
@@ -86,11 +112,16 @@ export function installComputerControl(
     inFlight?.abort(new Error(reason))
     show('paused')
   }
-  const end = (): void => {
+  /**
+   * Release the takeover, closing the indicator while the cause remains the reason
+   * every later computer call reports.
+   * @param reason - text naming the event that ended control.
+   */
+  const end = (reason: string): void => {
     if (disposed) return
     dismissed = true
-    paused = ENDED
-    inFlight?.abort(new Error(ENDED))
+    paused ??= reason
+    inFlight?.abort(new Error(paused))
     show('idle')
   }
   const observe = (): void => {
@@ -98,7 +129,7 @@ export function installComputerControl(
     const current = monitor.sample()
     if (current.escapeEpoch !== escapeEpoch) {
       escapeEpoch = current.escapeEpoch
-      if (owner !== undefined || paused !== undefined) end()
+      if (owner !== undefined || paused !== undefined) end(ESCAPED)
     }
     if (owner === undefined || dismissed) return
     if (!current.available) pause(UNAVAILABLE)
@@ -108,13 +139,13 @@ export function installComputerControl(
   const heartbeat = setInterval(observe, 100)
   heartbeat.unref()
   ctx.on('agent/inbox/claimed', ({ message }) => {
-    // A generated follow-up, subagent dispatch, or elapsed timeout cannot resume input.
-    if (owner === undefined && message.source.kind === 'user') {
-      paused = undefined
-      dismissed = false
-      escapeEpoch = monitor.sample().escapeEpoch
-      show('idle')
-    }
+    // A generated follow-up, subagent dispatch, goal round, or elapsed timeout cannot
+    // resume input; a turn a person started can, whichever client delivered it.
+    if (!humanTurnSource(message.source)) return
+    paused = undefined
+    dismissed = false
+    escapeEpoch = monitor.sample().escapeEpoch
+    show(owner === undefined ? 'idle' : 'active')
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (agent !== owner || status !== 'idle') return
@@ -158,7 +189,7 @@ export function installComputerControl(
     return next()
   })
   ctx.on('tools/execute', async (exec, next) => {
-    if (exec.name === PREFIX + 'end_session') end()
+    if (exec.name === PREFIX + 'end_session') end(ENDED)
     if (!affected(exec)) return next()
     if (!ownsInput(exec.agent)) throw new Error(UNAVAILABLE)
     observe()
