@@ -16,19 +16,35 @@ const runnerPrivatePnpmDestination = /^\$\{\{ runner\.temp \}\}\/setup-pnpm-\$\{
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
 
 describe('CI workflow', () => {
-  it.each([['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers'],
-    ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking']])(
-    'checks browser poll cancellation after the Host build in %s', (file, jobName, command) => {
-      const job = workflowJob(loadWorkflow(`.github/workflows/${file}`), jobName)
-      if (!Array.isArray(job.steps)) throw new TypeError('Update cancellation checks require workflow steps')
-      const steps = job.steps.filter(isRecord)
-      const check = steps.findIndex(step => step.name === 'Verify browser poll cancellation during update')
-      const build = steps.findIndex(step => step.run === command)
-      expect(build).toBeGreaterThanOrEqual(0)
-      expect(check).toBeGreaterThan(build)
-      expect(steps[check]).not.toHaveProperty('continue-on-error')
-      expect(steps[check]?.run).toBe('node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test third_party/plugins/ds-bot/test/browser-channel.test.js third_party/plugins/ds-bot/test/update-drain.test.js')
-    })
+  const botTest = (name: string): string => `third_party/plugins/ds-bot/test/${name}.test.js`
+  const botTests = (...names: string[]): string =>
+    `node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test ${names.map(botTest).join(' ')}`
+  const botInstall = 'npm ci --prefix third_party/plugins/ds-bot --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund'
+  it.each([
+    ['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers',
+      "Verify browser poll cancellation during update and the Bot panel's file and terminal tabs",
+      botTests('browser-channel', 'update-drain', 'file-tabs', 'work-file', 'terminal-tabs'), { DSH_HARNESS: '${{ github.workspace }}' }, botInstall],
+    ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking',
+      'Verify browser poll cancellation during update', botTests('browser-channel', 'update-drain'), undefined, undefined],
+  ])('checks browser poll cancellation after the Host build in %s', (file, jobName, command, name, run, env, install) => {
+    const job = workflowJob(loadWorkflow(`.github/workflows/${file}`), jobName)
+    if (!Array.isArray(job.steps)) throw new TypeError('Update cancellation checks require workflow steps')
+    const steps = job.steps.filter(isRecord)
+    const check = steps.findIndex(step => step.name === name)
+    const build = steps.findIndex(step => step.run === command)
+    expect(build).toBeGreaterThanOrEqual(0)
+    expect(check).toBeGreaterThan(build)
+    expect(steps[check]).not.toHaveProperty('continue-on-error')
+    expect(steps[check]?.run).toBe(run)
+    expect(steps[check]?.env).toEqual(env)
+    // The Bot runtime's own dependencies install after the gates and before the tests that load it.
+    const installed = steps.findIndex(step => step.run === botInstall)
+    if (install === undefined) expect(installed).toBe(-1)
+    else {
+      expect(installed).toBeGreaterThan(build)
+      expect(installed).toBeLessThan(check)
+    }
+  })
 
   it.each([
     ['ci.yml', 'node-24-lint', 'ubuntu-24.04', 'dsh-ubuntu-24-04-16core'],
