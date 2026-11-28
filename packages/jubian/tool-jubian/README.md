@@ -103,6 +103,7 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
       # characterReferenceQaAuthorizationDatabasePath: D:\outside-repository\character-reference-qa\authorization.sqlite
       # baseUrl: https://web.jubianai.net/prod-api
       # timeoutMs: 30000
+      # maxResponseBytes: 2097152               # default 2 MiB, up to 32 MiB
       # workspaceSecrets: true                   # default true
       # imagePlatformId: KU_AI                   # which gpt-image-2 platform the paid image route buys from
       # imageStandardId: 66                      # or the catalogue row's own id, instead of the platform
@@ -124,6 +125,7 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 | `characterReferenceQaAuthorizationDatabasePath` | none; route disabled | Absolute SQLite path that must resolve strictly below `characterReferenceQaAuthorizationDataRoot`; configure both fields to enable the route, or omit both to disable it |
 | `baseUrl` | the transport's own default origin | Origin override for every request |
 | `timeoutMs` | the transport's own default | Per-call abort budget in milliseconds |
+| `maxResponseBytes` | `2097152` | Largest response body accepted, in bytes; integer within 1..33554432. A complete inventory read on a large project can exceed the default, and the scan fails rather than returning a partial one |
 | `watchPollIntervalMs` | `15000` | Watch polling interval in milliseconds; integer within 1..60000 |
 | `watchTimeoutMs` | `1800000` | Watch deadline in milliseconds; integer within 1..86400000 |
 | `generationWatch` | `false` | Enable durable automatic observation for native video submissions in an owning Host Session |

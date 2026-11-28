@@ -208,6 +208,12 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   /** Maximum pages in complete audio inventory/reference scans; integer 1..100, default 100. */
   audioReferencePageLimit?: number
   /**
+   * Refuse a provider response body larger than this many bytes; integer 1..33554432, default 2097152.
+   * A complete inventory read on a large project can exceed the default, and the scan fails rather than
+   * returning a partial one; raise it there instead of lowering the page size until the scan covers the project.
+   */
+  maxResponseBytes?: number
+  /**
    * Separator between the segments of a composed asset name; defaults to `｜`.
    * Applies only to names this row composes from an `episode` argument — a caller
    * that passes no episode keeps its own `asset_name` and `task_name` verbatim.

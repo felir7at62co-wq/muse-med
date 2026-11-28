@@ -103,6 +103,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
       # characterReferenceQaAuthorizationDatabasePath: D:\outside-repository\character-reference-qa\authorization.sqlite
       # baseUrl: https://web.jubianai.net/prod-api
       # timeoutMs: 30000
+      # maxResponseBytes: 2097152               # default 2 MiB, up to 32 MiB
       # workspaceSecrets: true                   # default true
       # imagePlatformId: KU_AI                   # which gpt-image-2 platform the paid image route buys from
       # imageStandardId: 66                      # or the catalogue row's own id, instead of the platform
@@ -124,6 +125,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | `characterReferenceQaAuthorizationDatabasePath` | 无；路径关闭 | 必须严格解析到 `characterReferenceQaAuthorizationDataRoot` 之下的 SQLite 绝对路径；两项都配置才启用，两项都省略则关闭 |
 | `baseUrl` | 传输层自己的默认 origin | 覆盖所有请求的 origin |
 | `timeoutMs` | 传输层自己的默认值 | 单次调用的中止预算，单位毫秒 |
+| `maxResponseBytes` | `2097152` | 接受的最大响应体字节数；1..33554432 范围内的整数。大项目的完整清单读取会超过默认值，此时扫描直接失败，而不是返回不完整结果 |
 | `watchPollIntervalMs` | `15000` | 观察轮询间隔，毫秒；1..60000 范围内的整数 |
 | `watchTimeoutMs` | `1800000` | 观察期限，毫秒；1..86400000 范围内的整数 |
 | `generationWatch` | `false` | 为 Host 会话中的原生视频提交启用可恢复的自动观察 |

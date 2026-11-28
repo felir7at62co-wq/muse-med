@@ -98,3 +98,15 @@ it('resolves shared plugin transport settings and retains workspace credential p
     expect(() => configuredJubianClient(async () => 'stored', { timeoutMs: 0 }, root)).toThrow('timeoutMs')
   } finally { transport.mockRestore() }
 })
+
+it('passes a configured response byte cap through to the transport', async () => {
+  const root = await fixture('JUBIANAI_TOKEN=workspace\n')
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"code":200,"data":{}}'))
+  try {
+    await configuredJubianClient(async () => 'stored', { maxResponseBytes: 64 }, root)
+      .request({ method: 'GET', path: '/fixture' })
+    await expect(configuredJubianClient(async () => 'stored', { maxResponseBytes: 8 }, root)
+      .request({ method: 'GET', path: '/fixture' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(() => configuredJubianClient(async () => 'stored', { maxResponseBytes: 0 }, root)).toThrow('maxResponseBytes')
+  } finally { transport.mockRestore() }
+})
