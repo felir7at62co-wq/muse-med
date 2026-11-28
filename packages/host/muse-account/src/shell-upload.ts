@@ -228,6 +228,25 @@ const normal = (title: string): string => title.normalize('NFKC').replace(/[\s\p
 const writable = (drama: MuseShellDramaInfo): boolean => drama.writable ?? drama.can_manage
 const group = (drama: MuseShellDramaInfo): string => drama.group ?? '剧壳没写'
 
+/**
+ * A file name as the card and the notes spell it. The list bullet, the reason's parentheses and the separator between
+ * names are backslashed where the name itself holds one, and a control character (a line feed would start a line of its
+ * own, an escape sequence could rewrite the terminal) becomes `\xNN`. The name stays recognisable; the structured
+ * `notUploaded` entries carry it unchanged.
+ * @param name - A path relative to the drama folder.
+ * @returns The name, safe inside one line of Chinese prose.
+ */
+function shownName(name: string): string {
+  let out = ''
+  for (const character of name) {
+    const code = character.codePointAt(0) ?? 0
+    if ('\\（）「」、·'.includes(character)) out += `\\${character}`
+    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, '0')}`
+    else out += character
+  }
+  return out
+}
+
 async function scan(folder: string): Promise<{ items: Item[]; skipped: Skipped[] }> {
   const items: Item[] = [], skipped: Skipped[] = []
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -257,6 +276,15 @@ const unchanged = (before: Stats, after: Stats): boolean =>
   before.size === after.size && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs && before.ino === after.ino
 
 const emptyRecord = (): UploadRecord => ({ version: 2, dramaId: null, create: null, files: {} })
+
+/** Files not sent, as the tool result lists them: the first 50 with the reason each one stays behind, and how many the list
+ * leaves out when the folder holds more. A truncated list that does not say so reads as the whole of it.
+ * @param skipped - Every file the scan refused.
+ * @returns The `notUploaded` pair of fields, or nothing when every file is sent.
+ */
+const notUploadedField = (skipped: Skipped[]): Record<string, JsonValue> => skipped.length === 0 ? {}
+  : { notUploaded: skipped.slice(0, 50).map(file => ({ name: file.name, reason: file.reason })),
+    ...skipped.length > 50 ? { notUploadedNotListed: skipped.length - 50 } : {} }
 
 // The folder's record: a new one when the file is missing, 'unreadable' when it exists but cannot be trusted.
 async function readRecord(folder: string): Promise<UploadRecord | 'unreadable'> {
@@ -521,8 +549,8 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           || recorded !== undefined && recorded.md5 === print.hash && recorded.fileId !== null
             && there.some(file => String(file.id) === String(recorded.fileId)))
         if (!kept && there.length > 0) {
-          warnings.push(there.every(file => file.md5 === null) ? `剧壳里已经有同名的 ${item.name}，剧壳没给 md5、比不了内容，会再传一份。`
-            : `剧壳里的 ${item.name} 跟这边的内容不一样，会再传一份新的（旧的要到剧壳里处理）。`)
+          warnings.push(there.every(file => file.md5 === null) ? `剧壳里已经有同名的 ${shownName(item.name)}，剧壳没给 md5、比不了内容，会再传一份。`
+            : `剧壳里的 ${shownName(item.name)} 跟这边的内容不一样，会再传一份新的（旧的要到剧壳里处理）。`)
         }
         if (kept) held.push({ item, print })
         else send.push({ item, print })
@@ -531,7 +559,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     const episodes = target.kind === 'new' ? target.episodes : target.drama.episodes
     const shellFinals = target.kind === 'new' ? [] : target.files.filter(file => file.resource_type === 'final' && file.episode !== null)
     const byEpisode = new Map<number, string[]>()
-    for (const { item } of [...send, ...held]) if (item.kind === 'final' && item.episode !== null) byEpisode.set(item.episode, [...byEpisode.get(item.episode) ?? [], item.rel])
+    for (const { item } of [...send, ...held]) if (item.kind === 'final' && item.episode !== null) byEpisode.set(item.episode, [...byEpisode.get(item.episode) ?? [], shownName(item.rel)])
     for (const [episode, names] of [...byEpisode].sort(([a], [b]) => a - b)) {
       if (names.length > 1) warnings.push(`第 ${episode} 集有 ${names.length} 个成片：${names.join('、')}。`)
       if (episodes !== null && episode > episodes) warnings.push(`${names.join('、')} 是第 ${episode} 集，超过了全剧的 ${episodes} 集。`)
@@ -540,7 +568,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     const sentNames = new Set(Object.entries(record.files).filter(([, entry]) => entry.dramaId === (target.kind === 'new' ? '' : target.id)).map(([rel]) => rel))
     for (const { item } of send) {
       const there = item.kind === 'final' && !sentNames.has(item.rel) ? shellFinals.filter(file => file.episode === item.episode) : []
-      if (there.length > 0) warnings.push(`第 ${item.episode ?? ''} 集在剧壳里已经有成片（${there.map(file => file.name).join('、')}），${item.rel} 会再传一个。`)
+      if (there.length > 0) warnings.push(`第 ${item.episode ?? ''} 集在剧壳里已经有成片（${there.map(file => shownName(file.name)).join('、')}），${shownName(item.rel)} 会再传一个。`)
     }
     const present = new Set([...byEpisode.keys(), ...shellFinals.map(file => file.episode)])
     if (episodes !== null && byEpisode.size > 0) {
@@ -550,7 +578,10 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     return { send, held, warnings }
   }
 
-  const fileLine = (item: Item): string => `· ${item.rel}${item.episode === null ? '' : ` → 第 ${item.episode} 集`}`
+  const fileLine = (item: Item): string => `· ${shownName(item.rel)}${item.episode === null ? '' : ` → 第 ${item.episode} 集`}`
+  // Skipped files travel to the tool result structure as they are and reach prose only through this: a name cannot end the
+  // （） early, pose as a reason, or add a line. A reason is this tool's own wording, so it stays as written.
+  const skippedLine = (file: Skipped): string => `· ${shownName(file.name)}（${file.reason}）`
   function card(target: Target, plan: Plan, skipped: Skipped[], account: string | null): string {
     const total = plan.send.reduce((sum, { item }) => sum + item.size, 0)
     const lines = [`上传到剧壳：${target.kind === 'new' ? `新建《${target.title}》` : `第 ${target.id} 号剧《${target.drama.title}》`}，传 ${plan.send.length} 个文件，共 ${size(total)}`]
@@ -566,9 +597,9 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       if (items.length > room) lines.push(`· ……另有 ${items.length - Math.max(0, room)} 个`)
       room -= items.length
     }
-    if (plan.held.length > 0) lines.push(`剧壳里已有、不再传：${plan.held.length} 个（${plan.held.slice(0, 10).map(({ item }) => item.rel).join('、')}${plan.held.length > 10 ? ' 等' : ''}）`)
+    if (plan.held.length > 0) lines.push(`剧壳里已有、不再传：${plan.held.length} 个（${plan.held.slice(0, 10).map(({ item }) => shownName(item.rel)).join('、')}${plan.held.length > 10 ? ' 等' : ''}）`)
     lines.push(...plan.warnings.map(warning => `注意：${warning}`))
-    if (skipped.length > 0) lines.push('不传：', ...skipped.slice(0, 30).map(file => `· ${file.name}（${file.reason}）`), ...skipped.length > 30 ? [`· ……另有 ${skipped.length - 30} 个`] : [])
+    if (skipped.length > 0) lines.push('不传：', ...skipped.slice(0, 30).map(skippedLine), ...skipped.length > 30 ? [`· ……另有 ${skipped.length - 30} 个`] : [])
     lines.push('传上去的文件不能在这里删除，只能到剧壳里处理。')
     return lines.join('\n')
   }
@@ -587,7 +618,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       ...plan.held.length > 0 ? { alreadyInShell: plan.held.length } : {},
       ...target.notes.length > 0 ? { changes: target.notes } : {},
       ...plan.warnings.length > 0 ? { warnings: plan.warnings } : {},
-      ...skipped.length > 0 ? { notUploaded: skipped.slice(0, 50).map(file => ({ name: file.name, reason: file.reason })) } : {},
+      ...notUploadedField(skipped),
     }
   }
 
@@ -651,7 +682,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         folder = found
         busy.add(folder)
         const { items, skipped } = await scan(folder)
-        if (items.length === 0) return refusal('invalid-input', '文件夹里没有能传的文件（成片、剧本、字幕、海报、主角图）。', skipped.length ? { notUploaded: skipped.slice(0, 50).map(file => ({ name: file.name, reason: file.reason })) } : {})
+        if (items.length === 0) return refusal('invalid-input', '文件夹里没有能传的文件（成片、剧本、字幕、海报、主角图）。', notUploadedField(skipped))
         const read = await readRecord(folder)
         if (read === 'unreadable' && !wanted) return refusal('record-unreadable', RECORD_UNREADABLE)
         const record = read === 'unreadable' ? emptyRecord() : read
@@ -717,7 +748,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         const result = (state: string, notes: string[], extra: Record<string, JsonValue> = {}): Record<string, JsonValue> => ({
           state, drama: { id, title: drama.title, group: drama.group }, uploaded,
           ...plan.held.length ? { alreadyInShell: plan.held.length } : {},
-          ...skipped.length ? { notUploaded: skipped.slice(0, 50).map(file => ({ name: file.name, reason: file.reason })) } : {}, failed,
+          ...notUploadedField(skipped), failed,
           ...uncertain.length ? { uncertain } : {}, ...extra, notes })
         for (const planned of plan.send) {
           signal.throwIfAborted()
@@ -748,7 +779,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           failed.length || uncertain.length ? '' : '整部剧已传到剧壳。',
           failed.length ? '有文件没传上，再调一次会只传没传上的。' : '',
           uncertain.length ? '有文件没收到剧壳的回答，可能已经登记了：再调一次会先对照剧壳里的文件，同名同内容的不会再传。' : '',
-          skipped.length ? `${skipped.length} 个文件没有传：${skipped.slice(0, 5).map(file => `${file.name}（${file.reason}）`).join('、')}${skipped.length > 5 ? ` 等 ${skipped.length} 个` : ''}。` : '',
+          skipped.length ? `${skipped.length} 个文件没有传：${skipped.slice(0, 5).map(file => `${shownName(file.name)}（${file.reason}）`).join('、')}${skipped.length > 5 ? ` 等 ${skipped.length} 个` : ''}。` : '',
         ].filter(Boolean))
       } catch (error) {
         if (signal.aborted) throw error

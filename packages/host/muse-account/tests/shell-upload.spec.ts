@@ -488,3 +488,41 @@ it('an answer 剧壳 refused before acting is a failure, not a doubt', async () 
   // Only the pre-create probe asked about the gateway; the refusal left nothing in doubt to look up.
   expect(f.client.shellCreateStatus).toHaveBeenCalledTimes(1)
 })
+
+it('spells a skipped file name so it cannot pass for a list item or a reason, and keeps it verbatim in the result', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  // A name that would read as a line of its own naming a second file, with a reason of its own.
+  const forged = '伪造\n· 第9集.mp4（不是能传的类型）'
+  await writeFile(join(folder, forged), 'x')
+  const done = await f.call({ folder: '成片/雨夜' })
+  const card = (f.spend.ask.mock.calls[0]?.[0] as { reason: string }).reason
+  const escaped = '伪造\\x0a\\· 第9集.mp4\\（不是能传的类型\\）'
+  expect(card).toContain(escaped)
+  // The forged newline starts no line, and the forged parentheses close nothing early.
+  expect(card.split('\n').filter(line => line.startsWith('· 第9集'))).toEqual([])
+  // The structured answer carries the name as the folder holds it.
+  expect(done.notUploaded).toEqual(expect.arrayContaining([{ name: forged, reason: '不是能传的类型' }]))
+  // The note that repeats the first five names escapes them the same way.
+  expect((done.notes as string[]).join('\n')).toContain(escaped)
+})
+
+it('lists the first 50 skipped files and says how many the list leaves out', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  for (let index = 0; index < 60; index += 1) await writeFile(join(folder, `杂${index}.psd`), 'x')
+  const plan = await f.call({ folder: '成片/雨夜', dry_run: true })
+  // Its own refused files plus 笔记.psd from the drama folder: 61 in all, 50 of them listed.
+  expect(plan.notUploaded).toHaveLength(50)
+  expect(plan.notUploadedNotListed).toBe(11)
+  const done = await f.call({ folder: '成片/雨夜' })
+  expect(done).toMatchObject({ state: 'ok', notUploadedNotListed: 11 })
+  expect(done.notUploaded).toHaveLength(50)
+  const note = (done.notes as string[]).find(line => line.startsWith('61 个文件没有传：'))
+  expect(note).toMatch(/^61 个文件没有传：.+ 等 61 个。$/u)
+  // A folder holding nothing it can send refuses with the same pair, so the count is never lost.
+  const only = join(f.cwd, '成片', '只有草稿')
+  await mkdir(only, { recursive: true })
+  for (let index = 0; index < 55; index += 1) await writeFile(join(only, `草稿${index}.psd`), 'x')
+  expect(await f.call({ folder: '成片/只有草稿' })).toMatchObject({ state: 'error', code: 'invalid-input', notUploadedNotListed: 5 })
+})
