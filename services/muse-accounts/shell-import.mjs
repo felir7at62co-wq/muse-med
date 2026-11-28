@@ -60,13 +60,28 @@ export async function openShellImportDb(dir){
  return db;
 }
 
+/** Open the cumulative spend table the web console copies to show every drama's spend, imported from 剧壳 or not.
+ * One row per nexus 剧目 (`drama_title`, nexus' own spelling), with the 上线剧名 when nexus has one, the spend from launch
+ * through `spend_through` in fen, and when it was read. Each import run replaces the whole table in one transaction.
+ * @param {string} dir Connector directory (0700); the file is 0600 like `calls.sqlite`.
+ * @returns {Promise<import('node:sqlite').DatabaseSync>} Table `drama_spend`.
+ */
+export async function openDramaSpendDb(dir){
+ await mkdir(dir,{recursive:true,mode:0o700});
+ const {DatabaseSync}=await import('node:sqlite');
+ const file=join(dir,'drama_spend.sqlite'),db=new DatabaseSync(file);await chmod(file,0o600);
+ db.exec(`PRAGMA journal_mode=WAL;PRAGMA busy_timeout=5000;
+  CREATE TABLE IF NOT EXISTS drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER NOT NULL,spend_through TEXT NOT NULL,fetched_at INTEGER NOT NULL);`);
+ return db;
+}
+
 /** Create the job.
  * @param {object} options `store` and `upstreams` of the connector service, `secure(connector)`, the `account` whose tokens are
- *  used, the import `root`, `db` from openShellImportDb, optional `threshold`, `pauseMs`, `recheckMs`, `fetch` for signed links,
+ *  used, the import `root`, `db` from openShellImportDb, optional `spendDb` from openDramaSpendDb, `threshold`, `pauseMs`, `recheckMs`, `fetch` for signed links,
  *  `maxFileBytes`, `now`, `sleep` and `log`.
  * @returns {{run:()=>Promise<object>}} `run` resolves with a summary; a run already going is not started twice.
  */
-export function createShellImport({store,upstreams,secure,account,root,db,threshold=SHELL_IMPORT_THRESHOLD,pauseMs=1500,recheckMs=DAY_MS,
+export function createShellImport({store,upstreams,secure,account,root,db,spendDb,threshold=SHELL_IMPORT_THRESHOLD,pauseMs=1500,recheckMs=DAY_MS,
  fetch:fetcher=globalThis.fetch,maxFileBytes=50*1024*1024,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),log=()=>{}}){
  let running=null;
  const record=(connector,endpoint,query,started,result,extra={})=>{
@@ -74,6 +89,22 @@ export function createShellImport({store,upstreams,secure,account,root,db,thresh
   catch(error){log('call record failed: '+String(error?.message??error).slice(0,120));}
  };
  class Expired extends Error{}
+ // Every drama's cumulative spend for the web console; a 剧目 listed twice by nexus is summed.
+ const saveSpend=(rows,through,at)=>{
+  const byTitle=new Map();
+  for(const row of rows){
+   if(!row.drama)continue;
+   const known=byTitle.get(row.drama);
+   byTitle.set(row.drama,{online:known?.online||row.online||null,fen:(known?.fen??0)+Math.round(row.total*100)});
+  }
+  const insert=spendDb.prepare('INSERT INTO drama_spend(drama_title,online_title,spend_fen,spend_through,fetched_at) VALUES(?,?,?,?,?)');
+  spendDb.exec('BEGIN');
+  try{
+   spendDb.exec('DELETE FROM drama_spend');
+   for(const [title,item] of byTitle)insert.run(title,item.online,item.fen,through,at);
+   spendDb.exec('COMMIT');
+  }catch(error){spendDb.exec('ROLLBACK');log('spend table not saved: '+String(error?.message??error).slice(0,120));}
+ };
  // One upstream call with the saved token; a 401 marks the connector expired and ends the run.
  async function call(connector,endpoint,query,read){
   const started=now(),token=store.token(account,connector);
@@ -186,6 +217,7 @@ export function createShellImport({store,upstreams,secure,account,root,db,thresh
   try{
    const to=beijingDay(started-DAY_MS);
    const spend=await call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
+   if(spendDb)saveSpend(spend.value.rows,to,now());
    const rows=spend.value.rows.filter(row=>row.total>=threshold).sort((a,b)=>b.total-a.total);
    counts.considered=rows.length;
    for(const row of rows){
@@ -243,14 +275,14 @@ export async function main(env=process.env){
  if(!store.configured){console.error('[shell-import] connectors not configured: '+store.reason);return 2;}
  const bases={nexus:options.nexusBase,'drama-shell':options.shellBase};
  const secure=connector=>String(bases[connector]).startsWith('https://')||options.plaintextAllowed.includes(connector);
- const db=await openShellImportDb(options.dir);
+ const db=await openShellImportDb(options.dir),spendDb=await openDramaSpendDb(options.dir);
  try{
   await mkdir(root,{recursive:true});await cleanImportRoot(root);
-  const job=createShellImport({store,upstreams:createConnectorUpstreams({bases,timeoutMs:options.timeoutMs}),secure,account,root,db,threshold,pauseMs,log:line=>console.error('[shell-import] '+line)});
+  const job=createShellImport({store,upstreams:createConnectorUpstreams({bases,timeoutMs:options.timeoutMs}),secure,account,root,db,spendDb,threshold,pauseMs,log:line=>console.error('[shell-import] '+line)});
   const summary=await job.run();
   console.error('[shell-import] '+JSON.stringify(summary));
   return summary.result==='failed'?1:0;
- }finally{db.close();await store.close();}
+ }finally{db.close();spendDb.close();await store.close();}
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href)main().then(code=>{process.exitCode=code;},error=>{console.error('[shell-import] '+String(error?.message??error).slice(0,200));process.exitCode=1;});

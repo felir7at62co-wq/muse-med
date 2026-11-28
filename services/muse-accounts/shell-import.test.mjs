@@ -9,7 +9,7 @@ import {randomBytes} from 'node:crypto';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {docxText,scriptText,splitEpisodes,episodeNumber,ScriptTextError} from './script-text.mjs';
-import {createShellImport,openShellImportDb,titleKey,cleanImportRoot,main} from './shell-import.mjs';
+import {createShellImport,openShellImportDb,openDramaSpendDb,titleKey,cleanImportRoot,main} from './shell-import.mjs';
 
 const OWNER='0123456789abcdef';
 
@@ -93,11 +93,11 @@ async function setup(t){
  const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile});
  store.save(OWNER,'nexus',state.nexusToken,{state:'ready'});store.save(OWNER,'drama-shell',state.shellToken,{state:'ready'});
  const upstreams=createConnectorUpstreams({nexusBase:base+'/nexus',shellBase:base+'/shell'});
- const db=await openShellImportDb(join(dir,'connectors'));
+ const db=await openShellImportDb(join(dir,'connectors')),spendDb=await openDramaSpendDb(join(dir,'connectors'));
  let clock=Date.parse('2026-11-28T06:00:00Z');
- const job=createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,pauseMs:0,now:()=>clock,sleep:async()=>{}});
- t.after(async()=>{db.close();await store.close();await rm(dir,{recursive:true,force:true});});
- return {state,store,db,root,job,advance:ms=>{clock+=ms;}};
+ const job=createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,spendDb,pauseMs:0,now:()=>clock,sleep:async()=>{}});
+ t.after(async()=>{db.close();spendDb.close();await store.close();await rm(dir,{recursive:true,force:true});});
+ return {state,store,db,spendDb,root,job,advance:ms=>{clock+=ms;}};
 }
 
 test('a run imports high-spend dramas whose title matches one 剧壳 drama, and logs why the others were skipped',async t=>{
@@ -105,6 +105,13 @@ test('a run imports high-spend dramas whose title matches one 剧壳 drama, and 
  const summary=await f.job.run();
  assert.deepEqual(summary,{result:'ok',considered:4,imported:2,unchanged:0,skipped:2});
  assert.deepEqual(f.state.bodies[0],{dateStart:'2020-01-01',dateEnd:'2026-11-27'});
+ // Every drama's cumulative spend, under the threshold too, is kept for the web console in fen.
+ assert.deepEqual(f.spendDb.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend ORDER BY spend_fen DESC').all().map(row=>({...row})),[
+  {drama_title:'烟火里见真心',online_title:'烟火里见真心',spend_fen:368000000,spend_through:'2026-11-27',fetched_at:Date.parse('2026-11-28T06:00:00Z')},
+  {drama_title:'以二十年为期',online_title:'二十年之约',spend_fen:90000000,spend_through:'2026-11-27',fetched_at:Date.parse('2026-11-28T06:00:00Z')},
+  {drama_title:'同名剧',online_title:'同名剧',spend_fen:80000000,spend_through:'2026-11-27',fetched_at:Date.parse('2026-11-28T06:00:00Z')},
+  {drama_title:'无剧本',online_title:'无剧本',spend_fen:70000000,spend_through:'2026-11-27',fetched_at:Date.parse('2026-11-28T06:00:00Z')},
+  {drama_title:'小剧',online_title:'小剧',spend_fen:49999900,spend_through:'2026-11-27',fetched_at:Date.parse('2026-11-28T06:00:00Z')}]);
  assert.deepEqual((await readdir(f.root)).sort(),['剧壳-1539','剧壳-20']);
  const info=JSON.parse(await readFile(join(f.root,'剧壳-1539','说明.json'),'utf8'));
  assert.deepEqual([info.title,info.status,info.source,info.kind,info.shellId],['烟火里见真心','final','shell','official','1539']);
