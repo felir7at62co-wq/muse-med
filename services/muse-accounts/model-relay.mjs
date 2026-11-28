@@ -160,7 +160,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
     await delay(transport.connectRetryDelayMs,undefined,{signal});
    }
   }
-  metadata?.upstream(response.statusCode);
+  metadata?.upstream(response.statusCode);metadata?.upstreamRequestId(response.headers['x-oneapi-request-id']);
   // A refused first supplier attempt is not the request's usage outcome; the next attempt reports its own status.
   if(allowSupplierFailover&&failoverStatus.has(response.statusCode))return {retryable:'upstream_http'};
   usage?.upstream(response.statusCode);response.once('end',eof);

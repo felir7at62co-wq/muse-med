@@ -11,7 +11,7 @@ function recorder(answer){
   calls.push({...request,body:typeof body==='string'?body:body?Buffer.from(body):undefined});
   const value=typeof answer==='function'?await answer(request,calls.length):answer;
   if(value instanceof Error)throw value;
-  return {status:value.status??200,contentType:'application/json',body:Buffer.from(typeof value.body==='string'?value.body:JSON.stringify(value.body))};
+  return {status:value.status??200,contentType:'application/json',...value.requestId===undefined?{}:{requestId:value.requestId},body:Buffer.from(typeof value.body==='string'?value.body:JSON.stringify(value.body))};
  };
  return {calls,transport};
 }
@@ -108,4 +108,12 @@ test('model list is read with the key and bounded',async()=>{
 test('the HTTPS transport refuses private addresses before sending anything',async()=>{
  await assert.rejects(httpsTransport({url:'https://localhost:9/v1/models',method:'GET',headers:{},timeoutMs:5000,maxBytes:1024}),error=>error.kind==='unsent');
  assert.throws(()=>createJubianGen({key:()=>KEY,baseUrl:'http://gw.jubianai.net'}),/HTTPS/);
+});
+
+test('an image result carries 剧变 request id, the key of its per-call charge log, only when it is well formed',async()=>{
+ const one={data:[{b64_json:Buffer.from('png').toString('base64')}]};
+ const named=client({body:one,requestId:'202611280740359535911728268d9d6gguX8a0C'});
+ assert.equal((await named.gen.images({model:'gpt-image-2',prompt:'p'})).requestId,'202611280740359535911728268d9d6gguX8a0C');
+ const odd=client({body:one,requestId:'not an id; <script>'});assert.equal((await odd.gen.images({model:'gpt-image-2',prompt:'p'})).requestId,undefined);
+ const none=client({body:one});assert.equal('requestId' in await none.gen.images({model:'gpt-image-2',prompt:'p'}),false);
 });

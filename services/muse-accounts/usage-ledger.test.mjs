@@ -72,3 +72,13 @@ test('overflowing provider counters never become rounded token totals',async t=>
  await Promise.all(tickets.map(ticket=>ledger.finish(ticket,metadata(ticket,{total_tokens:Number.MAX_SAFE_INTEGER}))));
  const query=await ledger.query({accountId:alice});assert.equal(query.summary.reportedUsageRequests,2);assert.equal(query.summary.totalTokens,null);
 });
+
+test('a settled request keeps the supplier request id that keys its real charge, and drops a malformed one',async t=>{
+ const {root,ledger}=await fixture(t);
+ const named=await ledger.begin(input()),odd=await ledger.begin(input());
+ await ledger.finish(named,metadata(named,{total_tokens:3},{upstream_request_id:'202611280740386271597238268d9d6vGCWsZsS'}));
+ await ledger.finish(odd,metadata(odd,{total_tokens:3},{upstream_request_id:'bad id with spaces'}));await ledger.flush();
+ const read=ticket=>readFile(join(root,ticket.startedAt.slice(0,10),alice,ticket.requestId,'result.json'),'utf8').then(JSON.parse);
+ assert.equal((await read(named)).upstreamRequestId,'202611280740386271597238268d9d6vGCWsZsS');
+ assert.equal((await read(odd)).upstreamRequestId,null);
+});

@@ -60,7 +60,7 @@ export function httpsTransport({url,method,headers,body,timeoutMs,maxBytes,signa
    request=https.request(url,{method,lookup:publicLookup,headers:{...headers,...length===undefined?{}:{'content-length':String(length)}}},response=>{
     const ok=response.statusCode>=200&&response.statusCode<300,limit=ok?maxBytes:65536,chunks=[];let size=0;
     response.on('data',chunk=>{size+=chunk.length;if(size>limit){if(ok){response.destroy();finish(new JubianGenError('bad_response',{status:response.statusCode}));}return;}chunks.push(chunk);});
-    response.on('end',()=>finish(undefined,{status:response.statusCode,contentType:String(response.headers['content-type']??''),body:Buffer.concat(chunks)}));
+    response.on('end',()=>finish(undefined,{status:response.statusCode,contentType:String(response.headers['content-type']??''),requestId:String(response.headers['x-oneapi-request-id']??''),body:Buffer.concat(chunks)}));
     response.on('error',()=>lost('network'));response.on('close',()=>{if(!response.complete)lost('network');});
    });
   }catch(error){void error;finish(new JubianGenError('unsent'));return;}
@@ -104,9 +104,11 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
  const base=baseAddress(baseUrl).replace(/\/v1$/,'');
  const limits={image:360000,submit:60000,status:30000,models:15000,...timeouts};
  function auth(){const value=key();if(!value)throw new JubianGenError('not_configured');return value;}
- async function exchange(path,{method='POST',headers={},body,timeoutMs,maxBytes=1024*1024,signal}){
+ async function exchange(path,{method='POST',headers={},body,timeoutMs,maxBytes=1024*1024,signal,onRequestId}){
   const secret=auth();
   const answer=await transport({url:base+path,method,headers:{accept:'application/json',authorization:'Bearer '+secret,...headers},body,timeoutMs,maxBytes,signal});
+  // 剧变's request id keys its per-call charge log; a refused call may be charged too, so it is reported before the status check.
+  if(typeof answer.requestId==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(answer.requestId))onRequestId?.(answer.requestId);
   if(answer.status<200||answer.status>299)throw classifyJubianFailure(answer.status,answer.body.toString('utf8'));
   const value=json(answer.body);if(!plain(value))throw new JubianGenError('bad_response',{status:answer.status});
   return value;
@@ -139,11 +141,13 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
   configured(){try{return !!key();}catch{return false;}},
   /** Generate images. References are read from our bucket through `open()` and streamed into the request body; nothing is written to disk.
    * @param {object} input `{model, protocol:'openai'|'gemini', prompt, n, size?, aspect?, imageSize?, refs:[{bytes, mime, open:()=>Promise<AsyncIterable<Uint8Array>>}], signal}`.
-   * @returns {Promise<{images:Array<{b64?:string,url?:string,mime?:string}>, usage?:object}>} Results as 剧变 returned them and normalized token usage.
+   * @returns {Promise<{images:Array<{b64?:string,url?:string,mime?:string}>, usage?:object, requestId?:string}>} Results as 剧变 returned them, normalized
+   *  token usage, and 剧变's request id (`X-Oneapi-Request-Id`) when it sent one.
    * @throws {JubianGenError} Classified failure.
    */
   async images({model,protocol,prompt,n=1,size,aspect,imageSize,refs=[],signal}){
-   const common={timeoutMs:limits.image,maxBytes:maxImageResponseBytes,signal};
+   let requestId;
+   const common={timeoutMs:limits.image,maxBytes:maxImageResponseBytes,signal,onRequestId:id=>{requestId=id;}};
    let value;
    if(protocol==='gemini'){
     const config={responseModalities:['IMAGE'],...aspect?{imageConfig:{aspectRatio:aspect,...imageSize?{imageSize}:{}}}:{}};
@@ -165,7 +169,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
     value=openaiImages(await exchange('/v1/images/generations',{...common,headers:{'content-type':'application/json'},body:JSON.stringify({model,prompt,n,...size?{size}:{}})}));
    }
    if(!value.images.length)throw new JubianGenError('bad_response',{status:200});
-   return value;
+   return requestId?{...value,requestId}:value;
   },
   /** Submit one Seedance clip. Parameters ride in the prompt tail (`--resolution --duration --ratio --audio`), the form Jingliu ran in production; flags the user typed are removed first.
    * @param {object} input `{model, prompt, images:[{url, role:'reference_image'|'first_frame'}], ratio, durationSec, resolution, audio, signal}`.

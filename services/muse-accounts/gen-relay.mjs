@@ -466,7 +466,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    :usage&&cost.fen!==null?`剧变 ${model}，按 token：输入 ${usage.input}、输出 ${usage.output}${cost.state==='estimated'?'（按价目倍率折算）':''}`
    :cost.fen===null?`剧变 ${model}，价目表里没有这个模型的价格`:`剧变 ${model}，供应商没回用量，按报价估算`;
   if(doubled)basis+=`；另有 ${doubled} 次超时的尝试可能也扣了费`;
-  const units={...parse(row.units_json,{}),images:outputs.length,...usage?{tokens_in:usage.input,tokens_out:usage.output}:{}};
+  const units={...parse(row.units_json,{}),images:outputs.length,...usage?{tokens_in:usage.input,tokens_out:usage.output}:{},...typeof result.requestId==='string'?{upstream_request_id:result.requestId}:{}};
   const fields={model,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,outputs_json:JSON.stringify(outputs)};
   if(!outputs.length)return finish(row,params,{...fields,status:'failed',error_kind:'storage_failed',error_text:TEXT.storage});
   return finish(row,params,{...fields,status:'done',progress:null});

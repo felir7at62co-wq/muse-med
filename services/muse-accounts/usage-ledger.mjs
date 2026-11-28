@@ -151,7 +151,8 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
     state:errorKind?'failed':metadata.client_status===200&&(metadata.done||metadata.eof)?'completed':'unknown',
     usage,usageStatus:usage===null?'unreported':metadata.done||metadata.eof?'reported':'partial',
     requestedModel:safeId(metadata.requested_model),forwardedModel:safeId(metadata.forwarded_model),responseModel:safeId(metadata.response_model),
-    providerResponseId:safeId(metadata.response_id),upstreamStatus:metadata.upstream_status??null,clientStatus:metadata.client_status??null,errorKind,
+    providerResponseId:safeId(metadata.response_id),upstreamRequestId:typeof metadata.upstream_request_id==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(metadata.upstream_request_id)?metadata.upstream_request_id:null,
+    upstreamStatus:metadata.upstream_status??null,clientStatus:metadata.client_status??null,errorKind,
     observationTruncated:metadata.observation_truncated===true};
    try{await write(async()=>{const file=join(folder(ticket),'result.json'),previous=await readJson(file);if(previous){if(!same({...previous,finishedAt:null},{...result,finishedAt:null}))throw new UsageLedgerError('usage_record_conflict',409);return;}
      if(!same(await readJson(join(folder(ticket),'request.json')),ticket))throw new UsageLedgerError('usage_reservation_missing');await publish(file,result);});}

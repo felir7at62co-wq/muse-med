@@ -439,3 +439,11 @@ test('routes answer 429 with Retry-After, 405, 404 and 503 when a part is missin
  const missing=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'n1',source:'gi_'+'0'.repeat(24),carded:false}});
  assert.equal(missing.status,503);assert.deepEqual(missing.body,{code:'gen_not_configured',reason:'生成服务还没配置好'});
 });
+
+test('a finished image job keeps 剧变 request id beside its token usage, so its real charge can be looked up later',async t=>{
+ const s=await setup(t,{jubian:fakeJubian({images:success({requestId:'202611280740386271597238268d9d6vGCWsZsS'})})});
+ const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'charge-1',prompt:PROMPT,carded:false}});
+ await s.settled(first.body.job_id);
+ const units=JSON.parse(s.store.get(first.body.job_id).units_json);
+ assert.equal(units.upstream_request_id,'202611280740386271597238268d9d6vGCWsZsS');assert.equal(units.tokens_in,82);
+});

@@ -4,6 +4,8 @@ import {StringDecoder} from 'node:string_decoder';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESPONSE_ID=/^[a-z0-9][a-z0-9._:-]{0,255}$/i;
+// A supplier's own request id, as 剧变 (new-api) sends it in `X-Oneapi-Request-Id`.
+export const UPSTREAM_REQUEST_ID=/^[A-Za-z0-9_-]{8,80}$/;
 const MODEL=/^[a-z0-9][a-z0-9._:/@+-]{0,199}$/i;
 const FINISH=/^[a-z][a-z0-9_-]{0,63}$/i;
 // Security bounds apply to observation only; oversize payloads still pass through unchanged.
@@ -73,7 +75,8 @@ function metadataParser({stream,accept,done,truncated}){
 
 /** Create one metadata record for an actual incoming model HTTP request.
  * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
- * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, and `upstream_error` after an upstream refusal:
+ * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier names its request
+ * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log), and `upstream_error` after an upstream refusal:
  * the provider's own `code`, `type` and first 120 characters of `message`, with every supplier key replaced by `<redacted>`.
  * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
@@ -145,6 +148,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
+  upstreamRequestId(value){const id=safe(value,UPSTREAM_REQUEST_ID);if(id!==null)record.upstream_request_id=id;},
   upstreamError(detail){
    if(!object(detail))return;
    const text=(value,limit)=>{
