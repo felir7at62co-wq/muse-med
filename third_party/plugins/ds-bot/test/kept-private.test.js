@@ -20,10 +20,22 @@ const react = {
     slots[at] ??= { value: initial }
     return [slots[at].value, (next) => { slots[at].value = next }]
   },
+  useRef: (initial) => {
+    const at = `ref${index}`
+    index += 1
+    slots[at] ??= { value: initial }
+    return slots[at]
+  },
   useEffect() {},
 }
+// The question a press turns into takes no click for a moment: the clock is the test's.
+let now = 10_000
+const clock = { now: () => now }
 const module = { exports: {} }
-runInNewContext(outputFiles[0].text, { module, exports: module.exports, require: name => (name === 'react' ? react : {}) })
+runInNewContext(outputFiles[0].text, {
+  module, exports: module.exports, require: name => (name === 'react' ? react : {}),
+  Date: Object.assign(class extends Date {}, { now: () => clock.now() }),
+})
 const { KeptPrivateSection } = module.exports
 
 function walk(node, found = []) {
@@ -36,6 +48,7 @@ function walk(node, found = []) {
 
 function mount(privateArchives) {
   slots = []
+  now = 10_000
   const released = []
   const props = {
     roster: { privateArchives }, actions: { releasePrivate: (id) => { released.push(id); return Promise.resolve() } },
@@ -60,23 +73,42 @@ test('each kept place is listed and is lifted by a second click', () => {
   const rows = shown.filter(node => node.type === 'Row')
   assert.deepEqual(rows.map(row => [row.props.label, row.props.hint]), [['Diary', '/diary'], ['Ledger', undefined]])
 
-  shown.filter(node => node.type === 'button')[0].props.onClick()
+  shown.filter(node => node.type === 'button')[0].props.onClick({ detail: 1 })
   assert.deepEqual(released, [])
   const asked = nodes()
   assert.match(asked.filter(node => node.type === 'Row')[0].props.hint, /Click again to remove/)
   // Asking about one entry leaves the other as it was.
   assert.equal(asked.filter(node => node.type === 'Row')[1].props.hint, undefined)
 
-  asked.filter(node => node.type === 'button')[0].props.onClick()
+  now += 400
+  asked.filter(node => node.type === 'button')[0].props.onClick({ detail: 1 })
   assert.deepEqual(released, ['x'])
   assert.equal(nodes().filter(node => node.type === 'Row')[0].props.hint, '/diary')
 })
 
 test('a click on another entry moves the question to it instead of lifting the first', () => {
   const { released, nodes } = mount([{ id: 'x', name: 'Diary' }, { id: 'y', name: 'Ledger' }])
-  nodes().filter(node => node.type === 'button')[0].props.onClick()
-  nodes().filter(node => node.type === 'button')[1].props.onClick()
+  nodes().filter(node => node.type === 'button')[0].props.onClick({ detail: 1 })
+  nodes().filter(node => node.type === 'button')[1].props.onClick({ detail: 1 })
   assert.deepEqual(released, [])
-  nodes().filter(node => node.type === 'button')[1].props.onClick()
+  now += 400
+  nodes().filter(node => node.type === 'button')[1].props.onClick({ detail: 1 })
   assert.deepEqual(released, ['y'])
+})
+
+test('a double click on Remove protection asks without lifting the protection', () => {
+  const { released, nodes } = mount([{ id: 'x', name: 'Diary' }, { id: 'y', name: 'Ledger' }])
+  const button = () => nodes().filter(node => node.type === 'button')[0]
+  // The first press asks; the second click of the same double-click does not answer it.
+  button().props.onClick({ detail: 1 })
+  button().props.onClick({ detail: 2 })
+  assert.deepEqual(released, [])
+  // A press that lands at once after the question appeared does not answer it either.
+  button().props.onClick({ detail: 1 })
+  assert.deepEqual(released, [])
+  assert.match(nodes().filter(node => node.type === 'Row')[0].props.hint, /Click again to remove/)
+  // The same press a moment later does answer it.
+  now += 400
+  button().props.onClick({ detail: 1 })
+  assert.deepEqual(released, ['x'])
 })

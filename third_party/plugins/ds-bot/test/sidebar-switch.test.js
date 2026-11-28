@@ -54,6 +54,9 @@ const react = {
 }
 const module = { exports: {} }
 const viewport = { innerWidth: 1280 }
+// The hint keeps the report it already sent in the window's storage.
+const memory = new Map()
+viewport.localStorage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => memory.set(key, String(value)), removeItem: key => memory.delete(key) }
 const sandbox = {
   module, exports: module.exports,
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
@@ -744,44 +747,132 @@ for (const [width, display] of [[1280, 'open column'], [690, 'rail'], [390, 'hid
 
 // Muse: the hint also sends this window's log to the administrator's feedback inbox, once, where
 // the account plugin can take it; the button then says it was sent.
-test('a Bot team that could not start sends its log to the administrator', async () => withDom('<!doctype html><body></body>', () => {
+test('a Bot team that could not start sends its log to the administrator', async () => withDom('<!doctype html><body></body>', async () => {
   viewport.innerWidth = 1280
+  memory.clear()
   const sent = []
-  const render = actions => TeamSidebar({
-    wide: true,
-    useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
-    useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
-    useRegistry: pick => pick({}),
-    useSessions: pick => pick({ ids: [], byId: {} }),
-    useUpdate: () => ({}),
-    actions: { toggleSidebar() {}, retryStart() {}, ...actions },
-  })
-  const findAll = (node, match, out = []) => {
-    if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
-    if (!node || typeof node !== 'object') return out
-    if (match(node)) out.push(node)
-    findAll(node.props?.children, match, out)
-    return out
-  }
-  const buttonsOf = (tree) => {
+  const states = {}
+  // The hint keeps its state across renders, as a mounted component does.
+  const hintButtons = (actions) => {
+    renderStates = states
+    stateIndex = 0
+    renderRefs = {}
+    refIndex = 0
+    const tree = TeamSidebar({
+      wide: true,
+      useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
+      useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
+      useRegistry: pick => pick({}),
+      useSessions: pick => pick({ ids: [], byId: {} }),
+      useUpdate: () => ({}),
+      actions: { toggleSidebar() {}, retryStart() {}, ...actions },
+    })
+    const findAll = (node, match, out = []) => {
+      if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
+      if (!node || typeof node !== 'object') return out
+      if (match(node)) out.push(node)
+      findAll(node.props?.children, match, out)
+      return out
+    }
     const [hint] = findAll(tree, node => node.type?.name === 'BootFailed')
-    return findAll(hint.type(hint.props), node => node.type === 'button')
+    const body = hint.type(hint.props)
+    renderStates = undefined
+    return { buttons: findAll(body, node => node.type === 'button'), body }
   }
   const labels = buttons => buttons.map(button => [button.props.children].flat().join(''))
-  assert.deepEqual(labels(buttonsOf(render({}))), ['Try again'], 'without the account plugin there is no send')
-  const buttons = buttonsOf(render({ canSendStartLog: () => true, sendStartLog: (request) => { sent.push(request); return Promise.resolve() } }))
-  assert.deepEqual(labels(buttons), ['Try again', 'Send the log to the administrator'])
-  buttons[1].props.onClick()
+  assert.deepEqual(labels(hintButtons({}).buttons), ['Try again'], 'without the account plugin there is no send')
+  // Signed out, the button says what it needs and cannot be pressed.
+  const out = hintButtons({ canSendStartLog: () => true, museSignedIn: () => false }).buttons
+  assert.deepEqual(labels(out), ['Try again', 'Send the log to the administrator'])
+  assert.equal(out[1].props.disabled, true)
+  // Signed in, the first press freezes one report; a second press waits for it.
+  const send = (request) => { sent.push(request); return Promise.resolve() }
+  const signedIn = { canSendStartLog: () => true, museSignedIn: () => true, sendStartLog: send }
+  let drawn = hintButtons(signedIn)
+  assert.deepEqual(labels(drawn.buttons), ['Try again', 'Send the log to the administrator'])
+  assert.equal(drawn.buttons[1].props.disabled, false)
+  drawn.buttons[1].props.onClick()
   assert.equal(sent.length, 1)
-  assert.match(sent[0].reason, /The Bot team could not start/)
+  assert.match(sent[0].report, /The Bot team could not start/)
   assert.match(sent[0].requestId, /^ds-bot-start-[a-z0-9]+$/)
+  assert.equal(hintButtons(signedIn).buttons[1].props.disabled, true, 'a second press waits for the first')
+  // The inbox takes it: the button says so, and a remount reads the same mark from storage.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  drawn = hintButtons(signedIn)
+  assert.deepEqual(labels(drawn.buttons), ['Try again', 'Sent'])
+  assert.equal(drawn.buttons[1].props.disabled, true, 'a sent report is not sent again')
+  assert.equal(sent.length, 1)
+  const kept = JSON.parse(memory.get('ds-bot:start-report'))
+  assert.equal(kept.sent, true)
+  assert.equal(kept.requestId, sent[0].requestId)
+  assert.equal(kept.text, sent[0].report)
+}))
+
+test('a press whose outcome the inbox did not confirm says to look there, and keeps one report', async () => withDom('<!doctype html><body></body>', async () => {
+  viewport.innerWidth = 1280
+  memory.clear()
+  const sent = []
+  // The hint holds the state this test drives; the sidebar around it renders with its own.
+  const hintState = {}
+  const hint = (sendStartLog) => {
+    renderStates = {}
+    stateIndex = 0
+    renderRefs = {}
+    refIndex = 0
+    const tree = TeamSidebar({
+      wide: true,
+      useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
+      useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
+      useRegistry: pick => pick({}),
+      useSessions: pick => pick({ ids: [], byId: {} }),
+      useUpdate: () => ({}),
+      actions: { toggleSidebar() {}, retryStart() {}, canSendStartLog: () => true, museSignedIn: () => true, sendStartLog },
+    })
+    const findAll = (node, match, out = []) => {
+      if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
+      if (!node || typeof node !== 'object') return out
+      if (match(node)) out.push(node)
+      findAll(node.props?.children, match, out)
+      return out
+    }
+    const [rendered] = findAll(tree, node => node.type?.name === 'BootFailed')
+    renderStates = hintState
+    stateIndex = 0
+    renderRefs = {}
+    refIndex = 0
+    const body = rendered.type(rendered.props)
+    renderStates = undefined
+    return { body, buttons: findAll(body, node => node.type === 'button') }
+  }
+  const walk = (node, out = []) => {
+    if (Array.isArray(node)) { for (const child of node) walk(child, out); return out }
+    if (!node || typeof node !== 'object') return out
+    if (node.props?.role === 'status') out.push(node)
+    walk(node.props?.children, out)
+    return out
+  }
+  // The inbox answers with a code the reader can act on, never with the raw code.
+  hint(() => Promise.reject(Object.assign(new Error('muse-feedback/unconfirmed'), { code: 'unconfirmed' }))).buttons[1].props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const status = walk(hint(() => Promise.resolve()).body)
+  assert.equal(status.length, 1)
+  assert.match(JSON.stringify(status), /suggestion box/)
+  assert.doesNotMatch(JSON.stringify(status), /unconfirmed/)
+  // The next press repeats the same id and the same text, so the inbox does not refuse a second one.
+  const frozen = JSON.parse(memory.get('ds-bot:start-report'))
+  hint((request) => { sent.push(request); return Promise.resolve() }).buttons[1].props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].requestId, frozen.requestId, 'the retry sends the id the first press froze')
+  assert.equal(sent[0].report, frozen.text, 'and the same text')
+  assert.equal(JSON.parse(memory.get('ds-bot:start-report')).sent, true)
 }))
 
 async function withDom(html, run) {
   const dom = new JSDOM(html)
   const { document, MutationObserver } = dom.window
   const globals = {
-    document, MutationObserver, performance, setTimeout, clearTimeout,
+    document, MutationObserver, performance, setTimeout, clearTimeout, navigator: { userAgent: 'jsdom' },
     requestAnimationFrame: next => setTimeout(next, 0), cancelAnimationFrame: clearTimeout,
     CSS: { escape: value => value },
   }

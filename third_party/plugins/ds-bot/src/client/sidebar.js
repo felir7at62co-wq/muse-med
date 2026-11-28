@@ -12,7 +12,7 @@ import { reducedMotion } from './activity-row.js'
 import { Shimmer, workPhrase } from './cells.js'
 import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, SPRING_TAP, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
-import { clientErrors } from './diagnostics.js'
+import { clientErrors, keptStartReport, keepStartReport, startFailureReport } from './diagnostics.js'
 import { showsDshRow } from './dsh-offer.js'
 import { quietly } from './diagnostics.js'
 import { frameLayout, dragColumn, RAIL_MIN_WINDOW, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
@@ -377,26 +377,59 @@ const bootHint = () => {
   return last === undefined ? t('The Bot team could not start.') : t('The Bot team could not start: {error}', { error: last })
 }
 
+// Muse: the press freezes one report and keeps sending it, so a press after an unclear
+// outcome repeats the same request instead of the inbox refusing a second text under the
+// same id. What the inbox says about a press that did not come back is the user's to check.
+const START_LOG_FAILURE = {
+  'sign-in-required': 'Not sent: sign in to Muse first, then try again.',
+  'account-changed': 'Not sent: the Muse account changed. Sign in again, then try again.',
+  unconfirmed: 'The inbox did not confirm it. Check the suggestion box before trying again.',
+  rejected: 'The administrator’s inbox refused it.',
+  'rate-limited': 'Not sent: too many reports just now. Try again later.',
+  unavailable: 'Not sent: the inbox could not be reached.',
+  'invalid-input': 'Not sent: the report was not accepted.',
+  'request-conflict': 'Not sent: the inbox already has a report under this id. Check the suggestion box.',
+}
+
 function BootFailed({ actions }) {
   const [sending, setSending] = useState('idle')
   const [problem, setProblem] = useState('')
-  // One key for this hint's report, so a send whose outcome was unclear goes again as the same one.
-  const requestId = useRef(`ds-bot-start-${Date.now().toString(36)}`)
+  const storage = typeof window === 'undefined' ? undefined : window.localStorage
+  // The inbox answers to the sign-in: the account plugin is there but nobody signed in, so
+  // the button says what it needs instead of failing with the plugin's own code.
+  const signedOut = actions.museSignedIn?.() === false
+  const canSend = actions.canSendStartLog?.() === true
+  // A report an earlier mount of this hint already sent stays sent across layouts and reloads.
+  const kept = keptStartReport(storage)
+  const [sent, setSent] = useState(kept?.sent === true)
+  const requestId = useRef(kept?.requestId ?? `ds-bot-start-${Date.now().toString(36)}`)
   const send = () => {
     setSending('sending')
     setProblem('')
-    void Promise.resolve(actions.sendStartLog({ reason: bootHint(), requestId: requestId.current })).then(
-      () => setSending('sent'),
-      (error) => { setSending('idle'); setProblem(error?.message ?? String(error)) },
+    const frozen = keptStartReport(storage)
+    const report = frozen === null || frozen.requestId !== requestId.current ? keepStartReport(storage, requestId.current, startFailureReport(bootHint())) : frozen
+    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: requestId.current })).then(
+      () => {
+        keepStartReport(storage, requestId.current, report.text, true)
+        setSending('idle')
+        setSent(true)
+      },
+      (error) => {
+        const code = String(error?.code ?? '').replace(/^muse-feedback\//, '')
+        setSending('idle')
+        setProblem(code === '' ? (error?.message ?? String(error)) : (START_LOG_FAILURE[code] ?? t('Not sent: {error}', { error: code })))
+      },
     )
   }
   return h('div', { className: 'bt-hint bt-boot-failed', role: 'alert' },
     h('div', null, bootHint()),
     h('div', { className: 'bt-boot-actions' },
       h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.retryStart?.() }, t('Try again')),
-      actions.canSendStartLog?.() === true
-        ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: sending !== 'idle', onClick: send },
-            sending === 'sent' ? t('Sent') : t('Send the log to the administrator'))
+      canSend
+        ? signedOut
+          ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: true, title: t('Sign in to Muse to send the log') }, t('Send the log to the administrator'))
+          : h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: sending !== 'idle' || sent, onClick: send },
+              sent ? t('Sent') : t('Send the log to the administrator'))
         : null),
     problem ? h('div', { className: 'bt-note', role: 'status' }, problem) : null)
 }

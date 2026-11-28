@@ -724,15 +724,20 @@ export function apply(ctx) {
   actions.museAccountDetails = () => (museAccount ? museAccount.details({ period: 'today', limit: 1 }) : Promise.resolve(null))
   // Muse: a failed start sends its log to the administrator through the account plugin's feedback
   // inbox, which needs no Bot API; it attaches the signed-in account and redacts on the way.
+  // The hint reads the account plugin's failure code, not its message, and shows its own line.
+  const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code })
+  // The hint freezes one report at its first press and sends that text with that id every time.
   actions.canSendStartLog = () => typeof museAccount?.feedback === 'function' && mainView() !== undefined
-  actions.sendStartLog = async ({ reason, requestId }) => {
+  // Whether the account plugin has nobody signed in, as the sidebar's capsule reads it.
+  actions.museSignedIn = () => museAccount === null ? undefined : (ui.getSnapshot().museUser ?? '') !== ''
+  actions.sendStartLog = async ({ report, requestId }) => {
     const sessionId = mainView()
-    if (museAccount === null || sessionId === undefined) throw new Error(t('Not sent: {error}', { error: 'unavailable' }))
+    if (museAccount === null || sessionId === undefined) throw codedFailure('unavailable')
     const result = await museAccount.feedback({
       sessionId, target: { kind: 'session' }, kind: 'bug', title: 'Muse Desktop · Bot team could not start',
-      text: startFailureReport(reason), includeDiagnostics: false, requestId,
+      text: report, includeDiagnostics: false, requestId,
     })
-    if (!result?.ok) throw new Error(t('Not sent: {error}', { error: String(result?.error?.code ?? 'unconfirmed').replace(/^muse-feedback\//, '') }))
+    if (!result?.ok) throw codedFailure(String(result?.error?.code ?? 'unconfirmed').replace(/^muse-feedback\//, ''))
   }
   ctx.inject(['remote', 'remote.museAccount'], (scope) => {
     let live = true

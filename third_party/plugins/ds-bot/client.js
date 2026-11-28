@@ -3,7 +3,6 @@ window.__ModuleLoader__.load({
   id: 'ds-bot',
   factory: (require) => {
 const module = { exports: {} }
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -1342,6 +1341,15 @@ var JA = {
   "Try again": "再試行",
   "Send the log to the administrator": "ログを管理者に送る",
   "Not sent: {error}": "送信できませんでした：{error}",
+  "Sign in to Muse to send the log": "ログを送るには Muse にサインインしてください",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "受信箱で確認できませんでした。再送する前に意見箱を確認してください。",
+  "Not sent: sign in to Muse first, then try again.": "送信されていません：先に Muse にサインインしてから、もう一度お試しください。",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "送信されていません：Muse アカウントが変わりました。もう一度サインインしてから、再度お試しください。",
+  "The administrator’s inbox refused it.": "管理者の受信箱が受け取りを拒否しました。",
+  "Not sent: too many reports just now. Try again later.": "送信されていません：いま報告が多すぎます。しばらくしてからお試しください。",
+  "Not sent: the inbox could not be reached.": "送信されていません：受信箱に接続できませんでした。",
+  "Not sent: the report was not accepted.": "送信されていません：この報告は受理されませんでした。",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "送信されていません：この番号の報告はすでに受信箱にあります。意見箱を確認してください。",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "ここでページを開くと、{name} と一緒に閲覧できます。ログイン状態や Cookie は {name} 専用で、他の Bot からは見えません。",
   "Only http and https addresses open here.": "ここでは http と https のアドレスのみ開けます。",
   "The page crashed.": "ページがクラッシュしました。",
@@ -3957,6 +3965,15 @@ var KO = {
   "Try again": "재시도",
   "Send the log to the administrator": "관리자에게 로그 보내기",
   "Not sent: {error}": "보내지 못했습니다: {error}",
+  "Sign in to Muse to send the log": "로그를 보내려면 Muse에 로그인하세요",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "받은함이 확인하지 못했습니다. 다시 보내기 전에 의견함을 확인하세요.",
+  "Not sent: sign in to Muse first, then try again.": "보내지 않았습니다: 먼저 Muse에 로그인한 뒤 다시 시도하세요.",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "보내지 않았습니다: Muse 계정이 바뀌었습니다. 다시 로그인한 뒤 재시도하세요.",
+  "The administrator’s inbox refused it.": "관리자의 받은함이 거부했습니다.",
+  "Not sent: too many reports just now. Try again later.": "보내지 않았습니다: 방금 신고가 너무 많습니다. 잠시 후 다시 시도하세요.",
+  "Not sent: the inbox could not be reached.": "보내지 않았습니다: 받은함에 연결할 수 없습니다.",
+  "Not sent: the report was not accepted.": "보내지 않았습니다: 이 보고서가 접수되지 않았습니다.",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "보내지 않았습니다: 이 번호의 보고서가 이미 받은함에 있습니다. 의견함을 확인하세요.",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "여기서 웹페이지를 열면 {name}이(가) 함께 읽을 수 있습니다. 로그인 상태와 쿠키는 {name}에게만 유지되며 다른 Bot은 볼 수 없습니다.",
   "Only http and https addresses open here.": "여기서는 http 및 https 주소만 열 수 있습니다.",
   "The page crashed.": "페이지에 오류가 발생했습니다.",
@@ -6582,6 +6599,15 @@ var ES = {
   "Try again": "Intentar de nuevo",
   "Send the log to the administrator": "Enviar el registro al administrador",
   "Not sent: {error}": "No se envió: {error}",
+  "Sign in to Muse to send the log": "Inicia sesión en Muse para enviar el registro",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "La bandeja no lo confirmó. Revisa el buzón de sugerencias antes de reintentar.",
+  "Not sent: sign in to Muse first, then try again.": "No enviado: inicia sesión en Muse primero y vuelve a intentarlo.",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "No enviado: la cuenta de Muse cambió. Vuelve a iniciar sesión y reinténtalo.",
+  "The administrator’s inbox refused it.": "La bandeja del administrador lo rechazó.",
+  "Not sent: too many reports just now. Try again later.": "No enviado: demasiados informes ahora mismo. Inténtalo más tarde.",
+  "Not sent: the inbox could not be reached.": "No enviado: no se pudo contactar con la bandeja.",
+  "Not sent: the report was not accepted.": "No enviado: el informe no se aceptó.",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "No enviado: la bandeja ya tiene un informe con este id. Revisa el buzón de sugerencias.",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Abre una página aquí y {name} podrá leerla contigo. Los inicios de sesión y las cookies se quedan en {name}; otros Bots nunca los ven.",
   "Only http and https addresses open here.": "Aquí solo se abren direcciones http y https.",
   "The page crashed.": "La página falló.",
@@ -9175,6 +9201,15 @@ var FR = {
   "Try again": "Réessayer",
   "Send the log to the administrator": "Envoyer le journal à l’administrateur",
   "Not sent: {error}": "Non envoyé : {error}",
+  "Sign in to Muse to send the log": "Connectez-vous à Muse pour envoyer le journal",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "La boîte de réception n’a pas confirmé. Vérifiez la boîte à suggestions avant de réessayer.",
+  "Not sent: sign in to Muse first, then try again.": "Non envoyé : connectez-vous d’abord à Muse, puis réessayez.",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "Non envoyé : le compte Muse a changé. Reconnectez-vous, puis réessayez.",
+  "The administrator’s inbox refused it.": "La boîte de réception de l’administrateur l’a refusé.",
+  "Not sent: too many reports just now. Try again later.": "Non envoyé : trop de signalements pour le moment. Réessayez plus tard.",
+  "Not sent: the inbox could not be reached.": "Non envoyé : impossible de joindre la boîte de réception.",
+  "Not sent: the report was not accepted.": "Non envoyé : le rapport n’a pas été accepté.",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "Non envoyé : la boîte contient déjà un rapport avec cet identifiant. Vérifiez la boîte à suggestions.",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Ouvrez une page ici pour que {name} puisse la lire avec vous. Les identifiants et les cookies restent propres à {name} ; les autres Bots n’y ont jamais accès.",
   "Only http and https addresses open here.": "Seules les adresses http et https s’ouvrent ici.",
   "The page crashed.": "La page a planté.",
@@ -11790,6 +11825,15 @@ var DE = {
   "Try again": "Erneut versuchen",
   "Send the log to the administrator": "Protokoll an den Administrator senden",
   "Not sent: {error}": "Nicht gesendet: {error}",
+  "Sign in to Muse to send the log": "Melde dich bei Muse an, um das Protokoll zu senden",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "Der Posteingang hat es nicht bestätigt. Prüfe den Vorschlagskasten, bevor du es erneut versuchst.",
+  "Not sent: sign in to Muse first, then try again.": "Nicht gesendet: Melde dich zuerst bei Muse an und versuche es dann erneut.",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "Nicht gesendet: Das Muse-Konto hat sich geändert. Melde dich erneut an und versuche es dann noch einmal.",
+  "The administrator’s inbox refused it.": "Der Posteingang des Administrators hat es abgelehnt.",
+  "Not sent: too many reports just now. Try again later.": "Nicht gesendet: gerade zu viele Meldungen. Versuche es später erneut.",
+  "Not sent: the inbox could not be reached.": "Nicht gesendet: Der Posteingang war nicht erreichbar.",
+  "Not sent: the report was not accepted.": "Nicht gesendet: Der Bericht wurde nicht angenommen.",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "Nicht gesendet: Der Posteingang hat schon einen Bericht unter dieser Kennung. Prüfe den Vorschlagskasten.",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Öffne hier eine Webseite, damit {name} sie gemeinsam mit dir lesen kann. Anmeldungen und Cookies gehören nur {name}; andere Bots sehen sie nie.",
   "Only http and https addresses open here.": "Hier können nur http- und https-Adressen geöffnet werden.",
   "The page crashed.": "Die Seite ist abgestürzt.",
@@ -14492,6 +14536,15 @@ var ZH = {
   "Try again": "重试",
   "Send the log to the administrator": "把日志发给管理员",
   "Not sent: {error}": "没有发出：{error}",
+  "Sign in to Muse to send the log": "登录 Muse 后才能发送日志",
+  "The inbox did not confirm it. Check the suggestion box before trying again.": "收件箱没有确认收到。请先去意见箱看一眼，再决定要不要重发。",
+  "Not sent: sign in to Muse first, then try again.": "没有发出：先登录 Muse，再试一次。",
+  "Not sent: the Muse account changed. Sign in again, then try again.": "没有发出：Muse 账号变了，重新登录后再试一次。",
+  "The administrator’s inbox refused it.": "管理员的意见箱拒收了。",
+  "Not sent: too many reports just now. Try again later.": "没有发出：刚刚报得太多，过一会儿再试。",
+  "Not sent: the inbox could not be reached.": "没有发出：连不上意见箱。",
+  "Not sent: the report was not accepted.": "没有发出：这份报告没有被接受。",
+  "Not sent: the inbox already has a report under this id. Check the suggestion box.": "没有发出：意见箱里已经有同一个编号的报告。请去意见箱看一眼。",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "在这里打开网页，{name} 就能和你一起读。登录状态和 cookie 只属于 {name}，其他 Bot 看不到。",
   "Only http and https addresses open here.": "这里只能打开 http 和 https 地址。",
   "The page crashed.": "页面崩溃了。",
@@ -15348,6 +15401,24 @@ var clearClientErrors = () => {
 };
 var clientErrors = () => entries.map((entry) => entry.count > 1 ? { ...entry, text: `${entry.text} (×${entry.count})` } : { ...entry });
 var START_REPORT_MAX = 4e3;
+var START_REPORT_KEY = "ds-bot:start-report";
+function keptStartReport(storage) {
+  try {
+    const saved = JSON.parse(storage?.getItem(START_REPORT_KEY) ?? "null");
+    if (saved === null || typeof saved !== "object" || typeof saved.text !== "string" || typeof saved.requestId !== "string") return null;
+    return { requestId: saved.requestId, text: saved.text, sent: saved.sent === true };
+  } catch {
+    return null;
+  }
+}
+function keepStartReport(storage, requestId, text, sent = false) {
+  const kept = { requestId, text, sent };
+  try {
+    storage?.setItem(START_REPORT_KEY, JSON.stringify(kept));
+  } catch {
+  }
+  return kept;
+}
 function startFailureReport(reason) {
   const facts = clientFacts();
   const head = [reason, `Surface: ${facts.surface}`, `Language: ${facts.language}`, `User agent: ${facts.userAgent}`, "Recent errors in this window:"].join("\n");
@@ -35886,18 +35957,40 @@ var bootHint = () => {
   const last = clientErrors().at(-1)?.text;
   return last === void 0 ? t("The Bot team could not start.") : t("The Bot team could not start: {error}", { error: last });
 };
+var START_LOG_FAILURE = {
+  "sign-in-required": "Not sent: sign in to Muse first, then try again.",
+  "account-changed": "Not sent: the Muse account changed. Sign in again, then try again.",
+  unconfirmed: "The inbox did not confirm it. Check the suggestion box before trying again.",
+  rejected: "The administrator’s inbox refused it.",
+  "rate-limited": "Not sent: too many reports just now. Try again later.",
+  unavailable: "Not sent: the inbox could not be reached.",
+  "invalid-input": "Not sent: the report was not accepted.",
+  "request-conflict": "Not sent: the inbox already has a report under this id. Check the suggestion box."
+};
 function BootFailed({ actions }) {
   const [sending, setSending] = (0, import_react51.useState)("idle");
   const [problem, setProblem] = (0, import_react51.useState)("");
-  const requestId = (0, import_react51.useRef)(`ds-bot-start-${Date.now().toString(36)}`);
+  const storage = typeof window === "undefined" ? void 0 : window.localStorage;
+  const signedOut = actions.museSignedIn?.() === false;
+  const canSend = actions.canSendStartLog?.() === true;
+  const kept = keptStartReport(storage);
+  const [sent, setSent] = (0, import_react51.useState)(kept?.sent === true);
+  const requestId = (0, import_react51.useRef)(kept?.requestId ?? `ds-bot-start-${Date.now().toString(36)}`);
   const send = () => {
     setSending("sending");
     setProblem("");
-    void Promise.resolve(actions.sendStartLog({ reason: bootHint(), requestId: requestId.current })).then(
-      () => setSending("sent"),
-      (error) => {
+    const frozen = keptStartReport(storage);
+    const report = frozen === null || frozen.requestId !== requestId.current ? keepStartReport(storage, requestId.current, startFailureReport(bootHint())) : frozen;
+    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: requestId.current })).then(
+      () => {
+        keepStartReport(storage, requestId.current, report.text, true);
         setSending("idle");
-        setProblem(error?.message ?? String(error));
+        setSent(true);
+      },
+      (error) => {
+        const code = String(error?.code ?? "").replace(/^muse-feedback\//, "");
+        setSending("idle");
+        setProblem(code === "" ? error?.message ?? String(error) : START_LOG_FAILURE[code] ?? t("Not sent: {error}", { error: code }));
       }
     );
   };
@@ -35909,10 +36002,10 @@ function BootFailed({ actions }) {
       "div",
       { className: "bt-boot-actions" },
       (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.retryStart?.() }, t("Try again")),
-      actions.canSendStartLog?.() === true ? (0, import_react51.createElement)(
+      canSend ? signedOut ? (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: true, title: t("Sign in to Muse to send the log") }, t("Send the log to the administrator")) : (0, import_react51.createElement)(
         "button",
-        { type: "button", className: "bt-soft bt-soft-sm", disabled: sending !== "idle", onClick: send },
-        sending === "sent" ? t("Sent") : t("Send the log to the administrator")
+        { type: "button", className: "bt-soft bt-soft-sm", disabled: sending !== "idle" || sent, onClick: send },
+        sent ? t("Sent") : t("Send the log to the administrator")
       ) : null
     ),
     problem ? (0, import_react51.createElement)("div", { className: "bt-note", role: "status" }, problem) : null
@@ -36856,22 +36949,29 @@ var SIDEBAR_CSS = `
 @media (prefers-reduced-motion:reduce){.bt-sec-body,.bt-sec-chev,.bt-sec-act,.bt-rail-folder{transition:none}.bt-sec-pile{animation:none}}
 `;
 
+// src/client/confirm-guard.js
+var CONFIRM_DELAY_MS = 350;
+var answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
+
 // src/client/kept-private.js
 var import_react52 = require("react");
 function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row: Row4 }) {
   const kept = roster.privateArchives ?? [];
   const [confirming, setConfirming] = (0, import_react52.useState)(null);
+  const askedAt = (0, import_react52.useRef)(0);
   (0, import_react52.useEffect)(() => {
     if (confirming === null) return void 0;
     const timer = setTimeout(() => setConfirming(null), 4e3);
     return () => clearTimeout(timer);
   }, [confirming]);
   if (kept.length === 0) return null;
-  const release = (entry) => {
+  const release = (entry, event) => {
     if (confirming !== entry.id) {
+      askedAt.current = Date.now();
       setConfirming(entry.id);
       return;
     }
+    if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return;
     setConfirming(null);
     void run2(actions.releasePrivate(entry.id));
   };
@@ -36882,7 +36982,7 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
       key: entry.id,
       label: entry.name,
       hint: confirming === entry.id ? t("Click again to remove. Other Bots can then read its folder, memory and chats.") : entry.workDir
-    }, (0, import_react52.createElement)("button", { type: "button", className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`, onClick: () => release(entry) }, t("Remove protection"))))
+    }, (0, import_react52.createElement)("button", { type: "button", className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`, onClick: (event) => release(entry, event) }, t("Remove protection"))))
   );
 }
 
@@ -46586,8 +46686,6 @@ function sectionMoveItems(entry, roster, actions) {
     }]
   ].filter(Boolean);
 }
-var CONFIRM_DELAY_MS = 350;
-var answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
 function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   useEscape(() => actions.closeMenu());
   const ref = (0, import_react79.useRef)(null);
@@ -49723,20 +49821,22 @@ function apply(ctx) {
   actions.museUserName = () => ui2.getSnapshot().museUser ?? "";
   actions.canOpenAccount = () => (ctx.slots.entries?.("settings.section") ?? []).some((entry) => entry.options.id === "muse-account");
   actions.museAccountDetails = () => museAccount ? museAccount.details({ period: "today", limit: 1 }) : Promise.resolve(null);
+  const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code });
   actions.canSendStartLog = () => typeof museAccount?.feedback === "function" && mainView() !== void 0;
-  actions.sendStartLog = async ({ reason, requestId }) => {
+  actions.museSignedIn = () => museAccount === null ? void 0 : (ui2.getSnapshot().museUser ?? "") !== "";
+  actions.sendStartLog = async ({ report, requestId }) => {
     const sessionId = mainView();
-    if (museAccount === null || sessionId === void 0) throw new Error(t("Not sent: {error}", { error: "unavailable" }));
+    if (museAccount === null || sessionId === void 0) throw codedFailure("unavailable");
     const result = await museAccount.feedback({
       sessionId,
       target: { kind: "session" },
       kind: "bug",
       title: "Muse Desktop · Bot team could not start",
-      text: startFailureReport(reason),
+      text: report,
       includeDiagnostics: false,
       requestId
     });
-    if (!result?.ok) throw new Error(t("Not sent: {error}", { error: String(result?.error?.code ?? "unconfirmed").replace(/^muse-feedback\//, "") }));
+    if (!result?.ok) throw codedFailure(String(result?.error?.code ?? "unconfirmed").replace(/^muse-feedback\//, ""));
   };
   ctx.inject(["remote", "remote.museAccount"], (scope) => {
     let live2 = true;

@@ -1,4 +1,5 @@
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
+import { answersQuestion } from './confirm-guard.js'
 import { t } from './i18n.js'
 
 // A deleted private Bot's folder, memory and chats stay closed to the other Bots. Each
@@ -6,14 +7,20 @@ import { t } from './i18n.js'
 export function KeptPrivateSection({ roster, actions, run, Section, Row }) {
   const kept = roster.privateArchives ?? []
   const [confirming, setConfirming] = useState(null)
+  const askedAt = useRef(0)
   useEffect(() => {
     if (confirming === null) return undefined
     const timer = setTimeout(() => setConfirming(null), 4000)
     return () => clearTimeout(timer)
   }, [confirming])
   if (kept.length === 0) return null
-  const release = (entry) => {
-    if (confirming !== entry.id) { setConfirming(entry.id); return }
+  const release = (entry, event) => {
+    if (confirming !== entry.id) {
+      askedAt.current = Date.now()
+      setConfirming(entry.id)
+      return
+    }
+    if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return
     setConfirming(null)
     void run(actions.releasePrivate(entry.id))
   }
@@ -22,5 +29,5 @@ export function KeptPrivateSection({ roster, actions, run, Section, Row }) {
       key: entry.id,
       label: entry.name,
       hint: confirming === entry.id ? t('Click again to remove. Other Bots can then read its folder, memory and chats.') : entry.workDir,
-    }, h('button', { type: 'button', className: `bt-soft bt-soft-sm${confirming === entry.id ? ' bt-danger' : ''}`, onClick: () => release(entry) }, t('Remove protection')))))
+    }, h('button', { type: 'button', className: `bt-soft bt-soft-sm${confirming === entry.id ? ' bt-danger' : ''}`, onClick: event => release(entry, event) }, t('Remove protection')))))
 }

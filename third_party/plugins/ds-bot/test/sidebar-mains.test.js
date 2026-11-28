@@ -16,7 +16,8 @@ const { outputFiles } = await build({
   stdin: {
     contents: [
       "export { TeamSidebar } from './src/client/sidebar.js'",
-      "export { ContextMenu, answersQuestion, CONFIRM_DELAY_MS } from './src/client/context-menu.js'",
+      "export { ContextMenu } from './src/client/context-menu.js'",
+      "export { answersQuestion, CONFIRM_DELAY_MS } from './src/client/confirm-guard.js'",
       "export { BotAvatar } from './src/client/mark.js'",
       "export { SHELL_CSS } from './src/client/styles.js'",
     ].join('\n'),

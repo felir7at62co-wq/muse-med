@@ -43,6 +43,44 @@ export const clientErrors = () => entries.map(entry => (entry.count > 1 ? { ...e
 // its recent errors, newest kept when it runs long. The account plugin redacts keys, tokens
 // and cookies on the way and attaches the account.
 export const START_REPORT_MAX = 4000
+/** Where a failed start's frozen report and its request id are kept. */
+export const START_REPORT_KEY = 'ds-bot:start-report'
+/**
+ * Read the report a failed start already sent, so pressing again sends the same one.
+ * The text is frozen at the first press: the report carries this window's error log,
+ * which changes while a start keeps failing, and the inbox refuses one request id with
+ * two different texts.
+ * @param storage - the window's storage, or undefined where the page has none
+ * @returns the frozen report and its request id, or null when nothing was sent
+ */
+export function keptStartReport(storage) {
+  try {
+    const saved = JSON.parse(storage?.getItem(START_REPORT_KEY) ?? 'null')
+    if (saved === null || typeof saved !== 'object' || typeof saved.text !== 'string' || typeof saved.requestId !== 'string') return null
+    return { requestId: saved.requestId, text: saved.text, sent: saved.sent === true }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Freeze a report under its request id before the first send, so a later press sends this text again.
+ * @param storage - the window's storage, or undefined where the page has none
+ * @param requestId - the id every press of this hint sends under
+ * @param text - the report as it stood at the first press
+ * @param sent - whether the inbox already took it
+ * @returns the frozen report
+ */
+export function keepStartReport(storage, requestId, text, sent = false) {
+  const kept = { requestId, text, sent }
+  try {
+    storage?.setItem(START_REPORT_KEY, JSON.stringify(kept))
+  } catch {
+    // A page without storage still sends once: the press after it builds a new report.
+  }
+  return kept
+}
+
 export function startFailureReport(reason) {
   const facts = clientFacts()
   const head = [reason, `Surface: ${facts.surface}`, `Language: ${facts.language}`, `User agent: ${facts.userAgent}`, 'Recent errors in this window:'].join('\n')

@@ -8,6 +8,7 @@ import { BotMark, RoomAvatar } from './mark.js'
 import { useEscape } from './overlay-hooks.js'
 import { stepMenuFocus, useViewport, viewBottom } from './motion.js'
 import { t } from './i18n.js'
+import { answersQuestion } from './confirm-guard.js'
 
 const SECTION_COLORS = ['blue', 'orange', 'green', 'violet', 'rose']
 
@@ -28,18 +29,6 @@ function sectionMoveItems(entry, roster, actions) {
     }],
   ].filter(Boolean)
 }
-
-// Muse: the question Delete turns into takes no click this soon after it appears, nor the
-// second click of a double-click: a double-click on Delete would otherwise answer it.
-export const CONFIRM_DELAY_MS = 350
-/**
- * Whether a click answers the Delete question.
- * @param {number} askedAt - when the question appeared (ms)
- * @param {number} now - when the click came (ms)
- * @param {number} clicks - the click's count in a row (`event.detail`)
- * @returns {boolean}
- */
-export const answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS
 
 export function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   useEscape(() => actions.closeMenu())
