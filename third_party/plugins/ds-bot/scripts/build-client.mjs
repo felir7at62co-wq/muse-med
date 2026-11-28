@@ -17,6 +17,11 @@ const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const OUTPUT = join(PLUGIN, 'client.js')
 const PLATFORM_MODULES = ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives']
 
+// esbuild versions differ on whether a CommonJS output starts with `"use strict";`.
+// The committed artifacts do not carry it, so the directive is stripped here and
+// `--check` compares the same bytes whatever esbuild the machine provides.
+const stripUseStrict = (text) => text.replace(/^"use strict";\n/, '')
+
 export function bundleReleaseNotes() {
   return generateReleaseNotesModule()
 }
@@ -48,7 +53,7 @@ export async function bundleClient() {
     '  factory: (require) => {',
     'const module = { exports: {} }',
     // deep-view 0.1.2 leaves a space before a CSS descendant-selector line break.
-    result.outputFiles[0].text.trimEnd().replace(/^\.dv-menu +$/m, '.dv-menu'),
+    stripUseStrict(result.outputFiles[0].text).trimEnd().replace(/^\.dv-menu +$/m, '.dv-menu'),
     // The loader gets a plain exports object tagged as a module, as the tsdown preset
     // emits, rather than esbuild's getter-based `__esModule` object.
     'return Object.defineProperty({ ...module.exports }, Symbol.toStringTag, { value: \'Module\' })',
@@ -77,7 +82,7 @@ export async function bundleOffice() {
     },
   })
   if (result.warnings.length > 0) throw new Error(`esbuild warnings:\n${result.warnings.map(warning => warning.text).join('\n')}`)
-  return result.outputFiles[0].text
+  return stripUseStrict(result.outputFiles[0].text)
 }
 
 function writeIfChanged(path, content) {
