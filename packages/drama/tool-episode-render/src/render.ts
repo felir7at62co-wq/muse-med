@@ -44,7 +44,7 @@ import {
   requireEndingEffectFits,
   requireShippedEndingAsset,
 } from './ending.ts'
-import { firstStreamOfType, mediaFactsOf, probeMedia, runFfmpeg } from './ffmpeg.ts'
+import { concatLineOf, firstStreamOfType, mediaFactsOf, probeMedia, runFfmpeg } from './ffmpeg.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
@@ -132,11 +132,6 @@ async function requireFile(path: string, label: string, fix: string): Promise<vo
     throw new Error(`${label}不存在或不可读：${path}。${fix}`)
   }
   if (size === 0) throw new Error(`${label}是空文件：${path}。${fix}`)
-}
-
-/** One line of the concat list, in the form the concat demuxer reads. */
-function concatLine(path: string): string {
-  return `file '${path.split('\\').join('/')}'`
 }
 
 /** Read the delivered file's measurable facts. */
@@ -459,7 +454,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   }
 
   const concatFile = resolve(cacheDir, 'concat.txt')
-  await writeFile(concatFile, `${segments.map(concatLine).join('\n')}\n`, 'utf8')
+  await writeFile(concatFile, `${segments.map(concatLineOf).join('\n')}\n`, 'utf8')
   const base = resolve(cacheDir, 'base.mp4')
   await runFfmpeg(toolkit, ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatFile, '-c', 'copy', base])
 

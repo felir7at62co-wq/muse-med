@@ -56,6 +56,20 @@ ENDING_EFFECT = ('片尾特效', 'assets/ending_effect.mp4',
                  '49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010')
 
 
+def concat_instruction(path: Path) -> str:
+    """One instruction of the concat list ffmpeg reads with -safe 0.
+
+    The list has one instruction per line, so a path holding CR, LF or NUL cannot be written as one and is
+    refused: a folder name with a newline in it would add a `file '...'` instruction of its own, and the join
+    would read a file this render never named.
+    """
+    text = path.as_posix()
+    if any(character in text for character in "\r\n\0"):
+        raise ValueError(f"a file whose path holds a line break or NUL cannot be joined: {text!r}")
+    quoted = text.replace("'", "'\\''")
+    return "file '" + quoted + "'"
+
+
 def run(cmd: list[str]) -> None:
     proc = subprocess.run(cmd, text=True, encoding="utf-8", errors="replace", capture_output=True,
                           creationflags=NO_WINDOW)
@@ -472,7 +486,7 @@ def render(args: argparse.Namespace) -> dict:
 
     check_videos(project, rendered)
     concat_file = cache / "concat.txt"
-    concat_file.write_text("\n".join(f"file '{p.as_posix()}'" for p in rendered), encoding="utf-8")
+    concat_file.write_text("\n".join(concat_instruction(p) for p in rendered), encoding="utf-8")
     base = cache / "base.mp4"
     run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(base)])
     ass = cache / "display.ass"

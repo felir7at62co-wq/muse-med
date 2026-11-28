@@ -226,6 +226,20 @@ export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
 }
 
 /**
+ * One instruction of the concat list ffmpeg reads with `-safe 0`.
+ *
+ * The list has one instruction per line, so a path holding CR, LF or NUL cannot be written as one and is refused: a folder name with a
+ * newline in it would add a `file '…'` instruction of its own, and the join would read a file the card never named.
+ * @param path - A path of a shot video.
+ * @returns The instruction, `file '…'`.
+ * @throws When the path holds CR, LF or NUL.
+ */
+export function concatInstruction(path: string): string {
+  if (/[\r\n\0]/u.test(path)) throw new Error('剪辑的来源文件名里有换行或 NUL，没法拼成一条视频')
+  return `file '${path.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`
+}
+
+/**
  * Join the shot videos of an episode into the clean picture the card cuts: one file, their own sound, no burned subtitles.
  * It is made once and again only when a shot video is newer. ffmpeg writes it, and reads the list of the videos, in a new folder of
  * the host's own; it reads only mp4 or mov files from the disk, and the finished file is moved into the project.
@@ -237,6 +251,8 @@ export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
  * @throws {MediaRunError} When ffmpeg fails, is stopped or takes too long.
  */
 export async function ensureSource(project: string, episode: number, videos: readonly string[], maker: SourceMaker): Promise<string> {
+  // Refused before anything is read or run: a name with a line break in it cannot be a line of the list.
+  for (const video of videos) concatInstruction(video)
   const target = join(cutDirectory(project, episode), 'source.mp4')
   // A link in its place is not a joined picture, so it is made again, and the made file replaces the link.
   const made = await lstat(target).then(info => (info.isFile() ? info.mtimeMs : 0), () => 0)
@@ -244,7 +260,7 @@ export async function ensureSource(project: string, episode: number, videos: rea
   if (made > newest) return target
   return await inPrivateFolder(maker.privateBase, async (folder) => {
     const list = join(folder, 'source.txt')
-    await writeFile(list, `${videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n')}\n`, { flag: 'wx' })
+    await writeFile(list, `${videos.map(concatInstruction).join('\n')}\n`, { flag: 'wx' })
     const head = ['-nostdin', '-hide_banner', '-n', '-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov', '-f', 'concat', '-safe', '0', '-i', list]
     let joined = join(folder, 'copied.mp4')
     try {

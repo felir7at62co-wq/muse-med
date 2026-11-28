@@ -348,6 +348,22 @@ export function filterPathValue(path: string): string {
 }
 
 /**
+ * One line of a concat demuxer list, which ffmpeg reads with `-safe 0`.
+ *
+ * A list has one instruction per line, so a path that carries a line break, or a NUL that ends the text early, cannot be written as
+ * one line and is refused instead: a folder name with a newline in it would otherwise add a `file '…'` instruction of its own, and
+ * the join would read a file the caller never named.
+ * @param path - The filesystem path.
+ * @returns The line, `file '…'`, with a Windows path written with forward slashes and each `'` written as `'\''`.
+ * @throws When the path holds CR, LF or NUL.
+ */
+export function concatLineOf(path: string): string {
+  if (/[\r\n\0]/u.test(path)) throw new Error(`A file whose path holds a line break or NUL cannot be joined: ${JSON.stringify(path)}`)
+  const portable = /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(path) ? path.replaceAll('\\', '/') : path
+  return `file '${portable.replaceAll("'", String.raw`'\''`)}'`
+}
+
+/**
  * Project decoded stream metadata into delivery facts.
  * @param probed - Decoded probe result.
  * @returns Measured media fields.
