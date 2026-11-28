@@ -76,6 +76,20 @@ describe('储备 push to the cloud main Bot', () => {
     expect(await push.flush(true)).toBe(0);
   });
 
+  it('keeps a 30-episode failure list in a job note and marks a note still over the ceiling', async () => {
+    await store.enqueue(wid(1), { lane: 'new', qualifiedAt: new Date(T0).toISOString(), priority: 1 });
+    await store.enqueue(wid(2), { lane: 'new', qualifiedAt: new Date(T0).toISOString(), priority: 1 });
+    const list = Array.from({ length: 30 }, (_value, index) =>
+      `第${index + 1}集：字幕缺行与说话人错位，需重新转写并核对（片段 ${index + 1}-${index + 2}）`).join('；');
+    expect(list.length).toBeGreaterThan(1_000);
+    await store.withdraw(wid(1), list);
+    expect((await store.events(wid(1))).at(-1)?.note).toBe(list);
+    await store.withdraw(wid(2), '失'.repeat(5_000));
+    const truncated = (await store.events(wid(2))).at(-1)?.note ?? '';
+    expect(truncated).toContain('[已截断，原文 5000 字]');
+    expect(truncated.length).toBeLessThan(4_100);
+  })
+
   it('sends ordinary changes once the oldest has waited the batch window', async () => {
     const push = sender();
     await push.initialize();
