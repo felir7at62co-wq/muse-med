@@ -2,7 +2,7 @@ import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER
 const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
-import {forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,forwardModel,resolveModelReasoning} from './model-relay.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
@@ -106,9 +106,9 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(!globalModels&&route==='muse-shared'&&body.model==='muse-shared')config=modelConfig?.private();
    if(!config){fail(400,'模型已撤回或不属于此供应商，请刷新模型列表');return;}
    metadata.request(body.model);
-   if(!flash&&!config.apiKey){fail(503,'管理员尚未配置该模型凭据');return;}
+   if(!flash&&!config.apiKey){fail(503,'管理员尚未配置该模型凭据',{[AUTH_MARK]:AUTH_MISSING});return;}
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined&&(!Number.isSafeInteger(body[key])||body[key]<1)){fail(400,'输出上限无效');return;}
-   if(controller.signal.aborted){fail(401,'Muse 登录已失效');return;}
+   if(controller.signal.aborted){fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    if(pooled(route)){
     const queuedAt=performance.now();lease=await pool.acquire(controller.signal);queueMs=performance.now()-queuedAt;controller.signal.throwIfAborted();
     const current=globalModels.resolve(route,body.model);
@@ -119,7 +119,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    body.model=config.model;
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined)body[key]=Math.min(body[key],config.maxTokens);
    if(body.max_tokens===undefined&&body.max_completion_tokens===undefined)body.max_tokens=config.maxTokens;
-   if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效');return;}
+   if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    const release=holdSupplierRefusals(res);
    try{
     await forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider:route,model:config.model,entry:'desktop',

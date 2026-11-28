@@ -64,6 +64,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
+import type { ProviderAuthReason, ProviderResponseFacts } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -107,7 +108,6 @@ interface PiAiSnapshot {
   models: Models
 }
 
-type ProviderResponseFacts = Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'>
 
 /** Safe structured facts emitted for one terminal provider failure. */
 export interface PiAiProviderFailureObservation extends ProviderResponseFacts {
@@ -336,14 +336,22 @@ function providerRequestId(headers: Headers): LlmFailure['requestId'] {
   return value !== null && /^[\x21-\x7e]{1,256}$/u.test(value) ? ProviderRequestId(value) : undefined
 }
 
+/** Retain the credential check the gateway named, when it named one the client can act on. */
+function providerAuthReason(headers: Headers): ProviderAuthReason | undefined {
+  const value = headers.get('x-muse-auth')
+  return value === 'upstream' || value === 'missing' || value === 'session' ? value : undefined
+}
+
 /** Select the structured response facts allowed to outlive the SDK request. */
 function providerResponseFacts(response: Response): ProviderResponseFacts {
   const retryAfter = providerRetryAfterMs(response.headers)
   const requestId = providerRequestId(response.headers)
+  const authReason = providerAuthReason(response.headers)
   return {
     ...response.ok ? {} : { status: response.status },
     ...retryAfter === undefined ? {} : { providerRetryAfterMs: retryAfter },
     ...requestId === undefined ? {} : { requestId },
+    ...authReason === undefined ? {} : { authReason },
   }
 }
 
