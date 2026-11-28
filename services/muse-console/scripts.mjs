@@ -648,6 +648,8 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now,fo
   if(at<0)throw fail('episode_not_found',404);
   let result={version:script.current_version,created:false};
   if(list[at].content!==text){
+   // A change after 定稿 sends the script back to work (owner 11-28).
+   if(script.status==='final')db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL WHERE id=?").run(id);
    list[at]={...list[at],content:text};
    const stored=addVersion(db,{scriptKey:script.script_key,meta:{title:script.title,dramaKey:script.drama_key??undefined},episodes:list,submittedBy:name,account,submittedAt:now,source:'web'});
    result={version:stored.version,created:stored.created};
@@ -668,6 +670,20 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now,fo
  * @param {{id:number,account:string,now:number,version:number}} input Script, who marks it, when, and the version shown.
  * @returns {{changed:boolean}} Whether the status changed.
  */
+/**
+ * Take a script back out of 定稿, so it can be worked on again (owner 11-28: 组长, administrators and the owner may).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number}} input Script, who withdrew it and the time.
+ * @returns {{changed:boolean}} Whether it was final.
+ */
+export function unfinalizeScript(db,{id,account,now}){
+ const script=db.prepare('SELECT status FROM scripts WHERE id=?').get(id);
+ if(!script)throw Object.assign(Error('script_not_found'),{status:404});
+ if(script.status!=='final')return {changed:false};
+ db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL,updated_at=max(updated_at,?) WHERE id=?").run(now,id);
+ return {changed:true};
+}
+
 export function finalizeScript(db,{id,account,now,version,force=false}){
  const script=db.prepare('SELECT status,current_version FROM scripts WHERE id=?').get(id);
  if(!script)throw fail('script_not_found',404);

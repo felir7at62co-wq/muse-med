@@ -37,7 +37,7 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,claimOf,editEpisode,finalizeScript,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,claimOf,editEpisode,finalizeScript,unfinalizeScript,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
@@ -392,7 +392,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   style:fields.style?Number(fields.style):null,rights:fields.rights?Number(fields.rights):null,sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
 
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
- function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200}={}){
+ function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
   const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
   const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
   const canEdit=canEditScript(ctx,found),claim=claimOf(found.script),mine=claim?.account===ctx.me.id;
@@ -400,7 +400,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
-    claim:claim?{...claim,name:ctx.names.nameOf(claim.account),mine}:null,mayClaim:ctx.readsScripts&&!claim,mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx)})}));
+    claim:claim?{...claim,name:ctx.names.nameOf(claim.account),mine}:null,mayClaim:ctx.readsScripts&&!claim,mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
+    mayWithdraw:found.script.status==='final'&&(manages(ctx.scope)||ctx.scope.role==='lead'),confirm})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -412,6 +413,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:match[2]?MAX_EDIT_FORM_BYTES:undefined});
   const here=base+'/scripts/'+found.script.id,subject=String(found.script.id);
   if(match[3]){
+   // 定稿 asks once more (owner 11-28): the first post shows the question, a second one with `confirm` sets it.
+   if(form.get('confirm')!=='1'){scriptPage(res,ctx,found,{version:Number(form.get('version'))||found.script.current_version,confirm:'final'});return;}
    try{if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now,version:Number(form.get('version')),force:mayOverrideClaim(ctx,found)}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});}
    catch(error){if(error?.message!=='version_changed')throw error;scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这份剧本在你看的时候有了新版本，没有定稿。请先看一下新版本，再点定稿。',code:409});return;}
    redirect(res,here);return;
@@ -449,6 +452,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     throw error;
    }
    redirect(res,here);return;
+  }
+  const unfinal=/^\/scripts\/(\d{1,9})\/unfinal$/.exec(path);
+  if(unfinal){
+   if(!ctx.readsScripts)throw status('forbidden',403);
+   if(!(manages(ctx.scope)||ctx.scope.role==='lead'))throw status('forbidden',403);
+   const found=getScript(state,Number(unfinal[1]));
+   if(!found)throw status('not_found',404);
+   await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+   if(unfinalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{status:'final'},after:{status:'checking'}});
+   redirect(res,base+'/scripts/'+found.script.id);return;
   }
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}

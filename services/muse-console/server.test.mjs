@@ -335,11 +335,27 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal(stale.status,409);
   const again=await stale.text();
   assert.match(again,/有了新版本/);assert.match(again,/组长改的第一集<\/textarea>/);assert.match(again,/name="version" value="2"/);
-  assert.equal((await app.post('c',here+'/final',{version:'1'})).status,409,'a 定稿 made on an older version is refused');
-  assert.match(await (await app.post('c',here+'/final',{version:'1'})).text(),/有了新版本，没有定稿/);
-  assert.equal((await app.post('c',here+'/final',{version:'2'})).status,303);
+  const ask=await app.post('c',here+'/final',{version:'2'});
+  assert.equal(ask.status,200,'定稿 asks once more before it sets anything');
+  assert.match(await ask.text(),/定成定稿 v2？/);
+  assert.equal((await app.post('c',here+'/final',{version:'1',confirm:'1'})).status,409,'a 定稿 made on an older version is refused');
+  assert.match(await (await app.post('c',here+'/final',{version:'1',confirm:'1'})).text(),/有了新版本，没有定稿/);
+  assert.equal((await app.post('c',here+'/final',{version:'2',confirm:'1'})).status,303);
   const final=await page('c',here);
   assert.doesNotMatch(final,/\/final"/);assert.match(final,/定稿/);
+  assert.doesNotMatch(final,/撤回定稿/,'only a lead, administrator or the owner may withdraw it');
+  // A later edit takes it back out of 定稿, and a lead may withdraw one by hand.
+  assert.equal((await app.post('c',here+'/episodes/2',{version:'2',content:'定稿后又改的第 2 集'})).status,303);
+  const edited=await page('c',here);
+  assert.doesNotMatch(edited,/p-ok"><i aria-hidden="true"><\/i>定稿/,'a later edit takes the script out of 定稿');
+  assert.doesNotMatch(edited,/撤回定稿/,'and there is nothing to withdraw');
+  assert.equal((await app.post('lead',here+'/unfinal',{})).status,303,'with nothing final there is nothing to withdraw, and nothing breaks');
+  assert.equal((await app.post('c',here+'/final',{version:'3',confirm:'1'})).status,303);
+  assert.match(await page('lead',here),/撤回定稿/);
+  assert.equal((await app.post('c',here+'/unfinal',{})).status,403,'a member cannot withdraw');
+  assert.equal((await app.post('lead',here+'/unfinal',{})).status,303);
+  const withdrawn=await page('lead',here);
+  assert.doesNotMatch(withdrawn,/p-ok"><i aria-hidden="true"><\/i>定稿/,'withdrawn');assert.doesNotMatch(withdrawn,/撤回定稿/);
   // 「我的」 lists what the viewer made or saved a version of.
   const list=await page('c','/console/scripts?status=mine');
   assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
