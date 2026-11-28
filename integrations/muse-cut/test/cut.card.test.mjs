@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { closedAt, cutOf, episodeFromMs, placeCues, playedOf, segmentOfClip, versionPlacements } from '../card/cut.ts'
 import { docOf, reopened } from '../card/episode.ts'
+import { copyFor } from '../card/copy.ts'
 import { splitTimelineItem } from '../../../third_party/openchatcut-card/src/editor/reducerOverwrite.ts'
 import { TRANSITIONS, lookAt, offeredTransitions, xfadeFor } from '../card/transitions.ts'
 import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
@@ -194,4 +195,12 @@ test('a gap left by a plain delete takes no time in the cut, the subtitle lines 
   assert.equal(closedAt(gap, 6000), 4500, 'inside the gap is the start of the clip after it')
   assert.equal(closedAt(gap, 10000), 5000, 'a time on the clip after the gap is counted from where that clip now starts')
   assert.equal(closedAt(gap, 99000), 10000, 'past the end is the end')
+})
+
+test('the card speaks the language of the page: Chinese for any Chinese tag, English otherwise', () => {
+  assert.equal(copyFor('zh-CN')('Episode {n}', { n: 3 }), '第 3 集')
+  assert.equal(copyFor('zh')('Export 剪映 draft'), '导出剪映草稿')
+  assert.equal(copyFor('en')('Episode {n}', { n: 3 }), 'Episode 3')
+  assert.equal(copyFor(undefined)('Show in Finder'), 'Show in Finder')
+  assert.equal(copyFor('zh-CN')('Episode {n}'), '第 {n} 集', 'a placeholder without a value stays as it is')
 })

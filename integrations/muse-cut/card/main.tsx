@@ -4,32 +4,41 @@
  *
  * @module
  */
-import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { applySkin, initSkins } from '../../../third_party/openchatcut-card/src/skins'
 import '../../../third_party/openchatcut-card/src/index.css'
 import './card.css'
 import { Card } from './Card.tsx'
-import type { CardHost } from './Card.tsx'
+import type { CardHost, CardSetting } from './Card.tsx'
 import type { EpisodeData } from './episode.ts'
 
 /** What a mounted card offers its page. */
 export interface MountedCard {
-  update(episodes: readonly EpisodeData[]): void
+  /** Show other episodes; the setting stays as it was when none is given. */
+  update(episodes: readonly EpisodeData[], setting?: CardSetting): void
   destroy(): void
 }
 
 /**
  * Mount the card.
  * @param element - Where to draw it.
- * @param options - The episodes to show and the host that answers the card.
- * @returns A handle to change the episodes and to remove the card.
+ * @param options - The episodes to show, the host that answers the card, and the language and what the machine can do.
+ * @returns A handle to change the episodes and the setting, and to remove the card.
  */
-export function mount(element: HTMLElement, options: { episodes: readonly EpisodeData[]; host: CardHost }): MountedCard {
+export function mount(element: HTMLElement, options: { episodes: readonly EpisodeData[]; host: CardHost; setting?: CardSetting }): MountedCard {
   initSkins()
-  applySkin(matchMedia('(prefers-color-scheme: dark)').matches ? 'graphite' : 'latte')
+  const dark = matchMedia('(prefers-color-scheme: dark)')
+  const skin = (): void => { applySkin(dark.matches ? 'graphite' : 'latte') }
+  skin()
+  dark.addEventListener('change', skin)
   const root = createRoot(element)
-  const draw = (episodes: readonly EpisodeData[]): void => { root.render(<Card episodes={episodes} host={options.host} />) }
+  let setting: CardSetting = options.setting ?? {}
+  let shown = options.episodes
+  const draw = (episodes: readonly EpisodeData[], next?: CardSetting): void => {
+    shown = episodes
+    if (next !== undefined) setting = next
+    root.render(<Card episodes={shown} host={options.host} setting={setting} />)
+  }
   draw(options.episodes)
-  return { update: draw, destroy: () => { root.unmount() } }
+  return { update: draw, destroy: () => { dark.removeEventListener('change', skin); root.unmount() } }
 }

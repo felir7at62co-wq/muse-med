@@ -1834,6 +1834,19 @@ const ZH = {
   "Disable {name}? Their signed-in sessions will be revoked.": "停用 {name}？该账号的登录会话将失效。",
   "Enable {name}?": "启用 {name}？",
   "Loading members…": "正在加载成员…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "剪辑卡片",
+  "The edit card is not installed": "剪辑卡片文件没装上",
+  "The edit card did not close cleanly: {reason}": "剪辑卡片没能关干净：{reason}",
+  "The episodes could not be read: {reason}": "没能读到集数：{reason}",
+  "The cut could not be saved: {reason}": "没能保存剪辑：{reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
+  "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
+  "The episode could not start again: {reason}": "没能重新开始：{reason}",
+  "The video was not exported: {reason}": "导出失败：{reason}",
+  "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
+  "The file could not be opened: {reason}": "没能打开文件：{reason}",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

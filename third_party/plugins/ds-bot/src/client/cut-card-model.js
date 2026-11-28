@@ -107,12 +107,17 @@ export function regenerateText(request, packages = []) {
 }
 
 /**
- * What the person is told after an export.
- * @param {{ output?: string, notes?: readonly string[], error?: string }} result - The host's answer.
- * @returns {string} One line, with the notes after it.
+ * What the card shows after an export: the file it made, or why it made none.
+ * @param {'video' | 'draft'} kind - What was asked for.
+ * @param {{ output?: string, name?: string, path?: string, notes?: readonly string[], error?: string }} answer - The host's answer:
+ *   a video names its `output`, a draft its `name` and folder `path`.
+ * @param {(message: string) => string} [failed] - The words for a failure, around the host's reason.
+ * @returns {{ status: 'done', kind: string, name: string, path: string, notes: string[] } | { status: 'failed', kind: string, message: string }}
  */
-export function exportNote(result) {
-  if (result.error !== undefined) return `导出失败：${result.error}`
-  const file = (result.output ?? '').split(/[\\/]/u).pop()
-  return [`已导出 ${file}（在项目的 exports/cut 里）`, ...(result.notes ?? [])].join('；')
+export function exportState(kind, answer, failed = message => message) {
+  if (answer.error !== undefined) return { status: 'failed', kind, message: failed(answer.error) }
+  const path = kind === 'video' ? answer.output : answer.path
+  if (typeof path !== 'string' || path === '') return { status: 'failed', kind, message: failed('') }
+  const name = kind === 'video' ? path.split(/[\\/]/u).pop() : answer.name
+  return { status: 'done', kind, name: name ?? path, path, notes: [...(answer.notes ?? [])] }
 }

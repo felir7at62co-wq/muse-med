@@ -15040,7 +15040,20 @@ var ZH = {
   "Member actions": "成员操作",
   "Disable {name}? Their signed-in sessions will be revoked.": "停用 {name}？该账号的登录会话将失效。",
   "Enable {name}?": "启用 {name}？",
-  "Loading members…": "正在加载成员…"
+  "Loading members…": "正在加载成员…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "剪辑卡片",
+  "The edit card is not installed": "剪辑卡片文件没装上",
+  "The edit card did not close cleanly: {reason}": "剪辑卡片没能关干净：{reason}",
+  "The episodes could not be read: {reason}": "没能读到集数：{reason}",
+  "The cut could not be saved: {reason}": "没能保存剪辑：{reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
+  "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
+  "The episode could not start again: {reason}": "没能重新开始：{reason}",
+  "The video was not exported: {reason}": "导出失败：{reason}",
+  "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
+  "The file could not be opened: {reason}": "没能打开文件：{reason}"
 };
 var HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "连不上邮件服务器 $1，请检查服务器地址。"],
@@ -44616,10 +44629,12 @@ function regenerateText(request, packages = []) {
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
-function exportNote(result) {
-  if (result.error !== void 0) return `导出失败：${result.error}`;
-  const file = (result.output ?? "").split(/[\\/]/u).pop();
-  return [`已导出 ${file}（在项目的 exports/cut 里）`, ...result.notes ?? []].join("；");
+function exportState(kind, answer, failed = (message) => message) {
+  if (answer.error !== void 0) return { status: "failed", kind, message: failed(answer.error) };
+  const path2 = kind === "video" ? answer.output : answer.path;
+  if (typeof path2 !== "string" || path2 === "") return { status: "failed", kind, message: failed("") };
+  const name = kind === "video" ? path2.split(/[\\/]/u).pop() : answer.name;
+  return { status: "done", kind, name: name ?? path2, path: path2, notes: [...answer.notes ?? []] };
 }
 
 // src/client/cut-card.js
@@ -44646,8 +44661,11 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   let timer;
   let card;
   let latest = [];
+  let machine = { draft: false, canOpen: false, fileManager: null };
+  const exports = {};
   const url = (path2) => videoUrl(sessionId, path2);
-  const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)));
+  const setting = () => ({ language: language(), ...machine, exports: { ...exports } });
+  const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)), setting());
   const idle = async (episode) => {
     while (saving.has(episode)) await new Promise((resolve2) => setTimeout(resolve2, 20));
   };
@@ -44656,7 +44674,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     known.set(episode, answer.revision ?? 0);
     epochs.set(episode, (epochs.get(episode) ?? 0) + 1);
     latest = latest.map((item) => item.number === episode ? { ...item, cut: answer.cut ?? void 0 } : item);
-    note("这一集的剪辑在别处改过了，已换成最新的");
+    note(t("The cut of this episode was changed somewhere else; the card shows the newest one"));
     show2();
   };
   const queueSave = (cut) => {
@@ -44674,7 +44692,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
           if (answer.conflict === true) {
             pending.delete(cut.episode);
             takeNewer(cut.episode, answer);
-          } else if (answer.error !== void 0) note(`没能保存剪辑：${answer.error}`);
+          } else if (answer.error !== void 0) note(t("The cut could not be saved: {reason}", { reason: answer.error }));
           else if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
         }
       } finally {
@@ -44693,20 +44711,31 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots)))).catch((error) => {
         set.delete(request.segment);
         show2();
-        note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`);
+        note(t("The request could not reach the Bot: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
       });
     },
     save: queueSave,
-    export: (cut) => {
+    export: (cut, kind = "video") => {
       own2.set(cut.episode, wireCut(cut));
       latest = withOwnCuts(latest, own2, known).episodes;
-      note("正在导出…");
-      void idle(cut.episode).then(() => post("api/muse-cut/export", sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
-        if (answer.conflict === true) takeNewer(cut.episode, answer);
-        else {
-          if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
-          note(exportNote(answer));
+      exports[cut.episode] = { status: "running", kind };
+      show2();
+      const path2 = kind === "draft" ? "api/muse-cut/draft" : "api/muse-cut/export";
+      const failed = (reason) => kind === "draft" ? t("The 剪映 draft was not made: {reason}", { reason }) : t("The video was not exported: {reason}", { reason });
+      void idle(cut.episode).then(() => post(path2, sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
+        if (answer.conflict === true) {
+          delete exports[cut.episode];
+          takeNewer(cut.episode, answer);
+          return;
         }
+        if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+        exports[cut.episode] = answer.needsDraftsRoot === true ? { status: "failed", kind, message: t("Choose the 剪映 draft folder first: ask Muse to set it") } : exportState(kind, answer, failed);
+        show2();
+      });
+    },
+    open: (file, action) => {
+      void post("api/muse-cut/open", sessionBody({ path: file, action })).then((answer) => {
+        if (answer.error !== void 0) note(t("The file could not be opened: {reason}", { reason: answer.error }));
       });
     },
     reset: (episode) => {
@@ -44714,7 +44743,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       own2.delete(episode);
       void idle(episode).then(() => post("api/muse-cut/reset", sessionBody({ episode }))).then((answer) => {
         if (answer.error !== void 0) {
-          note(`没能重新开始：${answer.error}`);
+          note(t("The episode could not start again: {reason}", { reason: answer.error }));
           return;
         }
         known.set(episode, 0);
@@ -44729,25 +44758,26 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       const response = await fetch(hostUrl("api/muse-cut/episodes", { sessionId, project }), { credentials: "same-origin" });
       if (!response.ok) throw new Error(`${response.status}`);
       const body = await response.json();
+      machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null };
       for (const episode of body.episodes) if (episode.state === "done" && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0);
       const merged = withOwnCuts(body.episodes, own2, known);
       for (const number of merged.superseded) own2.delete(number);
       latest = merged.episodes;
       if (!stopped) show2();
     } catch (error) {
-      if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`);
+      if (!stopped) note(t("The episodes could not be read: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
     }
     if (!stopped) timer = setTimeout(load, POLL_MS3);
   };
   const start = () => {
     const win = frame?.contentWindow;
     if (stopped || win?.EditCard === void 0) {
-      note("剪辑卡片文件没装上");
+      note(t("The edit card is not installed"));
       return;
     }
     const preview = (kind) => (src) => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) });
     win.museClipPreview = { previewable: (src) => typeof src === "string" && src.includes("/api/video?"), filmstrip: preview("filmstrip"), waveform: preview("waveform") };
-    card = win.EditCard.mount(win.document.getElementById("root"), { episodes: [], host });
+    card = win.EditCard.mount(win.document.getElementById("root"), { episodes: [], host, setting: setting() });
     started = true;
     const mine = frame;
     new win.ResizeObserver(() => {
@@ -44764,7 +44794,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     try {
       card?.destroy();
     } catch (error) {
-      note(`剪辑卡片没能关干净：${error instanceof Error ? error.message : String(error)}`);
+      note(t("The edit card did not close cleanly: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
     }
     card = void 0;
     frame?.remove();
@@ -44773,7 +44803,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   const setup = () => {
     frame = document.createElement("iframe");
     frame.className = "bt-cut-frame";
-    frame.title = "剪辑卡片";
+    frame.title = t("Edit card");
     frame.style.cssText = `width:100%;height:${MIN_HEIGHT2}px;border:0;display:block;background:transparent`;
     element.append(frame);
     const doc = frame.contentDocument;
@@ -44783,7 +44813,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     const script = doc.createElement("script");
     script.src = hostUrl("api/muse-cut/asset", { name: "edit-card.js" });
     script.onload = start;
-    script.onerror = () => note("剪辑卡片文件没装上");
+    script.onerror = () => note(t("The edit card is not installed"));
     doc.head.append(script);
   };
   let watch;

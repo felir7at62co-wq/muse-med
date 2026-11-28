@@ -1,9 +1,11 @@
 // The edit card in a Bot's chat. The tool `muse_cut_card` says which project it is for; the card itself is the bundle the host
 // serves (/api/muse-cut/asset). It runs in a frame of its own, so the styles it sets stay inside it. It reads the episodes from
-// /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports
-// through /api/muse-cut/export, plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
+// /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports a
+// video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
+// plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportState, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { language, t } from './i18n.js'
 
 export { CUT_TOOL }
 
@@ -42,8 +44,12 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   let timer
   let card
   let latest = []
+  // What the host says this machine can do, and the last export of each episode.
+  let machine = { draft: false, canOpen: false, fileManager: null }
+  const exports = {}
   const url = path => videoUrl(sessionId, path)
-  const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)))
+  const setting = () => ({ language: language(), ...machine, exports: { ...exports } })
+  const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)), setting())
   const idle = async (episode) => { while (saving.has(episode)) await new Promise(resolve => setTimeout(resolve, 20)) }
   // The cut on disk is newer than the one the card started from: the card takes it and says so.
   const takeNewer = (episode, answer) => {
@@ -51,7 +57,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     known.set(episode, answer.revision ?? 0)
     epochs.set(episode, (epochs.get(episode) ?? 0) + 1)
     latest = latest.map(item => (item.number === episode ? { ...item, cut: answer.cut ?? undefined } : item))
-    note('这一集的剪辑在别处改过了，已换成最新的')
+    note(t('The cut of this episode was changed somewhere else; the card shows the newest one'))
     show()
   }
   // Saves of one episode go one after the other, each from the revision the one before made; edits that wait are merged into the last.
@@ -67,7 +73,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
           const next = pending.get(cut.episode)
           pending.delete(cut.episode)
           const answer = await post('api/muse-cut/save', sessionBody({ cut: wireCut(next), base: known.get(cut.episode) }))
-          if (answer.conflict === true) { pending.delete(cut.episode); takeNewer(cut.episode, answer) } else if (answer.error !== undefined) note(`没能保存剪辑：${answer.error}`)
+          if (answer.conflict === true) { pending.delete(cut.episode); takeNewer(cut.episode, answer) } else if (answer.error !== undefined) note(t('The cut could not be saved: {reason}', { reason: answer.error }))
           else if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
         }
       } finally { saving.delete(cut.episode) }
@@ -82,26 +88,35 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       show()
       const shots = latest.find(episode => episode.number === request.episode)?.shots ?? []
       void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots))))
-        .catch((error) => { set.delete(request.segment); show(); note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`) })
+        .catch((error) => { set.delete(request.segment); show(); note(t('The request could not reach the Bot: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
     },
     save: queueSave,
-    export: (cut) => {
+    export: (cut, kind = 'video') => {
       own.set(cut.episode, wireCut(cut))
       latest = withOwnCuts(latest, own, known).episodes
-      note('正在导出…')
-      void idle(cut.episode).then(() => post('api/muse-cut/export', sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
-        if (answer.conflict === true) takeNewer(cut.episode, answer)
-        else {
-          if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
-          note(exportNote(answer))
-        }
+      exports[cut.episode] = { status: 'running', kind }
+      show()
+      const path = kind === 'draft' ? 'api/muse-cut/draft' : 'api/muse-cut/export'
+      const failed = reason => (kind === 'draft' ? t('The 剪映 draft was not made: {reason}', { reason }) : t('The video was not exported: {reason}', { reason }))
+      void idle(cut.episode).then(() => post(path, sessionBody({ cut: wireCut(cut), base: known.get(cut.episode) }))).then((answer) => {
+        if (answer.conflict === true) { delete exports[cut.episode]; takeNewer(cut.episode, answer); return }
+        if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+        exports[cut.episode] = answer.needsDraftsRoot === true
+          ? { status: 'failed', kind, message: t('Choose the 剪映 draft folder first: ask Muse to set it') }
+          : exportState(kind, answer, failed)
+        show()
+      })
+    },
+    open: (file, action) => {
+      void post('api/muse-cut/open', sessionBody({ path: file, action })).then((answer) => {
+        if (answer.error !== undefined) note(t('The file could not be opened: {reason}', { reason: answer.error }))
       })
     },
     reset: (episode) => {
       pending.delete(episode)
       own.delete(episode)
       void idle(episode).then(() => post('api/muse-cut/reset', sessionBody({ episode }))).then((answer) => {
-        if (answer.error !== undefined) { note(`没能重新开始：${answer.error}`); return }
+        if (answer.error !== undefined) { note(t('The episode could not start again: {reason}', { reason: answer.error })); return }
         known.set(episode, 0)
         epochs.set(episode, (epochs.get(episode) ?? 0) + 1)
         latest = latest.map(item => (item.number === episode ? { ...item, cut: undefined, stale: undefined } : item))
@@ -114,23 +129,24 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), { credentials: 'same-origin' })
       if (!response.ok) throw new Error(`${response.status}`)
       const body = await response.json()
+      machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null }
       for (const episode of body.episodes) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
       const merged = withOwnCuts(body.episodes, own, known)
       for (const number of merged.superseded) own.delete(number)
       latest = merged.episodes
       if (!stopped) show()
     } catch (error) {
-      if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`)
+      if (!stopped) note(t('The episodes could not be read: {reason}', { reason: error instanceof Error ? error.message : String(error) }))
     }
     if (!stopped) timer = setTimeout(load, POLL_MS)
   }
   const start = () => {
     const win = frame?.contentWindow
-    if (stopped || win?.EditCard === undefined) { note('剪辑卡片文件没装上'); return }
+    if (stopped || win?.EditCard === undefined) { note(t('The edit card is not installed')); return }
     // The timeline asks this for the frames and the sound of a clip; only pictures the host plays can have them.
     const preview = kind => src => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) })
     win.museClipPreview = { previewable: src => typeof src === 'string' && src.includes('/api/video?'), filmstrip: preview('filmstrip'), waveform: preview('waveform') }
-    card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host })
+    card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host, setting: setting() })
     started = true
     const mine = frame
     new win.ResizeObserver(() => { mine.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
@@ -139,7 +155,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   }
   const takeDown = () => {
     started = false
-    try { card?.destroy() } catch (error) { note(`剪辑卡片没能关干净：${error instanceof Error ? error.message : String(error)}`) }
+    try { card?.destroy() } catch (error) { note(t('The edit card did not close cleanly: {reason}', { reason: error instanceof Error ? error.message : String(error) })) }
     card = undefined
     frame?.remove()
     frame = undefined
@@ -149,7 +165,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   const setup = () => {
     frame = document.createElement('iframe')
     frame.className = 'bt-cut-frame'
-    frame.title = '剪辑卡片'
+    frame.title = t('Edit card')
     frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
     element.append(frame)
     const doc = frame.contentDocument
@@ -159,7 +175,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     const script = doc.createElement('script')
     script.src = hostUrl('api/muse-cut/asset', { name: 'edit-card.js' })
     script.onload = start
-    script.onerror = () => note('剪辑卡片文件没装上')
+    script.onerror = () => note(t('The edit card is not installed'))
     doc.head.append(script)
   }
   let watch

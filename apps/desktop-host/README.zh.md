@@ -248,6 +248,8 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 
 Office 组合还注册剪辑卡片。`muse_cut_card` 在聊天里显示短剧项目已做好的集数，`muse_cut_export` 把卡片里剪好的一集导出成视频，`muse_cut_version` 登记重新生成的片段。卡片把剪辑保存到 `exports/cut/epNN/cut.json` 并带版本号，旧卡片不能覆盖较新的剪辑；在同一张卡片里重新打开一集，从这张卡片最后一次的编辑开始。重新生成按整个片段的长度请求。新视频让每个片段保持它在整集时间轴上的位置，并按实际长度放入。
 
+卡片在自己的预览里播放剪辑。它的导出菜单导出视频，或者按保存的剪辑出剪映草稿；出草稿用和 `jianying_draft` 相同的设置，由 Office 组合以 `draft` 传入。出草稿需要剧集设置里的剪映草稿文件夹；没有设置时卡片会说明。导出之后，在能打开文件的电脑上，卡片提供打开视频，以及在文件管理器里显示视频或草稿文件夹。它不打开别的东西：只打开 `exports/cut` 下某一集的 `epNN-cut.mp4`，或所选草稿文件夹里的文件夹。
+
 ffmpeg 在 Host 里处理 Bot 能改动的文件。它只从磁盘读取 mp4 和 mov 文件，从不在 Bot 可写的文件夹里写入。它写在 `stagingDirectory`（默认是 harness 缓存文件夹里的 `muse-cut`）下新建的文件夹里，再由 Host 把做好的文件移进项目；目标位置若是链接，会被替换而不会被跟随。`stagingDirectory` 位于会话工作区内时会被拒绝。缩略图条和声音峰值取自 ffmpeg 的标准输出。`exportTimeoutMs`（30 分钟）、`joinTimeoutMs`（10 分钟）和 `previewTimeoutMs`（2 分钟）限制每次运行的时长。卸载插件会停下所有运行，等每个进程都退出后才返回。导出的每一段都保持计划的长度：视频比片段短时停在最后一帧，导出结果会注明。没有 libass 的 ffmpeg 导出时不烧字幕，并会说明。
 
 <a id="episode-execution-supervision"></a>

@@ -12,10 +12,9 @@ import z from '@deepseek-ai/schemastery'
 import { defaultNamePrefix, runDraftBatch } from './jianying-batch.ts'
 import { writeFileSafely } from './muse-cut-files.ts'
 import { cutDraftRequest } from './muse-cut-jianying.ts'
-import { cutDirectory, cutFilePath } from './muse-cut-project.ts'
+import { cutDirectory, cutFilePath, projectIn } from './muse-cut-project.ts'
 import { deliveryOf, withProjectSources } from './muse-cut-sources.ts'
 import { loadCut, type CutState } from './muse-cut-state.ts'
-import { projectIn } from './muse-cut.ts'
 
 /** Deployment-owned interpreter, process limits and bundled resource location. */
 export interface Config {

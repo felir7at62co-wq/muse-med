@@ -10,7 +10,7 @@
  * @module
  */
 import { lstat, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
 import { isStopOrTimeout, runMedia, type RunBounds } from './muse-cut-run.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
@@ -56,6 +56,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The id of a segment as the card makes it: `seg:` and the id of its first shot. */
 export const SEGMENT_ID = /^seg:[\w:-]{1,64}$/u
 const pad = (episode: number): string => String(episode).padStart(2, '0')
+
+/**
+ * Resolve a project folder and keep it inside the workspace of the session.
+ * @param workspace - The working directory of the session.
+ * @param project - The folder the card was made for; the workspace itself when not given.
+ * @returns The real absolute path of the project.
+ * @throws When the folder is outside the workspace or is not a folder.
+ */
+export async function projectIn(workspace: string, project: string | undefined): Promise<string> {
+  const root = await realpath(workspace)
+  const target = await realpath(resolve(workspace, project ?? '.'))
+  const inside = relative(root, target)
+  if (inside.startsWith('..') || isAbsolute(inside)) throw new Error('这个项目文件夹在会话的工作区之外')
+  if (!(await stat(target)).isDirectory()) throw new Error('项目路径不是文件夹')
+  return target
+}
 
 /** The folder the card keeps its files for one episode in. */
 export function cutDirectory(project: string, episode: number): string {

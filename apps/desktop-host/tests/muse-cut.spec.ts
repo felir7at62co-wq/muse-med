@@ -19,12 +19,16 @@ function runContext(signal = new AbortController().signal): ToolRunContext {
   }
 }
 
+/** What a test may give the plugin's scope besides the workspace: the desktop, the opener, the draft root and the draft builder. */
+type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft'>>
+
 /**
  * The plugin registered in a scope of stand-ins: the routes it serves by path, the tools by name, and how to unload it.
  * @param config - The plugin's settings; the host's folder for ffmpeg is a new folder of the test's own unless given.
  * @param cwd - The workspace of session `S1`, and of the session the tools run in.
+ * @param desk - The desktop and the draft builder; by default the desktop opens nothing and no drafts are made.
  */
-async function mounted(config: MuseCut.Config, cwd: string | undefined) {
+async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
   const routes = new Map<string, Handler>()
   const tools = new Map<string, ToolDefinition>()
   const disposers: (() => unknown)[] = []
@@ -35,6 +39,10 @@ async function mounted(config: MuseCut.Config, cwd: string | undefined) {
     addTool: (tool) => { tools.set(tool.name, tool); return () => { tools.delete(tool.name) } },
     sessionWorkspace: async id => (id === 'S1' ? cwd : undefined),
     toolWorkspace: () => cwd,
+    desktop: desk.desktop ?? (() => ({ open: false, fileManager: null })),
+    openPath: desk.openPath ?? (async () => { throw new Error('no desktop') }),
+    draftsRoot: desk.draftsRoot ?? (async () => undefined),
+    makeDraft: desk.makeDraft,
   }
   MuseCut.registerCard(scope, { stagingDirectory, ...config })
   const run = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
@@ -64,13 +72,96 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the seven routes', async () => {
+it('registers the card, export and version tools and the nine routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
     '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/reset',
-    '/api/muse-cut/export',
+    '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
   ])
+})
+
+it('tells the card what the machine can do: open files, show them in Finder, and make 剪映 drafts', async () => {
+  const { root } = await workspace()
+  const episodes = async (desk: Desk) => {
+    const { routes } = await mounted({}, root, desk)
+    return await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { desktop: MuseCut.CardDesktop; draft: boolean }
+  }
+  expect(await episodes({})).toMatchObject({ desktop: { open: false, fileManager: null }, draft: false })
+  const draft = async () => ({ name: 'd', path: '/d', notes: [] })
+  expect(await episodes({ desktop: () => ({ open: true, fileManager: 'finder' }), makeDraft: draft })).toMatchObject({ desktop: { open: true, fileManager: 'finder' }, draft: true })
+})
+
+it('makes a 剪映 draft from the cut the card hands over, once a draft folder is chosen, and saves the cut first', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const made: { project: string; draftsDir: string; total: number }[] = []
+  const drafts = await mkdtemp(join(tmpdir(), 'muse-cut-drafts-'))
+  const chosen: { root?: string } = {}
+  const { routes } = await mounted({}, root, {
+    draftsRoot: async () => chosen.root,
+    makeDraft: async (input) => { made.push({ project: input.project, draftsDir: input.draftsDir, total: input.cut.totalMs }); return { name: '剧-第01集-剪辑', path: join(input.draftsDir, '剧-第01集-剪辑'), notes: ['近似的转场'] } },
+  })
+  const draftRoute = routes.get('/api/muse-cut/draft') as Handler
+  const ask = async (cut: unknown) => await draftRoute(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut, base: undefined }))
+  const unset = await ask(cutOf(1, join(real, 'e1.mp4')))
+  expect(unset.status).toBe(409)
+  expect(await unset.json()).toMatchObject({ needsDraftsRoot: true, revision: 1 })
+  expect(made).toEqual([])
+  chosen.root = drafts
+  const answer = await ask({ ...cutOf(1, join(real, 'e1.mp4')), totalMs: 4001 })
+  expect(answer.status).toBe(200)
+  expect(await answer.json()).toEqual({ name: '剧-第01集-剪辑', path: join(drafts, '剧-第01集-剪辑'), notes: ['近似的转场'], revision: 2 })
+  expect(made).toEqual([{ project: real, draftsDir: drafts, total: 4001 }])
+  expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).totalMs).toBe(4001)
+  expect((await ask({ nope: true })).status).toBe(500)
+  const none = await mounted({}, root)
+  expect((await (none.routes.get('/api/muse-cut/draft') as Handler)(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut: cutOf(1) }))).status).toBe(404)
+})
+
+it('opens or shows only what the card made: an exported episode video, or a draft folder in the draft root', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const drafts = await realpath(await mkdtemp(join(tmpdir(), 'muse-cut-drafts-')))
+  await mkdir(join(drafts, '剧-第01集-剪辑'))
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'video')
+  await writeFile(join(cutDirectory(real, 1), 'cut.json'), '{}')
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'ep01-cut.mp4'), 'x')
+  await symlink(join(outside, 'ep01-cut.mp4'), join(cutDirectory(real, 1), 'ep02-cut.mp4'))
+  const opened: [string, string][] = []
+  const desk: Desk = { desktop: () => ({ open: true, fileManager: 'finder' }), openPath: async (path, action) => { opened.push([path, action]) }, draftsRoot: async () => drafts }
+  const { routes } = await mounted({}, root, desk)
+  const open = routes.get('/api/muse-cut/open') as Handler
+  const ask = async (path: string, action: unknown = 'open') => await open(post('/api/muse-cut/open', { sessionId: 'S1', project: 'drama', path, action }))
+  expect((await ask(join(cutDirectory(real, 1), 'ep01-cut.mp4'))).status).toBe(200)
+  expect((await ask(join(drafts, '剧-第01集-剪辑'), 'reveal')).status).toBe(200)
+  expect(opened).toEqual([[join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'open'], [join(drafts, '剧-第01集-剪辑'), 'reveal']])
+  // Nothing else: another file of the project, a link out of it, the draft root itself, a path outside, an unknown action.
+  for (const [path, status] of [[join(cutDirectory(real, 1), 'cut.json'), 403], [join(cutDirectory(real, 1), 'ep02-cut.mp4'), 403], [drafts, 403],
+    [join(outside, 'ep01-cut.mp4'), 403], [join(real, 'missing.mp4'), 404], ['', 400]] as const) expect({ path, status: (await ask(path)).status }).toEqual({ path, status })
+  expect((await ask(join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'delete')).status).toBe(400)
+  expect(opened).toHaveLength(2)
+  // A machine that cannot open files opens none.
+  const closed = await mounted({}, root, { ...desk, desktop: () => ({ open: false, fileManager: null }) })
+  expect((await (closed.routes.get('/api/muse-cut/open') as Handler)(post('/api/muse-cut/open', { sessionId: 'S1', project: 'drama', path: join(cutDirectory(real, 1), 'ep01-cut.mp4'), action: 'open' }))).status).toBe(409)
+  expect(opened).toHaveLength(2)
+})
+
+it('names a built draft and what to check in it, and refuses an answer that made no draft', () => {
+  type Answer = Parameters<typeof MuseCut.draftResultOf>[0]
+  type Draft = Pick<Answer['drafts'][number], 'success' | 'name' | 'path' | 'error' | 'warnings'>
+  const answer = (drafts: Draft[]): Answer => ({
+    success: drafts.some(entry => entry.success), drafts_created: drafts.length,
+    drafts: drafts.map(entry => ({ episode: '01', id: 'x', quality: 'needs_review', review_path: '', saved: entry.success, subtitle_font: undefined, ...entry })),
+    materials_dir: '', quality: 'needs_review', warnings: ['needs review'], library: { name: 'pyJianYingDraft', version: '0.3.1' },
+    editor_open_verified: false, error: '', mapped_transitions: [], dropped_transitions: [{ type: 'rack-focus', reason: 'none' }],
+  })
+  expect(MuseCut.draftResultOf(answer([{ success: true, name: 'n', path: '/d/n', error: '', warnings: ['font'] }]))).toEqual({
+    name: 'n', path: '/d/n', notes: ['needs review', 'font', '转场 rack-focus 剪映里没有，没放进草稿'],
+  })
+  expect(() => MuseCut.draftResultOf(answer([{ success: false, name: 'n', path: '', error: 'no python', warnings: [] }]))).toThrow('no python')
 })
 
 it('serves the built card files and nothing else', async () => {
@@ -94,7 +185,8 @@ it('answers only for a session whose workspace holds the project', async () => {
   expect((await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent(join(project, 'editing', 'none'))}`))).status).toBe(403)
   const ok = await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent('drama')}`))
   expect(ok.status).toBe(200)
-  expect(await ok.json()).toEqual({ project: await (await import('node:fs/promises')).realpath(project), episodes: [] })
+  const noDesktop = { desktop: { open: false, fileManager: null }, draft: false }
+  expect(await ok.json()).toEqual({ project: await realpath(project), ...noDesktop, episodes: [] })
   const link = join(root, 'link')
   await symlink(tmpdir(), link)
   expect((await episodes(get('/api/muse-cut/episodes?sessionId=S1&project=link'))).status).toBe(403)
