@@ -32,14 +32,16 @@ export function writeViewers({config,org,state,now}){
 
 /**
  * This month's quota states for the people in the organization copy and everyone with a quota.
- * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,now:number}} deps Stores, generation data and time.
- * @returns {{states:Array<object>,spend:Map<string,object>}} States of people with a quota and month spend of everyone.
+ * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,now:number,owner?:string}} deps Stores, generation data, time and the owner (who has no limit).
+ * @returns {{states:Array<object>,spend:Map<string,object>,quotas:Map<string,object>,unallocated:string[]}} States of people with a quota, month spend of everyone, the quotas, and the people of the organization nobody gave one (not the owner, not disabled accounts).
  */
-export function monthQuotas({org,state,records,now}){
+export function monthQuotas({org,state,records,now,owner=null}){
  const members=org.current()?.members??[];
  const range={from:monthStart(now),to:now+1};
  const spend=spendOf({media:span=>mediaByAccount(records,span),range});
- return {states:quotaStates({quotas:quotasOf(state,members),spend}),spend};
+ const quotas=quotasOf(state,members);
+ const unallocated=members.filter(member=>!member.disabled&&member.id!==owner&&!quotas.has(member.id)).map(member=>member.id);
+ return {states:quotaStates({quotas,spend}),spend,quotas,unallocated};
 }
 
 /**
@@ -48,17 +50,18 @@ export function monthQuotas({org,state,records,now}){
  * @returns {{stopped:number,queued:number,skipped:string[]}} People stopped, reminders queued and accounts the stop list leaves out because the gateway would refuse them.
  */
 export function quotaTick({config,org,state,records,enforced,now}){
- const {states}=monthQuotas({org,state,records,now});
+ const {states,quotas,unallocated}=monthQuotas({org,state,records,now,owner:config.roles.owner});
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
  const managers=new Map((org.current()?.members??[]).map(member=>[member.id,member.managerAccountId]));
- // Name the direct manager when they are one of the person's leads; otherwise the first lead (an assigned department comes before higher managers).
- const leadOf=account=>{const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
+ // Name the lead whose group the quota came from; else the direct manager when they are one of the person's leads;
+ // otherwise the first lead (an assigned department comes before higher managers).
+ const leadOf=account=>{const group=quotas.get(account)?.group;if(group)return group;const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
  state.exec('BEGIN');
  let document,queued=0;
  try{
-  document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
+  document=stopListDocument(state,{states,unallocated,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);

@@ -97,7 +97,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/每人生成额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
+  assert.match(quota,/各组本月额度/);assert.match(quota,/不在组里的人/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
  }finally{await app.close();}
 });
 
@@ -117,11 +117,14 @@ test('quota forms need the site origin and the session token; a used-up quota la
   app.config.quotaEnforced=true;
   assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
-  assert.deepEqual(blocked.blocked.map(item=>item.account),['u3']);assert.equal(blocked.blocked[0].quota_fen,100);
-  assert.equal(blocked.blocked[0].reason,'这个月的生成额度用完了，生图、生视频先停，聊天照常；找组长 组长乙 加');assert.equal(blocked.blocked[0].kind,'used_up');assert.equal(blocked.blocked[0].lead_name,'组长乙');
+  // Enforced: the used-up quota, and everyone nobody gave a quota (the owner has no limit).
+  assert.deepEqual(blocked.blocked.map(item=>item.account+':'+item.kind),['u1:unallocated','u2:unallocated','u3:used_up','u4:unallocated']);
+  const own=blocked.blocked.find(item=>item.account==='u3');assert.equal(own.quota_fen,100);
+  assert.equal(own.reason,'这个月的生成额度用完了，生图、生视频先停，聊天照常；找组长 组长乙 加');assert.equal(own.lead_name,'组长乙');
+  assert.equal(blocked.blocked.find(item=>item.account==='u4').reason,'你还没有生成额度，生图、生视频先停，聊天照常；找主人或管理员分');
   assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.equal(typeof blocked.quotas.u3.unpriced,'number');
   assert.equal(blocked.quotas.u3.used_fen,2000,'only the ¥20 image counts; u3\'s 11M chat tokens add nothing');
-  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,1);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,4);
   app.config.quotaEnforced=false;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'turning enforcement off forgets start times');
   app.config.quotaEnforced=true;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
@@ -129,7 +132,7 @@ test('quota forms need the site origin and the session token; a used-up quota la
   const quota=await (await app.get('adm','/console/quota')).text();
   assert.match(quota,/已停/);assert.match(quota,/额度 ¥1 已用完/);
   assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:''})).status,303);
-  assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[]);
+  assert.equal(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3').kind,'unallocated','a cleared quota leaves the person without one');
  }finally{await app.close();}
 });
 
@@ -494,5 +497,40 @@ test('the task table: a lead adds and assigns rows of their group, members see t
   const away=await app.post('own','/console/tasks/undo',{batches:'999999',back:'//evil.test/'});
   assert.equal(away.headers.get('location'),'/console/tasks','an outside address to go back to is replaced by the table');
   assert.ok(otherId>id);
+ }finally{await app.close();}
+});
+
+test('two levels: administrators give a group its amount, the lead shares it out within it, and everyone sees who gave theirs',async()=>{
+ const app=await serve();
+ try{
+  // u2 (组长乙) leads 一组: u2 and u3.
+  assert.match(await (await app.get('lead','/console/usage/person')).text(),/用量管理/,'a lead has the quota page');
+  assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
+  const lead=await (await app.get('lead','/console/quota')).text();
+  assert.match(lead,/本组额度<\/span><span class="sv big">¥100.00/);assert.match(lead,/name="q_u3"/);assert.match(lead,/name="q_u2"/);assert.doesNotMatch(lead,/name="q_u4"/);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'50'})).status,303);
+  assert.deepEqual(app.state.prepare('SELECT account,monthly_fen,group_lead FROM quotas ORDER BY account').all().map(row=>[row.account,row.monthly_fen,row.group_lead]),[['u2',3000,'u2'],['u3',5000,'u2']]);
+  const over=await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'80'});
+  assert.equal(over.status,400);
+  const page=await over.text();
+  assert.match(page,/分出去的比本组额度多了 ¥10，没有保存/);assert.match(page,/name="q_u3" inputmode="decimal" placeholder="—" value="80"/,'what was typed is shown again');
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u3'").get().monthly_fen,5000,'nothing of a refused save is kept');
+  assert.equal((await app.post('lead','/console/quota/members',{q_u4:'10'})).status,403,'only the group\'s people');
+  assert.equal((await app.post('c','/console/quota/members',{q_u3:'10'})).status,403);
+  // 我的用量: who gave the quota, used and left; nobody gave u4 one; the owner has no limit.
+  const mine=await (await app.get('c','/console/usage/person')).text();
+  assert.match(mine,/本月生成额度 · 组长乙<\/span><span class="sv big">¥50.00/);assert.match(mine,/剩余<\/span><span class="sv">¥30.00/);
+  const none=await (await app.get('d','/console/usage/person')).text();
+  assert.match(none,/<span class="sv big bad">没分<\/span>/);assert.match(none,/主人或管理员还没给你分生成额度/);
+  assert.match(await (await app.get('own','/console/usage/person')).text(),/不设上限/);
+  // The administrators' page: the group with its amount, what was shared out and used.
+  const admin=await (await app.get('own','/console/quota?open=u2')).text();
+  assert.match(admin,/name="pool_u2" inputmode="decimal" placeholder="—" value="100"/);assert.match(admin,/<div class="row qm">/,'the opened group shows its people');
+  assert.match(admin,/组长乙组的本月额度：不限 → ¥100/,'the change record names the group');
+  // People outside groups get their quota on the same page.
+  assert.equal((await app.post('own','/console/quota/people',{add:'u4',add_yuan:'20'})).status,303);
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u4'").get().monthly_fen,2000);
  }finally{await app.close();}
 });

@@ -22,10 +22,10 @@ import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
-import {quotaSchema,setQuota,setDepartmentQuota} from './quota.mjs';
+import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from './pagedata.mjs';
-import {usageBody,personBody,quotaBody,USAGE_CSS} from './pages/usage.mjs';
+import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
@@ -85,7 +85,7 @@ function navOf(ctx){
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
  return [
-  [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
+  [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin||ctx.scope.role==='lead'?[item('quota','/quota','用量管理')]:[]],
   [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
   [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[]],
@@ -171,6 +171,48 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
  const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
+
+ // ---- 用量管理 ----
+ function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
+  const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
+  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
+   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice});
+  send(res,code,layout({active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ }
+ // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
+ async function membersPost(req,res,ctx){
+  if(ctx.scope.role!=='lead'||manages(ctx.scope))throw status('forbidden',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const lead=ctx.me.id,group=groupsOf(ctx).members.get(lead)??new Set([lead]);
+  const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));
+  const values={};
+  try{
+   for(const [key,value] of form){
+    if(!key.startsWith('q_'))continue;
+    const account=key.slice(2);if(!group.has(account))throw status('forbidden',403);
+    const text=String(value??'').trim();
+    if(text&&!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw Object.assign(Error('invalid_amount'),{status:400,values});
+    values[account]=text?Math.round(Number(text)*100):null;
+   }
+   state.exec('BEGIN IMMEDIATE');
+   for(const [account,fen] of Object.entries(values)){
+    const before=current.get(account);
+    // An amount left as it was keeps where it came from; a changed one comes out of this group.
+    if((before?.fen??null)===fen)continue;
+    setQuota(state,{account,fen,actor:lead,now:ctx.now,group:fen===null?null:lead});
+   }
+   const pool=groupQuotas(state).get(lead);
+   if((pool?.given??0)>(pool?.fen??0))throw Object.assign(Error('over_pool'),{status:400,over:(pool?.given??0)-(pool?.fen??0)});
+   state.exec('COMMIT');
+  }catch(error){
+   if(state.isTransaction)state.exec('ROLLBACK');
+   if(error?.status!==400)throw error;
+   const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{maximumFractionDigits:2});
+   quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
+  }
+  quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
+  redirect(res,base+'/quota');
+ }
 
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
@@ -319,6 +361,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
+  if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -336,6 +379,23 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    return;
   }
   const amount=()=>{const text=(form.get('yuan')??'').trim();if(!text)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw status('invalid_amount',400);return Math.round(Number(text)*100);};
+  const yuanOf=text=>{const value=String(text??'').trim();if(!value)return null;if(!/^\d{1,9}(\.\d{1,2})?$/.test(value))throw status('invalid_amount',400);return Math.round(Number(value)*100);};
+  const tick=()=>quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
+  if(path==='/quota/groups'||path==='/quota/people'){
+   // One form saves every amount on it; a bad amount saves none of them.
+   const place=groupsOf(ctx);
+   try{
+    state.exec('BEGIN IMMEDIATE');
+    if(path==='/quota/groups')for(const lead of place.groups.keys())if(form.has('pool_'+lead))setGroupQuota(state,{lead,fen:yuanOf(form.get('pool_'+lead)),actor:ctx.me.id,now:ctx.now});
+    if(path==='/quota/people'){
+     const members=new Set(ctx.names.members.map(member=>member.id));
+     for(const [key,value] of form)if(key.startsWith('person_')&&members.has(key.slice(7)))setQuota(state,{account:key.slice(7),fen:yuanOf(value),actor:ctx.me.id,now:ctx.now});
+     const added=form.get('add');if(added&&members.has(added)&&yuanOf(form.get('add_yuan'))!==null)setQuota(state,{account:added,fen:yuanOf(form.get('add_yuan')),actor:ctx.me.id,now:ctx.now});
+    }
+    state.exec('COMMIT');
+   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
+   tick();redirect(res,base+'/quota');return;
+  }
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
@@ -386,10 +446,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
      exportedAt:data.exportedAt,priceVersion:data.priceVersion,query})});return;
    }
-   if(path==='/quota'){
-    const data=quotaData(ctx);
-    page(res,ctx,{active:'quota',title:'用量管理',body:quotaBody({base,csrf,...data,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref})});return;
-   }
+   if(path==='/quota'){quotaPage(res,ctx,{open:params.get('open')});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');

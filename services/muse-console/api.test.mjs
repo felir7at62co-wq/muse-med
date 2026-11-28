@@ -108,7 +108,7 @@ test('generation export re-reads two minutes and overwrites by job id',()=>{
   add.run('b','u1','image','jubian','m','done',1500,1000,50);
   assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:3000}).copied,2);
   assert.equal(target.prepare("SELECT status FROM generations WHERE id='a'").get().status,'done');
-  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1});
+  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1,seconds:0});
   source.close();target.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

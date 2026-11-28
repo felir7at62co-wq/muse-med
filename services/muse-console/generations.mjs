@@ -90,20 +90,37 @@ const mediaKind=kind=>kind==='image'?'image':'video';
  * Spend per person in fen, split into image (image jobs) and video (video, upscale and erase jobs).
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {{from:number,to:number}} range Time range by job start.
- * @returns {Map<string,{imageFen:number,videoFen:number,unpriced:number,images:number,videos:number}>} Per account; failed and canceled jobs count only when priced.
+ * @returns {Map<string,{imageFen:number,videoFen:number,unpriced:number,images:number,videos:number,seconds:number}>} Per account; failed and canceled jobs count only when priced; `seconds` adds up the video seconds the jobs asked for.
  */
 export function mediaByAccount(db,range){
  const result=new Map();
  if(!generationsConnected(db))return result;
  for(const row of db.prepare(`SELECT account_id,kind,count(*) jobs,sum(coalesce(cost_fen,0)) fen,sum(cost_fen IS NULL OR cost_state='unpriced') unpriced,
-   sum(coalesce(json_extract(units_json,'$.images'),0)) images FROM generations WHERE started_at>=? AND started_at<? GROUP BY account_id,kind`).all(range.from,range.to)){
-  const entry=result.get(row.account_id)??{imageFen:0,videoFen:0,unpriced:0,images:0,videos:0};
+   sum(coalesce(json_extract(units_json,'$.images'),0)) images,sum(coalesce(json_extract(units_json,'$.seconds'),0)) seconds FROM generations WHERE started_at>=? AND started_at<? GROUP BY account_id,kind`).all(range.from,range.to)){
+  const entry=result.get(row.account_id)??{imageFen:0,videoFen:0,unpriced:0,images:0,videos:0,seconds:0};
   if(mediaKind(row.kind)==='image'){entry.imageFen+=Number(row.fen);entry.images+=Number(row.images)||Number(row.jobs);}
-  else{entry.videoFen+=Number(row.fen);entry.videos+=Number(row.jobs);}
+  else{entry.videoFen+=Number(row.fen);entry.videos+=Number(row.jobs);if(row.kind==='video')entry.seconds+=Number(row.seconds)||0;}
   entry.unpriced+=Number(row.unpriced);
   result.set(row.account_id,entry);
  }
  return result;
+}
+
+/**
+ * Paid generation per project for some accounts in a range, in fen: what 我的用量 shows under 花在哪些剧上.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number,accountIds:string[]}} range Range and accounts.
+ * @returns {Array<{project:string|null,imageFen:number,videoFen:number,totalFen:number,unpriced:number}>} Most spent first; `project` null for jobs without one.
+ */
+export function mediaByProject(db,{from,to,accountIds}){
+ if(!generationsConnected(db)||!accountIds.length)return [];
+ const rows=new Map();
+ for(const row of db.prepare(`SELECT project,kind,sum(coalesce(cost_fen,0)) fen,sum(cost_fen IS NULL OR cost_state='unpriced') unpriced FROM generations WHERE started_at>=? AND started_at<? AND account_id IN (${accountIds.map(()=>'?').join(',')}) GROUP BY project,kind`).all(from,to,...accountIds)){
+  const key=row.project??null,entry=rows.get(key)??{project:key,imageFen:0,videoFen:0,totalFen:0,unpriced:0};
+  entry[mediaKind(row.kind)==='image'?'imageFen':'videoFen']+=Number(row.fen);entry.totalFen+=Number(row.fen);entry.unpriced+=Number(row.unpriced);
+  rows.set(key,entry);
+ }
+ return [...rows.values()].filter(entry=>entry.totalFen||entry.unpriced).sort((a,b)=>b.totalFen-a.totalFen);
 }
 
 /**
