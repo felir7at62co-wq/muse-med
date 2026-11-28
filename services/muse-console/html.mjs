@@ -36,6 +36,22 @@ export const chip=(color,label)=>`<span class="tg c-${['gray','blue','teal','gre
 export const tokenText=value=>{const n=Number(value)||0;return n>=1e8?(n/1e8).toFixed(n>=1e9?0:1)+' 亿':n>=1e4?(n/1e4).toFixed(n>=1e6?0:1)+' 万':number(n);};
 export const tint=key=>{let hash=0;for(const char of String(key))hash=(hash*31+char.codePointAt(0))>>>0;return PALETTE[hash%PALETTE.length];};
 export const initial=name=>[...String(name||'?').replace(/^账号 /,'')][0]??'?';
+// The gateway names the unnamed Feishu root department 「企业（根部门）」. It heads every path, so pages leave it out.
+const ROOT_DEPARTMENT='企业（根部门）';
+/**
+ * A department path as pages show it: without the root department every path starts with.
+ * @param {string} path Department names joined with ' / ', as the organization copy gives them.
+ * @returns {string} Text.
+ */
+export const departmentText=path=>{const text=String(path??'');return text.startsWith(ROOT_DEPARTMENT+' / ')?text.slice(ROOT_DEPARTMENT.length+3):text;};
+/**
+ * A person's name in full with their department as small text under it; the whole path shows on hover.
+ * @param {string} name Display name.
+ * @param {string} department Department path.
+ * @param {string} [extra] Plain text appended to the department line.
+ * @returns {string} HTML.
+ */
+export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b>${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
 
 const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8);--k-video:#4d6bfe;--k-image:#0097a7;--k-language:#8a8a1a;--link:#3355e0;--head:rgba(20,20,20,.035)}
 @media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12);--k-video:#6584f5;--k-image:#19a3b0;--k-language:#a6a63a;--link:#8aa2ff;--head:rgba(255,255,255,.045)}}
@@ -43,10 +59,10 @@ const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side
 body{margin:0;background:var(--main);color:var(--ink);font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .app{min-height:100vh;display:flex;flex-wrap:wrap;align-items:stretch}
-.side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px}
+.side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px;position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh}
 .brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
 .logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
-.nav{display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
@@ -58,7 +74,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .cap b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av{flex:none;width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:600}
 .av.sq{border-radius:9px;width:32px;height:32px}
-.main{flex:999 1 560px;min-width:0;padding:22px 32px 40px;display:flex;flex-direction:column;gap:16px}
+.main{flex:999 1 520px;min-width:0;padding:22px 32px 40px;display:flex;flex-direction:column;gap:16px}
 .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:36px}
 h1{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .tag{font-size:12px;line-height:16px;padding:1px 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap}
@@ -132,7 +148,7 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .pill i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--tc)}
 .two .tg{color:color-mix(in srgb,var(--tc) 72%,var(--ink));overflow:visible}.two .tg.c-gray{color:var(--ink2)}.two .l1{gap:6px}
 .p-ok{--tc:var(--green)}.p-run{--tc:var(--accent)}.p-warn{--tc:var(--amber)}.p-bad{--tc:var(--danger)}.p-off{--tc:#8a8a8a}
-@media (max-width:760px){.side{max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.nav{flex-direction:row;overflow-x:auto}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child{grid-column:1 / -1}}`;
+@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.brand span:last-child{display:none}.nav{flex:1;min-width:0;flex-direction:row;overflow-x:auto;scrollbar-width:none;margin:0;padding:0}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
@@ -195,7 +211,7 @@ export function recordsBody({base,range,ranges,totals,filters,options,rows,next,
   const [state,label]=outcome(row),name=nameOf(row.account_id);
   const hit=row.input_tokens?Math.round(100*Number(row.cache_read_tokens??0)/Number(row.input_tokens))+'%':'—';
   return `<div class="row rec"><span class="tm">${clock(row.started_at)}</span>
-<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span><span class="two"><b>${escape(name)}</b><span>${escape(departmentOf(row.account_id))}</span></span></span>
+<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,departmentOf(row.account_id))}</span>
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b></span><span${row.failed?' class="err"':''}>${row.failed?escape(label):escape(time(row.started_at))}</span></span>
 <span class="two"><b class="mono" style="color:var(--ink)">输入 ${number(row.input_tokens)} · 输出 ${number(row.output_tokens)}</b><span>缓存命中 ${hit}</span></span>
 <span class="num off">${seconds(row.finished_at?row.finished_at-row.started_at:null)}</span>

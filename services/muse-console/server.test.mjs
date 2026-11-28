@@ -284,3 +284,15 @@ test('the data station is only read through the site itself or loopback, since r
   assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('the sidebar stays in the window with the person at its foot, and people show their full name over their department',async()=>{
+ const app=await serve();
+ try{
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,departmentPaths:[[{id:'0',name:'企业（根部门）'},{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}:member)},Date.now());
+  const html=await (await app.get('own','/console/usage?range=today')).text();
+  assert.match(html,/\.side\{[^}]*position:sticky;top:0;[^}]*height:100vh/,'the sidebar stays in the window while the page scrolls');
+  assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
+  assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
+  assert.match(html,/<span class="two"><b>&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+ }finally{await app.close();}
+});

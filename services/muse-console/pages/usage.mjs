@@ -3,7 +3,7 @@
  * Chat is not charged and has no limit (owner 11-28): it is shown in tokens. Money and quota are paid generation only
  * (images; video, upscale and erase), in fen. Language, image and video keep fixed colours on every page.
  */
-import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText} from '../html.mjs';
+import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmentText,nameAndDepartment} from '../html.mjs';
 
 /** Series colours: language, image, video. */
 // Mockup colours, kept apart from the amber of 「快用完」: language olive, image teal, video blue; light and dark come from the theme.
@@ -68,7 +68,7 @@ export function usageBody({base,range,ranges,kind,totals,series,people,models,me
  const stat=(item,value,sub)=>`<div class="stat"><span class="sl"><span class="sw" style="background:${item.color}"></span>${item.label}</span><span class="sv">${value}</span><span class="sl">${sub}</span></div>`;
  const byTokens=kind==='language',lead=byTokens?people[0]?.tokens||0:people[0]?.totalFen||0;
  const personLines=people.slice(0,30).map(item=>`<a class="line" href="${escape(personHref(item.account))}"><span class="av" style="background:${tint(item.account)}" aria-hidden="true">${escape(initial(item.name))}</span>
-<span class="rbody"><span class="rline"><b>${escape(item.name)}</b><span>${escape(item.department)}</span></span>${byTokens?tokenBar(item.tokens,lead):splitBar(item.split,lead)}</span>
+<span class="rbody">${nameAndDepartment(item.name,item.department)}${byTokens?tokenBar(item.tokens,lead):splitBar(item.split,lead)}</span>
 <span class="rnum"><b>${byTokens?escape(tokenText(item.tokens)):atLeast(item.totalFen,item.unpriced)}</b><span>${byTokens?number(item.calls)+' 次':escape(tokenText(item.tokens))+' tokens'}</span></span></a>`);
  const fenLead=Math.max(0,...models.map(item=>item.fen??0)),tokenLead=Math.max(0,...models.map(item=>item.tokens??0));
  const modelLines=models.slice(0,30).map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="line"><span class="leg" style="width:52px"><span class="sw" style="background:${k.color}"></span>${k.label}</span>
@@ -97,7 +97,7 @@ export function personBody({base,person,range,ranges,totals,quota,series,models,
   :`<div class="stat"><span class="sl">本月生成额度</span><span class="sv">不限</span></div>`;
  const lines=models.map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="row" style="grid-template-columns:52px minmax(0,1fr) 100px 100px"><span class="leg"><span class="sw" style="background:${k.color}"></span>${k.label}</span><span class="mono" style="color:var(--ink)">${escape(item.model)}</span><span class="num off">${number(item.count)} ${escape(item.unit)}</span><span class="num">${chat?escape(tokenText(item.tokens)):item.unpriced&&!item.fen?'未定价':fen(item.fen)}</span></div>`;});
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量</a>`:''}
-<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag">${escape(person.department)}</span>`:''}<span class="sp"></span>
+<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>
 ${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}</div>
 <div class="stats">${quotaStat}
 <div class="stat"><span class="sl"><span class="sw" style="background:${CHAT.color}"></span>语言</span><span class="sv">${escape(tokenText(totals.tokens.input+totals.tokens.output))} <small class="sl">tokens</small></span><span class="sl">${number(totals.chatCalls)} 次${cacheShare(totals.tokens)}</span></div>
@@ -122,7 +122,7 @@ export function quotaBody({base,csrf,today,month,rows,departments,defaults,leads
  const quotaRows=rows.map(row=>{
   const [state,label]=row.quotaFen===null?['ok','不限']:STEP_STATE[row.step];
   const ratio=row.quotaFen?Math.min(1,row.usedFen/row.quotaFen):0;
-  return `<div class="row qrow"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span><span class="two"><b>${escape(row.name)}</b><span>${escape(row.department)}${row.source&&row.source!=='person'?' · 部门统一':''}</span></span></a>
+  return `<div class="row qrow"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,row.department,row.source&&row.source!=='person'?' · 部门统一':'')}</a>
 <span class="num">${atLeast(row.usedFen,row.unpriced)}</span><span class="num">${row.quotaFen===null?'不限':fen(row.quotaFen)}</span>
 <span class="meter" role="img" aria-label="已用 ${row.quotaFen?percent(row.usedFen,row.quotaFen):'—'}"><i class="${state==='ok'?'':state}" style="width:${(ratio*100).toFixed(1)}%"></i></span>
 <span class="state ${state}">${escape(label)}</span>
