@@ -28,6 +28,12 @@ export const pill=(state,label)=>`<span class="pill p-${['ok','run','warn','bad'
  * @returns {string} HTML.
  */
 export const chip=(color,label)=>`<span class="tg c-${['gray','blue','teal','green','olive','orange','red','rose'].includes(color)?color:'gray'}">${escape(label)}</span>`;
+/**
+ * A token count in short Chinese units: 1.2 亿, 345.6 万, or the plain number below ten thousand.
+ * @param {number} value Tokens.
+ * @returns {string} Text.
+ */
+export const tokenText=value=>{const n=Number(value)||0;return n>=1e8?(n/1e8).toFixed(n>=1e9?0:1)+' 亿':n>=1e4?(n/1e4).toFixed(n>=1e6?0:1)+' 万':number(n);};
 export const tint=key=>{let hash=0;for(const char of String(key))hash=(hash*31+char.codePointAt(0))>>>0;return PALETTE[hash%PALETTE.length];};
 export const initial=name=>[...String(name||'?').replace(/^账号 /,'')][0]??'?';
 
@@ -76,7 +82,7 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .tw{overflow-x:auto;border-radius:12px}
 .row{display:grid;gap:16px;align-items:center;padding:8px 16px;min-height:58px;border-top:.5px solid var(--line)}
 .row.th{min-height:38px;font-size:12px;color:var(--ink2);border-top:0}
-.rec{grid-template-columns:76px minmax(150px,1fr) minmax(210px,1.6fr) minmax(180px,1.2fr) 70px 90px 84px;min-width:1030px}
+.rec{grid-template-columns:76px minmax(150px,1fr) minmax(210px,1.6fr) minmax(180px,1.2fr) 70px 84px;min-width:940px}
 .svc{grid-template-columns:16px minmax(180px,1.4fr) minmax(200px,1.4fr) 90px minmax(160px,1fr);min-width:760px}
 .rt{grid-template-columns:16px minmax(180px,1.4fr) 110px 90px 90px 100px;min-width:640px}
 .tm{font-variant-numeric:tabular-nums;color:var(--ink2)}
@@ -183,7 +189,8 @@ const outcome=row=>row.failed?['bad','失败'+(row.http_status?' '+row.http_stat
 export function recordsBody({base,range,ranges,totals,filters,options,rows,next,nameOf,departmentOf,exportedAt,priceVersion,query}){
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
  const link=changes=>base+'/records?'+query({before:null,...changes});
- const cost=totals.cost.unpricedRequests?`估算花费 · ${number(totals.cost.unpricedRequests)} 次未定价`:'估算花费';
+ // Chat is not charged (owner 11-28): the records show tokens, not money.
+ const tokens=totals.tokens??{input:0,output:0,cacheRead:0};
  const lines=rows.map(row=>{
   const [state,label]=outcome(row),name=nameOf(row.account_id);
   const hit=row.input_tokens?Math.round(100*Number(row.cache_read_tokens??0)/Number(row.input_tokens))+'%':'—';
@@ -192,65 +199,19 @@ export function recordsBody({base,range,ranges,totals,filters,options,rows,next,
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b></span><span${row.failed?' class="err"':''}>${row.failed?escape(label):escape(time(row.started_at))}</span></span>
 <span class="two"><b class="mono" style="color:var(--ink)">输入 ${number(row.input_tokens)} · 输出 ${number(row.output_tokens)}</b><span>缓存命中 ${hit}</span></span>
 <span class="num off">${seconds(row.finished_at?row.finished_at-row.started_at:null)}</span>
-<span class="num${row.cost?'':' off'}">${yuan(row.cost)}</span>
 ${pill(state,label)}</div>`;
  });
  return `<div class="head"><h1>生成记录</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
-<div class="stats"><a class="stat" href="${escape(base+'/spend?range='+(range==='today'?'7d':range))}"><span class="sl">${cost}</span><span class="sv big">${yuan(totals.cost.yuan)}</span></a>
+<div class="stats"><div class="stat"><span class="sl">Tokens · 输入 ${escape(tokenText(tokens.input))} · 输出 ${escape(tokenText(tokens.output))}</span><span class="sv big">${escape(tokenText(tokens.input+tokens.output))}</span></div>
 <a class="stat" href="${escape(link({status:''}))}"><span class="sl">调用 · ${number(totals.people)} 人</span><span class="sv">${number(totals.requests)}</span></a>
 <a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
 <a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a></div>
 <div class="bar">${seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态')}
 <form method="get" action="${escape(base+'/records')}"><input type="hidden" name="range" value="${escape(range)}"><input type="hidden" name="status" value="${escape(filters.status)}">
 ${select('department','部门',options.departments,filters.department)}${select('account','人',options.accounts,filters.account)}${select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)}${select('model','模型',options.models.map(value=>[value,value]),filters.model)}<button class="btn" type="submit">筛选</button></form></div>
-<div class="card"><div class="tw"><div class="row rec th"><span>时间</span><span>人</span><span>模型</span><span>用量</span><span style="text-align:right">耗时</span><span style="text-align:right">花费</span><span></span></div>
+<div class="card"><div class="tw"><div class="row rec th"><span>时间</span><span>人</span><span>模型</span><span>用量</span><span style="text-align:right">耗时</span><span></span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div>
 ${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
 <p class="note">${escape(time(exportedAt))}</p>`;
-}
-
-/**
- * The spend page: totals, one bar per day and a ranking by department, person or model.
- * @param {object} data Prepared totals, daily series, ranking rows and link builders.
- * @returns {string} Page body.
- */
-export function spendBody({base,range,ranges,group,totals,series,ranking,priceVersion}){
- const max=Math.max(...series.map(item=>item.yuan),0);
- const top=max>0?(()=>{const step=10**Math.floor(Math.log10(max));return Math.ceil(max/step)*step;})():1;
- const n=series.length;
- const bars=series.map((item,index)=>{const label=day(item.dayStart)+' '+yuan(item.yuan)+' · '+number(item.requests)+' 次';
-  return `<span class="col" title="${escape(label)}" role="img" aria-label="${escape(label)}"><span class="bv" style="height:${(item.yuan/top*100).toFixed(1)}%"></span></span>`;}).join('');
- const xs=series.map((item,index)=>`<span>${index%7===0||index===n-1?escape(day(item.dayStart)):''}</span>`).join('');
- const lead=ranking[0]?.yuan||0,sum=ranking.reduce((total,item)=>total+item.yuan,0);
- const lines=ranking.slice(0,30).map(item=>`<div class="line"><span class="av${group==='model'?' sq':''}" style="background:${tint(item.key)}" aria-hidden="true">${escape(initial(item.label))}</span>
-<span class="rbody"><span class="rline"><b>${escape(item.label)}</b><span>${escape(item.sub)}</span></span><span class="track"><i style="width:${lead?(100*item.yuan/lead).toFixed(1):0}%"></i></span></span>
-<span class="rnum"><b>${yuan(item.yuan)}</b><span>${number(item.requests)} 次 · ${percent(item.yuan,sum)}</span></span></div>`);
- return `<div class="head"><h1>花费</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:base+'/spend?range='+item.id+'&group='+group})),'时间')}</div>
-<div class="stats"><div class="stat"><span class="sl">估算花费</span><span class="sv big">${yuan(totals.cost.yuan)}</span></div>
-<div class="stat"><span class="sl">调用</span><span class="sv">${number(totals.requests)}</span></div>
-<div class="stat"><span class="sl">人数</span><span class="sv">${number(totals.people)}</span></div>
-<div class="stat"><span class="sl">未定价调用</span><span class="sv">${number(totals.cost.unpricedRequests)}</span></div></div>
-<div class="card chart"><div class="plot"><div class="yax" aria-hidden="true"><span style="bottom:0%">¥0</span><span style="bottom:50%">${escape(yuan(top/2).replace(/\.00$/,''))}</span><span style="bottom:100%">${escape(yuan(top).replace(/\.00$/,''))}</span></div>
-<div class="area"><span class="grid base" style="bottom:0%"></span><span class="grid" style="bottom:50%"></span><span class="grid" style="bottom:100%"></span><div class="bars">${bars}</div></div></div>
-<div class="xax" aria-hidden="true">${xs}</div></div>
-<div class="card"><div class="bh">${seg([['department','按部门'],['person','按人'],['model','按模型']].map(([id,label])=>({label,on:group===id,href:base+'/spend?range='+range+'&group='+id})),'分组')}</div>
-<div class="rows">${lines.length?lines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
-<p class="note">估算只含语言模型；视频、图片、配音以后再加。价目 ${escape(priceVersion)}</p>`;
-}
-
-const SERVICE_STATE={running:['ok','运行中'],failed:['bad','已停止（失败）'],inactive:['bad','已停止'],activating:['warn','启动中'],deactivating:['warn','停止中'],reloading:['warn','重新加载'],unknown:['off','读不到']};
-
-/**
- * The service page: own services and model routes over the last 24 hours.
- * @param {{services:object[],routes:object[]}} data Service states and route statistics.
- * @returns {string} Page body.
- */
-export function servicesBody({services,routes}){
- const serviceRows=services.map(item=>{const [state,label]=SERVICE_STATE[item.state]??['warn',item.state];return `<div class="row svc"><span class="dot ${state}" role="img" aria-label="${escape(label)}"></span><span class="two"><b>${escape(item.name)}</b><span>${escape(label)}${item.restarts?' · 重启 '+number(item.restarts)+' 次':''}</span></span><span class="tm">${escape(item.since??'—')}</span><span class="num off">${number(item.restarts)}</span><span class="mono" style="text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escape(item.version??'—')}</span></div>`;});
- const routeRows=routes.map(route=>{const rate=route.requests?route.failed/route.requests:0,state=rate>0.05?'bad':rate>0.01?'warn':'ok';return `<div class="row rt"><span class="dot ${state}" role="img" aria-label="失败率 ${percent(route.failed,route.requests)}"></span><span class="two"><b>${escape(route.provider)}</b><span>${number(route.people)} 人在用</span></span><span class="num">${number(route.requests)}</span><span class="num ${state==='ok'?'':state}">${percent(route.failed,route.requests)}</span><span class="num off">${number(route.failed)}</span><span class="num off">${seconds(route.averageMs)}</span></div>`;});
- const empty='<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>';
- return `<div class="head"><h1>服务</h1></div>
-<div><p class="st">我们的服务</p><div class="card"><div class="tw"><div class="row svc th"><span></span><span>服务</span><span>启动于</span><span style="text-align:right">重启</span><span style="text-align:right">版本</span></div>${serviceRows.length?serviceRows.join(''):empty}</div></div></div>
-<div><p class="st">模型线路 · 最近 24 小时</p><div class="card"><div class="tw"><div class="row rt th"><span></span><span>线路</span><span style="text-align:right">调用</span><span style="text-align:right">失败率</span><span style="text-align:right">失败</span><span style="text-align:right">平均耗时</span></div>${routeRows.length?routeRows.join(''):empty}</div></div></div>`;
 }

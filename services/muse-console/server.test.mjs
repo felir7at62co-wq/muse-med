@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
+import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS} from './server.mjs';
@@ -38,6 +39,10 @@ async function serve({scriptsDepartments=null,connectors=null}={}){
  add({...base,id:'r2',account_id:'u4',started_at:now-2000,finished_at:now-1000,input_tokens:1000,output_tokens:10});
  add({...base,id:'r3',account_id:'u2',provider:'=cmd',started_at:now-900,outcome:'failed',http_status:402});
  rebuildDaily(db,now-86_400_000);
+ // Paid generation is what counts toward quota (owner 11-28): u3 made one ¥20 image today.
+ generationsSchema(db);
+ db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES('gq','u3','image','jubian','gpt-image-2.6','done',2000,'exact','[]',?,?,?)").run(now-500,now-400,now-400);
+ db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at',?)").run(String(now));
  callsSchema(db);
  const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
  call.run('k1','u3','nexus','nexus/day','{"date":"2026-11-27"}',now-5000,'ok',12,300,40,0);call.run('k2','u4','drama-shell','drama-shell/search','{"keyword":"丁的剧"}',now-4000,'failed',null,null,900,0);
@@ -88,7 +93,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/每人额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
+  assert.match(quota,/每人生成额度/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
  }finally{await app.close();}
 });
 
@@ -109,7 +114,7 @@ test('quota forms need the site origin and the session token; a used-up quota la
   assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
   const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
   assert.deepEqual(blocked.blocked.map(item=>item.account),['u3']);assert.equal(blocked.blocked[0].quota_fen,100);
-  assert.equal(blocked.blocked[0].reason,'这个月的额度用完了，找组长 组长乙 加');assert.equal(blocked.blocked[0].kind,'used_up');assert.equal(blocked.blocked[0].lead_name,'组长乙');
+  assert.equal(blocked.blocked[0].reason,'这个月的生成额度用完了，生图、生视频先停，聊天照常；找组长 组长乙 加');assert.equal(blocked.blocked[0].kind,'used_up');assert.equal(blocked.blocked[0].lead_name,'组长乙');
   assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.equal(typeof blocked.quotas.u3.unpriced,'number');assert.ok(blocked.quotas.u3.used_fen>=100);
   assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,1);
   app.config.quotaEnforced=false;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);

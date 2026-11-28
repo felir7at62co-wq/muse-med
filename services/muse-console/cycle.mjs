@@ -9,7 +9,6 @@ import {leadMembers,leadAssignments,viewersDocument,writeAtomic} from './access.
 import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
-import {byAccount} from './records.mjs';
 import {directory} from './views.mjs';
 import {dramaKey} from './scripts.mjs';
 
@@ -33,23 +32,23 @@ export function writeViewers({config,org,state,now}){
 
 /**
  * This month's quota states for the people in the organization copy and everyone with a quota.
- * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,now:number}} deps Stores, data and time.
+ * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,now:number}} deps Stores, generation data and time.
  * @returns {{states:Array<object>,spend:Map<string,object>}} States of people with a quota and month spend of everyone.
  */
-export function monthQuotas({org,state,records,prices,now}){
+export function monthQuotas({org,state,records,now}){
  const members=org.current()?.members??[];
  const range={from:monthStart(now),to:now+1};
- const spend=spendOf({records,prices,media:span=>mediaByAccount(records,span),range});
+ const spend=spendOf({media:span=>mediaByAccount(records,span),range});
  return {states:quotaStates({quotas:quotasOf(state,members),spend}),spend};
 }
 
 /**
  * One quota tick: compute states, write the stop list (empty while `enforced` is false), queue reminders.
- * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,prices:object,enforced:boolean,now:number}} deps Configuration, stores, data, whether the gateway enforces the stop list, and time.
+ * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,enforced:boolean,now:number}} deps Configuration, stores, data, whether the gateway enforces the stop list, and time.
  * @returns {{stopped:number,queued:number,skipped:string[]}} People stopped, reminders queued and accounts the stop list leaves out because the gateway would refuse them.
  */
-export function quotaTick({config,org,state,records,prices,enforced,now}){
- const {states}=monthQuotas({org,state,records,prices,now});
+export function quotaTick({config,org,state,records,enforced,now}){
+ const {states}=monthQuotas({org,state,records,now});
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
@@ -62,7 +61,6 @@ export function quotaTick({config,org,state,records,prices,enforced,now}){
   document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
-  for(const [account,item] of byAccount(records,prices,today))daily.set(account,Math.round(item.yuan*100));
   for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);
   queued+=queueNoCardNotices(state,{daily,nameOf:names.nameOf,owner:config.roles.owner,link:config.publicOrigin+config.basePath+'/usage',now});
   state.exec('COMMIT');

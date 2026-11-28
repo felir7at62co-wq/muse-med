@@ -41,6 +41,10 @@ function dailyWhere({from,to,accountIds,provider,model}){
  return {sql:clauses.join(' AND '),params};
 }
 
+// Token sums of grouped rows; cache reads are part of the input.
+const noTokens=()=>({input:0,output:0,cacheRead:0});
+const addTokens=(sum,group)=>{sum.input+=Number(group.input_tokens??0);sum.output+=Number(group.output_tokens??0);sum.cacheRead+=Number(group.cache_read_tokens??0);return sum;};
+
 function priced(groups,prices){
  let known=0,unpriced=0;
  for(const group of groups){const value=prices.cost(group);if(value===null)unpriced+=group.requests;else known+=value;}
@@ -52,13 +56,13 @@ function priced(groups,prices){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup from `prices.mjs`.
  * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string}} range Range widened to the start of `from`'s day, and optional restrictions.
- * @returns {{requests:number,people:number,failed:number,active:number,cost:{yuan:number,unpricedRequests:number}}} Totals.
+ * @returns {{requests:number,people:number,failed:number,active:number,tokens:{input:number,output:number,cacheRead:number},cost:{yuan:number,unpricedRequests:number}}} Totals; `cost` is the price-table estimate, which the pages no longer show (chat is not charged, owner 11-28).
  */
 export function summary(db,prices,range){
  const {sql,params}=dailyWhere(range);
  const totals=db.prepare(`SELECT sum(requests) requests,count(DISTINCT account_id) people,sum(failed) failed,sum(active) active FROM daily WHERE ${sql}`).get(...params);
  const groups=db.prepare(`SELECT provider,model,sum(requests) requests,sum(input_tokens) input_tokens,sum(cache_read_tokens) cache_read_tokens,sum(output_tokens) output_tokens FROM daily WHERE ${sql} GROUP BY provider,model`).all(...params);
- return {requests:Number(totals.requests??0),people:Number(totals.people??0),failed:Number(totals.failed??0),active:Number(totals.active??0),cost:priced(groups,prices)};
+ return {requests:Number(totals.requests??0),people:Number(totals.people??0),failed:Number(totals.failed??0),active:Number(totals.active??0),tokens:groups.reduce(addTokens,noTokens()),cost:priced(groups,prices)};
 }
 
 /**
@@ -84,15 +88,15 @@ export function list(db,prices,filters){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup.
  * @param {{from:number,to:number,accountIds?:string[]|null}} range Range widened to the start of `from`'s day.
- * @returns {Map<string,{requests:number,failed:number,yuan:number,unpricedRequests:number}>} Per-account totals.
+ * @returns {Map<string,{requests:number,failed:number,tokens:{input:number,output:number,cacheRead:number},yuan:number,unpricedRequests:number}>} Per-account totals.
  */
 export function byAccount(db,prices,range){
  const {sql,params}=dailyWhere(range);
  const result=new Map();
  for(const group of db.prepare(`SELECT account_id,provider,model,sum(requests) requests,sum(failed) failed,sum(input_tokens) input_tokens,sum(cache_read_tokens) cache_read_tokens,sum(output_tokens) output_tokens FROM daily WHERE ${sql} GROUP BY account_id,provider,model`).all(...params)){
-  const entry=result.get(group.account_id)??{requests:0,failed:0,yuan:0,unpricedRequests:0};
+  const entry=result.get(group.account_id)??{requests:0,failed:0,tokens:noTokens(),yuan:0,unpricedRequests:0};
   const value=prices.cost(group);
-  entry.requests+=Number(group.requests);entry.failed+=Number(group.failed??0);
+  entry.requests+=Number(group.requests);entry.failed+=Number(group.failed??0);addTokens(entry.tokens,group);
   if(value===null)entry.unpricedRequests+=Number(group.requests);else entry.yuan+=value;
   result.set(group.account_id,entry);
  }
@@ -104,12 +108,12 @@ export function byAccount(db,prices,range){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup.
  * @param {{from:number,to:number,accountIds?:string[]|null}} range Range widened to the start of `from`'s day.
- * @returns {Array<{provider:string,model:string,requests:number,failed:number,yuan:number,unpricedRequests:number}>} One row per route and model.
+ * @returns {Array<{provider:string,model:string,requests:number,failed:number,tokens:{input:number,output:number,cacheRead:number},yuan:number,unpricedRequests:number}>} One row per route and model.
  */
 export function byModel(db,prices,range){
  const {sql,params}=dailyWhere(range);
  return db.prepare(`SELECT provider,model,sum(requests) requests,sum(failed) failed,sum(input_tokens) input_tokens,sum(cache_read_tokens) cache_read_tokens,sum(output_tokens) output_tokens FROM daily WHERE ${sql} GROUP BY provider,model`).all(...params)
-  .map(group=>{const value=prices.cost(group);return {provider:group.provider,model:group.model,requests:Number(group.requests),failed:Number(group.failed??0),yuan:value??0,unpricedRequests:value===null?Number(group.requests):0};});
+  .map(group=>{const value=prices.cost(group);return {provider:group.provider,model:group.model,requests:Number(group.requests),failed:Number(group.failed??0),tokens:addTokens(noTokens(),group),yuan:value??0,unpricedRequests:value===null?Number(group.requests):0};});
 }
 
 /**
@@ -117,18 +121,18 @@ export function byModel(db,prices,range){
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup.
  * @param {{from:number,to:number,accountIds?:string[]|null}} range Range widened to the start of `from`'s day.
- * @returns {Array<{dayStart:number,requests:number,yuan:number}>} Days in order.
+ * @returns {Array<{dayStart:number,requests:number,tokens:number,yuan:number}>} Days in order; `tokens` is input plus output.
  */
 export function dailySeries(db,prices,range){
  const {sql,params}=dailyWhere(range);
  const days=new Map();
  for(const group of db.prepare(`SELECT day_start,provider,model,sum(requests) requests,sum(input_tokens) input_tokens,sum(cache_read_tokens) cache_read_tokens,sum(output_tokens) output_tokens FROM daily WHERE ${sql} GROUP BY day_start,provider,model`).all(...params)){
-  const entry=days.get(group.day_start)??{dayStart:group.day_start,requests:0,yuan:0};
-  entry.requests+=Number(group.requests);entry.yuan+=prices.cost(group)??0;
+  const entry=days.get(group.day_start)??{dayStart:group.day_start,requests:0,tokens:0,yuan:0};
+  entry.requests+=Number(group.requests);entry.tokens+=Number(group.input_tokens??0)+Number(group.output_tokens??0);entry.yuan+=prices.cost(group)??0;
   days.set(group.day_start,entry);
  }
  const result=[];
- for(let start=dayStart(range.from);start<range.to;start+=86_400_000)result.push(days.get(start)??{dayStart:start,requests:0,yuan:0});
+ for(let start=dayStart(range.from);start<range.to;start+=86_400_000)result.push(days.get(start)??{dayStart:start,requests:0,tokens:0,yuan:0});
  return result;
 }
 

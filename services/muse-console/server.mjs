@@ -193,7 +193,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
      const data=recordsData(ctx,params,{limit:10_000});
-     const lines=[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒','估算元'].join(',')].concat(data.rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):'',row.cost===null?'':row.cost.toFixed(6)].map(csvCell).join(',')));
+     const lines=[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',')].concat(data.rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(',')));
      send(res,200,'﻿'+lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
     }
     const data=recordsData(ctx,params,{limit:100}),filters=data.filters;

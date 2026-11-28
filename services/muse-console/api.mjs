@@ -17,13 +17,12 @@ const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
 /** Requests per account per minute. */
 export const RATE_PER_MINUTE=60;
-const round=value=>value===null||value===undefined?null:Math.round(value*10_000)/10_000;
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
 function record(row,names){
  return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),provider:row.provider,model:row.model,
   state:row.failed?'failed':row.outcome,httpStatus:row.http_status??null,inputTokens:row.input_tokens??null,cacheReadTokens:row.cache_read_tokens??null,outputTokens:row.output_tokens??null,
-  durationMs:row.finished_at===null||row.finished_at===undefined?null:Number(row.finished_at)-Number(row.started_at),yuan:round(row.cost)};
+  durationMs:row.finished_at===null||row.finished_at===undefined?null:Number(row.finished_at)-Number(row.started_at),yuan:null};
 }
 
 const answers={

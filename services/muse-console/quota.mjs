@@ -1,12 +1,12 @@
 /**
- * Monthly quotas per person: one amount in fen for language, image and video together.
+ * Monthly quotas per person: one amount in fen for paid generation (images, upscale and erase, video). Chat is not
+ * charged and has no limit (owner 11-28); its use is shown in tokens on the usage pages.
  *
  * Owner rule (2026-11-26): when a person's quota is used up the gateway stops their model, image and video requests
  * until the owner or a full administrator raises it; before that, reminders go to the person, their lead and the
  * owner. The console computes usage every minute and writes the stop list the gateway reads (`stopListDocument`);
  * the gateway refuses with 402 `quota_exhausted`. No quota set means no limit. Amounts are fen (integers).
  */
-import {byAccount} from './records.mjs';
 import {recordChange} from './state.mjs';
 
 /** Reminder steps as percentages of the quota; 100 is the stop. */
@@ -103,17 +103,14 @@ export function quotasOf(db,members){
 }
 
 /**
- * Spend per person in a range, in fen: language from the console's copy of the gateway requests, image and video from
- * the copy of the gateway's generation records when present.
- * @param {{records:import('node:sqlite').DatabaseSync,prices:object,media?:(range:{from:number,to:number})=>Map<string,{imageFen:number,videoFen:number,unpriced:number}>,range:{from:number,to:number}}} input Sources and range.
- * @returns {Map<string,{languageFen:number,imageFen:number,videoFen:number,totalFen:number,unpriced:number}>} Per account.
+ * Paid generation spend per person in a range, in fen, from the copy of the gateway's generation records (image jobs as
+ * image; video, upscale and erase as video). Chat is not counted.
+ * @param {{media?:(range:{from:number,to:number})=>Map<string,{imageFen:number,videoFen:number,unpriced:number}>,range:{from:number,to:number}}} input Generation source and range.
+ * @returns {Map<string,{imageFen:number,videoFen:number,totalFen:number,unpriced:number}>} Per account.
  */
-export function spendOf({records,prices,media,range}){
+export function spendOf({media,range}){
  const result=new Map();
- const entry=account=>{let item=result.get(account);if(!item){item={languageFen:0,imageFen:0,videoFen:0,totalFen:0,unpriced:0};result.set(account,item);}return item;};
- for(const [account,item] of byAccount(records,prices,range)){const row=entry(account);row.languageFen=Math.round(item.yuan*100);row.unpriced+=item.unpricedRequests;}
- if(media)for(const [account,item] of media(range)){const row=entry(account);row.imageFen+=item.imageFen;row.videoFen+=item.videoFen;row.unpriced+=item.unpriced;}
- for(const row of result.values())row.totalFen=row.languageFen+row.imageFen+row.videoFen;
+ if(media)for(const [account,item] of media(range))result.set(account,{imageFen:item.imageFen,videoFen:item.videoFen,totalFen:item.imageFen+item.videoFen,unpriced:item.unpriced});
  return result;
 }
 
@@ -124,10 +121,10 @@ export function spendOf({records,prices,media,range}){
  */
 export function quotaStates({quotas,spend}){
  return [...quotas].map(([account,quota])=>{
-  const used=spend.get(account)??{languageFen:0,imageFen:0,videoFen:0,totalFen:0,unpriced:0};
+  const used=spend.get(account)??{imageFen:0,videoFen:0,totalFen:0,unpriced:0};
   const ratio=quota.fen===0?(used.totalFen>0?1:0):used.totalFen/quota.fen;
   const step=[...STEPS].reverse().find(value=>ratio*100>=value)??0;
-  return {account,quotaFen:quota.fen,source:quota.source,usedFen:used.totalFen,step,unpriced:used.unpriced,split:{language:used.languageFen,image:used.imageFen,video:used.videoFen}};
+  return {account,quotaFen:quota.fen,source:quota.source,usedFen:used.totalFen,step,unpriced:used.unpriced,split:{image:used.imageFen,video:used.videoFen}};
  });
 }
 
@@ -151,7 +148,7 @@ export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>nul
   // The gateway shows at most 200 characters without control characters; bidirectional marks could reorder the sentence.
   const lead=String(leadNameOf(state.account)??'').replace(/[\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]/g,'').slice(0,40)||null;
   // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
-  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的额度用完了，${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
+  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的生成额度用完了，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
  }).sort((a,b)=>a.account<b.account?-1:1);
  const quotas={};
  for(const state of [...listed].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen,unpriced:state.unpriced};
@@ -173,14 +170,14 @@ export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforce
  for(const state of states){
   if(!state.step)continue;
   const main=Object.entries(state.split).sort((a,b)=>b[1]-a[1])[0]?.[0];
-  const kind={language:'语言模型',image:'生图',video:'生视频'}[main]??'模型';
+  const kind={image:'生图',video:'生视频'}[main]??'生成';
   const used=(state.unpriced?'至少 ':'')+yuanText(state.usedFen);
   const link=linkOf(state.account);
   const text=state.step===100
    ?(enforced
-    ?`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用他的语言模型、生图和生视频，主人或管理员加额度后恢复。明细：${link}`
-    :`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
-   :`${nameOf(state.account)} 本月额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
+    ?`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用生图和生视频，聊天照常；主人或管理员加额度后恢复。明细：${link}`
+    :`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
+   :`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
   const recipients=[...new Set([state.account,...leadsOf(state.account),owner])];
   for(const step of STEPS.filter(value=>value<=state.step))
    if(step===state.step)queued+=Number(insert.run(now,'quota',state.account,period,step,text,JSON.stringify(recipients),'pending').changes);
@@ -190,8 +187,8 @@ export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforce
 }
 
 /**
- * Queue the owner reminder for a person whose spend without an approval card passed the daily line. Chat calls never
- * raise a card, so all language spend counts; image and video count when the gateway marks them as without a card.
+ * Queue the owner reminder for a person whose paid generation without an approval card passed the daily line (image
+ * and video jobs the gateway marks as without a card; chat is not charged and never counts).
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{daily:Map<string,number>,limitFen?:number,nameOf:(id:string)=>string,owner:string,link:string,now:number}} input Today's no-card spend per person in fen.
  * @returns {number} Reminders queued.

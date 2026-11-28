@@ -17,13 +17,15 @@ import {dayStart} from './export.mjs';
 /** Ranges of the usage pages. */
 export const USAGE_RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'month',label:'本月'},{id:'last',label:'上月'}];
 const fail=(code,status)=>Object.assign(Error(code),{status});
-const toFen=yuan=>Math.round(yuan*100);
 const rangeFor=(id,now)=>id==='today'?rangeOf('today',now):spendRangeOf(id,now);
 const chosen=(value,list,fallback)=>list.some(item=>item.id===value)?value:fallback;
 
-function languagePeople(db,prices,range,accountIds){
+// Chat is not charged (owner 11-28): it is counted in tokens; money is paid generation only.
+const totalTokens=tokens=>tokens.input+tokens.output;
+const noMedia=()=>({imageFen:0,videoFen:0,images:0,videos:0,unpriced:0});
+function chatPeople(db,prices,range,accountIds){
  const result=new Map();
- for(const [account,item] of byAccount(db,prices,{...range,accountIds}))result.set(account,{languageFen:toFen(item.yuan),requests:item.requests,unpriced:item.unpricedRequests});
+ for(const [account,item] of byAccount(db,prices,{...range,accountIds}))result.set(account,{tokens:item.tokens,calls:item.requests});
  return result;
 }
 
@@ -31,31 +33,29 @@ function languagePeople(db,prices,range,accountIds){
  * The usage overview for owners, administrators and leads (a lead sees their members only).
  * @param {object} ctx Request context: records, prices, scope, names, now.
  * @param {URLSearchParams} params `range` today|7d|month|last, `kind` all|language|image|video.
- * @returns {object} Totals, daily series, people and models.
+ * @returns {object} Totals, daily series, people and models: chat in tokens (input plus output), paid generation in fen.
  */
 export function usageData(ctx,params){
  if(ctx.scope.role==='member')throw fail('own_page_only',403);
  const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),kind=['all','language','image','video'].includes(params.get('kind'))?params.get('kind'):'all';
  const span=rangeFor(range,ctx.now),accountIds=accountFilter(ctx.scope);
- const language=summary(db,ctx.prices,{...span,accountIds});
+ const chat=summary(db,ctx.prices,{...span,accountIds});
  const media=new Map([...mediaByAccount(db,span)].filter(([account])=>canSee(ctx.scope,account)));
- const people=languagePeople(db,ctx.prices,span,accountIds);
- for(const [account,item] of media){const entry=people.get(account)??{languageFen:0,requests:0,unpriced:0};entry.media=item;people.set(account,entry);}
+ const people=chatPeople(db,ctx.prices,span,accountIds);
+ for(const [account,item] of media){const entry=people.get(account)??{tokens:{input:0,output:0,cacheRead:0},calls:0};entry.media=item;people.set(account,entry);}
  const wanted=id=>kind==='all'||kind===id;
  const rows=[...people].map(([account,item])=>{
-  const split={language:wanted('language')?item.languageFen:0,image:wanted('image')?item.media?.imageFen??0:0,video:wanted('video')?item.media?.videoFen??0:0};
-  return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),split,totalFen:split.language+split.image+split.video,
-   requests:item.requests+(item.media?(item.media.images+item.media.videos):0),unpriced:item.unpriced+(item.media?.unpriced??0)};
- }).filter(row=>row.totalFen>0||row.requests>0).sort((a,b)=>b.totalFen-a.totalFen||b.requests-a.requests);
- const models=[...(wanted('language')?byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,fen:toFen(item.yuan),count:item.requests,unit:'次',unpriced:item.unpricedRequests})):[]),
-  ...mediaByModel(db,{...span,accountIds}).filter(item=>wanted(item.kind))].sort((a,b)=>b.fen-a.fen||b.count-a.count);
- const mediaTotals=[...media.values()].reduce((sum,item)=>({imageFen:sum.imageFen+item.imageFen,videoFen:sum.videoFen+item.videoFen,images:sum.images+item.images,videos:sum.videos+item.videos,unpriced:sum.unpriced+item.unpriced}),{imageFen:0,videoFen:0,images:0,videos:0,unpriced:0});
- const languageFen=toFen(language.cost.yuan);
- const totals={languageFen,languageCalls:language.requests,...mediaTotals,unpriced:language.cost.unpricedRequests+mediaTotals.unpriced,
-  totalFen:(wanted('language')?languageFen:0)+(wanted('image')?mediaTotals.imageFen:0)+(wanted('video')?mediaTotals.videoFen:0)};
+  const m=item.media??noMedia(),split={image:wanted('image')?m.imageFen:0,video:wanted('video')?m.videoFen:0};
+  return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),split,totalFen:split.image+split.video,
+   tokens:wanted('language')?totalTokens(item.tokens):0,calls:item.calls,images:m.images,videos:m.videos,unpriced:m.unpriced};
+ }).filter(row=>row.totalFen>0||row.tokens>0||row.images+row.videos>0).sort(kind==='language'?(a,b)=>b.tokens-a.tokens:(a,b)=>b.totalFen-a.totalFen||b.tokens-a.tokens);
+ const models=[...(wanted('language')?byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,tokens:totalTokens(item.tokens),count:item.requests,unit:'次'})):[]),
+  ...mediaByModel(db,{...span,accountIds}).filter(item=>wanted(item.kind))].sort((a,b)=>(b.fen??0)-(a.fen??0)||(b.tokens??0)-(a.tokens??0)||b.count-a.count);
+ const mediaTotals=[...media.values()].reduce((sum,item)=>({imageFen:sum.imageFen+item.imageFen,videoFen:sum.videoFen+item.videoFen,images:sum.images+item.images,videos:sum.videos+item.videos,unpriced:sum.unpriced+item.unpriced}),noMedia());
+ const totals={tokens:chat.tokens,chatCalls:chat.requests,...mediaTotals,totalFen:(wanted('image')?mediaTotals.imageFen:0)+(wanted('video')?mediaTotals.videoFen:0)};
  const daily=mediaDaily(db,{...span,accountIds});
- const series=dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,language:toFen(item.yuan),image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0}));
- return {range,ranges:USAGE_RANGES,kind,totals,series,people:rows,models,mediaConnected:generationsConnected(db),coverage:null,priceVersion:ctx.prices.version,exportedAt:exportedAt(db)};
+ const series=dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0}));
+ return {range,ranges:USAGE_RANGES,kind,totals,series,people:rows,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
 }
 
 /**
@@ -68,15 +68,15 @@ export function personData(ctx,params){
  const id=params.get('id')||ctx.me.id;
  if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
  const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),span=rangeFor(range,ctx.now),accountIds=[id];
- const language=summary(db,ctx.prices,{...span,accountIds}),media=mediaByAccount(db,span).get(id)??{imageFen:0,videoFen:0,images:0,videos:0,unpriced:0};
- const {states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:db,prices:ctx.prices,now:ctx.now});
+ const chat=summary(db,ctx.prices,{...span,accountIds}),media=mediaByAccount(db,span).get(id)??noMedia();
+ const {states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:db,now:ctx.now});
  const own=states.find(item=>item.account===id)??null;
  const daily=mediaDaily(db,{...span,accountIds});
  return {person:{id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)},range,ranges:USAGE_RANGES,
-  totals:{languageFen:toFen(language.cost.yuan),languageCalls:language.requests,...media,unpriced:language.cost.unpricedRequests+media.unpriced},
+  totals:{tokens:chat.tokens,chatCalls:chat.requests,...media},
   quota:own?{quotaFen:own.quotaFen,usedFen:own.usedFen,step:own.step,unpriced:own.unpriced,monthSpendFen:spend.get(id)?.totalFen??0}:null,
-  series:dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,language:toFen(item.yuan),image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0})),
-  models:[...byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,fen:toFen(item.yuan),count:item.requests,unit:'次',unpriced:item.unpricedRequests})),...mediaByModel(db,{...span,accountIds})].sort((a,b)=>b.fen-a.fen),
+  series:dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0})),
+  models:[...byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,tokens:totalTokens(item.tokens),count:item.requests,unit:'次'})),...mediaByModel(db,{...span,accountIds})].sort((a,b)=>(b.fen??0)-(a.fen??0)||(b.tokens??0)-(a.tokens??0)),
   mediaConnected:generationsConnected(db)};
 }
 
@@ -106,7 +106,7 @@ export function recordsData(ctx,params,{limit}){
  */
 export function quotaData(ctx){
  if(!manages(ctx.scope))throw fail('administrator_required',403);
- const db=ctx.records(),{states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:db,prices:ctx.prices,now:ctx.now});
+ const db=ctx.records(),{states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:db,now:ctx.now});
  const byAccountState=new Map(states.map(item=>[item.account,item]));
  const own=new Map(ctx.state.prepare('SELECT account,monthly_fen FROM quotas').all().map(row=>[row.account,Number(row.monthly_fen)]));
  const accounts=new Set([...ctx.names.members.filter(member=>!member.disabled).map(member=>member.id),...states.map(item=>item.account),...spend.keys()]);
@@ -121,10 +121,10 @@ export function quotaData(ctx){
  const leads=[...ctx.leads].map(([lead,members])=>({account:lead,name:ctx.names.nameOf(lead),members:members.size,
   departments:[...assigned.filter(item=>item.lead===lead).map(item=>({id:item.department,name:departmentName.get(item.department)??item.department,source:'department'})),
    ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
- const today=summary(db,ctx.prices,{...rangeOf('today',ctx.now),accountIds:null}),todayMedia=[...mediaByAccount(db,{from:dayStart(ctx.now),to:ctx.now+1}).values()];
+ const todayMedia=[...mediaByAccount(db,{from:dayStart(ctx.now),to:ctx.now+1}).values()];
  const month=[...spend.values()];
  const history=changes(ctx.state,{kinds:['quota','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor,text:changeText(item,ctx.names,departmentName)}));
- return {today:{totalFen:toFen(today.cost.yuan)+todayMedia.reduce((sum,item)=>sum+item.imageFen+item.videoFen,0),unpriced:today.cost.unpricedRequests},
+ return {today:{totalFen:todayMedia.reduce((sum,item)=>sum+item.imageFen+item.videoFen,0),unpriced:todayMedia.reduce((sum,item)=>sum+item.unpriced,0)},
   month:{totalFen:month.reduce((sum,item)=>sum+item.totalFen,0),unpriced:month.reduce((sum,item)=>sum+item.unpriced,0)},rows,departments:ctx.names.departmentOptions,defaults,leads,
   people:ctx.names.members.filter(member=>!member.disabled).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
   notices:recentNotices(ctx.state,{limit:30}),history,enforced:ctx.config.quotaEnforced};
@@ -132,7 +132,7 @@ export function quotaData(ctx){
 
 function changeText(item,names,departmentName){
  const amount=value=>value?.fen===undefined||value?.fen===null?'不限':'¥'+(value.fen/100).toLocaleString('en-US');
- if(item.kind==='quota')return `${names.nameOf(item.subject)} 的本月额度：${amount(item.before)} → ${amount(item.after)}`;
+ if(item.kind==='quota')return `${names.nameOf(item.subject)} 的本月生成额度：${amount(item.before)} → ${amount(item.after)}`;
  if(item.kind==='quota-department')return `部门「${departmentName.get(item.subject)??item.subject}」每人额度：${amount(item.before)} → ${amount(item.after)}`;
  if(item.kind==='lead'){const dep=item.after?.department??item.before?.department;return `${names.nameOf(item.subject)} ${item.after?'开始':'不再'}看「${departmentName.get(dep)??dep}」的人`;}
  return item.kind;

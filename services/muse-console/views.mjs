@@ -1,5 +1,4 @@
-/** Ranges, filters, names and rankings shared by the console's pages and its JSON answers. */
-import {byAccount,byModel} from './records.mjs';
+/** Ranges, filters and names shared by the console's pages and its JSON answers. */
 import {dayStart} from './export.mjs';
 
 /** Milliseconds in one day. */
@@ -63,28 +62,4 @@ export function directory(organization){
  return {members,nameOf:id=>names.get(id)??'账号 '+String(id).slice(0,8),departmentOf:id=>departments.get(id)??'—',
   departmentOptions:(organization?.organization?.departments??[]).map(item=>[item.id,item.name]),
   membersOf:department=>members.filter(member=>(member.departmentPaths??[]).some(path=>path.some(node=>node.id===department))).map(member=>member.id)};
-}
-
-/**
- * Spend ranked by department, person or model, largest first.
- * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {object} prices Price lookup.
- * @param {{from:number,to:number}} range Range widened to the start of `from`'s day.
- * @param {'department'|'person'|'model'} group Ranked dimension.
- * @param {ReturnType<typeof directory>} org Names and departments.
- * @returns {Array<{key:string,label:string,sub:string,requests:number,yuan:number}>} Ranked rows.
- */
-export function ranking(db,prices,range,group,org){
- let rows;
- if(group==='model')rows=byModel(db,prices,range).map(item=>({key:item.provider+'/'+item.model,label:item.model,sub:item.provider+(item.unpricedRequests?' · 未定价':''),requests:item.requests,yuan:item.yuan}));
- else{
-  const perAccount=byAccount(db,prices,range);
-  if(group==='person')rows=[...perAccount].map(([key,item])=>({key,label:org.nameOf(key),sub:org.departmentOf(key),requests:item.requests,yuan:item.yuan}));
-  else{
-   const grouped=new Map();
-   for(const [key,item] of perAccount){const label=org.departmentOf(key),entry=grouped.get(label)??{key:label,label,people:0,requests:0,yuan:0};entry.people++;entry.requests+=item.requests;entry.yuan+=item.yuan;grouped.set(label,entry);}
-   rows=[...grouped.values()].map(item=>({...item,sub:item.people+' 人'}));
-  }
- }
- return rows.sort((a,b)=>b.yuan-a.yuan||b.requests-a.requests);
 }

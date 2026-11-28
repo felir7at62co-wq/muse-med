@@ -150,3 +150,17 @@ test('connector calls follow the usage rule: own calls, a lead\'s members, admin
  const off=await serve();
  try{assert.equal((await off.api('tok-own','connector-calls')).status,404);}finally{await off.close();}
 });
+
+test('chat is counted in tokens, never money; money and quota are paid generation only',async()=>{
+ const app=await serve();
+ try{
+  const usage=await (await app.api('tok-own','usage?range=today')).json();
+  assert.equal(usage.totals.languageFen,undefined);assert.deepEqual(Object.keys(usage.totals.tokens).sort(),['cacheRead','input','output']);
+  assert.equal(usage.totals.totalFen,usage.totals.imageFen+usage.totals.videoFen,'the money total is images and video only');
+  assert.ok(usage.models.filter(item=>item.kind==='language').every(item=>item.fen===undefined&&typeof item.tokens==='number'));
+  const person=await (await app.api('tok-c','person')).json();
+  assert.equal(person.totals.languageFen,undefined);assert.ok('tokens' in person.totals);
+  const records=await (await app.api('tok-own','records')).json();
+  assert.ok(records.rows.every(row=>row.yuan===null),'record rows carry no money');
+ }finally{await app.close();}
+});
