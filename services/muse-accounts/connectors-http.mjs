@@ -45,13 +45,14 @@ export function resolveConnectorOptions(env,accountsDir){
  * A connector whose base is not `https:` never sends a token unless `plaintextAllowed` names it (the owner-approved
  * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
  * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
- *  `plaintextAllowed` connectors, bounds from resolveConnectorOptions, optional `now`.
+ *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), bounds from
+ *  resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),
+ return {store,upstreams,secure,creates,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
   rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
@@ -115,10 +116,12 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    send(200,{connectors:store.states(account)});return true;
   }
   // 剧壳 upload control calls (create, presign, register, multipart) live in their own module and go through use().
-  if(await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable??=new Map(),account,now}))return true;
+  if(await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable,creates:connectors.creates,account,now}))return true;
   const connector=parts[0];
   if(parts.length===2&&parts[1]==='token'&&CONNECTORS.includes(connector)){
-   if(req.method==='DELETE'){send(200,store.remove(account,connector));return true;}
+   // A 剧壳 can_manage yes belongs to the token that earned it.
+   const forgetManageable=()=>{for(const key of connectors.manageable.keys())if(key.startsWith(account+'|'))connectors.manageable.delete(key);};
+   if(req.method==='DELETE'){const view=store.remove(account,connector);forgetManageable();send(200,view);return true;}
    if(req.method!=='PUT'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>16384){fail(400,'invalid_request');return true;}chunks.push(chunk);}
    let token;try{token=JSON.parse(Buffer.concat(chunks).toString('utf8')).token;}catch(error){token=undefined;}
@@ -134,6 +137,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    }
    if(!live()){res.destroy();return true;}
    const view=store.save(account,connector,token,{state,reason});
+   forgetManageable();
    record(connector,'token-test',{},started,result,{bytes});
    send(200,view);return true;
   }

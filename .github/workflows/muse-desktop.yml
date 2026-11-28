@@ -111,6 +111,10 @@ jobs:
         run: node --test services/muse-accounts/voice-slots.test.mjs
       - name: Check 剧壳 import
         run: node --test services/muse-accounts/shell-import.test.mjs
+      - name: Check the feedback processor
+        run: node --test services/muse-accounts/feedback-processor.test.mjs
+      - name: Check connector reads and 剧壳 uploads
+        run: node --test services/muse-accounts/connectors.test.mjs services/muse-accounts/connectors-shell-write.test.mjs
       - name: Build Host peers for plugin packaging
         run: pnpm run build:lib:host
       - name: Check built-in Bot memory, shutdown and packaging policy
