@@ -560,6 +560,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
   })
   const videoReadFailures = new WeakMap<Agent, string>()
+  /** The last returned-draft read failure already shown, so a still-broken file is not announced every turn. */
+  const revisionReadFailures = new WeakMap<Agent, string>()
   const guidanceNotices = new WeakMap<Agent, string>()
   ctx.tools.register(defineTool({
     name: 'manuscript_revision',
@@ -685,15 +687,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         `保留批注未能完整读取：${error instanceof Error ? error.message : String(error)}。不能声称已核对批注；可用 notes 明确本轮原稿，或如实说明尚未核实。`, '文稿批注读取未完成')] }
     }
     let refreshed: ManuscriptRevisionNotice | undefined
-    try { refreshed = await revisions.refresh(cwd, agent.id, signal) }
-    catch (error) {
+    let repeatedReadFailure = false
+    try {
+      refreshed = await revisions.refresh(cwd, agent.id, signal)
+      revisionReadFailures.delete(agent)
+    } catch (error) {
       signal.throwIfAborted()
-      refreshed = { text: `返稿差异未能读取：${error instanceof Error ? error.message : String(error)}。以用户最新稿为准；本提示不阻止继续处理。` }
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/。$/u, '')
+      const failure = `返稿差异未能读取：${reason}。以用户最新稿为准；本提示不阻止继续处理。`
+      // A file that stays unreadable produces the same failure every turn; say it once.
+      repeatedReadFailure = revisionReadFailures.get(agent) === failure
+      if (!repeatedReadFailure) refreshed = { text: failure }
+      revisionReadFailures.set(agent, failure)
     }
     const text = refreshed?.reference !== undefined && inContext(refreshed.text) ? refreshed.reference : refreshed?.text
     const refinement = messages.some(message => message.source.kind === 'user' && message.content.some(block => block.type === 'text'
       && /精修|润色|改稿|改过|用户修改|refin(?:e|ement)|polish/iu.test(block.text)))
-    const notice = text ?? (refinement ? '本轮涉及文稿精修。若用户自行改过或重新上传文稿，先用 manuscript_revision.compare 关联实际上一稿与最新返稿，查看并保留用户增删改；不要从旧稿恢复。没有基线应说明无法逐处识别，向用户索取上一稿或以最新返稿为准，不声称已完成对比。' : undefined)
+    const notice = repeatedReadFailure ? undefined
+      : text ?? (refinement ? '本轮涉及文稿精修。若用户自行改过或重新上传文稿，先用 manuscript_revision.compare 关联实际上一稿与最新返稿，查看并保留用户增删改；不要从旧稿恢复。没有基线应说明无法逐处识别，向用户索取上一稿或以最新返稿为准，不声称已完成对比。' : undefined)
     return notice === undefined ? entered : { ...entered, messages: [...entered.messages, context(notice)] }
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {

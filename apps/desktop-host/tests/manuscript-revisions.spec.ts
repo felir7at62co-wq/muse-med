@@ -521,6 +521,31 @@ it('keeps the other baselines when one delivered file cannot be read as a manusc
   expect(ledger.baselines.map(entry => entry.path).toSorted()).toEqual(outcome.saved.toSorted())
 })
 
+it('reports one unreadable returned baseline once instead of on every turn', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await writeFile(join(f.root, 'baseline.md'), new Uint8Array([0xe7, 0xac, 0xac, 0xff, 0xfe]))
+  const modelSelection = f.agent.model.current()
+  if (modelSelection === undefined) throw new Error('Manuscript fixture did not configure its model selection')
+  const step = async (turn: number) => {
+    const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续。' }] })
+    const result = await agentEvents(f.ctx, f.agent).waterfall('agent/pre-step', {
+      messages: [message], turn, step: 1, signal, modelSelection,
+    }, async () => ({ kind: 'enter' as const, messages: [message] }))
+    if (result.kind !== 'enter') throw Error('Expected admitted step')
+    return result
+  }
+  const first = await step(1)
+  expect(JSON.stringify(first.messages.at(-1))).toContain('返稿差异未能读取：MANUSCRIPT_INVALID_TEXT')
+  expect(JSON.stringify(first.messages.at(-1))).not.toContain('上文已有')
+  const repeated = await step(2)
+  expect(JSON.stringify(repeated.messages)).not.toContain('返稿差异未能读取')
+  await writeFile(join(f.root, 'baseline.md'), returned)
+  const restored = await step(3)
+  expect(JSON.stringify(restored.messages.at(-1))).toContain('甲：证据就在这里，别再骗我。')
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })
