@@ -392,6 +392,20 @@ it('measures transcript coverage through the registered tool without creating a 
   await expect(readFile(join(f.root, '.muse', 'manuscript-revisions', 'ledger.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('keeps an unknown ledger field instead of failing every later delivery', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const archive = [{ at: '2026-11-01', path: '第1集.md' }]
+  await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines: [], reviews: {}, archive }))
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toBeUndefined()
+  const ledger = z.object({ baselines: z.array(z.unknown()), archive: z.array(z.unknown()) })
+    .parse(JSON.parse(await readFile(ledgerPath, 'utf8')))
+  expect(ledger.archive).toEqual(archive)
+  expect(ledger.baselines).toHaveLength(1)
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })

@@ -178,8 +178,9 @@ const documentSchema = z.strictObject({ path: z.string(), sha256: z.string().reg
 const reviewSchema = z.strictObject({ baseline: documentSchema, revised: documentSchema,
   origin: z.enum(['returned-file', 'external-change']),
   allowed: z.array(z.strictObject({ changeId: z.string(), messageId: z.string(), quote: z.string() })) })
-const ledgerSchema = z.strictObject({ version: z.literal(1), baselines: z.array(documentSchema.extend({ session: z.string() })),
-  reviews: z.record(z.string(), reviewSchema) })
+const ledgerSchema = z.object({ version: z.literal(1),
+  baselines: z.array(documentSchema.extend({ session: z.string() }).catchall(z.unknown())),
+  reviews: z.record(z.string(), reviewSchema) }).catchall(z.unknown())
 type Ledger = z.infer<typeof ledgerSchema>
 type Review = z.infer<typeof reviewSchema>
 
