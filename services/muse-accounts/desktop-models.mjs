@@ -65,7 +65,7 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,quotaStop}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -91,9 +91,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
   try{
    if(usageLedger)try{usageTicket=await usageLedger.begin({accountId:session.id,requestId:metadata.serverRequestId,clientRequestId:validatedModelClientId(req.headers?.['x-muse-client-request-id']),channel:'desktop-relay',route});}
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
-   // The person's quota stop is checked before the body is read and before any supplier call; a failing list never blocks.
-   let stopped=null;try{stopped=await quotaStop?.check(session.id)??null;}catch(error){void error;stopped=null;}
-   if(stopped){fail(402,stopped.reason,{},'quota_exhausted');return;}
+   // Chat is unlimited for every account (owner 2026-11-28); the quota stop list guards paid generation only.
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>24*1024*1024){fail(413,'上下文过大');return;}chunks.push(chunk);}
    metadata.ingress(size,true);
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}

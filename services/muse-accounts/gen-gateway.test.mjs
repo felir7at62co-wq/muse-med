@@ -22,17 +22,12 @@ async function start(t,options){
 }
 const chat=(base,token)=>fetch(base+'/api/desktop-models/studio/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,origin,'content-type':'application/json'},body:JSON.stringify({model:'writer',messages:[{role:'user',content:'hi'}]})});
 
-test('the Desktop relay refuses a stopped account with 402 quota_exhausted before calling the supplier',async t=>{
+test('chat is unlimited: an account on the quota stop list still reaches the supplier through the Desktop relay',async t=>{
  let forwarded=0;
- const quotaStop={check:async id=>{const account=stopped.get(id);return account?{reason:'你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度'}:null;}},stopped=new Map();
- const {base,store,login}=await start(t,{quotaStop,modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
+ const {base,login}=await start(t,{modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
  const blocked=await login('blocked'),editor=await login('editor');
- stopped.set(store.list().find(account=>account.username==='blocked').id,true);
- const refused=await chat(base,blocked);
- assert.equal(refused.status,402);
- assert.deepEqual(await refused.json(),{error:{code:'quota_exhausted',message:'你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度'}});
- assert.equal(forwarded,0);
- assert.equal((await chat(base,editor)).status,200);assert.equal(forwarded,1);
+ assert.equal((await chat(base,blocked)).status,200);assert.equal(forwarded,1);
+ assert.equal((await chat(base,editor)).status,200);assert.equal(forwarded,2);
  const providers=await fetch(base+'/api/desktop-models/providers',{headers:{authorization:'Bearer '+blocked}});
  assert.equal(providers.status,200,'reading the catalog is not a paid request');
 });
