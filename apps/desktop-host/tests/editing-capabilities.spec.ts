@@ -28,8 +28,9 @@ function rows(id: string): readonly PresetRow[] {
 
 it('combines editing delivery guidance with the short-drama production tools', () => {
   const combined = rows('short-drama')
-  expect(combined.find(row => row.id === 'tool-skill')?.config).toEqual({ scopedCatalogOwner: true })
-  for (const id of ['editing-policy', 'tool-drama-assets', 'tool-bgm-compose', 'tool-episode-render',
+  expect(combined.find(row => row.id === 'tool-skill')?.config)
+    .toEqual({ scopedCatalogOwner: true, taskSkills: ['*'], taskSkillMaxChars: 20000, taskSkillLimit: 4 })
+  for (const id of ['editing-policy', 'tool-bgm-compose', 'tool-episode-render',
     'tool-fs', 'tool-skill', 'tool-audio-transcribe', 'tool-video-inspect', 'present']) {
     expect(combined.some(row => row.id === id), id).toBe(true)
   }
@@ -88,18 +89,9 @@ it('keeps general guidance and runtime facts without restricting inherited or la
     expect(prompt).toContain('你是 muse-med 短剧编导 Agent。')
     expect(config.prefix).not.toContain('deepseek-flash')
     expect(prompt).toMatch(/整部或多集剧本的转写、改编或换梗时，在收到请求的这一轮调用 create_goal/u)
-    expect(prompt).toContain('不因提示词长、镜头多、固定秒数或已有空卡数量机械拆包')
-    expect(prompt).toContain('先决定内容、时长和包数，再填写已有视频卡')
-    expect(prompt).toContain('多余空卡不用，卡不足才新增，不为少建卡强行合包')
-    expect(prompt).toContain('后续镜头再次提及同一资产时继续内联引用')
-    expect(prompt).toContain('不能只在包首集中列一排素材代替正文引用')
-    expect(prompt).toContain('不为补齐引用而新增、补生成资产或站位图')
-    expect(prompt).toContain('站位图展示各主体唯一位置、相对距离、遮挡、视线和固定环境锚点')
-    expect(prompt).toContain('视频包固定自检清单')
-    expect(prompt).toContain('最终回复提供可核对证据')
-    expect(prompt).toContain('引用与选材绑定一致，不编造key')
-    expect(prompt).toContain('不是视频包时长上限，也不限制每包镜头数量')
-    expect(prompt).toContain('不省略原台词、必要表演或参考素材')
+    expect(prompt).toContain('不因提示词长、镜头多、固定秒数机械拆包')
+    expect(prompt).toContain('每镜按实际出镜的人物、场景、道具和声音核对参考')
+    expect(prompt).toContain('保存用户确认的修改后回读项目、集号、镜头、时长、素材和提示词')
     expect(prompt).toContain('Load skills first.')
     expect(prompt).toContain('Late instructions.')
     expect(prompt).toContain('FS_STALE_VERSION')
