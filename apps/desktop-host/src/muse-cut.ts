@@ -30,7 +30,7 @@ import { buildExportPlan, runExport } from './muse-cut-export.ts'
 import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
 import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
-import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject } from './muse-cut-files.ts'
+import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from './muse-cut-files.ts'
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 
@@ -344,10 +344,11 @@ export function registerCard(scope: CardScope, config: Config): void {
     const path = cutFilePath(project, checked.episode)
     const before = saving.get(path) ?? Promise.resolve()
     const work = before.catch(() => undefined).then(async () => {
+      // Only the project's own files are looked at: the card names the files, and the marks go back to it with the episodes.
       const sources: Record<string, string> = {}
       for (const file of new Set(checked.segments.map(segment => segment.src))) {
-        const key = await fingerprintOf(file).catch(() => undefined)
-        if (key !== undefined) sources[file] = key
+        const mark = await projectFingerprint(project, file)
+        if (mark.kind === 'file') sources[file] = mark.key
       }
       return await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
     })

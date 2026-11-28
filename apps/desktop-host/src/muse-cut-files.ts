@@ -16,8 +16,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 /** Turns the failure of a file that is not there into `undefined`; any other failure is thrown again. */
@@ -47,13 +47,27 @@ export async function refuseLinks(root: string, path: string): Promise<void> {
 }
 
 /**
- * A short mark of a file's content, to see later that it changed: its size and its time.
- * @param path - The file.
- * @returns `size:time`, or `undefined` when the file is not there.
+ * What a file named by a cut is, seen from the project: a file of the project with its fingerprint (its size and time, to see later that
+ * it changed), a missing one, or something the host does not look at.
  */
-export async function fingerprintOf(path: string): Promise<string | undefined> {
-  const info = await stat(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
-  return info === undefined ? undefined : `${String(info.size)}:${String(Math.round(info.mtimeMs))}`
+export type ProjectFileMark = { readonly kind: 'file'; readonly key: string } | { readonly kind: 'missing' } | { readonly kind: 'outside' }
+
+/**
+ * The fingerprint of a file a cut names, looked at only when it lies in the project. The path comes from `cut.json` or from the card,
+ * so the host never looks at a file outside the project for it: no size or time of such a file can reach the card.
+ * @param project - The real path of the project.
+ * @param path - The file as the cut names it.
+ * @returns The fingerprint of a regular file in the project, `missing` for a path in the project with nothing there, else `outside`
+ *   (a relative path, a path outside the project, or a link from the project to a place outside it).
+ */
+export async function projectFingerprint(project: string, path: string): Promise<ProjectFileMark> {
+  if (!isAbsolute(path) || !isInside(project, resolve(path))) return { kind: 'outside' }
+  const real = await realpath(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
+  if (real === undefined) return { kind: 'missing' }
+  if (!isInside(project, real)) return { kind: 'outside' }
+  const info = await stat(real)
+  if (!info.isFile()) return { kind: 'outside' }
+  return { kind: 'file', key: `${String(info.size)}:${String(Math.round(info.mtimeMs))}` }
 }
 
 /**

@@ -11,7 +11,7 @@
  */
 import { lstat, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
+import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
 import { isStopOrTimeout, runMedia, type RunBounds } from './muse-cut-run.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
@@ -294,14 +294,16 @@ export async function addVersion(project: string, episode: number, segment: stri
 }
 
 /**
- * The videos a saved cut reads that changed since it was saved.
+ * The videos a saved cut reads that changed since it was saved. Only files of the project are looked at: `cut.json` can name any path.
+ * @param project - The real path of the project.
  * @param cut - The saved cut; one saved before sources were kept has no list and nothing is reported.
- * @returns The files whose size or time differ from the saved ones, or that are gone.
+ * @returns The files of the project whose size or time differ from the saved ones, or that are gone.
  */
-export async function staleSources(cut: CutState | undefined): Promise<string[]> {
+export async function staleSources(project: string, cut: CutState | undefined): Promise<string[]> {
   const stale: string[] = []
   for (const [file, key] of Object.entries(cut?.sources ?? {})) {
-    if (await fingerprintOf(file) !== key) stale.push(file)
+    const mark = await projectFingerprint(project, file)
+    if (mark.kind === 'missing' || (mark.kind === 'file' && mark.key !== key)) stale.push(file)
   }
   return stale
 }
@@ -332,7 +334,7 @@ export async function listEpisodes(project: string, maker?: SourceMaker, signal?
       const videos = await shotVideos(project, number, clips)
       const source = maker === undefined ? undefined : await ensureSource(project, number, videos, maker)
       const cut = await loadCut(cutFilePath(project, number))
-      const stale = await staleSources(cut)
+      const stale = await staleSources(project, cut)
       episodes.push({
         number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut, versions: await readVersions(project, number),
         ...stale.length === 0 ? {} : { stale },

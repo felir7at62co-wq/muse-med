@@ -468,6 +468,37 @@ it('a save names the revision it started from: an old card cannot overwrite a ne
   expect(revisions.toSorted()).toEqual([4, 5, 6])
 })
 
+it('never looks at a file outside the project for a cut: no size or time of it is kept, sent or compared', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'secret.mp4'), 'twelve bytes')
+  await symlink(join(outside, 'secret.mp4'), join(real, 'link.mp4'))
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 4_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path }, root)
+  const segment = (id: string, src: string) => ({
+    id, segment: id, src, srcInMs: 0, srcOutMs: 1000, episodeFromMs: 0, startMs: 0, ms: 1000, volume: 1,
+  })
+  const cut = { ...cutOf(1), totalMs: 3000, segments: [
+    segment('seg:s1', join(real, 'e1.mp4')),
+    { ...segment('seg:s2', '/etc/hosts'), startMs: 1000 },
+    { ...segment('seg:s3', join(real, 'link.mp4')), startMs: 2000 },
+  ] }
+  expect((await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut }))).status).toBe(200)
+  // Only the project's own file has a mark in cut.json; /etc/hosts and the link out of the project have none.
+  const saved = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
+  expect(Object.keys(saved.sources ?? {})).toEqual([join(real, 'e1.mp4')])
+  // A cut.json written by hand with marks for outside files: they are not compared, so the card learns nothing of them.
+  await writeFile(cutFilePath(real, 1), JSON.stringify({ ...saved, sources: { '/etc/hosts': '1:1', [join(real, 'link.mp4')]: '1:1', [join(real, 'gone.mp4')]: '1:1' } }))
+  const listed = await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { episodes: { stale?: string[] }[] }
+  expect(listed.episodes[0]?.stale).toEqual([join(real, 'gone.mp4')])
+})
+
 it('lists a cut as stale when a video it reads changed after it was saved, and a reset puts the cut aside', async () => {
   const { root, project } = await workspace()
   const real = await realpath(project)
