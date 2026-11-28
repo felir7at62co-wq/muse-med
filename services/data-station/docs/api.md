@@ -105,10 +105,30 @@
 | 方法与路径 | 内容 |
 |---|---|
 | `GET /api/douyin/status` | `{ enabled }`：本部署能否搜索抖音。 |
-| `GET /api/douyin/search?type=posts\|accounts&q=&cursor=` | 一页作品（`DouyinPost`，含合集 `mix` 与红果匹配 `hongguo`）或账号（`DouyinAccount`）。`q` 为 1–100 字；`cursor` 原样传回上一页的值，`hasMore` 为假时没有下一页。 |
+| `GET /api/douyin/search?type=posts\|accounts&q=&cursor=` | 一页作品（`DouyinPost`，含合集 `mix` 与红果匹配 `hongguo`）或账号（`DouyinAccount`）。`q` 为 1–100 字；`cursor` 原样传回上一页的值，`hasMore` 为假时没有下一页。每页带 `cached`（是否来自缓存）和 `observedAt`（这一页从抖音读到的时间）。 |
 | `GET /api/douyin/mix?id=&cursor=` | 一个合集的作品，按作者排的顺序，每页 20 条。 |
 
-搜索词无效返回 400；每个成员每分钟超过 20 次或同时进行的搜索超过 4 个返回 429；DTK 的小号不可用、抖音要求验证或服务连不上返回 503；排队超过一分钟返回 504；其他上游失败返回 502。错误正文为固定中文提示，不转发上游内容。
+作品搜索、账号搜索和合集的成功页按（搜索类型、规范化后的搜索词或合集编号、翻页位置）在数据库表 `douyin_search_cache` 里保留 `MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS`（默认 24）小时：搜索词按全角半角、大小写和连续空白规范化后比较。命中缓存的请求不发往 DTK、不占整站搜索额度，但仍计入成员每分钟次数。失败的搜索不缓存。
+
+搜索词无效返回 400；每个成员每分钟超过 20 次或同时进行的搜索超过 4 个返回 429；超出整站每小时或每天额度返回 429，`code: "SEARCH_BUDGET"`；管理员暂停搜索返回 503，`code: "SEARCH_STOPPED"`；账号因抖音要求验证而暂停返回 503，`code: "SEARCH_PAUSED"` 并带 `resumeAt`（几点恢复），这一次不会换账号重试；DTK 连不上返回 503；排队超过一分钟返回 504；其他上游失败返回 502。错误正文为固定中文提示 `error`，不转发上游内容。
+
+### Muse 桌面端
+
+桌面端 Muse 用成员自己的账号令牌（`X-Muse-Account-Token`）读同样的搜索，规则与网页接口相同：`GET /api/muse-client/douyin/status` 和 `GET /api/muse-client/douyin/search?type=&q=&cursor=`。这些路由只在 Muse 登录方式（`muse-session`）下注册，拒绝带 `Origin` 的浏览器请求，计入同一份成员每分钟次数和整站额度。
+
+## 抖音账号管理
+
+仅管理员可用（成员 403）。数据站管理一个抖音搜索账号：账号是 DTK 身份池里的身份，数据站只保存身份编号、备注、暂停时间和最近一次登录检查，不保存 cookie。字段见 `src/shared/douyin-accounts.ts`。写请求须来自页面同源并使用 JSON。
+
+| 方法与路径 | 内容 |
+|---|---|
+| `GET /api/admin/douyin-identity` | 账号状态（`DouyinIdentityList`）：登记了的账号及其状态、没有登记时 DTK 自带轮换的暂停时间、能否管理（`manageable`）和验证后的暂停分钟数 |
+| `POST /api/admin/douyin-identity` | `{ "cookie": "…", "userAgent": "Mozilla/…", "label": "抖音搜索小号" }`，`userAgent` 和 `label` 可省略。数据站请 DTK 先预检、带登录态才保存，保存为保留身份（只服务点名它的请求）；201 返回新状态和 `added: { id, expiresAt }`。再登记一次会替换原来的账号。cookie 和 user-agent 可带 `cookie:` / `user-agent:` 前缀 |
+| `POST /api/admin/douyin-identity/resume` | 提前解除暂停：登记了账号时解除它，否则解除 DTK 自带轮换的暂停 |
+| `POST /api/admin/douyin-identity/check` | 请 DTK 检查这个账号的登录（最多等 90 秒），记下结果 |
+| `DELETE /api/admin/douyin-identity` | 不再用这个账号并请 DTK 删除；返回 `removed: { id, dtk: "deleted" \| "unconfirmed" }`。DTK 没有确认删除时数据站照样不再用它，页面提示运维在 DTK 控制台核对；之后搜索改用 DTK 自带轮换的账号 |
+
+cookie 至少 20 个可打印 ASCII 字符、含 `=`，最多 16384 字符；不合格或 DTK 认为没有登录态时返回 400，不保存。未配置 `MUSE_DATA_DTK_ADMIN_FILE` 时状态照常返回（`manageable: false`），登记和检查返回 503，删除只让数据站不再用它。没有登记的账号时检查返回 404。任何响应和日志都不含 cookie。
 
 ## 抖音下载到 TOS
 

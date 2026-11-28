@@ -21,11 +21,12 @@ import { readPageBootstrap, seedDisplayCache, sessionSchema } from './page-boots
 import { MetricRefreshPanel } from './MetricRefreshPanel';
 import { LvpaopaoPanel, LvpaopaoStatusBar } from './Lvpaopao';
 import { DouyinSearchPanel } from './DouyinSearchAdmin';
+import { DouyinAccountPanel } from './DouyinAccountPanel';
 import { HitBoard } from './HitBoard';
 import { DouyinSearch } from './DouyinSearch';
 import { metricsMeasuredAt } from '../shared/metrics';
 
-type View = 'overview' | 'hits' | 'bookshelf' | 'collectors';
+type View = 'overview' | 'hits' | 'bookshelf' | 'collectors' | 'douyin-accounts';
 type Notify = (text: string, error?: boolean) => void;
 type ScheduledCollector = CollectorStatus & { nextRunAt?: string | null; intervalHours?: number };
 const navigation: { id: View; label: string }[] = [
@@ -33,6 +34,7 @@ const navigation: { id: View; label: string }[] = [
   { id: 'hits', label: '储备看板' },
   { id: 'bookshelf', label: '我的书架' },
   { id: 'collectors', label: '采集管理' },
+  { id: 'douyin-accounts', label: '抖音账号' },
 ];
 const collectionLabels: Record<CollectorStatus['state'], string> = { idle: '待采集', running: '采集中', success: '已更新', failed: '采集失败', not_configured: '待接入' };
 
@@ -311,7 +313,7 @@ export function App() {
     }).catch((reason: Error) => { if (!cancelled && sequence === collectorsSequence.current) setLoadError(reason.message); });
     return () => { cancelled = true; };
   }, [version, session?.id, session?.role, acceptCollectors]);
-  useEffect(() => { if (session && session.role !== 'admin' && view === 'collectors') setView('overview'); }, [session, view]);
+  useEffect(() => { if (session && session.role !== 'admin' && (view === 'collectors' || view === 'douyin-accounts')) setView('overview'); }, [session, view]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), toast.error ? 8000 : 4000); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => {
     if (session?.role !== 'admin' || !collectors.some(item => item.state === 'running')) return;
@@ -332,19 +334,20 @@ export function App() {
   }, []);
   const platformTabs = displayCache ? <PlatformTabs platform={platform} douyin={douyin}
     onPlatform={value => { displayCache.remember(value); setPlatform(value); setDouyin(false); }} onDouyin={() => { setDouyin(true); setSearch(''); }} /> : null;
-  const visibleNavigation = navigation.filter(item => item.id !== 'collectors' || session?.role === 'admin');
+  const visibleNavigation = navigation.filter(item => !['collectors', 'douyin-accounts'].includes(item.id) || session?.role === 'admin');
   return <div className="app-shell">
     <main className="content">
       <header className="page-heading"><div><h1>数据站</h1><p>跨平台榜单、作品详情与历史趋势</p></div>{!museHeader ? <div className="account"><strong>{session?.name || '正在确认账号'}</strong><span>{session?.department ?? (session?.mode === 'server' ? '独立账号访问' : session ? '本机访问' : '连接中')}</span></div>
         : session?.department ? <div className="account" data-testid="account-department"><strong>{session.name}</strong><span>{session.department}</span></div> : null}</header>
       <nav className="view-tabs" data-testid="view-navigation" aria-label="数据站页面">{visibleNavigation.map((item) => <button key={item.id} onClick={() => changeView(item.id)} aria-current={view === item.id ? 'page' : undefined}>{item.label}</button>)}</nav>
-      {view === 'collectors' && session?.role === 'admin' ? <div className="view-heading"><p>设置更新频率，查看最近成功和下次采集时间。</p><button className="button button-outline" onClick={refresh}><RefreshCw size={14} />刷新状态</button></div> : view === 'overview' && !douyin ? <section className="data-search" aria-label="搜索作品库"><Search size={25} strokeWidth={1.65} /><input ref={searchInput} data-testid="global-search" aria-label="搜索作品" placeholder="搜索作品名、作者或关键词" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setSearch(''); }} />{search ? <button className="icon-button" aria-label="清空搜索" onClick={() => setSearch('')}><X size={21} /></button> : <kbd>⌘ K</kbd>}</section> : null}
+      {view === 'douyin-accounts' && session?.role === 'admin' ? <div className="view-heading"><p>管理搜索用的抖音小号：添加、检查登录、删除。cookie 只提交一次，不会显示。</p><button className="button button-outline" onClick={refresh}><RefreshCw size={14} />刷新状态</button></div> : view === 'collectors' && session?.role === 'admin' ? <div className="view-heading"><p>设置更新频率，查看最近成功和下次采集时间。</p><button className="button button-outline" onClick={refresh}><RefreshCw size={14} />刷新状态</button></div> : view === 'overview' && !douyin ? <section className="data-search" aria-label="搜索作品库"><Search size={25} strokeWidth={1.65} /><input ref={searchInput} data-testid="global-search" aria-label="搜索作品" placeholder="搜索作品名、作者或关键词" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setSearch(''); }} />{search ? <button className="icon-button" aria-label="清空搜索" onClick={() => setSearch('')}><X size={21} /></button> : <kbd>⌘ K</kbd>}</section> : null}
       {loadError && <div className="notice notice-error" role="alert"><Activity size={17} /><span>读取数据失败：{loadError}</span><button onClick={refresh}>重试</button></div>}
       {!session && (authError ? <Empty title="暂时无法确认账号" description={authError} action={<button className="button button-soft" onClick={() => void verifySession()}>重新确认账号</button>} /> : <Loading />)}
       {view === 'overview' && session && displayCache && (douyin ? <DouyinSearch key={displayCache.scope} openDetail={openDetail} notify={notify} tabs={platformTabs} /> : <Catalog cache={displayCache} key={`${displayCache.scope}:${platform}`} platform={platform} tabs={platformTabs} search={search} version={version} openDetail={openDetail} notify={notify} onChanged={refresh} />)}
       {view === 'hits' && session && displayCache && <HitBoard key={displayCache.scope} version={version} notify={notify} onChanged={refresh} openDetail={openDetail} />}
       {view === 'bookshelf' && session && displayCache && <Bookshelf key={displayCache.scope} version={version} onChanged={refresh} openDetail={openDetail} notify={notify} />}
       {view === 'collectors' && session?.role === 'admin' && displayCache && <Collectors key={displayCache.scope} statuses={collectors} refresh={refresh} notify={notify} />}
+      {view === 'douyin-accounts' && session?.role === 'admin' && <DouyinAccountPanel notify={notify} />}
       <footer className="page-footer"><span>Muse 数据站<span className="footer-separator">/</span>榜单 · 作品 · 趋势</span><span>数据以原平台为准 · 仅覆盖已采集范围</span></footer>
     </main>
     {detailId && session && displayCache && <Detail key={displayCache.scope} id={detailId} board={detailBoard} onClose={closeDetail} isAdmin={session?.role === 'admin'} notify={notify} onChanged={refresh} />}

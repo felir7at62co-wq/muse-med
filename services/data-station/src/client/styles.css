@@ -595,3 +595,9 @@ button.douyin-chip-hongguo:hover { background: var(--data-up-soft); filter: brig
 .lvpaopao-login figcaption { margin-top: 6px; color: var(--site-muted); font-size: 12px; }
 .lvpaopao-runs { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 13px; }
 .lvpaopao-runs th, .lvpaopao-runs td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--site-border); }
+.douyin-account .notice { margin-top: 14px; }
+.douyin-account-add { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: 10px 16px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--site-border); }
+.douyin-account-add > div { display: grid; gap: 4px; min-width: 0; }
+.douyin-account-add label { display: inline-flex; align-items: center; gap: 6px; color: var(--site-muted); font-size: 12px; }
+.douyin-account-add input { width: 100%; min-width: 0; min-height: 36px; padding: 6px 10px; }
+@media (max-width: 860px) { .douyin-account-add { grid-template-columns: 1fr; } }

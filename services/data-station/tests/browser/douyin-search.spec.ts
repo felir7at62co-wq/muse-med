@@ -24,14 +24,14 @@ async function fixture(page: Page, options: { enabled?: boolean } = {}) {
       searches.push(url.search);
       const q = url.searchParams.get('q');
       if (q === '太快') return json({ error: '一分钟内搜索太多次了，请稍等一会儿再试' }, 429);
-      if (url.searchParams.get('type') === 'accounts') return json({ items: [account], cursor: null, hasMore: false } satisfies DouyinPage<DouyinAccount>);
-      if (url.searchParams.get('cursor') === '10:session') return json({ items: [post('7570000000000000003', '第二页的作品')], cursor: null, hasMore: false } satisfies DouyinPage<DouyinPost>);
+      if (url.searchParams.get('type') === 'accounts') return json({ items: [account], cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinAccount>);
+      if (url.searchParams.get('cursor') === '10:session') return json({ items: [post('7570000000000000003', '第二页的作品')], cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
       return json({ items: [
         post('7570000000000000001', '万物有声鉴宝天骄 林默觉醒异能', { mix, hongguo: { workId: 'hongguo:7500000000000000001', title: '万物有声：鉴宝天骄', episodeCount: 65, serialStatus: '已完结' } }),
         post('7570000000000000002', '别的剧的片段'),
-      ], cursor: '10:session', hasMore: true } satisfies DouyinPage<DouyinPost>);
+      ], cursor: '10:session', hasMore: true, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
     }
-    if (url.pathname === '/api/douyin/mix') return json({ items: [post('7570000000000000101', '第1集', { mix: { ...mix, episode: 1 } }), post('7570000000000000102', '第2集', { mix: { ...mix, episode: 2 } })], cursor: null, hasMore: false } satisfies DouyinPage<DouyinPost>);
+    if (url.pathname === '/api/douyin/mix') return json({ items: [post('7570000000000000101', '第1集', { mix: { ...mix, episode: 1 } }), post('7570000000000000102', '第2集', { mix: { ...mix, episode: 2 } })], cursor: null, hasMore: false, cached: false, observedAt: '2026-11-15T00:00:00.000Z' } satisfies DouyinPage<DouyinPost>);
     if (url.pathname.startsWith('/api/works/')) return json({ error: '作品不存在' }, 404);
     return route.continue();
   });
