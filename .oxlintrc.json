@@ -24,6 +24,7 @@
     "packages/typert/generator/tests/fixtures/type-model/**", // tsgolint rejects this fixture's preserved project shapes before rules run.
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.
+    "third_party/openchatcut-card/**", // The OpenChatCut files of the edit card keep their upstream source.
     "third_party/plugins/dsh-plugin-subscriptions/**",
     "third_party/plugins/dsh-codex-subscription/**", // Pinned source snapshots keep upstream bytes; owned sibling build/check scripts remain covered.
     "third_party/plugins/deep-view/**",

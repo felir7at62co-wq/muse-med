@@ -1,0 +1,45 @@
+OpenChatCut timeline and editor core, copied for the Muse edit card
+====================================================================
+
+Upstream:  OpenChatCut, https://github.com/0xsline/OpenChatCut
+Release:   v0.2.8 (2026-08-20)
+Commit:    721dd05845c3869a2252fcc6fcc9633bd729aa23
+Licence:   AGPL-3.0-or-later, full text in LICENSE
+Copied:    2026-11-27
+
+Everything in this directory, including the files added here, is covered by AGPL-3.0-or-later.
+Upstream copyright notices stay as they are in each file. OpenChatCut is not affiliated with Muse.
+
+What was copied
+  144 files (20738 lines of TypeScript): the timeline interface (src/components/timeline), the editor
+  reducers and store (src/editor), captions, transcript types, the skin tokens, the two dictionaries (src/i18n),
+  and the shared timeline geometry (shared/). They are byte for byte as in v0.2.8.
+
+What was changed (2026-11-27)
+  src/index.css   the @font-face blocks were removed: the Geist and Ioskeley Mono font files are not shipped, the
+                  system fonts are used.
+  stubs/          small Muse files that stand in for upstream modules the card does not use. The build
+                  (integrations/muse-cut/card/build.mjs) points these imports at them instead of the upstream files:
+  src/audio/recorder
+  src/agent/selection-refs
+  src/media/clipExport
+  src/media/upload
+  src/media/mediaProbe
+  src/media/mediaAssetRelink
+  src/library/pluginResources
+  src/gl/customTransitions
+  src/gl/fx/effects
+  src/editor/initial
+  src/audio/isolateVoice
+  src/scene-detection/SceneDetectionDialog
+  src/tracking/MotionTrackingDialog
+  src/captions/translate
+  src/multicam/sync
+
+What is not here
+  Remotion and every module that imports it (the preview player, the timeline as a Remotion video, GL transitions
+  and effects, browser export). The card has its own preview player and exports through ffmpeg. The AI model
+  packages and the speech recognition providers are not used either.
+
+Where the source is
+  This is the whole directory. The card that uses it is integrations/muse-cut/card, in the same repository.

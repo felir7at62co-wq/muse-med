@@ -52,3 +52,6 @@ locales.ts dsh-review-layer=test
 snapshots/** dsh-review-layer=test
 *.i18n.yaml dsh-review-layer=test
 packages/*/*/src/types.ts dsh-review-layer=interface
+
+# The OpenChatCut files of the edit card keep their upstream whitespace.
+third_party/openchatcut-card/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab
