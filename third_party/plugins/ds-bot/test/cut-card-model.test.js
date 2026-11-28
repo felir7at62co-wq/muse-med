@@ -28,7 +28,7 @@ test('an episode with its picture ready is shown as done with its shots, lines, 
 })
 
 test('an episode whose picture is not ready is shown as being made, and a missing cut stays missing', () => {
-  assert.deepEqual(episodeOf({ number: 3, state: 'make' }, url), { number: 3, state: 'make', versions: {}, busy: [] })
+  assert.deepEqual(episodeOf({ number: 3, state: 'make' }, url), { number: 3, state: 'make', versions: {}, busy: [], epoch: 0 })
   assert.equal(episodeOf({ number: 3, state: 'done' }, url).state, 'make', 'done without a picture cannot be edited yet')
   assert.equal('cut' in episodeOf({ number: 1, state: 'done', video: '/p/s.mp4', shots: [], cues: [] }, url), false)
 })
