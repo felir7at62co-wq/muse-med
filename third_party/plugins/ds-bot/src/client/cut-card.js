@@ -3,7 +3,7 @@
 // /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports
 // through /api/muse-cut/export, plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
 
 export { CUT_TOOL }
 
@@ -69,6 +69,9 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   const start = () => {
     const win = frame.contentWindow
     if (stopped || win?.EditCard === undefined) { note('剪辑卡片文件没装上'); return }
+    // The timeline asks this for the frames and the sound of a clip; only pictures the host plays can have them.
+    const preview = kind => src => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) })
+    win.museClipPreview = { previewable: src => typeof src === 'string' && src.includes('/api/video?'), filmstrip: preview('filmstrip'), waveform: preview('waveform') }
     card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host })
     new win.ResizeObserver(() => { frame.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
     void load()

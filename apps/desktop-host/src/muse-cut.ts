@@ -21,6 +21,7 @@ import { DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import z from '@deepseek-ai/schemastery'
 import { buildExportPlan, runExport, type Delivery } from './muse-cut-export.ts'
 import { addVersion, cutDirectory, cutFilePath, listEpisodes, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
+import { filmstripOf, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
 import { cutFrom, loadCut, saveCut, type CutState } from './muse-cut-state.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
@@ -182,6 +183,33 @@ export function apply(ctx: Context, config: Config): void {
       })) })
     },
   }), 'muse-cut: /api/muse-cut/episodes')
+
+  const previewTools = (project: string): PreviewTools => ({ ffmpeg: ffmpegPath, ffprobe: ffprobePath, cacheDirectory: join(project, 'exports', 'cut', '.preview') })
+  /** The video a preview is asked for: a file inside the project. */
+  const previewFile = async (project: string, path: string | null): Promise<string | Response> => {
+    if (path === null || path === '' || path.includes('\0')) return refuse(400, 'path required')
+    const file = await realpath(resolve(project, path)).catch(() => undefined)
+    if (file === undefined) return refuse(404, 'not found')
+    const inside = relative(project, file)
+    if (inside.startsWith('..') || isAbsolute(inside)) return refuse(403, 'the video is outside the project')
+    return (await stat(file)).isFile() ? file : refuse(403, 'not a file')
+  }
+  for (const kind of ['filmstrip', 'waveform'] as const) {
+    ctx.effect(() => ctx.connection.fetch.register({
+      path: `/api/muse-cut/${kind}`, methods: ['GET'], requestBody: 'buffered',
+      fetch: async (request) => {
+        const url = new URL(request.url)
+        const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+        if (project instanceof Response) return project
+        const file = await previewFile(project, url.searchParams.get('path'))
+        if (file instanceof Response) return file
+        try {
+          if (kind === 'waveform') return json(await waveformOf(file, previewTools(project)))
+          return new Response(await readFile(await filmstripOf(file, previewTools(project))), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } })
+        } catch (error) { return refuse(500, messageOf(error)) }
+      },
+    }), `muse-cut: /api/muse-cut/${kind}`)
+  }
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/muse-cut/save', methods: ['POST'], requestBody: 'buffered',

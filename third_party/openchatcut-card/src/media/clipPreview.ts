@@ -31,9 +31,17 @@ type Entry = {
 
 const entries = new Map<string, Entry>();
 
+// Muse: the edit card sets `museClipPreview` on its window to say which sources its host can make previews for and where.
+interface MuseClipPreviewHost {
+  previewable(src: string): boolean;
+  filmstrip(src: string): string;
+  waveform(src: string): string;
+}
+const museHost = (): MuseClipPreviewHost | undefined => (globalThis as { museClipPreview?: MuseClipPreviewHost }).museClipPreview;
+
 /** Only local assets can be previewed (blob:/remote URL server cannot reach) */
 export function isPreviewable(src: string | undefined): src is string {
-  return !!src && src.startsWith('/media/uploads/');
+  return !!src && (src.startsWith('/media/uploads/') || museHost()?.previewable(src) === true);
 }
 
 function entryFor(key: string): Entry {
@@ -57,9 +65,10 @@ async function responseError(response: Response): Promise<string> {
   return typeof body?.error === 'string' ? body.error : `request failed (${response.status})`;
 }
 
-async function fetchWaveform(query: string, signal: AbortSignal): Promise<WaveResult> {
+async function fetchWaveform(query: string, src: string, signal: AbortSignal): Promise<WaveResult> {
   try {
-    const response = await fetch(`/api/waveform?${query}`, { signal });
+    const host = museHost();
+    const response = await fetch(host?.previewable(src) ? host.waveform(src) : `/api/waveform?${query}`, { signal });
     if (!response.ok) return { data: null, error: await responseError(response) };
     return { data: await response.json() as WaveResult['data'] };
   } catch (error) {
@@ -68,9 +77,10 @@ async function fetchWaveform(query: string, signal: AbortSignal): Promise<WaveRe
   }
 }
 
-async function fetchFilmstrip(query: string, signal: AbortSignal): Promise<StripResult> {
+async function fetchFilmstrip(query: string, src: string, signal: AbortSignal): Promise<StripResult> {
   try {
-    const url = `/api/filmstrip?${query}`;
+    const host = museHost();
+    const url = host?.previewable(src) ? host.filmstrip(src) : `/api/filmstrip?${query}`;
     const response = await fetch(url, { signal });
     return response.ok ? { url } : { url: null, error: await responseError(response) };
   } catch (error) {
@@ -85,8 +95,8 @@ async function load(src: string, sourceRevision: string | undefined, wantStrip: 
     ...(sourceRevision ? { sourceRevision } : {}),
   }).toString();
   const [wave, strip] = await Promise.all([
-    fetchWaveform(query, signal),
-    wantStrip ? fetchFilmstrip(query, signal) : Promise.resolve<StripResult>({ url: null }),
+    fetchWaveform(query, src, signal),
+    wantStrip ? fetchFilmstrip(query, src, signal) : Promise.resolve<StripResult>({ url: null }),
   ]);
   if (signal.aborted) return;
   e.value = {

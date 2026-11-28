@@ -13,11 +13,14 @@ Upstream copyright notices stay as they are in each file. OpenChatCut is not aff
 What was copied
   144 files (20738 lines of TypeScript): the timeline interface (src/components/timeline), the editor
   reducers and store (src/editor), captions, transcript types, the skin tokens, the two dictionaries (src/i18n),
-  and the shared timeline geometry (shared/). They are byte for byte as in v0.2.8.
+  and the shared timeline geometry (shared/). They are byte for byte as in v0.2.8, except the files named under
+  "What was changed".
 
 What was changed (2026-11-27)
   src/index.css   the @font-face blocks were removed: the Geist and Ioskeley Mono font files are not shipped, the
                   system fonts are used.
+  src/media/clipPreview.ts   a source the card's host can make previews for (window.museClipPreview) is fetched from the
+                  host's routes instead of /api/filmstrip and /api/waveform; isPreviewable accepts it. Nothing else changed.
   stubs/          small Muse files that stand in for upstream modules the card does not use. The build
                   (integrations/muse-cut/card/build.mjs) points these imports at them instead of the upstream files:
   src/audio/recorder

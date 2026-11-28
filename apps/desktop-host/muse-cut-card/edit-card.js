@@ -20737,8 +20737,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   init_define_import_meta_env();
   var import_react5 = __toESM(require_react());
   var entries = /* @__PURE__ */ new Map();
+  var museHost = () => globalThis.museClipPreview;
   function isPreviewable(src) {
-    return !!src && src.startsWith("/media/uploads/");
+    return !!src && (src.startsWith("/media/uploads/") || museHost()?.previewable(src) === true);
   }
   function entryFor(key) {
     let e = entries.get(key);
@@ -20752,9 +20753,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const body = await response.json().catch(() => null);
     return typeof body?.error === "string" ? body.error : `request failed (${response.status})`;
   }
-  async function fetchWaveform(query, signal) {
+  async function fetchWaveform(query, src, signal) {
     try {
-      const response = await fetch(`/api/waveform?${query}`, { signal });
+      const host = museHost();
+      const response = await fetch(host?.previewable(src) ? host.waveform(src) : `/api/waveform?${query}`, { signal });
       if (!response.ok) return { data: null, error: await responseError(response) };
       return { data: await response.json() };
     } catch (error) {
@@ -20762,9 +20764,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return { data: null, error: error instanceof Error ? error.message : String(error) };
     }
   }
-  async function fetchFilmstrip(query, signal) {
+  async function fetchFilmstrip(query, src, signal) {
     try {
-      const url = `/api/filmstrip?${query}`;
+      const host = museHost();
+      const url = host?.previewable(src) ? host.filmstrip(src) : `/api/filmstrip?${query}`;
       const response = await fetch(url, { signal });
       return response.ok ? { url } : { url: null, error: await responseError(response) };
     } catch (error) {
@@ -20778,8 +20781,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       ...sourceRevision ? { sourceRevision } : {}
     }).toString();
     const [wave, strip] = await Promise.all([
-      fetchWaveform(query, signal),
-      wantStrip ? fetchFilmstrip(query, signal) : Promise.resolve({ url: null })
+      fetchWaveform(query, src, signal),
+      wantStrip ? fetchFilmstrip(query, src, signal) : Promise.resolve({ url: null })
     ]);
     if (signal.aborted) return;
     e.value = {

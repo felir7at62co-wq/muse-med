@@ -44522,6 +44522,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       note("剪辑卡片文件没装上");
       return;
     }
+    const preview = (kind) => (src) => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) });
+    win.museClipPreview = { previewable: (src) => typeof src === "string" && src.includes("/api/video?"), filmstrip: preview("filmstrip"), waveform: preview("waveform") };
     card = win.EditCard.mount(win.document.getElementById("root"), { episodes: [], host });
     new win.ResizeObserver(() => {
       frame.style.height = `${Math.max(MIN_HEIGHT2, win.document.documentElement.scrollHeight)}px`;

@@ -45,10 +45,12 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the four routes', async () => {
+it('registers the card, export and version tools and the six routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
-  expect([...routes.keys()]).toEqual(['/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/save', '/api/muse-cut/export'])
+  expect([...routes.keys()]).toEqual([
+    '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/export',
+  ])
 })
 
 it('serves the built card files and nothing else', async () => {
@@ -160,4 +162,23 @@ it('exports on request only an episode that was cut in the card, and registers a
   await writeFile(join(project, 'new.mp4'), 'v')
   await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'seg:s1', file: 'new.mp4' }, exec)).rejects.toThrow(/时长/)
   await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'seg:s1', file: join(root, 'card', 'edit-card.js') }, exec)).rejects.toThrow(/项目文件夹里/)
+})
+
+it.skipIf(process.platform === 'win32')('serves the frame strip and the peaks of a video inside the project, and nothing outside it', async () => {
+  const { root, project } = await workspace()
+  await writeFile(join(project, 'clip.mp4'), 'x')
+  await writeFile(join(root, 'outside.mp4'), 'x')
+  const { routes } = await mounted({ ffmpegPath: 'ffmpeg-that-does-not-exist', ffprobePath: 'ffprobe-that-does-not-exist' }, root)
+  const strip = routes.get('/api/muse-cut/filmstrip') as Handler
+  const wave = routes.get('/api/muse-cut/waveform') as Handler
+  const ask = (route: Handler, path: string | undefined, session = 'S1') => route(get(`/api/muse-cut/x?sessionId=${session}&project=drama${path === undefined ? '' : `&path=${encodeURIComponent(path)}`}`))
+  expect((await ask(strip, undefined)).status).toBe(400)
+  expect((await ask(strip, 'clip.mp4', 'nope')).status).toBe(404)
+  expect((await ask(strip, 'missing.mp4')).status).toBe(404)
+  expect((await ask(strip, '../outside.mp4')).status).toBe(403)
+  expect((await ask(wave, '.')).status).toBe(403)
+  // The tools are missing here, so a file that is in the project fails with the reason instead of an empty answer.
+  const failed = await ask(wave, 'clip.mp4')
+  expect(failed.status).toBe(500)
+  expect(((await failed.json()) as { error: string }).error).toContain('ffprobe-that-does-not-exist')
 })
