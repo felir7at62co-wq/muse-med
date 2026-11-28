@@ -53,6 +53,8 @@ export interface AudioRunResult extends Omit<MuseAsrMetadata, 'error_code'> {
   readonly audio_seconds?: number
   /** Submitted parts; 1 when the media was not split. */
   readonly segment_count?: number
+  /** Receipts this account has not settled yet, from a live gateway response; a stored receipt never carries it. */
+  readonly account_inflight?: number
   /** Observed labels in the published JSON; groups are not character identities or listening evidence. */
   readonly speaker_summary?: {
     readonly status: 'available' | 'partial' | 'not_provided'
@@ -391,6 +393,12 @@ function durationFields(receipt: Receipt): Pick<AudioRunResult, 'audio_seconds' 
     ...(receipt.audio_seconds === undefined ? {} : { audio_seconds: receipt.audio_seconds }),
     ...(receipt.segment_count === undefined ? {} : { segment_count: receipt.segment_count }),
   }
+}
+
+/** Outstanding count for the account behind live gateway responses; receipts read back later cannot prove it. */
+function accountFields(jobs: readonly MuseAsrJob[]): Pick<AudioRunResult, 'account_inflight'> {
+  const value = jobs.find(job => job.account_inflight !== undefined)?.account_inflight
+  return value === undefined ? {} : { account_inflight: value }
 }
 
 function assertJobService(job: MuseAsrJob, previous: MuseAsrMetadata): void {
@@ -733,7 +741,7 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     await save(receiptPath, next, signal)
     return {
       result: { status: job.status, receipt: receiptPath, job_id: id, ...purposeField(receipt.purpose),
-        ...metadataFields(job), ...durationFields(next) },
+        ...metadataFields(job), ...durationFields(next), ...accountFields([job]) },
       refused: false,
     }
   } catch (error) {
@@ -918,14 +926,14 @@ async function finishReceipt(
     await save(receiptFile, next, signal)
     signal?.throwIfAborted()
     await rm(receipt.mp3, { force: true })
-    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), ...durationFields(next), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
+    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), ...durationFields(next), ...accountFields([job]), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
   }
   const next = updatedReceipt(receipt, job)
   await save(receiptFile, next, signal)
   signal?.throwIfAborted()
   if (job.status === 'silent' || (job.status === 'failed' && !canResumeUpload(job)) || job.retentionExpired) await rm(receipt.mp3, { force: true })
   return { status: job.status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
-    ...metadataFields(job), ...durationFields(next) }
+    ...metadataFields(job), ...durationFields(next), ...accountFields([job]) }
 }
 
 
@@ -1083,7 +1091,7 @@ async function finishParts(
       && (job.status !== 'failed' || !canResumeUpload(job)))) await rm(part.mp3, { force: true })
   }
   return { status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
-    ...combinedMetadata(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
+    ...combinedMetadata(results.map(({ job }) => job)), ...accountFields(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
     ...durationFields(receipt),
     ...partTimingFields(updatedParts), ...(status === 'complete' ? { output_txt: target.txt, output_json: target.json, output_srt: target.srt } : {}) }
 }

@@ -184,7 +184,8 @@ it('bounds network failures and unreadable error bodies without leaking provider
   await expect(hugeRetry.client.get(randomUUID())).rejects.toMatchObject({ code: 'server-unavailable', retryAfterSeconds: undefined })
 })
 
-it.each([null, [], 'string', { id: undefined }, { id: 7 }, { id: 'bad' }, { status: 'private' }, { retentionExpired: 1 }])(
+it.each([null, [], 'string', { id: undefined }, { id: 7 }, { id: 'bad' }, { status: 'private' }, { retentionExpired: 1 },
+  { account_inflight: -1 }, { account_inflight: 1.5 }, { account_inflight: '2' }])(
   'rejects invalid job metadata before exposing response data (%j)', async (invalid) => {
     const id = randomUUID()
     const setup = await fixture(async () => Response.json(typeof invalid === 'object' && invalid !== null && !Array.isArray(invalid)
@@ -201,6 +202,14 @@ it('rejects malformed success JSON and accepts every published service version',
     const setup = await fixture(async () => Response.json({ id, status: 'processing', service_version }))
     expect((await setup.client.get(id)).service_version).toBe(service_version)
   }
+})
+
+it('returns the account unresolved count only when the gateway reports a live one', async () => {
+  const id = randomUUID()
+  const live = await fixture(async () => Response.json({ id, status: 'processing', account_inflight: 2 }))
+  expect(await live.client.get(id)).toEqual({ id, status: 'processing', account_inflight: 2 })
+  const absent = await fixture(async () => Response.json({ id, status: 'processing' }))
+  expect(await absent.client.get(id)).toEqual({ id, status: 'processing' })
 })
 
 it.each([undefined, [], 'bad', [null], [{ start: '0', end: 1, text: 'bad' }],

@@ -13,6 +13,8 @@ export type MuseAsrJob = MuseAsrMetadata & {
   readonly purpose?: MuseAsrPurpose
   readonly retentionExpired?: boolean
   readonly segments?: readonly MuseAsrSegment[]
+  /** Receipts this account has not settled yet, as reported with a live response; absent from older gateways and receipts. */
+  readonly account_inflight?: number
 }
 
 /** Safe gateway recovery instructions; no credential or provider response body is retained. */
@@ -235,11 +237,13 @@ export class MuseAsrClient {
       try { value = await response.json() } catch { throw new MuseAsrError('response-invalid') }
       if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new MuseAsrError('response-invalid')
       const job = value as Record<string, unknown>
+      const accountInflight = job.account_inflight
       if (typeof job.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(job.id)
         || !['preparing', 'processing', 'submitting', 'uncertain', 'complete', 'silent', 'failed'].includes(String(job.status))
         || (job.purpose !== undefined && job.purpose !== 'subtitles' && job.purpose !== 'screenplay')
         || (job.service_version !== undefined && job.service_version !== 'flash' && job.service_version !== 'standard-v1' && job.service_version !== 'standard-v2')
-        || (job.retentionExpired !== undefined && typeof job.retentionExpired !== 'boolean')) {
+        || (job.retentionExpired !== undefined && typeof job.retentionExpired !== 'boolean')
+        || (accountInflight !== undefined && (typeof accountInflight !== 'number' || !Number.isSafeInteger(accountInflight) || accountInflight < 0))) {
         throw new MuseAsrError('response-invalid')
       }
       if (job.status === 'complete' && !validSegments(job.segments)) throw new MuseAsrError('response-invalid')
@@ -248,6 +252,7 @@ export class MuseAsrClient {
         id: job.id, status: job.status as MuseAsrJob['status'],
         ...(job.purpose === undefined ? {} : { purpose: job.purpose }),
         ...parseMuseAsrMetadata(job),
+        ...(accountInflight === undefined ? {} : { account_inflight: accountInflight }),
         ...(job.retentionExpired === undefined ? {} : { retentionExpired: job.retentionExpired }),
         ...(job.status === 'complete' ? { segments: job.segments as readonly MuseAsrSegment[] } : {}),
       }

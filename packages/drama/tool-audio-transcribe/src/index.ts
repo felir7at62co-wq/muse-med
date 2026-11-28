@@ -58,6 +58,7 @@ const resultProperties = {
   remote_status_unknown: { type: 'boolean', description: 'true 表示状态仅来自本地回执，本次没有查询网关；判活死前先用 inspect 或 refresh。' },
   audio_seconds: { type: 'number', description: '这张回执提交的音频秒数；分段转写为各段之和。' },
   segment_count: { type: 'number', description: '提交的分段数；未分段为 1。' },
+  account_inflight: { type: 'number', description: '本次查询时这个账号还没结束的任务数（含结果不明的）；从本地回执读出的结果没有这个字段。' },
   service_version: { type: 'string', enum: ['flash', 'standard-v1', 'standard-v2'], description: '原任务实际识别服务；旧任务未提供时不推断版本。' },
   queued: { type: 'boolean', description: '原任务已受理并正在等容量；不等于整个 ASR 池已满，不重复提交。' },
   provider_diagnostic: { type: 'object', additionalProperties: false, properties: {

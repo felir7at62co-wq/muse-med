@@ -1837,6 +1837,20 @@ it('records the submitted audio seconds, part count and the last query time on t
   expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ status: 'complete' })
 })
 
+it('reports the account outstanding count from live responses without storing it in receipts', async () => {
+  const fixture = await setup()
+  const media = { probe: async () => 30, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
+  fixture.account.submitAudio = async (_file, id) => ({ id, status: 'processing', account_inflight: 3 })
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
+  expect(first.account_inflight).toBe(3)
+  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).not.toHaveProperty('account_inflight')
+  fixture.account.audioStatus = async id => ({ id, status: 'uncertain', account_inflight: 2 })
+  expect((await finishAudioTranscription(fixture.project, first.receipt, fixture.account)).account_inflight).toBe(2)
+  // A receipt-only answer cannot prove the count now.
+  const reused = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
+  expect('account_inflight' in reused).toBe(false)
+})
+
 it('records the whole submitted duration and the number of parts on a split receipt', async () => {
   const fixture = await setup()
   const media = { probe: async () => 25, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
