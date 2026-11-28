@@ -9,7 +9,7 @@
  */
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
-import {realpathSync} from 'node:fs';
+import {realpathSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
@@ -38,6 +38,8 @@ import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
+// Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
+const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
@@ -79,7 +81,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  let overview={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS}));
+ const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  const personHref=id=>base+'/usage/person?id='+encodeURIComponent(id);
 
  async function serverPage(ctx){
@@ -168,6 +170,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{
    const url=new URL(req.url??'/','http://console.invalid');
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
+   // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
+   if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}

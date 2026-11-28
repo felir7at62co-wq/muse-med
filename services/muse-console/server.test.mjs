@@ -254,6 +254,17 @@ test('everyone keeps their own connector tokens through the gateway and sees onl
  }finally{await off.close();}
 });
 
+test('the console shows the formal Muse spider, a byte copy of the app logo, to anyone',async()=>{
+ const app=await serve();
+ try{
+  const logo=await app.get(null,'/console/assets/muse-logo.png');
+  assert.equal(logo.status,200);assert.equal(logo.headers.get('content-type'),'image/png');
+  const bytes=Buffer.from(await logo.arrayBuffer()),original=new URL('../../apps/web/public/muse-med-logo.png',import.meta.url);
+  if(existsSync(original))assert.ok(bytes.equals(readFileSync(original)),'never redrawn or recoloured: the same bytes as the app logo');
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/<img class="logo" src="\/console\/assets\/muse-logo.png"/);
+ }finally{await app.close();}
+});
+
 test('the data station is only read through the site itself or loopback, since reads carry the viewer\'s session',()=>{
  const dir=mkdtempSync(join(tmpdir(),'muse-console-config-'));
  try{

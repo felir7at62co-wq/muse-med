@@ -24,7 +24,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .app{min-height:100vh;display:flex;flex-wrap:wrap;align-items:stretch}
 .side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px}
 .brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
-.logo{flex:none;width:22px;height:22px;border-radius:7px;background:var(--ink);color:var(--main);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
 .nav{display:flex;flex-direction:column;gap:2px}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
@@ -124,15 +124,15 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number}>>,title:string,body:string,css?:string}} page Page parts; `nav` is a list of groups separated by rules.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules; `logo` is the address of the Muse spider image.
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css=''}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png'}){
  const link=item=>`<a href="${escape(item.href)}"${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style></head>
-<body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><span class="logo" aria-hidden="true">M</span><span>Muse 管理台</span></div>
+<body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
 <div class="nav">${groups}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
 <main class="main">${body}</main></div></body></html>`;
