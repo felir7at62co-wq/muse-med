@@ -61,7 +61,11 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
     expect(systemText(current)).toContain('不要沿用历史记录中的绝对开发路径')
     expect(systemText(current)).toContain('episode_subtitles 字幕就绪后调 jianying_draft')
     expect(systemText(current)).not.toContain('audio_mode="embedded"')
-    expect(systemText(current)).toContain('先完成本集 BGM 并一起导入')
+    // The cut card's own path, and the BGM rule said of the by-episode path only: the card takes no music.
+    expect(systemText(current)).toContain('传 cut_file')
+    expect(systemText(current)).toContain('草稿里就不会有 BGM')
+    expect(systemText(current)).toContain('配乐只管按集的这条路')
+    expect(systemText(current)).toContain('按集导出而且用户要配乐时，先完成本集 BGM 再一起导入')
     expect(systemText(current)).toContain('music_decision="none"')
     expect(systemText(current)).toContain('片尾音不算正文 BGM')
     expect(systemText(current)).toContain('不新增用户审批')
@@ -83,7 +87,7 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
     resumed.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '恢复会话，继续交付草稿。' }] }))
     await resumed.whenIdle()
     expect(systemText(adapter.requests[3]!)).toContain('## 剪映草稿：当前原生入口')
-    expect(systemText(adapter.requests[3]!)).toContain('先完成本集 BGM 并一起导入')
+    expect(systemText(adapter.requests[3]!)).toContain('配乐只管按集的这条路')
     expect(JSON.stringify(adapter.requests[3]!.messages)).toContain(JSON.stringify(legacy).slice(1, -1))
     expect(adapter.requests[3]!.tools?.some(tool => tool.name === 'jianying_draft')).toBe(true)
   } finally { await ctx.fiber.dispose() }

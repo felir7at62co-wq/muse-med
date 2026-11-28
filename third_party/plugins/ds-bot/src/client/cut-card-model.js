@@ -82,6 +82,17 @@ export function withOwnCuts(polled, own, known) {
 }
 
 /**
+ * Whether the card has to make its frame again. The chat can move a card while its frame is still loading the editor: the frame's
+ * document is then replaced by the move, its script never finishes, and the card would stay empty for as long as it is in the page.
+ * @param {{ connected: boolean, hasFrame: boolean, documentIsOwn: boolean }} now - Whether the element is in the page, whether a frame
+ *   was made, and whether that frame still holds the document the card wrote into it.
+ * @returns {boolean} True when the card should take its frame down and make a new one.
+ */
+export function needsNewFrame({ connected, hasFrame, documentIsOwn }) {
+  return connected && (!hasFrame || !documentIsOwn)
+}
+
+/**
  * The video packages (`EPnn-P<n>`) the shots of a request belong to, so the Bot can find their storyboard cards.
  * @param {readonly {id: string, package?: number}[]} shots - The shots of the episode, as the host lists them.
  * @param {readonly string[]} ids - The shots of the request.

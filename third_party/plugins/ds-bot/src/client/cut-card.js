@@ -4,7 +4,7 @@
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
 // plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportState, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
 
 export { CUT_TOOL }
@@ -30,6 +30,8 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   let frame
   let started = false
   let polling = false
+  // The document the card wrote the editor into; a move of the card in the page replaces it, and the editor never loads there.
+  let view
   const busy = new Map()
   // The revision of the saved cut each episode is based on, set when the card first sees the episode and after each save; a save names
   // it, so a card that is out of date cannot overwrite a newer cut. `epochs` makes the card start an episode again when that happens.
@@ -149,7 +151,10 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host, setting: setting() })
     started = true
     const mine = frame
-    new win.ResizeObserver(() => { mine.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
+    // The frame takes the height the card needs: an episode with many subtitle lines makes it taller, and a shorter one makes it shorter
+    // again. Only the card's own content counts, so the frame cannot grow by its own height.
+    const fit = () => { mine.style.height = `${Math.max(MIN_HEIGHT, win.document.body.getBoundingClientRect().height)}px` }
+    view.defaultView?.ResizeObserver === undefined ? fit() : new win.ResizeObserver(fit).observe(win.document.body)
     show()
     if (!polling) { polling = true; void load() }
   }
@@ -169,6 +174,7 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
     element.append(frame)
     const doc = frame.contentDocument
+    view = doc
     doc.open()
     doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: 'edit-card.css' })))
     doc.close()
@@ -181,7 +187,10 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   let watch
   const keep = () => {
     if (stopped) return
-    if (element.isConnected && (frame === undefined || (started && frame.contentWindow?.EditCard === undefined))) {
+    // The frame still holds the document the card wrote into it: a move of the card in the page replaces it, and then the script the card
+    // wrote there never finishes, so a frame is made again rather than left empty. A frame that has loaded is kept as it is.
+    const documentIsOwn = view !== undefined && frame?.contentWindow?.document === view
+    if (needsNewFrame({ connected: element.isConnected, hasFrame: frame !== undefined, documentIsOwn })) {
       takeDown()
       setup()
     }

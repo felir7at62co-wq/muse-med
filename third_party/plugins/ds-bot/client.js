@@ -44952,6 +44952,9 @@ function withOwnCuts(polled, own2, known) {
   });
   return { episodes, superseded };
 }
+function needsNewFrame({ connected, hasFrame, documentIsOwn }) {
+  return connected && (!hasFrame || !documentIsOwn);
+}
 function packagesOf(shots, ids) {
   const found = shots.filter((shot) => ids.includes(shot.id) && typeof shot.package === "number").map((shot) => shot.package);
   return [...new Set(found)].toSorted((left, right) => left - right);
@@ -44983,6 +44986,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   let frame;
   let started = false;
   let polling = false;
+  let view;
   const busy = /* @__PURE__ */ new Map();
   const known = /* @__PURE__ */ new Map();
   const epochs = /* @__PURE__ */ new Map();
@@ -45112,9 +45116,10 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     card = win.EditCard.mount(win.document.getElementById("root"), { episodes: [], host, setting: setting() });
     started = true;
     const mine = frame;
-    new win.ResizeObserver(() => {
-      mine.style.height = `${Math.max(MIN_HEIGHT2, win.document.documentElement.scrollHeight)}px`;
-    }).observe(win.document.body);
+    const fit2 = () => {
+      mine.style.height = `${Math.max(MIN_HEIGHT2, win.document.body.getBoundingClientRect().height)}px`;
+    };
+    view.defaultView?.ResizeObserver === void 0 ? fit2() : new win.ResizeObserver(fit2).observe(win.document.body);
     show2();
     if (!polling) {
       polling = true;
@@ -45139,6 +45144,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     frame.style.cssText = `width:100%;height:${MIN_HEIGHT2}px;border:0;display:block;background:transparent`;
     element.append(frame);
     const doc = frame.contentDocument;
+    view = doc;
     doc.open();
     doc.write(SHELL.replace("%CSS%", hostUrl("api/muse-cut/asset", { name: "edit-card.css" })));
     doc.close();
@@ -45151,7 +45157,8 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   let watch;
   const keep = () => {
     if (stopped) return;
-    if (element.isConnected && (frame === void 0 || started && frame.contentWindow?.EditCard === void 0)) {
+    const documentIsOwn = view !== void 0 && frame?.contentWindow?.document === view;
+    if (needsNewFrame({ connected: element.isConnected, hasFrame: frame !== void 0, documentIsOwn })) {
       takeDown();
       setup();
     }

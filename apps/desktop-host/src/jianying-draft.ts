@@ -343,9 +343,15 @@ export function apply(ctx: Context, config: Config): void {
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), interpolate: false,
     text: `## 剪映草稿：当前原生入口
 
-当前实例提供 jianying_draft。历史会话续做、升级后恢复或首次生成草稿时，以当前工具和技能为准，不以历史成功记录代替；不要沿用历史记录中的绝对开发路径、.desktop-build、sys.path 或 DraftGenerator 脚本来生成草稿。按集导出时，episode_subtitles 字幕就绪后调 jianying_draft，传 source、project、episodes 与 switches；单集 request_file 只用于人工字幕或旧请求。原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
+当前实例提供 jianying_draft。历史会话续做、升级后恢复或首次生成草稿时，以当前工具和技能为准，不以历史成功记录代替；不要沿用历史记录中的绝对开发路径、.desktop-build、sys.path 或 DraftGenerator 脚本来生成草稿。
 
-生成剪映文件时，先完成本集 BGM 并一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
+两种调用各管一条路：
+- **用户在剪辑卡片里剪过**（项目里有 exports/cut/epNN/cut.json，通常来自剪辑卡片的「导出剪映草稿」或一句「导出剪映草稿」）：传 cut_file，草稿按卡片里的剪辑出——片段的顺序、裁剪、音量、转场和字幕都以卡片的剪辑为准。这条路不读 editing/NN-timeline.json 的整集画面，也不收配乐：卡片没有配乐入口，草稿里就不会有 BGM。做完告诉用户草稿里没有配乐、要配乐得在剪映里自己加，不要假装配过。
+- **没有剪辑卡片**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
+
+原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
+
+**配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
   const manifest = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-drama-skills/package.json'))
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
   const skillsDir = join(dirname(manifest), 'skills')
