@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频或视频转成带时间戳的文字。`start` 先保存幂等任务收据，再请网关提交计费云端任务；它也接受 `inputs` 列表，一次调用提交多个文件，每个文件一张收据。`inspect` 只查询原任务，不再次上传音轨，完成后把 TXT、JSON 和 SRT 无覆盖地写入 `transcript/raw/`。`refresh` 用一次只读调用刷新多张收据，逐张返回云端状态并发布已完成的结果。`status` 可能用同 ID 补传尚未受理的音轨并产生费用。
+Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频或视频转成带时间戳的文字。`start` 先保存幂等收据，再提交计费云端任务；`inputs` 列表一次调用提交多个文件，每个文件一张收据。`inspect` 查询原任务，不再次上传，完成后把 TXT、JSON 和 SRT 写入 `transcript/raw/`。`refresh` 用一次只读调用读取多张收据，并发布已完成的结果。`status` 可用原 ID 补传尚未受理的暂存音轨，可能产生费用。
 
 ## 目录
 

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Host tool `audio_transcribe` turns a local audio or video file into a timed transcript through the signed-in Muse account. `start` saves an idempotent receipt before it asks the gateway to submit a billable cloud task; it also accepts an `inputs` list that submits several files in one call with one receipt per file. `inspect` only queries the original task and publishes completed TXT, JSON, and SRT under `transcript/raw/` without another upload. `refresh` reads many receipts in one read-only call, returns each one's gateway state, and publishes the completed ones. The existing `status` operation can recover an unaccepted task by uploading its staged audio under the original ID and may incur a charge.
+The Host tool `audio_transcribe` turns a local audio or video file into a timed transcript through the signed-in Muse account. `start` saves an idempotent receipt before submitting a billable cloud task, and an `inputs` list submits several files in one call with one receipt per file. `inspect` queries the original task and publishes completed TXT, JSON and SRT under `transcript/raw/` without uploading again. `refresh` reads many receipts in one read-only call and publishes the completed ones. `status` can recover an unaccepted task by uploading its staged audio under the original ID, which may incur a charge.
 
 ## Table of Contents
 
