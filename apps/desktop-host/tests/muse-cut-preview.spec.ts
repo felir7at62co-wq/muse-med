@@ -1,6 +1,6 @@
 /** The frame strip and the sound peaks the timeline of the edit card draws on a clip. */
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -42,24 +42,31 @@ async function sample(withSound = true): Promise<string> {
   return file
 }
 
+const limits = { timeoutMs: 60_000 }
+const toolsOf = (root: string) => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', root, cacheDirectory: join(root, 'cache'), running: new Map(), ...limits })
+
 it.skipIf(!haveFfmpeg)('reads a video, makes its strip once, makes it again when the file changes, and reads its peaks', async () => {
   const file = await sample()
-  const probe = await probeVideo(file, 'ffprobe')
+  const probe = await probeVideo(file, 'ffprobe', limits)
   expect(probe).toMatchObject({ width: 216, height: 384, hasAudio: true })
   expect(Math.abs(probe.durationMs - 3000)).toBeLessThan(100)
-  const tools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', root: join(file, '..'), cacheDirectory: join(file, '..', 'cache'), running: new Map() }
+  const tools = toolsOf(join(file, '..'))
   const [strip, again] = await Promise.all([filmstripOf(file, tools), filmstripOf(file, tools)])
-  expect(again).toBe(strip)
-  const bytes = await readFile(strip)
-  expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8])
-  expect(bytes.length).toBeLessThan(200_000)
-  const size = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', strip], { encoding: 'utf8' }).trim()
+  expect(again).toEqual(strip)
+  expect([strip[0], strip[1]]).toEqual([0xff, 0xd8])
+  expect(strip.length).toBeLessThan(200_000)
+  // ffmpeg writes the strip to its output and the host keeps it: nothing else of ffmpeg is left in the project.
+  const kept = await readdir(join(file, '..', 'cache'))
+  expect(kept).toHaveLength(1)
+  expect(await readFile(join(file, '..', 'cache', kept[0] ?? ''))).toEqual(strip)
+  const size = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', join(file, '..', 'cache', kept[0] ?? '')], { encoding: 'utf8' }).trim()
   const [width, height] = size.split(',').map(Number)
   expect(height).toBe(64)
   expect(width).toBeGreaterThan(36 * 6)
   const later = new Date(Date.now() + 60_000)
   await utimes(file, later, later)
-  expect(await filmstripOf(file, tools)).not.toBe(strip)
+  await filmstripOf(file, tools)
+  expect(await readdir(join(file, '..', 'cache'))).toHaveLength(2)
   const wave = await waveformOf(file, tools)
   expect(wave.peaksPerSecond).toBe(50)
   expect(Math.abs(wave.peaks.length - 150)).toBeLessThan(10)
@@ -70,7 +77,7 @@ it.skipIf(!haveFfmpeg)('reads a video, makes its strip once, makes it again when
 
 it.skipIf(!haveFfmpeg)('a video without sound has no peaks but still has its length', async () => {
   const file = await sample(false)
-  const wave = await waveformOf(file, { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', root: join(file, '..'), cacheDirectory: join(file, '..', 'cache'), running: new Map() })
+  const wave = await waveformOf(file, toolsOf(join(file, '..')))
   expect(wave.peaks).toEqual([])
   expect(wave.durationMs).toBeGreaterThan(2900)
 })
@@ -79,10 +86,10 @@ it('says why a file cannot be read', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'muse-cut-preview-'))
   await mkdir(join(dir, 'x'))
   await writeFile(join(dir, 'broken.mp4'), 'not a video')
-  const tools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', root: dir, cacheDirectory: join(dir, 'cache'), running: new Map() }
+  const tools = toolsOf(dir)
   await expect(filmstripOf(join(dir, 'broken.mp4'), tools)).rejects.toThrow()
   await expect(filmstripOf(join(dir, 'missing.mp4'), tools)).rejects.toThrow()
-  await expect(probeVideo(join(dir, 'broken.mp4'), join(dir, 'no-such-ffprobe'))).rejects.toThrow()
+  await expect(probeVideo(join(dir, 'broken.mp4'), join(dir, 'no-such-ffprobe'), limits)).rejects.toThrow(/没能运行/)
 })
 
 it.skipIf(!haveFfmpeg)('keeps the strip and the peaks below the project and refuses a link where they go', async () => {
@@ -90,8 +97,33 @@ it.skipIf(!haveFfmpeg)('keeps the strip and the peaks below the project and refu
   const root = join(file, '..')
   const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
   await symlink(outside, join(root, 'cache'))
-  const tools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', root, cacheDirectory: join(root, 'cache'), running: new Map() }
+  const tools = toolsOf(root)
   await expect(filmstripOf(file, tools)).rejects.toThrow(/link/)
   await expect(waveformOf(file, tools)).rejects.toThrow(/link/)
   expect(await readdir(outside)).toEqual([])
+})
+
+it.skipIf(!haveFfmpeg)('a kept strip or peaks file that was made a link is not read through, and a broken peaks file is made again', async () => {
+  const file = await sample()
+  const root = join(file, '..')
+  const tools = toolsOf(root)
+  await filmstripOf(file, tools)
+  await waveformOf(file, tools)
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'secret'), 'not for the card')
+  const [strip, wave] = (await readdir(join(root, 'cache'))).toSorted((left, right) => (left.endsWith('.jpg') ? -1 : right.endsWith('.jpg') ? 1 : 0))
+  await rm(join(root, 'cache', strip ?? ''))
+  await symlink(join(outside, 'secret'), join(root, 'cache', strip ?? ''))
+  await expect(filmstripOf(file, tools)).rejects.toThrow()
+  await writeFile(join(root, 'cache', wave ?? ''), '{')
+  expect((await waveformOf(file, tools)).peaks.length).toBeGreaterThan(100)
+})
+
+it.skipIf(!haveFfmpeg)('stops a run when its signal fires and settles only once ffmpeg has exited', async () => {
+  const file = await sample()
+  const stop = new AbortController()
+  const run = probeVideo(file, 'ffprobe', { signal: stop.signal, timeoutMs: 60_000 })
+  stop.abort(new Error('unloaded'))
+  await expect(run).rejects.toMatchObject({ code: 'MUSE_CUT_MEDIA_STOPPED' })
+  await expect(probeVideo(file, 'ffprobe', { signal: stop.signal, timeoutMs: 60_000 })).rejects.toMatchObject({ code: 'MUSE_CUT_MEDIA_STOPPED' })
 })

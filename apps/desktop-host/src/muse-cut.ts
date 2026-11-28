@@ -6,23 +6,28 @@
  * edited episode, `muse_cut_version` registers a video that replaces a segment. The card reads and saves through
  * `/api/muse-cut/*`; its picture comes from `/api/video`.
  *
+ * ffmpeg runs in the host, outside the sandbox of the Bot, on files the Bot can change. It reads only mp4 and mov files from the
+ * disk, writes only in a folder of the host's own (`stagingDirectory`), and every run stops when the plugin goes away; the
+ * plugin's disposer returns once every process it started has exited.
+ *
  * @module
  */
-import { spawn } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { buildExportPlan, runExport } from './muse-cut-export.ts'
 import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
-import { addVersion, cutDirectory, cutFilePath, listEpisodes, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
+import { addVersion, cutDirectory, cutFilePath, listEpisodes, SEGMENT_ID, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
-import { fingerprintOf } from './muse-cut-files.ts'
+import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject } from './muse-cut-files.ts'
+import { runMedia, type RunBounds } from './muse-cut-run.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
@@ -39,13 +44,65 @@ export interface Config {
   readonly watermarkFontFamily?: string
   /** Folder holding `edit-card.js` and `edit-card.css`; `MUSE_CUT_CARD_DIR`, then `muse-cut-card` in the Desktop Host package. */
   readonly cardDirectory?: string
+  /**
+   * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
+   * given. It must lie outside every folder the Bot may write (the workspace of the session, its extra folders, `/tmp` and the temp
+   * folder): ffmpeg follows a link at the name it writes. A folder inside the workspace is refused when the card or a tool is used.
+   */
+  readonly stagingDirectory?: string
+  /** Longest an export may run, in milliseconds; 30 minutes when not given. */
+  readonly exportTimeoutMs?: number
+  /** Longest the joining of the shot videos of one episode may run, in milliseconds; 10 minutes when not given. */
+  readonly joinTimeoutMs?: number
+  /**
+   * Longest one run of ffprobe, or of ffmpeg for a strip of frames, the peaks of the sound or its list of filters, may take;
+   * 2 minutes when not given.
+   */
+  readonly previewTimeoutMs?: number
 }
+
+const timeout = (): z<number> => z.number().step(1).min(1000).max(24 * 60 * 60 * 1000)
 
 /** Reject an empty setting before the tools are registered. */
 export const Config: z<Config> = z.object({
   ffmpegPath: z.string().min(1), ffprobePath: z.string().min(1), fontsDir: z.string().min(1),
   subtitleFontFamily: z.string().min(1).max(128), watermarkFontFamily: z.string().min(1).max(128), cardDirectory: z.string().min(1),
+  stagingDirectory: z.string().min(1), exportTimeoutMs: timeout(), joinTimeoutMs: timeout(), previewTimeoutMs: timeout(),
 })
+
+/** Every setting of the plugin, with what was not given filled in. */
+export interface Settings {
+  readonly ffmpeg: string
+  readonly ffprobe: string
+  readonly fontsDir: string
+  readonly subtitleFontFamily: string
+  readonly watermarkFontFamily: string
+  readonly cardDirectory: string
+  readonly stagingDirectory: string
+  readonly exportTimeoutMs: number
+  readonly joinTimeoutMs: number
+  readonly previewTimeoutMs: number
+}
+
+/**
+ * Fill in the settings that were not given, from the environment and the product defaults.
+ * @param config - The settings of the plugin.
+ * @returns All settings.
+ */
+export function resolveSettings(config: Config): Settings {
+  return {
+    ffmpeg: config.ffmpegPath ?? process.env['DSH_FFMPEG_PATH'] ?? 'ffmpeg',
+    ffprobe: config.ffprobePath ?? process.env['DSH_FFPROBE_PATH'] ?? 'ffprobe',
+    fontsDir: config.fontsDir ?? process.env['MUSE_FONTS_DIR'] ?? 'C:/Windows/Fonts',
+    subtitleFontFamily: config.subtitleFontFamily ?? process.env['MUSE_SUBTITLE_FONT_FAMILY'] ?? 'SimHei',
+    watermarkFontFamily: config.watermarkFontFamily ?? 'Microsoft YaHei',
+    cardDirectory: config.cardDirectory ?? process.env['MUSE_CUT_CARD_DIR'] ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'muse-cut-card'),
+    stagingDirectory: config.stagingDirectory ?? dshCachePath('muse-cut'),
+    exportTimeoutMs: config.exportTimeoutMs ?? 30 * 60 * 1000,
+    joinTimeoutMs: config.joinTimeoutMs ?? 10 * 60 * 1000,
+    previewTimeoutMs: config.previewTimeoutMs ?? 2 * 60 * 1000,
+  }
+}
 
 /** Loader identity of the edit card. */
 export const name = 'muse-cut'
@@ -71,44 +128,57 @@ export async function projectIn(workspace: string, project: string | undefined):
   return target
 }
 
-/** Whether an ffmpeg can burn subtitles: it needs the `ass` filter, which comes with libass. */
-async function canBurn(ffmpeg: string): Promise<boolean> {
-  return await new Promise<boolean>((done) => {
-    const child = spawn(ffmpeg, ['-hide_banner', '-filters'], { stdio: ['ignore', 'pipe', 'ignore'], signal: AbortSignal.timeout(15_000) })
-    let out = ''
-    child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString() })
-    child.on('error', () => { done(false) })
-    child.on('close', () => { done(/\bass\b/u.test(out) && /\bsubtitles\b/u.test(out)) })
-  })
+/**
+ * Whether an ffmpeg can burn subtitles: it needs the `ass` filter, which comes with libass.
+ * @param ffmpeg - The executable.
+ * @param limits - What stops the check and how long it may take.
+ * @returns Whether the filters are there.
+ * @throws {MediaRunError} When ffmpeg cannot list its filters, so an export never leaves the subtitles out because of a slow machine.
+ */
+async function canBurn(ffmpeg: string, limits: RunBounds): Promise<boolean> {
+  const filters = (await runMedia(ffmpeg, ['-hide_banner', '-filters'], { ...limits, stdoutBytes: 4 * 1024 * 1024 })).toString()
+  return /\bass\b/u.test(filters) && /\bsubtitles\b/u.test(filters)
 }
 
 /** What an export wrote. */
 export interface ExportResult {
   readonly output: string
   readonly durationMs: number
-  /** What the person should know: transitions that were approximated, subtitles that could not be burned. */
+  /** What the person should know: transitions that were approximated, segments whose video is short, subtitles that could not be burned. */
   readonly notes: readonly string[]
 }
 
 /**
- * Write the video of an edited episode.
+ * Write the video of an edited episode. ffmpeg writes it, with its ASS file, in a new folder of `settings.stagingDirectory`, and
+ * the video is then moved to `exports/cut/epNN/epNN-cut.mp4`.
  * @param project - Absolute project root.
  * @param cut - The edit state of the episode.
- * @param config - ffmpeg, fonts and where they are.
- * @param signal - Stops the export.
+ * @param settings - ffmpeg, ffprobe, fonts, the host's folder and the time limits.
+ * @param signal - Stops the export; nothing is moved into the project after it fires.
  * @returns The file and what to tell the person.
+ * @throws When a source is not a video of the project, a segment starts after the end of its video, or ffmpeg fails, is stopped or
+ *   runs too long.
  */
-export async function exportCut(project: string, cut: CutState, config: Config, signal?: AbortSignal): Promise<ExportResult> {
-  const ffmpeg = config.ffmpegPath ?? process.env['DSH_FFMPEG_PATH'] ?? 'ffmpeg'
-  const burn = await canBurn(ffmpeg)
+export async function exportCut(project: string, cut: CutState, settings: Settings, signal?: AbortSignal): Promise<ExportResult> {
   const output = join(cutDirectory(project, cut.episode), `ep${String(cut.episode).padStart(2, '0')}-cut.mp4`)
-  const subtitle = config.subtitleFontFamily ?? process.env['MUSE_SUBTITLE_FONT_FAMILY'] ?? 'SimHei'
-  const plan = buildExportPlan(await withProjectSources(project, cut), {
-    output, burn, ffmpeg, delivery: await deliveryOf(project, cut.episode),
-    fonts: { subtitle, watermark: config.watermarkFontFamily ?? 'Microsoft YaHei', dir: config.fontsDir ?? process.env['MUSE_FONTS_DIR'] ?? 'C:/Windows/Fonts' },
+  const checked = await withProjectSources(project, cut)
+  const short = { signal, timeoutMs: settings.previewTimeoutMs }
+  const sourceMs = new Map<string, number>()
+  for (const source of new Set(checked.segments.map(segment => segment.src))) {
+    sourceMs.set(source, (await probeVideo(source, settings.ffprobe, short)).durationMs)
+  }
+  const burn = await canBurn(settings.ffmpeg, short)
+  const delivery = await deliveryOf(project, cut.episode)
+  return await inPrivateFolder(settings.stagingDirectory, async (folder) => {
+    const plan = buildExportPlan(checked, {
+      output: join(folder, 'cut.mp4'), assPath: join(folder, 'cut.ass'), burn, ffmpeg: settings.ffmpeg, delivery, sourceMs,
+      fonts: { subtitle: settings.subtitleFontFamily, watermark: settings.watermarkFontFamily, dir: settings.fontsDir },
+    })
+    await runExport(plan, { ffmpeg: settings.ffmpeg, signal, timeoutMs: settings.exportTimeoutMs })
+    signal?.throwIfAborted()
+    await moveIntoProject(project, plan.output, output)
+    return { output, durationMs: plan.expectedMs, notes: [...plan.notes, ...(burn ? [] : ['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])] }
   })
-  await runExport(plan, { root: project, ffmpeg, ...(signal === undefined ? {} : { signal }) })
-  return { output, durationMs: plan.expectedMs, notes: [...plan.notes, ...(burn ? [] : ['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])] }
 }
 
 /** What the card sends to save or export a cut. */
@@ -124,18 +194,67 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: NO_STORE })
 const refuse = (status: number, message: string): Response => json({ error: message }, status)
 
+/** What the edit card uses of its Cordis scope; {@link apply} fills it from the scope, a test from small stand-ins. */
+export interface CardScope {
+  /** Keep a contribution while the plugin lives; `make` returns how to take it back, and unloading the plugin awaits that. */
+  effect(make: () => () => unknown, label: string): void
+  /** Serve a route of the card; returns how to stop serving it. */
+  serve(route: ConnectionFetchRoute): () => unknown
+  /** Register a tool; returns how to remove it. */
+  addTool(tool: ToolDefinition): () => unknown
+  /** The working directory of the session a request of the card names, or `undefined` when there is no such session. */
+  sessionWorkspace(sessionId: SessionId, signal: AbortSignal): Promise<string | undefined>
+  /** The working directory of the session a tool runs in, or `undefined` when it has none. */
+  toolWorkspace(exec: ToolRunContext): string | undefined
+}
+
 /**
  * Register the tools and routes of the edit card.
- * @param ctx - Profile scope with the tool registry and the connection.
- * @param config - Media tools, fonts and the folder of the built card.
+ * @param ctx - Profile scope with the tool registry, the connection and the sessions.
+ * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
  */
 export function apply(ctx: Context, config: Config): void {
-  const cardDirectory = config.cardDirectory ?? process.env['MUSE_CUT_CARD_DIR'] ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'muse-cut-card')
-  const ffmpegPath = config.ffmpegPath ?? process.env['DSH_FFMPEG_PATH'] ?? 'ffmpeg'
-  const ffprobePath = config.ffprobePath ?? process.env['DSH_FFPROBE_PATH'] ?? 'ffprobe'
-  // Everything that runs ffmpeg stops when the plugin goes away.
+  registerCard({
+    effect: (make, label) => { ctx.effect(make, label) },
+    serve: route => ctx.connection.fetch.register(route),
+    addTool: tool => ctx.tools.register(tool),
+    sessionWorkspace: async (sessionId, signal) => (await ctx.sessionPersistence.stat(sessionId, { signal }))?.header.cwd || undefined,
+    toolWorkspace: exec => exec.agent?.session.header.cwd,
+  }, config)
+}
+
+/**
+ * Register the tools and routes of the edit card in a scope.
+ * @param scope - Where the contributions go, and how the workspace of a session is found.
+ * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
+ */
+export function registerCard(scope: CardScope, config: Config): void {
+  const settings = resolveSettings(config)
+  // Everything that runs ffmpeg stops when the plugin goes away, and the disposer waits until every process has exited.
   const stopped = new AbortController()
-  ctx.effect(() => () => { stopped.abort(new Error('muse-cut was unloaded')) }, 'muse-cut: stop running ffmpeg')
+  const working = new Set<Promise<unknown>>()
+  const owned = <T>(work: Promise<T>): Promise<T> => {
+    working.add(work)
+    const forget = (): void => { working.delete(work) }
+    work.then(forget, forget)
+    return work
+  }
+  scope.effect(() => async () => {
+    stopped.abort(new Error('muse-cut was unloaded'))
+    await Promise.allSettled([...working])
+  }, 'muse-cut: stop running ffmpeg')
+  let staging: Promise<string> | undefined
+  /** The real path of the host's folder for ffmpeg, made the first time it is needed. */
+  const stagingFolder = (): Promise<string> => {
+    staging ??= mkdir(settings.stagingDirectory, { recursive: true, mode: 0o700 }).then(() => realpath(settings.stagingDirectory))
+    return staging
+  }
+  /** The project, once it is inside the workspace and the workspace does not hold the host's folder (the Bot could plant links there). */
+  const checkedProject = async (workspace: string, project: string | undefined): Promise<string> => {
+    const target = await projectIn(workspace, project)
+    if (isInside(await realpath(workspace), await stagingFolder())) throw new Error('剪辑卡片的暂存文件夹在会话的工作区里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区以外')
+    return target
+  }
   const previews = new Map<string, Promise<unknown>>()
   const exporting = new Map<string, Promise<unknown>>()
   /** Exports of one episode run one after the other, so two cannot write the same video at once. */
@@ -143,7 +262,10 @@ export function apply(ctx: Context, config: Config): void {
     const key = `${project}\0${String(cut.episode)}`
     const before = exporting.get(key) ?? Promise.resolve()
     const stop = signal === undefined ? stopped.signal : AbortSignal.any([signal, stopped.signal])
-    const work = before.catch(() => undefined).then(() => exportCut(project, cut, config, stop))
+    const work = before.catch(() => undefined).then(async () => {
+      stop.throwIfAborted()
+      return await exportCut(project, cut, { ...settings, stagingDirectory: await stagingFolder() }, stop)
+    })
     exporting.set(key, work)
     try { return await work } finally { if (exporting.get(key) === work) exporting.delete(key) }
   }
@@ -167,126 +289,113 @@ export function apply(ctx: Context, config: Config): void {
   const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: error.current }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
   /** Episodes of one project; a second request while one runs shares it, because joining the pictures takes a while. */
-  const episodesOf = (project: string): Promise<EpisodeView[]> => {
-    const join = spawnFfmpeg(ffmpegPath, stopped.signal)
-    const running = reading.get(project) ?? listEpisodes(project, join).finally(() => { reading.delete(project) })
+  const episodesOf = async (project: string): Promise<EpisodeView[]> => {
+    const run = spawnFfmpeg(settings.ffmpeg, { signal: stopped.signal, timeoutMs: settings.joinTimeoutMs })
+    const maker = { run, privateBase: await stagingFolder() }
+    const running = reading.get(project) ?? listEpisodes(project, maker, stopped.signal).finally(() => { reading.delete(project) })
     reading.set(project, running)
-    return running
+    return await running
   }
   const workspaceOf = async (sessionId: string | null, signal: AbortSignal): Promise<string | undefined> => {
     if (sessionId === null || sessionId === '' || sessionId.length > 256) return undefined
-    return (await ctx.sessionPersistence.stat(SessionId(sessionId), { signal }))?.header.cwd || undefined
+    return await scope.sessionWorkspace(SessionId(sessionId), signal)
   }
   const projectOfRequest = async (sessionId: string | null, project: string | null, signal: AbortSignal): Promise<string | Response> => {
     const workspace = await workspaceOf(sessionId, signal)
     if (workspace === undefined) return refuse(404, 'session not found')
-    try { return await projectIn(workspace, project ?? undefined) } catch (error) { return refuse(403, messageOf(error)) }
+    try { return await checkedProject(workspace, project ?? undefined) } catch (error) { return refuse(403, messageOf(error)) }
+  }
+  /** A route of the card, whose work the disposer waits for. */
+  const route = (path: string, methods: readonly ('GET' | 'POST')[], handle: (request: Request) => Promise<Response>): void => {
+    scope.effect(() => scope.serve({ path, methods: [...methods], requestBody: 'buffered', fetch: request => owned(handle(request)) }), `muse-cut: ${path}`)
   }
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/muse-cut/asset', methods: ['GET'], requestBody: 'buffered',
-    fetch: async (request) => {
-      const file = new URL(request.url).searchParams.get('name') ?? ''
-      const type = ASSETS[file]
-      if (type === undefined) return refuse(404, 'unknown file')
-      try { return new Response(await readFile(join(cardDirectory, file)), { headers: { ...NO_STORE, 'content-type': type } }) } catch { return refuse(404, 'the edit card is not installed') }
-    },
-  }), 'muse-cut: /api/muse-cut/asset')
+  route('/api/muse-cut/asset', ['GET'], async (request) => {
+    const file = new URL(request.url).searchParams.get('name') ?? ''
+    const type = ASSETS[file]
+    if (type === undefined) return refuse(404, 'unknown file')
+    try { return new Response(await readFile(join(settings.cardDirectory, file)), { headers: { ...NO_STORE, 'content-type': type } }) } catch { return refuse(404, 'the edit card is not installed') }
+  })
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/muse-cut/episodes', methods: ['GET'], requestBody: 'buffered',
-    fetch: async (request) => {
-      const url = new URL(request.url)
-      const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
-      if (project instanceof Response) return project
-      return json({ project, episodes: (await episodesOf(project)).map(episode => ({
-        number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source, cut: episode.cut,
-        versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
-        ...episode.stale === undefined ? {} : { stale: episode.stale },
-      })) })
-    },
-  }), 'muse-cut: /api/muse-cut/episodes')
+  route('/api/muse-cut/episodes', ['GET'], async (request) => {
+    const url = new URL(request.url)
+    const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+    if (project instanceof Response) return project
+    return json({ project, episodes: (await episodesOf(project)).map(episode => ({
+      number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source, cut: episode.cut,
+      versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
+      ...episode.stale === undefined ? {} : { stale: episode.stale },
+    })) })
+  })
 
   const previewTools = (project: string): PreviewTools => ({
-    ffmpeg: ffmpegPath, ffprobe: ffprobePath, root: project, cacheDirectory: join(project, 'exports', 'cut', '.preview'), running: previews, signal: stopped.signal,
+    ffmpeg: settings.ffmpeg, ffprobe: settings.ffprobe, root: project, cacheDirectory: join(project, 'exports', 'cut', '.preview'), running: previews,
+    signal: stopped.signal, timeoutMs: settings.previewTimeoutMs,
   })
   /** The video a preview is asked for: a file inside the project. */
   const previewFile = async (project: string, path: string | null): Promise<string | Response> => {
     if (path === null || path === '' || path.includes('\0')) return refuse(400, 'path required')
     const file = await realpath(resolve(project, path)).catch(() => undefined)
     if (file === undefined) return refuse(404, 'not found')
-    const inside = relative(project, file)
-    if (inside.startsWith('..') || isAbsolute(inside)) return refuse(403, 'the video is outside the project')
+    if (!isInside(project, file)) return refuse(403, 'the video is outside the project')
     return (await stat(file)).isFile() ? file : refuse(403, 'not a file')
   }
   for (const kind of ['filmstrip', 'waveform'] as const) {
-    ctx.effect(() => ctx.connection.fetch.register({
-      path: `/api/muse-cut/${kind}`, methods: ['GET'], requestBody: 'buffered',
-      fetch: async (request) => {
-        const url = new URL(request.url)
-        const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
-        if (project instanceof Response) return project
-        const file = await previewFile(project, url.searchParams.get('path'))
-        if (file instanceof Response) return file
-        try {
-          if (kind === 'waveform') return json(await waveformOf(file, previewTools(project)))
-          return new Response(await readFile(await filmstripOf(file, previewTools(project))), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } })
-        } catch (error) { return refuse(500, messageOf(error)) }
-      },
-    }), `muse-cut: /api/muse-cut/${kind}`)
+    route(`/api/muse-cut/${kind}`, ['GET'], async (request) => {
+      const url = new URL(request.url)
+      const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+      if (project instanceof Response) return project
+      const file = await previewFile(project, url.searchParams.get('path'))
+      if (file instanceof Response) return file
+      try {
+        if (kind === 'waveform') return json(await waveformOf(file, previewTools(project)))
+        return new Response(await filmstripOf(file, previewTools(project)), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } })
+      } catch (error) { return refuse(500, messageOf(error)) }
+    })
   }
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/muse-cut/save', methods: ['POST'], requestBody: 'buffered',
-    fetch: async (request) => {
-      const body = await request.json().catch(() => undefined) as SaveBody | undefined
-      const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
-      if (project instanceof Response) return project
-      try {
-        const saved = await saveInTurn(project, body?.cut, body?.base)
-        return json({ saved: true, revision: saved.revision })
-      } catch (error) {
-        if (error instanceof CutConflict) return conflictOf(error)
-        return refuse(400, messageOf(error))
-      }
-    },
-  }), 'muse-cut: /api/muse-cut/save')
+  route('/api/muse-cut/save', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as SaveBody | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    try {
+      const saved = await saveInTurn(project, body?.cut, body?.base)
+      return json({ saved: true, revision: saved.revision })
+    } catch (error) {
+      if (error instanceof CutConflict) return conflictOf(error)
+      return refuse(400, messageOf(error))
+    }
+  })
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/muse-cut/reset', methods: ['POST'], requestBody: 'buffered',
-    fetch: async (request) => {
-      const body = await request.json().catch(() => undefined) as { sessionId?: string; project?: string; episode?: unknown } | undefined
-      const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
-      if (project instanceof Response) return project
-      if (typeof body?.episode !== 'number' || !Number.isInteger(body.episode) || body.episode < 1) return refuse(400, 'episode required')
-      try {
-        return json({ reset: await setCutAside(project, cutFilePath(project, body.episode)) })
-      } catch (error) { return refuse(500, messageOf(error)) }
-    },
-  }), 'muse-cut: /api/muse-cut/reset')
+  route('/api/muse-cut/reset', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as { sessionId?: string; project?: string; episode?: unknown } | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    if (typeof body?.episode !== 'number' || !Number.isInteger(body.episode) || body.episode < 1) return refuse(400, 'episode required')
+    try {
+      return json({ reset: await setCutAside(project, cutFilePath(project, body.episode)) })
+    } catch (error) { return refuse(500, messageOf(error)) }
+  })
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/muse-cut/export', methods: ['POST'], requestBody: 'buffered',
-    fetch: async (request) => {
-      const body = await request.json().catch(() => undefined) as SaveBody | undefined
-      const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
-      if (project instanceof Response) return project
-      try {
-        const saved = await saveInTurn(project, body?.cut, body?.base)
-        return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
-      } catch (error) {
-        if (error instanceof CutConflict) return conflictOf(error)
-        return refuse(500, messageOf(error))
-      }
-    },
-  }), 'muse-cut: /api/muse-cut/export')
+  route('/api/muse-cut/export', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as SaveBody | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    try {
+      const saved = await saveInTurn(project, body?.cut, body?.base)
+      return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
+    } catch (error) {
+      if (error instanceof CutConflict) return conflictOf(error)
+      return refuse(500, messageOf(error))
+    }
+  })
 
   const resolveProject = async (cwd: string | undefined, project: string | undefined): Promise<string> => {
     if (cwd === undefined) throw new ToolArgsError(['这个会话没有工作区，无法确定项目。'])
-    return await projectIn(cwd, project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
+    return await checkedProject(cwd, project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
   }
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_card',
     description: '在聊天里显示剪辑卡片：左边是已做好的集数（新做好的集会自动加进来），右边是选中那一集的剪辑：裁剪、调序、删除片段，改字幕文字和时间，加转场，选一段重新生成，导出成片。'
       + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。'
@@ -300,15 +409,15 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }],
       presentationMeta: (_args, result) => ({ kind: 'muse_cut_card', project: result['project'] ?? null, ...typeof result['episode'] === 'number' ? { episode: result['episode'] } : {} }),
     },
-    execute: async (args, exec) => {
-      const project = await resolveProject(exec.agent?.session.header.cwd, args.project)
-      const episodes = await listEpisodes(project)
+    execute: (args, exec) => owned((async () => {
+      const project = await resolveProject(scope.toolWorkspace(exec), args.project)
+      const episodes = await listEpisodes(project, undefined, stopped.signal)
       const numbers = (state: EpisodeView['state']): number[] => episodes.filter(episode => episode.state === state).map(episode => episode.number)
       return { project, ...args.episode === undefined ? {} : { episode: args.episode }, ready: numbers('done'), making: numbers('make') }
-    },
+    })()),
   })), 'muse-cut: muse_cut_card')
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_export',
     description: '把剪辑卡片里剪好的一集导出成 MP4（字幕、水印烧进画面，转场按剪辑保存的样子做）。卡片里的「导出」按钮做同一件事；用户在对话里说「导出第 N 集」时用这个。'
       + '返回成片路径和需要告诉用户的提示（用了近似的转场、字幕没烧进去等）。还没在卡片里剪过的集没有可导出的剪辑，成片就是 exports/NN.mp4。',
@@ -317,16 +426,16 @@ export function apply(ctx: Context, config: Config): void {
       episode: { type: 'integer', required: true, description: '集号。' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
-    execute: async (args, exec) => {
-      const project = await resolveProject(exec.agent?.session.header.cwd, args.project)
+    execute: (args, exec) => owned((async () => {
+      const project = await resolveProject(scope.toolWorkspace(exec), args.project)
       const cut = await loadCut(cutFilePath(project, args.episode))
       if (cut === undefined) throw new ToolArgsError([`第 ${String(args.episode)} 集还没有在剪辑卡片里保存过剪辑；成片就是 exports/${String(args.episode).padStart(2, '0')}.mp4。`])
       const { output, durationMs, notes } = await exportInTurn(project, cut, exec.signal)
       return { output, durationMs, notes: [...notes] }
-    },
+    })()),
   })), 'muse-cut: muse_cut_export')
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_version',
     description: '把重新生成好的片段视频登记给剪辑卡片，卡片会把这一段换成新版本。重新生成并下载完成后调用。segment 是卡片请求里给的片段编号（如 seg:s3）；'
       + '新视频必须正好是这一段的画面和声音（从 0 秒开始，时长就是它的长度）。',
@@ -334,22 +443,22 @@ export function apply(ctx: Context, config: Config): void {
       project: { type: 'string', description: '短剧项目文件夹；默认当前工作区。' },
       episode: { type: 'integer', required: true, description: '集号。' },
       segment: { type: 'string', required: true, description: '片段编号，形如 seg:s3。' },
-      file: { type: 'string', required: true, description: '新视频文件路径（项目内）。' },
+      file: { type: 'string', required: true, description: '新视频文件路径（项目内的 mp4 或 mov）。' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
-    execute: async (args, exec) => {
-      const project = await resolveProject(exec.agent?.session.header.cwd, args.project)
-      if (!/^seg:[\w:-]{1,64}$/u.test(args.segment)) throw new ToolArgsError(['segment 应是卡片给出的片段编号，如 seg:s3。'])
+    execute: (args, exec) => owned((async () => {
+      const project = await resolveProject(scope.toolWorkspace(exec), args.project)
+      if (!SEGMENT_ID.test(args.segment)) throw new ToolArgsError(['segment 应是卡片给出的片段编号，如 seg:s3。'])
       const file = await realpath(resolve(project, args.file)).catch(() => { throw new ToolArgsError([`找不到文件 ${args.file}。`]) })
-      const inside = relative(project, file)
-      if (inside.startsWith('..') || isAbsolute(inside)) throw new ToolArgsError(['新视频必须在项目文件夹里。'])
+      if (!isInside(project, file)) throw new ToolArgsError(['新视频必须在项目文件夹里。'])
       if (!VIDEO_EXTENSIONS.has(extname(file).toLowerCase())) throw new ToolArgsError(['新视频必须是 mp4（或 mov）文件。'])
-      const probe = await probeVideo(file, ffprobePath, stopped.signal).catch((error: unknown) => {
+      const signal = AbortSignal.any([exec.signal, stopped.signal])
+      const probe = await probeVideo(file, settings.ffprobe, { signal, timeoutMs: settings.previewTimeoutMs }).catch((error: unknown) => {
         throw new ToolArgsError([messageOf(error)])
       })
       const ms = probe.durationMs
       await addVersion(project, args.episode, args.segment, { src: file, ms })
       return { episode: args.episode, segment: args.segment, file, ms }
-    },
+    })()),
   })), 'muse-cut: muse_cut_version')
 }

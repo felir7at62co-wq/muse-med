@@ -1,9 +1,14 @@
 /** What the edit card reads of a short-drama project. */
-import { lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { addVersion, clipsOf, cutDirectory, ensureSource, listEpisodes, parseSrt, readVersions, shotsOf, shotVideos } from '../src/muse-cut-project.ts'
+import { MediaRunError } from '../src/muse-cut-run.ts'
+import { addVersion, clipsOf, cutDirectory, ensureSource, listEpisodes, parseSrt, readVersions, shotsOf, shotVideos, type RunFfmpeg } from '../src/muse-cut-project.ts'
+
+/** A folder of the test's own for what ffmpeg writes first, outside the project as the host's is. */
+const privateBase = await mkdtemp(join(tmpdir(), 'muse-cut-staging-'))
+const maker = (run: RunFfmpeg) => ({ run, privateBase })
 
 const SRT = '﻿1\r\n00:00:00,300 --> 00:00:02,200\r\n你以为我不敢吗\r\n\r\n2\r\n00:00:09,000 --> 00:01:11,5\r\n第一行\r\n第二行\r\n\r\nnot a cue\r\n\r\n3\r\n00:00:12,000 --> 00:00:13,000\r\n\r\n'
 
@@ -62,7 +67,7 @@ async function project(): Promise<string> {
 it('lists the episodes with a timeline: finished ones in full, the rest as being made, a broken one with its reason', async () => {
   const root = await project()
   const calls: string[][] = []
-  const episodes = await listEpisodes(root, async (args) => { calls.push([...args]); await writeFile(args.at(-1) ?? '', 'joined') })
+  const episodes = await listEpisodes(root, maker(async (args) => { calls.push([...args]); await writeFile(args.at(-1) ?? '', 'joined') }))
   expect(episodes.map(episode => [episode.number, episode.state])).toEqual([[1, 'done'], [2, 'make'], [3, 'make']])
   const first = episodes[0]
   expect(first?.shots.map(shot => [shot.id, shot.ms])).toEqual([['s1', 3000], ['s2', 4000], ['s3', 6000]])
@@ -74,7 +79,7 @@ it('lists the episodes with a timeline: finished ones in full, the rest as being
   expect(episodes[2]?.problem).toMatch(/no clips/)
   expect(calls).toHaveLength(1)
   // The picture is made again only when a shot video is newer than it.
-  await listEpisodes(root, async (args) => { calls.push([...args]) })
+  await listEpisodes(root, maker(async (args) => { calls.push([...args]) }))
   expect(calls).toHaveLength(1)
   expect((await listEpisodes(root))[0]?.source).toBeUndefined()
   expect(await listEpisodes(join(root, 'nothing'))).toEqual([])
@@ -86,14 +91,19 @@ it('finds a shot video in the sources manifest when it was not copied into video
   await writeFile(join(root, 'media', 'p3.mp4'), 'c')
   await writeFile(join(root, 'editing', '02-sources.json'), JSON.stringify({ shots: [{ shot: 1, video: 'media/p3.mp4' }, { shot: 2, video: join(root, 'media', 'p3.mp4') }, { shot: 3, video: 'media/none.mp4' }] }))
   const clips = [{ shot: 1, durationUs: 1 }, { shot: 2, durationUs: 1 }]
-  expect(await shotVideos(root, 2, clips)).toEqual([join(root, 'media', 'p3.mp4'), join(root, 'media', 'p3.mp4')])
+  const real = await realpath(root)
+  expect(await shotVideos(root, 2, clips)).toEqual([join(real, 'media', 'p3.mp4'), join(real, 'media', 'p3.mp4')])
   await expect(shotVideos(root, 2, [{ shot: 3, durationUs: 1 }])).rejects.toThrow(/shot 3 is missing/)
   await expect(shotVideos(root, 2, [{ shot: 8, durationUs: 1 }])).rejects.toThrow(/shot 8 is missing/)
   await expect(shotVideos(root, 5, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/shot 1 is missing/)
   const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
   await writeFile(join(outside, 'x.mp4'), 'x')
   await writeFile(join(root, 'editing', '04-sources.json'), JSON.stringify({ shots: [{ shot: 1, video: join(outside, 'x.mp4') }] }))
-  await expect(shotVideos(root, 4, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/outside the project/)
+  await expect(shotVideos(root, 4, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/不是项目里的视频文件/)
+  // A copied shot video is checked as well: a link in video/NN to a file outside is refused.
+  await mkdir(join(root, 'video', '06'), { recursive: true })
+  await symlink(join(outside, 'x.mp4'), join(root, 'video', '06', 'shot_001.mp4'))
+  await expect(shotVideos(root, 6, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/不是项目里的视频文件/)
 })
 
 it('writes only below links it has checked: a folder or a file that is a link is not written through', async () => {
@@ -102,7 +112,7 @@ it('writes only below links it has checked: a folder or a file that is a link is
   const videos = [join(root, 'video', '01', 'shot_001.mp4')]
   await mkdir(join(root, 'exports', 'cut'), { recursive: true })
   await symlink(outside, join(root, 'exports', 'cut', 'ep01'))
-  await expect(ensureSource(root, 1, videos, async () => undefined)).rejects.toThrow(/link/)
+  await expect(ensureSource(root, 1, videos, maker(async (args) => { await writeFile(args.at(-1) ?? '', 'joined') }))).rejects.toThrow(/link/)
   await expect(addVersion(root, 1, 'seg:s1', { src: '/p/a.mp4', ms: 1000 })).rejects.toThrow(/link/)
   expect(await readdir(outside)).toEqual([])
   await mkdir(cutDirectory(root, 2), { recursive: true })
@@ -113,6 +123,12 @@ it('writes only below links it has checked: a folder or a file that is a link is
   expect(await readFile(target, 'utf8')).toBe('{}')
   expect((await lstat(join(cutDirectory(root, 2), 'versions.json'))).isSymbolicLink()).toBe(false)
   expect(await readVersions(root, 2)).toEqual({ 'seg:s1': { src: '/p/a.mp4', ms: 1000 } })
+  // The project folder itself replaced by a link after it was resolved: nothing is written through it.
+  const moved = await mkdtemp(join(tmpdir(), 'muse-cut-moved-'))
+  const alias = join(moved, 'project')
+  await symlink(outside, alias)
+  await expect(addVersion(alias, 1, 'seg:s1', { src: '/p/a.mp4', ms: 1000 })).rejects.toThrow(/link/)
+  expect(await readdir(outside)).toEqual(['kept.json'])
 })
 
 it('joins by copying, codes again when a copy fails, escapes quotes in the list, and joins again when a shot video is newer', async () => {
@@ -120,21 +136,60 @@ it('joins by copying, codes again when a copy fails, escapes quotes in the list,
   const videos = [join(root, 'video', '01', 'shot_001.mp4'), join(root, 'video', '01', "it's.mp4")]
   await writeFile(videos[1] ?? '', 'x')
   const seen: string[][] = []
-  const target = await ensureSource(root, 1, videos, async (args) => {
+  const lists: string[] = []
+  const target = await ensureSource(root, 1, videos, maker(async (args) => {
     seen.push([...args])
+    lists.push(await readFile(args[args.indexOf('-i') + 1] ?? '', 'utf8'))
     if (args.includes('copy')) throw new Error('cannot copy')
     await writeFile(args.at(-1) ?? '', 'coded')
-  })
+  }))
   expect(seen).toHaveLength(2)
   expect(seen[0]).toContain('copy')
   expect(seen[1]).toContain('libx264')
-  expect(await readFile(join(cutDirectory(root, 1), 'source.txt'), 'utf8')).toContain(String.raw`it'\''s.mp4`)
+  expect(lists[0]).toContain(String.raw`it'\''s.mp4`)
   expect(await readFile(target, 'utf8')).toBe('coded')
+  // ffmpeg reads only mp4 or mov files from the disk, and its list and output are in the host's folder: none of it stays in the project.
+  for (const args of seen) {
+    expect(args.slice(3, 9)).toEqual(['-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov', '-f', 'concat'])
+    expect(args[args.indexOf('-i') + 1]?.startsWith(privateBase)).toBe(true)
+    expect(args.at(-1)?.startsWith(privateBase)).toBe(true)
+  }
+  expect(await readdir(cutDirectory(root, 1))).toEqual(['source.mp4'])
+  expect(await readdir(privateBase)).toEqual([])
   const later = new Date(Date.now() + 60_000)
   await utimes(videos[0] ?? '', later, later)
-  await ensureSource(root, 1, videos, async (args) => { seen.push([...args]); await writeFile(args.at(-1) ?? '', 'again') })
+  await ensureSource(root, 1, videos, maker(async (args) => { seen.push([...args]); await writeFile(args.at(-1) ?? '', 'again') }))
   expect(await readFile(target, 'utf8')).toBe('again')
   expect((await stat(target)).isFile()).toBe(true)
+})
+
+it('does not code the picture again when the copy was stopped or ran out of time', async () => {
+  const root = await project()
+  const videos = [join(root, 'video', '01', 'shot_001.mp4')]
+  for (const code of ['MUSE_CUT_MEDIA_STOPPED', 'MUSE_CUT_MEDIA_TIMEOUT'] as const) {
+    const seen: string[][] = []
+    await expect(ensureSource(root, 1, videos, maker(async (args) => { seen.push([...args]); throw new MediaRunError('stopped', code) }))).rejects.toThrow('stopped')
+    expect(seen).toHaveLength(1)
+  }
+})
+
+it('a link in the place of the joined picture is not taken for it: the picture is made, and replaces the link', async () => {
+  const root = await project()
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'big.mp4'), 'not the picture')
+  await mkdir(cutDirectory(root, 1), { recursive: true })
+  await symlink(join(outside, 'big.mp4'), join(cutDirectory(root, 1), 'source.mp4'))
+  const target = await ensureSource(root, 1, [join(root, 'video', '01', 'shot_001.mp4')], maker(async (args) => { await writeFile(args.at(-1) ?? '', 'joined') }))
+  expect((await lstat(target)).isSymbolicLink()).toBe(false)
+  expect(await readFile(target, 'utf8')).toBe('joined')
+  expect(await readFile(join(outside, 'big.mp4'), 'utf8')).toBe('not the picture')
+})
+
+it('stops listing when its signal fires, and a broken episode does not hide the stop', async () => {
+  const root = await project()
+  const stop = new AbortController()
+  const listing = listEpisodes(root, maker(async () => { stop.abort(new Error('unloaded')); throw new MediaRunError('stopped', 'MUSE_CUT_MEDIA_STOPPED') }), stop.signal)
+  await expect(listing).rejects.toThrow()
 })
 
 it('keeps the versions of segments that were made again', async () => {

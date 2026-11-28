@@ -4,15 +4,18 @@
  * The strip is one JPEG per video file, frames side by side from the first to the last, which the timeline places by the point of the
  * file a clip starts at, so trimming or moving a clip needs no new strip; a segment that was made again is a new file and gets its own.
  * Both are made with ffmpeg on the first request and kept in `exports/cut/.preview`, under a name that holds the file's path, size and
- * time, so a changed file is made again.
+ * time, so a changed file is made again. ffmpeg writes both to its standard output and the host writes the files, since ffmpeg would
+ * follow a link the Bot put at a name in the project.
  *
  * @module
  */
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, readFile, rm, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ensureDirectory, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
+import { readFileSafely, writeFileSafely } from './muse-cut-files.ts'
+import { runMedia, type RunBounds } from './muse-cut-run.ts'
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** What the strip and the peaks are made from. */
 export interface Probe {
@@ -42,7 +45,9 @@ export interface PreviewTools {
   /** Jobs that run now, by the file they make, so a second request for it waits for the first. One map for each plugin. */
   readonly running: Map<string, Promise<unknown>>
   /** Stops every job, when the plugin goes away. */
-  readonly signal?: AbortSignal
+  readonly signal?: AbortSignal | undefined
+  /** Longest one ffmpeg or ffprobe run may take. */
+  readonly timeoutMs: number
 }
 
 /** Peaks of the sound as the timeline reads them. */
@@ -65,8 +70,10 @@ const SAMPLE_RATE = 8000
 const MAX_AUDIO_BYTES = 128 * 1024 * 1024
 /** Widest a JPEG may be, with some room (the format allows 65535). */
 const MAX_STRIP_WIDTH = 60_000
-/** Longest one ffmpeg or ffprobe run for a preview may take. */
-const RUN_TIMEOUT_MS = 2 * 60 * 1000
+/** Largest strip kept: 60000 by 64 pixels of JPEG is far below it. */
+const MAX_STRIP_BYTES = 32 * 1024 * 1024
+/** Largest answer of ffprobe kept. */
+const MAX_PROBE_BYTES = 4 * 1024 * 1024
 
 /**
  * Decide how many frames a strip has and how far apart they are.
@@ -99,53 +106,29 @@ export function peaksOf(samples: Int16Array, sampleRate: number, perSecond: numb
   return peaks
 }
 
-function run(program: string, args: readonly string[], signal: AbortSignal | undefined, limit = 4 * 1024 * 1024): Promise<Buffer> {
-  return new Promise<Buffer>((done, fail) => {
-    const limitSignal = AbortSignal.timeout(RUN_TIMEOUT_MS)
-    const child = spawn(program, [...args], { stdio: ['ignore', 'pipe', 'pipe'], signal: signal === undefined ? limitSignal : AbortSignal.any([signal, limitSignal]) })
-    const out: Buffer[] = []
-    let size = 0
-    let tail = ''
-    child.stdout.on('data', (chunk: Buffer) => {
-      size += chunk.length
-      if (size > limit) { child.kill(); return }
-      out.push(chunk)
-    })
-    child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-1000) })
-    child.on('error', fail)
-    child.on('close', (code) => {
-      if (code === 0 && size <= limit) done(Buffer.concat(out))
-      else fail(new Error(size > limit ? 'the output is too large' : `${program} exited with ${String(code)}: ${tail.split('\n').slice(-3).join(' | ')}`))
-    })
-  })
-}
-
 /**
  * Read the length, size and sound of a video.
- * @param file - The video.
+ * @param file - The video, an mp4 or mov file; ffprobe reads it as that format from the disk only.
  * @param ffprobe - The ffprobe executable.
- * @param signal - Stops it.
+ * @param limits - What stops it and its time limit.
  * @returns The probe.
  * @throws When ffprobe cannot read the file or it has no length.
  */
-export async function probeVideo(file: string, ffprobe: string, signal?: AbortSignal): Promise<Probe> {
+export async function probeVideo(file: string, ffprobe: string, limits: RunBounds): Promise<Probe> {
   const entries = 'format=duration:stream=codec_type,width,height'
-  const text = (await run(ffprobe, ['-v', 'error', '-show_entries', entries, '-of', 'json', file], signal)).toString()
-  const document = JSON.parse(text) as {
-    format?: { duration?: string }
-    streams?: { codec_type?: string; width?: number; height?: number }[]
-  }
-  const video = document.streams?.find(stream => stream.codec_type === 'video')
-  const seconds = Number(document.format?.duration)
+  const args = ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-show_entries', entries, '-of', 'json', file]
+  const parsed: unknown = JSON.parse((await runMedia(ffprobe, args, { ...limits, stdoutBytes: MAX_PROBE_BYTES })).toString())
+  const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {})
+  const document = record(parsed)
+  const streams = Array.isArray(document['streams']) ? document['streams'].map(record) : []
+  const video = streams.find(stream => stream['codec_type'] === 'video')
+  const seconds = Number(record(document['format'])['duration'])
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('读不出这个视频的时长')
+  const size = (value: unknown): number => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0)
   return {
-    durationMs: Math.round(seconds * 1000), width: video?.width ?? 0, height: video?.height ?? 0,
-    hasAudio: document.streams?.some(stream => stream.codec_type === 'audio') === true,
+    durationMs: Math.round(seconds * 1000), width: size(video?.['width']), height: size(video?.['height']),
+    hasAudio: streams.some(stream => stream['codec_type'] === 'audio'),
   }
-}
-
-async function exists(path: string): Promise<boolean> {
-  return await access(path).then(() => true, () => false)
 }
 
 /** The name the finished files of one video are kept under: it changes when the path, the size or the time of the file does. */
@@ -165,24 +148,22 @@ async function once<T>(tools: PreviewTools, name: string, job: () => Promise<T>)
  * The strip of frames of a video.
  * @param file - Absolute path of the video.
  * @param tools - ffmpeg, ffprobe and the folder the strips are kept in.
- * @returns The path of the JPEG; made now when it is not there yet.
+ * @returns The JPEG; made now when it is not kept yet.
  */
-export async function filmstripOf(file: string, tools: PreviewTools): Promise<string> {
+export async function filmstripOf(file: string, tools: PreviewTools): Promise<Buffer<ArrayBuffer>> {
   const target = join(tools.cacheDirectory, `${await keyOf(file)}.strip.jpg`)
-  if (await exists(target)) return target
+  const kept = await readFileSafely(tools.root, target)
+  if (kept !== undefined) return kept
   return await once(tools, target, async () => {
-    const plan = stripPlan(await probeVideo(file, tools.ffprobe, tools.signal))
-    await ensureDirectory(tools.root, tools.cacheDirectory)
-    const staging = `${stagingOf(target)}.jpg`
-    await run(tools.ffmpeg, [
-      '-nostdin', '-hide_banner', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-f', 'mov', '-i', file, '-an',
+    const plan = stripPlan(await probeVideo(file, tools.ffprobe, tools))
+    const jpeg = await runMedia(tools.ffmpeg, [
+      '-nostdin', '-hide_banner', '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-i', file, '-an',
       '-vf', `fps=1000/${String(plan.intervalMs)},scale=-2:${String(plan.tileHeight)},tile=${String(plan.count)}x1`,
-      '-frames:v', '1', '-q:v', '7', staging,
-    ], tools.signal).then(
-      () => putInPlace(tools.root, staging, target),
-      async (error: unknown) => { await rm(staging, { force: true }); throw error },
-    )
-    return target
+      '-frames:v', '1', '-q:v', '7', '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1',
+    ], { ...tools, stdoutBytes: MAX_STRIP_BYTES })
+    if (jpeg.length === 0) throw new Error('ffmpeg 没有做出缩略图')
+    await writeFileSafely(tools.root, target, jpeg)
+    return jpeg
   })
 }
 
@@ -194,11 +175,13 @@ export async function filmstripOf(file: string, tools: PreviewTools): Promise<st
  */
 export async function waveformOf(file: string, tools: PreviewTools): Promise<Waveform> {
   const target = join(tools.cacheDirectory, `${await keyOf(file)}.wave.json`)
-  if (await exists(target)) return JSON.parse(await readFile(target, 'utf8')) as Waveform
+  const kept = await readFileSafely(tools.root, target)
+  const keptWaveform = kept === undefined ? undefined : waveformFrom(parsedOrNothing(kept.toString('utf8')))
+  if (keptWaveform !== undefined) return keptWaveform
   return await once(tools, target, async () => {
-    const probe = await probeVideo(file, tools.ffprobe, tools.signal)
+    const probe = await probeVideo(file, tools.ffprobe, tools)
     const peaks = probe.hasAudio
-      ? await run(tools.ffmpeg, ['-nostdin', '-hide_banner', '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-i', file, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', '-'], tools.signal, MAX_AUDIO_BYTES)
+      ? await runMedia(tools.ffmpeg, ['-nostdin', '-hide_banner', '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-i', file, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1'], { ...tools, stdoutBytes: MAX_AUDIO_BYTES })
         .then((bytes) => {
           const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - (bytes.length % 2))
           return peaksOf(new Int16Array(copy), SAMPLE_RATE, PEAKS_PER_SECOND)
@@ -208,4 +191,18 @@ export async function waveformOf(file: string, tools: PreviewTools): Promise<Wav
     await writeFileSafely(tools.root, target, JSON.stringify(waveform))
     return waveform
   })
+}
+
+/** The peaks kept in a file, or `undefined` when the file is not peaks the host wrote (it lies in the project, where the Bot can write). */
+function waveformFrom(value: unknown): Waveform | undefined {
+  if (!isRecord(value)) return undefined
+  const { peaks, peaksPerSecond, durationMs } = value
+  if (!Array.isArray(peaks) || !peaks.every((peak): peak is number => typeof peak === 'number' && peak >= 0 && peak <= 1)) return undefined
+  if (typeof peaksPerSecond !== 'number' || typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return undefined
+  return { peaks, peaksPerSecond, durationMs }
+}
+
+/** The value of a kept file, or `undefined` when it is not JSON: the file lies in the project, where anything may be written. */
+function parsedOrNothing(text: string): unknown {
+  try { return JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) return undefined; throw error }
 }

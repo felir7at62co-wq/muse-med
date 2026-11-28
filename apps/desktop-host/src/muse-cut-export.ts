@@ -4,16 +4,14 @@
  *
  * It builds the ffmpeg command and does not run it; {@link runExport} does. A transition is centred on the seam between two
  * segments: the segment that ends goes on for half the transition and the one that starts begins half of it early, taken
- * from the source file, so the length of the episode does not change. When the file does not reach that far, the first or
- * the last frame is held.
+ * from the source file, so the length of the episode does not change. Every segment comes out exactly as long as the cut
+ * says: when its file does not reach that far, the first or the last frame is held and the sound is silent.
  *
  * @module
  */
-import { spawn } from 'node:child_process'
-import { rm } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { writeFile } from 'node:fs/promises'
 import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
-import { ensureDirectory, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
+import { runMedia } from './muse-cut-run.ts'
 import type { CutState, CutTransition, Direction } from './muse-cut-state.ts'
 
 /** The geometry of the delivered video. */
@@ -27,10 +25,13 @@ export interface Delivery {
 export interface ExportOptions {
   /** Path of the ffmpeg to run. */
   readonly ffmpeg?: string
+  /** The file ffmpeg writes, in a folder of the host's own; the caller moves it into the project. */
   readonly output: string
-  /** Where the ASS file is written; beside the output when not given. */
+  /** Where the ASS file is written, in the same folder; beside the output when not given. */
   readonly assPath?: string
   readonly delivery?: Delivery
+  /** How long each source file plays, by path, as ffprobe reads it; a segment that runs past the end of its file is named in the notes. */
+  readonly sourceMs?: ReadonlyMap<string, number>
   /** Fonts for the subtitle lines and the watermark: families and the folder that holds them. */
   readonly fonts: { readonly subtitle: string; readonly watermark: string; readonly dir: string }
   /** False leaves the subtitle lines and the watermark out (an ffmpeg without libass cannot burn them). */
@@ -48,7 +49,7 @@ export interface ExportPlan {
   readonly expectedMs: number
   /** The file the video goes to. */
   readonly output: string
-  /** Transitions whose look is not exactly OpenChatCut's, with what is lost. */
+  /** What the person should know: transitions whose look is not exactly OpenChatCut's, segments whose file is shorter than the cut. */
   readonly notes: readonly string[]
 }
 
@@ -69,7 +70,7 @@ const XFADE: Readonly<Record<string, string | ((direction: Direction) => string)
  * @returns The name for its type and direction; a type the table does not know is a cross dissolve.
  */
 export function xfadeOf(transition: Pick<CutTransition, 'type' | 'direction'>): string {
-  const entry = XFADE[transition.type]
+  const entry = Object.hasOwn(XFADE, transition.type) ? XFADE[transition.type] : undefined
   return typeof entry === 'function' ? entry(transition.direction) : entry ?? 'fade'
 }
 
@@ -83,6 +84,18 @@ function assTime(ms: number): string {
 }
 
 /**
+ * A subtitle line as the text of one ASS dialogue line: it cannot open an override with a brace or a backslash, every line break
+ * (also a lone carriage return, which libass reads as one) becomes `\\N`, a tab is a space, and other control characters are left out,
+ * so a line can neither start a new line of the file nor cut it short.
+ * @param text - The line as the person wrote it.
+ * @returns The text for the dialogue line.
+ */
+function assText(text: string): string {
+  return text.replaceAll('\\', '').replaceAll('{', '(').replaceAll('}', ')').replace(/\r\n|\r|\n/gu, '\\N').replaceAll('\t', ' ')
+    .replace(/[\u0000-\u001f\u007f]/gu, '')
+}
+
+/**
  * The ASS file of the cut: the style header of the episode renderer, one dialogue line per placed subtitle piece, and the
  * watermark for the whole episode.
  * @param cut - The cut.
@@ -92,7 +105,7 @@ function assTime(ms: number): string {
 export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'delivery'>): string {
   const fonts = { subtitleFontFamily: options.fonts.subtitle, watermarkFontFamily: options.fonts.watermark }
   const header = buildAssHeader(fonts, options.delivery ?? DEFAULT_DELIVERY, cut.watermark)
-  const lines = cut.timelineCues.map(piece => `Dialogue: 0,${assTime(piece.startMs)},${assTime(piece.endMs)},Default,,0,0,0,,${piece.text.replaceAll('\\', '').replaceAll('{', '(').replaceAll('}', ')').replaceAll('\n', '\\N')}`)
+  const lines = cut.timelineCues.map(piece => `Dialogue: 0,${assTime(piece.startMs)},${assTime(piece.endMs)},Default,,0,0,0,,${assText(piece.text)}`)
   const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${WATERMARK_POSITION}${WATERMARK_TEXT}`] : []
   return `${header}${[...lines, ...mark].join('\n')}\n`
 }
@@ -101,7 +114,8 @@ export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'del
  * Build the ffmpeg command for a cut.
  * @param cut - The cut, as the card saves it.
  * @param options - The output file, fonts, delivery and the encoder.
- * @returns The arguments, the ASS text, the length to expect and the notes about transitions.
+ * @returns The arguments, the ASS text, the length to expect and the notes for the person.
+ * @throws When a segment starts after the end of its file, which leaves nothing of it to show.
  */
 export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPlan {
   const delivery = options.delivery ?? DEFAULT_DELIVERY
@@ -114,7 +128,17 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     if (into === undefined || segment === undefined || before === undefined) return undefined
     return { ms: Math.min(into.ms, segment.ms, before.ms), xfade: xfadeOf(into) }
   }
-  const notes = cut.transitions.filter(transition => transition.fit !== 'exact').map(transition => `${transition.type}: ${transition.fit === 'fallback' ? 'rendered as a dissolve' : 'approximated'} (${transition.xfade})`)
+  const short = cut.segments.flatMap((segment, index) => {
+    const length = options.sourceMs?.get(segment.src)
+    if (length === undefined) return []
+    if (segment.srcInMs >= length) throw new Error(`第 ${String(index + 1)} 段从它的视频结束以后开始（${sec(segment.srcInMs)} 秒，视频只有 ${sec(length)} 秒）`)
+    const missing = segment.srcOutMs - length
+    return missing > 1000 / delivery.fps ? [`第 ${String(index + 1)} 段的视频比剪辑短 ${(missing / 1000).toFixed(1)} 秒，这段最后停在最后一帧`] : []
+  })
+  const notes = [
+    ...cut.transitions.filter(transition => transition.fit !== 'exact').map(transition => `${transition.type}: ${transition.fit === 'fallback' ? 'rendered as a dissolve' : 'approximated'} (${transition.xfade})`),
+    ...short,
+  ]
   const scale = deliveryScaleFilter('yuv420p', delivery)
   const parts: string[] = []
   const labels: { v: string; a: string }[] = []
@@ -129,10 +153,10 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     const video = `v${String(index)}`
     const audio = `a${String(index)}`
     parts.push(`[${String(input)}:v]trim=start=${sec(startMs)}:end=${sec(segment.srcOutMs + tail / 2)},setpts=PTS-STARTPTS,`
-      + `tpad=start_mode=clone:start_duration=${sec(missingHead)}:stop_mode=clone:stop_duration=${sec(tail / 2 + 1000)},trim=duration=${sec(lengthMs)},setpts=PTS-STARTPTS,`
+      + `tpad=start_mode=clone:start_duration=${sec(missingHead)}:stop_mode=clone:stop_duration=${sec(lengthMs)},trim=duration=${sec(lengthMs)},setpts=PTS-STARTPTS,`
       + `${scale},fps=${String(delivery.fps)}[${video}]`)
     parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(segment.srcOutMs + tail / 2)},asetpts=PTS-STARTPTS,adelay=${String(Math.round(missingHead))}:all=1,`
-      + `apad=pad_dur=${sec(tail / 2 + 1000)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))},aresample=48000[${audio}]`)
+      + `apad=pad_dur=${sec(lengthMs)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))},aresample=48000[${audio}]`)
     labels.push({ v: video, a: audio })
   })
   let accV = labels[0]?.v ?? ''
@@ -167,43 +191,24 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   return { args, ass: assOf(cut, options), assPath, expectedMs: cut.totalMs, output: options.output, notes }
 }
 
-/** Where and how an export runs. */
+/** How an export runs. */
 export interface RunOptions {
-  /** The project folder; nothing is written outside it or through a link. */
-  readonly root: string
   readonly ffmpeg?: string
-  readonly signal?: AbortSignal
-  readonly timeoutMs?: number
+  /** Stops ffmpeg; the export then rejects once it has exited. */
+  readonly signal?: AbortSignal | undefined
+  /** Longest ffmpeg may run. */
+  readonly timeoutMs: number
 }
 
-/** Longest an export may run before it is stopped. */
-const EXPORT_TIMEOUT_MS = 30 * 60 * 1000
-
 /**
- * Write the ASS file, run ffmpeg into a new file and put it in place.
+ * Write the ASS file and run ffmpeg. Both go where the plan names them, which must be a new folder of the host's own (see
+ * `inPrivateFolder`): ffmpeg follows a link at the name it writes, and its command line can be read by the Bot.
  * @param plan - The plan from {@link buildExportPlan}.
- * @param options - The project folder, the ffmpeg to run, a signal to stop it and a time limit.
- * @returns Resolves when the video is in place; rejects with the end of ffmpeg's messages when it fails, leaving what was there.
+ * @param options - The ffmpeg to run, a signal to stop it and a time limit.
+ * @returns Resolves when ffmpeg has finished and exited.
+ * @throws {MediaRunError} When ffmpeg fails, is stopped or runs too long; it has exited by then.
  */
 export async function runExport(plan: ExportPlan, options: RunOptions): Promise<void> {
-  await writeFileSafely(options.root, plan.assPath, plan.ass)
-  await ensureDirectory(options.root, dirname(plan.output))
-  const staging = `${stagingOf(plan.output)}.mp4`
-  const limit = AbortSignal.timeout(options.timeoutMs ?? EXPORT_TIMEOUT_MS)
-  const signal = options.signal === undefined ? limit : AbortSignal.any([options.signal, limit])
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(options.ffmpeg ?? 'ffmpeg', [...plan.args.slice(0, -1), staging], { stdio: ['ignore', 'ignore', 'pipe'], signal })
-      let tail = ''
-      child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
-      child.on('error', reject)
-      child.on('close', (code) => {
-        if (code === 0) resolve()
-        else reject(new Error(`ffmpeg exited with ${String(code)}: ${tail.split('\n').slice(-6).join(' | ')}`))
-      })
-    })
-    await putInPlace(options.root, staging, plan.output)
-  } finally {
-    await rm(staging, { force: true })
-  }
+  await writeFile(plan.assPath, plan.ass, { flag: 'wx' })
+  await runMedia(options.ffmpeg ?? 'ffmpeg', plan.args, { signal: options.signal, timeoutMs: options.timeoutMs })
 }

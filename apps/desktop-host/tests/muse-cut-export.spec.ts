@@ -38,6 +38,14 @@ it('the ASS file has the renderer\'s styles, one line per subtitle piece and the
   expect(assOf({ ...cutWith([]), watermark: false }, { fonts, delivery })).not.toContain('Watermark,,')
 })
 
+it('a subtitle line can neither start a new line of the ASS file nor cut it short', () => {
+  const tricky = { ...cutWith([]), timelineCues: [{ cue: 'c1', startMs: 0, endMs: 1000, text: 'a\rStyle: X\r\nb\u0000c\td\u001b' }] }
+  const ass = assOf(tricky, { fonts, delivery })
+  expect(ass).toContain('Default,,0,0,0,,a\\NStyle: X\\Nbc d\n')
+  expect(ass).not.toMatch(/[\r\u0000\u001b]/u)
+  expect(ass.trimEnd().split('\n').at(-1)).toMatch(/^Dialogue: 1,.*Watermark/u)
+})
+
 it('without transitions the segments are joined by concat and the length is the sum', () => {
   const plan = buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false })
   expect(plan.expectedMs).toBe(13900)
@@ -55,6 +63,8 @@ it('the xfade name comes from the type and direction, never from the file, so no
   expect(graph).not.toContain('metadata')
   const unknown = graphOf(buildExportPlan(cutWith([seam('something', 500, 'seg:s1', 'seg:s3', 'x')]), { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
   expect(unknown).toContain('xfade=transition=fade:')
+  // A type named after a property every object has is no table entry either.
+  for (const type of ['toString', 'valueOf', '__proto__', 'constructor']) expect(xfadeOf({ type, direction: 'left' })).toBe('fade')
   expect(xfadeOf({ type: 'clean-line-wipe', direction: 'up' })).toBe('wipeup')
   expect(xfadeOf({ type: 'circle-wipe', direction: 'left' })).toBe('circleopen')
 })
@@ -71,6 +81,23 @@ it('a transition is centred on the seam: the clip before runs on by half, the cl
   expect(graphOf(plan.args)).toMatch(/xfade=transition=fade:duration=1\.000:offset=3\.500/u)
   expect(graphOf(plan.args)).toMatch(/acrossfade=d=1\.000/u)
   expect(plan.expectedMs).toBe(13900)
+})
+
+it('every segment comes out exactly as long as the cut says, holding the last frame when its file ends early', () => {
+  const graph = graphOf(buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
+  // The picture and the sound are padded by the whole length of the segment, then cut to it.
+  expect(graph).toContain('[0:v]trim=start=4.000:end=8.600,setpts=PTS-STARTPTS,'
+    + 'tpad=start_mode=clone:start_duration=0.000:stop_mode=clone:stop_duration=4.600,trim=duration=4.600,')
+  expect(graph).toContain('[0:a]atrim=start=4.000:end=8.600,asetpts=PTS-STARTPTS,adelay=0:all=1,apad=pad_dur=4.600,atrim=duration=4.600,')
+})
+
+it('names a segment whose file is shorter than the cut, and refuses one that starts after the end of its file', () => {
+  const lengths = new Map([['/p/a0.mp4', 12_000]])
+  const plan = buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false, sourceMs: lengths })
+  expect(plan.notes).toEqual(['第 3 段的视频比剪辑短 1.9 秒，这段最后停在最后一帧'])
+  expect(plan.expectedMs).toBe(13900)
+  expect(buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false, sourceMs: new Map([['/p/a0.mp4', 13_900]]) }).notes).toEqual([])
+  expect(() => buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false, sourceMs: new Map([['/p/a0.mp4', 8_000]]) })).toThrow(/第 3 段从它的视频结束以后开始/)
 })
 
 it('a transition that does not join two neighbours in the cut is left out', () => {
@@ -99,7 +126,7 @@ it.skipIf(sample === undefined || !existsSync(join(sample, 'a0.mp4')))('a real e
   const dir = mkdtempSync(join(tmpdir(), 'muse-cut-export-'))
   const output = join(dir, 'e1.mp4')
   const cut = cutWith([seam('cross-dissolve', 500, 'seg:s1', 'seg:s3', 'fade'), seam('whip-pan', 400, 'seg:s3', 'seg:s5', 'slideleft', 'approximate')], join(sample ?? '', 'a0.mp4'))
-  await runExport(buildExportPlan(cut, { output, fonts, delivery, burn: false }), { root: dir })
+  await runExport(buildExportPlan(cut, { output, fonts, delivery, burn: false }), { timeoutMs: 120_000 })
   const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', output], { encoding: 'utf8' })) as { format: { duration: string }; streams: { codec_type: string; width?: number; height?: number }[] }
   expect(Math.abs(Number(probe.format.duration) - 13.9)).toBeLessThan(0.15)
   expect(probe.streams.map(stream => stream.codec_type).toSorted()).toEqual(['audio', 'video'])

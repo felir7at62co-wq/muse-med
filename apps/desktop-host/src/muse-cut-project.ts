@@ -9,10 +9,10 @@
  *
  * @module
  */
-import { spawn } from 'node:child_process'
-import { access, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
-import { ensureDirectory, fingerprintOf, putInPlace, stagingOf, writeFileSafely } from './muse-cut-files.ts'
+import { lstat, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
+import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
+import { isStopOrTimeout, runMedia, type RunBounds } from './muse-cut-run.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
 /** One authored shot of an episode and how long it plays. */
@@ -53,6 +53,8 @@ interface Clip {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** The id of a segment as the card makes it: `seg:` and the id of its first shot. */
+export const SEGMENT_ID = /^seg:[\w:-]{1,64}$/u
 const pad = (episode: number): string => String(episode).padStart(2, '0')
 
 /** The folder the card keeps its files for one episode in. */
@@ -133,15 +135,26 @@ export function shotsOf(clips: readonly Clip[], matched: unknown): EpisodeShot[]
   })
 }
 
+/** A JSON file of the project; a missing file reads as `undefined`. */
 async function readJson(path: string): Promise<unknown> {
-  return JSON.parse((await readFile(path, 'utf8')).replace(/^﻿/u, '')) as unknown
+  const text = await readProjectFile(path)
+  if (text === undefined) return undefined
+  const value: unknown = JSON.parse(text)
+  return value
 }
 
-async function exists(path: string): Promise<boolean> {
-  try { await access(path); return true } catch (error) {
-    if (isRecord(error) && error['code'] === 'ENOENT') return false
-    throw error
-  }
+/**
+ * The real path of a shot video, when it is a file inside the project; the join reads it, and the card then plays what was joined.
+ * @param project - The real path of the project.
+ * @param path - Where the video is named.
+ * @returns Its real path, or `undefined` when nothing is there.
+ * @throws When it is outside the project or is not a file.
+ */
+async function projectVideo(project: string, path: string): Promise<string | undefined> {
+  const real = await realpath(path).catch((error: unknown) => { if (isRecord(error) && error['code'] === 'ENOENT') return undefined; throw error })
+  if (real === undefined) return undefined
+  if (!isInside(project, real) || !(await stat(real)).isFile()) throw new Error(`${path} 不是项目里的视频文件`)
+  return real
 }
 
 /**
@@ -149,15 +162,18 @@ async function exists(path: string): Promise<boolean> {
  * @param project - Project root.
  * @param episode - Episode number.
  * @param clips - The package clips of the timeline.
- * @returns Absolute paths, one per clip: `video/NN/shot_NNN.mp4` as `drama_render prepare` copies them, else the manifest row.
- * @throws When a clip's video is in neither place.
+ * @returns Real paths inside the project, one per clip: `video/NN/shot_NNN.mp4` as `drama_render prepare` copies them, else the
+ *   manifest row.
+ * @throws When a clip's video is in neither place, or is not a file inside the project.
  */
 export async function shotVideos(project: string, episode: number, clips: readonly Clip[]): Promise<string[]> {
+  const real = await realpath(project)
   let manifest: Map<number, string> | undefined
   const paths: string[] = []
   for (const clip of clips) {
-    const copied = join(project, 'video', pad(episode), `shot_${String(clip.shot).padStart(3, '0')}.mp4`)
-    if (await exists(copied)) { paths.push(copied); continue }
+    // The pictures are joined into a file the card then plays, so a video outside the project is refused, whichever place names it.
+    const copied = await projectVideo(real, join(project, 'video', pad(episode), `shot_${String(clip.shot).padStart(3, '0')}.mp4`))
+    if (copied !== undefined) { paths.push(copied); continue }
     if (manifest === undefined) {
       manifest = new Map()
       const document = await readJson(join(project, 'editing', `${pad(episode)}-sources.json`)).catch(() => undefined)
@@ -166,11 +182,9 @@ export async function shotVideos(project: string, episode: number, clips: readon
       }
     }
     const listed = manifest.get(clip.shot)
-    if (listed === undefined || !(await exists(listed))) throw new Error(`the video of shot ${String(clip.shot)} is missing`)
-    // The pictures are joined into a file the card then plays, so a path outside the project is refused.
-    const inside = relative(await realpath(project), await realpath(listed))
-    if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`the video of shot ${String(clip.shot)} is outside the project`)
-    paths.push(listed)
+    const video = listed === undefined ? undefined : await projectVideo(real, listed)
+    if (video === undefined) throw new Error(`the video of shot ${String(clip.shot)} is missing`)
+    paths.push(video)
   }
   return paths
 }
@@ -178,60 +192,56 @@ export async function shotVideos(project: string, episode: number, clips: readon
 /** What runs ffmpeg for the joined picture; tests give their own. */
 export type RunFfmpeg = (args: readonly string[]) => Promise<void>
 
-/** Longest the joining of the shot videos of one episode may run before it is stopped. */
-const JOIN_TIMEOUT_MS = 10 * 60 * 1000
+/** What makes the clean picture of an episode: the runner of ffmpeg, and the host's folder it writes in first. */
+export interface SourceMaker {
+  readonly run: RunFfmpeg
+  /** Outside every folder the Bot may write; see `inPrivateFolder`. */
+  readonly privateBase: string
+}
 
 /**
- * Run ffmpeg and wait for it.
+ * Run ffmpeg and wait until it has exited.
  * @param ffmpeg - The executable.
- * @param signal - Stops every run, when the plugin goes away.
- * @returns A runner that rejects with the end of ffmpeg's messages when it fails or takes longer than ten minutes.
+ * @param limits - Stops every run when the plugin goes away, and the longest one run may take.
+ * @returns A runner that rejects with a {@link MediaRunError} when ffmpeg fails, is stopped or takes too long.
  */
-export function spawnFfmpeg(ffmpeg: string, signal?: AbortSignal): RunFfmpeg {
-  return args => new Promise<void>((done, fail) => {
-    const limit = AbortSignal.timeout(JOIN_TIMEOUT_MS)
-    const child = spawn(ffmpeg, [...args], { stdio: ['ignore', 'ignore', 'pipe'], signal: signal === undefined ? limit : AbortSignal.any([signal, limit]) })
-    let tail = ''
-    child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
-    child.on('error', fail)
-    child.on('close', (code) => {
-      if (code === 0) done()
-      else fail(new Error(`ffmpeg exited with ${String(code)}: ${tail.split('\n').slice(-4).join(' | ')}`))
-    })
-  })
+export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
+  return async (args) => { await runMedia(ffmpeg, args, limits) }
 }
 
 /**
  * Join the shot videos of an episode into the clean picture the card cuts: one file, their own sound, no burned subtitles.
- * It is made once and again only when a shot video is newer.
+ * It is made once and again only when a shot video is newer. ffmpeg writes it, and reads the list of the videos, in a new folder of
+ * the host's own; it reads only mp4 or mov files from the disk, and the finished file is moved into the project.
  * @param project - Project root.
  * @param episode - Episode number.
  * @param videos - The shot videos in order.
- * @param run - What runs ffmpeg.
+ * @param maker - What runs ffmpeg and where it writes first.
  * @returns The absolute path of the joined file.
+ * @throws {MediaRunError} When ffmpeg fails, is stopped or takes too long.
  */
-export async function ensureSource(project: string, episode: number, videos: readonly string[], run: RunFfmpeg): Promise<string> {
-  const directory = cutDirectory(project, episode)
-  const target = join(directory, 'source.mp4')
-  const made = await stat(target).then(info => info.mtimeMs, () => 0)
+export async function ensureSource(project: string, episode: number, videos: readonly string[], maker: SourceMaker): Promise<string> {
+  const target = join(cutDirectory(project, episode), 'source.mp4')
+  // A link in its place is not a joined picture, so it is made again, and the made file replaces the link.
+  const made = await lstat(target).then(info => (info.isFile() ? info.mtimeMs : 0), () => 0)
   const newest = Math.max(...await Promise.all(videos.map(async video => (await stat(video)).mtimeMs)))
   if (made > newest) return target
-  await ensureDirectory(project, directory)
-  const list = join(directory, 'source.txt')
-  await writeFileSafely(project, list, videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n'))
-  const staging = `${stagingOf(target)}.mp4`
-  const head = ['-nostdin', '-hide_banner', '-n', '-f', 'concat', '-safe', '0', '-i', list]
-  try {
-    // Shot videos of one model share their coding, so the join normally copies; a file that cannot be copied into one is coded again.
-    await run([...head, '-c', 'copy', '-movflags', '+faststart', staging]).catch(async () => {
-      await rm(staging, { force: true })
-      await run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', staging])
-    })
-    await putInPlace(project, staging, target)
-  } finally {
-    await rm(staging, { force: true })
-  }
-  return target
+  return await inPrivateFolder(maker.privateBase, async (folder) => {
+    const list = join(folder, 'source.txt')
+    await writeFile(list, `${videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n')}\n`, { flag: 'wx' })
+    const head = ['-nostdin', '-hide_banner', '-n', '-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov', '-f', 'concat', '-safe', '0', '-i', list]
+    let joined = join(folder, 'copied.mp4')
+    try {
+      // Shot videos of one model share their coding, so the join normally copies; a file that cannot be copied into one is coded again.
+      await maker.run([...head, '-c', 'copy', '-movflags', '+faststart', joined])
+    } catch (error) {
+      if (isStopOrTimeout(error)) throw error
+      joined = join(folder, 'coded.mp4')
+      await maker.run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', joined])
+    }
+    await moveIntoProject(project, joined, target)
+    return target
+  })
 }
 
 /**
@@ -247,7 +257,9 @@ export async function readVersions(project: string, episode: number): Promise<Re
   })
   const versions: Record<string, SegmentVersion> = {}
   for (const [id, row] of Object.entries(isRecord(document) ? document : {})) {
-    if (isRecord(row) && typeof row['src'] === 'string' && typeof row['ms'] === 'number' && row['ms'] > 0) versions[id] = { src: row['src'], ms: row['ms'] }
+    // The file lies in the project, so only ids the card makes are taken (never `__proto__`).
+    if (!SEGMENT_ID.test(id)) continue
+    if (isRecord(row) && typeof row['src'] === 'string' && typeof row['ms'] === 'number' && Number.isFinite(row['ms']) && row['ms'] > 0) versions[id] = { src: row['src'], ms: row['ms'] }
   }
   return versions
 }
@@ -281,10 +293,12 @@ export async function staleSources(cut: CutState | undefined): Promise<string[]>
 /**
  * The episodes of a project that have a timeline, with what the card needs of each.
  * @param project - Project root.
- * @param run - What runs ffmpeg for the joined picture; without it the picture is not made.
+ * @param maker - What makes the joined picture; without it the picture is not made.
+ * @param signal - Stops the listing between two episodes, and the join that runs.
  * @returns The episodes in order. An episode whose files cannot be read is listed as `make`.
+ * @throws When the signal fires.
  */
-export async function listEpisodes(project: string, run?: RunFfmpeg): Promise<EpisodeView[]> {
+export async function listEpisodes(project: string, maker?: SourceMaker, signal?: AbortSignal): Promise<EpisodeView[]> {
   const names = await readdir(join(project, 'editing')).catch(() => [] as string[])
   const numbers = names.flatMap((name) => {
     const match = /^(\d+)-timeline\.json$/u.exec(name)
@@ -292,14 +306,15 @@ export async function listEpisodes(project: string, run?: RunFfmpeg): Promise<Ep
   }).toSorted((left, right) => left - right)
   const episodes: EpisodeView[] = []
   for (const number of numbers) {
+    signal?.throwIfAborted()
     const waiting: EpisodeView = { number, state: 'make', shots: [], cues: [], source: undefined, cut: undefined, versions: {} }
     try {
-      if (!(await exists(join(project, 'exports', `${pad(number)}.mp4`)))) { episodes.push(waiting); continue }
+      if (!(await stat(join(project, 'exports', `${pad(number)}.mp4`)).then(() => true, () => false))) { episodes.push(waiting); continue }
       const clips = clipsOf(await readJson(join(project, 'editing', `${pad(number)}-timeline.json`)))
       const matched = await readJson(join(project, 'matches', `${pad(number)}.matched.json`)).catch(() => undefined)
-      const cues = parseSrt(await readFile(join(project, 'editing', `${pad(number)}.srt`), 'utf8').catch(() => ''))
+      const cues = parseSrt(await readProjectFile(join(project, 'editing', `${pad(number)}.srt`)).catch(() => undefined) ?? '')
       const videos = await shotVideos(project, number, clips)
-      const source = run === undefined ? undefined : await ensureSource(project, number, videos, run)
+      const source = maker === undefined ? undefined : await ensureSource(project, number, videos, maker)
       const cut = await loadCut(cutFilePath(project, number))
       const stale = await staleSources(cut)
       episodes.push({
@@ -307,6 +322,7 @@ export async function listEpisodes(project: string, run?: RunFfmpeg): Promise<Ep
         ...stale.length === 0 ? {} : { stale },
       })
     } catch (error) {
+      if (signal?.aborted === true) throw error
       // One broken episode must not hide the others; it is listed as not ready, with the reason, and its files are left as they are.
       episodes.push({ ...waiting, problem: error instanceof Error ? error.message : String(error) })
     }

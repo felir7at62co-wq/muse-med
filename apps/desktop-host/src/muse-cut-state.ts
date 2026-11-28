@@ -8,10 +8,9 @@
  *
  * @module
  */
-import { readFile, rename } from 'node:fs/promises'
+import { rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { refuseLinks, writeFileSafely } from './muse-cut-files.ts'
-
+import { readProjectFile, refuseLinks, writeFileSafely } from './muse-cut-files.ts'
 
 /** A direction a wipe or slide moves in. */
 export type Direction = 'left' | 'right' | 'up' | 'down'
@@ -246,10 +245,8 @@ export async function setCutAside(root: string, path: string): Promise<boolean> 
  * @throws When the file exists and is not a valid cut.
  */
 export async function loadCut(path: string): Promise<CutState | undefined> {
-  let raw: string
-  try { raw = await readFile(path, 'utf8') } catch (error) {
-    if (isRecord(error) && error['code'] === 'ENOENT') return undefined
-    throw error
-  }
-  return cutFrom(JSON.parse(raw.replace(/^﻿/u, '')))
+  const raw = await readProjectFile(path)
+  if (raw === undefined) return undefined
+  const value: unknown = JSON.parse(raw)
+  return cutFrom(value)
 }

@@ -3,19 +3,30 @@
  *
  * @module
  */
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type { Delivery } from './muse-cut-export.ts'
+import { readProjectFile } from './muse-cut-files.ts'
 import type { CutState } from './muse-cut-state.ts'
 
-/** The delivery geometry the episode was prepared with, or the product default. */
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const inRange = (value: unknown, low: number, high: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high
+
+/**
+ * The delivery geometry the episode was prepared with.
+ * @param project - Absolute project root.
+ * @param episode - The episode number.
+ * @returns The size and rate of `editing/NN-timeline.json`, or the product default when the file has none or a size outside 16 to 8192
+ *   pixels or a rate outside 1 to 240 frames per second (the numbers go into the ffmpeg command).
+ */
 export async function deliveryOf(project: string, episode: number): Promise<Delivery> {
-  const timeline = await readFile(join(project, 'editing', `${String(episode).padStart(2, '0')}-timeline.json`), 'utf8').then(text => JSON.parse(text.replace(/^\uFEFF/u, '')) as unknown, () => undefined)
-  const found = typeof timeline === 'object' && timeline !== null && 'delivery' in timeline ? (timeline as { delivery?: Partial<Delivery> }).delivery : undefined
-  const ok = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
-  if (found === undefined || !ok(found.width) || !ok(found.height) || !ok(found.fps)) return DEFAULT_DELIVERY
-  return { width: found.width, height: found.height, fps: found.fps }
+  const text = await readProjectFile(join(project, 'editing', `${String(episode).padStart(2, '0')}-timeline.json`)).catch(() => undefined)
+  const timeline: unknown = text === undefined ? undefined : JSON.parse(text)
+  const found = isRecord(timeline) && isRecord(timeline['delivery']) ? timeline['delivery'] : undefined
+  const side = (value: unknown): value is number => inRange(value, 16, 8192) && Number.isInteger(value)
+  if (found === undefined || !side(found['width']) || !side(found['height']) || !inRange(found['fps'], 1, 240)) return DEFAULT_DELIVERY
+  return { width: found['width'], height: found['height'], fps: found['fps'] }
 }
 
 /** Videos the edit card reads and registers. ffmpeg is told to read them as mp4 files, so only these containers are accepted. */

@@ -7,23 +7,34 @@
  * a rename, which replaces a link itself and never writes through it. A link made between the check and the write is not
  * caught; that needs the folder to be opened by handle, which Node cannot do.
  *
+ * ffmpeg is different: it opens what it writes by name, follows a link it finds there, and its command line, which names the
+ * file, can be read by every process of the same user. So it never writes in the project. It writes in a folder of the host's
+ * own ({@link inPrivateFolder}), where the sandbox gives the Bot no write access, and the host moves the finished file into the
+ * project ({@link moveIntoProject}).
+ *
  * @module
  */
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
+/** Turns the failure of a file that is not there into `undefined`; any other failure is thrown again. */
+const missingAsUndefined = (error: unknown): undefined => { if (isMissing(error)) return undefined; throw error }
 
 /**
  * Refuse a path with a link in it.
- * @param root - The project folder; what is above it is not checked.
+ * @param root - The project folder, as its real path; what is above it is not checked.
  * @param path - A path below the project.
- * @throws When the path is outside the project or a part of it that exists is a link or is a file where a folder is needed.
+ * @throws When the path is outside the project, the project folder or a part of the path that exists is a link, or a part is a file
+ *   where a folder is needed.
  */
 export async function refuseLinks(root: string, path: string): Promise<void> {
   const inside = relative(root, path)
   if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${path} is outside the project`)
+  // The project was resolved to its real path when the request came in; a link there now means it was replaced since.
+  if ((await lstat(root)).isSymbolicLink()) throw new Error(`${root} is a link; the edit card does not write through links`)
   let at = root
   const parts = inside.split(sep).filter(part => part !== '')
   for (const [index, part] of parts.entries()) {
@@ -85,6 +96,95 @@ export async function putInPlace(root: string, staging: string, path: string): P
 export async function writeFileSafely(root: string, path: string, data: string | Uint8Array): Promise<void> {
   await ensureDirectory(root, dirname(path))
   const staging = stagingOf(path)
-  await writeFile(staging, data, { flag: 'wx' })
-  await putInPlace(root, staging, path)
+  const handle = await open(staging, 'wx')
+  try {
+    try { await handle.writeFile(data) } finally { await handle.close() }
+    await putInPlace(root, staging, path)
+  } catch (error) {
+    // The new file is this call's own, so it goes when the write or the rename fails.
+    await rm(staging, { force: true })
+    throw error
+  }
+}
+
+/**
+ * Whether a path lies inside a folder or is the folder itself.
+ * @param folder - An absolute folder.
+ * @param path - An absolute path.
+ * @returns False when the path is outside the folder.
+ */
+export function isInside(folder: string, path: string): boolean {
+  const inside = relative(folder, path)
+  return inside === '' || (!inside.startsWith('..') && !isAbsolute(inside))
+}
+
+/**
+ * Run some work in a new folder of the host's own, and remove the folder when the work is done.
+ * @param base - The host's folder for this work, outside every folder the Bot may write; made when it is missing.
+ * @param work - What runs; it gets the new folder. Its processes must have exited when it settles, since the folder is removed then.
+ * @returns What the work returns.
+ */
+export async function inPrivateFolder<T>(base: string, work: (folder: string) => Promise<T>): Promise<T> {
+  await mkdir(base, { recursive: true, mode: 0o700 })
+  const folder = await mkdtemp(join(base, 'run-'))
+  try { return await work(folder) } finally { await rm(folder, { recursive: true, force: true }) }
+}
+
+/**
+ * Move a file that ffmpeg wrote in a folder of {@link inPrivateFolder} into the project.
+ * @param root - The project folder.
+ * @param file - The finished file.
+ * @param path - Where it goes below the project; its folder is made, and a link at the name is replaced, not followed.
+ * @throws When the file is not a regular file with content, or a part of the path below the project is a link.
+ */
+export async function moveIntoProject(root: string, file: string, path: string): Promise<void> {
+  const info = await lstat(file).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
+  if (info === undefined || !info.isFile() || info.size === 0) throw new Error(`ffmpeg 没有写出 ${basename(path)}`)
+  await ensureDirectory(root, dirname(path))
+  try {
+    await putInPlace(root, file, path)
+  } catch (error) {
+    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'EXDEV')) throw error
+    // The project is on another volume: the file is copied beside its place under a new name, and renamed there.
+    const staging = stagingOf(path)
+    try {
+      await copyFile(file, staging, constants.COPYFILE_EXCL)
+      await putInPlace(root, staging, path)
+    } finally { await rm(staging, { force: true }) }
+  }
+}
+
+/**
+ * Read a file below the project that the host wrote, refusing a link anywhere below the project.
+ * @param root - The project folder.
+ * @param path - The file.
+ * @returns Its bytes, or `undefined` when it is not there.
+ * @throws When a part of the path is a link or the file cannot be read.
+ */
+export async function readFileSafely(root: string, path: string): Promise<Buffer<ArrayBuffer> | undefined> {
+  await refuseLinks(root, path)
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(missingAsUndefined)
+  if (handle === undefined) return undefined
+  try { return await handle.readFile() } finally { await handle.close() }
+}
+
+/** Largest project file the card reads: timelines, subtitles, cuts and lists are far smaller. */
+const MAX_PROJECT_FILE_BYTES = 64 * 1024 * 1024
+
+/**
+ * Read a file of the project that the Bot may have made: only a regular file is read, so a pipe or a device in its place
+ * cannot hold the host, and a file larger than 64 MiB is refused.
+ * @param path - The file; a link is followed.
+ * @returns Its text, or `undefined` when it is not there.
+ * @throws When it is not a regular file, is too large or cannot be read.
+ */
+export async function readProjectFile(path: string): Promise<string | undefined> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(missingAsUndefined)
+  if (handle === undefined) return undefined
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error(`${basename(path)} 不是普通文件`)
+    if (info.size > MAX_PROJECT_FILE_BYTES) throw new Error(`${basename(path)} 太大了`)
+    return (await handle.readFile('utf8')).replace(/^\uFEFF/u, '')
+  } finally { await handle.close() }
 }
