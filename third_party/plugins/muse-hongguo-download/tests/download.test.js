@@ -585,11 +585,12 @@ test('host tools obtain the workspace from the initiating session and declare ca
   const tools = [], cleanup = [];
   let mode = 'read-only';
   const agent = { id: 'session-tool', session: { id: 'session-tool', header: { cwd: root } } };
-  apply({ get(name) { if (name === 'jobs') return undefined; assert.equal(name, 'sandboxPolicy'); return { resolve({ session }) { assert.equal(session, agent.session); return { mode, workspaceRoot: root }; } }; },
+  apply({ inject(deps, load) { assert.deepEqual(deps, ['museSource', 'tools']); load({ tools: this.tools, effect: this.effect, museSource: {} }); },
+    get(name) { if (name === 'jobs') return undefined; assert.equal(name, 'sandboxPolicy'); return { resolve({ session }) { assert.equal(session, agent.session); return { mode, workspaceRoot: root }; } }; },
     tools: { register(value) { tools.push(value); return () => {}; } }, agents: { requireInitiator() { return agent; }, get(id) { return id === agent.id ? agent : undefined; } },
     subprocess: { spawn() { throw new Error('Unexpected subprocess before source configuration'); } }, effect(factory) { cleanup.push(factory()); } });
   t.after(() => Promise.all(cleanup.map(fn => fn())));
-  assert.deepEqual(tools.map(item => item.name), ['hongguo_download_info', 'hongguo_download', 'hongguo_download_task', 'hongguo_merge']);
+  assert.deepEqual(tools.map(item => item.name), ['hongguo_download_info', 'hongguo_download', 'hongguo_download_task', 'hongguo_danmaku', 'hongguo_merge']);
   assert.equal(tools[1].presentCall().kind, 'write');
   const result = await tools[1].execute({ seriesIds: ['123'] }, { signal: emptySignal() });
   assert.equal(result.code, 'file_access_denied');

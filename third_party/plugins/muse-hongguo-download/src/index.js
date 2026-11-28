@@ -70,6 +70,36 @@ export function apply(ctx, config = {}) {
     presentCall(args) { return { card: 'generic', title: '管理红果下载任务', kind: ['list', 'status'].includes(args.action) ? 'read' : 'write' }; },
     presentResult(_args, result) { return { card: 'generic', title: '管理红果下载任务', content: result.content }; },
   }), 'hongguo-download: task controls');
+  // Danmaku come from the server's source service: the tool exists only while the account plugin provides `museSource`.
+  if (client.config.remoteMode !== 'off') ctx.inject(['museSource', 'tools'], scope => {
+    scope.effect(() => scope.tools.register({
+      name: 'hongguo_danmaku', deferLoading: true,
+      description: '读取红果短剧指定分集的弹幕（观众在播放时发的短评），用于了解观众对剧情、人物和节奏的反应。弹幕由 Muse 服务器统一读取并缓存，'
+        + '只返回平台下发的一部分精选弹幕（total 为平台统计的总数，通常远大于能取到的条数），每条有出现位置（毫秒）、文本、点赞和+1数，不含发送者。'
+        + 'seriesId 为十进制字符串（可先用 hongguo_search 取得），episodes 为集号，一次最多 20 集。单集失败会在该集写明原因，不影响其他集；'
+        + '整次读取失败时稍后再试，不要反复重试。弹幕不是评论区，引用时注明来源和读取时间。',
+      parameters: { type: 'object', additionalProperties: false, required: ['seriesId', 'episodes'], properties: {
+        seriesId: { type: 'string', pattern: '^[0-9]+$' },
+        episodes: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, minItems: 1, maxItems: 20 },
+      } },
+      output: { schema: { type: 'object', additionalProperties: true, required: ['ok'], properties: { ok: { type: 'boolean' } } },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      timeoutMs: client.config.requestTimeoutMs * 10,
+      async execute(args, exec) {
+        try {
+          const episodes = await scope.museSource.danmaku({ platform: 'hongguo', workId: args.seriesId, episodes: args.episodes }, exec.signal);
+          return { ok: true, seriesId: args.seriesId, readAt: new Date().toISOString(), source: '红果短剧弹幕（Muse 服务器读取）', episodes };
+        } catch (error) {
+          exec.signal.throwIfAborted();
+          const code = typeof error?.code === 'string' ? error.code : 'unavailable';
+          return { ok: false, code, message: code === 'sign-in-required' ? '需要登录 Muse 后再读弹幕' : 'Muse 服务器暂时读不到弹幕，请稍后再试',
+            ...(typeof error?.reason === 'string' && error.reason ? { reason: error.reason } : {}) };
+        }
+      },
+      presentCall() { return { card: 'generic', title: '读取红果弹幕', kind: 'read' }; },
+      presentResult(_args, result) { return { card: 'generic', title: '读取红果弹幕', content: result.content }; },
+    }), 'hongguo-download: danmaku');
+  });
   ctx.effect(() => ctx.tools.register({
     name: 'hongguo_merge',
     description: '将当前会话和工作区中已有红果下载任务的分集合并为一个MP4。taskId使用下载工具返回的任务ID；多剧任务须选seriesId。episodes省略时合并原任务选集或该剧完整目录，缺集停止，不自动补下载；显式选集按数字顺序合并。每个输入重新检查原回执、路径、大小和SHA256。auto仅在流参数完全一致时直接拼接，否则统一为H.264/AAC；copy不兼容时拒绝；compatible统一格式。outputFile仅为.mp4文件名，保存在原任务下载目录；已有文件不覆盖，原始分集保留。只读权限拒绝，外部目录仍须当前完全权限。前台等待完整解码、时长和SHA256验证后返回，部分选集不可称为全集。',
