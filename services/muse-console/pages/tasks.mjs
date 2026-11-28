@@ -299,7 +299,7 @@ ${ctx.notice&&ctx.form?.id===task.id?`<p class="notice" role="alert">${escape(ct
 <div class="ar"><span>组别</span><div class="picks">${groupChoices.map(([lead,name])=>`<label class="np"><input type="radio" name="group" value="${escape(lead)}"${form.group===lead?' checked':''}>${escape(name)}</label>`).join('')}${can.allGroups?`<label class="np"><input type="radio" name="group" value=""${form.group?'':' checked'}>不分组</label>`:''}</div></div>
 <div class="ar"><span>制作周</span>${weekPicks(form.week,today)}</div>
 <div class="ar"><span>日子</span><div class="ins"><input type="date" name="start" value="${escape(form.start??'')}" aria-label="开工"><input type="date" name="due" value="${escape(form.due??'')}" aria-label="交付"></div></div>
-<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${form.script===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px"></div></div>
+${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${form.script===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px"></div></div>`:''}
 <div class="ar"><span>原小说</span><div class="ins"><input type="text" name="novel" value="${escape(form.novel)}" maxlength="200" placeholder="原小说" aria-label="原小说"><input type="text" name="project" value="${escape(form.project)}" maxlength="100" placeholder="项目名（默认用剧名）" aria-label="项目名"></div></div>
 <div class="ar"><span>风格</span>${tagPicks('style',form.style,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>小说版权</span>${tagPicks('rights',form.rights,{tags,canTags:can.tags})}</div>
@@ -319,7 +319,7 @@ ${ctx.notice&&ctx.form?.id==='new'?`<p class="notice" role="alert">${escape(ctx.
 <form method="post" action="${escape(base+'/tasks/new')}">${hidden('csrf',csrf)}${hidden('back',link({new:null}))}
 <div class="ar"><span>剧名</span><div class="ins"><input type="text" name="title" value="${escape(form.title??'')}" maxlength="200" required autofocus aria-label="剧名"></div></div>
 <div class="ar"><span>组别</span><div class="picks">${choices.map(([lead,name],index)=>`<label class="np"><input type="radio" name="group" value="${escape(lead)}"${(form.group??(choices.length===1||lead===me?lead:null))===lead||(!form.group&&index===0&&!choices.some(([id])=>id===me))?' checked':''}>${escape(name)}</label>`).join('')}${can.allGroups?`<label class="np"><input type="radio" name="group" value=""${choices.length?'':' checked'}>不分组</label>`:''}</div></div>
-<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${Number(form.script)===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px"></div></div>
+${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name="script" aria-label="剧本"><option value="">没选</option>${scripts.map(item=>`<option value="${item.id}"${Number(form.script)===item.id?' selected':''}>${escape(item.title)}</option>`).join('')}</select><input type="number" name="episodes" value="${escape(form.episodes??'')}" min="0" max="10000" placeholder="集数" aria-label="集数" style="width:84px"></div></div>`:''}
 <div class="ar"><span>风格</span>${tagPicks('style',Number(form.style)||tags.sets.style[0]?.id,{tags,canTags:false})}</div>
 <div class="ar"><span>分表</span>${tagPicks('sheet',Number(form.sheet)||null,{tags,canTags:false})}</div>
 <div class="pf"><span></span><button class="btn go" type="submit">建好</button></div></form></dialog>`;
@@ -389,7 +389,7 @@ function logBody(ctx){
  return `<div class="rf">${seg(filters,'看哪些')}</div>${items||'<div class="he"><span class="note">没有改动</span></div>'}`;
 }
 function tagsBody(ctx){
- const {state,link,tags,base,csrf}=ctx,set=TAG_SETS[state.set]?state.set:'sheet',list=tags.sets[set];
+ const {state,link,tags,base,csrf}=ctx,set=Object.hasOwn(TAG_SETS,state.set)?state.set:'sheet',list=tags.sets[set];
  const rows=list.map((tag,index)=>{
   const count=ctx.tagCounts.get(tag.id)??0,others=list.filter(item=>item.id!==tag.id);
   const paint=state.paint===tag.id?`<div class="swr" role="group" aria-label="颜色">${TAG_COLORS.map(color=>`<form method="post" action="${escape(base+'/tasks/tags/'+tag.id+'/color')}">${hidden('csrf',csrf)}${hidden('color',color)}${hidden('back',link({paint:null}))}<button type="submit" class="c-${color}" aria-pressed="${tag.color===color}" aria-label="${COLOR_NAMES[color]}" title="${COLOR_NAMES[color]}"></button></form>`).join('')}</div>`:'';

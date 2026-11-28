@@ -22,6 +22,16 @@ test('a new table starts with the mockup\'s tags; tag names are unique per set h
  assert.throws(()=>cleanValue(db,'due','2026-02-30'),{status:400});
 });
 
+test('a tag set is one of the three the page names, not an inherited object key',()=>{
+ const db=fresh();
+ for(const set of ['constructor','__proto__','toString','hasOwnProperty'])assert.throws(()=>addTag(db,{set,name:'x',color:'blue',actor:'u0',now:1}),{status:400},set);
+ assert.equal(db.prepare('SELECT count(*) n FROM task_tags').get().n,12,'nothing was written');
+ // A row written under an older build still names no set: it must not take the whole table down.
+ db.prepare("INSERT INTO task_tags(set_name,name,color,position) VALUES('constructor','stale','blue',0)").run();
+ assert.equal(tagsOf(db).sets.sheet.length,4);
+ assert.equal(tagsOf(db).byId.size,13);
+});
+
 test('a save is one batch of the fields that changed; a save against another version is refused',()=>{
  const db=fresh(),style=tag(db,'style','真人').id;
  const {id}=createTask(db,{actor:'u2',fields:{title:'人间烟火小厨娘',style,group:'u2'},now:1});

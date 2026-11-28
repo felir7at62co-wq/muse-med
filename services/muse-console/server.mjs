@@ -22,7 +22,7 @@ import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
-import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas} from './quota.mjs';
+import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
 import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
@@ -256,11 +256,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const lead=ctx.me.id,group=groupsOf(ctx).members.get(lead)??new Set([lead]);
   const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));
+  const effective=quotasOf(state,ctx.org.current()?.members??[]);
+  const protectedAccount=account=>account===config.roles.owner||config.roles.admins.includes(account);
   const values={};
   try{
    for(const [key,value] of form){
     if(!key.startsWith('q_'))continue;
-    const account=key.slice(2);if(!group.has(account))throw status('forbidden',403);
+    const account=key.slice(2);if(!group.has(account)||protectedAccount(account))throw status('forbidden',403);
     const text=String(value??'').trim();
     if(text&&!/^\d{1,9}(\.\d{1,2})?$/.test(text))throw Object.assign(Error('invalid_amount'),{status:400,values});
     values[account]=text?Math.round(Number(text)*100):null;
@@ -270,6 +272,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const before=current.get(account);
     // An amount left as it was keeps where it came from; a changed one comes out of this group.
     if((before?.fen??null)===fen)continue;
+    // A person on the department's amount is not part of this group's shares until the lead changes it.
+    const inherited=before===undefined?effective.get(account):undefined;
+    if(inherited?.source.startsWith('department:')&&inherited.fen===fen)continue;
     setQuota(state,{account,fen,actor:lead,now:ctx.now,group:fen===null?null:lead});
    }
    const pool=groupQuotas(state).get(lead);
@@ -294,7 +299,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const group=allGroups&&groups.has(params.get('group'))?params.get('group'):null;
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
-  const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=TAG_SETS[params.get('set')]?params.get('set'):'sheet';
+  const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
   return {view,sheet,group,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
    link:{view:view==='timeline'?null:view,sheet,group,q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
  }
@@ -306,11 +311,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts});
   const tagCounts=new Map();
   for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
-  const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
+  // Script titles are part of the script library: a viewer the department gate keeps out of it gets none here.
+  const scripts=ctx.readsScripts?state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title})):[];
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
-   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
+   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:ctx.readsScripts},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
@@ -328,6 +334,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const place=groupsOf(ctx),rights=rightsOf(ctx,place);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const back=tasksBack(form.get('back')),actor=ctx.me.id,now=ctx.now;
+  // A row's script is read through the script library; a viewer that gate keeps out cannot set one either.
+  if(!ctx.readsScripts&&(form.get('script')??'')!=='')throw status('forbidden',403);
   const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)};
   const done=(anchor='')=>redirect(res,back+anchor);
   if(path==='/tasks/new'){
@@ -347,7 +355,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     undoBatches(state,{batches,actor,now});done();return;
    }
    const batch=Number(form.get('batch'));if(!Number.isSafeInteger(batch))throw status('invalid',400);
-   if(form.get('set')){if(!rights.tags||!TAG_SETS[form.get('set')])throw status('forbidden',403);restoreSet(state,{set:form.get('set'),batch,actor,now});done();return;}
+   if(form.get('set')){if(!rights.tags||!Object.hasOwn(TAG_SETS,form.get('set')))throw status('forbidden',403);restoreSet(state,{set:form.get('set'),batch,actor,now});done();return;}
    const task=getTask(state,Number(form.get('task')));if(!task||!rights.undoes({task:task.id,set:null}))throw status('forbidden',403);
    restoreTask(state,{task:task.id,batch,actor,now});done();return;
   }

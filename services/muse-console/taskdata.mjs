@@ -53,7 +53,7 @@ export function rightsOf(ctx,place){
 export function factsReader(ctx){
  const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
- const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
+ const scripts=ctx.readsScripts?new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}])):new Map();
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,
@@ -81,7 +81,8 @@ export function visibleRows(ctx,{rights,facts}){
  * @returns {{entries:object[],tasksById:Map<number,object>}} Entries and the rows they name (deleted ones too).
  */
 export function visibleLog(ctx,{rights,rf,peek}){
- const tasksById=new Map(allTasks(ctx.state,{deleted:true}).map(task=>[task.id,task]));
+ // Only the rows this viewer may see: the record column names a row by its id, and an id is guessable.
+ const tasksById=new Map(allTasks(ctx.state,{deleted:true}).filter(rights.sees).map(task=>[task.id,task]));
  const entries=logEntries(ctx.state,{task:typeof rf==='number'?rf:null,tags:rf==='tags',limit:150})
   .filter(entry=>entry.set||(entry.task&&tasksById.has(entry.task)&&rights.sees(tasksById.get(entry.task))))
   .map(entry=>{

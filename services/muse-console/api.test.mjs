@@ -62,6 +62,12 @@ test('the interface needs an account token, refuses browser origins and applies 
   assert.equal((await app.api('tok-c','nope')).status,404);
   assert.equal((await app.api('tok-c','usage')).status,403);
   assert.equal((await app.api('tok-c','quota')).status,403);
+  // A lead reads the page's own numbers through the same interface instead of a server error.
+  const leadQuota=await app.api('tok-lead','quota');
+  assert.equal(leadQuota.status,200);
+  const leadBody=await leadQuota.json();
+  assert.equal(leadBody.view,'lead');assert.deepEqual(leadBody.notices,[]);assert.deepEqual(leadBody.history,[]);
+  assert.ok(leadBody.rows.some(row=>row.account==='u3'));
   const own=await (await app.api('tok-c','person')).json();
   assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
   assert.equal((await app.api('tok-c','person?id=u4')).status,403);

@@ -187,7 +187,9 @@ function adminQuotaData(ctx){
  */
 function leadQuotaData(ctx){
  const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
- const rows=[...(place.members.get(lead)??[lead])].map(account=>personRow(ctx,account,statusOf(account),spend)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ // The owner and full administrators are not a lead's to allocate, even when the organization puts them in the group.
+ const mine=account=>account!==ctx.config.roles.owner&&!ctx.config.roles.admins.includes(account);
+ const rows=[...(place.members.get(lead)??[lead])].filter(mine).map(account=>({...personRow(ctx,account,statusOf(account),spend),editable:true})).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
  return {view:'lead',lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
 }
 

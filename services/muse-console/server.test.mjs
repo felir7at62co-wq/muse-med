@@ -15,7 +15,7 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {writeViewers,quotaTick} from './cycle.mjs';
-import {setQuota,setDepartmentQuota} from './quota.mjs';
+import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
@@ -689,5 +689,36 @@ test('我的剧本: one person claims a script, the library says who is doing it
   assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
   assert.equal((await app.post('own','/console/scripts/1/episodes/1',{version:'1',content:'主人补的一集'})).status,303,'the owner writes over a claim');
   assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,403,'a lead who does not see the script is refused');
+ }finally{await app.close();}
+});
+
+test('a lead shares out only their group: never the owner or an administrator, and a department amount stays a department amount',async()=>{
+ const app=await serve();
+ try{
+  setDepartmentQuota(app.state,{department:'d1',fen:50_000,actor:'u0',now:1});
+  setGroupQuota(app.state,{lead:'u2',fen:100_000,actor:'u0',now:1});
+  // The owner reaches the group through the organization, as a department assignment can put them there.
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u0'?{...member,departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}:member)},Date.now());
+  setLeadDepartment(app.state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:2});
+  // What the page renders for people on the department's amount is the amount, not a personal share of this group.
+  assert.equal((await app.get('lead','/console/quota')).status,200);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'500',q_u3:'500'})).status,303);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0,'an amount left as it was writes nothing');
+  assert.equal((await app.post('lead','/console/quota/members',{q_u0:'0'})).status,403,'the owner is not the lead\'s to allocate');
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'600'})).status,303);
+  assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead FROM quotas WHERE account=?').get('u3')},{monthly_fen:60_000,group_lead:'u2'});
+ }finally{await app.close();}
+});
+
+test('the task table offers no script titles to a viewer the script department keeps out',async()=>{
+ const app=await serve({scriptsDepartments:['d2']});
+ try{
+  const lead=await app.get('lead','/console/tasks?new=1');
+  assert.equal(lead.status,200);
+  assert.doesNotMatch(await lead.text(),/name="script"/,'a lead outside the script department gets no script picker');
+  const admin=await app.get('adm','/console/tasks?new=1');
+  assert.match(await admin.text(),/name="script"/,'an administrator may read the library and picks from it');
+  assert.equal((await app.post('lead','/console/tasks/new',{title:'一组的新剧',group:'u2',script:'1'})).status,403,'and cannot attach one it may not read');
  }finally{await app.close();}
 });

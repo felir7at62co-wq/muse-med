@@ -128,7 +128,7 @@ export function tagsOf(db){
  for(const row of db.prepare('SELECT * FROM task_tags ORDER BY set_name,position,id').all()){
   const tag={id:row.id,set:row.set_name,name:row.name,color:row.color,position:row.position,deleted:row.deleted_at!==null,version:row.version};
   byId.set(tag.id,tag);
-  if(!tag.deleted&&sets[tag.set])sets[tag.set].push(tag);
+  if(!tag.deleted&&Object.hasOwn(sets,tag.set))sets[tag.set].push(tag);
  }
  return {sets,byId};
 }
@@ -234,7 +234,7 @@ const setOrder=(db,set,ids)=>{const update=db.prepare('UPDATE task_tags SET posi
  * @returns {{id:number,batch:number}} The tag and its log batch.
  */
 export function addTag(db,{set,name,color,actor,now}){
- if(!TAG_SETS[set])throw fail('invalid_set',400);
+ if(!Object.hasOwn(TAG_SETS,set))throw fail('invalid_set',400);
  const text=cleanTagName(name);
  if(!TAG_COLORS.includes(color))throw fail('invalid_color',400);
  return transaction(db,()=>{
@@ -350,11 +350,17 @@ const equalJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  * @param {object} change Log row (with parsed `before` and `after`).
  * @returns {boolean} Whether it is live.
  */
-export function isLive(db,change){
+export function isLive(db,change,batches=[]){
  switch(change.kind){
   case 'set':{
    const task=getTask(db,change.task_id);if(!task||task.deletedAt)return false;
+   // 生成 is a set: each person added or removed is judged on their own, so a later save of other people does not close it.
    if(change.field==='gens'){const before=change.before??[],after=change.after??[];return after.some(id=>!before.includes(id)&&task.gens.includes(id))||before.some(id=>!after.includes(id)&&!task.gens.includes(id));}
+   // Only the newest change of a field can be put back: a later save of the same field is someone's newer decision,
+   // even when it wrote the same value again. The batches being undone together do not count as later.
+   const later=db.prepare(`SELECT 1 FROM task_log WHERE seq>? AND task_id=? AND kind='set' AND field=?${batches.length?` AND batch NOT IN (${batches.map(()=>'?').join(',')})`:''} LIMIT 1`)
+    .get(change.seq,change.task_id,change.field,...batches);
+   if(later)return false;
    return same(change.field,valueOf(task,change.field),change.after)&&!same(change.field,change.before,change.after);
   }
   case 'new':{const task=getTask(db,change.task_id);return !!task&&!task.deletedAt;}
@@ -377,6 +383,9 @@ function revert(db,change,now){
    let value=change.before;
    if(change.field==='gens'){const before=change.before??[],after=change.after??[],added=after.filter(id=>!before.includes(id)),removed=before.filter(id=>!after.includes(id));value=[...task.gens.filter(id=>!added.includes(id)),...removed.filter(id=>!task.gens.includes(id))];}
    if(same(change.field,valueOf(task,change.field),value))return null;
+   // Putting back one date must not leave the pair in an order the page refuses to save.
+   const start=change.field==='start'?value:task.start,due=change.field==='due'?value:task.due;
+   if(start&&due&&due<start)return null;
    const done={kind:'set',task:task.id,field:change.field,before:valueOf(task,change.field),after:value};
    setColumn(db,task.id,change.field,value);return done;
   }
@@ -428,7 +437,7 @@ export function undoBatches(db,{batches,actor,now}){
  return transaction(db,()=>{
   const rows=batchRows(db,batches).filter(row=>row.kind!=='stage'&&row.via!=='system').reverse();
   const done=[];
-  for(const row of rows)if(isLive(db,row)){const item=revert(db,row,now);if(item)done.push(item);}
+  for(const row of rows)if(isLive(db,row,batches)){const item=revert(db,row,now);if(item)done.push(item);}
   if(!done.length)return null;
   const batch=nextBatch(db);
   logDone(db,batch,{at:now,actor,note:'undo',refs:batches},done);
@@ -542,7 +551,7 @@ export function logEntries(db,{task=null,tags=false,limit=200}={}){
  * @param {{changes:object[],via:string}} entry Entry from `logEntries`.
  * @returns {boolean} Whether it can be undone.
  */
-export const canUndo=(db,entry)=>entry.via!=='system'&&entry.changes.some(change=>change.kind!=='stage'&&isLive(db,change));
+export const canUndo=(db,entry)=>!entry.undone&&entry.via!=='system'&&entry.changes.some(change=>change.kind!=='stage'&&isLive(db,change,entry.batches));
 
 // ---- stages ----
 
