@@ -490,6 +490,22 @@ it('releases only this Session’s baselines and names whose baselines it releas
   expect(explicit.sessions).toEqual([other.id])
 })
 
+it('lists requested paths that released nothing, including another Session’s baseline', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await f.revisions.delivered(f.root, other.id, ['returned.md'], signal)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    unmatched: z.array(z.string()), notice: z.string() }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['baseline.md', 'returned.md', 'missing.md', 'baseline.md'] },
+      f.agent, signal)))
+  expect(released.removed).toEqual([{ path: await realpath(join(f.root, 'baseline.md')), session: f.agent.id }])
+  expect(released.unmatched).toEqual(['returned.md', 'missing.md'])
+  expect(released.notice).toContain('all_sessions')
+  await expect(f.revisions.request({ action: 'release', source_paths: ['missing.md'] }, f.agent, signal))
+    .rejects.toThrow(/MANUSCRIPT_RELEASE_MISSING: .*missing\.md/u)
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })

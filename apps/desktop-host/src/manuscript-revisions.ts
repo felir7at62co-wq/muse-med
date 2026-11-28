@@ -428,13 +428,15 @@ export class ManuscriptRevisions {
     if (args.action === 'release') {
       if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')
       const base = await realpath(cwd).catch(_error => cwd)
-      const targets = new Set<string>()
+      const requested: { given: string; canonical: string }[] = []
       for (const path of args.source_paths) {
         const absolute = resolve(base, path)
         // Baselines store the delivered file's real path; resolve the directory so a deleted
         // episode still matches, but never follow a symlink leaf onto another file's baseline.
-        targets.add(join(await realpath(dirname(absolute)).catch(_error => dirname(absolute)), basename(absolute)))
+        requested.push({ given: path,
+          canonical: join(await realpath(dirname(absolute)).catch(_error => dirname(absolute)), basename(absolute)) })
       }
+      const targets = new Set(requested.map(entry => entry.canonical))
       return JSON.stringify(await this.transact(cwd, signal, (ledger) => {
         const removed: { path: string; session: string }[] = [], kept: Ledger['baselines'] = []
         const foreign = new Set<string>()
@@ -446,13 +448,18 @@ export class ManuscriptRevisions {
           if (targets.has(entry.path)) foreign.add(entry.session)
           kept.push(entry)
         }
+        // A batch that hits some paths must say which ones it did not, or the caller reads a partial
+        // release as a complete one.
+        const released = new Set(removed.map(entry => entry.path))
+        const unmatched = [...new Set(requested.filter(entry => !released.has(entry.canonical)).map(entry => entry.given))]
         if (!removed.length) {
-          throw Error('MANUSCRIPT_RELEASE_MISSING: 这些路径没有本会话交付的基线；路径必须与交付时完全一致，'
+          throw Error(`MANUSCRIPT_RELEASE_MISSING: 这些路径没有本会话交付的基线：${unmatched.slice(0, 10).join('、')}`
+            + `${unmatched.length > 10 ? ' 等' : ''}；路径必须与交付时完全一致，`
             + (foreign.size ? '同名的其他会话基线默认保留，确需一起释放时显式设 all_sessions: true。' : '本会话确实交付过该文稿才有基线。'))
         }
         ledger.baselines = kept
         const sessions = [...new Set(removed.map(entry => entry.session))]
-        return { state: 'released', removed, sessions, retained: { count: kept.length, max: this.config.maxDocuments },
+        return { state: 'released', removed, sessions, unmatched, retained: { count: kept.length, max: this.config.maxDocuments },
           notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。'
             + (foreign.size ? '其他会话交付的同名基线仍保留；确需释放时显式设 all_sessions: true。' : '') }
       }))
