@@ -258,6 +258,8 @@ def _source_identity(prefix: str, characters: set[str]) -> tuple[str, str] | Non
 def _source_speech(line: str, characters: set[str]) -> tuple[str, str, str] | None:
     """Recognize source speech without inferring an undeclared annotated identity.
 
+    A plain dialogue prefix must resolve to an established roster identity; an
+    explicit OS/VO, 旁白, 解说 or 心声 marker supplies its own voice kind.
     Generic offscreen speech lacks OS/VO evidence for full coverage acceptance.
     Unsupported source speech layouts require review rather than a machine pass.
     """
@@ -283,14 +285,14 @@ def _source_speech(line: str, characters: set[str]) -> tuple[str, str, str] | No
         if inner is None:
             return None
         identity = _source_identity(inner.group(1).strip(), characters)
-        if identity is None or identity[0] != "dialogue":
+        if identity is None or identity[0] != "dialogue" or characters and identity[1] not in characters:
             return None
         return prefix.lower(), identity[1], inner.group(2).strip()
     identity = _source_identity(prefix, characters)
     if identity is None:
         return None
     kind, speaker = identity
-    if not speaker or not text:
+    if not speaker or not text or kind == "dialogue" and speaker not in characters:
         return None
     return kind, speaker, text
 
@@ -1056,7 +1058,10 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
     This supports ordinary screenplay performance annotations for characters
     explicitly listed in the source. Unknown source layouts require review.
     Punctuation and whitespace do not distinguish text; characters, speaker and
-    dialogue versus offscreen speech do. Full OS/VO and action coverage remains
+    dialogue versus offscreen speech do. failure_scope separates resolved
+    dialogue additions, omissions and rewrites (dialogue, failed) from
+    unresolved source rows (parse, pending, listed in parse_gaps); none
+    accompanies a passing result. Full OS/VO and action coverage remains
     owned by audit/accept/gate and their explicit source maps.
     """
     project = Path(project).resolve()
@@ -1076,11 +1081,11 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
         raise ValueError("原文集号与预检集号不一致")
     names = _source_characters(source)
     expected, actual = [], []
-    pending, source_rows = [], []
+    parse_gaps, source_rows = [], []
     for row in classify_source_lines(source):
         number, stripped, kind = row["source_line"], row["source_text"].strip(), row["kind"]
         if kind is None:
-            pending.append({"line": number, "text": stripped, "reason": row["reason"]})
+            parse_gaps.append({"line": number, "text": stripped, "reason": row["reason"]})
         if "speech_text" not in row:
             continue
         speaker, spoken = row["speaker"], row["speech_text"]
@@ -1100,13 +1105,16 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
                             "shots": "".join(t[2] for t in actual[start:end]),
                             "source_speaker": expected[left][0] if left < right else None,
                             "shot_speaker": actual[start][0] if start < end else None})
-    return {"status": "failed" if changes else "pending" if pending else "passed", "episode": ep,
+    failure_scope = "dialogue" if changes else "parse" if parse_gaps else "none"
+    status = "failed" if changes else "pending" if parse_gaps else "passed"
+    return {"status": status, "failure_scope": failure_scope, "episode": ep,
             "check": "ordered_speech_only", "source": str(source_path), "script": str(shot_path),
             "source_sha256": _content_sha(source), "script_sha256": _content_sha(authored),
-            "source_speech": source_rows, "changes": changes, "pending": pending,
+            "source_speech": source_rows, "changes": changes,
+            "pending": parse_gaps, "parse_gaps": parse_gaps,
             "coverage_acceptance": False,
-            "next": "缺词、增词、换说话人或发声方式变化先修正；本检查不签发动作覆盖或成片验收，不能替代accept/gate、实际看图和逐句听校。"
-                    + (PARSER_REPAIR_HINT if pending else "")}
+            "next": "缺词、增词、换说话人或发声方式变化先修正；parse_gaps只表示来源表达尚未识别，须保留原文核对。本检查不签发动作覆盖或成片验收，不能替代accept/gate、实际看图和逐句听校。"
+                    + (PARSER_REPAIR_HINT if parse_gaps else "")}
 
 
 def main() -> int:

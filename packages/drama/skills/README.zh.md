@@ -88,7 +88,7 @@ Windows 原声生成对相同草稿根目录和名称的请求互斥，并在原
 
 分集覆盖检查和流程状态投影共用[显式工作范围规则](skills/tweet-drama-core/references/io-contract.md#episode-work-scope-and-coverage)。协作者可以完成已分配的集，不必补做前面的集，也不能因此宣称整剧完成。分工拆分保留其他协作者的清单条目和文件；验收仍校验当前原文、映射与镜头摘要。支持独立工作目录后合并产物，不协调同一本地项目的并发写入。
 
-[逐集生成质量流程](skills/tweet-drama-core/SKILL.md#逐集生成质量流程)在写卡前运行离线检查 `episode_coverage.py <project> preflight <episode> --script <shot-script>`，也适用于只做单集的任务。支持标准镜头标记及逐包 Markdown 镜头标题和列表；分集原文不在 `episodes/` 时可用 `--source` 指定文件。检查有序发声内容、说话人及对白/非当场发声方式，报告漏词、增词，无法识别的来源表达保留pending。它不签发验收记录，不替代带映射的动作/OS/VO覆盖、收费保护、听校或视觉审核；输入变化后重查受影响集。[道具与剧情动作适配](skills/tweet-drama-asset-vision-check/SKILL.md#道具与剧情动作适配)在生成前对照剧本使用方式核对选用图的相对尺度与结构，并在成片中检查接触和连续性。影响剧情成立的未修缺陷使整体不能通过，即使用户暂缓修复也一样。这属于Agent审核指引；发声检查脚本不识别图片，也不提供全局收费工具拦截。
+[逐集生成质量流程](skills/tweet-drama-core/SKILL.md#逐集生成质量流程)在写卡前运行离线检查 `episode_coverage.py <project> preflight <episode> --script <shot-script>`，也适用于只做单集的任务。支持标准镜头标记及逐包 Markdown 镜头标题和列表；分集原文不在 `episodes/` 时可用 `--source` 指定文件。检查有序发声内容、说话人及对白/非当场发声方式，报告漏词、增词，无法识别的来源表达保留pending。普通前缀只有在人物表或来源已确立该身份时才算对白；无法识别的场头、方向和括注进入 `parse_gaps`（`failure_scope=parse`），结果保持pending，只有已识别对白的漏词、增词、换人或发声方式变化才按 `failure_scope=dialogue` 判失败。它不签发验收记录，不替代带映射的动作/OS/VO覆盖、收费保护、听校或视觉审核；输入变化后重查受影响集。[道具与剧情动作适配](skills/tweet-drama-asset-vision-check/SKILL.md#道具与剧情动作适配)在生成前对照剧本使用方式核对选用图的相对尺度与结构，并在成片中检查接触和连续性。影响剧情成立的未修缺陷使整体不能通过，即使用户暂缓修复也一样。这属于Agent审核指引；发声检查脚本不识别图片，也不提供全局收费工具拦截。
 
 成片审查登记仍为提示性证据。登记来源路径无法解析（包括 NUL 或无效 UTF-8 文字）时，脚本给出提示并继续按确认母版的原字节组装。声音审核需要对照母版试听及已制作邻集的选曲证据；缺少证据时保持待核，不自动换曲或生成。
 

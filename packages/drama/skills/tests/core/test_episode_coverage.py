@@ -202,6 +202,15 @@ class CoverageTests(unittest.TestCase):
         self.assertIsNone(rows[1]["kind"])
         self.assertIn("reason", rows[1])
 
+    def test_prefixes_outside_the_roster_are_parse_gaps_not_dialogue(self):
+        for line in ("片头：旧梦重逢", "字幕组：收到", "场记板：第十二场", "江屹（少年时期）：我来了。"):
+            with self.subTest(line=line):
+                rows = classify_source_lines("人物：江屹\n江屹：我来了。\n" + line)
+                self.assertIsNone(rows[-1]["kind"])
+                self.assertIn("reason", rows[-1])
+        rows = classify_source_lines("人物：江屹\n心声：我不能走。\n江屹：我来了。")
+        self.assertEqual([row["kind"] for row in rows], ["scene", "os", "dialogue"])
+
     def test_real_cli_classification_audit_accept_gate_preserve_source(self):
         source = ("第03集\n3-1 办公室 日 内\n人物：小林\n"
                   "▲门牌上写着一行字：\n【事务部·主管】\n小林：新职位。")
