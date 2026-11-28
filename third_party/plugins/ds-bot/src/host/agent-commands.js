@@ -34,16 +34,14 @@ export function install(rt) {
     || Object.values(rt.state?.rooms ?? {}).some(room => rt.sessionOfRoom?.(room) === sessionId)
   const covered = sessionId => rt.chatOwners?.has?.(sessionId) === true || roomChat(sessionId) || botChat(sessionId)
   const isGroup = sessionId => roomChat(sessionId)
-  // Muse: the host's command list and result card show these two texts as they are, so they
-  // are written in the product's language and name no upstream product.
   const refusal = (sessionId, name) => {
-    const where = isGroup(sessionId) ? '群聊' : ' Bot 对话'
-    const goal = name === 'goal' && isGroup(sessionId) ? '请改用群聊详情面板里的群目标。' : ''
-    return `/${name} 命令不能在${where}里使用。${goal}`
+    const where = isGroup(sessionId) ? 'a group chat' : "a Bot's chat"
+    const goal = name === 'goal' && isGroup(sessionId) ? ' Use the group Goal in the group details panel instead.' : ''
+    return `The DSH /${name} command does not run in ${where}.${goal}`
   }
   const rowCopy = sessionId => isGroup(sessionId)
-    ? '群聊里不可用，请用群聊自己的控制项'
-    : 'Bot 对话里不可用，请用 Bot 自己的控制项'
+    ? 'Not available in a group chat — use the group’s own controls'
+    : 'Not available in a Bot chat — use the Bot’s own controls'
   // Session id → the shield mounted under that Session's agent.
   const shields = new Map()
   // Our own registrations notify `commands/change` too; skip the echo while applying.
@@ -52,19 +50,15 @@ export function install(rt) {
   const sync = (shield) => {
     const commands = shield.commands
     if (commands === undefined) return
-    // Muse: an agent's scope unwinds before `agent/disposed` arrives, and lifting its shadows
-    // announces `commands/change`. A shield whose own context is already gone has nothing left
-    // to register; trying would only report every command as a failure on each quit or unload.
-    if (shield.child?.fiber?.uid === null) {
-      shield.lifts = []
-      return
-    }
     for (const lift of shield.lifts) { try { lift() } catch { /* already lifted */ } }
     shield.lifts = []
     // The agent can arrive before its Bot or group is in the state (a Bot created a
     // moment ago); the shield mounts for every agent and waits for that Session to
     // become known, then registers its shadows on the next sync.
-    if (!covered(shield.sessionId)) return
+    const isCovered = covered(shield.sessionId)
+    shield.wasCovered = isCovered
+    shield.wasGroup = isCovered && isGroup(shield.sessionId)
+    if (!isCovered) return
     // Lift first: `list(agent)` is the merged view, so only after our shadows are gone
     // does it answer what the host currently serves this agent.
     const definitions = commands.list(shield.agent)
@@ -82,8 +76,6 @@ export function install(rt) {
         })
         if (typeof lift === 'function') shield.lifts.push(lift)
       } catch (error) {
-        // The context went away between the check above and this registration.
-        if (error?.code === 'INACTIVE_EFFECT' || /inactive context/.test(String(error?.message))) return
         // A same-name command already in this exact agent scope keeps its own handler.
         rt.warn?.('ds-bot: the DSH /%s command could not be shadowed for %s: %s', definition.name, shield.sessionId, error?.message ?? error)
       }
@@ -94,6 +86,17 @@ export function install(rt) {
     applying = true
     try { for (const shield of shields.values()) sync(shield) } finally { applying = false }
   }
+  const resyncSaved = () => {
+    if (applying) return
+    applying = true
+    try {
+      for (const shield of shields.values()) {
+        const isCovered = covered(shield.sessionId)
+        const group = isCovered && isGroup(shield.sessionId)
+        if (isCovered !== shield.wasCovered || group !== shield.wasGroup) sync(shield)
+      }
+    } finally { applying = false }
+  }
 
   const mount = (agent) => {
     const sessionId = agent?.session?.id
@@ -101,7 +104,7 @@ export function install(rt) {
     // Test doubles and non-interactive hosts have no plugin seam; a Bot without it simply
     // keeps the DSH commands.
     if (typeof agent.ctx?.plugin !== 'function') return undefined
-    const shield = { sessionId, agent, child: undefined, lifts: [] }
+    const shield = { sessionId, agent, child: undefined, lifts: [], wasCovered: false, wasGroup: false }
     shield.ready = new Promise((resolve) => { shield.resolveReady = resolve })
     shields.set(sessionId, shield)
     try {
@@ -157,7 +160,7 @@ export function install(rt) {
   ctx.on('agent/created', ({ agent }) => mountReady(agent))
   ctx.on('agent/disposed', ({ agent }) => { unmount(agent?.session?.id) })
   ctx.on('commands/change', resync)
-  const offSaved = rt.onSaved?.(() => resync())
+  const offSaved = rt.onSaved?.(() => resyncSaved())
   ctx.effect(() => () => {
     applying = true
     offSaved?.()

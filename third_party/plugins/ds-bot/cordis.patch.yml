@@ -1,18 +1,32 @@
-# Muse composition. The browser half is discovered through the package's dsh.client
-# manifest and ./client export.
+# Mounts the Bot team host plugin; the browser half is discovered through the
+# package's dsh.client manifest and ./client export.
 - insert:
-    # Every Bot conversation runs on Muse's short-drama preset, so the production prompt
-    # and tools are the same in every Bot. Muse ships its own updates.
     - id: bot
       name: ds-bot
       config:
-        agentPreset: short-drama
-        updateCheck: false
-        mainName: Muse
-        mainRole: 主理人
+        codeMode:
+          enabled: false
+    # Web search with the current conversation route's own key, else a keyless
+    # results-page fallback (see README "Web search").
+    - id: web-search-auto
+      name: ds-bot/web-search
+    # Web fetch with browser-compatible headers, safe cross-origin redirects,
+    # and an isolated browser fallback for WAF-protected or JS-rendered pages.
+    - id: web-fetch-auto
+      name: ds-bot/web-fetch
+
+# A config override replaces the whole entry config, so searchProvider and
+# fetchProvider are both stated. A profile patch that names another
+# searchProvider or fetchProvider wins over this one. Turning off web-search-auto
+# or web-fetch-auto alone leaves this row on "auto", and every call then fails;
+# the profile must name another provider too (see README "Web search").
+- id: web
+  config:
+    searchProvider: auto
+    fetchProvider: auto
 
 # DS Bot's settings shell holds the sidebar's settings seat (src/client/settings-shell.js)
-# and draws the host's settings pages in its own Settings dialog. Only the entry that
-# declares the seat's child slots may render them, so the host's own shell stays off.
+# and draws DSH's settings pages in DS Bot's Settings dialog. Only the entry that declares
+# the seat's child slots may render them, so DSH's own shell stays off.
 - id: ui-settings-general
   disabled: true

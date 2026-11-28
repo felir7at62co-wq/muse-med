@@ -18,6 +18,8 @@ export function install(rt) {
   }
   // The DSH Agent a Session belongs to; Bot and group Sessions get undefined.
   const agentOf = sessionId => state.agents[sessionIndex.get(sessionId)]
+  // A DSH Agent by id, for the windows that page its Sessions.
+  const agentById = agentId => rt.own(state.agents, agentId)
 
   const writeCheck = () => {
     const readOnly = rt.readOnly()
@@ -29,7 +31,7 @@ export function install(rt) {
     return agent
   }
 
-  async function createAgentSession(agentId, workspaceId) {
+  async function createAgentSession(agentId, workspaceId, agentPreset) {
     writeCheck()
     const agent = record(agentId)
     // A known workspace id wins (the Agent's latest Session may live outside the
@@ -37,7 +39,13 @@ export function install(rt) {
     const target = typeof workspaceId === 'string' && ctx.workspaceRegistry.get(workspaceId)
       ? workspaceId
       : await rt.ensureWorkspace()
-    const { sessionId } = await ctx.sessionController.create({ workspaceId: target })
+    const preset = typeof agentPreset === 'string' && agentPreset.trim() !== '' && agentPreset.trim().length <= 128
+      ? agentPreset.trim()
+      : undefined
+    const { sessionId } = await ctx.sessionController.create({
+      workspaceId: target,
+      ...(preset ? { agentPreset: preset } : {}),
+    })
     agent.sessions.push(sessionId)
     await rt.save()
     return sessionId
@@ -59,13 +67,13 @@ export function install(rt) {
     return sessionId
   }
 
-  async function addAgent() {
+  async function addAgent(agentPreset) {
     writeCheck()
     if (Object.keys(state.agents).length > 0) throw new Error('The team already has a DSH Agent')
     const agent = { id: randomUUID(), name: AGENT_NAME, sessions: [], createdAt: Date.now() }
     state.agents[agent.id] = agent
     try {
-      await createAgentSession(agent.id)
+      await createAgentSession(agent.id, undefined, agentPreset)
     } catch (error) {
       // The first Session may already be created and saved: archive it and
       // persist the rollback, or the Agent returns on restart with its team
@@ -79,35 +87,13 @@ export function install(rt) {
     return agent
   }
 
-  // Muse: the plain-session row ("Muse 会话") is the product's ordinary conversation list,
-  // so a team always has it. It starts with no Session: the user picks a workspace first.
-  async function ensureAgent() {
-    const existing = Object.values(state.agents)[0]
-    if (existing !== undefined || rt.readOnly() !== undefined) return existing
-    const agent = { id: randomUUID(), name: AGENT_NAME, sessions: [], createdAt: Date.now() }
-    state.agents[agent.id] = agent
-    await rt.save()
-    return agent
-  }
-
-  // Muse: the row lists the ordinary Sessions of the workspace the user picked, so the ones
-  // nobody on the team owns join it in one save. A Session a Bot or a group speaks in stays
-  // where it is.
-  async function syncAgentSessions(agentId, sessionIds) {
-    writeCheck()
-    const agent = record(agentId)
-    const added = []
-    for (const sessionId of Array.isArray(sessionIds) ? sessionIds : []) {
-      if (typeof sessionId !== 'string' || sessionId === '' || agent.sessions.includes(sessionId)) continue
-      const owned = rt.selfOf(sessionId) !== undefined || rt.botOf(sessionId) !== undefined
-        || rt.roomOf(sessionId) !== undefined || agentOf(sessionId) !== undefined
-      if (owned) continue
-      agent.sessions.push(sessionId)
-      added.push(sessionId)
-    }
-    if (added.length > 0) await rt.save()
-    return added
-  }
+  // A Session another plugin deleted outright is already gone: archiving it either
+  // wrote it before (resolving without a write) or cannot find it at all. Only that
+  // definite miss for this exact Session may drop the reference; an active Session, a
+  // storage fault, or a miss naming another Session stays a failure, so the reference
+  // and its tool restriction stay retryable.
+  const alreadyGone = (error, sessionId) => error?.name === 'WorkspaceUnknownSessionError'
+    && error?.sessionId === sessionId
 
   async function archiveAgentSession(agentId, sessionId) {
     writeCheck()
@@ -115,10 +101,47 @@ export function install(rt) {
     if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to the DSH Agent')
     // Archive first: the Session leaves the Agent only once it is actually gone,
     // so a failed archive stays retryable and keeps its tool restriction.
-    await ctx.workspaceRegistry.archiveSession(sessionId)
+    try {
+      await ctx.workspaceRegistry.archiveSession(sessionId)
+    } catch (error) {
+      if (!alreadyGone(error, sessionId)) throw error
+    }
     agent.sessions = agent.sessions.filter(id => id !== sessionId)
     await rt.save()
   }
+
+  // A permanent delete by another plugin leaves a reference whose Session can never
+  // be opened or archived again. The session manager reports a completed physical
+  // delete on its own event (not a dsh teardown signal: a plain close or unload is
+  // not a deletion), and this window drops the reference so the sidebar loses it
+  // too. Without such a plugin the listener never runs; an older dangling reference
+  // is still cleared by the archive action above.
+  ctx.on('session-manager/session-deleted', async ({ sessionId } = {}) => {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    await rt.load()
+    const agent = Object.values(state.agents).find(item => item.sessions?.includes(sessionId))
+    if (agent === undefined) return
+    writeCheck()
+    const position = agent.sessions.indexOf(sessionId)
+    agent.sessions = agent.sessions.filter(id => id !== sessionId)
+    try {
+      // The deletion already happened elsewhere, so the reference must not come
+      // back after a restart: this write has to land.
+      await rt.save({ required: true })
+    } catch (error) {
+      // The write did not land: keep the reference so the archive action or a
+      // later attempt can still clear it, rather than forgetting it in this window.
+      // The failed save had already re-indexed the state without this Session, so
+      // rebuild the Agent index after putting the reference back: until the next
+      // save or adopt, rt.agentOf must still see an owned Agent Session, or every
+      // window treats it as a Session no Agent owns.
+      if (state.agents[agent.id] === agent && !agent.sessions.includes(sessionId)) {
+        agent.sessions.splice(Math.min(position, agent.sessions.length), 0, sessionId)
+      }
+      rt.indexAgents()
+      throw error
+    }
+  })
 
   async function renameAgentSession(agentId, sessionId, title) {
     writeCheck()
@@ -140,6 +163,9 @@ export function install(rt) {
       try {
         await ctx.workspaceRegistry.archiveSession(sessionId)
       } catch (error) {
+        // A Session deleted outside dsh is already gone; it must not keep the
+        // whole Agent alive forever.
+        if (alreadyGone(error, sessionId)) continue
         failure ??= error
         kept.push(sessionId)
       }
@@ -155,5 +181,5 @@ export function install(rt) {
     await rt.save()
   }
 
-  Object.assign(rt, { agentOf, addAgent, ensureAgent, syncAgentSessions, createAgentSession, adoptAgentSession, archiveAgentSession, renameAgentSession, removeAgent })
+  Object.assign(rt, { agentOf, agentById, addAgent, createAgentSession, adoptAgentSession, archiveAgentSession, renameAgentSession, removeAgent })
 }
