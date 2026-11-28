@@ -7,25 +7,43 @@ import { terminalCards } from './side-model.js'
 import { t } from './i18n.js'
 
 const NO_TERMINALS = []
+const NO_ROWS = {}
 
-// The terminals the Host lists for one conversation part, kept current while mounted.
-export function useTerminals(session, actions) {
-  const [listed, setListed] = useState(NO_TERMINALS)
+/** The parts a list of terminal watches covers, each once, as one key `useTerminalsIn` takes. */
+export const terminalSessionKey = sessions => [...new Set(sessions.filter(Boolean))].join('\n')
+
+// The terminals the Host lists for each conversation part in `sessionKey` (`terminalSessionKey`),
+// by part, kept current while mounted. The Host lists a part's terminals after the chat went on
+// in a new part, too. The watches follow the key alone: the panel passes a fresh `actions` object
+// on each of its renders, and `watchTerminals` itself does not change.
+export function useTerminalsIn(sessionKey, actions) {
+  const [listed, setListed] = useState(NO_ROWS)
   useEffect(() => {
-    setListed(NO_TERMINALS)
-    if (!session || !actions.watchTerminals) return undefined
-    return actions.watchTerminals(session, setListed)
-  }, [session])
-  return listed
+    const watch = actions.watchTerminals
+    if (!watch || sessionKey === '') return undefined
+    let live = true
+    setListed(NO_ROWS)
+    const stops = sessionKey.split('\n').map(id => watch(id, (entries) => {
+      if (live) setListed(previous => ({ ...previous, [id]: entries }))
+    }))
+    return () => {
+      live = false
+      for (const stop of stops) stop()
+    }
+  }, [sessionKey])
+  return sessionKey === '' ? NO_ROWS : listed
 }
 
 // A terminal's folder, by its last two segments.
 const shortFolder = cwd => String(cwd ?? '').split(/[\\/]/).filter(Boolean).slice(-2).join('/')
 const stateText = state => (state === 'exited' ? t('Exited') : state === 'failed' ? t('Unavailable') : state === 'starting' ? t('Starting…') : '')
 
+// `part` is the Bot's current part: its terminals are the cards, with the open tabs, which may
+// run in an earlier part, after them.
 export function TerminalCards({ sessionId, part, tabs, actions }) {
-  const listed = useTerminals(part, actions)
-  const cards = terminalCards(listed, tabs, actions.terminalOf)
+  const listed = useTerminalsIn(terminalSessionKey([part, ...tabs.map(tab => tab.session)]), actions)
+  const elsewhere = Object.entries(listed).filter(([id]) => id !== part).flatMap(([, entries]) => entries)
+  const cards = terminalCards(listed[part] ?? NO_TERMINALS, tabs, actions.terminalOf, elsewhere)
   const open = card => (card.tab !== null ? actions.showDetails(sessionId, `terminal:${card.tab}`) : actions.openTerminal(sessionId, part, card.id))
   if (cards.length === 0) {
     return h('div', { className: 'bt-browser-empty-mark' },

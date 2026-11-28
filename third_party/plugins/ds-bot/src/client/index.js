@@ -1045,14 +1045,14 @@ export function apply(ctx) {
   actions.watchTerminals = (session, listener) => terminals()?.watch(session, listener) ?? (() => {})
   // Shows the open tab of `terminalId`, else opens a tab: for that terminal, or for a new one.
   actions.openTerminal = (id, session, terminalId) => {
-    const open = ui.getSnapshot().terminalTabs?.[id] ?? []
+    const open = actions.terminalTabsOf(id)
     const shown = terminalId === undefined ? undefined : open.find(tab => actions.terminalOf(tab) === terminalId)
     if (shown !== undefined) return actions.showDetails(id, `terminal:${shown.key}`)
     actions.openTerminalTab(id, { key: `bot-terminal:${crypto.randomUUID()}`, session, ...(terminalId === undefined ? {} : { terminalId }) })
   }
   // Ends a terminal and closes its tab; a listed terminal without a tab ends by its id.
   actions.endTerminal = (id, session, { tab = null, terminalId } = {}) => {
-    const entry = (ui.getSnapshot().terminalTabs?.[id] ?? []).find(open => open.key === tab)
+    const entry = actions.terminalTabsOf(id).find(open => open.key === tab)
     if (entry !== undefined) {
       terminals()?.close(entry.session, entry.key, entry.key, entry.terminalId)
       actions.closeTerminalTab(id, entry.key)

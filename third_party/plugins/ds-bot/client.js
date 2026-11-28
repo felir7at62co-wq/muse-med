@@ -15959,12 +15959,163 @@ function countCards(state, sessionId, callIds, delta) {
   return { ...state, [sessionId]: own2 };
 }
 
+// src/client/side-model.js
+var SIDE_SOURCE = "ds-bot-side";
+var SIDE_TOKEN = "/side ";
+var GROUP_REFUSAL = "Side chat is only available in a Bot's private chat.";
+var ATTACHMENT_REFUSAL = "/side does not take attachments.";
+var EMPTY_REFUSAL = "Write a question after /side.";
+var LOADING_REFUSAL = "Muse is still loading this chat.";
+function sideSurface(roster, sessionId) {
+  if (!roster?.ready) return "unknown";
+  if (roster.roomsById?.[sessionId]) return "group";
+  if (roster.byId?.[sessionId]) return "bot";
+  return "other";
+}
+function sideChatsOf(roster, botId) {
+  const chats = roster?.sideChats?.[botId];
+  return Array.isArray(chats) ? chats : [];
+}
+function parseSideLine(line) {
+  const trimmed2 = String(line ?? "").trim();
+  if (!trimmed2.startsWith("/")) return null;
+  const gap = trimmed2.search(/\s/);
+  const token = gap === -1 ? trimmed2 : trimmed2.slice(0, gap);
+  if (token !== "/side") return null;
+  const args = gap === -1 ? "" : trimmed2.slice(gap + 1);
+  return { args, bare: args.trim() === "" };
+}
+function sideQueryMatches(query) {
+  const head = String(query ?? "").trim().toLowerCase().split(/\s/, 1)[0] ?? "";
+  return head === "" || "side".startsWith(head);
+}
+function matchSideSpace(roster, sessionId, token) {
+  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
+  return { claim: true };
+}
+function matchSideClaim(roster, sessionId, token) {
+  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
+  return true;
+}
+function liveRoster(roster) {
+  if (typeof roster?.getSnapshot === "function" && typeof roster?.subscribe === "function") return roster;
+  return void 0;
+}
+function readRoster(roster) {
+  const live = liveRoster(roster);
+  return live ? live.getSnapshot() : roster;
+}
+function abortError(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  return new Error("slash adjudication aborted");
+}
+function whenRosterReady(roster, signal) {
+  const current2 = readRoster(roster);
+  if (current2?.ready) return Promise.resolve(current2);
+  const live = liveRoster(roster);
+  if (!live) return Promise.reject(new Error(t(LOADING_REFUSAL)));
+  return new Promise((resolve2, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    let gate = true;
+    let off = () => {
+    };
+    const stop = () => {
+      off();
+      off = () => {
+      };
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const finish = () => {
+      const next = live.getSnapshot();
+      if (!next?.ready) return;
+      stop();
+      resolve2(next);
+    };
+    const onAbort = () => {
+      stop();
+      reject(abortError(signal));
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    off = live.subscribe(() => {
+      if (!gate) finish();
+    });
+    gate = false;
+    finish();
+  });
+}
+async function matchSideEnter(roster, sessionId, line, envelope2, signal) {
+  const parsed = parseSideLine(line);
+  if (!parsed) return void 0;
+  const snap = readRoster(roster)?.ready ? readRoster(roster) : await whenRosterReady(roster, signal);
+  const surface = sideSurface(snap, sessionId);
+  if (surface === "other") return void 0;
+  if (surface === "group") throw new Error(t(GROUP_REFUSAL));
+  if (surface !== "bot") throw new Error(t(LOADING_REFUSAL));
+  if ((envelope2?.attachments ?? 0) > 0) throw new Error(t(ATTACHMENT_REFUSAL));
+  if (parsed.bare) throw new Error(t(EMPTY_REFUSAL));
+  return { claim: true };
+}
+async function submitSide({ call: call2, roster, sessionId, args, attachments, open }) {
+  const text = String(args ?? "").trim();
+  if (sideSurface(roster, sessionId) === "group") throw new Error(t(GROUP_REFUSAL));
+  if (Array.isArray(attachments) && attachments.length > 0) throw new Error(t(ATTACHMENT_REFUSAL));
+  if (text === "") throw new Error(t(EMPTY_REFUSAL));
+  const value = await call2("side-ask", { sessionId, recent: true, text });
+  open?.(value?.chatId);
+  return { kind: "success" };
+}
+var panelHasStrip = (canBrowse, tabCount, sideCount) => canBrowse === true && tabCount > 0 || sideCount > 0;
+function stripMenuKeys({ canBrowse, canTerminal }) {
+  const keys = [];
+  if (canBrowse === true) keys.push("new-tab");
+  keys.push("side");
+  if (canTerminal === true) keys.push("sep", "terminal");
+  return keys;
+}
+function drawerTabs({ bot, room: room2, canBrowse }) {
+  if (bot !== true && room2 !== true) return [];
+  const keys = ["details"];
+  if (bot === true && canBrowse === true) keys.push("browser");
+  return keys;
+}
+function drawerTools({ bot, canTerminal, computer }) {
+  if (bot !== true) return [];
+  const keys = ["side"];
+  if (canTerminal === true) keys.push("terminal");
+  keys.push("files");
+  if (computer === true) keys.push("computer");
+  return keys;
+}
+var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", computer: "Computer" };
+var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("file:")) ? tab : "details";
+var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
+var tabOwnerOf = (roster, id) => roster?.byId?.[id]?.id ?? roster?.roomsById?.[id]?.id ?? id;
+var fileOfTab = (tab) => typeof tab === "string" && tab.startsWith("file:") ? tab.slice("file:".length) : null;
+var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : fileOfTab(tab) !== null ? "files" : drawerTabOf(tab);
+function terminalCards(listed, tabs, terminalOf, elsewhere = []) {
+  const tabOf = new Map(tabs.map((tab) => [terminalOf(tab), tab.key]));
+  const known = new Set(listed.map((info) => info.id));
+  const infoOf = new Map(elsewhere.map((info) => [info.id, info]));
+  const card = (info, tab) => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === "agent", tab });
+  return [
+    ...listed.map((info) => card(info, tabOf.get(info.id) ?? null)),
+    ...tabs.filter((tab) => !known.has(terminalOf(tab))).map((tab) => {
+      const info = infoOf.get(terminalOf(tab));
+      return info === void 0 ? { id: terminalOf(tab) ?? null, title: "", cwd: "", state: "starting", agent: false, tab: tab.key } : card(info, tab.key);
+    })
+  ];
+}
+
 // src/client/team-actions.js
 function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards, heldCards, turnClock, panelFolded }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
   let pastes = 0;
   let openedFiles = 0;
-  const fileOwnerOf = (id) => roster.getSnapshot().byId?.[id]?.id ?? id;
+  const ownerOf = (id) => tabOwnerOf(roster.getSnapshot(), id);
+  const showsTab = (state, owner, tab) => typeof state.details === "string" && ownerOf(state.details) === owner && state.tab === tab;
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } });
   const yieldTo = (state, view) => state.panelYield === true || panelFolded?.(view) === true;
   const openSideChat = (sessionId, chatId) => {
@@ -16018,8 +16169,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
         if (!state.details || state.details === id) return state;
         const snap = roster.getSnapshot();
         const view = state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view;
-        const owner = (key) => snap.byId?.[key] ?? snap.roomsById?.[key];
-        const same = owner(id) !== void 0 && owner(id) === owner(state.details);
+        const same = tabOwnerOf(snap, id) === tabOwnerOf(snap, state.details);
         return { ...state, details: id, view, renaming: false, tab: same ? state.tab : null };
       });
     },
@@ -16028,31 +16178,36 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     },
     // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
     // it; closing the tab in view goes back to its list.
-    // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.
-    // `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
-    // and an existing terminal it shows. Closing the tab in view goes back to the terminal list.
+    // Muse: a terminal opens as a tab of the Bot whose panel follows `id`, and the panel goes to
+    // it. `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
+    // and an existing terminal it shows; a terminal stays in the part it started in when the chat
+    // goes on in a new one. Closing the tab in view goes back to the terminal list.
     openTerminalTab: (id, tab) => {
       ui2.set((state) => {
-        const open = state.terminalTabs?.[id] ?? [];
-        const terminalTabs = open.some((entry) => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [id]: [...open, tab] };
+        const owner = ownerOf(id);
+        const open = state.terminalTabs?.[owner] ?? [];
+        const terminalTabs = open.some((entry) => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [owner]: [...open, tab] };
         return { ...state, terminalTabs, details: id, view: "details", renaming: false, tab: `terminal:${tab.key}`, panelYield: yieldTo(state, "details") };
       });
     },
     closeTerminalTab: (id, key) => {
       ui2.set((state) => {
-        const open = state.terminalTabs?.[id] ?? [];
+        const owner = ownerOf(id);
+        const open = state.terminalTabs?.[owner] ?? [];
         if (!open.some((entry) => entry.key === key)) return state;
-        const terminalTabs = { ...state.terminalTabs, [id]: open.filter((entry) => entry.key !== key) };
-        return state.details === id && state.tab === `terminal:${key}` ? { ...state, terminalTabs, tab: "terminal" } : { ...state, terminalTabs };
+        const terminalTabs = { ...state.terminalTabs, [owner]: open.filter((entry) => entry.key !== key) };
+        return showsTab(state, owner, `terminal:${key}`) ? { ...state, terminalTabs, tab: "terminal" } : { ...state, terminalTabs };
       });
     },
+    // The tabs `id`'s Bot or group holds.
+    terminalTabsOf: (id) => ui2.getSnapshot().terminalTabs?.[ownerOf(id)] ?? [],
     // Muse: a file of the working folder opens as a tab of the Bot whose panel follows `id`, and
     // the panel goes to it; the same file of the same folder again goes to its open tab. `file`
     // is `{ path, root }`: its path in the working folder and that folder's real path, as the
     // file tree read them. Closing the tab in view goes back to the file tree.
     openFileTab: (id, file) => {
       ui2.set((state) => {
-        const owner = fileOwnerOf(id);
+        const owner = ownerOf(id);
         const open = state.fileTabs?.[owner] ?? [];
         const found = open.find((entry) => entry.root === file.root && entry.path === file.path);
         const tab = found ?? { key: `bot-file:${openedFiles += 1}`, path: file.path, root: file.root };
@@ -16062,11 +16217,11 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     },
     closeFileTab: (id, key) => {
       ui2.set((state) => {
-        const owner = fileOwnerOf(id);
+        const owner = ownerOf(id);
         const open = state.fileTabs?.[owner] ?? [];
         if (!open.some((entry) => entry.key === key)) return state;
         const tabs = { ...state.fileTabs, [owner]: open.filter((entry) => entry.key !== key) };
-        return state.details === id && state.tab === `file:${key}` ? { ...state, fileTabs: tabs, tab: "files" } : { ...state, fileTabs: tabs };
+        return showsTab(state, owner, `file:${key}`) ? { ...state, fileTabs: tabs, tab: "files" } : { ...state, fileTabs: tabs };
       });
     },
     // Muse: the tab the open drawer shows, kept apart from `tab` so recording it does not remount the drawer.
@@ -20455,150 +20610,6 @@ function insertComposerNewline(event, inputActions) {
   return true;
 }
 
-// src/client/side-model.js
-var SIDE_SOURCE = "ds-bot-side";
-var SIDE_TOKEN = "/side ";
-var GROUP_REFUSAL = "Side chat is only available in a Bot's private chat.";
-var ATTACHMENT_REFUSAL = "/side does not take attachments.";
-var EMPTY_REFUSAL = "Write a question after /side.";
-var LOADING_REFUSAL = "Muse is still loading this chat.";
-function sideSurface(roster, sessionId) {
-  if (!roster?.ready) return "unknown";
-  if (roster.roomsById?.[sessionId]) return "group";
-  if (roster.byId?.[sessionId]) return "bot";
-  return "other";
-}
-function sideChatsOf(roster, botId) {
-  const chats = roster?.sideChats?.[botId];
-  return Array.isArray(chats) ? chats : [];
-}
-function parseSideLine(line) {
-  const trimmed2 = String(line ?? "").trim();
-  if (!trimmed2.startsWith("/")) return null;
-  const gap = trimmed2.search(/\s/);
-  const token = gap === -1 ? trimmed2 : trimmed2.slice(0, gap);
-  if (token !== "/side") return null;
-  const args = gap === -1 ? "" : trimmed2.slice(gap + 1);
-  return { args, bare: args.trim() === "" };
-}
-function sideQueryMatches(query) {
-  const head = String(query ?? "").trim().toLowerCase().split(/\s/, 1)[0] ?? "";
-  return head === "" || "side".startsWith(head);
-}
-function matchSideSpace(roster, sessionId, token) {
-  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
-  return { claim: true };
-}
-function matchSideClaim(roster, sessionId, token) {
-  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
-  return true;
-}
-function liveRoster(roster) {
-  if (typeof roster?.getSnapshot === "function" && typeof roster?.subscribe === "function") return roster;
-  return void 0;
-}
-function readRoster(roster) {
-  const live = liveRoster(roster);
-  return live ? live.getSnapshot() : roster;
-}
-function abortError(signal) {
-  if (signal?.reason instanceof Error) return signal.reason;
-  return new Error("slash adjudication aborted");
-}
-function whenRosterReady(roster, signal) {
-  const current2 = readRoster(roster);
-  if (current2?.ready) return Promise.resolve(current2);
-  const live = liveRoster(roster);
-  if (!live) return Promise.reject(new Error(t(LOADING_REFUSAL)));
-  return new Promise((resolve2, reject) => {
-    if (signal?.aborted) {
-      reject(abortError(signal));
-      return;
-    }
-    let gate = true;
-    let off = () => {
-    };
-    const stop = () => {
-      off();
-      off = () => {
-      };
-      signal?.removeEventListener("abort", onAbort);
-    };
-    const finish = () => {
-      const next = live.getSnapshot();
-      if (!next?.ready) return;
-      stop();
-      resolve2(next);
-    };
-    const onAbort = () => {
-      stop();
-      reject(abortError(signal));
-    };
-    if (signal) signal.addEventListener("abort", onAbort, { once: true });
-    off = live.subscribe(() => {
-      if (!gate) finish();
-    });
-    gate = false;
-    finish();
-  });
-}
-async function matchSideEnter(roster, sessionId, line, envelope2, signal) {
-  const parsed = parseSideLine(line);
-  if (!parsed) return void 0;
-  const snap = readRoster(roster)?.ready ? readRoster(roster) : await whenRosterReady(roster, signal);
-  const surface = sideSurface(snap, sessionId);
-  if (surface === "other") return void 0;
-  if (surface === "group") throw new Error(t(GROUP_REFUSAL));
-  if (surface !== "bot") throw new Error(t(LOADING_REFUSAL));
-  if ((envelope2?.attachments ?? 0) > 0) throw new Error(t(ATTACHMENT_REFUSAL));
-  if (parsed.bare) throw new Error(t(EMPTY_REFUSAL));
-  return { claim: true };
-}
-async function submitSide({ call: call2, roster, sessionId, args, attachments, open }) {
-  const text = String(args ?? "").trim();
-  if (sideSurface(roster, sessionId) === "group") throw new Error(t(GROUP_REFUSAL));
-  if (Array.isArray(attachments) && attachments.length > 0) throw new Error(t(ATTACHMENT_REFUSAL));
-  if (text === "") throw new Error(t(EMPTY_REFUSAL));
-  const value = await call2("side-ask", { sessionId, recent: true, text });
-  open?.(value?.chatId);
-  return { kind: "success" };
-}
-var panelHasStrip = (canBrowse, tabCount, sideCount) => canBrowse === true && tabCount > 0 || sideCount > 0;
-function stripMenuKeys({ canBrowse, canTerminal }) {
-  const keys = [];
-  if (canBrowse === true) keys.push("new-tab");
-  keys.push("side");
-  if (canTerminal === true) keys.push("sep", "terminal");
-  return keys;
-}
-function drawerTabs({ bot, room: room2, canBrowse }) {
-  if (bot !== true && room2 !== true) return [];
-  const keys = ["details"];
-  if (bot === true && canBrowse === true) keys.push("browser");
-  return keys;
-}
-function drawerTools({ bot, canTerminal, computer }) {
-  if (bot !== true) return [];
-  const keys = ["side"];
-  if (canTerminal === true) keys.push("terminal");
-  keys.push("files");
-  if (computer === true) keys.push("computer");
-  return keys;
-}
-var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", computer: "Computer" };
-var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("file:")) ? tab : "details";
-var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
-var fileOfTab = (tab) => typeof tab === "string" && tab.startsWith("file:") ? tab.slice("file:".length) : null;
-var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : fileOfTab(tab) !== null ? "files" : drawerTabOf(tab);
-function terminalCards(listed, tabs, terminalOf) {
-  const tabOf = new Map(tabs.map((tab) => [terminalOf(tab), tab.key]));
-  const known = new Set(listed.map((info) => info.id));
-  return [
-    ...listed.map((info) => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === "agent", tab: tabOf.get(info.id) ?? null })),
-    ...tabs.filter((tab) => !known.has(terminalOf(tab))).map((tab) => ({ id: terminalOf(tab) ?? null, title: "", cwd: "", state: "starting", agent: false, tab: tab.key }))
-  ];
-}
-
 // src/client/side-chat.js
 var import_react10 = require("react");
 function SideEntry({ chatId, entry, actions }) {
@@ -21022,20 +21033,31 @@ var FILE_VIEW_CSS = `
 // src/client/terminal-cards.js
 var import_react12 = require("react");
 var NO_TERMINALS = [];
-function useTerminals(session, actions) {
-  const [listed, setListed] = (0, import_react12.useState)(NO_TERMINALS);
+var NO_ROWS = {};
+var terminalSessionKey = (sessions) => [...new Set(sessions.filter(Boolean))].join("\n");
+function useTerminalsIn(sessionKey, actions) {
+  const [listed, setListed] = (0, import_react12.useState)(NO_ROWS);
   (0, import_react12.useEffect)(() => {
-    setListed(NO_TERMINALS);
-    if (!session || !actions.watchTerminals) return void 0;
-    return actions.watchTerminals(session, setListed);
-  }, [session]);
-  return listed;
+    const watch = actions.watchTerminals;
+    if (!watch || sessionKey === "") return void 0;
+    let live = true;
+    setListed(NO_ROWS);
+    const stops = sessionKey.split("\n").map((id) => watch(id, (entries2) => {
+      if (live) setListed((previous) => ({ ...previous, [id]: entries2 }));
+    }));
+    return () => {
+      live = false;
+      for (const stop of stops) stop();
+    };
+  }, [sessionKey]);
+  return sessionKey === "" ? NO_ROWS : listed;
 }
 var shortFolder = (cwd) => String(cwd ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 var stateText = (state) => state === "exited" ? t("Exited") : state === "failed" ? t("Unavailable") : state === "starting" ? t("Starting…") : "";
 function TerminalCards({ sessionId, part, tabs, actions }) {
-  const listed = useTerminals(part, actions);
-  const cards = terminalCards(listed, tabs, actions.terminalOf);
+  const listed = useTerminalsIn(terminalSessionKey([part, ...tabs.map((tab) => tab.session)]), actions);
+  const elsewhere = Object.entries(listed).filter(([id]) => id !== part).flatMap(([, entries2]) => entries2);
+  const cards = terminalCards(listed[part] ?? NO_TERMINALS, tabs, actions.terminalOf, elsewhere);
   const open = (card) => card.tab !== null ? actions.showDetails(sessionId, `terminal:${card.tab}`) : actions.openTerminal(sessionId, part, card.id);
   if (cards.length === 0) {
     return (0, import_react12.createElement)(
@@ -21213,7 +21235,7 @@ function menuItemFor(key, actions, subject) {
 var sideTitle = (chat) => chat?.entries?.[0]?.question?.trim() || t("Side chat");
 function PanelStrip({ bot, group, subject, view, tab, terminals, files, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages((map) => map);
-  const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions);
+  const listed = Object.values(useTerminalsIn(bot ? terminalSessionKey(terminals.map((entry) => entry.session)) : "", actions)).flat();
   const wrap = (0, import_react13.useRef)(null);
   const ind = (0, import_react13.useRef)(null);
   const spot = (0, import_react13.useRef)(null);
@@ -34529,7 +34551,7 @@ ${LESS_EFFECTS} .bt-thoughts-thought[data-leaving]{display:none}
 var import_react46 = require("react");
 var NO_SUBSCRIBE = () => () => {
 };
-var NO_ROWS = {};
+var NO_ROWS2 = {};
 var NO_TABS = [];
 var COMMAND_KINDS = /* @__PURE__ */ new Set(["bash", "pwsh"]);
 var TICK_MS = 3e4;
@@ -34549,7 +34571,7 @@ function groupBackgroundSources(room2, bots) {
     ...room2.members.filter((id) => room2.memberSessions?.[id]).map((id) => ({ sessionId: room2.memberSessions[id], bot: bots[id] }))
   ];
 }
-function backgroundView({ sources, rows: rows2 = NO_ROWS, terminals = NO_ROWS, turns = NO_ROWS, now }) {
+function backgroundView({ sources, rows: rows2 = NO_ROWS2, terminals = NO_ROWS2, turns = NO_ROWS2, now }) {
   const tasks = [];
   const commands = [];
   const services = [];
@@ -34640,21 +34662,9 @@ function backgroundSchedules(tasks, { botId, room: room2, bots }) {
   }));
 }
 function useBackgroundTerminals(sessionKey, tabs, actions) {
-  const [listed, setListed] = (0, import_react46.useState)(NO_ROWS);
-  (0, import_react46.useEffect)(() => {
-    if (!actions.watchTerminals || sessionKey === "") return void 0;
-    let live = true;
-    setListed(NO_ROWS);
-    const stops = sessionKey.split("\n").map((id) => actions.watchTerminals(id, (entries2) => {
-      if (live) setListed((previous) => ({ ...previous, [id]: entries2 }));
-    }));
-    return () => {
-      live = false;
-      for (const stop of stops) stop();
-    };
-  }, [actions, sessionKey]);
+  const listed = useTerminalsIn(sessionKey, actions);
   return (0, import_react46.useMemo)(
-    () => actions.terminalOf && sessionKey !== "" ? Object.fromEntries(sessionKey.split("\n").map((id) => [id, terminalCards(listed[id] ?? NO_TABS, tabs.filter((tab) => tab.session === id), actions.terminalOf)])) : NO_ROWS,
+    () => actions.terminalOf && sessionKey !== "" ? Object.fromEntries(sessionKey.split("\n").map((id) => [id, terminalCards(listed[id] ?? NO_TABS, tabs.filter((tab) => tab.session === id), actions.terminalOf)])) : NO_ROWS2,
     [actions, listed, tabs, sessionKey]
   );
 }
@@ -34669,7 +34679,7 @@ function BackgroundAvatar({ avatar, children, sources, botId, room: room2, bots,
     };
   }, [jobs, sessionKey]);
   const subscribe = (0, import_react46.useMemo)(() => jobs ? (listener) => jobs.state.subscribe(listener) : NO_SUBSCRIBE, [jobs]);
-  const rows2 = (0, import_react46.useSyncExternalStore)(subscribe, () => jobs?.state.getSnapshot().rows ?? NO_ROWS);
+  const rows2 = (0, import_react46.useSyncExternalStore)(subscribe, () => jobs?.state.getSnapshot().rows ?? NO_ROWS2);
   const terminals = useBackgroundTerminals(sessionKey, tabs, actions);
   const now = useNow2();
   const view = backgroundView({ sources, rows: rows2, terminals, turns, now });
@@ -47566,6 +47576,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     return () => clearTimeout(timer);
   }, [ui2.details, ui2.view, ui2.renaming, ui2.tab, shown === null]);
   const pane = shown ?? kept;
+  const tabOwner = pane ? tabOwnerOf(roster, pane.id) : void 0;
   const shellHeld = useSettingsShellHeld ? useSettingsShellHeld((value) => value) : false;
   const [settings, settingsLeaving] = useLinger(shellHeld ? null : ui2.settings, DIALOG_EXIT_MS2);
   const memoryOwner = (id) => {
@@ -47583,7 +47594,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     null,
     (0, import_react82.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
-    pane ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(BotPanel, { pane, terminals: ui2.terminalTabs?.[pane.id], files: ui2.fileTabs?.[roster.byId[pane.id]?.id], roomy: /^(terminal|file):/.test(String(ui2.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
+    pane ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(BotPanel, { pane, terminals: ui2.terminalTabs?.[tabOwner], files: ui2.fileTabs?.[tabOwner], roomy: /^(terminal|file):/.test(String(ui2.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
     ui2.newChat ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(NewChat, { key: `${ui2.newChat}:${ui2.newChatSection ?? ""}`, mode: ui2.newChat, sectionId: ui2.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.palette ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(CommandPalette, { key: ui2.palette.token, start: ui2.palette.query, token: ui2.palette.token, roster, actions, useSessions }), document.body) : null,
     ui2.groupSearch && roster.roomsById[ui2.groupSearch.roomId] ? (0, import_react_dom14.createPortal)((0, import_react82.createElement)(GroupSearch, { key: ui2.groupSearch.token, room: roster.roomsById[ui2.groupSearch.roomId], roster, token: ui2.groupSearch.token, actions }), document.body) : null,
@@ -50634,13 +50645,13 @@ function apply(ctx) {
   actions.watchTerminals = (session, listener) => terminals()?.watch(session, listener) ?? (() => {
   });
   actions.openTerminal = (id, session, terminalId) => {
-    const open = ui2.getSnapshot().terminalTabs?.[id] ?? [];
+    const open = actions.terminalTabsOf(id);
     const shown = terminalId === void 0 ? void 0 : open.find((tab) => actions.terminalOf(tab) === terminalId);
     if (shown !== void 0) return actions.showDetails(id, `terminal:${shown.key}`);
     actions.openTerminalTab(id, { key: `bot-terminal:${crypto.randomUUID()}`, session, ...terminalId === void 0 ? {} : { terminalId } });
   };
   actions.endTerminal = (id, session, { tab = null, terminalId } = {}) => {
-    const entry = (ui2.getSnapshot().terminalTabs?.[id] ?? []).find((open) => open.key === tab);
+    const entry = actions.terminalTabsOf(id).find((open) => open.key === tab);
     if (entry !== void 0) {
       terminals()?.close(entry.session, entry.key, entry.key, entry.terminalId);
       actions.closeTerminalTab(id, entry.key);

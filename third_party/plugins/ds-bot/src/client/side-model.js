@@ -176,17 +176,28 @@ export const DRAWER_TAB_LABELS = { details: 'Details', browser: 'Browser', side:
 export const drawerTabOf = tab => (typeof tab === 'string' && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith('terminal:') || tab.startsWith('file:')) ? tab : 'details')
 // The open terminal a drawer tab key names, or null; `terminal` alone is the list of them.
 export const terminalOfTab = tab => (typeof tab === 'string' && tab.startsWith('terminal:') ? tab.slice('terminal:'.length) : null)
+// Muse: the Bot or group whose panel tabs (files, terminals) a panel subject shows: any part of
+// either finds it, so its tabs stay when the conversation goes on in a new part; an id neither
+// knows is its own.
+export const tabOwnerOf = (roster, id) => roster?.byId?.[id]?.id ?? roster?.roomsById?.[id]?.id ?? id
 // Muse: the open file tab a drawer tab key names, or null; `files` alone is the file tree.
 export const fileOfTab = tab => (typeof tab === 'string' && tab.startsWith('file:') ? tab.slice('file:'.length) : null)
 // The row tab the Bot's own strip tab goes back to: the list an opened terminal or file came from.
 export const listTabOf = tab => (terminalOfTab(tab) !== null ? 'terminal' : fileOfTab(tab) !== null ? 'files' : drawerTabOf(tab))
 // The cards of a Bot's Terminal tab: every terminal the Host lists for the conversation, then
-// the open tabs whose terminal it has not listed yet. `terminalOf(tab)` is a tab's terminal id.
-export function terminalCards(listed, tabs, terminalOf) {
+// the open tabs whose terminal it has not listed. `terminalOf(tab)` is a tab's terminal id. A
+// tab of an earlier part takes its terminal's details from `elsewhere`, the Host's lists of the
+// parts its tabs run in; a tab whose terminal no list has yet is still starting.
+export function terminalCards(listed, tabs, terminalOf, elsewhere = []) {
   const tabOf = new Map(tabs.map(tab => [terminalOf(tab), tab.key]))
   const known = new Set(listed.map(info => info.id))
+  const infoOf = new Map(elsewhere.map(info => [info.id, info]))
+  const card = (info, tab) => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === 'agent', tab })
   return [
-    ...listed.map(info => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === 'agent', tab: tabOf.get(info.id) ?? null })),
-    ...tabs.filter(tab => !known.has(terminalOf(tab))).map(tab => ({ id: terminalOf(tab) ?? null, title: '', cwd: '', state: 'starting', agent: false, tab: tab.key })),
+    ...listed.map(info => card(info, tabOf.get(info.id) ?? null)),
+    ...tabs.filter(tab => !known.has(terminalOf(tab))).map((tab) => {
+      const info = infoOf.get(terminalOf(tab))
+      return info === undefined ? { id: terminalOf(tab) ?? null, title: '', cwd: '', state: 'starting', agent: false, tab: tab.key } : card(info, tab.key)
+    }),
   ]
 }

@@ -3,6 +3,7 @@ import { createElement as h, useEffect, useMemo, useState, useSyncExternalStore 
 import { BotMark } from './mark.js'
 import { PlusIcon } from './icons.js'
 import { terminalCards } from './side-model.js'
+import { useTerminalsIn } from './terminal-cards.js'
 import { nextScheduleText, publishSchedules, useSchedules } from './schedules.js'
 import { hostText, t } from './i18n.js'
 import { BackgroundThoughtBubbles, BACKGROUND_THOUGHT_CSS } from './background-thought-bubbles.js'
@@ -119,19 +120,7 @@ function backgroundSchedules(tasks, { botId, room, bots }) {
 }
 
 function useBackgroundTerminals(sessionKey, tabs, actions) {
-  const [listed, setListed] = useState(NO_ROWS)
-  useEffect(() => {
-    if (!actions.watchTerminals || sessionKey === '') return undefined
-    let live = true
-    setListed(NO_ROWS)
-    const stops = sessionKey.split('\n').map(id => actions.watchTerminals(id, entries => {
-      if (live) setListed(previous => ({ ...previous, [id]: entries }))
-    }))
-    return () => {
-      live = false
-      for (const stop of stops) stop()
-    }
-  }, [actions, sessionKey])
+  const listed = useTerminalsIn(sessionKey, actions)
   return useMemo(() => actions.terminalOf && sessionKey !== '' ? Object.fromEntries(sessionKey.split('\n')
     .map(id => [id, terminalCards(listed[id] ?? NO_TABS, tabs.filter(tab => tab.session === id), actions.terminalOf)])) : NO_ROWS,
   [actions, listed, tabs, sessionKey])
