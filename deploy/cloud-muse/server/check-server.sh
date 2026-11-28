@@ -18,6 +18,8 @@ if [ "$CHECK_ONLY" = 1 ]; then
   "${GATE[@]}" live-check "${exp[@]}"; exit $?
 fi
 [ -f "$OPS/switched.ok" ] || die "no switched.ok: switch did not finish"
+missing=$(missing_standing_env)
+[ -z "$missing" ] || die "the restarted unit lacks the standing setting(s) $(printf '%s' "$missing" | tr '\n' ' '): run rollback.sh (transcription stays paused)"
 exec > >(tee -a "$OPS/logs/check.log") 2>&1
 say "post-release checks for $S (NRestarts window ${WAIT}s)"
 "${GATE[@]}" check --before "$OPS/before.json" --expected "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["nextClientSHA"])' "$OPS/prepared.json")" \

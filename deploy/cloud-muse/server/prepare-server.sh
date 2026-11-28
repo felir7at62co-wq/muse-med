@@ -26,6 +26,8 @@ preflight() {
   grep -q -- "$live_release/apps/cli/lib/bin.js" "$drop" || die "drop-in ExecStart does not match MUSE_CLOUD_RELEASE"
   echo "other drop-ins: $(ls "$DROPIN_DIR" | grep -v "^$(basename "$drop")$" | tr '\n' ' ')"
   echo "unit env names: $(unit_env_names | tr '\n' ' ')"
+  local missing; missing=$(missing_standing_env)
+  [ -z "$missing" ] || die "the unit lacks the standing setting(s) $(printf '%s' "$missing" | tr '\n' ' '): install the drop-in described in the README (Standing settings) first"
   [ -d "$LIVE/node_modules" ] || die "live profile missing"
   echo "live owner layer: $(sha "$LIVE/cordis.patch.yml" | cut -c1-12) $(stat -c %y "$LIVE/cordis.patch.yml" | cut -c1-19)"
   echo "live config: $(sha "$CONFIG" | cut -c1-12)"

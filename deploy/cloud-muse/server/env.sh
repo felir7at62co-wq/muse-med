@@ -44,3 +44,9 @@ exec_dropin() {
 # Unit environment as NAME=value lines (paths and flags only; the unit holds no secret values).
 unit_env() { systemctl show "$UNIT" -p Environment --value | python3 -c 'import shlex,sys; [print(x) for x in shlex.split(sys.stdin.read())]'; }
 unit_env_names() { unit_env | cut -d= -f1 | sort; }
+
+# Settings the owner chose for this host. Standing drop-ins beside the release drop-in hold them (README: Standing settings);
+# releases never write them, so a rebuilt host lacks them until they are installed again.
+STANDING_ENV=(MUSE_MACHINE_SSH_HOSTS=1)
+# Each standing NAME=value the unit does not have, one per line; nothing when all are set.
+missing_standing_env() { local env kv; env=$(unit_env); for kv in "${STANDING_ENV[@]}"; do printf '%s\n' "$env" | grep -qxF -- "$kv" || printf '%s\n' "$kv"; done; }
