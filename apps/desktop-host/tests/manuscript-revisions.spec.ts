@@ -144,7 +144,7 @@ it('returns exact user changes and candidate differences without preventing deli
   const review = z.object({ advisory: z.boolean(), differences: z.array(z.unknown()) }).parse(JSON.parse(await f.revisions.request({ action: 'review', candidate_paths: ['candidate.md'] }, f.agent, signal)))
   expect(review.advisory).toBe(true)
   expect(review.differences.length).toBeGreaterThan(0)
-  await expect(f.revisions.delivered(f.root, f.agent.id, ['candidate.md'], signal)).resolves.toBeUndefined()
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['candidate.md'], signal)).resolves.toMatchObject({ skipped: [] })
   expect(await readFile(join(f.root, 'returned.md'), 'utf8')).toBe(returned)
 })
 
@@ -399,11 +399,28 @@ it('keeps an unknown ledger field instead of failing every later delivery', asyn
   const ledgerPath = join(directory, 'ledger.json')
   const archive = [{ at: '2026-11-01', path: '第1集.md' }]
   await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines: [], reviews: {}, archive }))
-  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toBeUndefined()
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
   const ledger = z.object({ baselines: z.array(z.unknown()), archive: z.array(z.unknown()) })
     .parse(JSON.parse(await readFile(ledgerPath, 'utf8')))
   expect(ledger.archive).toEqual(archive)
   expect(ledger.baselines).toHaveLength(1)
+})
+
+it('releases a chosen delivery baseline and names the occupancy when the limit is reached', async () => {
+  const f = await fixture()
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
+  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).rejects.toThrow(
+    /MANUSCRIPT_DOCUMENT_LIMIT: 已保留 1 条交付基线，上限 1/u)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    retained: z.object({ count: z.number(), max: z.number() }) }).parse(JSON.parse(
+    await limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal)))
+  expect(released.state).toBe('released')
+  expect(released.removed).toHaveLength(1)
+  expect(released.retained).toEqual({ count: 0, max: 1 })
+  await expect(limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal))
+    .rejects.toThrow('MANUSCRIPT_RELEASE_MISSING')
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).resolves.toMatchObject({ skipped: [] })
 })
 
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {

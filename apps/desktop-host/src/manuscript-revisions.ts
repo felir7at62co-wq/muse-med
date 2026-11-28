@@ -1,7 +1,7 @@
 /** Muse manuscript baselines and advisory returned-draft comparisons. */
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -186,12 +186,14 @@ type Review = z.infer<typeof reviewSchema>
 
 const argumentsSchema = z.strictObject({
   action: z.enum(['compare', 'status', 'review', 'authorize', 'measure', 'materials', 'snapshot', 'history', 'notes', 'repeat_scan',
-    'transcript_coverage']),
+    'transcript_coverage', 'release']),
   baseline_path: z.string().min(1).optional(), revised_path: z.string().min(1).optional(),
   source_paths: z.array(z.string().min(1)).min(1).optional(),
   candidate_paths: z.array(z.string().min(1)).min(1).optional(),
   max_growth_percent: z.number().min(0).optional(),
   change_id: z.string().optional(), authorization_quote: z.string().optional(),
+  /** Release only baselines this session owns; other sessions keep theirs. */
+  current_session_only: z.boolean().optional(),
   documents: materialDocumentsSchema.optional(),
   transcript_sources: transcriptSourcesSchema.optional(), characters: transcriptCharactersSchema.optional(),
   characters_path: z.string().min(1).refine(path => path.trim().length > 0).optional(),
@@ -272,24 +274,44 @@ export class ManuscriptRevisions {
     const index = ledger.baselines.findIndex(entry => entry.path === document.path && entry.session === session)
     if (index >= 0) ledger.baselines[index] = saved
     else {
-      if (ledger.baselines.length >= this.config.maxDocuments) throw Error('MANUSCRIPT_DOCUMENT_LIMIT: 请归档旧项目后继续，未丢弃基线。')
+      if (ledger.baselines.length >= this.config.maxDocuments) {
+        const listed = ledger.baselines.slice(0, 10)
+          .map(entry => `${entry.path}（${entry.session.slice(0, 8)}）`).join('、')
+        throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 已保留 ${ledger.baselines.length} 条交付基线，上限 ${this.config.maxDocuments}。`
+          + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。未丢弃任何基线。`)
+      }
       ledger.baselines.push(saved)
     }
   }
 
   /**
    * Snapshot successfully presented documents for later comparisons.
+   * A file over the configured size or type limits is skipped with its reason, so one
+   * oversized episode no longer costs the rest of the batch its baselines.
    * @param cwd - Canonical workspace.
    * @param session - Initiating session identity.
    * @param paths - Final manuscript paths, in delivery order.
    * @param signal - Delivery cancellation.
+   * @returns Snapshot paths saved and paths skipped with the reason each was refused.
    */
-  async delivered(cwd: string, session: string, paths: readonly string[], signal: AbortSignal): Promise<void> {
-    const documents = await Promise.all(paths.filter(isManuscript).map(path => readManuscript(path, cwd, this.config, signal)))
-    if (!documents.length) return
+  async delivered(cwd: string, session: string, paths: readonly string[], signal: AbortSignal):
+  Promise<{ saved: string[]; skipped: { path: string; message: string }[] }> {
+    const documents: ManuscriptDocument[] = [], skipped: { path: string; message: string }[] = []
+    for (const path of paths.filter(isManuscript)) {
+      try { documents.push(await readManuscript(path, cwd, this.config, signal)) }
+      catch (error) {
+        if (error instanceof Error && /^MANUSCRIPT_(?:SIZE|FILE):/u.test(error.message)) {
+          skipped.push({ path, message: error.message })
+          continue
+        }
+        throw error
+      }
+    }
+    if (!documents.length) return { saved: [], skipped }
     await this.transact(cwd, signal, (ledger) => {
       for (const document of documents) this.remember(ledger, document, session)
     })
+    return { saved: documents.map(document => document.path), skipped }
   }
 
   /**
@@ -402,6 +424,29 @@ export class ManuscriptRevisions {
         ...compareManuscriptLengths(source.totals, candidate.totals, args.max_growth_percent),
         comparison_scope: 'full_extracted_text_including_labels', body_growth_assessment: 'not_performed',
         notice: '按所提供文件的完整提取文本统计，标题、场次、人物标签均计入。lettersAndNumbers按Unicode文字和数字计数，不计空白、标点和符号；不是精准净正文字数或Word字数。仅比较本轮相同覆盖范围和口径；原始ASR通常只有对白，不能与含动作、场景的成稿总量冒称对应正文篇幅。未提供max_growth_percent时不假设增长容差。参考区间不是修字配额，格式与人物标签增加也会影响倍率；不为满足数字删掉必要情节、补复述或插入无关内容。结果仅提示，不拦截保存、导出或交付。' })
+    }
+    if (args.action === 'release') {
+      if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')
+      const targets = new Set<string>()
+      for (const path of args.source_paths) {
+        const absolute = resolve(cwd, path)
+        targets.add(await realpath(absolute).catch(_error => absolute))
+      }
+      return JSON.stringify(await this.transact(cwd, signal, (ledger) => {
+        const removed: { path: string; session: string }[] = [], kept: Ledger['baselines'] = []
+        for (const entry of ledger.baselines) {
+          const targeted = targets.has(entry.path) && (args.current_session_only !== true || entry.session === agent.id)
+          if (targeted) removed.push({ path: entry.path, session: entry.session })
+          else kept.push(entry)
+        }
+        if (!removed.length) {
+          throw Error('MANUSCRIPT_RELEASE_MISSING: 这些路径没有对应的交付基线；路径必须与交付时完全一致，'
+            + '限定当前会话时还须确实由本会话交付。')
+        }
+        ledger.baselines = kept
+        return { state: 'released', removed, retained: { count: kept.length, max: this.config.maxDocuments },
+          notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。' }
+      }))
     }
     return this.transact(cwd, signal, async (ledger) => {
       if (args.action === 'compare') {
@@ -673,8 +718,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const files: unknown[] = Array.isArray(args.files) ? args.files : []
     const paths = exec.name === 'dsh_im_return_file' && typeof args.path === 'string' ? [args.path]
       : files.flatMap(file => file !== null && typeof file === 'object' && 'path' in file && typeof file.path === 'string' ? [file.path] : [])
-    try { await revisions.delivered(cwd, agent.id, paths, exec.signal) }
-    catch (error) {
+    try {
+      const outcome = await revisions.delivered(cwd, agent.id, paths, exec.signal)
+      if (!outcome.skipped.length) return decision
+      const names = outcome.skipped.map(entry => `${entry.path}（${entry.message}）`).join('；')
+      const text = `文稿已交付，但以下文件未保存上一稿快照：${names}。其他已交付文件仍保留基线；`
+        + '这些文件后续返稿需要显式提供上一稿，不能声称已识别改动。'
+      return { ...decision, additionalContexts: [...decision.additionalContexts ?? [], context(text)] }
+    } catch (error) {
       exec.signal.throwIfAborted()
       const text = `文稿交付流程已受理，但上一稿快照未保存：${error instanceof Error ? error.message : String(error)}。后续返稿需要显式提供上一稿，不能声称已识别改动。`
       return { ...decision, additionalContexts: [...decision.additionalContexts ?? [], context(text)] }

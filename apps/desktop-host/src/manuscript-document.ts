@@ -96,24 +96,28 @@ export async function readManuscriptFile(path: string, cwd: string, limits: Docu
   if (!isManuscript(absolute)) throw Error('MANUSCRIPT_FORMAT: 仅支持 .md、.txt 和 .docx。')
   const info = await lstat(absolute)
   if (!info.isFile() || info.isSymbolicLink() || info.size > limits.maxFileBytes) {
-    throw Error('MANUSCRIPT_FILE: 文稿必须是大小限制内的普通文件。')
+    throw Error(`MANUSCRIPT_FILE: 文稿必须是大小限制内的普通文件（当前 ${info.size} 字节，上限 ${limits.maxFileBytes} 字节；不接受符号链接）。`)
   }
   const bytes = await readFile(absolute, { signal })
-  if (bytes.length > limits.maxFileBytes) throw Error('MANUSCRIPT_SIZE: 文件读取期间超出大小限制。')
+  if (bytes.length > limits.maxFileBytes) throw Error(`MANUSCRIPT_SIZE: 文件读取期间超出大小限制（实际 ${bytes.length} 字节，上限 ${limits.maxFileBytes} 字节）。`)
   let text: string
   if (extname(absolute).toLowerCase() === '.docx') {
     let expanded = 0
     const parts = unzipSync(bytes, { filter(entry) {
       if (entry.name !== 'word/document.xml') return false
       expanded += entry.originalSize
-      if (expanded > limits.maxTextChars * 8) throw Error('MANUSCRIPT_SIZE: Word 正文解压后过大。')
+      if (expanded > limits.maxTextChars * 8) {
+        throw Error(`MANUSCRIPT_SIZE: Word 正文解压后过大（已解压 ${expanded} 字节，上限 ${limits.maxTextChars * 8} 字节）。`)
+      }
       return true
     } })
     const document = parts['word/document.xml']
     if (document === undefined) throw Error('MANUSCRIPT_INVALID_DOCX: 缺少 Word 正文。')
     text = wordText(strFromU8(document))
   } else text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  if (text.length > limits.maxTextChars) throw Error('MANUSCRIPT_SIZE: 文稿过长，请按实际分集比较，不截断检查。')
+  if (text.length > limits.maxTextChars) {
+    throw Error(`MANUSCRIPT_SIZE: 文稿过长（提取后 ${text.length} 字，上限 ${limits.maxTextChars} 字），请按实际分集比较，不截断检查。`)
+  }
   signal.throwIfAborted()
   return { document: { path: await realpath(absolute), sha256: createHash('sha256').update(bytes).digest('hex'), text }, bytes }
 }
