@@ -3,7 +3,8 @@ import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX} from '../scripts.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
-export const SCRIPTS_CSS=`.confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:10px 14px}.claimline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.claimline form{display:inline-flex;align-items:center;gap:6px}
+export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
+.confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:10px 14px}.claimline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.claimline form{display:inline-flex;align-items:center;gap:6px}
 .scr{grid-template-columns:minmax(200px,1.6fr) minmax(110px,.8fr) 80px 110px minmax(120px,.8fr) 60px 40px;min-width:880px}
 .eps{grid-template-columns:70px minmax(160px,1fr) 80px;min-width:420px}
 .ver{grid-template-columns:50px 90px minmax(120px,1fr) 150px;min-width:520px}
@@ -93,7 +94,7 @@ ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">�
  */
 export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
- const here=`${base}/scripts/${script.id}`,current=version===script.current_version,editable=canEdit&&current;
+ const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
  const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([item.submitted_by??'—',SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
@@ -110,8 +111,10 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
  const made=(parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+parent.id+(parent.version?'?version='+parent.version:''))}"><b>${escape(parent.title)}</b></a>${parent.inferred?' '+guessed:''}</span>`:'')
   +children.map(child=>`<span>${escape(KIND_LABELS[child.kind]??'改编')} <a class="t" href="${escape(base+'/scripts/'+child.id)}"><b>${escape(child.title)}</b></a>${child.inferred?' '+guessed:''}</span>`).join('');
  const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><button class="btn" type="submit">定稿</button></form>`:'';
+ // A save refused because the script can no longer be edited (final, or someone else's drama) keeps what was typed, to copy.
+ const kept=notice&&edit!==null&&draft!==null&&!editable?`<div class="card kept"><p class="notice" role="alert">${escape(notice)}</p><textarea readonly aria-label="你刚写的第 ${number(edit)} 集">\n${escape(draft)}</textarea></div>`:'';
  const withdraw=mayWithdraw?`<form method="post" action="${escape(here+'/unfinal')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><button class="btn ghost" type="submit" onclick="return confirm('撤回定稿？撤回以后可以接着改。')">撤回定稿</button></form>`:'';
- const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><span class="note">定稿以后别人看到的都是这一版；以后有人再改一集，会自动退回改编中。</span><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
+ const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><span class="note">定稿以后谁都不能直接改；要改，先由组长、管理员或主人撤回定稿。</span><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
  // Who is working on it: one person at a time; a lead, administrator or the owner may hand it to someone else.
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:'<span class="note">还没人认领</span>'}
@@ -124,7 +127,7 @@ ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<se
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 ${withdraw}${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${confirmBox}
-${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${facts}
+${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${locked&&canEdit?'<p class="note">已定稿，不能再改。要改，先撤回定稿（组长、管理员和主人能撤回）。</p>':''}${kept}${facts}
 ${claimCard}${transcriptions}
 <div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>
 <div class="card"><div class="tw"><div class="row eps th"><span style="text-align:right">集</span><span>内容</span><span style="text-align:right">字数</span></div>

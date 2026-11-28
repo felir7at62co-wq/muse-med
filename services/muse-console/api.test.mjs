@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {claimScript} from './scripts.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -201,6 +202,17 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
   const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
   assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).originRecord.state,'known','an original script needs no drama');
+  assert.equal(original.script.id&&app.state.prepare('SELECT status FROM scripts WHERE id=?').get(original.script.id).status,'checking','a hand-in is a draft unless it says otherwise');
+  // A final script takes no version, and a drama someone else claimed takes nobody else's work: Muse is told who.
+  const done=await (await post('tok-c',{title:'定稿的剧',kind:'original',status:'final',episodes})).json();
+  const locked=await post('tok-c',{scriptId:done.script.id,title:'定稿的剧',kind:'original',episodes:[{order:1,content:'再改'}]});
+  assert.equal(locked.status,409);assert.deepEqual(await locked.json(),{error:'final_locked'});
+  claimScript(app.state,{id:original.script.id,account:'u4',now:1});
+  const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
+  assert.equal(taken.status,409);
+  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
+  const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
+  assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
  }finally{await app.close();}
 });
 

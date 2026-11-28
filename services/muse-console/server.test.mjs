@@ -353,19 +353,20 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal((await app.post('c',here+'/final',{version:'2',confirm:'1'})).status,303);
   const final=await page('c',here);
   assert.doesNotMatch(final,/\/final"/);assert.match(final,/定稿/);
-  assert.doesNotMatch(final,/撤回定稿/,'only a lead, administrator or the owner may withdraw it');
-  // A later edit takes it back out of 定稿, and a lead may withdraw one by hand.
-  assert.equal((await app.post('c',here+'/episodes/2',{version:'2',content:'定稿后又改的第 2 集'})).status,303);
-  const edited=await page('c',here);
-  assert.doesNotMatch(edited,/p-ok"><i aria-hidden="true"><\/i>定稿/,'a later edit takes the script out of 定稿');
-  assert.doesNotMatch(edited,/撤回定稿/,'and there is nothing to withdraw');
-  assert.equal((await app.post('lead',here+'/unfinal',{})).status,303,'with nothing final there is nothing to withdraw, and nothing breaks');
-  assert.equal((await app.post('c',here+'/final',{version:'3',confirm:'1'})).status,303);
-  assert.match(await page('lead',here),/撤回定稿/);
+  assert.doesNotMatch(final,/>撤回定稿<\/button>/,'only a lead, administrator or the owner may withdraw it');
+  // 定稿 locks it (owner 11-29): no 改这一集, a save is refused with what was typed kept, and only a lead, an
+  // administrator or the owner withdraws it, after which it is worked on again.
+  const locked=await page('c',here);
+  assert.doesNotMatch(locked,/改这一集/);assert.match(locked,/已定稿，不能再改/);
+  const refused=await app.post('c',here+'/episodes/2',{version:'2',content:'定稿后又改的第 2 集'});
+  assert.equal(refused.status,409);
+  const kept=await refused.text();assert.match(kept,/已经定稿，没有存/);assert.match(kept,/定稿后又改的第 2 集<\/textarea>/);
+  assert.match(await page('lead',here),/>撤回定稿<\/button>/);
   assert.equal((await app.post('c',here+'/unfinal',{})).status,403,'a member cannot withdraw');
   assert.equal((await app.post('lead',here+'/unfinal',{})).status,303);
   const withdrawn=await page('lead',here);
-  assert.doesNotMatch(withdrawn,/p-ok"><i aria-hidden="true"><\/i>定稿/,'withdrawn');assert.doesNotMatch(withdrawn,/撤回定稿/);
+  assert.doesNotMatch(withdrawn,/p-ok"><i aria-hidden="true"><\/i>定稿/,'withdrawn');assert.doesNotMatch(withdrawn,/>撤回定稿<\/button>/);
+  assert.equal((await app.post('c',here+'/episodes/2',{version:'2',content:'撤回后改的第 2 集'})).status,303,'withdrawn, it is worked on again');
   // 「我的」 lists what the viewer made or saved a version of.
   const list=await page('c','/console/scripts?status=mine');
   assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
@@ -670,7 +671,7 @@ test('用户管理 lists everyone with their role and department for the owner a
 test('我的剧本: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
  const app=await serve();
  try{
-  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
   assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本');
   const mine=await (await app.get('c','/console/scripts?claimed=me')).text();

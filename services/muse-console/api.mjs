@@ -23,6 +23,8 @@ const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
 /** Requests per account per minute. */
 export const RATE_PER_MINUTE=60;
 const fail=(code,status)=>Object.assign(Error(code),{status});
+// A drama's claim with its claimant's name, so Muse can say who is doing it.
+const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
 
 function record(row,names){
  return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),provider:row.provider,model:row.model,
@@ -62,8 +64,8 @@ const answers={
  scripts(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
-  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>row),next:listing.next};
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
+  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>({...row,claim:named(ctx,row.claim)})),next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
@@ -88,7 +90,7 @@ const answers={
   const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:shown,versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes};
+  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes};
  },
 };
 
@@ -126,7 +128,14 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    if(!ctx.readsScripts)throw Object.assign(Error('forbidden'),{status:403});
    if(!/^application\/json\b/i.test(req.headers['content-type']??''))throw Object.assign(Error('json_required'),{status:400});
    const body=await readJson(req,HAND_IN_MAX);
-   const stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now});
+   let stored;
+   try{stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now});}
+   catch(error){
+    // Someone else's drama or a final script: say which, and who is doing it, so Muse can tell the person.
+    if(error?.message==='claimed_by_other'){send(409,{error:'claimed_by_other',claim:named(ctx,error.claim)});return;}
+    if(error?.message==='final_locked'){send(409,{error:'final_locked'});return;}
+    throw error;
+   }
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
   send(200,{version:VERSION,at:ctx.now,...await answers[name](ctx)});

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {claimOf,claimScript,releaseClaim,assignClaim,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
+import {claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -318,8 +318,10 @@ test('定稿 on the web holds against the folder, keeps web edits, and 我的 an
   assert.deepEqual(titles({mine:'u3'}),['灶上有名'],'what I saved a version of is mine');
   assert.deepEqual(titles({mine:'u4'}),['人间烟火小厨娘'],'what I handed in is mine');
   assert.deepEqual(getScript(db,id).children.map(child=>[child.id,child.kind,child.version]),[[swap.id,'swap',1]],'the original lists the scripts made from it');
-  // A later draft from Muse is not final any more.
-  handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:8});
+  // 定稿 is final (owner 11-29): Muse's later draft is refused, even an administrator's, until 定稿 is withdrawn.
+  assert.throws(()=>handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:8}),{status:409,message:'final_locked'});
+  unfinalizeScript(db,{id,account:'u1',now:8});
+  handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:9});
   assert.deepEqual(Object.values(db.prepare('SELECT status,final_at FROM scripts WHERE id=?').get(id)),['checking',null]);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
 });
@@ -373,37 +375,43 @@ test('spend matches a drama\'s 剧目 before another drama\'s 上线剧名',()=>
  }finally{db.close();records.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('a claim belongs to one person: the others cannot write, and a lead can hand it on',()=>{
- const {db}=store(),meta={title:'盛夏',status:'checking',kind:'transcribe'},eps=[{order:1,title:'一',content:'a'},{order:2,title:'二',content:'b'}];
- const {id}=addVersion(db,{scriptKey:'k1',meta,episodes:eps,submittedBy:'u2',account:'u2',submittedAt:10,source:'folder'});
- assert.equal(claimOf(db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id)),null);
+test('a drama is claimed once: its official script, transcriptions and what was made from them share the claim, and nobody else writes to them',()=>{
+ const {db}=store(),eps=[{order:1,title:'一',content:'a'},{order:2,title:'二',content:'b'}];
+ const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'《盛夏》',status:'checking',kind:'transcribe'},episodes:eps,submittedBy:'u2',account:'u2',submittedAt:10,source:'folder'});
+ const copy=addVersion(db,{scriptKey:'k2',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:11,source:'folder'}).id;
+ assert.equal(claimOfScript(db,id),null);
+ assert.equal(claimKeyOf(db,id),claimKeyOf(db,copy),'two transcriptions of one drama are one claim');
  assert.deepEqual(claimScript(db,{id,account:'u3',now:20}),{changed:true,claim:{account:'u3',at:20}});
- assert.deepEqual(claimScript(db,{id,account:'u3',now:21}),{changed:false,claim:{account:'u3',at:20}},'claiming again changes nothing');
- assert.throws(()=>claimScript(db,{id,account:'u2',now:22}),error=>error.message==='claimed_by_other'&&error.status===409&&error.claim.account==='u3');
- assert.throws(()=>editEpisode(db,{id,order:1,content:'改过',baseVersion:1,account:'u2',name:'乙',now:23}),{message:'claimed_by_other',status:409},'a web edit by someone else is refused');
+ assert.deepEqual(claimScript(db,{id:copy,account:'u3',now:21}),{changed:false,claim:{account:'u3',at:20}},'claiming any script of the drama again changes nothing');
+ assert.throws(()=>claimScript(db,{id:copy,account:'u2',now:22}),error=>error.message==='claimed_by_other'&&error.status===409&&error.claim.account==='u3');
+ // A 换梗 made from it belongs to the same drama, so it is the claimant's as well.
+ const swap=handIn(db,{body:{title:'人间烟火',kind:'swap',status:'checking',parent:{scriptId:id,version:1},episodes:[{order:1,content:'换梗'}]},account:'u3',accountName:'丙',now:22});
+ assert.equal(claimKeyOf(db,swap.id),claimKeyOf(db,id));assert.equal(claimOfScript(db,swap.id).account,'u3');
+ assert.throws(()=>handIn(db,{body:{title:'别人的换梗',kind:'swap',parent:{scriptId:copy,version:1},episodes:[{order:1,content:'x'}]},account:'u2',accountName:'乙',now:22}),{status:409,message:'claimed_by_other'},'nobody else starts on a claimed drama');
+ assert.throws(()=>handIn(db,{body:{title:'盛夏',kind:'transcribe',episodes:[{order:1,content:'x'}]},account:'u2',accountName:'乙',now:22}),{status:409,message:'claimed_by_other'},'not even a fresh transcription under its title');
+ // Writes: the maker is no exception (owner 11-29); a lead, administrator or the owner (force) still writes.
+ assert.throws(()=>editEpisode(db,{id,order:1,content:'改过',baseVersion:1,account:'u2',name:'乙',now:23}),{message:'claimed_by_other',status:409},'its maker is refused');
  assert.equal(editEpisode(db,{id,order:1,content:'改过',baseVersion:1,account:'u3',name:'丙',now:23}).version,2,'the claimant edits');
- assert.throws(()=>editEpisode(db,{id,order:1,content:'再改',baseVersion:2,account:'u2',name:'乙',now:24}),{message:'claimed_by_other'},'still refused');
  assert.equal(editEpisode(db,{id,order:1,content:'管理员改',baseVersion:2,account:'u2',name:'乙',now:24,force:true}).version,3,'a lead or administrator may still write');
+ assert.equal(handIn(db,{body:{title:'人间烟火',kind:'swap',status:'checking',scriptId:swap.id,episodes:[{order:1,content:'第二版'}]},account:'u3',accountName:'丙',now:24}).version,2,'the claimant hands in its versions');
  assert.throws(()=>finalizeScript(db,{id,account:'u2',now:25,version:3}),{message:'claimed_by_other'});
  assert.deepEqual(finalizeScript(db,{id,account:'u3',now:25,version:3}),{changed:true});
- // Handing it on and taking it away.
- assert.deepEqual(assignClaim(db,{id,to:'u4',now:26}),{changed:true,claim:{account:'u4',at:26}});
- assert.equal(claimOf(db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id)).account,'u4');
+ // 定稿 locks it for everyone, the claimant and administrators included, until it is withdrawn.
+ assert.throws(()=>editEpisode(db,{id,order:2,content:'定稿后改',baseVersion:3,account:'u3',name:'丙',now:26}),{status:409,message:'final_locked'});
+ assert.throws(()=>editEpisode(db,{id,order:2,content:'定稿后改',baseVersion:3,account:'u2',name:'乙',now:26,force:true}),{message:'final_locked'});
+ assert.throws(()=>handIn(db,{body:{title:'《盛夏》',kind:'transcribe',scriptId:id,episodes:[{order:1,content:'x'}]},account:'u3',accountName:'丙',now:26,canEditAny:true}),{status:409,message:'final_locked'});
+ assert.deepEqual(unfinalizeScript(db,{id,account:'u2',now:27}),{changed:true});
+ assert.equal(editEpisode(db,{id,order:2,content:'撤回后改',baseVersion:3,account:'u3',name:'丙',now:28}).version,4,'withdrawn, it is worked on again');
+ // Handing it on and taking it away, for the whole drama.
+ assert.deepEqual(assignClaim(db,{id:copy,to:'u4',now:29}),{changed:true,claim:{account:'u4',at:29}});
+ assert.equal(claimOfScript(db,swap.id).account,'u4');
  assert.throws(()=>releaseClaim(db,{id,account:'u2'}),{message:'claimed_by_other'});
- assert.deepEqual(releaseClaim(db,{id,account:'u2',force:true}).claim,{account:'u4',at:26},'a lead takes it back');
- assert.equal(claimOf(db.prepare('SELECT claim_account,claim_at FROM scripts WHERE id=?').get(id)),null);
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',force:true}).claim,{account:'u4',at:29},'a lead takes it back');
+ assert.equal(claimOfScript(db,swap.id),null);
  assert.deepEqual(releaseClaim(db,{id,account:'u2'}),{changed:false,claim:null});
- // Muse cannot hand a version into someone else's script either: not into the author's, and not into the claimant's.
- claimScript(db,{id,account:'u5',now:27});
- assert.throws(()=>handIn(db,{body:{title:'盛夏',kind:'transcribe',scriptId:id,episodes:[{order:1,content:'Muse 的'}]},account:'u2',accountName:'乙',now:28}),{status:403,message:'not_your_script'},'only its maker hands into it');
- const theirs=handIn(db,{body:{title:'另一部',kind:'transcribe',episodes:[{order:1,content:'Muse 的'}]},account:'u2',accountName:'乙',now:28});
- claimScript(db,{id:theirs.id,account:'u5',now:28});
- assert.throws(()=>handIn(db,{body:{title:'另一部',kind:'transcribe',scriptId:theirs.id,episodes:[{order:1,content:'Muse 的'}]},account:'u2',accountName:'乙',now:29}),{status:409,message:'claimed_by_other'},'its maker is refused while someone else claimed it');
- assert.equal(handIn(db,{body:{title:'另一部',kind:'transcribe',scriptId:theirs.id,episodes:[{order:1,content:'管理员补的'}]},account:'u2',accountName:'乙',now:30,canEditAny:true}).version,2,'an administrator still may');
- assert.deepEqual(assignClaim(db,{id:theirs.id,to:'u2',now:31}),{changed:true,claim:{account:'u2',at:31}},'a lead hands it to its maker');
- assert.equal(handIn(db,{body:{title:'另一部',kind:'transcribe',scriptId:theirs.id,episodes:[{order:1,content:'本人接着写'}]},account:'u2',accountName:'乙',now:32}).version,3,'the person who is both maker and claimant hands in');
- // 我的剧本: only what I claimed.
- assert.deepEqual(listScripts(db,{claimed:'u5'}).rows.map(row=>row.id),[id],'a claim handed away leaves the old person\'s list');
+ // 我的剧本: every script of the dramas I claimed, transcriptions included.
+ claimScript(db,{id,account:'u5',now:30});
+ assert.deepEqual(listScripts(db,{claimed:'u5'}).rows.map(row=>row.id).sort(),[id,copy,swap.id].sort());
  assert.deepEqual(listScripts(db,{claimed:'u3'}).rows,[],'someone who claimed nothing gets nothing');
- assert.deepEqual(listScripts(db,{}).rows.map(row=>[row.id,row.claim?.account??null]).sort(),[[id,'u5'],[theirs.id,'u2']],'the list says who is on each script');
+ assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'),'the list says who is on each script');
 });

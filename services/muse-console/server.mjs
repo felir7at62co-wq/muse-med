@@ -37,7 +37,7 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,claimOf,editEpisode,finalizeScript,unfinalizeScript,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,editEpisode,finalizeScript,unfinalizeScript,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
@@ -78,7 +78,7 @@ export function contextOf(viewer,deps){
  */
 // Whether the viewer may write to a script another account claimed: the owner, an administrator, the claimant's own
  // lead and the script's maker always may; everyone else is told who is doing it.
- function mayOverrideClaim(ctx,found){const claim=claimOf(found.script);return !claim||claim.account===ctx.me.id||manages(ctx.scope)||!!ctx.leads.get(ctx.me.id)?.has(claim.account)||found.originRecord?.made_by_account===ctx.me.id;}
+ function mayOverrideClaim(ctx,found){const claim=found.script.claim;return !claim||claim.account===ctx.me.id||manages(ctx.scope)||!!ctx.leads.get(ctx.me.id)?.has(claim.account);}
  // Who may hand a script's claim to someone else: the owner, full administrators, and a lead for their own members.
  function mayAssignClaims(ctx){return manages(ctx.scope)||ctx.leads.has(ctx.me.id);}
  function claimAssignees(ctx){
@@ -89,6 +89,7 @@ export function contextOf(viewer,deps){
 
  function canEditScript(ctx,found){
  if(manages(ctx.scope))return true;
+ if(found.script.claim?.account===ctx.me.id)return true;
  const maker=found.originRecord?.made_by_account??null;
  if(maker===ctx.me.id||found.versions.some(version=>version.account===ctx.me.id))return true;
  return ctx.scope.role==='lead'&&maker!==null&&!!ctx.scope.sees?.has(maker);
@@ -403,7 +404,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
   const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
   const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
-  const canEdit=canEditScript(ctx,found),claim=claimOf(found.script),mine=claim?.account===ctx.me.id;
+  const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
   send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
@@ -434,7 +435,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    redirect(res,here+(from?'?from='+from:'')+'#e'+order);
   }catch(error){
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
-   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。'}[error?.message];
+   // A final script or someone else's drama keeps what was typed on the page too, with why it was not saved.
+   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。',
+    final_locked:'这份剧本已经定稿，没有存。要改，先请组长、管理员或主人撤回定稿。',claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有存。`}[error?.message];
    if(!notice)throw error;
    // The page starts at the edited episode, so the form and the typed text are in view whatever moved in between.
    scriptPage(res,ctx,getScript(state,found.script.id),{from:order,edit:order,draft:content.replace(/\r\n?/g,'\n'),notice,code:error.status});
@@ -449,7 +452,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const found=getScript(state,Number(claimPath[1]));
    if(!found)throw status('not_found',404);
    const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-   const here=base+'/scripts/'+found.script.id,claim=claimOf(found.script);
+   const here=base+'/scripts/'+found.script.id,claim=found.script.claim;
    try{
     if(claimPath[2]==='claim'){const made=claimScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now});if(made.changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),after:{claim:ctx.me.id}});}
     else if(claimPath[2]==='release'){if(!claim)throw status('not_found',404);if(claim.account!==ctx.me.id&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw status('forbidden',403);releaseClaim(state,{id:found.script.id,account:ctx.me.id,force:claim.account!==ctx.me.id});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{claim:claim.account},after:{claim:null}});}
