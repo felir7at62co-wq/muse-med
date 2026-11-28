@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -123,6 +123,24 @@ describe('CI workflow', () => {
     expect(steps.indexOf(modelCheck ?? {})).toBeGreaterThan(gatewayInstall)
     expect(steps.indexOf(voiceCheck ?? {})).toBeGreaterThan(gatewayInstall)
     expect(steps.indexOf(steps.find(step => step.name === 'Check 剧壳 import') ?? {})).toBeGreaterThan(gatewayInstall)
+  })
+
+  it('names only test files that exist in every Muse packaging node --test step', () => {
+    const build = workflowJob(loadWorkflow('.github/workflows/muse-desktop.yml'), 'build')
+    if (!Array.isArray(build.steps)) throw new TypeError('Muse packaging must define steps')
+    // FIXME: these two Bot tests were removed on 2026-11-19 while the step still names them; the Bot line restores or drops them.
+    const knownMissing = new Set(['third_party/plugins/ds-bot/test/muse-host.test.js', 'third_party/plugins/ds-bot/test/muse-host-adoption.test.js'])
+    const named: string[] = []
+    for (const step of build.steps.filter(isRecord)) {
+      for (const line of String(step.run ?? '').split('\n')) {
+        const words = line.trim().split(/\s+/u)
+        const test = words.indexOf('--test')
+        if (words[0] !== 'node' || test < 0) continue
+        named.push(...words.slice(test + 1).filter(word => word.length > 0 && !word.startsWith('-')))
+      }
+    }
+    expect(named).toContain('services/muse-accounts/shell-import.test.mjs')
+    expect(named.filter(path => !knownMissing.has(path) && !existsSync(resolve(root, path)))).toEqual([])
   })
 
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {
