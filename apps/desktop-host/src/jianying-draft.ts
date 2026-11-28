@@ -225,7 +225,10 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
   const row = value as Record<string, unknown>
   const summary = z.object({ success: z.boolean().required(), error: z.string().default('process did not complete successfully') })(row)
   if (outcome.exitCode !== 0 || outcome.signal || !summary.success) {
-    throw new Error(`Jianying draft generation failed: ${summary.error}`)
+    // The generator reports pyJianYingDraft's own message, which is English and can be long: it comes after what failed, cut short,
+    // so the model reads it as the generator's detail rather than as an instruction of its own.
+    const detail = summary.error.length > 600 ? `${summary.error.slice(0, 600)}…` : summary.error
+    throw new Error(`剪映草稿没能生成，生成器原话：${detail}`)
   }
   const result = DraftResult(row)
   if (result.drafts.some(draft => config.enforceSubtitleVisual && draft.subtitle_font === undefined
