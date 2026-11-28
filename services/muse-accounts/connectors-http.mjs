@@ -19,6 +19,9 @@ const REASONS={
 };
 const PLAINTEXT_REFUSED='对方只有明文 http，管理员没有批准用明文发送 token，这个连接器暂停使用';
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
+// The 剧壳 upload control calls; they count against `writesPerMinute`, so one upload of many files leaves a person's reads alone.
+const WRITE_ENDPOINTS=new Set(['drama-shell/me','drama-shell/create','drama-shell/drama','drama-shell/files','drama-shell/presign','drama-shell/register',
+ 'drama-shell/instant','drama-shell/multipart-init','drama-shell/multipart-complete','drama-shell/multipart-abort']);
 
 /** Resolve connector settings from the environment.
  * @param {object} env Process environment.
@@ -35,7 +38,7 @@ export function resolveConnectorOptions(env,accountsDir){
   nexusBase:base('MUSE_NEXUS_BASE','https://nexus.tjhaozew.top/prod-api'),shellBase:base('MUSE_DRAMA_SHELL_BASE','https://drama-web.jubianai.net/api/v1'),
   plaintextAllowed:[...new Set(plaintext)],
   timeoutMs:positive('MUSE_CONNECTOR_TIMEOUT_MS',30000,300000),readsPerMinute:positive('MUSE_CONNECTOR_READS_PER_MINUTE',60,6000),
-  todayCacheMs:positive('MUSE_NEXUS_TODAY_CACHE_MS',600000,86400000),pastCacheMs:positive('MUSE_NEXUS_PAST_CACHE_MS',21600000,604800000)};
+  writesPerMinute:positive('MUSE_CONNECTOR_WRITES_PER_MINUTE',300,6000),todayCacheMs:positive('MUSE_NEXUS_TODAY_CACHE_MS',600000,86400000),pastCacheMs:positive('MUSE_NEXUS_PAST_CACHE_MS',21600000,604800000)};
 }
 
 /** Create the connector service used by {@link connectorRoute}.
@@ -45,10 +48,11 @@ export function resolveConnectorOptions(env,accountsDir){
  *  `plaintextAllowed` connectors, bounds from resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],readsPerMinute=60,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,readsPerMinute,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),rates:new Map()};
+ return {store,upstreams,secure,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),
+  rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
 /** One line for the startup log: which connectors send tokens over plain http (allowed) and which are refused.
@@ -77,10 +81,10 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const {store,upstreams,now}=connectors,account=session.id;
  const live=()=>currentSession()?.token===session.token;
  const url=new URL(req.url,'http://localhost'),parts=path.split('/').slice(4).map(part=>{try{return decodeURIComponent(part);}catch(error){return '\u0000';}});
- // A bounded fixed window per account across every connector read.
- const allow=()=>{const time=now(),entry=connectors.rates.get(account);
-  if(!entry||time-entry.start>=60000){if(connectors.rates.size>=10000)for(const [key,value]of connectors.rates)if(time-value.start>=60000)connectors.rates.delete(key);connectors.rates.set(account,{start:time,count:1});return true;}
-  entry.count++;return entry.count<=connectors.readsPerMinute;};
+ // Bounded fixed windows per account: `read` across every read and token save, `write` across the 剧壳 upload calls.
+ const allow=(kind='read')=>{const {limit,accounts}=connectors.rates[kind],time=now(),entry=accounts.get(account);
+  if(!entry||time-entry.start>=60000){if(accounts.size>=10000)for(const [key,value]of accounts)if(time-value.start>=60000)accounts.delete(key);accounts.set(account,{start:time,count:1});return true;}
+  entry.count++;return entry.count<=limit;};
  const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
  // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
  async function use(connector,endpoint,query,read){
@@ -88,7 +92,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   const state=store.state(account,connector);
   if(state.state==='none'){fail(409,'connector_not_connected');return;}
   if(state.state==='expired'){fail(409,'connector_expired');return;}
-  if(!allow()){fail(429,'rate_limited');return;}
+  if(!allow(WRITE_ENDPOINTS.has(endpoint)?'write':'read')){fail(429,'rate_limited');return;}
   const started=now();let token;
   try{token=store.token(account,connector);}catch(error){fail(409,'connector_not_connected');return;}
   if(token===null){fail(409,'connector_not_connected');return;}

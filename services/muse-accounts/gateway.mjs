@@ -635,7 +635,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
  console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,readsPerMinute:connectorOptions.readsPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(connectorStore.configured)void upgradeConnectorBases({bases:connectorBases}).catch(error=>console.error('[muse-connectors] https check failed: '+String(error?.message??error).slice(0,120)));
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);

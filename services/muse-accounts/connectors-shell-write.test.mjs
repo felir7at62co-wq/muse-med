@@ -39,13 +39,13 @@ async function shell(t){
  return {state,base};
 }
 
-async function gateway(t,{readsPerMinute=60}={}){
+async function gateway(t,{readsPerMinute=60,writesPerMinute=300}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-shell-write-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,9).toString('hex'));await chmod(keyFile,0o600);
  const up=await shell(t);
  const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile});t.after(()=>store.close());
  const bases={nexus:'http://127.0.0.1:9/nexus','drama-shell':up.base+'/shell'};
- const connectors=createConnectors({store,upstreams:createConnectorUpstreams({bases,timeoutMs:5000}),bases,plaintextAllowed:['nexus','drama-shell'],readsPerMinute});
+ const connectors=createConnectors({store,upstreams:createConnectorUpstreams({bases,timeoutMs:5000}),bases,plaintextAllowed:['nexus','drama-shell'],readsPerMinute,writesPerMinute});
  const session={id:ACCOUNT,token:'session-token'};
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
@@ -120,4 +120,16 @@ test('a 401 from 剧壳 marks the token expired and later uploads stop before re
  const count=f.up.state.seen.length;
  assert.equal((await f.call('/me')).body.code,'connector_expired');
  assert.equal(f.up.state.seen.length,count);
+});
+
+test('upload calls have their own per-minute limit and leave a person\'s reads alone',async t=>{
+ const f=await gateway(t,{readsPerMinute:1,writesPerMinute:3});
+ f.store.save(ACCOUNT,'drama-shell','tok-shell',{state:'ready'});
+ for(let index=0;index<3;index++)assert.equal((await f.call('/me')).status,200);
+ const over=await f.call('/me');assert.equal(over.status,429);assert.equal(over.body.code,'rate_limited');
+ const seen=f.up.state.seen.length;
+ assert.notEqual((await f.call('/search?keyword=a&page=1')).status,429);
+ assert.equal(f.up.state.seen.length,seen+1);
+ assert.equal((await f.call('/search?keyword=b&page=1')).status,429);
+ assert.equal(f.up.state.seen.length,seen+1);
 });
