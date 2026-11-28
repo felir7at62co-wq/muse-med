@@ -113,7 +113,8 @@ it.runIf(realPython !== undefined)('makes a real draft with the real pyJianYingD
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=270x480:rate=30:duration=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source])
   const cut = { ...cutOf(source, [seam('cross-dissolve', 500, 'seg:s1', 'seg:s3'), seam('rack-focus', 500, 'seg:s1', 'seg:s3')]), totalMs: 9500 }
-  const result = await generateCutDraft(f.ctx.subprocess, { project: f.project, cut, draftsDir: f.drafts, namePrefix: 'real-' }, { ...f.config, pythonPath: realPython })
+  const result = await generateCutDraft(f.ctx.subprocess, { project: f.project, cut, draftsDir: f.drafts, namePrefix: 'real-' },
+    { ...f.config, ...(realPython === undefined ? {} : { pythonPath: realPython }) })
   expect(result).toMatchObject({ success: true, quality: 'needs_review', library: { name: 'pyJianYingDraft', version: '0.3.1' } })
   expect(result.mapped_transitions).toMatchObject([{ type: 'cross-dissolve', name: '叠化' }])
   expect(result.dropped_transitions).toMatchObject([{ type: 'rack-focus' }])
