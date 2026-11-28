@@ -28,11 +28,13 @@ import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from '
 import {usageBody,personBody,quotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
-import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
 import {feedbackBody,dataBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
+import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
+import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,editEpisode,finalizeScript} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 
@@ -81,7 +83,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin?[item('quota','/quota','用量管理')]:[]],
-  [...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
+  [item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
   [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[]],
  ];
@@ -151,6 +153,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const latest=answer.view?.days?.at(-1);
   return {platform,period,date:answer.view?.date??date??'',rows,ours:ours(),updatedAt:latest?.observedAt?Date.parse(latest.observedAt):null};
  }
+
+ // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
+ // leaves the pictures as empty frames and the page as it is.
+ async function signed(ctx,refs,size){
+  const links=new Map();
+  if(!sources.media||!refs.length)return links;
+  const unique=[...new Set(refs)];
+  try{for(let at=0;at<unique.length;at+=120)for(const [ref,link] of await sources.media.sign(ctx.viewer.session,unique.slice(at,at+120),size))links.set(ref,link);}
+  catch(error){if(error?.name!=='SourceError')throw error;console.error(JSON.stringify({level:'warn',code:'media_links_unavailable',reason:error.code}));}
+  return links;
+ }
+ const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
+ // Pictures come from the storage host the gateway signs for, so these pages allow https images.
+ const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
+  {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200}={}){
@@ -266,6 +283,31 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
+   if(path==='/projects'){
+    const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
+    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf})});return;
+   }
+   if(path==='/project'||path==='/assets'&&params.has('p')){
+    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state});
+    if(!project)throw status('not_found',404);
+    if(path==='/assets'){
+     const refs=project.images.asset.map(item=>item.ref);
+     const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
+     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})});return;
+    }
+    const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
+    const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
+    const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
+    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
+   }
+   if(path==='/assets'){
+    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
+    const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
+    picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;
+   }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
     const data=callsData(ctx,params);
@@ -323,6 +365,7 @@ async function main(){
   ...config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;

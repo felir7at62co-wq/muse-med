@@ -31,7 +31,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,jobs=[]}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -43,6 +43,8 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null}={}
  // Paid generation is what counts toward quota (owner 11-28): u3 made one ¥20 image today.
  generationsSchema(db);
  db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES('gq','u3','image','jubian','gpt-image-2.6','done',2000,'exact','[]',?,?,?)").run(now-500,now-400,now-400);
+ const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,'exact',?,?,?,?)");
+ for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen??40,JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
  db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at',?)").run(String(now));
  callsSchema(db);
  const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
@@ -59,7 +61,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null}={}
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -368,5 +370,51 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
   try{assert.match(await (await none.get('c','/console/computers')).text(),/没有登录着的电脑/);}finally{await none.close();}
   const down=await serve({computers:{list:async()=>{throw new SourceError('unreachable');}}});
   try{assert.equal((await down.get('c','/console/computers')).status,502,'a gateway that does not answer is said, not shown as an empty list');}finally{await down.close();}
+ }finally{await app.close();}
+});
+
+test('projects come from the recorded project of each generation; people see the projects they or their members worked on, money only for the people they see',async()=>{
+ const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
+ const jobs=[
+  {id:'j1',account:'u3',project:'人间烟火小厨娘',purpose:'asset',prompt:'白清枚 全身',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
+  {id:'j2',account:'u4',project:'人间烟火小厨娘',purpose:'asset',prompt:'小厨房 夜',fen:80,outputs:[{ref:ref(2),kind:'image'}],ago:8000},
+  {id:'j3',account:'u3',project:'人间烟火小厨娘',kind:'video',model:'seedance-2.0',episode:1,prompt:'第一集 镜头 3',fen:600,outputs:[{ref:ref(3),kind:'video',sec:12}],ago:7000},
+  {id:'j4',account:'u4',project:'丁的剧',purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(4),kind:'image'}],ago:6000},
+  {id:'j5',account:'u3',prompt:'没归项目',fen:40,outputs:[{ref:ref(5),kind:'image'}],ago:5000},
+  {id:'j6',account:'u3',project:'<坏名字>',purpose:'asset',status:'failed',prompt:'失败的',fen:0,ago:4000}];
+ const asked=[];
+ const media={sign:async(cookie,refs,size)=>{asked.push([cookie,size,refs.length]);return new Map(refs.filter(item=>item!==ref(2)).map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]));}};
+ const app=await serve({jobs,media});
+ try{
+  const list=async who=>(await app.get(who,'/console/projects')).text();
+  const own=await list('own'),member=await list('c'),other=await list('d'),lead=await list('lead');
+  for(const html of [own,member,lead])assert.ok(html.includes('人间烟火小厨娘'));
+  assert.ok(other.includes('人间烟火小厨娘')&&other.includes('丁的剧'),'丁 worked on both');
+  assert.ok(!member.includes('丁的剧'),'a member sees only the projects they worked on');
+  assert.ok(own.includes('未归项目')&&!member.includes('未归项目'),'what was made without a project is for administrators');
+  assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
+  assert.match(member,/我的花费/);assert.match(lead,/本组花费/);assert.match(own,/>花费</);
+  const page='/console/project?p='+encodeURIComponent('人间烟火小厨娘');
+  const mine=await (await app.get('c',page)).text();
+  assert.match(mine,/<span class="steps"[^>]*aria-label="做到 出片"/,'a made video puts the project at 出片');
+  assert.ok(mine.includes('https://tos.test/'+ref(1)+'?thumb'),'pictures are the gateway\'s signed links');
+  assert.ok(mine.includes('https://tos.test/'+ref(1)+'?full'),'a picture opens the file itself');
+  assert.match(mine,/<span class="pic" role="img" aria-label="小厨房 夜">/,'an output the gateway does not sign shows as an empty frame');
+  assert.match(mine,/第1集/);assert.match(mine,/12 秒/);
+  assert.match(mine,/<span class="num mask">—<\/span>/,'丁\'s money is hidden from 丙');
+  assert.ok(!mine.includes('¥0.80'),'丁\'s ¥0.80 is not shown to 丙');
+  const all=await (await app.get('own',page)).text();
+  assert.ok(all.includes('¥0.80'),'administrators see everyone\'s money');
+  const response=await app.get('c',page);
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
+  assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
+  const assets=await (await app.get('c','/console/assets')).text();
+  assert.ok(assets.includes('人间烟火小厨娘')&&!assets.includes('丁的剧'));
+  const projectAssets=await (await app.get('c','/console/assets?p='+encodeURIComponent('人间烟火小厨娘'))).text();
+  assert.match(projectAssets,/<details class="ad">/);assert.match(projectAssets,/白清枚 全身/);assert.match(projectAssets,/gpt-image-2.6/);
+  assert.ok(asked.every(([cookie])=>['c','own','d','lead'].includes(cookie)),'links are asked for with the viewer\'s own session');
+  const down=await serve({jobs,media:{sign:async()=>{throw new SourceError('unreachable');}}});
+  try{const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');}finally{await down.close();}
  }finally{await app.close();}
 });
