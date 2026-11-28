@@ -134,6 +134,21 @@ export function createHongguoAdapter(options){
   },
 
   /**
+   * Danmaku of some episodes, read by the plugin's `danmaku` command (anonymous, read-only, no files).
+   * @param {string} workId Hongguo series id.
+   * @param {number[]} episodes Episode numbers.
+   * @param {AbortSignal} signal Cancellation.
+   * @param {string} workDir Existing temporary directory to run in.
+   * @returns {Promise<object>} The command's answer: `{ok:true,seriesId,episodes}` or `{ok:false,code,message}`.
+   */
+  async danmaku(workId,episodes,signal,workDir){
+   const run=await runCommand({command:options.command,args:['--profile',options.profiles.default,'hongguo','danmaku','--series',workId,'--episodes',episodes.join(','),'--json'],
+    cwd:workDir,env,signal,timeoutMs:options.danmakuTimeoutMs??120000,spawn:options.spawn});
+   if(!run.result)return {ok:false,code:signal.aborted?'cancelled':'no_output',message:`弹幕命令没有给出结果（退出码 ${run.code}）`,retryable:true};
+   return run.result;
+  },
+
+  /**
    * Title and episode count of a work, without downloading.
    * @param {string} workId Hongguo series id.
    * @param {AbortSignal} signal Cancellation.

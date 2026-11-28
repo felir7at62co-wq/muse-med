@@ -19,6 +19,7 @@ The service downloads each episode of a platform drama once, on the server, stor
 | `GET /api/muse-client/source/downloads/{id}` | One request with the state of each episode (`ready`, `queued`, `running`, `failed`, `skipped`) and a fresh link for each ready one. |
 | `GET /api/muse-client/source/downloads` | The caller's requests; `scope=visible` adds the people the caller may see. |
 | `GET /api/muse-client/source/status` | Availability, the caller's daily allowance and the queue. |
+| `GET /api/muse-client/source/danmaku?workId=&episodes=1,2` | Danmaku of some episodes of one work, for any signed-in account: one entry per episode, `ok` with the platform's total and each entry's playback position, text, likes and +1s, or `ok: false` with the platform's code. |
 | `GET` and `PUT /api/muse-client/source/settings` | Read or change settings; administrators only. |
 | `GET /api/muse-client/source/summary` | Runs, failures by code and bytes for the console; administrators only. |
 | `GET /api/service/source/works` and `link/{platform}/{work}/{episode}` | Which episodes of works are stored, and a fresh link for one; the service key only. |
@@ -31,6 +32,10 @@ The service downloads each episode of a platform drama once, on the server, stor
 - **Verification before storage.** The adapter checks every reported file's size and SHA-256 again and refuses paths outside the run's directory; the runner uploads each file once without overwriting, confirms it with HeadObject and only then records it.
 - **Failures.** A failed episode waits 10 minutes, 30 minutes and 2 hours before its retries, then stays failed until someone asks again. Limit-type platform answers trip a breaker that stops new runs for 15 minutes after five runs in a row.
 - **Retention.** A stored episode is served for `MUSE_SOURCE_RETENTION_DAYS` (30 by default) after its upload, however often it is used; afterwards the next request downloads it again. The bucket's lifecycle rule for the prefix deletes the bytes one day later, so no link outlives its object; the service only forgets the row. Every upload's key carries its UTC day, so a download after expiry becomes a new object with its own bucket lifetime.
+
+## Danmaku
+
+The danmaku route reads through the Hongguo plugin's `danmaku` command, which uses the bundled openhongguo SDK anonymously; it downloads nothing and creates no files beyond the temporary directory of the read. Danmaku carry no sender, and the platform hands out only a selection of them, so an episode's answer is usually far shorter than its `total`. An episode's answer is reused for `MUSE_SOURCE_DANMAKU_CACHE_MINUTES` (360 by default); a refusal is not kept, so the next request asks again. At most `MUSE_SOURCE_DANMAKU_CONCURRENCY` (1 by default) reads run at once across the whole service, and one request covers at most `MUSE_SOURCE_DANMAKU_MAX_EPISODES` (20) episodes. A whole-read failure is `502 danmaku-unavailable` with the platform's code.
 
 ## Settings
 

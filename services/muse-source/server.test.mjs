@@ -23,9 +23,16 @@ async function boot(options={}){
  const viewersFile=join(await tempDir(),'viewers.json');
  await writeFile(viewersFile,JSON.stringify({version:1,generated_at:time.now(),all:['acc-admin'],sees:{'acc-lead':['acc-alice']}}));
  const viewers=createViewers(viewersFile,{now:time.now,refreshMs:0});
- const service=createService({store,objects,adapters:{hongguo:adapter},runner,viewers,workDir,linkSeconds:3600,retentionDays:30,now:time.now});
+ const danmakuCalls=[];
+ adapter.danmaku=options.danmaku??(async(workId,episodes)=>{
+  danmakuCalls.push([workId,[...episodes]]);
+  return {ok:true,seriesId:workId,episodes:episodes.map(episode=>episode===9?{episode,ok:false,code:'RATE_LIMITED',retryable:true}
+   :{episode,ok:true,total:1,pages:1,truncated:false,items:[{offsetMs:500,text:`第${episode}集弹幕`,likes:0,plusOnes:0}]})};
+ });
+ const service=createService({store,objects,adapters:{hongguo:adapter},runner,viewers,workDir,linkSeconds:3600,retentionDays:30,
+  danmaku:{cacheMs:60000,maxEpisodes:3,concurrency:1,...options.danmakuLimits},now:time.now});
  const identity=createIdentity({lookup:async token=>tokens[token]??(token==='broken-token-0000000000'?Promise.reject(new Error('down')):null),cacheMs:0,now:time.now});
- const server=createServer({service,identity,serviceKey:Buffer.from(KEY,'hex'),...options});
+ const server=createServer({service,identity,serviceKey:Buffer.from(KEY,'hex'),...options.server});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base=`http://127.0.0.1:${server.address().port}`;
  const call=async(path,{method='GET',token,body,headers={}}={})=>{
@@ -35,7 +42,7 @@ async function boot(options={}){
  let closed=false;
  const done=async()=>{if(closed)return;closed=true;open.delete(done);await runner.stop();await new Promise(resolve=>server.close(resolve));};
  open.add(done);
- return {call,store,runner,done,time,adapter};
+ return {call,store,runner,done,time,adapter,danmakuCalls};
 }
 const P='/api/muse-client/source/';
 const wait=async runner=>{for(let i=0;i<10;i++){await runner.pump();await new Promise(r=>setTimeout(r,15));}};
@@ -94,6 +101,49 @@ test('a request for some episodes learns the work from the catalog, and goes ahe
  assert.deepEqual([other.body.title,other.body.episodeCount],[null,null]);
  await wait(t.runner);
  assert.equal((await t.call(P+'downloads/'+other.body.id,{token:alice})).body.state,'done');
+ await t.done();
+});
+
+test('danmaku answers any signed-in account, reuses episodes it read for a while, and asks again for refused ones', async()=>{
+ const t=await boot();
+ const alice='alice-token-0000000000';
+ const first=await t.call(P+'danmaku?workId=770&episodes=1,9',{token:alice});
+ assert.equal(first.status,200);
+ assert.deepEqual(first.body.episodes.map(e=>[e.episode,e.ok]),[[1,true],[9,false]]);
+ const again=await t.call(P+'danmaku?workId=770&episodes=9,1,2',{token:'bob-token-000000000000'});
+ assert.deepEqual(again.body.episodes.map(e=>e.episode),[9,1,2]);
+ assert.equal(again.body.episodes[1].items[0].text,'第1集弹幕');
+ assert.deepEqual(t.danmakuCalls,[['770',[1,9]],['770',[9,2]]]);
+ t.time.advance(60001);
+ await t.call(P+'danmaku?workId=770&episodes=1',{token:alice});
+ assert.deepEqual(t.danmakuCalls.at(-1),['770',[1]]);
+ for(const bad of ['workId=x&episodes=1','workId=770','workId=770&episodes=1,1','workId=770&episodes=0','workId=770&episodes=1,2,3,4','platform=douyin&workId=1&episodes=1']){
+  assert.equal((await t.call(P+'danmaku?'+bad,{token:alice})).status,400,bad);
+ }
+ assert.equal((await t.call(P+'danmaku?workId=770&episodes=1')).status,401);
+ await t.done();
+});
+
+test('identical danmaku reads join, at most the configured number run at once, and a refused read is a 502', async()=>{
+ let running=0,peak=0;
+ const gate=Promise.withResolvers();
+ const t=await boot({danmaku:async(workId,episodes)=>{
+  running++;peak=Math.max(peak,running);
+  await gate.promise;running--;
+  if(workId==='771')return {ok:false,code:'DEVICE_REGISTRATION_FAILED'};
+  if(workId==='772')throw new Error('command crashed');
+  return {ok:true,seriesId:workId,episodes:episodes.map(episode=>({episode,ok:true,items:[]}))};
+ }});
+ const alice='alice-token-0000000000';
+ const reads=[t.call(P+'danmaku?workId=770&episodes=1',{token:alice}),t.call(P+'danmaku?workId=770&episodes=1',{token:alice}),
+  t.call(P+'danmaku?workId=771&episodes=1',{token:alice}),t.call(P+'danmaku?workId=772&episodes=1',{token:alice})];
+ await new Promise(resolve=>setTimeout(resolve,30));
+ gate.resolve();
+ const [a,b,refused,crashed]=await Promise.all(reads);
+ assert.deepEqual([a.status,b.status,refused.status,crashed.status],[200,200,502,502]);
+ assert.equal(refused.body.error,'danmaku-unavailable');
+ assert.match(refused.body.message,/DEVICE_REGISTRATION_FAILED/);
+ assert.equal(peak,1);
  await t.done();
 });
 

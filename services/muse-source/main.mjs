@@ -40,6 +40,8 @@ export function readConfig(env){
   viewersFile:env.MUSE_SOURCE_VIEWERS_FILE??null,
   linkSeconds:integer(env,'MUSE_SOURCE_LINK_SECONDS',3600,60,86400),
   retentionDays:integer(env,'MUSE_SOURCE_RETENTION_DAYS',30,1,365),
+  danmaku:{cacheMs:integer(env,'MUSE_SOURCE_DANMAKU_CACHE_MINUTES',360,0,10080)*60000,maxEpisodes:integer(env,'MUSE_SOURCE_DANMAKU_MAX_EPISODES',20,1,50),
+   concurrency:integer(env,'MUSE_SOURCE_DANMAKU_CONCURRENCY',1,1,4)},
   runTimeoutMs:integer(env,'MUSE_SOURCE_RUN_TIMEOUT_MS',1200000,60000,7200000),
   hongguo:{command:command.startsWith('[')?JSON.parse(command):[command],
    profiles:{default:env.MUSE_SOURCE_HONGGUO_PROFILE??'hongguo',transcribe:env.MUSE_SOURCE_HONGGUO_PROFILE_TRANSCRIBE??null},
@@ -63,7 +65,8 @@ export async function start(env=process.env){
  const workDir=join(config.stateDir,'work');
  const runner=createRunner({store,objects,adapters,workDir,keyPrefix:config.tos.prefix,runTimeoutMs:config.runTimeoutMs,retentionDays:config.retentionDays,log});
  const viewers=createViewers(config.viewersFile);
- const service=createService({store,objects,adapters,runner,viewers,workDir,linkSeconds:config.linkSeconds,retentionDays:config.retentionDays});
+ const service=createService({store,objects,adapters,runner,viewers,workDir,linkSeconds:config.linkSeconds,retentionDays:config.retentionDays,
+  danmaku:config.danmaku});
  const identity=createIdentity({lookup:gatewayLookup(config.gateway,config.publicHost,5000),cacheMs:60000});
  const server=createServer({service,identity,serviceKey:config.serviceKeyFile?readServiceKey(config.serviceKeyFile):null,log});
  await runner.start(1000);

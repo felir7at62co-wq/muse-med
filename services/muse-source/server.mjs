@@ -83,6 +83,10 @@ export function createServer(deps){
   const origin=request.headers['x-muse-client'];
 
   if(path==='status'&&method==='GET')return send(response,200,deps.service.status(who));
+  if(path==='danmaku'&&method==='GET'){
+   return send(response,200,await deps.service.danmaku({platform:url.searchParams.get('platform')??undefined,
+    workId:url.searchParams.get('workId')??undefined,episodes:url.searchParams.get('episodes')??undefined}));
+  }
   if(path==='downloads'&&method==='POST'){
    const result=await deps.service.submit(who,await readJson(request),Array.isArray(origin)?origin[0]:origin);
    return send(response,result.state==='preparing'?202:200,result);

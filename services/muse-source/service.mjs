@@ -10,11 +10,14 @@ import {allowanceFor,effective,validatePatch} from './settings.mjs';
 
 const CATALOG_TTL_MS=6*3600*1000;
 const ORIGIN=/^[a-z][a-z-]{0,19}$/;
+const WORK_ID=/^\d{1,32}$/;
 
 /**
  * Create the service.
  * @param {{store:import('./store.mjs').Store,objects:{link:Function},adapters:Record<string,{info:Function}>,runner:{pump:()=>Promise<void>,status:()=>object},
- *  viewers:{scope:Function,canManage:Function},workDir:string,linkSeconds:number,retentionDays:number,now?:()=>number}} deps Collaborators.
+ *  viewers:{scope:Function,canManage:Function},workDir:string,linkSeconds:number,retentionDays:number,
+ *  danmaku:{cacheMs:number,maxEpisodes:number,concurrency:number},now?:()=>number}} deps Collaborators; `danmaku` bounds
+ *  the danmaku reads: how long one episode's answer is reused, episodes per request, reads running at once.
  * @returns {object} Operations.
  */
 export function createService(deps){
@@ -22,6 +25,28 @@ export function createService(deps){
  const now=deps.now??Date.now;
  const pending=new Map();
  const view=()=>({now:now(),link:(key,seconds)=>objects.link(key,seconds),linkSeconds:deps.linkSeconds});
+ // Danmaku answers per episode, reused for `cacheMs`; reads of the same episodes join; at most `concurrency` run at once.
+ const danmakuCache=new Map(),danmakuReads=new Map(),danmakuWaiters=[];
+ let danmakuRunning=0;
+ const danmakuSlot=async()=>{
+  if(danmakuRunning>=deps.danmaku.concurrency)await new Promise(resolve=>danmakuWaiters.push(resolve));
+  danmakuRunning++;
+  return ()=>{danmakuRunning--;danmakuWaiters.shift()?.();};
+ };
+ async function readDanmaku(platform,workId,episodes){
+  const key=`${platform}:${workId}:${episodes.join(',')}`;
+  if(danmakuReads.has(key))return danmakuReads.get(key);
+  const job=(async()=>{
+   const release=await danmakuSlot();
+   const dir=join(deps.workDir,`danmaku-${randomUUID()}`);
+   await mkdir(dir,{recursive:true,mode:0o700});
+   try{return await adapters[platform].danmaku(workId,episodes,AbortSignal.timeout(130000),dir);}
+   catch(error){return {ok:false,code:'adapter_failed',message:String(error?.message??error).slice(0,200),retryable:true};}
+   finally{await rm(dir,{recursive:true,force:true});release();danmakuReads.delete(key);}
+  })();
+  danmakuReads.set(key,job);
+  return job;
+ }
 
  async function catalog(platform,workId){
   const cached=store.work(platform,workId);
@@ -97,6 +122,41 @@ export function createService(deps){
    const rows=store.listRequests({accounts,platform:query.platform,workId:query.workId,before:query.before,limit:limit+1});
    const page=rows.slice(0,limit);
    return {requests:page.map(r=>describeRequest(store,r,view())),next:rows.length>limit?page.at(-1).created_at:null};
+  },
+
+  /**
+   * Danmaku of some episodes of one work, for any signed-in account. Answers are reused per episode for a while; an
+   * episode the platform refused is not kept, so the next request asks again.
+   * @param {unknown} query Parsed query: `platform`, `workId`, `episodes` (comma-separated numbers).
+   * @returns {Promise<object>} `{platform,workId,episodes:[…]}` in the requested order, or a RequestError for bad input
+   *  or a refusal of the whole read.
+   */
+  async danmaku(query){
+   const platform=query.platform??'hongguo';
+   if(!PLATFORMS.includes(platform))throw new RequestError(400,'invalid-input',`平台只能是 ${PLATFORMS.join('、')}`);
+   if(typeof query.workId!=='string'||!WORK_ID.test(query.workId))throw new RequestError(400,'invalid-input','workId 须是纯数字字符串');
+   const episodes=String(query.episodes??'').split(',').filter(Boolean).map(Number);
+   if(!episodes.length||episodes.length>deps.danmaku.maxEpisodes||!episodes.every(e=>Number.isInteger(e)&&e>=1&&e<=100000)||new Set(episodes).size!==episodes.length){
+    throw new RequestError(400,'invalid-input',`episodes 须是 1 到 ${deps.danmaku.maxEpisodes} 个不重复的正整数`);
+   }
+   const cacheKey=episode=>`${platform}:${query.workId}:${episode}`;
+   const fresh=episode=>{const hit=danmakuCache.get(cacheKey(episode));return hit&&now()-hit.at<deps.danmaku.cacheMs?hit.value:undefined;};
+   const missing=episodes.filter(episode=>fresh(episode)===undefined);
+   const read=new Map();
+   if(missing.length){
+    const answer=await readDanmaku(platform,query.workId,missing);
+    if(answer?.ok!==true||!Array.isArray(answer.episodes)){
+     throw new RequestError(502,'danmaku-unavailable',`暂时读不到弹幕：${String(answer?.code??'operation_failed')}`);
+    }
+    for(const item of answer.episodes){
+     if(!missing.includes(item?.episode))continue;
+     read.set(item.episode,item);
+     if(item.ok===true)danmakuCache.set(cacheKey(item.episode),{at:now(),value:item});
+    }
+    while(danmakuCache.size>5000)danmakuCache.delete(danmakuCache.keys().next().value);
+   }
+   const result=episodes.map(episode=>read.get(episode)??fresh(episode)??{episode,ok:false,code:'no_result',retryable:true});
+   return {platform,workId:query.workId,episodes:result};
   },
 
   /** @returns {object} Availability, the caller's allowance and the queue. */

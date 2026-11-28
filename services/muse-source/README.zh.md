@@ -19,6 +19,7 @@ kind: "package-reference"
 | `GET /api/muse-client/source/downloads/{id}` | 一条请求和每一集的状态（`ready`、`queued`、`running`、`failed`、`skipped`），每个已好的集给一个新链接。 |
 | `GET /api/muse-client/source/downloads` | 调用者自己的请求；`scope=visible` 再加上调用者能看的人。 |
 | `GET /api/muse-client/source/status` | 是否可用、调用者今天的额度和队列。 |
+| `GET /api/muse-client/source/danmaku?workId=&episodes=1,2` | 一部作品某几集的弹幕，所有已登录账号都能读：每集一条，成功时带平台给的弹幕总数，以及每条弹幕的播放位置、文本、点赞和 +1 数；失败时带平台的代码。 |
 | `GET` 和 `PUT /api/muse-client/source/settings` | 读取或修改设置，只有管理员。 |
 | `GET /api/muse-client/source/summary` | 给管理台的运行次数、按错误码的失败数和字节数，只有管理员。 |
 | `GET /api/service/source/works` 和 `link/{platform}/{work}/{episode}` | 哪些作品的哪些集已存好，以及某一集的新链接，只认服务密钥。 |
@@ -31,6 +32,10 @@ kind: "package-reference"
 - **存之前先验证。** 适配器会重新核对每个文件的大小和 SHA-256，并拒绝本次运行目录之外的路径；运行器把每个文件只上传一次且不覆盖，用 HeadObject 确认后才记录。
 - **失败。** 失败的集分别等 10 分钟、30 分钟和 2 小时再重试，之后保持失败，直到有人再次要。平台返回限流类的答复时，连续五次运行触发熔断，15 分钟内不再开始新的运行。
 - **保留期。** 存好的集从上传起 `MUSE_SOURCE_RETENTION_DAYS`（默认 30）天内可取，用多少次都不延长；过了之后，下一次请求会重新下载。桶给这个前缀设的生命周期规则晚一天删除文件，所以链接不会比文件活得久；服务只忘掉这一行记录。每次上传的键都带上传当天的 UTC 日期，所以过期后的重新下载是一个新对象，有自己的生命周期。
+
+## 弹幕
+
+弹幕接口经红果插件的 `danmaku` 命令读取，用的是打包进去的 openhongguo SDK，匿名、不下载、除了这次读取的临时目录不产生任何文件。弹幕没有发送者，平台也只给其中精选的一部分，所以一集实际拿到的条数通常远少于它的 `total`。一集的结果会被复用 `MUSE_SOURCE_DANMAKU_CACHE_MINUTES`（默认 360）分钟；失败的结果不保留，下次请求会重新去读。全站同时最多 `MUSE_SOURCE_DANMAKU_CONCURRENCY`（默认 1）个读取，一次请求最多 `MUSE_SOURCE_DANMAKU_MAX_EPISODES`（默认 20）集。整次读取失败回 `502 danmaku-unavailable`，并带平台的代码。
 
 ## Settings
 

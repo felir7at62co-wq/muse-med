@@ -24,6 +24,10 @@ const episode=(index,path,content)=>({index,path,bytes:Buffer.byteLength(content
 const write=(index,content=\`ep \${index}\`)=>{const path=join(dir,String(index).padStart(4,'0')+'.mp4');writeFileSync(path,content);return episode(index,path,content);};
 if(mode==='hang'){setInterval(()=>{},1000);}
 else if(command==='info'){console.log(JSON.stringify({ok:true,items:[{seriesId:series,title:'测试剧',episodeCount:7}]}));}
+else if(command==='danmaku'){
+ if(mode==='silent'){}
+ else console.log(JSON.stringify({ok:true,seriesId:series,episodes:at('--episodes').split(',').map(Number).map(episode=>({episode,ok:true,total:2,pages:1,truncated:false,items:[{offsetMs:1000,text:'好看',likes:1,plusOnes:0}]}))}));
+}
 else{
  const wanted=at('--episodes').split(',').map(Number);
  if(mode==='ok')console.log(JSON.stringify({ok:true,items:[{seriesId:series,title:'剧',episodeCount:5,complete:false,episodes:wanted.map(n=>write(n))}]}));
@@ -74,6 +78,16 @@ test('the transcription copy uses the capped profile and says so; without that p
  const result=await plain.adapter.download(job(plain.workDir,{small:true}));
  assert.equal(result.capped,false);
  assert.match(await readFile(join(plain.workDir,'profile.txt'),'utf8'),/^hongguo /);
+});
+
+test('danmaku runs the plugin command with the default profile and returns its answer; a silent command is a retryable failure', async()=>{
+ const {adapter,workDir}=await setup('ok');
+ const answer=await adapter.danmaku('770',[2,3],new AbortController().signal,workDir);
+ assert.deepEqual(answer.episodes.map(e=>[e.episode,e.items[0].text]),[[2,'好看'],[3,'好看']]);
+ assert.match(await readFile(join(workDir,'profile.txt'),'utf8'),/^hongguo --profile hongguo hongguo danmaku --series 770 --episodes 2,3 --json$/);
+ const silent=await setup('silent');
+ assert.deepEqual(await silent.adapter.danmaku('770',[1],new AbortController().signal,silent.workDir),
+  {ok:false,code:'no_output',message:'弹幕命令没有给出结果（退出码 0）',retryable:true});
 });
 
 test('a failed command still yields the episodes its checkpoint recorded, and fails the others', async()=>{
