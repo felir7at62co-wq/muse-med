@@ -1580,8 +1580,18 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             ...(result.outcome === 'accepted' && typeof id === 'number' && Number.isSafeInteger(id) && id > 0
               ? { storyboard_id: id } : {}) }
         } catch (error) {
-          results[index] = { ...identity, status: 'error', outcome: 'reconcile_required',
-            error: error instanceof Error ? error.message : 'Storyboard creation failed' }
+          let record: Awaited<ReturnType<JubianLedger['find']>>
+          let ledgerError: string | null = null
+          try { record = await ledger.find(item.key) } catch (readError) {
+            ledgerError = readError instanceof Error ? readError.message : String(readError)
+          }
+          // Only this write's own intent proves a send; a missing or unreadable record cannot.
+          const ownRecord = record?.method === 'storyboard_create' ? record : undefined
+          results[index] = { ...identity, status: 'error',
+            outcome: ledgerError === null && ownRecord === undefined ? 'not_sent' : ownRecord?.outcome ?? 'unknown',
+            record_id: ownRecord?.record_id ?? null, response_sha256: ownRecord?.response_sha256 ?? null,
+            error: error instanceof Error ? error.message : 'Storyboard creation failed',
+            ...(ledgerError === null ? {} : { ledger_error: ledgerError }) }
         }
       })
       const readback = storyboardCreateReadback(client, ledger, scriptId,
@@ -1599,7 +1609,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return { script_id: scriptId, total: results.length, returned: results.length - errors, errors,
         verified_existing: verifiedExisting, reconcile_required: needsReconciliation, results,
         next: '整批创建免费，不生成。供应商直接返回的卡 ID 请用 get 核对；reconciliation.status=verified_matching_card 指已核对项目、分集及卡片内容的既有卡。'
-          + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。' }
+          + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。'
+          + 'outcome=not_sent 表示账本没有本项发送记录，修正原因后可用原 key 重提；'
+          + 'outcome=unknown 表示可能已发送，按 reconcile_required 只读对账，不换 key 重建。' }
     }
 
     case 'list': {
