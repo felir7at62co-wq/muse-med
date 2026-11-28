@@ -11,7 +11,7 @@ import { Timeline } from '../../../third_party/openchatcut-card/src/components/t
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
 import { copyFor } from './copy.ts'
 import type { Translate } from './copy.ts'
-import { closedAt, cutOf, pictureItems, placeCues, playedOf, segmentOfClip, versionPlacements } from './cut.ts'
+import { closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, saveStep, segmentOfClip, versionPlacements } from './cut.ts'
 import type { Cue, CutState, StateLike } from './cut.ts'
 import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut } from './episode.ts'
@@ -221,9 +221,10 @@ function Edit({ episode, host, onCut, setting, t }: { episode: EpisodeData; host
   const savedKey = useRef<string | undefined>(undefined)
   useEffect(() => {
     onCut(cut)
-    const key = JSON.stringify(cut)
-    if (savedKey.current === undefined) { savedKey.current = key; return undefined }
-    if (key === savedKey.current) { unsaved.current = undefined; return undefined }
+    const key = keyOfCut(cut)
+    const step = saveStep(savedKey.current, key)
+    if (step === 'seed') { savedKey.current = key; return undefined }
+    if (step === 'skip') { unsaved.current = undefined; return undefined }
     unsaved.current = cut
     const timer = setTimeout(() => { unsaved.current = undefined; savedKey.current = key; host.save?.(cut) }, 300)
     return () => { clearTimeout(timer) }

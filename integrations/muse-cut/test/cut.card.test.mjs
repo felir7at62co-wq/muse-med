@@ -1,7 +1,7 @@
 // The state of an edited episode and the transitions Muse renders itself. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { closedAt, cutOf, episodeFromMs, placeCues, playedOf, segmentOfClip, versionPlacements } from '../card/cut.ts'
+import { closedAt, cutOf, episodeFromMs, keyOfCut, placeCues, playedOf, saveStep, segmentOfClip, versionPlacements } from '../card/cut.ts'
 import { docOf, reopened } from '../card/episode.ts'
 import { copyFor } from '../card/copy.ts'
 import { splitTimelineItem } from '../../../third_party/openchatcut-card/src/editor/reducerOverwrite.ts'
@@ -241,4 +241,17 @@ test('across many episodes cut from awkward frame counts, every clip ends exactl
     checked += 1
   }
   assert.equal(checked, 400)
+})
+
+test('the cut a card opens with is not saved, a change is, and a change the user undid is not', () => {
+  // The first cut the card shows is the one the host already has.
+  assert.equal(saveStep(undefined, '{"a":1}'), 'seed')
+  // An edit the user made and then undid leaves the cut as it was saved.
+  assert.equal(saveStep('{"a":1}', '{"a":1}'), 'skip')
+  // A real change is saved, and the same cut saved twice is not saved again.
+  assert.equal(saveStep('{"a":1}', '{"a":2}'), 'save')
+  assert.equal(saveStep('{"a":2}', '{"a":2}'), 'skip')
+  const cut = { version: 1, episode: 1, fps: 30, watermark: true, segments: [], transitions: [], cues: [], timelineCues: [], totalMs: 0 }
+  assert.equal(keyOfCut(cut), JSON.stringify(cut))
+  assert.equal(saveStep(keyOfCut(cut), keyOfCut({ ...cut, totalMs: 1 })), 'save')
 })

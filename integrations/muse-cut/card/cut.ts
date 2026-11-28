@@ -292,3 +292,29 @@ export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], o
     timelineCues: placeCues(cues, state), totalMs: last === undefined ? 0 : last.startMs + last.ms,
   }
 }
+
+/** What the card does with the cut it is showing when it changes: start from it, leave the host alone, or save it. */
+export type SaveStep = 'seed' | 'skip' | 'save'
+
+/**
+ * Decide what to do with the cut the card is showing.
+ *
+ * The cut the card opens with is what the host already has, so it is never saved: two cards on one episode would otherwise fight over
+ * the first save. A change that comes back to the saved cut — an edit the user undid — is not saved either.
+ * @param savedKey - The cut last saved, as `keyOfCut` gives it; `undefined` until the card has started from one.
+ * @param key - The cut on screen, as `keyOfCut` gives it.
+ * @returns `seed` for the cut the card starts from, `skip` when it is the saved one, `save` when it is a change.
+ */
+export function saveStep(savedKey: string | undefined, key: string): SaveStep {
+  if (savedKey === undefined) return 'seed'
+  return key === savedKey ? 'skip' : 'save'
+}
+
+/**
+ * The form of a cut that tells whether it changed.
+ * @param cut - The cut on screen.
+ * @returns Its JSON, with the keys in the order the cut gives them.
+ */
+export function keyOfCut(cut: CutState): string {
+  return JSON.stringify(cut)
+}

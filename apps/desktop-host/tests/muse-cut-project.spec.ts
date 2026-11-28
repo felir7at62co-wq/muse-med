@@ -1,5 +1,5 @@
 /** What the edit card reads of a short-drama project. */
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -104,6 +104,25 @@ it('finds a shot video in the sources manifest when it was not copied into video
   await mkdir(join(root, 'video', '06'), { recursive: true })
   await symlink(join(outside, 'x.mp4'), join(root, 'video', '06', 'shot_001.mp4'))
   await expect(shotVideos(root, 6, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/不是项目里的视频文件/)
+})
+
+it('lists an episode whose shot video name holds a line break as not ready, rather than joining it', async () => {
+  const root = await project()
+  const calls: string[][] = []
+  // The manifest names a file whose name would add an instruction of its own to the join list; the copied shot videos are gone, so
+  // the manifest is what the episode reads.
+  await rm(join(root, 'video', '01', 'shot_001.mp4'))
+  await rm(join(root, 'video', '01', 'shot_002.mp4'))
+  await writeFile(join(root, 'editing', '01-sources.json'), JSON.stringify({ shots: [
+    { shot: 1, video: 'media/take\nA.mp4' },
+    { shot: 2, video: 'media/take\nA.mp4' },
+  ] }))
+  await mkdir(join(root, 'media'), { recursive: true })
+  await writeFile(join(root, 'media', 'take\nA.mp4'), 'x')
+  const episodes = await listEpisodes(root, maker(async (args) => { calls.push([...args]) }))
+  expect(episodes[0]?.state).toBe('make')
+  expect(episodes[0]?.problem).toMatch(/换行或 NUL/u)
+  expect(calls).toHaveLength(0)
 })
 
 it('writes only below links it has checked: a folder or a file that is a link is not written through', async () => {
