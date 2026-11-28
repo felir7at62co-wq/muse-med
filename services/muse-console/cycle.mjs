@@ -6,7 +6,7 @@
  */
 import {statSync} from 'node:fs';
 import {leadMembers,leadAssignments,viewersDocument,writeAtomic} from './access.mjs';
-import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
+import {clearMovedQuotas,quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
@@ -50,6 +50,12 @@ export function monthQuotas({org,state,records,now,owner=null}){
  * @returns {{stopped:number,queued:number,skipped:string[]}} People stopped, reminders queued and accounts the stop list leaves out because the gateway would refuse them.
  */
 export function quotaTick({config,org,state,records,enforced,now}){
+ // People who changed groups lose the quota their old lead gave them first, so this minute's numbers already show it.
+ const listed=new Set((org.current()?.members??[]).map(member=>member.id));
+ if(listed.size){
+  const groups=new Map([...currentLeads({org,state})].filter(([lead])=>lead!==config.roles.owner).map(([lead,members])=>[lead,new Set([lead,...members.keys()])]));
+  clearMovedQuotas(state,{groups,listed,now});
+ }
  const {states,quotas,unallocated}=monthQuotas({org,state,records,now,owner:config.roles.owner});
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});

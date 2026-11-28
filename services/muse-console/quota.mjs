@@ -88,6 +88,28 @@ export function setGroupQuota(db,{lead,fen,actor,now}){
  return true;
 }
 
+/** The actor recorded for changes the console makes by itself. */
+export const SYSTEM_ACTOR='system';
+
+/**
+ * Clear the quotas a lead gave to people who are no longer in that lead's group (owner 11-29: 换组 clears the quota
+ * and its amount goes back to the old group; the new lead gives a new one). A person the organization copy does not
+ * list is left alone, so a copy that has not loaded yet clears nothing.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{groups:Map<string,Set<string>>,listed:Set<string>,now:number}} input Each group by lead (the lead included), the accounts the organization copy lists, and the time.
+ * @returns {string[]} The accounts whose quota was cleared.
+ */
+export function clearMovedQuotas(db,{groups,listed,now}){
+ const cleared=[];
+ for(const row of db.prepare('SELECT account,monthly_fen,group_lead FROM quotas WHERE group_lead IS NOT NULL').all()){
+  if(!listed.has(row.account)||groups.get(row.group_lead)?.has(row.account))continue;
+  db.prepare('DELETE FROM quotas WHERE account=? AND group_lead=?').run(row.account,row.group_lead);
+  recordChange(db,{at:now,actor:SYSTEM_ACTOR,kind:'quota',subject:row.account,before:{fen:Number(row.monthly_fen),group:row.group_lead},after:null});
+  cleared.push(row.account);
+ }
+ return cleared;
+}
+
 /**
  * Each group's monthly amount and what its lead has shared out of it.
  * @param {import('node:sqlite').DatabaseSync} db State database.

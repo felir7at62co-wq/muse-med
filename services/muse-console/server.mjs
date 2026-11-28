@@ -252,12 +252,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
   const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
-   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice});
+   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
+    +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
   send(res,code,layout({active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
-  if(ctx.scope.role!=='lead'||manages(ctx.scope))throw status('forbidden',403);
+  // Any group's lead, an administrator who leads one included; the owner leads no group.
+  if(!groupsOf(ctx).members.has(ctx.me.id))throw status('forbidden',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const lead=ctx.me.id,group=groupsOf(ctx).members.get(lead)??new Set([lead]);
   const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));

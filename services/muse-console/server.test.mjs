@@ -571,6 +571,39 @@ test('two levels: administrators give a group its amount, the lead shares it out
  }finally{await app.close();}
 });
 
+test('a person who changes groups loses the share their old lead gave, and an administrator who leads a group shares it out as its lead',async()=>{
+ const app=await serve();
+ try{
+  // 组长乙 (u2) leads 一组 with 丙 (u3); the administrator 管理员甲 (u1) also leads 二组, where 丁 (u4) is.
+  assert.equal((await app.post('adm','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100',pool_u1:'60'})).status,303);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'50'})).status,303);
+  const admin=await (await app.get('adm','/console/quota')).text();
+  assert.match(admin,/我带的组：/,'the administrator sees their own group\'s form');assert.match(admin,/name="q_u4"/);assert.doesNotMatch(admin,/name="q_u3"/,'only their own group');
+  assert.equal((await app.post('adm','/console/quota/members',{q_u4:'40'})).status,303);
+  assert.deepEqual({...app.state.prepare("SELECT monthly_fen,group_lead FROM quotas WHERE account='u4'").get()},{monthly_fen:4000,group_lead:'u1'});
+  assert.equal((await app.post('adm','/console/quota/members',{q_u3:'10'})).status,403,'not another group\'s people');
+  assert.equal((await app.post('own','/console/quota/members',{q_u3:'10'})).status,403,'the owner leads no group');
+  assert.doesNotMatch(await (await app.get('own','/console/quota')).text(),/我带的组：/);
+  // 丙 moves to 二组: 乙's share is cleared and goes back to 一组; in 二组 nobody has given 丙 one yet.
+  const moved=structuredClone(app.org.current());
+  moved.members.find(member=>member.id==='u3').departmentPaths=[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]];
+  app.org.update({administrator:true,organization:moved.organization,members:moved.members},Date.now());
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  assert.equal(app.state.prepare("SELECT 1 FROM quotas WHERE account='u3'").get(),undefined);
+  assert.match(await (await app.get('own','/console/quota')).text(),/&lt;丙&gt; 换了组，组长乙组分的 ¥50 退回原组/);
+  assert.match(await (await app.get('own','/console/quota')).text(),/系统<\/span><\/div>/,'the change is the console\'s own');
+  assert.equal(app.state.prepare("SELECT coalesce(sum(monthly_fen),0) given FROM quotas WHERE group_lead='u2'").get().given,0,'the amount is back in 一组');
+  const newGroup=await (await app.get('adm','/console/quota')).text();
+  assert.match(newGroup,/name="q_u3" inputmode="decimal" placeholder="—" value=""/,'二组\'s lead gives 丙 a new share');
+  // A copy without the person clears nothing.
+  setQuota(app.state,{account:'u2',fen:2000,actor:'u2',now:Date.now(),group:'u2'});
+  app.org.update({administrator:true,organization:moved.organization,members:[]},Date.now());
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u2'").get().monthly_fen,2000);
+ }finally{await app.close();}
+});
+
 test('the data board reads the station with the viewer\'s sign-in: trend, our scripts, an opened row\'s 30 days, the reserve, and settings for administrators',async()=>{
  const seen=[],work=(id,title,rank,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[{label:'逆袭'}],metrics:[{key:'heat',label:'热度',value:123456},{key:'fav',label:'收藏',value:9000}],rank,rankChange:null,sourceUrl:'https://example.test/'+id,...extra});
  const dayView=(date,items)=>({platform:'hongguo',board:'热播榜',period:'day',date,start:date,end:date,days:[{date,observedAt:date+'T10:00:00Z'}],previous:{date:'x',observedAt:'x'},items});
