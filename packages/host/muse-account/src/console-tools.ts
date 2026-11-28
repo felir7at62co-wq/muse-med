@@ -22,8 +22,8 @@ import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from
 export const CONSOLE_READ_TOOL = 'muse_console_read'
 export const CONSOLE_CHANGE_TOOL = 'muse_console_change'
 
-/** Who a turn belongs to. */
-export type ConsoleAsker = 'owner' | 'account' | 'elsewhere'
+/** Who a turn belongs to: the person's own typing, this account's Bots and schedules, a chat app, or someone else. */
+export type ConsoleAsker = 'owner' | 'account' | 'chat' | 'elsewhere'
 
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
@@ -88,11 +88,11 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
       if (item.available === false) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'read') return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
+      // Reading is open to the owner, this account's own Bots and schedules, and a chat app's turn — what a chat app
+      // shows is still only what this account may see. Only someone else using this Muse gets nothing.
       const who = whoAsked(exec)
-      if (item.asker === 'owner' && who !== 'owner') {
-        return { state: 'refused', guidance: who === 'unknown'
-          ? '这一项是管理范围的数据，只有本人在 Muse 里亲手问才答。这一轮不是，所以没读。请本人在这里直接问。'
-          : '这一项是管理范围的数据，只有本人在 Muse 里亲手问才答。这一轮不是本人打的字，所以没读。' }
+      if (who === 'elsewhere') {
+        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
       }
       try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
       catch (error) { return failure(error) }
@@ -104,7 +104,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     description: '改网页管理台里的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
       + '每一笔先在卡片上写明要改什么、改前改后、怎么撤回，本人点了才真的改；照一份清单改一两百条也只点一次卡。'
       + '能改的看 abilities 里 kind 是 change 的那些：剧本交稿、改一集、定稿、认领；任务表分派、标签、撤回；意见箱处理、归档；额度；连接器删除。'
-      + '没人看着的轮（聊天软件里别人发的、定时任务、子任务、借这台 Muse 的别人）不弹卡，直接说「要本人在 Muse 里说」，什么都没改。',
+      + '本账号自己的定时任务和 Bot 发起的：没人看着、点不了卡，直接照预演做，回包写明做了什么；要本人点审批卡的那种（额度大额）在定时任务里不做。'
+      + '聊天软件里发起的、以及借这台 Muse 的别人：一律不改，回一句要本人在 Muse 里说。',
     parameters: {
       do: { type: 'string', required: true, description: '能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。' },
       args: { type: 'object', additionalProperties: true, description: '这一项要的参数，比如 {id, status, reply}。' },
@@ -120,17 +121,28 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (item.available === false) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
+      // A change takes the person's own typing, or this account's own Bots and schedules: the owner allowed a schedule
+      // to change what a card would ask, because nobody is watching to answer it. A chat app's turn never changes
+      // anything, and a change the owner must approve on the money card refuses everywhere else.
       const who = whoAsked(exec)
-      if (who !== 'owner') {
-        return { state: 'refused', guidance: who === 'unknown'
-          ? '改管理台只能在卡片上问本人，这一轮问不到本人，' + NOTHING_CHANGED
-          : '改管理台要本人在 Muse 里直接说。这一轮不是本人打的字，' + NOTHING_CHANGED }
+      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
+      if (who === 'elsewhere' || who === 'unknown') {
+        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
       }
-      const gate = ask()
-      if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_CHANGED }
       try {
         // The console reads the entry, checks the arguments and writes the card text; nothing changes yet.
         const prepared = await client.prepare(doName, argsOf(args.args))
+        if (prepared.ownerOnly === true && who !== 'owner') {
+          return { state: 'refused', guidance: '这一笔要本人自己点审批卡（金额大），定时任务里做不了。等本人在 Muse 里说。' + NOTHING_CHANGED }
+        }
+        if (who === 'account') {
+          // Nobody is watching, so there is no card to ask; the console already recorded what this will do.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, guidance: `这是本账号的${'定时任务或 Bot'}发起的，没有人能点卡，所以直接照计划做了：`
+            + `\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
+        }
+        const gate = ask()
+        if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_CHANGED }
         const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })
         if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
         if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_CHANGED }

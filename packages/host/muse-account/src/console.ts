@@ -49,7 +49,7 @@ const abilitiesAnswer = z.object({
 })
 const prepared = z.object({
   state: z.literal('prepared'), token: z.string().min(1).max(200), ability: z.string().max(80),
-  card: text, expiresInMs: z.number().int().positive(),
+  card: text, expiresInMs: z.number().int().positive(), ownerOnly: z.boolean().optional(),
 })
 const committed = z.object({
   state: z.literal('done'), at: z.number(), ability: z.string().max(80), result: z.unknown(),

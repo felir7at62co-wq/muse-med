@@ -44,6 +44,16 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 `generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
 
+### 意见箱命令（跑在一个人自己的电脑上）
+
+`muse-feedback-cli.mjs` 是意见处理员用的命令，跑在主人那台电脑上，用本机已经保存的 Muse 登录（默认 `~/.muse/muse-account/session.json`，也可以 `--session` 或 `$MUSE_SESSION_FILE` 指过去）。登录由命令自己读，令牌不进输出、不进错误、不进结果文件。它能做的只有意见箱：`list`、`get`、`attachment`、`update`（改状态带回复，可顺手归档）、`reply`（只改回复）、`archive`、`restore`，以及按一份清单整批做的 `apply`。不能提交、不能删、不能整包导出。
+
+读走这个接口的 `feedback.list` 和 `feedback.get`，所以看得到什么由管理台按这个账号判断。写是「预演一次、马上执行」：主人授权过这条命令，所以它不弹卡；每一次都由管理台在回环上转给网关时带上 `x-muse-via: muse`，处理历史里显示「经 Muse」。网关对每个账号每分钟最多 12 次写，命令默认每 5 秒一笔，遇到「太频繁」等 60 秒再来。
+
+`apply --decisions <清单.json>` 读 `{batch, items:[{id, revision, status, reply, archive}]}`，每条写一行结果到 `results-<batch>.json`（边做边写，中途停了已经做过的不丢）：`done`、`already`（版本对不上、但现在的样子跟清单要的一样）、`conflict`（带上现在的版本、状态、回复）、`forbidden`、`not_found`、`invalid`、`unknown`（发出去没收到结果，不自动重做）。有没做成的，退出码是 1，看结果文件里每一条的原因。
+
+这个文件在管理台上用不到，发版时跟 `*.test.mjs` 一样删掉，不要放到服务器上。
+
 ## Gateway files
 
 管理台给网关写两个小文件，都是先写临时文件再改名：

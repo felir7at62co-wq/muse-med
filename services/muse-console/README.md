@@ -44,6 +44,16 @@ A person's Muse or another agent reads the same data as JSON under `/console/api
 
 `generations` follows the contract agreed with the generative cards (`state`, `kind`, `from`, `to`, `cursor`, `q`, `who`, `project`, `limit` 1–50). `who` defaults to the viewer and is checked against the viewer's role. Windows over 31 days are cut to 31 days and the answer's `window` says so. A filtered request scans at most 2,000 rows, so a short page with `next` means more may follow. A cursor reused with other filters returns 400 `cursor_mismatch`. Costs are `estimated` until reconciled; unpriced jobs have `fen: null`. Outputs are references only; links are signed by the gateway.
 
+### The inbox command (on one person's own computer)
+
+`muse-feedback-cli.mjs` is what the feedback processor runs on the owner's computer, with the Muse sign-in already saved there (`~/.muse/muse-account/session.json` by default, or `--session` / `$MUSE_SESSION_FILE`). The command reads that sign-in itself: the token never appears in an answer, an error or a results file. It reaches only the inbox — `list`, `get`, `attachment`, `update` (a status with a reply, optionally archiving), `reply` (a reply alone), `archive`, `restore`, and `apply` for a whole decisions file. It cannot submit, delete, or export everything.
+
+Reads go through this interface's `feedback.list` and `feedback.get`, so what it may see is what the console decides for that account. A write prepares once and performs at once: the owner authorised this command, so it asks nothing, and every change is marked 经 Muse in the inbox history because this server adds `x-muse-via: muse` on the loopback hop to the gateway. The gateway allows 12 writes per account per minute; the command leaves five seconds between them and waits a minute when told to slow down.
+
+`apply --decisions <file>` reads `{batch, items:[{id, revision, status, reply, archive}]}` and writes one result per entry to `results-<batch>.json` as it goes, so a run that stops keeps what it did: `done`, `already` (the revision was stale but the entry already reads as the file asked), `conflict` (with the revision, status and reply it has now), `forbidden`, `not_found`, `invalid`, or `unknown` (sent, no answer, never redone automatically). Any entry that did not finish makes the exit code 1.
+
+This file is not used on the server: a release drops it the way it drops `*.test.mjs`.
+
 ## Gateway files
 
 The console writes two small files atomically for the gateway:

@@ -25,6 +25,7 @@ const list: MuseConsoleAbilities = {
     ability({ name: 'usage.overview', kind: 'read', asker: 'owner' }),
     ability({ name: 'feedback.handle', kind: 'change', asker: 'owner', confirm: 'card' }),
     ability({ name: 'feedback.submit', kind: 'read', available: false, reason: '由桌面现有的 muse_feedback_* 工具提供。' }),
+    ability({ name: 'quota.set_person', kind: 'change', asker: 'owner', confirm: 'card' }),
   ],
 }
 
@@ -73,19 +74,21 @@ it('lists what the account may do and says what to do next', async () => {
 })
 
 it('reads a shared ability from a chat app turn', async () => {
-  const { ctx, client } = await setup({ who: 'elsewhere' })
+  const { ctx, client } = await setup({ who: 'chat' })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.list', args: { view: 'table' } }))
   expect(outcome).toContain('done')
   expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' })
 })
 
-it('refuses another person\'s figures unless the person typed it here', async () => {
-  const fromChat = await setup({ who: 'account' })
-  const refused = text(await run(fromChat.ctx, 'muse_console_read', { do: 'usage.overview' }))
+it('lets the person, this account and a chat app read; only someone else gets nothing', async () => {
+  for (const who of ['owner', 'account', 'chat'] as const) {
+    const { ctx } = await setup({ who })
+    expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
+  }
+  const other = await setup({ who: 'elsewhere' })
+  const refused = text(await run(other.ctx, 'muse_console_read', { do: 'usage.overview' }))
   expect(refused).toContain('refused')
-  expect(fromChat.client.ability).not.toHaveBeenCalled()
-  const own = await setup({ who: 'owner' })
-  expect(text(await run(own.ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
+  expect(other.client.ability).not.toHaveBeenCalled()
 })
 
 it('says why an ability is not offered, and refuses a read that should change things', async () => {
@@ -115,14 +118,34 @@ it('changes nothing when the card is declined, and commits nothing', async () =>
   expect(client.commit).not.toHaveBeenCalled()
 })
 
-it('refuses a change from a chat app turn or an account-owned schedule without asking', async () => {
-  for (const who of ['account', 'elsewhere'] as const) {
+it('refuses a change from a chat app turn or someone else, before preparing anything', async () => {
+  for (const who of ['chat', 'elsewhere'] as const) {
     const { ctx, client, ask } = await setup({ who })
     const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
     expect(outcome).toContain('refused')
     expect(ask).not.toHaveBeenCalled()
     expect(client.prepare).not.toHaveBeenCalled()
   }
+})
+
+it('does what a card would ask when this account\'s own schedule asks, and says so', async () => {
+  const { ctx, client, ask } = await setup({ who: 'account' })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('done')
+  expect(outcome).toContain('没有人能点卡')
+  expect(outcome).toContain('管理台里已经记下这一笔')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledWith('plan-1')
+})
+
+it('refuses a change only the person may approve when a schedule asks', async () => {
+  const { ctx, client } = await setup({ who: 'account' })
+  client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',
+    card: '把额度调到 ¥2,000', expiresInMs: 600_000, ownerOnly: true } as never)
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person' }))
+  expect(outcome).toContain('refused')
+  expect(outcome).toContain('审批卡')
+  expect(client.commit).not.toHaveBeenCalled()
 })
 
 it('refuses a change where DS Bot cannot say who asked', async () => {

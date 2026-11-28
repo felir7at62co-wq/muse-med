@@ -186,7 +186,10 @@ export async function answerMuse(ctx,name,body,params=new URLSearchParams()){
    if(ability.kind!=='change')throw fail('invalid');
    const plan=await ability.plan(ctx,body);
    const token=ctx.plans.put(ctx.me.id,plan);
-   return {status:200,value:{state:'prepared',token,ability:ability.name,card:plan.card,expiresInMs:TTL_MS}};
+   // `ownerOnly` marks a change only the person may make: a schedule may not do it, because the approval card cannot
+   // be shown where nobody is watching.
+   return {status:200,value:{state:'prepared',token,ability:ability.name,card:plan.card,expiresInMs:TTL_MS,
+    ...plan.ownerOnly===true?{ownerOnly:true}:{}}};
   }
   if(name==='muse/commit'){
    if(typeof body?.token!=='string'||!body.token)throw fail('invalid');

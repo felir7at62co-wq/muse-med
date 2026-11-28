@@ -76,18 +76,22 @@ const insideAccount = source => source?.kind === 'user' || source?.kind === SOUR
 /**
  * Which turn this is, for tools whose answer depends on who asked.
  *
- * `owner`: the person typed it here in Muse and no chat app also answers through this Bot. `account`: this account's own
- * Bots and schedules, which stay inside the account. `elsewhere`: a chat app, another Bot whose chat a group reaches, or
- * a turn no message asked for. A turn answering a question card is decided by the message that asked it.
+ * `owner`: the person typed it here in Muse. `account`: this account's own Bots and schedules, which stay inside the
+ * account. `chat`: a chat app's turn — the owner's own chats, or a Bot whose chat a group reaches — which may read what
+ * the account may read but never change anything, because someone other than the owner is on the other end. `elsewhere`:
+ * another person using this Muse, or a turn no message asked for. A turn answering a question card is decided by the
+ * message that asked it.
  * @param {object} rt The Bot runtime.
  * @param {object} exec The running tool call.
- * @returns {'owner'|'account'|'elsewhere'} Who this turn belongs to.
+ * @returns {'owner'|'account'|'chat'|'elsewhere'} Who this turn belongs to.
  */
 export function whoAsked(rt, exec) {
   const sessionId = exec.agent?.id
-  if (sessionId !== undefined && rt.imSharesChat?.(sessionId) === true) return 'elsewhere'
+  const shared = sessionId !== undefined && rt.imSharesChat?.(sessionId) === true
   const messages = exec.agent?.session?.deriveMessages?.() ?? []
-  if (askedBy(messages, typedInMuse)) return 'owner'
+  if (!shared && askedBy(messages, typedInMuse)) return 'owner'
+  // A chat app's message carries the prefix of where it came from; the owner's own chat in Muse does not.
+  if (shared || messages.some(message => message?.role === 'user' && viaOf(message.source) !== undefined)) return 'chat'
   return askedBy(messages, insideAccount) ? 'account' : 'elsewhere'
 }
 
