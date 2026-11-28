@@ -9,7 +9,7 @@ import {randomBytes} from 'node:crypto';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {docxText,scriptText,splitEpisodes,planEpisodes,unreadableReason,episodeNumber,ScriptTextError} from './script-text.mjs';
-import {createShellImport,openShellImportDb,openDramaSpendDb,titleKey,groupSpendRows,cleanImportRoot,main,SHELL_IMPORT_RULES} from './shell-import.mjs';
+import {createShellImport,openShellImportDb,openDramaSpendDb,titleKey,groupSpendRows,reasonKind,cleanImportRoot,main,SHELL_IMPORT_RULES} from './shell-import.mjs';
 
 const OWNER='0123456789abcdef';
 
@@ -323,4 +323,15 @@ test('a database written under other rules forgets its matches, checks and hashe
  assert.equal((await job.run()).imported,2,'rewritten under the new rules');
  const again=await openShellImportDb(dir);
  try{assert.ok(again.prepare('SELECT COUNT(*) AS n FROM shell_imports').get().n>0,'same rules: nothing forgotten');}finally{again.close();}
+});
+
+test('a run logs its skips counted by reason, without titles or numbers',async t=>{
+ const f=await setup(t),lines=[];
+ const job=f.another({log:line=>lines.push(line)});
+ await job.run();
+ assert.deepEqual(lines.filter(line=>line.startsWith('skipped by reason: ')),['skipped by reason: {"剧壳里有 N 部叫「…」的剧":1,"剧壳里没有剧本文件":1}']);
+ f.advance(4*3600000);lines.length=0;
+ await job.run();
+ assert.deepEqual(lines.filter(line=>line.startsWith('skipped by reason: ')),['skipped by reason: {"剧壳里有 N 部叫「…」的剧":1,"剧壳里没有剧本文件":1}'],'cached skips keep their reason');
+ assert.equal(reasonKind('第 2、3 等集有不止一个不同的剧本文件'),'第 N集有不止一个不同的剧本文件');
 });

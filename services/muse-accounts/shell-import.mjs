@@ -46,6 +46,11 @@ export function safeName(text){
 }
 
 const beijingDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
+/** A skip reason without the titles, file names and numbers it names, so a run's skips can be counted by kind.
+ * @param {string} reason Fixed Chinese reason.
+ * @returns {string} The reason with each 「…」 kept empty and each number written as N.
+ */
+export const reasonKind=reason=>String(reason).replace(/「[^」]*」/g,'「…」').replace(/\d+(?:、\d+)*(?: 等)?/g,'N');
 // The console takes `说明.json` text without control characters, 1 to 200 characters long.
 const infoText=value=>String(value??'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,MAX_INFO_TEXT);
 
@@ -274,7 +279,8 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    const state=store.state(account,connector).state;
    if(state!=='ready')return finish('not-ready:'+connector+':'+state);
   }
-  const counts={considered:0,imported:0,unchanged:0,skipped:0};
+  const counts={considered:0,imported:0,unchanged:0,skipped:0},kinds=new Map();
+  const skipped=reason=>{counts.skipped++;const kind=reasonKind(reason??'');kinds.set(kind,(kinds.get(kind)??0)+1);};
   try{
    const to=beijingDay(started-DAY_MS);
    const spend=await call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
@@ -288,9 +294,9 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
     try{found=await match(group);}
     catch(error){
      if(error instanceof Expired)throw error;
-     counts.skipped++;skip(group.drama,group.online,'搜索剧壳失败');log(`search failed for one drama: ${String(error?.message??error).slice(0,120)}`);continue;
+     skipped('搜索剧壳失败');skip(group.drama,group.online,'搜索剧壳失败');log(`search failed for one drama: ${String(error?.message??error).slice(0,120)}`);continue;
     }
-    if(found.reason){counts.skipped++;if(found.fresh)skip(group.drama,group.online,found.reason);continue;}
+    if(found.reason){skipped(found.reason);if(found.fresh)skip(group.drama,group.online,found.reason);continue;}
     matched.push({group,found});
     await sleep(pauseMs);
    }
@@ -298,24 +304,26 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    for(const item of matched)claims.set(item.found.id,[...claims.get(item.found.id)??[],item]);
    for(const {group,found} of matched){
     const claimants=claims.get(found.id);
-    if(claimants.length>1){counts.skipped++;if(claimants.some(item=>item.found.fresh))skip(group.drama,group.online,`剧壳里的同一部剧同时对上了 ${claimants.length} 个剧目`);continue;}
+    if(claimants.length>1){const reason=`剧壳里的同一部剧同时对上了 ${claimants.length} 个剧目`;skipped(reason);if(claimants.some(item=>item.found.fresh))skip(group.drama,group.online,reason);continue;}
     const checked=db.prepare('SELECT checked_at,skipped FROM shell_checks WHERE shell_id=?').get(found.id);
-    if(checked&&now()-checked.checked_at<recheckMs){if(checked.skipped)counts.skipped++;else counts.unchanged++;continue;}
+    if(checked&&now()-checked.checked_at<recheckMs){if(checked.skipped)skipped(checked.skipped);else counts.unchanged++;continue;}
     const check=skipped=>db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped) VALUES(?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped').run(found.id,now(),skipped);
     try{
      const result=await importOne(group,found,to);
      check(result.skipped??null);
-     if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else{counts.skipped++;skip(group.drama,group.online,result.skipped);}
+     if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else{skipped(result.skipped);skip(group.drama,group.online,result.skipped);}
     }catch(error){
      if(error instanceof Expired)throw error;
-     counts.skipped++;
+     const reason=error instanceof ScriptTextError?error.reason:'取剧本失败';
+     skipped(reason);
      // An unreadable file stays unreadable until it changes, so it waits for the daily check; a failed download is tried next run.
-     if(error instanceof ScriptTextError&&error.reason!=='下载失败'){check(error.reason);skip(group.drama,group.online,error.reason);}
-     else skip(group.drama,group.online,error instanceof ScriptTextError?error.reason:'取剧本失败');
+     if(error instanceof ScriptTextError&&error.reason!=='下载失败')check(reason);
+     skip(group.drama,group.online,reason);
     }
     await sleep(pauseMs);
    }
    log(`run done: ${counts.considered} over threshold, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped`);
+   if(kinds.size)log('skipped by reason: '+JSON.stringify(Object.fromEntries([...kinds].sort((a,b)=>b[1]-a[1]))));
    return finish('ok',counts);
   }catch(error){
    if(error instanceof Expired)return finish('expired:'+error.message,counts);
