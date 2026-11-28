@@ -11,11 +11,20 @@ import { deletionTasks } from './storyboard-delete-tasks.ts'
 import type { DeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
 
 type Row = Record<string, unknown>
+/** Provider statuses that mean a generation is still moving, as the video write path reads them. */
+const ACTIVE_STATUSES: readonly string[] = ['submit', 'submitted', 'pending', 'queued', 'running', 'processing', 'waiting']
+/** Provider statuses that end a generation, as the video readback path classifies them. */
+const TERMINAL_STATUSES: readonly string[] = [...SUCCESS_STATUSES, ...FAILED_STATUSES]
 /** One task state as the preview shows it: identity, status and current result identity. */
 interface TaskEvidence {
   id: number | string | null
   status: string
   result_id: number | string | null
+}
+/** A task state whose provider status is neither terminal nor a known in-progress state. */
+interface UnverifiedTask {
+  id: number | string | null
+  status: string
 }
 interface Target {
   storyboard_id: number
@@ -27,6 +36,7 @@ interface Target {
   material_count: number | null
   tasks: TaskEvidence[]
   active_generation: boolean
+  unverified_generation: UnverifiedTask[]
   has_generated_media: boolean
 }
 interface Plan {
@@ -72,16 +82,31 @@ function taskIdentity(task: Row): number | string | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
+/** Read the newest result entry of one task state; an unreadable entry is absent. */
+function currentResult(task: Row): Row | undefined {
+  const results = task.resultList
+  if (!Array.isArray(results) || results.length === 0) return undefined
+  const current: unknown = results[0]
+  return current && typeof current === 'object' && !Array.isArray(current) ? current as Row : undefined
+}
 /** Read the current result entry's id; rotating media URLs do not change the result. */
 function resultIdentity(task: Row): number | string | null {
-  const results = task.resultList
-  if (!Array.isArray(results) || results.length === 0) return null
-  const current: unknown = results[0]
-  if (!current || typeof current !== 'object' || Array.isArray(current)) return null
-  const entry = current as Row
-  const value = entry.firstResultId ?? entry.lastResultId
+  const entry = currentResult(task)
+  const value = entry?.firstResultId ?? entry?.lastResultId
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
   return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+/**
+ * Read the status one task state reports: its own field, or the newest result entry
+ * when the row is silent. An unreadable entry yields an empty status, not a guess.
+ */
+function taskStatus(task: Row): string {
+  const listed = taskStatusOf(task)
+  if (listed) return listed
+  const entry = currentResult(task)
+  if (entry === undefined) return ''
+  const status = entry.resultStatus ?? entry.lastResultStatus
+  return typeof status === 'string' && status.trim() ? status.trim().toLowerCase() : ''
 }
 /** Every parent task and its embedded children, each as one row. */
 function taskStates(tasks: Row[]): Row[] {
@@ -99,11 +124,21 @@ function taskStates(tasks: Row[]): Row[] {
 function taskEvidence(tasks: Row[]): TaskEvidence[] {
   const unique = new Map<string, TaskEvidence>()
   for (const task of tasks) {
-    const evidence: TaskEvidence = { id: taskIdentity(task), status: taskStatusOf(task), result_id: resultIdentity(task) }
+    const evidence: TaskEvidence = { id: taskIdentity(task), status: taskStatus(task), result_id: resultIdentity(task) }
     unique.set(stableJson(evidence), evidence)
   }
   return [...unique.values()].sort((left, right) => compareIdentity(left.id, right.id)
     || compareText(left.status, right.status) || compareIdentity(left.result_id, right.result_id))
+}
+/** Every task state whose status is neither terminal nor a known in-progress state. */
+function unverifiedGeneration(evidence: TaskEvidence[]): UnverifiedTask[] {
+  const unique = new Map<string, UnverifiedTask>()
+  for (const task of evidence) {
+    if (TERMINAL_STATUSES.includes(task.status) || ACTIVE_STATUSES.includes(task.status)) continue
+    const unverified: UnverifiedTask = { id: task.id, status: task.status }
+    unique.set(stableJson(unverified), unverified)
+  }
+  return [...unique.values()]
 }
 /** Order provider identities numerically, then by text, with an absent identity last. */
 function compareIdentity(left: number | string | null, right: number | string | null): number {
@@ -115,17 +150,24 @@ function compareIdentity(left: number | string | null, right: number | string | 
   return typeof left === 'number' ? -1 : 1
 }
 function compareText(left: string, right: string): number { return left < right ? -1 : left > right ? 1 : 0 }
+/** Read one persisted provider identity; the prepared file is a durable, hand-editable boundary. */
+function parseIdentity(value: unknown, name: string): number | string | null {
+  if (value === null) return null
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return value
+  if (typeof value === 'string' && value.trim()) return value
+  return fail(`Invalid inspected task ${name}`)
+}
 /** Read one persisted task entry; the prepared file is a durable, hand-editable boundary. */
 function parseTaskEvidence(value: unknown): TaskEvidence {
   const task = row(value)
   if (typeof task.status !== 'string') fail('Invalid inspected task evidence')
-  const identity = (field: unknown, name: string): number | string | null => {
-    if (field === null) return null
-    if (typeof field === 'number' && Number.isSafeInteger(field)) return field
-    if (typeof field === 'string' && field.trim()) return field
-    return fail(`Invalid inspected task ${name}`)
-  }
-  return { id: identity(task.id, 'id'), status: task.status, result_id: identity(task.result_id, 'result identity') }
+  return { id: parseIdentity(task.id, 'id'), status: task.status, result_id: parseIdentity(task.result_id, 'result identity') }
+}
+/** Read one persisted unverified task state; the prepared file is a durable, hand-editable boundary. */
+function parseUnverifiedTask(value: unknown): UnverifiedTask {
+  const task = row(value)
+  if (typeof task.status !== 'string') fail('Invalid inspected task status')
+  return { id: parseIdentity(task.id, 'id'), status: task.status }
 }
 async function readBoard(client: JubianClient, scriptId: number, id: number): Promise<Row | null> {
   const data = (await client.request({ method: 'GET', path: `/aigc/storyboard/${id}` })).data
@@ -141,14 +183,13 @@ async function inspect(client: JubianClient, scriptId: number, id: number, taskS
   const configValue = parsed(board.modelConfig)
   const config = configValue && typeof configValue === 'object' && !Array.isArray(configValue) ? row(configValue) : {}
   const materials = parsed(board.storyboardMaterialList)
-  const terminal = [...SUCCESS_STATUSES, ...FAILED_STATUSES] as readonly string[]
-  const states = taskStates(tasks)
-  const evidence = taskEvidence(states)
+  const evidence = taskEvidence(taskStates(tasks))
   return { storyboard_id: id, snapshot_hash: stableSha256({ board: cardContent(board), tasks: evidence }),
     name: board.storyboardName ?? null, episode_id: board.episodeId ?? null,
     duration: config.duration ?? null, prompt: config.prompt ?? null,
     material_count: Array.isArray(materials) ? materials.length : materials === null || materials === undefined ? 0 : null,
-    tasks: evidence, active_generation: states.some(task => !terminal.includes(taskStatusOf(task))),
+    tasks: evidence, active_generation: evidence.some(task => ACTIVE_STATUSES.includes(task.status)),
+    unverified_generation: unverifiedGeneration(evidence),
     has_generated_media: tasks.length > 0 || ['resultVideoUrl', 'videoUrl', 'tosVideoUrl'].some(key => Boolean(board[key])) }
 }
 function destination(root: string, fingerprint: string): string { return join(root, 'video_tasks', `${fingerprint}.storyboard-delete.prepared.json`) }
@@ -178,11 +219,13 @@ function parsePlan(value: unknown, maxItems: number): Plan {
     targets: targets.map((raw) => {
       const target = row(raw)
       if (typeof target.snapshot_hash !== 'string' || !Array.isArray(target.tasks)
+        || !Array.isArray(target.unverified_generation)
         || typeof target.active_generation !== 'boolean' || typeof target.has_generated_media !== 'boolean') fail('Invalid inspected target')
       return { storyboard_id: positiveInteger(target.storyboard_id), snapshot_hash: target.snapshot_hash,
         name: target.name, episode_id: target.episode_id, duration: target.duration, prompt: target.prompt,
         material_count: typeof target.material_count === 'number' ? target.material_count : null,
         tasks: target.tasks.map(parseTaskEvidence), active_generation: target.active_generation,
+        unverified_generation: target.unverified_generation.map(parseUnverifiedTask),
         has_generated_media: target.has_generated_media }
     }) }
   const fingerprint = digest(plan)
@@ -267,6 +310,11 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     const live = await inspect(client, scriptId, target.storyboard_id, taskScan)
     if (stableSha256(live) !== stableSha256(target)) fail(`Stale deletion preview: card ${target.storyboard_id} changed; inspect again`)
     if (live.active_generation) invalid(`Card ${target.storyboard_id} has active generation; wait for completion and inspect again`)
+    if (live.unverified_generation.length) {
+      const states = live.unverified_generation
+        .map(task => `task ${task.id === null ? 'unknown' : String(task.id)} (provider status "${task.status}")`).join(', ')
+      invalid(`Card ${target.storyboard_id} generation is unverified for ${states}; inspect again once the provider reports a known status`)
+    }
     if (live.has_generated_media && !plan.include_generated_media) invalid('关联生成媒体未获得删除授权：preview 必须明确 include_generated_media 后重新检查')
   }
   const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId, requestSha256: `sha256:${key}` })

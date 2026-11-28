@@ -137,11 +137,64 @@ it.each(['resultVideoUrl', 'videoUrl', 'tosVideoUrl'])('requires media authoriza
   await expect(apply(plan)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
 })
 
-it.each(['running', 'queued', '', 'new-provider-state'])('refuses a terminal parent whose child state is %j', async (taskStatus) => {
+it.each(['running', 'queued', 'submit', 'waiting'])('refuses a terminal parent whose child state is %j', async (taskStatus) => {
   linked = [{ id: 77, taskStatus: 'succeeded', subTaskList: [{ id: 78, taskStatus }] }]
   const plan = await preview({ include_generated_media: true })
   expect(plan).toMatchObject({ targets: [{ active_generation: true }, { active_generation: true }] })
   await expect(apply(plan)).rejects.toThrow('active generation')
+  expect(deletes).toEqual([])
+})
+
+it.each(['', 'new-provider-state'])('reports an unreadable child state %j as unverified', async (taskStatus) => {
+  linked = [{ id: 77, taskStatus: 'succeeded', subTaskList: [{ id: 78, taskStatus }] }]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [
+    { active_generation: false, unverified_generation: [{ id: 78, status: taskStatus }] },
+    { active_generation: false, unverified_generation: [{ id: 78, status: taskStatus }] },
+  ] })
+  await expect(apply(plan)).rejects.toThrow('unverified')
+  expect(deletes).toEqual([])
+})
+
+it.each([
+  { label: 'resultStatus', resultList: [{ resultStatus: 'running' }] },
+  { label: 'lastResultStatus', resultList: [{ taskType: 20, lastResultStatus: 'queued' }] },
+])('reads a silent child status from its newest result entry ($label)', async ({ resultList }) => {
+  linked = [{ id: 77, taskStatus: 'succeeded', subTaskList: [{ id: 78, resultList }] }]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [{ active_generation: true }, { active_generation: true }] })
+  await expect(apply(plan)).rejects.toThrow('active generation')
+  expect(deletes).toEqual([])
+})
+
+it('reads a silent parent status from its own current result entry', async () => {
+  linked = [{ id: 77, resultList: [{ resultStatus: 'running' }] }]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [{ active_generation: true }, { active_generation: true }] })
+  await expect(apply(plan)).rejects.toThrow('active generation')
+  expect(deletes).toEqual([])
+})
+
+it('deletes a card whose silent child status is a successful result', async () => {
+  linked = [{ id: 77, taskStatus: 'succeeded', subTaskList: [{ id: 78, resultList: [{ resultStatus: 'succeeded' }] }] }]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [{ active_generation: false,
+    unverified_generation: [] }, { active_generation: false }] })
+  expect(await apply(plan)).toMatchObject({ status: 'deleted' })
+})
+
+it('names the task and provider status when a generation status is unverified', async () => {
+  linked = [{ id: 77, resultList: [{ resultStatus: 'new-provider-state', lastTosVideoUrl: 'https://private.example/leak.mp4' }] }]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [
+    { active_generation: false, unverified_generation: [{ id: 77, status: 'new-provider-state' }] },
+    { active_generation: false, unverified_generation: [{ id: 77, status: 'new-provider-state' }] },
+  ] })
+  const failure = await apply(plan).then(() => undefined, (error: unknown) => error instanceof Error ? error.message : '')
+  expect(failure).toContain('unverified')
+  expect(failure).toContain('task 77')
+  expect(failure).toContain('new-provider-state')
+  expect(failure).not.toContain('private.example')
   expect(deletes).toEqual([])
 })
 
@@ -172,7 +225,7 @@ it.each([
 
 it.each([
   { snapshot_hash: 7 }, { tasks: 'unreadable' }, { active_generation: null }, { has_generated_media: null },
-  { tasks: [false] }, { storyboard_id: 0 },
+  { tasks: [false] }, { storyboard_id: 0 }, { unverified_generation: 'unknown' }, { unverified_generation: [false] },
 ])('refuses corrupted persisted inspected targets: %j', async (change) => {
   const plan = await preview()
   const targets = plan.targets as Record<string, unknown>[]
