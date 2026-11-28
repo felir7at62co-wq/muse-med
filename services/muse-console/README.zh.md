@@ -31,7 +31,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 ## Muse interface
 
-一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`、`connector-calls`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口不改任何数据。`script` 每次最多给 20 集。
+一个人的 Muse 或别的 agent 从 `/console/api/` 读同一份数据（JSON）：`usage`、`person`、`records`、`generations`、`quota`、`people`、`systems`、`scripts`、`script`、`connector-calls`。每次请求在 `x-muse-account-token` 里带这个人自己的账号令牌，拿到的跟他在浏览器里看到的一样。不认 cookie，带 `Origin` 的请求拒绝，每个账号每分钟最多 60 次。这个接口除了 `POST /console/api/scripts` 都不改数据。Muse 用这一个交剧本，JSON 里写：`title`；`kind`，取 transcribe、swap、adapt、refine、original 之一；可选的 `drama`（title、platform、workId）；`parent`（scriptId、version）；要给已有剧本加一版时写 `scriptId`；`scope`，取 whole 或 episodes；`bot`；`episodes`。它只新加剧本或新加一版，同时记下出处：谁、哪个组、原剧、上一份；没给 parent 时，按 `drama.workId` 推断。它不删任何东西。`script` 每次最多给 20 集。
 
 `generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
 

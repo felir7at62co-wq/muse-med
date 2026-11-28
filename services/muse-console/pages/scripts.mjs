@@ -22,7 +22,7 @@ const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],checking:['
 // Each platform keeps one tint so a list reads at a glance.
 const PLATFORMS={hongguo:['red','红果'],douyin:['teal','抖音'],fanqie:['orange','番茄'],qimao:['blue','七猫'],lvpaopao:['green','绿泡泡']};
 const platformChip=platform=>platform?chip(...(PLATFORMS[platform]??['gray',platform])):'';
-const officialChip=kind=>kind==='official'?chip('green','正版'):'';
+const officialChip=kind=>kind==='shell'?chip('green','正版'):'';
 const yuanText=value=>'¥'+Number(value).toLocaleString('zh-CN',{maximumFractionDigits:0});
 const WARN='<path d="M8 2.2 14.3 13H1.7zM8 6.5v3.2M8 11.4h.01"></path>';
 // How a version came in; the cloud library copy is the usual way and gets no word.
@@ -82,8 +82,8 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
  // Each episode opens in place; the full text is in the page, so reading needs no script.
  const lines=episodes.map(episode=>`<details class="ep" id="e${episode.order}"><summary class="row eps hov"><span class="num">${number(episode.order)}</span><span class="two"><b>${escape(episode.title)}</b><span class="pv">${escape([...episode.content].slice(0,80).join('').replace(/\s+/g,' '))}</span></span><span class="num off">${number([...episode.content].length)}</span></summary><div class="text">${escape(episode.content)}</div></details>`);
  const all=script.episodes_total||script.episodes;
- const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${originFacts(script.origin,script.title)}${script.kind!=='official'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
- const transcriptions=script.kind==='official'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
+ const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
+ const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 <a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${facts}

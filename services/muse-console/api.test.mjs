@@ -49,7 +49,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
- return {api,records,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {api,origin,records,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
@@ -164,5 +164,35 @@ test('chat is counted in tokens, never money; money and quota are paid generatio
   assert.equal(person.totals.languageFen,undefined);assert.ok('tokens' in person.totals);
   const records=await (await app.api('tok-own','records')).json();
   assert.ok(records.rows.every(row=>row.yuan===null),'record rows carry no money');
+ }finally{await app.close();}
+});
+
+test('Muse hands in scripts with their provenance; parents are taken from the drama when the tool has none',async()=>{
+ const app=await serve({scriptsDepartments:['d1']});
+ const post=(token,body,headers={})=>fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json',...token?{'x-muse-account-token':token}:{},...headers},body:typeof body==='string'?body:JSON.stringify(body)});
+ const episodes=[{order:1,content:'第一集正文'}];
+ try{
+  assert.equal((await post(null,{})).status,401);
+  assert.equal((await post('tok-c',{},{origin:'https://evil.test'})).status,403);
+  assert.equal((await post('tok-d',{title:'x',kind:'original',episodes})).status,403,'only people who may read the library hand in');
+  assert.equal((await post('tok-c','not json')).status,400);
+  assert.equal((await post('tok-c',{title:'x',kind:'shell',episodes})).status,400,'剧壳导入 comes only from the import folder');
+  assert.equal((await post('tok-c',{title:'x',kind:'refine',episodes:[]})).status,400);
+  const first=await post('tok-c',{title:'盛夏芬德拉',kind:'transcribe',bot:'转写1',drama:{title:'盛夏芬德拉',workId:'hongguo:77'},episodes});
+  assert.equal(first.status,201);
+  const base=(await first.json()).script;
+  const refine=await (await post('tok-c',{title:'盛夏芬德拉 精修',kind:'refine',scope:'episodes',bot:'Muse',drama:{workId:'hongguo:77'},episodes})).json();
+  assert.deepEqual(refine.script.parent,{scriptId:base.id,version:1,inferred:true});
+  const one=await (await app.api('tok-c','script?id='+refine.script.id)).json();
+  assert.equal(one.provenance.made_by_account,'u3');assert.equal(one.provenance.made_by_bot,'Muse');assert.equal(one.provenance.group_name,'一组');
+  assert.equal(one.provenance.episodes_scope,'episodes');assert.equal(one.provenance.state,'known');assert.equal(one.provenance.drama_platform,'hongguo');
+  assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
+  const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
+  assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
+  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'x',kind:'refine',episodes})).status,403,'only the maker or an administrator adds versions');
+  assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
+  assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
+  const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
+  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).provenance.state,'known','an original script needs no drama');
  }finally{await app.close();}
 });

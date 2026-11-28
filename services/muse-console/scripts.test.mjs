@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {parseInfo,parseReadme,parseShellInfo,dramaKey,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
+import {parseInfo,parseReadme,parseShellInfo,dramaKey,provenanceOf,setOrigin,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -205,20 +205,20 @@ test('an imported official script comes first and gathers the transcriptions of 
   const shell=createFolderLibrary({root:shellRoot,shell:true});
   assert.equal(syncFolders({state:db,library:shell,addVersion,shell:true}).read,1,'only folders with a valid 说明.json, never hidden ones');
   const official=db.prepare("SELECT * FROM scripts WHERE script_key='shell:shell-77'").get();
-  assert.equal(official.kind,'official');assert.ok(official.chars>200*1024/3,'an unsplit script over 200 KB is read whole');
+  assert.equal(official.kind,'shell');assert.ok(official.chars>200*1024/3,'an unsplit script over 200 KB is read whole');
   const listed=listScripts(db,{}).rows;
   assert.deepEqual(listed.map(row=>row.title),['盛夏芬德拉','另一部'],'official first; its transcription is left out of the list');
   assert.equal(listScripts(db,{all:true}).rows.length,3);
   const one=getScript(db,official.id);
   assert.deepEqual(one.related.map(item=>item.title),['盛夏芬德拉']);assert.equal(one.script.origin.shellId,'shell-77');
-  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind!=='official'&&row.title==='盛夏芬德拉');
+  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind!=='shell'&&row.title==='盛夏芬德拉');
   assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[official.id]);
   const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],related:one.related});
   assert.match(page,/正版/);assert.match(page,/累计消耗 <b>¥612,346<\/b> · 截至 2026-11-27/);assert.match(page,/未分集/);assert.match(page,/转写版/);
   assert.ok(page.includes('/console/scripts/'+transcription.id));assert.match(page,/剧目 <b>《盛夏 芬德拉》<\/b>/,'剧目 written differently from the title is shown');assert.doesNotMatch(page,/上线剧名 <b>/,'上线剧名 equal to the title is not repeated');
   rmSync(join(shellRoot,'任意名字'),{recursive:true});mkdirSync(join(shellRoot,'改了名'));writeFileSync(join(shellRoot,'改了名','说明.json'),JSON.stringify({...SHELL,spendYuan:700000}));writeFileSync(join(shellRoot,'改了名','第001集.md'),'新的正版');
   syncFolders({state:db,library:createFolderLibrary({root:shellRoot,shell:true}),addVersion,shell:true});
-  assert.equal(db.prepare("SELECT count(*) n FROM scripts WHERE kind='official'").get().n,1,'the same shellId in another folder is the same script');
+  assert.equal(db.prepare("SELECT count(*) n FROM scripts WHERE kind='shell'").get().n,1,'the same shellId in another folder is the same script');
   assert.equal(db.prepare("SELECT current_version v FROM scripts WHERE script_key='shell:shell-77'").get().v,2);
  }finally{db.close();for(const path of [dir,shellRoot,root])rmSync(path,{recursive:true,force:true});}
 });
@@ -230,5 +230,19 @@ test('an unchanged library is not read again on the next pass',()=>{
   utimesSync(join(root,'甲','第1集.md'),new Date(1_700_000_000_123.7),new Date(1_700_000_000_123.7));
   assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,1);
   assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,0,'a fractional file time does not count as a change');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('the folder sync records where a transcription came from; a script with nothing known is 出处不明',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),README);writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'一');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion,now:5});
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='folder:盛夏芬德拉'").get().id;
+  const {origin}=provenanceOf(db,id);
+  assert.deepEqual([origin.drama_work_id,origin.drama_platform,origin.made_by_bot,origin.state],['hongguo:7550544718799588376','hongguo','转写1','known']);
+  assert.equal(db.prepare('SELECT kind FROM scripts WHERE id=?').get(id).kind,'transcribe');
+  const bare=addVersion(db,{scriptKey:'x',meta:{title:'无名'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1});
+  assert.equal(setOrigin(db,bare.id,{},6).state,'unknown');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
 });

@@ -1,8 +1,9 @@
 /**
- * Read-only JSON twins of the console pages, for a person's Muse and other agents.
+ * JSON twins of the console pages, for a person's Muse and other agents.
  *
  * The caller sends that person's own Muse account token; the gateway says who it is and the console applies the same
- * role rule as the pages (access.mjs), so an agent sees exactly what its person sees. Nothing here changes data.
+ * role rule as the pages (access.mjs), so an agent sees exactly what its person sees. Everything is read-only except
+ * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes.
  * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it.
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
  * returned at most 20 episodes per request.
@@ -10,7 +11,7 @@
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
-import {listScripts,scriptStats,getScript,getEpisodes} from './scripts.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,handIn} from './scripts.mjs';
 import {serviceStates} from './status.mjs';
 
 const VERSION=2;
@@ -64,7 +65,7 @@ const answers={
   const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
   const {script_key,source_ref,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:shown,versions:found.versions,related:found.related,episodes};
+  return {script:shown,versions:found.versions,related:found.related,provenance:found.provenance,lineage:found.lineage,episodes};
  },
 };
 
@@ -79,7 +80,8 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  const send=(status,value,extra={})=>{res.writeHead(status,{...headers,'content-type':'application/json; charset=utf-8',...extra});res.end(JSON.stringify(value));};
  const name=path.slice(1);
  if(!Object.hasOwn(answers,name)){send(404,{error:'not_found'});return;}
- if(req.method!=='GET'){send(405,{error:'method_not_allowed'},{allow:'GET'});return;}
+ const posting=req.method==='POST'&&name==='scripts';
+ if(req.method!=='GET'&&!posting){send(405,{error:'method_not_allowed'},{allow:name==='scripts'?'GET, POST':'GET'});return;}
  if(req.headers.origin!==undefined){send(403,{error:'origin_refused'});return;}
  const token=req.headers['x-muse-account-token'];
  if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
@@ -88,12 +90,28 @@ export async function answerApi(req,res,{path,params,deps,headers}){
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
   if(!allow(deps,viewer.account.id)){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const ctx={...contextOf(viewer,deps),params};
+  if(posting){
+   // Muse hands in a script: only people who may read the library, JSON only, at most 8 MB.
+   if(!ctx.readsScripts)throw Object.assign(Error('forbidden'),{status:403});
+   if(!/^application\/json\b/i.test(req.headers['content-type']??''))throw Object.assign(Error('json_required'),{status:400});
+   const body=await readJson(req,HAND_IN_MAX);
+   const stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now});
+   send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
+  }
   send(200,{version:VERSION,at:ctx.now,...await answers[name](ctx)});
  }catch(error){
   const status=error?.status;
-  if(!res.headersSent)send([400,403,404].includes(status)?status:status===502?502:500,{error:[400,403,404].includes(status)?String(error.message):status===502?'gateway_unavailable':'unavailable'});
-  if(![400,403,404].includes(status))console.error(JSON.stringify({level:'error',api:name,code:String(error?.message??'unknown').slice(0,80)}));
+  if(!res.headersSent)send([400,403,404,413].includes(status)?status:status===502?502:500,{error:[400,403,404,413].includes(status)?String(error.message):status===502?'gateway_unavailable':'unavailable'});
+  if(![400,403,404,413].includes(status))console.error(JSON.stringify({level:'error',api:name,code:String(error?.message??'unknown').slice(0,80)}));
  }
+}
+
+const HAND_IN_MAX=8*1024*1024;
+// Read a JSON body up to `max` bytes; larger or unreadable bodies are a 400 (413 for size).
+async function readJson(req,max){
+ const chunks=[];let size=0;
+ for await(const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(Error('body_too_large'),{status:413});chunks.push(chunk);}
+ try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Object.assign(Error('invalid_json'),{status:400});}
 }
 
 const windows=new Map();

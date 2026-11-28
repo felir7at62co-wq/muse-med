@@ -3,7 +3,7 @@
  * All times are epoch milliseconds; text is UTF-8.
  */
 import {DatabaseSync} from 'node:sqlite';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -99,8 +99,10 @@ export function parseReadme(text,folder){
  return info;
 }
 
-/** Kinds of scripts: the 剧壳 official script, a transcription, an adaptation of another script. */
-export const SCRIPT_KINDS=['official','transcription','adaptation'];
+/** How a script was made: 转写, 换梗, 改编, 精修, 剧壳导入 (the official script), 原创. */
+export const SCRIPT_KINDS=['transcribe','swap','adapt','refine','shell','original'];
+/** The words shown for each kind. */
+export const KIND_LABELS={transcribe:'转写',swap:'换梗',adapt:'改编',refine:'精修',shell:'剧壳导入',original:'原创'};
 /** Largest `说明.json` and episode file of the 剧壳 import folder; an unsplit script sits whole in 第001集. */
 export const SHELL_INFO_MAX=64*1024,SHELL_EPISODE_MAX=2*1024*1024;
 
@@ -243,9 +245,17 @@ export function episodesSha256(episodes){
 export function scriptsSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,script_key TEXT NOT NULL UNIQUE,title TEXT NOT NULL,platform TEXT,work_id TEXT,kind TEXT,style TEXT,episodes INTEGER NOT NULL DEFAULT 0,episodes_total INTEGER,duration_seconds REAL,chars INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,source TEXT,source_ref TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,current_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES scripts(id),number INTEGER NOT NULL,episodes_json TEXT NOT NULL,chars INTEGER NOT NULL,sha256 TEXT NOT NULL,submitted_by TEXT,submitted_at INTEGER NOT NULL,source TEXT,UNIQUE(script_id,number));`);
- // Later columns: the drama an official script and its transcriptions share, the script an adaptation came from, and where an official script came from.
+ // Later columns: the drama an official script and its transcriptions share, the script and version a script was made from, and the 剧壳 import details.
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
- for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // Kinds were first written as official/adaptation and transcriptions had none; keep one vocabulary.
+ db.exec(`UPDATE scripts SET kind='shell' WHERE kind='official';UPDATE scripts SET kind='adapt' WHERE kind='adaptation';
+  UPDATE scripts SET kind='transcribe' WHERE kind IS NULL AND script_key LIKE 'folder:%';`);
+ // Where each script came from, filled by the system: the original drama, who made it, and the drama's spend and heat with the time they were read.
+ db.exec(`CREATE TABLE IF NOT EXISTS script_origin(script_id INTEGER PRIMARY KEY REFERENCES scripts(id),drama_title TEXT,drama_platform TEXT,drama_work_id TEXT,video_url TEXT,
+   made_by_account TEXT,made_by_bot TEXT,group_name TEXT,episodes_scope TEXT,spend_fen INTEGER,spend_through TEXT,spend_fetched_at INTEGER,heat_rank INTEGER,heat_value REAL,heat_fetched_at INTEGER,
+   state TEXT NOT NULL DEFAULT 'unknown',updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS script_origin_work ON script_origin(drama_work_id);`);
  db.exec('CREATE INDEX IF NOT EXISTS scripts_drama ON scripts(drama_key)');
  const fill=db.prepare('UPDATE scripts SET drama_key=? WHERE id=?');
  for(const row of db.prepare('SELECT id,title FROM scripts WHERE drama_key IS NULL').all())fill.run(dramaKey(row.title),row.id);
@@ -313,15 +323,15 @@ const SORTS=['heat','finished','chars'];
 // Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id.
 function officials(db){
  const byKey=new Map(),byWork=new Map();
- for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind='official'").all()){
+ for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind='shell'").all()){
   let origin={};try{origin=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable origin only loses its extra names */}
   for(const key of [row.drama_key,dramaKey(row.title),dramaKey(origin.originalTitle),dramaKey(origin.onlineTitle)])if(key&&!byKey.has(key))byKey.set(key,row.id);
   if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,row.id);
  }
  return {byKey,byWork};
 }
-// The official script a transcription belongs to, if any; official scripts and adaptations belong to none.
-const officialOf=(row,links)=>row.kind==='official'||row.kind==='adaptation'?null:links.byKey.get(row.drama_key)??(row.work_id?links.byWork.get(row.work_id):undefined)??null;
+// The official (剧壳) script a transcription belongs to, if any; other kinds belong to none.
+const officialOf=(row,links)=>row.kind&&row.kind!=='transcribe'?null:links.byKey.get(row.drama_key)??(row.work_id?links.byWork.get(row.work_id):undefined)??null;
 
 /**
  * List scripts (no episode bodies).
@@ -340,7 +350,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
   .map(row=>({...row,officialId:officialOf(row,links),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
   .filter(row=>all||row.officialId===null);
  const order=SORTS.includes(sort)?sort:'finished';
- rows.sort((a,b)=>(b.kind==='official')-(a.kind==='official')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
+ rows.sort((a,b)=>(b.kind==='shell')-(a.kind==='shell')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
  const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
  return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null};
@@ -363,7 +373,7 @@ export function scriptStats(db){
  * One script with its version list.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} id Script id.
- * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[]}|null} Row (with `origin` parsed), versions newest first, and the scripts of the same drama: an official script lists its transcriptions, a transcription its official script; or null.
+ * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],provenance:object|null,lineage:object[]}|null} Row (with the 剧壳 import details in `origin`), versions newest first, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), where it came from and the scripts it was made from; or null.
  */
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
@@ -371,10 +381,11 @@ export function getScript(db,id){
  const versions=db.prepare('SELECT number,chars,sha256,submitted_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id);
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
  const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
- const related=script.kind==='official'
-  ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind NOT IN ('official','adaptation')) ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
+ const related=script.kind==='shell'
+  ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
- return {script:{...script,origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related};
+ const {origin:provenance,lineage}=provenanceOf(db,script.id);
+ return {script:{...script,origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,provenance,lineage};
 }
 
 /**
@@ -416,4 +427,96 @@ export function copyFolderLibrary(db,library){
   copied++;
  }
  return {copied,skipped,empty};
+}
+
+const ORIGIN_COLUMNS=['drama_title','drama_platform','drama_work_id','video_url','made_by_account','made_by_bot','group_name','episodes_scope','spend_fen','spend_through','spend_fetched_at','heat_rank','heat_value','heat_fetched_at'];
+
+/**
+ * Record where a script came from. Given fields replace the stored ones; absent or null fields keep what is stored.
+ * The state is known when the original drama, the parent script or an original kind is known, otherwise unknown (出处不明).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} scriptId Script.
+ * @param {Partial<Record<string,string|number|null>>} fields Columns of `script_origin`.
+ * @param {number} now Time.
+ * @returns {object} The stored row.
+ */
+export function setOrigin(db,scriptId,fields,now){
+ const current=db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId)??{};
+ const next=Object.fromEntries(ORIGIN_COLUMNS.map(column=>[column,fields[column]!==undefined&&fields[column]!==null?fields[column]:current[column]??null]));
+ const script=db.prepare('SELECT kind,parent_id FROM scripts WHERE id=?').get(scriptId);
+ const state=next.drama_work_id||next.drama_title||script?.parent_id||script?.kind==='original'?'known':'unknown';
+ db.prepare(`INSERT INTO script_origin(script_id,${ORIGIN_COLUMNS.join(',')},state,updated_at) VALUES(?,${ORIGIN_COLUMNS.map(()=>'?').join(',')},?,?)
+  ON CONFLICT(script_id) DO UPDATE SET ${ORIGIN_COLUMNS.map(column=>column+'=excluded.'+column).join(',')},state=excluded.state,updated_at=excluded.updated_at`)
+  .run(scriptId,...ORIGIN_COLUMNS.map(column=>next[column]),state,now);
+ return db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId);
+}
+
+/**
+ * Where a script came from and the chain of scripts it was made from, nearest first (at most 10 steps).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} scriptId Script.
+ * @returns {{origin:object|null,lineage:Array<{id:number,title:string,kind:string|null,version:number|null}>}} Origin row (null before anything was recorded) and lineage.
+ */
+export function provenanceOf(db,scriptId){
+ const origin=db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId)??null;
+ const lineage=[],seen=new Set([scriptId]);
+ let row=db.prepare('SELECT parent_id,parent_version FROM scripts WHERE id=?').get(scriptId);
+ while(row?.parent_id&&!seen.has(row.parent_id)&&lineage.length<10){
+  const parent=db.prepare('SELECT id,title,kind,parent_id,parent_version FROM scripts WHERE id=?').get(row.parent_id);
+  if(!parent)break;
+  lineage.push({id:parent.id,title:parent.title,kind:parent.kind,version:row.parent_version??null});seen.add(parent.id);row=parent;
+ }
+ return {origin,lineage};
+}
+
+const HAND_IN_KINDS=SCRIPT_KINDS.filter(kind=>kind!=='shell');
+const MADE_FROM=new Set(['swap','adapt','refine']);
+const handInFail=code=>Object.assign(Error(code),{status:400});
+
+/**
+ * A script handed in by Muse (POST /console/api/scripts). New script, or a new version of one the account made
+ * (administrators may add to any). For 换梗, 改编 and 精修 the parent is the script and version it was made from; when
+ * the tool does not know them, the latest transcription or official script of `drama.workId` is taken and marked inferred.
+ * `scope` 'episodes' says the delivery holds only some episodes of the parent. Who made it and the group come from the
+ * signed-in account; spend, heat and the video entry are filled by the server later.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{body:object,account:string,accountName:string,group:string|null,canEditAny:boolean,now:number}} input Parsed JSON body and the caller.
+ * @returns {{id:number,version:number,created:boolean,kind:string,parent:{scriptId:number,version:number,inferred:boolean}|null}} What was stored.
+ */
+export function handIn(db,{body,account,accountName,group,canEditAny,now}){
+ if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
+ const {title,kind,status='final',scope='whole',drama,parent,bot,episodes,scriptId}=body;
+ if(!textOk(title,200))throw handInFail('invalid_title');
+ if(!HAND_IN_KINDS.includes(kind))throw handInFail('invalid_kind');
+ if(!['final','checking'].includes(status))throw handInFail('invalid_status');
+ if(!['whole','episodes'].includes(scope))throw handInFail('invalid_scope');
+ if(bot!==undefined&&bot!==null&&!textOk(bot,64))throw handInFail('invalid_bot');
+ if(drama!==undefined&&drama!==null&&(typeof drama!=='object'||Array.isArray(drama)||(drama.title!==undefined&&!textOk(drama.title,200))||(drama.platform!==undefined&&!textOk(drama.platform,32))||(drama.workId!==undefined&&!textOk(drama.workId,100))))throw handInFail('invalid_drama');
+ if(!Array.isArray(episodes)||!episodes.length||episodes.length>2000)throw handInFail('invalid_episodes');
+ const list=episodes.map(item=>{
+  if(!item||!Number.isInteger(item.order)||item.order<1||item.order>10000||typeof item.content!=='string'||!item.content.trim()||item.content.length>SHELL_EPISODE_MAX||(item.title!==undefined&&!textOk(item.title,200)))throw handInFail('invalid_episodes');
+  return {order:item.order,title:item.title??`第${item.order}集`,content:item.content};
+ });
+ let target=null;
+ if(scriptId!==undefined&&scriptId!==null){
+  if(!Number.isSafeInteger(scriptId))throw handInFail('invalid_script');
+  target=db.prepare('SELECT s.id,s.script_key,s.kind,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
+  if(!target)throw Object.assign(Error('script_not_found'),{status:404});
+  if(!canEditAny&&target.made_by_account!==account)throw Object.assign(Error('not_your_script'),{status:403});
+ }
+ let from=null;
+ if(parent!==undefined&&parent!==null){
+  if(typeof parent!=='object'||!Number.isSafeInteger(parent.scriptId)||!Number.isSafeInteger(parent.version))throw handInFail('invalid_parent');
+  if(!db.prepare('SELECT 1 FROM script_versions WHERE script_id=? AND number=?').get(parent.scriptId,parent.version))throw Object.assign(Error('parent_not_found'),{status:404});
+  from={scriptId:parent.scriptId,version:parent.version,inferred:false};
+ }else if(MADE_FROM.has(kind)&&drama?.workId){
+  const guess=db.prepare("SELECT id,current_version FROM scripts WHERE work_id=? AND kind IN ('transcribe','shell') ORDER BY kind='transcribe' DESC,updated_at DESC LIMIT 1").get(drama.workId);
+  if(guess)from={scriptId:guess.id,version:guess.current_version,inferred:true};
+ }
+ const scriptKey=target?.script_key??'muse:'+randomUUID();
+ const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,submittedAt:now,source:'muse',sourceRef:bot??null});
+ if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=? WHERE id=?').run(from.scriptId,from.version,stored.id);
+ setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
+  made_by_account:account,made_by_bot:bot,group_name:group,episodes_scope:scope},now);
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from};
 }
