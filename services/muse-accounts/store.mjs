@@ -181,13 +181,19 @@ export async function openStore(file,{ownerId}={}){
  // original password cannot win a race against another password change.
  changePassword:async(id,original,secret)=>{const a=await transaction(async rows=>{const a=find(rows,id);password(original);password(secret);const candidate=await scrypt(original,a.salt||'muse-invalid-user-constant-salt',64);if(a.disabled||!hasPassword(a)||!timingSafeEqual(candidate,Buffer.from(a.hash,'hex')))throw Error('原密码不正确');Object.assign(a,await hash(secret));a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
  desktopDevices:id=>structuredClone(desktops(find(accounts,id))),
- // Installation metadata belongs only to its authenticated account.
- bindDesktop:(id,device,{maxDevices=20}={})=>transaction(rows=>{
+ // Installation metadata belongs only to its authenticated account. At the limit, the offline installation seen
+ // longest ago makes room for a new one; `online` names installations that must stay, and with all of them online
+ // the new installation is refused.
+ bindDesktop:(id,device,{maxDevices=20,online=()=>false}={})=>transaction(rows=>{
   if(!validDeviceId(device.id)||typeof device.name!=='string'||!device.name.trim()||device.name.length>80||/[\x00-\x1f\x7f]/.test(device.name)
    ||!['win32','darwin','linux','unknown'].includes(device.platform)||!Number.isSafeInteger(device.lastSeenAt)||device.lastSeenAt<0)throw Error('Invalid desktop metadata');
   const a=find(rows,id);if(a.disabled)throw Error('Account disabled');
   const list=desktops(a),existing=list.find(d=>d.id===device.id);
-  if(!existing&&list.length>=maxDevices)throw Error('Desktop device limit reached');
+  if(!existing)while(list.length>=maxDevices){
+   const stale=list.filter(d=>!online(d.id)).reduce((oldest,d)=>oldest===undefined||(d.lastSeenAt??-1)<(oldest.lastSeenAt??-1)?d:oldest,undefined);
+   if(stale===undefined)throw Error('Desktop device limit reached');
+   list.splice(list.indexOf(stale),1);
+  }
   if(existing)Object.assign(existing,device);else list.push({...device});
   a.desktopDevices=list;
  })

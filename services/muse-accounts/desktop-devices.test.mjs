@@ -20,8 +20,14 @@ test('legacy single-device records remain readable and new registrations retain 
  const reopened=await openStore(file);assert.deepEqual(reopened.desktopDevices(alice.id).map(d=>[d.id,d.name]),[[old,'外出 Mac'],[next,'编辑电脑']]);
  assert.deepEqual(reopened.desktopDevices(bob.id),[]);
  const devices=reopened.desktopDevices(alice.id);devices[0].name='mutated';assert.equal(reopened.desktopDevices(alice.id)[0].name,'外出 Mac');
- await assert.rejects(reopened.bindDesktop(alice.id,{id:randomUUID(),name:'第三台',platform:'linux',lastSeenAt:9999},{maxDevices:2}),/limit/);
- assert.equal(reopened.desktopDevices(alice.id).length,2);assert.equal((await reopened.authenticate('alice','password')).id,alice.id);
+ const third={id:randomUUID(),name:'第三台',platform:'linux',lastSeenAt:9999};
+ await assert.rejects(reopened.bindDesktop(alice.id,third,{maxDevices:2,online:()=>true}),/limit/);
+ assert.equal(reopened.desktopDevices(alice.id).length,2);
+ // At the limit the offline installation seen longest ago makes room; an online one stays even when older.
+ await reopened.bindDesktop(alice.id,third,{maxDevices:2,online:id=>id===next});
+ assert.deepEqual(reopened.desktopDevices(alice.id).map(d=>d.name),['编辑电脑','第三台']);
+ await reopened.bindDesktop(alice.id,{id:randomUUID(),name:'第四台',platform:'win32',lastSeenAt:10000},{maxDevices:2});
+ assert.deepEqual(reopened.desktopDevices(alice.id).map(d=>d.name),['第三台','第四台']);assert.equal((await reopened.authenticate('alice','password')).id,alice.id);
 });
 
 test('corrupt persisted device records fail at account-store load',async t=>{

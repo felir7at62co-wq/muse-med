@@ -88,7 +88,8 @@ export function createDesktopRelay({store,validSession,publicOrigin,now=Date.now
    if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing);}
    desktop.deviceId=msg.deviceId;desktop.name=name;desktop.platform=platform;
    account.set(msg.deviceId,desktop);desktops.set(desktop.accountId,account);
-   try{await store.bindDesktop(desktop.accountId,{id:msg.deviceId,name,platform,lastSeenAt:now()},{maxDevices});}catch(error){await send(desktop.ws,{type:'rejected',reason:'device-registration-failed'}).catch(()=>{});disconnect(desktop);return;}
+   try{await store.bindDesktop(desktop.accountId,{id:msg.deviceId,name,platform,lastSeenAt:now()},{maxDevices,online:id=>id!==msg.deviceId&&!!active({id:desktop.accountId},id)});}
+   catch(error){console.error(`MUSE desktop registration failed for account ${desktop.accountId}: ${error.message}`);await send(desktop.ws,{type:'rejected',reason:'device-registration-failed'}).catch(()=>{});disconnect(desktop);return;}
    if(closed||desktop.ws.readyState!==WebSocket.OPEN||accountDesktops(desktop.accountId)?.get(msg.deviceId)!==desktop||!validSession(desktop.session)){disconnect(desktop);return;}
    desktop.ready=true;clearTimeout(desktop.handshake);
    desktop.heartbeat=setInterval(()=>{

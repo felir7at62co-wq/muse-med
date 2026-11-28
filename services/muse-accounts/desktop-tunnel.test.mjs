@@ -10,6 +10,9 @@ import {fixture} from './desktop-test-fixture.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createAccountServer} from './gateway.mjs';
 
+/** @param {() => Promise<boolean>} check Condition polled until true. @returns {Promise<void>} Settles once it holds, or rejects after five seconds. */
+async function waitFor(check){const end=Date.now()+5000;while(!await check()){if(Date.now()>end)throw Error('condition not reached');await new Promise(resolve=>setTimeout(resolve,20));}}
+
 test('website forwards the same desktop, private settings, binary uploads and video ranges',async t=>{
  const f=await fixture(t),upload=Buffer.alloc(190000,72),video=Buffer.alloc(155000,91);let mutations=0;
  const alice=await f.desktop(f.alice,async(req,res)=>{
@@ -210,11 +213,25 @@ test('another account cannot open a computer WebSocket',async t=>{
 
 
 test('a rejected additional installation leaves the admitted computer usable',async t=>{
- const f=await fixture(t,{maxDevices:1}),first=await f.desktop(f.alice,(_req,res)=>res.end('ADMITTED'));
+ const f=await fixture(t,{maxDevices:1}),first=await f.desktop(f.alice,(_req,res)=>res.end('ADMITTED')),logged=[];
+ t.mock.method(console,'error',message=>{logged.push(String(message));});
  const states=[];await assert.rejects(f.desktop(f.alice,(_req,res)=>res.end('OVER LIMIT'),randomUUID(),{onState:state=>states.push(state)}));assert.ok(states.includes('rejected'));
  assert.equal(await(await fetch(`${f.base}/desktop/${first.deviceId}/`,{headers:{cookie:f.alice}})).text(),'ADMITTED');
  const devices=(await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json()).devices;
  assert.equal(devices.length,1);assert.equal(devices[0].state,'online');
+ assert.deepEqual(logged,[`MUSE desktop registration failed for account ${f.store.list().find(account=>account.username==='alice').id}: Desktop device limit reached`]);
+});
+
+test('a new installation replaces the offline one seen longest ago when the account is at its limit',async t=>{
+ const f=await fixture(t,{maxDevices:1}),logged=[];t.mock.method(console,'error',message=>{logged.push(String(message));});
+ const first=await f.desktop(f.alice,(_req,res)=>res.end('FIRST'));
+ await first.tunnel.stop();
+ await waitFor(async()=>(await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json()).devices[0]?.state==='offline');
+ const second=await f.desktop(f.alice,(_req,res)=>res.end('SECOND'));
+ const devices=(await(await fetch(f.base+'/api/desktop/devices',{headers:{cookie:f.alice}})).json()).devices;
+ assert.deepEqual(devices.map(device=>[device.id,device.state]),[[second.deviceId,'online']]);
+ assert.equal(await(await fetch(`${f.base}/desktop/${second.deviceId}/`,{headers:{cookie:f.alice}})).text(),'SECOND');
+ assert.deepEqual(logged,[]);
 });
 
 test('the pinned cloud computer connects and opens only for its owner account',async t=>{
