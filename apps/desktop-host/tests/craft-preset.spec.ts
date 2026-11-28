@@ -196,6 +196,8 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.description).toMatch(/换梗、二创、融梗、仿写/u)
   expect(retrope?.description).toMatch(/用户说「洗稿」也按换梗处理/u)
   expect(retrope?.content).toMatch(/用 tool_search 找能用的数据工具.*`hongguo_rankings`/su)
+  expect(retrope?.content).toMatch(/用 `web_search` 搜「剧名 评论」.*每条带链接和发布日期/su)
+  expect(retrope?.content).toMatch(/`drama_spend_query` 按剧名查原剧和同题材剧.*不当成没人看/su)
   expect(retrope?.content).toMatch(/用 ask_user_question 弹一张卡问一次.*「按这个写」「我要改」/su)
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
   const refine = skills.get('muse-script-refine')
