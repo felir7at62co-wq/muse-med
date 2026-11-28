@@ -431,10 +431,14 @@ export function formatAssTime(seconds: number): string {
  * Escape one cue's text for the ASS event line.
  *
  * Braces open an override block in ASS, so a literal brace in the subtitle would
- * otherwise be read as markup and silently drop the text around it.
+ * otherwise be read as markup and silently drop the text around it. A line break
+ * ends the event line, and libass also reads a lone CR as one, so every CR and LF
+ * becomes `\N` in the text; a NUL ends the file's text early, which drops every
+ * line after it — the watermark among them — so it is removed.
  * @param text - The cue text.
- * @returns The text with braces replaced by full-width parentheses.
+ * @returns The text with braces replaced by full-width parentheses, line breaks
+ *   written as `\N`, and NUL removed.
  */
 export function escapeAssText(text: string): string {
-  return text.replace(/\{/g, '（').replace(/\}/g, '）').replace(/\r?\n/g, '\\N')
+  return text.replace(/\{/g, '（').replace(/\}/g, '）').replace(/\r\n?|\n/g, '\\N').replaceAll('\0', '')
 }

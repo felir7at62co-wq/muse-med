@@ -235,4 +235,16 @@ describe('escapeAssText', () => {
   it('replaces both braces with full-width parentheses', () => {
     expect(escapeAssText('{\\b1}粗体{\\b0}')).toBe('（\\b1）粗体（\\b0）')
   })
+
+  it('writes every line break as \\N, including a lone CR, so a subtitle cannot open a line of its own', () => {
+    expect(escapeAssText('上一行\n下一行')).toBe('上一行\\N下一行')
+    expect(escapeAssText('上一行\r\n下一行')).toBe('上一行\\N下一行')
+    // A lone CR is a line break to libass too: left as it is, the rest of the text would read as a field of the event.
+    expect(escapeAssText('好\rDialogue: 0,0:00:00.00,9:59:59.99,Default,,0,0,0,,骗')).toBe('好\\NDialogue: 0,0:00:00.00,9:59:59.99,Default,,0,0,0,,骗')
+  })
+
+  it('removes a NUL, which would end the file and drop the watermark line after it', () => {
+    expect(escapeAssText('字幕\0水印之后')).toBe('字幕水印之后')
+    expect(escapeAssText('\0')).toBe('')
+  })
 })
