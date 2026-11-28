@@ -50,6 +50,17 @@
 
 网关新功能大多在配置前保持关闭，但有几项默认开启：查停用名单、供应商余额类拒绝改回 503、连接重试和地址缓存、启动时建生成库；[生产源码表](../../services/muse-accounts/README.zh.md#production-source)列出了每项设置及默认值。`activate` 之前，把该单元的环境文件与 S 中网关启动时会拒绝的设置对照：移除供应商直连后，`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，以及已退役的 `MUSE_ZHIPU_DIRECT_*` 和 `MUSE_USAGE_RATE_PER_MINUTE` 变量，都会阻止启动，`switch.py` 随后自动回滚。除非飞书登录配置把 `organizationSync` 设为 `false`，否则登录时会查询飞书部门；首次发布含此功能的版本前，确认飞书应用已开通并发布三项用户身份通讯录权限，或设为 `false`，或在单元里设 `MUSE_FEISHU_ORGANIZATION_SYNC=off`。环境文件和配置文件的修改与发布版放在同一次重启中，并记录这次修改。
 
+## 剧壳导入定时器
+
+剧壳导入（[`shell-import.mjs`](../../services/muse-accounts/README.zh.md)）用 `services/muse-accounts` 在某个 `main` 提交 C 上的单独一份运行，放在网关发布版旁边，所以换到新提交时什么都不用重启。[`shell-import/shell-import-timer.py`](shell-import/shell-import-timer.py)（root）负责准备、检查，并把它装成 `muse-shell-import.service` 和 `.timer`，每 4 小时（北京时间 02:20、06:20……）以 `muse-gateway` 身份、用主人存着的连接器 token 跑一次：
+
+1. 在有仓库的机器上：`git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`，`<C10>` 是 C 的前 10 个字符，再 `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`。把两个文件拷进 `/opt/muse/platform/operations/shell-import/incoming/`（只有 root 能进）。
+2. `shell-import-timer.py prepare C`：核对 sha256，确认包是 C，解到 `/opt/muse/platform/releases/shell-import-<C10>`，再以 `muse-gateway` 身份加载导入任务的模块。
+3. `shell-import-timer.py trial C`：用一个没有 token 的账号跑一次，必须在调用对方之前停下。C 改了匹配或分集规则时，这第一次打开会让下一轮把每部剧重新检查一遍。
+4. `shell-import-timer.py install C`：按 C 写好两个单元并开启定时器，下一次在下一个 4 小时整点跑。`run-now` 马上跑一轮并打印数量；`status` 显示定时器、正在用的提交和最近几轮；`remove` 关掉定时器，导入文件夹留着。
+
+脚本只打印状态和数量，从不打开连接器钥匙文件、连接器数据库或环境文件。
+
 ## r40 发布脚本
 
 2026-11-28 的 r40 发布改动的不只是上面脚本替换的两个目录：它还新增了一个模型目录，以及一个自带公开模型设置的 drop-in。它的服务器脚本放在 [`r40-20261127/`](r40-20261127/)；提交、路径、模型 ID 和 drop-in 名称都按那次发布写死在脚本里。

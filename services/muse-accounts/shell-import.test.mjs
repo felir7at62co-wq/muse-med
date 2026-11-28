@@ -8,8 +8,8 @@ import {crc32,deflateRawSync} from 'node:zlib';
 import {randomBytes} from 'node:crypto';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
-import {docxText,scriptText,splitEpisodes,episodeNumber,ScriptTextError} from './script-text.mjs';
-import {createShellImport,openShellImportDb,openDramaSpendDb,titleKey,cleanImportRoot,main} from './shell-import.mjs';
+import {docxText,scriptText,splitEpisodes,planEpisodes,unreadableReason,episodeNumber,ScriptTextError} from './script-text.mjs';
+import {createShellImport,openShellImportDb,openDramaSpendDb,titleKey,groupSpendRows,cleanImportRoot,main,SHELL_IMPORT_RULES} from './shell-import.mjs';
 
 const OWNER='0123456789abcdef';
 
@@ -41,7 +41,40 @@ test('episodes split at 「第N集」 lines in Arabic or Chinese numerals; fewer
  assert.equal(split.split,true);
  assert.deepEqual(split.episodes.map(item=>item.number),[1,2,3]);
  assert.match(split.episodes[0].content,/^剧名\n\n第一集 开场\n台词一$/);
- assert.deepEqual(splitEpisodes('只有一段'),{split:false,episodes:[{number:1,content:'只有一段'}]});
+ assert.deepEqual(splitEpisodes('只有一段'),{split:false,episodes:[{number:1,content:'只有一段'}],repeated:[]});
+ assert.deepEqual(splitEpisodes('第1集\n甲\n第2集\n乙\n第1集\n丙').repeated,[1]);
+});
+
+test('script files become episodes only when no guess is needed',()=>{
+ const file=(text,episode=null,sha256=text)=>({text,episode,sha256});
+ const numbers=plan=>plan.episodes.map(episode=>episode.number);
+ // One whole script splits at its headings; a byte-identical second upload counts once.
+ assert.deepEqual(numbers(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第1集\n甲\n第2集\n乙')])),[1,2]);
+ assert.equal(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第1集\n甲\n第2集\n乙')]).episodes[0].content,'第1集\n甲');
+ // A heading repeated inside one episode (「第1集｜题目」 then 「第1集」) stays in that episode.
+ assert.deepEqual(planEpisodes([file('第1集｜开场\n甲\n第1集\n开场\n乙\n第2集\n丙')]).episodes.map(episode=>episode.content),['第1集｜开场\n甲\n\n第1集\n开场\n乙','第2集\n丙']);
+ // Two whole scripts are a draft and its revision unless they cover different episodes with no gap.
+ assert.match(planEpisodes([file('第1集\n初稿\n第2集\n初稿'),file('第1集\n修改稿\n第2集\n修改稿')]).skipped,/第 1、2 集重复/);
+ assert.deepEqual(numbers(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第3集\n丙\n第4集\n丁')])),[1,2,3,4]);
+ assert.match(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第4集\n丁\n第5集\n戊')]).skipped,/找不到第 3 集/);
+ // Episode files: one per number from 剧壳 or from the file's one heading; a number twice, a mismatch or no number is refused.
+ assert.deepEqual(planEpisodes([file('开场台词',1),file('结尾台词',2)]),{split:true,episodes:[{number:1,content:'开场台词'},{number:2,content:'结尾台词'}]});
+ assert.deepEqual(numbers(planEpisodes([file('第1集\n甲'),file('第2集\n乙')])),[1,2]);
+ assert.match(planEpisodes([file('结尾台词',2),file('补充',2),file('开场',1)]).skipped,/第 2 集有不止一个不同的剧本文件/);
+ assert.match(planEpisodes([file('第3集\n甲',2),file('第1集\n乙',1)]).skipped,/标的第 2 集文件里写的是第 3 集/);
+ assert.match(planEpisodes([file('甲',1),file('乙')]).skipped,/分不出是第几集/);
+ assert.match(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('补充',3)]).skipped,/有的分了集、有的没分/);
+ // One file without headings stays one unsplit episode.
+ assert.deepEqual(planEpisodes([file('只有一段')]),{split:false,episodes:[{number:1,content:'只有一段'}]});
+ assert.deepEqual(planEpisodes([]),{skipped:'剧壳里没有剧本文件'});
+ assert.equal(unreadableReason('a.pdf'),'不支持 .pdf 格式');assert.equal(unreadableReason('a.DOCX'),null);assert.equal(unreadableReason('无后缀'),'不认识的文件格式');
+});
+
+test('nexus rows of one 剧目 are one drama, summed, keeping every 上线剧名 highest spend first',()=>{
+ assert.deepEqual(groupSpendRows([{drama:'戊剧',online:'戊剧B',total:600000},{drama:'戊剧',online:'戊剧A',total:900000},
+  {drama:'丁剧',online:'丁剧',total:300000},{drama:'丁剧',online:'丁剧',total:300000},{drama:'',online:'只有上线名',total:10}]),[
+  {drama:'戊剧',online:'戊剧A',onlines:['戊剧A','戊剧B'],total:1500000},{drama:'丁剧',online:'丁剧',onlines:['丁剧'],total:600000},
+  {drama:'',online:'只有上线名',onlines:['只有上线名'],total:10}]);
 });
 
 test('titles compare without spaces, punctuation, width or case',()=>{
@@ -60,8 +93,8 @@ async function fake(t){
   dramas:[{id:1539,title:'烟火里见真心'},{id:20,title:'二十年之约'},{id:31,title:'同名剧'},{id:32,title:'同名剧'},{id:40,title:'无剧本'}],
   files:{1539:[{id:7001,file_name:'烟火里见真心.docx',resource_type:'script',file_size:1},{id:7002,file_name:'简介.docx',resource_type:'script'},{id:7003,file_name:'成片1.mp4',resource_type:'final'}],
    20:[{id:7101,file_name:'第1集.txt',resource_type:'script',episode_no:1},{id:7102,file_name:'第2集.txt',resource_type:'script',episode_no:2},
-    {id:7103,file_name:'第2集补.txt',resource_type:'script',episode_no:2}],40:[]},
-  blobs:{7001:docx(['烟火里见真心','第1集','台词一','第2集','台词二']),7002:docx(['一句话简介']),7101:Buffer.from('开场台词'),7102:Buffer.from('结尾台词'),7103:Buffer.from([0xb2,0xb9,0xb3,0xe4])}};
+    {id:7103,file_name:'第2集.txt',resource_type:'script',episode_no:2}],40:[]},
+  blobs:{7001:docx(['烟火里见真心','第1集','台词一','第2集','台词二']),7002:docx(['一句话简介']),7101:Buffer.from('开场台词'),7102:Buffer.from([0xbd,0xe1,0xce,0xb2]),7103:Buffer.from([0xbd,0xe1,0xce,0xb2])}};
  let base;
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://x');state.hits.set(url.pathname,(state.hits.get(url.pathname)??0)+1);
@@ -71,10 +104,15 @@ async function fake(t){
   if(url.pathname.startsWith('/nexus/')){
    if(req.headers.authorization!=='Bearer '+state.nexusToken)return json(200,{code:401,msg:'认证失败'});
    state.bodies.push(body);
-   return json(200,{code:200,total:state.spend.length,rows:state.spend});
+   const page=Number(url.searchParams.get('pageNum')),size=Number(url.searchParams.get('pageSize'));
+   return json(200,{code:200,total:state.spendTotal??state.spend.length,rows:state.spend.slice((page-1)*size,page*size)});
   }
   if(req.headers.authorization!=='Bearer '+state.shellToken)return json(401,{detail:'Not authenticated'});
-  if(url.pathname==='/shell/dramas'){const keyword=url.searchParams.get('keyword');return json(200,{total:1,items:state.dramas.filter(item=>item.title.includes(keyword))});}
+  if(url.pathname==='/shell/dramas'){
+   const keyword=url.searchParams.get('keyword'),page=Number(url.searchParams.get('page')),size=Number(url.searchParams.get('page_size'));
+   const found=state.dramas.filter(item=>item.title.includes(keyword));
+   return json(200,{total:found.length,items:found.slice((page-1)*size,page*size)});
+  }
   const files=/^\/shell\/dramas\/(\d+)\/files$/.exec(url.pathname);
   if(files)return json(200,state.files[files[1]]??[]);
   const link=/^\/shell\/files\/(\d+)\/url$/.exec(url.pathname);
@@ -96,8 +134,9 @@ async function setup(t){
  const db=await openShellImportDb(join(dir,'connectors')),spendDb=await openDramaSpendDb(join(dir,'connectors'));
  let clock=Date.parse('2026-11-28T06:00:00Z');
  const job=createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,spendDb,pauseMs:0,now:()=>clock,sleep:async()=>{}});
+ const another=options=>createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,spendDb,pauseMs:0,now:()=>clock,sleep:async()=>{},...options});
  t.after(async()=>{db.close();spendDb.close();await store.close();await rm(dir,{recursive:true,force:true});});
- return {state,store,db,spendDb,root,job,advance:ms=>{clock+=ms;}};
+ return {state,base,store,db,spendDb,root,job,another,advance:ms=>{clock+=ms;}};
 }
 
 test('a run imports high-spend dramas whose title matches one 剧壳 drama, and logs why the others were skipped',async t=>{
@@ -120,12 +159,12 @@ test('a run imports high-spend dramas whose title matches one 剧壳 drama, and 
  assert.ok(info.files.every(file=>/^[0-9a-f]{64}$/.test(file.sha256)&&Number.isSafeInteger(file.bytes)&&Object.keys(file).length===3));
  assert.deepEqual((await readdir(join(f.root,'剧壳-1539'))).sort(),['第001集.md','第002集.md','说明.json']);
  assert.match(await readFile(join(f.root,'剧壳-1539','第002集.md'),'utf8'),/第2集\n台词二/);
- // Matched by 上线剧名 after 剧目 found nothing; files without headings become one episode each by their number, and a GBK file of the same number is joined.
+ // Matched by 上线剧名 after 剧目 found nothing; files without headings become one episode each by their number; the same GBK file uploaded twice counts once.
  const twenty=JSON.parse(await readFile(join(f.root,'剧壳-20','说明.json'),'utf8'));
  assert.equal(twenty.title,'二十年之约');assert.equal(twenty.originalTitle,'以二十年为期');assert.equal(twenty.onlineTitle,'二十年之约');
- assert.equal(await readFile(join(f.root,'剧壳-20','第002集.md'),'utf8'),'结尾台词\n\n补充\n');
+ assert.equal(await readFile(join(f.root,'剧壳-20','第002集.md'),'utf8'),'结尾\n');
  assert.deepEqual(f.db.prepare('SELECT drama,reason FROM shell_import_skips ORDER BY drama').all().map(row=>[row.drama,row.reason]),
-  [['同名剧','剧壳里有 2 部同名'],['无剧本','剧壳里没有剧本文件']]);
+  [['同名剧','剧壳里有 2 部叫「同名剧」的剧'],['无剧本','剧壳里没有剧本文件']]);
  // The video file is never linked; every upstream call is recorded for the owner.
  assert.equal(f.state.hits.get('/shell/files/7003/url'),undefined);
  const calls=f.store.recent(100);
@@ -178,4 +217,110 @@ test('the command refuses to start without its account and an absolute import fo
  assert.equal(await main({}),2);
  assert.equal(await main({MUSE_SHELL_IMPORT_ACCOUNT:'owner-1',MUSE_SHELL_IMPORT_ROOT:'relative'}),2);
  assert.equal(await main({MUSE_SHELL_IMPORT_ACCOUNT:'bad id',MUSE_SHELL_IMPORT_ROOT:'/tmp/x'}),2);
+});
+
+test('a title is matched over every page of 剧壳 search, so a namesake on a later page makes it ambiguous',async t=>{
+ const f=await setup(t);
+ f.state.spend=[{dramaName:'逆袭',onlineName:'逆袭',dramaType:'自制剧',allExpend:900000}];
+ f.state.dramas=[...Array.from({length:25},(_,index)=>({id:300+index,title:'逆袭之'+index})),{id:200,title:'逆袭'},{id:1,title:'逆袭'}];
+ f.state.files[200]=[{id:7201,file_name:'逆袭.txt',resource_type:'script'}];f.state.blobs[7201]=Buffer.from('台词');
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:1,imported:0,unchanged:0,skipped:1});
+ assert.equal(f.state.hits.get('/shell/dramas'),2,'both pages read');
+ assert.deepEqual(f.db.prepare('SELECT reason FROM shell_import_skips').all().map(row=>row.reason),['剧壳里有 2 部叫「逆袭」的剧']);
+ // The only exact match on page 2 is found, not skipped as missing.
+ f.state.dramas=f.state.dramas.filter(item=>item.id!==1);f.advance(25*3600000);
+ assert.equal((await f.job.run()).imported,1);
+ // More pages than allowed leave the drama skipped instead of guessed.
+ f.advance(25*3600000);f.state.dramas.push({id:2,title:'逆袭'});
+ f.db.exec('DELETE FROM shell_checks');
+ assert.equal((await f.another({maxSearchPages:1}).run()).skipped,1);
+});
+
+test('the 上线剧名 rows of one 剧目 are one drama: summed for the threshold and never given another drama\'s 剧壳 id',async t=>{
+ const f=await setup(t);
+ f.state.spend=[{dramaName:'戊剧',onlineName:'戊剧A',allExpend:300000},{dramaName:'戊剧',onlineName:'戊剧B',allExpend:250000},
+  {dramaName:'己剧',onlineName:'己剧A',allExpend:700000},{dramaName:'己剧',onlineName:'己剧B',allExpend:600000}];
+ f.state.dramas=[{id:21,title:'戊剧A'},{id:22,title:'己剧A'},{id:23,title:'己剧B'}];
+ f.state.files[21]=[{id:7301,file_name:'戊剧.txt',resource_type:'script'}];f.state.blobs[7301]=Buffer.from('戊剧台词');
+ const summary=await f.job.run();
+ assert.deepEqual(summary,{result:'ok',considered:2,imported:1,unchanged:0,skipped:1},'¥30 万 + ¥25 万 reaches the threshold as one drama');
+ const info=JSON.parse(await readFile(join(f.root,'剧壳-21','说明.json'),'utf8'));
+ assert.deepEqual([info.title,info.originalTitle,info.onlineTitle,info.shellTitle,info.spendYuan],['戊剧A','戊剧','戊剧A','戊剧A',550000]);
+ assert.deepEqual(f.db.prepare('SELECT drama,reason FROM shell_import_skips').all().map(row=>[row.drama,row.reason]),[['己剧','这部剧的 2 个上线剧名对上了剧壳里不同的剧']]);
+ assert.deepEqual(f.spendDb.prepare('SELECT drama_title,spend_fen FROM drama_spend ORDER BY drama_title').all().map(row=>[row.drama_title,row.spend_fen]),[['己剧',130000000],['戊剧',55000000]]);
+});
+
+test('a 剧壳 drama that two 剧目 match is written for neither',async t=>{
+ const f=await setup(t);
+ f.state.spend=[{dramaName:'庚剧',onlineName:'共用名',allExpend:900000},{dramaName:'辛剧',onlineName:'共用名',allExpend:800000}];
+ f.state.dramas=[{id:24,title:'共用名'}];f.state.files[24]=[{id:7401,file_name:'共用名.txt',resource_type:'script'}];f.state.blobs[7401]=Buffer.from('台词');
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:2,imported:0,unchanged:0,skipped:2});
+ assert.deepEqual(await readdir(f.root).catch(()=>[]),[]);
+ assert.ok(f.db.prepare('SELECT reason FROM shell_import_skips').all().every(row=>row.reason==='剧壳里的同一部剧同时对上了 2 个剧目'));
+});
+
+test('two versions of a script are skipped, an unreadable format is skipped before downloading, and both wait for the daily check',async t=>{
+ const f=await setup(t);
+ f.state.spend=[{dramaName:'壬剧',onlineName:'壬剧',allExpend:900000},{dramaName:'癸剧',onlineName:'癸剧',allExpend:800000}];
+ f.state.dramas=[{id:25,title:'壬剧'},{id:26,title:'癸剧'}];
+ f.state.files[25]=[{id:7501,file_name:'壬剧初稿.txt',resource_type:'script'},{id:7502,file_name:'壬剧修改稿.txt',resource_type:'script'}];
+ f.state.blobs[7501]=Buffer.from('第1集\n初稿\n第2集\n初稿');f.state.blobs[7502]=Buffer.from('第1集\n修改稿\n第2集\n修改稿');
+ f.state.files[26]=[{id:7601,file_name:'癸剧.pdf',resource_type:'script'},{id:7602,file_name:'癸剧.txt',resource_type:'script'}];
+ f.state.blobs[7602]=Buffer.from('台词');
+ assert.deepEqual(await f.job.run(),{result:'ok',considered:2,imported:0,unchanged:0,skipped:2});
+ assert.equal(f.state.hits.get('/shell/files/7601/url'),undefined,'the pdf is never downloaded');
+ assert.equal(f.state.hits.get('/shell/files/7602/url'),undefined,'nothing of that drama is downloaded');
+ assert.deepEqual(f.db.prepare('SELECT drama,reason FROM shell_import_skips ORDER BY drama').all().map(row=>[row.drama,row.reason]),
+  [['壬剧','有 2 份不同的整部剧本，第 1、2 集重复，可能是不同版本'],['癸剧','剧本「癸剧.pdf」不支持 .pdf 格式']]);
+ const downloads=f.state.hits.get('/shell/files/7501/url');
+ f.advance(4*3600000);
+ assert.equal((await f.job.run()).skipped,2);
+ assert.equal(f.state.hits.get('/shell/files/7501/url'),downloads,'a skipped drama is not downloaded again within a day');
+});
+
+test('one drama whose 剧壳 search keeps failing is skipped and the run goes on',async t=>{
+ const f=await setup(t);
+ const upstreams=createConnectorUpstreams({nexusBase:'http://unused',shellBase:'http://unused'});
+ const failing={...upstreams,nexus:{cumulative:async()=>({value:{rows:[{drama:'坏剧',online:'坏剧',total:900000},{drama:'好剧',online:'好剧',total:800000}]},bytes:1})},
+  shell:{search:async(token,name)=>{if(name==='坏剧')throw Error('HTTP 422');return {value:{items:[{id:27,name:'好剧'}],page:1,has_more:false},bytes:1};},
+   scripts:async()=>({value:{items:[{id:7701,name:'好剧.txt',episode:null}]},bytes:1}),fileUrl:async()=>({value:{url:'https://storage.example/7701'},bytes:1})}};
+ const job=f.another({upstreams:failing,fetch:async()=>new Response('台词')});
+ assert.deepEqual(await job.run(),{result:'ok',considered:2,imported:1,unchanged:0,skipped:1});
+ assert.deepEqual(f.db.prepare('SELECT drama,reason FROM shell_import_skips').all().map(row=>[row.drama,row.reason]),[['坏剧','搜索剧壳失败']]);
+});
+
+test('a short nexus read fails the run and keeps the previous spend table',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ const before=f.spendDb.prepare('SELECT COUNT(*) AS n FROM drama_spend').get().n;
+ f.state.spendTotal=f.state.spend.length+3;
+ f.advance(4*3600000);
+ assert.equal((await f.job.run()).result,'failed');
+ assert.equal(f.spendDb.prepare('SELECT COUNT(*) AS n FROM drama_spend').get().n,before);
+});
+
+test('说明.json text never carries control characters the console refuses',async t=>{
+ const f=await setup(t);
+ f.state.spend=[{dramaName:'甲剧\t',onlineName:'甲剧\n上线',allExpend:900000}];
+ f.state.dramas=[{id:28,title:'甲剧'}];f.state.files[28]=[{id:7801,file_name:'甲剧\u0007.txt',resource_type:'script'}];f.state.blobs[7801]=Buffer.from('台词');
+ assert.equal((await f.job.run()).imported,1);
+ const info=JSON.parse(await readFile(join(f.root,'剧壳-28','说明.json'),'utf8'));
+ assert.deepEqual([info.title,info.originalTitle,info.onlineTitle,info.files[0].name],['甲剧 上线','甲剧','甲剧 上线','甲剧 .txt']);
+ const {parseShellInfo}=await import('../muse-console/scripts.mjs');
+ assert.ok(parseShellInfo(JSON.stringify(info)),'the console accepts it');
+});
+
+test('a database written under other rules forgets its matches, checks and hashes, so the next run rewrites every folder it still imports',async t=>{
+ const f=await setup(t);
+ assert.equal((await f.job.run()).imported,2);
+ f.db.prepare("UPDATE shell_import_meta SET value='1' WHERE key='rules'").run();
+ const dir=join(f.root,'..','connectors'),db=await openShellImportDb(dir);
+ t.after(()=>db.close());
+ assert.equal(db.prepare("SELECT value FROM shell_import_meta WHERE key='rules'").get().value,String(SHELL_IMPORT_RULES));
+ for(const table of ['shell_matches','shell_checks','shell_imports'])assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n,0,table);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM shell_import_runs').get().n,1,'run history is kept');
+ const job=createShellImport({store:f.store,upstreams:createConnectorUpstreams({nexusBase:f.base+'/nexus',shellBase:f.base+'/shell'}),secure:()=>true,account:OWNER,root:f.root,db,spendDb:f.spendDb,pauseMs:0,sleep:async()=>{}});
+ assert.equal((await job.run()).imported,2,'rewritten under the new rules');
+ const again=await openShellImportDb(dir);
+ try{assert.ok(again.prepare('SELECT COUNT(*) AS n FROM shell_imports').get().n>0,'same rules: nothing forgotten');}finally{again.close();}
 });

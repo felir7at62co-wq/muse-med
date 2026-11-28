@@ -58,6 +58,15 @@ export function docxText(file){
  return lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
 }
 
+/** Whether `scriptText` reads a file of this name, judged from its extension before anything is downloaded.
+ * @param {string} name File name.
+ * @returns {string|null} The fixed reason `scriptText` would give for refusing it, or null when it can be read.
+ */
+export function unreadableReason(name){
+ const ext=(/\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]??'').toLowerCase();
+ return ['docx','txt','md'].includes(ext)?null:ext?'不支持 .'+ext+' 格式':'不认识的文件格式';
+}
+
 /** The text of one script file by its name.
  * @param {string} name File name; its extension picks the reader.
  * @param {Buffer} file Whole file.
@@ -76,7 +85,7 @@ export function scriptText(name,file){
   }
   return text.replace(/\r\n?/g,'\n').trim();
  }
- throw new ScriptTextError(ext?'不支持 .'+ext+' 格式':'不认识的文件格式');
+ throw new ScriptTextError(unreadableReason(name));
 }
 
 const DIGITS={零:0,〇:0,一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
@@ -96,20 +105,64 @@ const HEADING=/^[ \t　#*【\[]*第\s*([0-9]{1,4}|[零〇一二两三四五六�
 
 /** Split a script into episodes at lines that begin with 「第N集」.
  * @param {string} text Whole script.
- * @returns {{split:boolean,episodes:Array<{number:number,content:string}>}} With fewer than two headings, one episode holding everything and `split: false`.
+ * @returns {{split:boolean,episodes:Array<{number:number,content:string}>,repeated:number[]}} With fewer than two headings, one episode
+ *  holding everything and `split: false`. Text before the first heading joins the first episode. `repeated` lists the numbers whose
+ *  heading appears more than once, in order; their parts are joined in `episodes`, and a caller that must not guess refuses them.
  */
 export function splitEpisodes(text){
  const lines=text.split('\n'),starts=[];
  for(let index=0;index<lines.length;index++){const match=HEADING.exec(lines[index]);const number=match?episodeNumber(match[1]):null;if(number)starts.push({index,number});}
- if(starts.length<2)return {split:false,episodes:[{number:1,content:text.trim()}]};
- const episodes=[];
+ if(starts.length<2)return {split:false,episodes:[{number:1,content:text.trim()}],repeated:[]};
+ const episodes=[],repeated=[];
  const lead=lines.slice(0,starts[0].index).join('\n').trim();
  starts.forEach((start,position)=>{
   const end=position+1<starts.length?starts[position+1].index:lines.length;
   const content=lines.slice(start.index,end).join('\n').trim();
   const known=episodes.find(item=>item.number===start.number);
-  if(known)known.content+='\n\n'+content;else episodes.push({number:start.number,content});
+  if(known){known.content+='\n\n'+content;if(!repeated.includes(start.number))repeated.push(start.number);}else episodes.push({number:start.number,content});
  });
  if(lead&&episodes.length)episodes[0].content=lead+'\n\n'+episodes[0].content;
- return {split:true,episodes};
+ return {split:true,episodes,repeated};
+}
+
+const listed=numbers=>numbers.slice(0,5).join('、')+(numbers.length>5?' 等':'');
+
+/** The episodes of one drama's script files, or why they cannot be imported without guessing.
+ * Files with identical bytes count once. A file whose text splits at 「第N集」 lines is a whole script; any other file is one episode,
+ * numbered by 剧壳's episode number or else by its one heading. One whole script is split as `splitEpisodes` does. Several whole scripts
+ * are joined only when they cover different episodes with no gap, since an overlap is usually two versions and a gap a missing heading
+ * whose text would join the episode before it. Episode files are refused when two different files carry one number, when a file's heading
+ * names another number than 剧壳 gives it, or when one has no number at all; a single file without headings stays one unsplit episode.
+ * Whole scripts and episode files are not mixed.
+ * @param {Array<{episode:number|null,sha256:string,text:string}>} files The drama's script files, in 剧壳's order.
+ * @returns {{split:boolean,episodes:Array<{number:number,content:string}>}|{skipped:string}} Episodes in order, or a fixed Chinese reason.
+ */
+export function planEpisodes(files){
+ const seen=new Set(),distinct=files.filter(file=>!seen.has(file.sha256)&&seen.add(file.sha256));
+ if(!distinct.length)return {skipped:'剧壳里没有剧本文件'};
+ const parsed=distinct.map(file=>({file,split:splitEpisodes(file.text)}));
+ const whole=parsed.filter(item=>item.split.split),single=parsed.filter(item=>!item.split.split);
+ if(whole.length&&single.length)return {skipped:'剧本文件里有的分了集、有的没分，没法确定怎么拼'};
+ if(whole.length===1)return {split:true,episodes:whole[0].split.episodes};
+ if(whole.length){
+  const episodes=whole.flatMap(item=>item.split.episodes),numbers=episodes.map(episode=>episode.number).sort((a,b)=>a-b);
+  const overlap=[...new Set(numbers.filter((number,index)=>index>0&&number===numbers[index-1]))];
+  if(overlap.length)return {skipped:`有 ${whole.length} 份不同的整部剧本，第 ${listed(overlap)} 集重复，可能是不同版本`};
+  const missing=[];for(let number=1;number<=numbers.at(-1)&&missing.length<6;number++)if(!numbers.includes(number))missing.push(number);
+  if(missing.length)return {skipped:`几份整部剧本里找不到第 ${listed(missing)} 集，分集会错位`};
+  return {split:true,episodes:episodes.sort((a,b)=>a.number-b.number)};
+ }
+ if(single.length===1&&!(Number.isSafeInteger(single[0].file.episode)&&single[0].file.episode>0))return {split:false,episodes:single[0].split.episodes};
+ const byNumber=new Map();
+ for(const {file,split} of single){
+  const heading=HEADING.exec(split.episodes[0].content.split('\n').find(line=>HEADING.test(line))??'');
+  const named=heading?episodeNumber(heading[1]):null,given=Number.isSafeInteger(file.episode)&&file.episode>0?file.episode:null;
+  if(given&&named&&given!==named)return {skipped:`剧壳标的第 ${given} 集文件里写的是第 ${named} 集`};
+  const number=given??named;
+  if(!number)return {skipped:`有 ${single.length} 份剧本文件，其中有的分不出是第几集`};
+  byNumber.set(number,[...byNumber.get(number)??[],split.episodes[0].content]);
+ }
+ const repeated=[...byNumber].filter(([,list])=>list.length>1).map(([number])=>number).sort((a,b)=>a-b);
+ if(repeated.length)return {skipped:`第 ${listed(repeated)} 集有不止一个不同的剧本文件`};
+ return {split:true,episodes:[...byNumber].sort(([a],[b])=>a-b).map(([number,[content]])=>({number,content}))};
 }

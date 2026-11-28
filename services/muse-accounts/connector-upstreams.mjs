@@ -74,7 +74,9 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
    }catch(error){if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized')throw error;summary=null;}
    return {value:{rows,summary},bytes};
   },
-  /** Each drama's spend summed over an inclusive date range, read page by page (the 剧壳 import reads launch to yesterday). */
+  /** Each drama's spend summed over an inclusive date range, read page by page (the 剧壳 import reads launch to yesterday).
+   * A read that ends with fewer rows than nexus' own total fails, so a short answer never replaces a complete one.
+   */
   async cumulative(token,{from,to},{signal}={}){
    const rows=[];let bytes=0;
    for(let page=1;;page++){
@@ -84,6 +86,7 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
     bytes+=result.bytes;
     const chunk=Array.isArray(result.value?.rows)?result.value.rows:[],total=Number(result.value?.total);
     for(const item of chunk)rows.push({drama:text(item?.dramaName,200),online:text(item?.onlineName,200),type:text(item?.dramaType,200),total:amount(item?.allExpend)});
+    if(!chunk.length&&Number.isFinite(total)&&rows.length<total)throw new ConnectorUpstreamError('failed');
     if(!chunk.length||!Number.isFinite(total)||rows.length>=total)break;
    }
    return {value:{rows},bytes};

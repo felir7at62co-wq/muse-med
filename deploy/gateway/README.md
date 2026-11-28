@@ -50,6 +50,17 @@ One gateway restart affects every Muse user: batch changes into one release and 
 
 Most new gateway features stay off until configured, but some are on by default (the quota stop list check, supplier balance refusals as 503, the connection retry and address cache, and the generation database created at start); the [production source table](../../services/muse-accounts/README.md#production-source) lists every setting and its default. Before `activate`, compare the unit's environment files with the settings S's gateway refuses at startup: since supplier-direct access was removed, any `MUSE_DESKTOP_MODEL_TRANSPORT` other than `relay` and the retired `MUSE_ZHIPU_DIRECT_*` and `MUSE_USAGE_RATE_PER_MINUTE` variables stop startup, and `switch.py` then rolls back automatically. Feishu department lookup at sign-in is on unless the Feishu login configuration sets `organizationSync` to `false`; before the first release with it, confirm that the Feishu application has the three user-identity contact permissions enabled and published, or set `false`, or set `MUSE_FEISHU_ORGANIZATION_SYNC=off` in the unit. Change environment and configuration files in the same restart as the release, and log the change.
 
+## 剧壳 import timer
+
+The 剧壳 import ([`shell-import.mjs`](../../services/muse-accounts/README.md)) runs from its own copy of `services/muse-accounts` at one `main` commit C, beside the gateway releases, so moving it to a newer commit restarts nothing. [`shell-import/shell-import-timer.py`](shell-import/shell-import-timer.py) (root) prepares, checks and installs it as `muse-shell-import.service` and `.timer`, every 4 hours (Beijing time 02:20, 06:20, …) as `muse-gateway` with the owner's saved connector tokens:
+
+1. On the machine with the repository: `git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`, where `<C10>` is the first 10 characters of C, and `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`. Copy both into `/opt/muse/platform/operations/shell-import/incoming/` (root only).
+2. `shell-import-timer.py prepare C`: checks the sha256 and that the archive is C, extracts it into `/opt/muse/platform/releases/shell-import-<C10>`, and loads the job's modules as `muse-gateway`.
+3. `shell-import-timer.py trial C`: one run for an account without tokens, which must stop before any upstream call. When C changes the job's matching or episode rules, this first open makes the next run check every drama again.
+4. `shell-import-timer.py install C`: writes both units for C and enables the timer; the next run is the next 4-hour slot. `run-now` starts one run and prints its counts; `status` shows the timer, the commit it runs and the last runs; `remove` disables the timer and keeps the import folder.
+
+The script prints states and counts only; it never opens the connector key file, the connector databases or an env file.
+
 ## Release r40 scripts
 
 The r40 release of 2026-11-28 changed more than the two directories the drivers above replace: it also added a model directory and a drop-in of its own with the public model settings. Its server scripts are in [`r40-20261127/`](r40-20261127/); the commit, paths, model ids and drop-in name are fixed in them for that release.

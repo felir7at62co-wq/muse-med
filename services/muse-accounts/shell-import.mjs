@@ -2,15 +2,17 @@
  *
  * It runs with one account's saved connector tokens (the owner's) and only when both its 消耗 and 剧壳 connectors are
  * `ready` and allowed to send their token. One run reads each drama's spend from launch to yesterday (settled days
- * only) from nexus in one paged range query, keeps dramas at or above the threshold, and for each:
- *  - matches it to exactly one 剧壳 drama by normalized title (剧目 first, then 上线剧名); none or several → skipped;
- *  - lists the drama's script files; none → skipped;
- *  - downloads them through 剧壳's signed links, turns them into text and episodes, and writes
- *    `<root>/<title>/第NNN集.md` plus `说明.json` (its origin record: 剧壳导入, the 剧壳 id, both original names, the spend and
- *    the time) for the console to copy into the library. A drama whose files did not change is not written again.
- * Match results, including skips, are reused for a day, so most runs make few upstream calls. Dramas are handled one at
- * a time with a pause between them. Every upstream call is recorded like a person's own call. A 401 marks that
- * connector expired and ends the run; nothing is retried. No model is called.
+ * only) from nexus in one paged range query, sums the rows of one 剧目 (its 上线剧名 rows), keeps 剧目 at or above the threshold, and
+ * for each:
+ *  - matches it to exactly one 剧壳 drama by normalized title over every page of 剧壳's search (剧目 first, then each 上线剧名);
+ *    none, several, or 上线剧名 that point at different 剧壳 dramas → skipped, and so is a 剧壳 drama that two 剧目 match;
+ *  - lists the drama's script files; none, or a format that cannot be read → skipped before anything is downloaded;
+ *  - downloads them through 剧壳's signed links and turns them into episodes without guessing (see `planEpisodes`), and writes
+ *    `<root>/剧壳-<id>/第NNN集.md` plus `说明.json` (its origin record: 剧壳导入, the 剧壳 id, both original names, the spend and
+ *    the day it runs through) for the console to copy into the library. A drama whose files did not change is not written again.
+ * Match results and file checks, including skips, are reused for a day, so most runs make few upstream calls. Dramas are handled one
+ * at a time with a pause between them. Every upstream call is recorded like a person's own call. A 401 marks that connector expired
+ * and ends the run; nothing is retried. No model is called.
  */
 import {createHash} from 'node:crypto';
 import {mkdir,readdir,rename,rm,writeFile,chmod} from 'node:fs/promises';
@@ -20,7 +22,7 @@ import {realpathSync} from 'node:fs';
 import {ConnectorUpstreamError,createConnectorUpstreams} from './connector-upstreams.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {resolveConnectorOptions} from './connectors-http.mjs';
-import {scriptText,splitEpisodes,ScriptTextError} from './script-text.mjs';
+import {scriptText,planEpisodes,unreadableReason,ScriptTextError} from './script-text.mjs';
 
 /** Default spend threshold in yuan (owner 2026-11-28: cumulative ≥ ¥500,000). */
 export const SHELL_IMPORT_THRESHOLD=500000;
@@ -30,6 +32,8 @@ const SYNOPSIS=/简介|梗概|大纲|人物小传|人设|宣发/;
 const MAX_EPISODE_BYTES=2*1024*1024;
 /** Most file entries `说明.json` lists. */
 const MAX_LISTED_FILES=50;
+/** Longest text field the console accepts in `说明.json`. */
+const MAX_INFO_TEXT=200;
 
 /** One title in the form used to compare names: width folded, case folded, without spaces or punctuation. */
 export function titleKey(text){
@@ -42,10 +46,37 @@ export function safeName(text){
 }
 
 const beijingDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
+// The console takes `说明.json` text without control characters, 1 to 200 characters long.
+const infoText=value=>String(value??'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,MAX_INFO_TEXT);
+
+/** The nexus rows of one 剧目, summed: a 剧目 released under several 上线剧名 is one drama, as the console's spend table counts it.
+ * @param {Array<{drama:string,online:string,total:number}>} rows Nexus rows.
+ * @returns {Array<{drama:string,online:string,onlines:string[],total:number}>} One entry per 剧目 (per 上线剧名 when nexus names no 剧目);
+ *  `online` is the 上线剧名 of its highest-spend row and `onlines` every 上线剧名, highest spend first.
+ */
+export function groupSpendRows(rows){
+ const groups=new Map();
+ for(const row of rows){
+  const key=titleKey(row.drama||row.online);if(!key)continue;
+  const group=groups.get(key)??{drama:row.drama||'',rows:[],total:0};
+  group.rows.push(row);group.total+=row.total;groups.set(key,group);
+ }
+ return [...groups.values()].map(group=>{
+  const ranked=group.rows.filter(row=>row.online).sort((a,b)=>b.total-a.total);
+  const onlines=[...new Map(ranked.map(row=>[titleKey(row.online),row.online])).values()];
+  return {drama:group.drama,online:onlines[0]??'',onlines,total:Math.round(group.total*100)/100};
+ });
+}
+
+/** Version of the rules that turn nexus rows and 剧壳 files into folders: matching, grouping and episodes. A database written under
+ * other rules forgets its matches, file checks and file hashes when it opens, so the next run checks every drama again and rewrites
+ * each folder it still imports. */
+export const SHELL_IMPORT_RULES=2;
 
 /** Open the job's own small database next to the connector store.
  * @param {string} dir Connector store directory.
- * @returns {Promise<import('node:sqlite').DatabaseSync>} Tables `shell_imports`, `shell_checks`, `shell_matches`, `shell_import_skips` and `shell_import_runs`.
+ * @returns {Promise<import('node:sqlite').DatabaseSync>} Tables `shell_imports`, `shell_checks`, `shell_matches`, `shell_import_skips`,
+ *  `shell_import_runs` and `shell_import_meta`; skips and runs survive a change of {@link SHELL_IMPORT_RULES}.
  */
 export async function openShellImportDb(dir){
  await mkdir(dir,{recursive:true,mode:0o700});
@@ -56,7 +87,17 @@ export async function openShellImportDb(dir){
   CREATE TABLE IF NOT EXISTS shell_checks(shell_id TEXT PRIMARY KEY,checked_at INTEGER NOT NULL,skipped TEXT);
   CREATE TABLE IF NOT EXISTS shell_matches(name_key TEXT PRIMARY KEY,shell_id TEXT,title TEXT,reason TEXT,checked_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS shell_import_skips(id INTEGER PRIMARY KEY,drama TEXT NOT NULL,online TEXT,reason TEXT NOT NULL,at INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS shell_import_runs(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,finished_at INTEGER,result TEXT,considered INTEGER,imported INTEGER,skipped INTEGER);`);
+  CREATE TABLE IF NOT EXISTS shell_import_runs(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,finished_at INTEGER,result TEXT,considered INTEGER,imported INTEGER,skipped INTEGER);
+  CREATE TABLE IF NOT EXISTS shell_import_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
+ const rules=db.prepare("SELECT value FROM shell_import_meta WHERE key='rules'").get()?.value;
+ if(rules!==String(SHELL_IMPORT_RULES)){
+  db.exec('BEGIN');
+  try{
+   db.exec('DELETE FROM shell_matches;DELETE FROM shell_checks;DELETE FROM shell_imports;');
+   db.prepare("INSERT INTO shell_import_meta(key,value) VALUES('rules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(SHELL_IMPORT_RULES));
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');db.close();throw error;}
+ }
  return db;
 }
 
@@ -77,12 +118,13 @@ export async function openDramaSpendDb(dir){
 
 /** Create the job.
  * @param {object} options `store` and `upstreams` of the connector service, `secure(connector)`, the `account` whose tokens are
- *  used, the import `root`, `db` from openShellImportDb, optional `spendDb` from openDramaSpendDb, `threshold`, `pauseMs`, `recheckMs`, `fetch` for signed links,
+ *  used, the import `root`, `db` from openShellImportDb, optional `spendDb` from openDramaSpendDb, `threshold`, `pauseMs`, `recheckMs`,
+ *  `maxSearchPages` (pages of 剧壳's search read for one title; more results than that skip the drama), `fetch` for signed links,
  *  `maxFileBytes`, `now`, `sleep` and `log`.
  * @returns {{run:()=>Promise<object>}} `run` resolves with a summary; a run already going is not started twice.
  */
 export function createShellImport({store,upstreams,secure,account,root,db,spendDb,threshold=SHELL_IMPORT_THRESHOLD,pauseMs=1500,recheckMs=DAY_MS,
- fetch:fetcher=globalThis.fetch,maxFileBytes=50*1024*1024,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),log=()=>{}}){
+ maxSearchPages=10,fetch:fetcher=globalThis.fetch,maxFileBytes=50*1024*1024,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),log=()=>{}}){
  let running=null;
  const record=(connector,endpoint,query,started,result,extra={})=>{
   try{store.record({account,connector,endpoint,query:{job:'shell-import',...query},at:started,result,ms:Math.round(now()-started),...extra});}
@@ -120,25 +162,49 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
  const skip=(drama,online,reason)=>{db.prepare('INSERT INTO shell_import_skips(drama,online,reason,at) VALUES(?,?,?,?)').run(drama,online||null,reason,now());
   db.prepare('DELETE FROM shell_import_skips WHERE at<?').run(now()-30*DAY_MS);};
 
- async function match(row){
-  const keys=[...new Set([row.drama,row.online].filter(Boolean))];
-  const cachedKey=titleKey(row.drama||row.online);
+ // Every 剧壳 drama whose normalized title equals `name`, over all pages of the search; null when there are more pages than allowed.
+ async function exactMatches(name){
+  const exact=[],keyword=infoText(name);
+  if(!keyword)return exact;
+  for(let page=1;page<=maxSearchPages;page++){
+   if(page>1)await sleep(pauseMs);
+   const read=await call('drama-shell','import/shell-search',{keyword,page},async token=>{const value=await upstreams.shell.search(token,keyword,page);return {...value,rows:value.value.items.length};});
+   exact.push(...read.value.items.filter(item=>titleKey(item.name)===titleKey(name)));
+   if(!read.value.has_more)return exact;
+  }
+  return null;
+ }
+ const matchKey=group=>JSON.stringify([titleKey(group.drama),...group.onlines.map(titleKey)]);
+ async function match(group){
+  const cachedKey=matchKey(group);
   const known=db.prepare('SELECT * FROM shell_matches WHERE name_key=?').get(cachedKey);
   if(known&&now()-known.checked_at<recheckMs)return known.shell_id?{id:known.shell_id,title:known.title,fresh:false}:{reason:known.reason,fresh:false};
+  const remember=found=>{
+   db.prepare('INSERT INTO shell_matches(name_key,shell_id,title,reason,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(name_key) DO UPDATE SET shell_id=excluded.shell_id,title=excluded.title,reason=excluded.reason,checked_at=excluded.checked_at')
+    .run(cachedKey,found.id??null,found.title??null,found.reason??null,now());
+   return {...found,fresh:true};
+  };
   let reason='剧壳里没有同名的剧';
-  for(const name of keys){
-   const read=await call('drama-shell','import/shell-search',{keyword:name,page:1},async token=>{const value=await upstreams.shell.search(token,name,1);return {...value,rows:value.value.items.length};});
-   const exact=read.value.items.filter(item=>titleKey(item.name)===titleKey(name));
-   if(exact.length===1){
-    const found={id:String(exact[0].id),title:exact[0].name};
-    db.prepare('INSERT INTO shell_matches(name_key,shell_id,title,reason,checked_at) VALUES(?,?,?,NULL,?) ON CONFLICT(name_key) DO UPDATE SET shell_id=excluded.shell_id,title=excluded.title,reason=NULL,checked_at=excluded.checked_at').run(cachedKey,found.id,found.title,now());
-    return {...found,fresh:true};
-   }
-   if(exact.length>1)reason=`剧壳里有 ${exact.length} 部同名`;
-   await sleep(pauseMs);
+  const decide=(name,exact)=>{
+   if(exact===null){reason=`剧壳里搜「${name}」的结果太多，没法确认是哪一部`;return undefined;}
+   if(exact.length>1){reason=`剧壳里有 ${exact.length} 部叫「${name}」的剧`;return undefined;}
+   return exact.length===1?{id:String(exact[0].id),title:exact[0].name}:undefined;
+  };
+  // The 剧目 decides when it matches one 剧壳 drama; otherwise every 上线剧名 that matches one must agree.
+  const names=[...new Set([group.drama,...group.onlines].filter(Boolean))];
+  if(group.drama){
+   const found=decide(group.drama,await exactMatches(group.drama));
+   if(found)return remember(found);
   }
-  db.prepare('INSERT INTO shell_matches(name_key,shell_id,title,reason,checked_at) VALUES(?,NULL,NULL,?,?) ON CONFLICT(name_key) DO UPDATE SET shell_id=NULL,title=NULL,reason=excluded.reason,checked_at=excluded.checked_at').run(cachedKey,reason,now());
-  return {reason,fresh:true};
+  const byOnline=new Map();
+  for(const name of names.filter(name=>name!==group.drama)){
+   await sleep(pauseMs);
+   const found=decide(name,await exactMatches(name));
+   if(found)byOnline.set(found.id,found);
+  }
+  if(byOnline.size===1)return remember([...byOnline.values()][0]);
+  if(byOnline.size>1)reason=`这部剧的 ${byOnline.size} 个上线剧名对上了剧壳里不同的剧`;
+  return remember({reason});
  }
 
  async function download(url){
@@ -164,44 +230,39 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   await rm(old,{recursive:true,force:true});
  }
 
- async function importOne(row,found){
+ async function importOne(group,found,through){
   const listed=await call('drama-shell','import/shell-scripts',{drama_id:found.id},async token=>{const value=await upstreams.shell.scripts(token,found.id);return {...value,rows:value.value.items.length};});
   const files=listed.value.items;
   if(!files.length)return {skipped:'剧壳里没有剧本文件'};
-  const scripts=files.filter(file=>!SYNOPSIS.test(file.name)),synopses=files.filter(file=>SYNOPSIS.test(file.name));
+  const scripts=files.filter(file=>!SYNOPSIS.test(file.name)),synopses=files.filter(file=>SYNOPSIS.test(file.name)&&!unreadableReason(file.name));
   if(!scripts.length)return {skipped:'剧壳里只有简介，没有剧本'};
-  const ordered=[...scripts].sort((a,b)=>(a.episode??0)-(b.episode??0)||a.name.localeCompare(b.name));
+  const unreadable=scripts.find(file=>unreadableReason(file.name));
+  if(unreadable)return {skipped:`剧本「${infoText(unreadable.name).slice(0,60)}」${unreadableReason(unreadable.name)}`};
   const read=[];
-  for(const file of [...ordered,...synopses.slice(0,1)]){
+  for(const file of [...scripts,...synopses.slice(0,1)]){
    const link=await call('drama-shell','import/shell-file-url',{drama_id:found.id,file_id:String(file.id)},async token=>await upstreams.shell.fileUrl(token,String(file.id)));
    const bytes=await download(link.value.url);
-   read.push({file,bytes,sha256:createHash('sha256').update(bytes).digest('hex'),synopsis:synopses.includes(file)});
+   read.push({file,bytes,sha256:createHash('sha256').update(bytes).digest('hex'),synopsis:!scripts.includes(file)});
   }
   const shas=read.filter(item=>!item.synopsis).map(item=>item.sha256);
   const have=new Set(db.prepare('SELECT sha256 FROM shell_imports WHERE shell_id=?').all(found.id).map(item=>item.sha256));
   if(shas.every(sha=>have.has(sha)))return {unchanged:true};
-  const texts=read.filter(item=>!item.synopsis).map(item=>({file:item.file,text:scriptText(item.file.name,item.bytes)}));
-  let split=splitEpisodes(texts.map(item=>item.text).join('\n\n'));
-  // Several files without 「第N集」 headings: each file with an episode number is one episode; files of the same number are joined.
-  if(!split.split&&texts.length>1&&texts.every(item=>Number.isSafeInteger(item.file.episode))){
-   const byNumber=new Map();
-   for(const item of texts)byNumber.set(item.file.episode,byNumber.has(item.file.episode)?byNumber.get(item.file.episode)+'\n\n'+item.text:item.text);
-   split={split:true,episodes:[...byNumber].sort(([a],[b])=>a-b).map(([number,content])=>({number,content}))};
-  }
-  if(split.episodes.some(episode=>Buffer.byteLength(episode.content)+1>MAX_EPISODE_BYTES))return {skipped:'单集超过 2 MB'};
+  const plan=planEpisodes(read.filter(item=>!item.synopsis).map(item=>({episode:item.file.episode,sha256:item.sha256,text:scriptText(item.file.name,item.bytes)})));
+  if(plan.skipped)return {skipped:plan.skipped};
+  if(plan.episodes.some(episode=>Buffer.byteLength(episode.content)+1>MAX_EPISODE_BYTES))return {skipped:'单集超过 2 MB'};
   const synopsis=read.find(item=>item.synopsis);
   let synopsisText=null;
   if(synopsis){try{synopsisText=scriptText(synopsis.file.name,synopsis.bytes).slice(0,4000);}catch(error){synopsisText=null;}}
-  const time=now();
+  const time=now(),drama=infoText(group.drama),online=infoText(group.online);
   // Field names and values follow the console's import contract (.artifacts/web-console/剧壳导入-剧本库字段.md).
-  await write(found.id,{title:(row.online||row.drama||found.title).slice(0,200),status:'final',source:'shell',kind:'official',shellId:found.id,
-   ...row.drama?{originalTitle:row.drama}:{},...row.online?{onlineTitle:row.online}:{},shellTitle:found.title,
-   episodesSplit:split.split,spendYuan:Math.round(row.total*100)/100,spendThrough:beijingDay(time-DAY_MS),importedAt:new Date(time).toISOString(),
+  await write(found.id,{title:online||drama||infoText(found.title)||'剧壳-'+found.id,status:'final',source:'shell',kind:'official',shellId:found.id,
+   ...drama?{originalTitle:drama}:{},...online?{onlineTitle:online}:{},shellTitle:infoText(found.title),
+   episodesSplit:plan.split,spendYuan:group.total,spendThrough:through,importedAt:new Date(time).toISOString(),
    ...synopsisText?{synopsis:synopsisText}:{},
-   files:read.slice(0,MAX_LISTED_FILES).map(item=>({name:item.file.name.slice(0,200),sha256:item.sha256,bytes:item.bytes.length}))},split.episodes);
+   files:read.slice(0,MAX_LISTED_FILES).map(item=>({name:infoText(item.file.name)||'未命名',sha256:item.sha256,bytes:item.bytes.length}))},plan.episodes);
   const insert=db.prepare('INSERT OR IGNORE INTO shell_imports(shell_id,sha256,title,file_name,imported_at) VALUES(?,?,?,?,?)');
   for(const item of read)if(!item.synopsis)insert.run(found.id,item.sha256,found.title,item.file.name,time);
-  return {imported:true,episodes:split.episodes.length};
+  return {imported:true,episodes:plan.episodes.length};
  }
 
  async function runOnce(){
@@ -218,20 +279,39 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    const to=beijingDay(started-DAY_MS);
    const spend=await call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
    if(spendDb)saveSpend(spend.value.rows,to,now());
-   const rows=spend.value.rows.filter(row=>row.total>=threshold).sort((a,b)=>b.total-a.total);
-   counts.considered=rows.length;
-   for(const row of rows){
-    const found=await match(row);
-    if(found.reason){counts.skipped++;if(found.fresh)skip(row.drama,row.online,found.reason);continue;}
+   const groups=groupSpendRows(spend.value.rows).filter(group=>group.total>=threshold).sort((a,b)=>b.total-a.total);
+   counts.considered=groups.length;
+   // Every 剧目 is matched before anything is written, so a 剧壳 drama that two 剧目 match is skipped for both instead of written twice.
+   const matched=[];
+   for(const group of groups){
+    let found;
+    try{found=await match(group);}
+    catch(error){
+     if(error instanceof Expired)throw error;
+     counts.skipped++;skip(group.drama,group.online,'搜索剧壳失败');log(`search failed for one drama: ${String(error?.message??error).slice(0,120)}`);continue;
+    }
+    if(found.reason){counts.skipped++;if(found.fresh)skip(group.drama,group.online,found.reason);continue;}
+    matched.push({group,found});
+    await sleep(pauseMs);
+   }
+   const claims=new Map();
+   for(const item of matched)claims.set(item.found.id,[...claims.get(item.found.id)??[],item]);
+   for(const {group,found} of matched){
+    const claimants=claims.get(found.id);
+    if(claimants.length>1){counts.skipped++;if(claimants.some(item=>item.found.fresh))skip(group.drama,group.online,`剧壳里的同一部剧同时对上了 ${claimants.length} 个剧目`);continue;}
     const checked=db.prepare('SELECT checked_at,skipped FROM shell_checks WHERE shell_id=?').get(found.id);
     if(checked&&now()-checked.checked_at<recheckMs){if(checked.skipped)counts.skipped++;else counts.unchanged++;continue;}
+    const check=skipped=>db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped) VALUES(?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped').run(found.id,now(),skipped);
     try{
-     const result=await importOne(row,found);
-     db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped) VALUES(?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped').run(found.id,now(),result.skipped??null);
-     if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else{counts.skipped++;skip(row.drama,row.online,result.skipped);}
+     const result=await importOne(group,found,to);
+     check(result.skipped??null);
+     if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else{counts.skipped++;skip(group.drama,group.online,result.skipped);}
     }catch(error){
      if(error instanceof Expired)throw error;
-     counts.skipped++;skip(row.drama,row.online,error instanceof ScriptTextError?error.reason:'取剧本失败');
+     counts.skipped++;
+     // An unreadable file stays unreadable until it changes, so it waits for the daily check; a failed download is tried next run.
+     if(error instanceof ScriptTextError&&error.reason!=='下载失败'){check(error.reason);skip(group.drama,group.online,error.reason);}
+     else skip(group.drama,group.online,error instanceof ScriptTextError?error.reason:'取剧本失败');
     }
     await sleep(pauseMs);
    }
