@@ -83,6 +83,7 @@ Two layouts are documented, and the client hides the difference from you. A sing
 | `VIDEO_TASK_EVIDENCE_INVALID` | Native video task ownership is invalid, contradictory or exceeds the bounded candidate scan; package-authored detail names the episode or scan rule. This is a local reconciliation failure, not a remote envelope rejection |
 | `NETWORK_ERROR` | The connection failed, the call timed out, a redirect was refused, or HTTP is any other non-2xx status |
 | `BUDGET_EXCEEDED` | A paid call is not covered by the deployment's authorization; the detail names what is missing |
+| `INSUFFICIENT_BALANCE` | The account cannot pay for this call; said only after the provider's own message matched a known balance refusal, whose text is never copied |
 
 HTTP 200 with an envelope `code` of 401 is the shape this provider returns for a token it will not accept, and it fails exactly like an HTTP 401. The two success codes are `0` and `200`.
 

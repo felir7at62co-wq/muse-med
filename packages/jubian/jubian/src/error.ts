@@ -18,6 +18,7 @@ export type JubianErrorCode =
   | 'INVALID_ARGUMENT'
   | 'NETWORK_ERROR'
   | 'BUDGET_EXCEEDED'
+  | 'INSUFFICIENT_BALANCE'
 
 const MESSAGES: Record<JubianErrorCode, string> = {
   AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired. The user saves a token under Settings → Connectors → Jubian, '
@@ -29,6 +30,8 @@ const MESSAGES: Record<JubianErrorCode, string> = {
   INVALID_ARGUMENT: 'Jubian tool call is missing an argument it cannot run without',
   NETWORK_ERROR: 'Jubian request failed',
   BUDGET_EXCEEDED: 'Jubian spend is not covered by the authorization this deployment holds',
+  INSUFFICIENT_BALANCE: 'Jubian account balance is insufficient for this paid call; '
+    + 'top up the account or reduce the request, and treat the cost of any prior attempt as unknown',
 }
 
 /** One Jubian failure with a stable code and a local message, optionally including package-authored detail. */
