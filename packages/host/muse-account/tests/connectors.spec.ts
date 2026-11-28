@@ -199,6 +199,12 @@ it('searches 剧壳 and downloads a drama\'s scripts into the working folder wit
     { path: join('剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), bytes: 9, episode: 1, skipped: true }])
   f.shellSearch.mockResolvedValueOnce({ items: [{ id: 1, name: '同名' }, { id: 2, name: '同名' }], page: 1, has_more: false })
   expect(await f.call('drama_script_download', { name: '同名' })).toMatchObject({ state: 'choose', dramas: [{ id: '1' }, { id: '2' }] })
+  // A download by id is named after the title search gave it; titles shared by two dramas get the id; an unknown id gets `剧壳-<id>`.
+  f.shellScripts.mockResolvedValue({ items: [{ id: 7, name: '第1集.docx', bytes: 9, episode: 1 }] })
+  expect(await f.call('drama_script_download', { id: '2014' })).toMatchObject({ folder: join('剧本库', '剧壳', '总裁老爹的试心局') })
+  expect(await f.call('drama_script_download', { id: '2' })).toMatchObject({ folder: join('剧本库', '剧壳', '同名-2') })
+  expect(await f.call('drama_script_download', { id: '9001' })).toMatchObject({ folder: join('剧本库', '剧壳', '剧壳-9001') })
+  expect(await f.call('drama_script_download', { id: '9002', name: '新剧/第二季' })).toMatchObject({ folder: join('剧本库', '剧壳', '新剧_第二季') })
   f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('not-connected'))
   const refused = await f.call('drama_script_download', { id: '9' })
   expect(refused).toMatchObject({ state: 'error', code: 'not-connected' })

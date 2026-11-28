@@ -173,6 +173,23 @@ async function download(url: string, path: string, options: MuseConnectorToolOpt
 export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend, 'query'>,
   client: Pick<MuseConnectorClient, 'shellSearch' | 'shellScripts' | 'shellFileUrl'>, options: MuseConnectorToolOptions): void {
   const now = options.now ?? Date.now
+  // 剧壳 titles this registration has seen in search results, by drama id, so a download by id still names its
+  // folder after the drama. Bounded; the oldest entries leave first.
+  const titles = new Map<string, string>()
+  const remember = (items: readonly MuseShellDrama[]) => {
+    for (const item of items) {
+      titles.delete(String(item.id))
+      titles.set(String(item.id), item.name)
+    }
+    for (const key of titles.keys()) { if (titles.size <= 2000) break; titles.delete(key) }
+  }
+  // The drama's own folder: its title; with the id appended when another known drama has the same title; `剧壳-<id>`
+  // when no title is known.
+  const folderName = (id: string, title: string | undefined): string => {
+    if (title === undefined || title.trim() === '') return segment(`剧壳-${id}`)
+    const shared = [...titles.entries()].some(([other, name]) => other !== id && name === title)
+    return segment(shared ? `${title}-${id}` : title)
+  }
   ctx.tools.register(defineTool({
     name: 'drama_spend_query', deferLoading: true,
     description: '查剧目投放消耗（连接器「消耗」，数据来自 nexus 后台的短剧消耗，用用户自己在网页上存的 token，只返回这个 token 查得到的数）。'
@@ -224,6 +241,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         const keyword = args.keyword.trim(), page = args.page ?? 1
         if (keyword === '' || keyword.length > 100 || !Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new MuseConnectorError('invalid-input')
         const found = await client.shellSearch(keyword, page)
+        remember(found.items)
         return { state: 'ok' as const, page: found.page, hasMore: found.has_more, dramas: found.items.map(listed),
           notes: [found.items.length === 0 ? '没找到。换个关键词，或只写剧名里最有特点的几个字。' : '用 drama_script_download 填 id 下剧本；同名的剧先看所属组和集数再选。'] }
       } catch (error) { return failed(error) }
@@ -232,12 +250,12 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
 
   ctx.tools.register(defineTool({
     name: 'drama_script_download', deferLoading: true,
-    description: `把剧壳里一部剧的剧本文件下到当前工作区 ${options.scriptDirectory}/<剧名>/（连接器「剧壳」，只下剧本，不下成片）。`
+    description: `把剧壳里一部剧的剧本文件下到当前工作区 ${options.scriptDirectory}/<剧名>/（连接器「剧壳」，只下剧本，不下成片；同名的剧在剧名后加 -<编号>）。`
       + 'id 填 drama_script_search 给的剧壳编号；也可以填准确剧名 name，只有一部同名时才下。已存在同名同大小的文件跳过，别的已存在文件不覆盖。'
       + '返回每个文件的工作区路径、大小和集数；下完可以读剧本、转写，或跟另一部剧对比。',
     parameters: {
       id: { type: 'string', description: '剧壳编号（drama_script_search 结果里的 id）。' },
-      name: { type: 'string', description: '准确剧名；不知道 id 时用，同名多于一部时会列出来让你选。' },
+      name: { type: 'string', description: '准确剧名；不知道 id 时用，同名多于一部时会列出来让你选。和 id 一起填时用作文件夹名。' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.name ?? args.id ?? '剧本', kind: 'execute' }),
@@ -250,10 +268,11 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         let drama: MuseShellDrama
         if (id !== '') {
           if (!/^[A-Za-z0-9_-]{1,64}$/u.test(id)) throw new MuseConnectorError('invalid-input')
-          drama = { id, name: name || id }
+          drama = { id, name: titles.get(id) ?? name }
         } else {
           if (name === '' || name.length > 100) throw new MuseConnectorError('invalid-input')
           const found = await client.shellSearch(name, 1)
+          remember(found.items)
           const exact = found.items.filter(item => item.name === name)
           const only = exact.length === 1 ? exact[0] : undefined
           if (only === undefined) {
@@ -265,7 +284,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
         const scripts = (await client.shellScripts(String(drama.id))).items
         if (scripts.length === 0) return { state: 'ok' as const, id: String(drama.id), files: [], notes: ['这部剧在剧壳里还没有剧本文件。'] }
         const root = await realpath(cwd)
-        const folder = resolve(root, ...options.scriptDirectory.split('/'), segment(drama.name))
+        const folder = resolve(root, ...options.scriptDirectory.split('/'), folderName(String(drama.id), drama.name))
         if (!within(root, folder)) throw new MuseConnectorError('invalid-input')
         await mkdir(folder, { recursive: true })
         if (!within(root, await realpath(folder))) throw new MuseConnectorError('invalid-input')
@@ -297,7 +316,7 @@ export function mountMuseConnectorTools(ctx: Context, spend: Pick<MuseNexusSpend
           }
         }
         if (scripts.length > options.maxScriptFiles) problems.push(`这部剧有 ${scripts.length} 个剧本文件，这次只下了前 ${options.maxScriptFiles} 个。`)
-        return { state: 'ok' as const, id: String(drama.id), name: drama.name, folder: relative(root, folder), files,
+        return { state: 'ok' as const, id: String(drama.id), ...drama.name === '' ? {} : { name: drama.name }, folder: relative(root, folder), files,
           notes: [...problems, files.length > 0 ? '剧本已在工作区，可以直接读、转写，或用 drama_spend_query 看这部剧的消耗再跟别的剧对比。' : '没有下到文件。'] }
       } catch (error) { return failed(error) }
     },
