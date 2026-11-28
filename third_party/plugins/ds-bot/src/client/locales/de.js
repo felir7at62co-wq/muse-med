@@ -1236,6 +1236,8 @@ export const DE = {
   'Search or enter address': 'Suchen oder Adresse eingeben',
   'This page didn’t load': 'Diese Seite konnte nicht geladen werden',
   'Try again': 'Erneut versuchen',
+  'Send the log to the administrator': 'Protokoll an den Administrator senden',
+  'Not sent: {error}': 'Nicht gesendet: {error}',
   'Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.': 'Öffne hier eine Webseite, damit {name} sie gemeinsam mit dir lesen kann. Anmeldungen und Cookies gehören nur {name}; andere Bots sehen sie nie.',
   'Only http and https addresses open here.': 'Hier können nur http- und https-Adressen geöffnet werden.',
   'The page crashed.': 'Die Seite ist abgestürzt.',

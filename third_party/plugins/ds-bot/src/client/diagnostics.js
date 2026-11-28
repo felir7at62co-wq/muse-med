@@ -39,6 +39,24 @@ export const clearClientErrors = () => { entries.length = 0 }
 
 export const clientErrors = () => entries.map(entry => (entry.count > 1 ? { ...entry, text: `${entry.text} (×${entry.count})` } : { ...entry }))
 
+// Muse: what a failed start sends to the administrator: the reason, this window's facts and
+// its recent errors, newest kept when it runs long. The account plugin redacts keys, tokens
+// and cookies on the way and attaches the account.
+export const START_REPORT_MAX = 4000
+export function startFailureReport(reason) {
+  const facts = clientFacts()
+  const head = [reason, `Surface: ${facts.surface}`, `Language: ${facts.language}`, `User agent: ${facts.userAgent}`, 'Recent errors in this window:'].join('\n')
+  const lines = clientErrors().map(entry => `- ${new Date(entry.time).toISOString()} ${entry.text}${entry.code ? ` [${entry.code}]` : ''}`)
+  const kept = []
+  let size = head.length
+  for (const line of [...lines].reverse()) {
+    if (size + line.length + 1 > START_REPORT_MAX) break
+    kept.unshift(line)
+    size += line.length + 1
+  }
+  return [head, ...(kept.length > 0 ? kept : ['- none'])].join('\n').slice(0, START_REPORT_MAX)
+}
+
 export function clientFacts() {
   return {
     surface: window.dshDesktop ? 'DSH Desktop' : 'DSH Web',

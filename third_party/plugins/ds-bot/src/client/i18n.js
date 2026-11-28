@@ -1324,6 +1324,8 @@ const ZH = {
   'Search or enter address': '搜索或输入网址',
   'This page didn’t load': '页面没有加载出来',
   'Try again': '重试',
+  'Send the log to the administrator': '把日志发给管理员',
+  'Not sent: {error}': '没有发出：{error}',
   'Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.': '在这里打开网页，{name} 就能和你一起读。登录状态和 cookie 只属于 {name}，其他 Bot 看不到。',
   'Only http and https addresses open here.': '这里只能打开 http 和 https 地址。',
   'The page crashed.': '页面崩溃了。',

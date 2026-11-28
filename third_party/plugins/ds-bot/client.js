@@ -1340,6 +1340,8 @@ var JA = {
   "Search or enter address": "検索またはアドレスを入力",
   "This page didn’t load": "このページを読み込めませんでした",
   "Try again": "再試行",
+  "Send the log to the administrator": "ログを管理者に送る",
+  "Not sent: {error}": "送信できませんでした：{error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "ここでページを開くと、{name} と一緒に閲覧できます。ログイン状態や Cookie は {name} 専用で、他の Bot からは見えません。",
   "Only http and https addresses open here.": "ここでは http と https のアドレスのみ開けます。",
   "The page crashed.": "ページがクラッシュしました。",
@@ -3953,6 +3955,8 @@ var KO = {
   "Search or enter address": "검색 또는 주소 입력",
   "This page didn’t load": "페이지를 불러오지 못했습니다",
   "Try again": "재시도",
+  "Send the log to the administrator": "관리자에게 로그 보내기",
+  "Not sent: {error}": "보내지 못했습니다: {error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "여기서 웹페이지를 열면 {name}이(가) 함께 읽을 수 있습니다. 로그인 상태와 쿠키는 {name}에게만 유지되며 다른 Bot은 볼 수 없습니다.",
   "Only http and https addresses open here.": "여기서는 http 및 https 주소만 열 수 있습니다.",
   "The page crashed.": "페이지에 오류가 발생했습니다.",
@@ -6576,6 +6580,8 @@ var ES = {
   "Search or enter address": "Buscar o introducir dirección",
   "This page didn’t load": "Esta página no se cargó",
   "Try again": "Intentar de nuevo",
+  "Send the log to the administrator": "Enviar el registro al administrador",
+  "Not sent: {error}": "No se envió: {error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Abre una página aquí y {name} podrá leerla contigo. Los inicios de sesión y las cookies se quedan en {name}; otros Bots nunca los ven.",
   "Only http and https addresses open here.": "Aquí solo se abren direcciones http y https.",
   "The page crashed.": "La página falló.",
@@ -9167,6 +9173,8 @@ var FR = {
   "Search or enter address": "Rechercher ou saisir une adresse",
   "This page didn’t load": "Cette page ne s’est pas chargée",
   "Try again": "Réessayer",
+  "Send the log to the administrator": "Envoyer le journal à l’administrateur",
+  "Not sent: {error}": "Non envoyé : {error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Ouvrez une page ici pour que {name} puisse la lire avec vous. Les identifiants et les cookies restent propres à {name} ; les autres Bots n’y ont jamais accès.",
   "Only http and https addresses open here.": "Seules les adresses http et https s’ouvrent ici.",
   "The page crashed.": "La page a planté.",
@@ -11780,6 +11788,8 @@ var DE = {
   "Search or enter address": "Suchen oder Adresse eingeben",
   "This page didn’t load": "Diese Seite konnte nicht geladen werden",
   "Try again": "Erneut versuchen",
+  "Send the log to the administrator": "Protokoll an den Administrator senden",
+  "Not sent: {error}": "Nicht gesendet: {error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Öffne hier eine Webseite, damit {name} sie gemeinsam mit dir lesen kann. Anmeldungen und Cookies gehören nur {name}; andere Bots sehen sie nie.",
   "Only http and https addresses open here.": "Hier können nur http- und https-Adressen geöffnet werden.",
   "The page crashed.": "Die Seite ist abgestürzt.",
@@ -14480,6 +14490,8 @@ var ZH = {
   "Search or enter address": "搜索或输入网址",
   "This page didn’t load": "页面没有加载出来",
   "Try again": "重试",
+  "Send the log to the administrator": "把日志发给管理员",
+  "Not sent: {error}": "没有发出：{error}",
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "在这里打开网页，{name} 就能和你一起读。登录状态和 cookie 只属于 {name}，其他 Bot 看不到。",
   "Only http and https addresses open here.": "这里只能打开 http 和 https 地址。",
   "The page crashed.": "页面崩溃了。",
@@ -15335,6 +15347,20 @@ var clearClientErrors = () => {
   entries.length = 0;
 };
 var clientErrors = () => entries.map((entry) => entry.count > 1 ? { ...entry, text: `${entry.text} (×${entry.count})` } : { ...entry });
+var START_REPORT_MAX = 4e3;
+function startFailureReport(reason) {
+  const facts = clientFacts();
+  const head = [reason, `Surface: ${facts.surface}`, `Language: ${facts.language}`, `User agent: ${facts.userAgent}`, "Recent errors in this window:"].join("\n");
+  const lines = clientErrors().map((entry) => `- ${new Date(entry.time).toISOString()} ${entry.text}${entry.code ? ` [${entry.code}]` : ""}`);
+  const kept = [];
+  let size = head.length;
+  for (const line of [...lines].reverse()) {
+    if (size + line.length + 1 > START_REPORT_MAX) break;
+    kept.unshift(line);
+    size += line.length + 1;
+  }
+  return [head, ...kept.length > 0 ? kept : ["- none"]].join("\n").slice(0, START_REPORT_MAX);
+}
 function clientFacts() {
   return {
     surface: window.dshDesktop ? "DSH Desktop" : "DSH Web",
@@ -17730,6 +17756,7 @@ body[data-ds-dark-theme] .bt-q.bt-q-settled[data-expandable]:not([data-open]):ho
 .bt-option-icon{width:22px;height:22px;border-radius:50%;background:var(--bt-hover);color:var(--bt-ink-2);display:inline-flex;align-items:center;justify-content:center;flex:none}
 .bt-hint{padding:14px;text-align:center;font-size:13px;color:var(--bt-ink-2)}
 .bt-boot-failed{display:flex;flex-direction:column;align-items:center;gap:10px}
+.bt-boot-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .bt-boot-surface{position:fixed;inset:0;z-index:10;display:grid;place-items:center;pointer-events:none}
 .bt-boot-surface>.bt-boot-failed{max-width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto}
 .bt-nc-spacer{flex:1}
@@ -35860,11 +35887,35 @@ var bootHint = () => {
   return last === void 0 ? t("The Bot team could not start.") : t("The Bot team could not start: {error}", { error: last });
 };
 function BootFailed({ actions }) {
+  const [sending, setSending] = (0, import_react51.useState)("idle");
+  const [problem, setProblem] = (0, import_react51.useState)("");
+  const requestId = (0, import_react51.useRef)(`ds-bot-start-${Date.now().toString(36)}`);
+  const send = () => {
+    setSending("sending");
+    setProblem("");
+    void Promise.resolve(actions.sendStartLog({ reason: bootHint(), requestId: requestId.current })).then(
+      () => setSending("sent"),
+      (error) => {
+        setSending("idle");
+        setProblem(error?.message ?? String(error));
+      }
+    );
+  };
   return (0, import_react51.createElement)(
     "div",
     { className: "bt-hint bt-boot-failed", role: "alert" },
     (0, import_react51.createElement)("div", null, bootHint()),
-    (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.retryStart?.() }, t("Try again"))
+    (0, import_react51.createElement)(
+      "div",
+      { className: "bt-boot-actions" },
+      (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.retryStart?.() }, t("Try again")),
+      actions.canSendStartLog?.() === true ? (0, import_react51.createElement)(
+        "button",
+        { type: "button", className: "bt-soft bt-soft-sm", disabled: sending !== "idle", onClick: send },
+        sending === "sent" ? t("Sent") : t("Send the log to the administrator")
+      ) : null
+    ),
+    problem ? (0, import_react51.createElement)("div", { className: "bt-note", role: "status" }, problem) : null
   );
 }
 function TeamSidebar(props) {
@@ -49588,6 +49639,21 @@ function apply(ctx) {
   actions.museUserName = () => ui2.getSnapshot().museUser ?? "";
   actions.canOpenAccount = () => (ctx.slots.entries?.("settings.section") ?? []).some((entry) => entry.options.id === "muse-account");
   actions.museAccountDetails = () => museAccount ? museAccount.details({ period: "today", limit: 1 }) : Promise.resolve(null);
+  actions.canSendStartLog = () => typeof museAccount?.feedback === "function" && mainView() !== void 0;
+  actions.sendStartLog = async ({ reason, requestId }) => {
+    const sessionId = mainView();
+    if (museAccount === null || sessionId === void 0) throw new Error(t("Not sent: {error}", { error: "unavailable" }));
+    const result = await museAccount.feedback({
+      sessionId,
+      target: { kind: "session" },
+      kind: "bug",
+      title: "Muse Desktop · Bot team could not start",
+      text: startFailureReport(reason),
+      includeDiagnostics: false,
+      requestId
+    });
+    if (!result?.ok) throw new Error(t("Not sent: {error}", { error: String(result?.error?.code ?? "unconfirmed").replace(/^muse-feedback\//, "") }));
+  };
   ctx.inject(["remote", "remote.museAccount"], (scope) => {
     let live2 = true;
     museAccount = scope.remote.museAccount;

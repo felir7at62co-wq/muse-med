@@ -55,7 +55,7 @@ import { STORAGE, migrateStorage } from './storage.js'
 import { noteLeft, setUnread, sharedMap, toggleReaction } from './shared-map.js'
 import { freePriority, groupsFor, surfaceGroups } from './surface.js'
 import { installLocale, language, t } from './i18n.js'
-import { noteClientError, quietly } from './diagnostics.js'
+import { noteClientError, quietly, startFailureReport } from './diagnostics.js'
 import { steerQueued } from './enter-steer.js'
 import { installCommandActions } from './command-actions.js'
 import { RIGHTBAR_ATTRIBUTES, columnOpened, createSwitchWindow, drawerOpened, rightColumnOpen } from './right-panel.js'
@@ -722,6 +722,18 @@ export function apply(ctx) {
   actions.museUserName = () => ui.getSnapshot().museUser ?? ''
   actions.canOpenAccount = () => (ctx.slots.entries?.('settings.section') ?? []).some(entry => entry.options.id === 'muse-account')
   actions.museAccountDetails = () => (museAccount ? museAccount.details({ period: 'today', limit: 1 }) : Promise.resolve(null))
+  // Muse: a failed start sends its log to the administrator through the account plugin's feedback
+  // inbox, which needs no Bot API; it attaches the signed-in account and redacts on the way.
+  actions.canSendStartLog = () => typeof museAccount?.feedback === 'function' && mainView() !== undefined
+  actions.sendStartLog = async ({ reason, requestId }) => {
+    const sessionId = mainView()
+    if (museAccount === null || sessionId === undefined) throw new Error(t('Not sent: {error}', { error: 'unavailable' }))
+    const result = await museAccount.feedback({
+      sessionId, target: { kind: 'session' }, kind: 'bug', title: 'Muse Desktop · Bot team could not start',
+      text: startFailureReport(reason), includeDiagnostics: false, requestId,
+    })
+    if (!result?.ok) throw new Error(t('Not sent: {error}', { error: String(result?.error?.code ?? 'unconfirmed').replace(/^muse-feedback\//, '') }))
+  }
   ctx.inject(['remote', 'remote.museAccount'], (scope) => {
     let live = true
     museAccount = scope.remote.museAccount

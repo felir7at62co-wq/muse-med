@@ -1216,6 +1216,8 @@ export const FR = {
   "Search or enter address": "Rechercher ou saisir une adresse",
   "This page didn’t load": "Cette page ne s’est pas chargée",
   "Try again": "Réessayer",
+  'Send the log to the administrator': 'Envoyer le journal à l’administrateur',
+  'Not sent: {error}': 'Non envoyé : {error}',
   "Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.": "Ouvrez une page ici pour que {name} puisse la lire avec vous. Les identifiants et les cookies restent propres à {name} ; les autres Bots n’y ont jamais accès.",
   "Only http and https addresses open here.": "Seules les adresses http et https s’ouvrent ici.",
   "The page crashed.": "La page a planté.",

@@ -370,16 +370,35 @@ function TitleToggle({ hidden, onToggle }) {
 }
 
 // The Bot API never came up. The line says what failed, as far as this window saw it;
-// Retry clears the failure and asks again at once.
+// Retry clears the failure and asks again at once, and the other button sends this window's
+// log to the administrator's feedback inbox, once.
 const bootHint = () => {
   const last = clientErrors().at(-1)?.text
   return last === undefined ? t('The Bot team could not start.') : t('The Bot team could not start: {error}', { error: last })
 }
 
 function BootFailed({ actions }) {
+  const [sending, setSending] = useState('idle')
+  const [problem, setProblem] = useState('')
+  // One key for this hint's report, so a send whose outcome was unclear goes again as the same one.
+  const requestId = useRef(`ds-bot-start-${Date.now().toString(36)}`)
+  const send = () => {
+    setSending('sending')
+    setProblem('')
+    void Promise.resolve(actions.sendStartLog({ reason: bootHint(), requestId: requestId.current })).then(
+      () => setSending('sent'),
+      (error) => { setSending('idle'); setProblem(error?.message ?? String(error)) },
+    )
+  }
   return h('div', { className: 'bt-hint bt-boot-failed', role: 'alert' },
     h('div', null, bootHint()),
-    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.retryStart?.() }, t('Try again')))
+    h('div', { className: 'bt-boot-actions' },
+      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.retryStart?.() }, t('Try again')),
+      actions.canSendStartLog?.() === true
+        ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: sending !== 'idle', onClick: send },
+            sending === 'sent' ? t('Sent') : t('Send the log to the administrator'))
+        : null),
+    problem ? h('div', { className: 'bt-note', role: 'status' }, problem) : null)
 }
 
 export function TeamSidebar(props) {

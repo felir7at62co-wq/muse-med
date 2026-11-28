@@ -394,6 +394,7 @@ body[data-ds-dark-theme] .bt-q.bt-q-settled[data-expandable]:not([data-open]):ho
 .bt-option-icon{width:22px;height:22px;border-radius:50%;background:var(--bt-hover);color:var(--bt-ink-2);display:inline-flex;align-items:center;justify-content:center;flex:none}
 .bt-hint{padding:14px;text-align:center;font-size:13px;color:var(--bt-ink-2)}
 .bt-boot-failed{display:flex;flex-direction:column;align-items:center;gap:10px}
+.bt-boot-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .bt-boot-surface{position:fixed;inset:0;z-index:10;display:grid;place-items:center;pointer-events:none}
 .bt-boot-surface>.bt-boot-failed{max-width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto}
 .bt-nc-spacer{flex:1}

@@ -24,3 +24,23 @@ test('an unknown code has no short words, and its label falls back to the messag
   assert.equal(failureLabel('SOMETHING_NEW', 'raw text'), 'raw text')
   assert.equal(failureLabel('SOMETHING_NEW', ''), 'SOMETHING_NEW')
 })
+
+// Muse: what a failed start sends to the administrator: the reason first, this window's facts,
+// and its recent errors, the newest kept when the report would run past its cap.
+test('a failed start\'s report leads with the reason and keeps the newest errors within its cap', async () => {
+  const { noteClientError, clearClientErrors, startFailureReport, START_REPORT_MAX } = await import('../src/client/diagnostics.js')
+  const hadWindow = 'window' in globalThis
+  if (!hadWindow) globalThis.window = {}
+  try {
+    clearClientErrors()
+    assert.match(startFailureReport('The Bot team could not start.'), /^The Bot team could not start\.\nSurface: DSH Web\n[\s\S]*Recent errors in this window:\n- none$/)
+    for (let index = 0; index < 30; index += 1) noteClientError('state', new Error(`HTTP 404 ${index} ${'x'.repeat(200)}`))
+    const report = startFailureReport('The Bot team could not start: state: HTTP 404')
+    assert.ok(report.length <= START_REPORT_MAX)
+    assert.match(report, /HTTP 404 29 /)
+    assert.doesNotMatch(report, /HTTP 404 0 /)
+  } finally {
+    clearClientErrors()
+    if (!hadWindow) delete globalThis.window
+  }
+})

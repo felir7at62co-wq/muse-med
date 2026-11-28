@@ -1236,6 +1236,8 @@ export const ES = {
   'Search or enter address': 'Buscar o introducir dirección',
   'This page didn’t load': 'Esta página no se cargó',
   'Try again': 'Intentar de nuevo',
+  'Send the log to the administrator': 'Enviar el registro al administrador',
+  'Not sent: {error}': 'No se envió: {error}',
   'Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.': 'Abre una página aquí y {name} podrá leerla contigo. Los inicios de sesión y las cookies se quedan en {name}; otros Bots nunca los ven.',
   'Only http and https addresses open here.': 'Aquí solo se abren direcciones http y https.',
   'The page crashed.': 'La página falló.',

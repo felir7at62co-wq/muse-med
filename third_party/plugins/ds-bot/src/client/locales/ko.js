@@ -1236,6 +1236,8 @@ export const KO = {
   'Search or enter address': '검색 또는 주소 입력',
   'This page didn’t load': '페이지를 불러오지 못했습니다',
   'Try again': '재시도',
+  'Send the log to the administrator': '관리자에게 로그 보내기',
+  'Not sent: {error}': '보내지 못했습니다: {error}',
   'Open a page here and {name} can read it with you. Logins and cookies stay with {name}; other Bots never see them.': '여기서 웹페이지를 열면 {name}이(가) 함께 읽을 수 있습니다. 로그인 상태와 쿠키는 {name}에게만 유지되며 다른 Bot은 볼 수 없습니다.',
   'Only http and https addresses open here.': '여기서는 http 및 https 주소만 열 수 있습니다.',
   'The page crashed.': '페이지에 오류가 발생했습니다.',

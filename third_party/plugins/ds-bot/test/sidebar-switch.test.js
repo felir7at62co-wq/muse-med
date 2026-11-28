@@ -742,6 +742,41 @@ for (const [width, display] of [[1280, 'open column'], [690, 'rail'], [390, 'hid
   }))
 }
 
+// Muse: the hint also sends this window's log to the administrator's feedback inbox, once, where
+// the account plugin can take it; the button then says it was sent.
+test('a Bot team that could not start sends its log to the administrator', async () => withDom('<!doctype html><body></body>', () => {
+  viewport.innerWidth = 1280
+  const sent = []
+  const render = actions => TeamSidebar({
+    wide: true,
+    useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
+    useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
+    useRegistry: pick => pick({}),
+    useSessions: pick => pick({ ids: [], byId: {} }),
+    useUpdate: () => ({}),
+    actions: { toggleSidebar() {}, retryStart() {}, ...actions },
+  })
+  const findAll = (node, match, out = []) => {
+    if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
+    if (!node || typeof node !== 'object') return out
+    if (match(node)) out.push(node)
+    findAll(node.props?.children, match, out)
+    return out
+  }
+  const buttonsOf = (tree) => {
+    const [hint] = findAll(tree, node => node.type?.name === 'BootFailed')
+    return findAll(hint.type(hint.props), node => node.type === 'button')
+  }
+  const labels = buttons => buttons.map(button => [button.props.children].flat().join(''))
+  assert.deepEqual(labels(buttonsOf(render({}))), ['Try again'], 'without the account plugin there is no send')
+  const buttons = buttonsOf(render({ canSendStartLog: () => true, sendStartLog: (request) => { sent.push(request); return Promise.resolve() } }))
+  assert.deepEqual(labels(buttons), ['Try again', 'Send the log to the administrator'])
+  buttons[1].props.onClick()
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].reason, /The Bot team could not start/)
+  assert.match(sent[0].requestId, /^ds-bot-start-[a-z0-9]+$/)
+}))
+
 async function withDom(html, run) {
   const dom = new JSDOM(html)
   const { document, MutationObserver } = dom.window
