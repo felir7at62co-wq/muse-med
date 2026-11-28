@@ -4,9 +4,10 @@
  * what its output is for (`purpose`: asset, shot, poster, other) and may name an episode. Nothing is guessed: what the
  * records do not hold (looks, which version is in use, shots per episode planned) is left out.
  *
- * Visibility follows the owner's rules (11-27): a member sees the projects they worked on, a lead the projects their
- * members worked on, the owner and full administrators all of them. Everyone on a project sees its records; money is
- * shown only for the people the viewer sees (themself, a lead's members, everyone for administrators).
+ * Who opens a project is the caller's `opens` check (taskdata.mjs `projectOpener`, owner 11-28: a project belongs to the
+ * department of the person who made its first record); the owner and full administrators open all. Everyone who opens
+ * a project sees its records; money is shown only for the people the viewer sees (themself, a lead's members, everyone
+ * for administrators).
  */
 import {generationsConnected} from './generations.mjs';
 import {dramaKey,stateOf,charsPerMinute} from './scripts.mjs';
@@ -59,11 +60,20 @@ export function scriptOfProject(state,name){
 /**
  * Every project the viewer may see, newest activity first, and what was made without a project (for administrators).
  * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {{scope:Scope,state?:import('node:sqlite').DatabaseSync|null}} options Viewer scope and the state database for scripts.
+ * @param {{scope:Scope,state?:import('node:sqlite').DatabaseSync|null,opens?:(project:{name:string,creator:string|null})=>boolean}} options Viewer scope, the state database for scripts and who opens which project (required unless the scope sees everything).
  * @returns {{connected:boolean,projects:object[],unassigned:{members:string[],fen:number,unpriced:number,lastAt:number|null}|null}} Projects with members (most jobs first), counts by purpose, video episodes, last activity and visible money in fen.
  */
-export function listProjects(db,{scope,state=null}){
+// The account of each project's first record: the project belongs to its department.
+const creatorsOf=db=>new Map(db.prepare('SELECT project,account_id,min(started_at) first FROM generations WHERE project IS NOT NULL GROUP BY project').all().map(row=>[row.project,row.account_id]));
+const opener=(scope,opens)=>{
+ if(scope.all)return ()=>true;
+ if(typeof opens!=='function')throw new TypeError('opens is required for a viewer who does not see everything');
+ return opens;
+};
+
+export function listProjects(db,{scope,state=null,opens=null}){
  if(!generationsConnected(db))return {connected:false,projects:[],unassigned:null};
+ const may=opener(scope,opens),creators=creatorsOf(db);
  const byName=new Map(),loose={members:new Map(),fen:0,unpriced:0,lastAt:null};
  for(const row of db.prepare('SELECT account_id,kind,status,project,purpose,episode,cost_fen,cost_state,outputs_json,started_at FROM generations ORDER BY started_at DESC LIMIT ?').all(SCAN)){
   const priced=row.cost_fen!==null&&row.cost_state!=='unpriced',fen=priced?Number(row.cost_fen):0;
@@ -78,10 +88,9 @@ export function listProjects(db,{scope,state=null}){
   if(isVideo(row)){if(row.kind==='video'&&made){entry.videos++;if(Number.isInteger(row.episode))entry.episodes.add(row.episode);}}
   else if(made){entry.images+=made;entry[{asset:'assets',shot:'shots',poster:'posters',other:'others'}[purpose]]+=made;}
   if(seesAccount(scope,row.account_id)){entry.fen+=fen;entry.unpriced+=priced?0:1;}
-  entry.seen=entry.seen||seesAccount(scope,row.account_id);
   byName.set(row.project,entry);
  }
- const projects=[...byName.values()].filter(entry=>scope.all||entry.seen).map(entry=>{
+ const projects=[...byName.values()].filter(entry=>may({name:entry.name,creator:creators.get(entry.name)??null})).map(entry=>{
   const script=scriptOfProject(state,entry.name);
   return {name:entry.name,members:[...entry.members].sort((a,b)=>b[1]-a[1]).map(([id])=>id),jobs:entry.jobs,counts:{assets:entry.assets,shots:entry.shots,posters:entry.posters,others:entry.others,images:entry.images,videos:entry.videos},
    episodes:[...entry.episodes].sort((a,b)=>a-b),lastAt:entry.lastAt,fen:entry.fen,unpriced:entry.unpriced,script,stage:stageOf({videos:entry.videos,assets:entry.assets},script)};
@@ -93,13 +102,16 @@ export function listProjects(db,{scope,state=null}){
  * One project for its page: members, images by purpose, episodes with videos, the latest records and money per person.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {string} name Project name, exactly as recorded.
- * @param {{scope:Scope,state?:import('node:sqlite').DatabaseSync|null}} options Viewer scope and the state database for scripts.
- * @returns {object|null} The project, or null when it has no records or the viewer worked on none of them and sees none of its people.
+ * @param {{scope:Scope,state?:import('node:sqlite').DatabaseSync|null,opens?:(project:{name:string,creator:string|null})=>boolean}} options Viewer scope, the state database for scripts and who opens which project (required unless the scope sees everything).
+ * @returns {object|null} The project, or null when it has no records or the viewer may not open it.
  */
-export function projectDetail(db,name,{scope,state=null}){
+export function projectDetail(db,name,{scope,state=null,opens=null}){
  if(!generationsConnected(db)||typeof name!=='string'||!name)return null;
+ const may=opener(scope,opens);
  const rows=db.prepare('SELECT id,account_id,kind,provider,model,status,purpose,episode,prompt_preview,units_json,cost_fen,cost_state,outputs_json,error_kind,started_at,finished_at FROM generations WHERE project=? ORDER BY started_at DESC LIMIT ?').all(name,SCAN);
- if(!rows.length||!(scope.all||rows.some(row=>seesAccount(scope,row.account_id))))return null;
+ if(!rows.length)return null;
+ const creator=db.prepare('SELECT account_id FROM generations WHERE project=? ORDER BY started_at,id LIMIT 1').get(name)?.account_id??null;
+ if(!may({name,creator}))return null;
  const members=new Map(),images={asset:[],shot:[],poster:[],other:[]},episodes=new Map(),spend=new Map();
  let assets=0,videos=0;
  for(const row of rows){

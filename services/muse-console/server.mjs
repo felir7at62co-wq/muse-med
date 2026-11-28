@@ -40,7 +40,7 @@ import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/pro
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,editEpisode,finalizeScript,unfinalizeScript,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
-import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
+import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -166,6 +166,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
+
+ // The script library is for its departments: a project shown to someone outside them keeps its stage but not the
+ // script's title, version or episodes.
+ function hideScripts(ctx,data){return ctx.readsScripts?data:{...data,projects:data.projects.map(project=>({...project,script:null,scriptHidden:true}))};}
 
  // 用户管理: everyone the organization copy knows, with their role, this month's quota and spend.
  function accountsPage(res,ctx,params){
@@ -575,11 +579,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/tasks'){tasksPage(res,ctx,params);return;}
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    const data=hideScripts(ctx,listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)}));
     page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/project'||path==='/assets'&&params.has('p')){
-    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state});
+    const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const project=found&&!ctx.readsScripts?{...found,script:null,scriptHidden:true}:found;
     if(!project)throw status('not_found',404);
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
@@ -593,7 +598,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
    }
    if(path==='/assets'){
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    const data=hideScripts(ctx,listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)}));
     const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
     const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
     picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;

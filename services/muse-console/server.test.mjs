@@ -20,6 +20,7 @@ import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {handIn,addVersion} from './scripts.mjs';
+import {createTask,saveTask} from './tasks.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -408,7 +409,7 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
  }finally{await app.close();}
 });
 
-test('projects come from the recorded project of each generation; people see the projects they or their members worked on, money only for the people they see',async()=>{
+test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and money shows only for the people one sees',async()=>{
  const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
  const jobs=[
   {id:'j1',account:'u3',project:'人间烟火小厨娘',purpose:'asset',prompt:'白清枚 全身',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
@@ -424,7 +425,7 @@ test('projects come from the recorded project of each generation; people see the
   const list=async who=>(await app.get(who,'/console/projects')).text();
   const own=await list('own'),member=await list('c'),other=await list('d'),lead=await list('lead');
   for(const html of [own,member,lead])assert.ok(html.includes('人间烟火小厨娘'));
-  assert.ok(other.includes('人间烟火小厨娘')&&other.includes('丁的剧'),'丁 worked on both');
+  assert.ok(other.includes('丁的剧')&&!other.includes('人间烟火小厨娘'),'丁 made pictures for 一组\'s project, but it belongs to 一组: working on it opens nothing (owner 11-28)');
   assert.ok(!member.includes('丁的剧'),'a member sees only the projects they worked on');
   assert.ok(own.includes('未归项目')&&!member.includes('未归项目'),'what was made without a project is for administrators');
   assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
@@ -446,6 +447,12 @@ test('projects come from the recorded project of each generation; people see the
   assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
   const assets=await (await app.get('c','/console/assets')).text();
   assert.ok(assets.includes('人间烟火小厨娘')&&!assets.includes('丁的剧'));
+  // Someone the task table puts on a drama opens that one project from another department.
+  const {id:taskId}=createTask(app.state,{actor:'u2',fields:{title:'人间烟火小厨娘',group:'u2'},now:1});
+  saveTask(app.state,{id:taskId,version:1,actor:'u2',changes:{gens:['u4']},now:2});
+  const assigned=await list('d');
+  assert.ok(assigned.includes('人间烟火小厨娘')&&assigned.includes('丁的剧'),'丁 is on its task now');
+  assert.equal((await app.get('d',page)).status,200);
   const projectAssets=await (await app.get('c','/console/assets?p='+encodeURIComponent('人间烟火小厨娘'))).text();
   assert.match(projectAssets,/<details class="ad">/);assert.match(projectAssets,/白清枚 全身/);assert.match(projectAssets,/gpt-image-2.6/);
   assert.ok(asked.every(([cookie])=>['c','own','d','lead'].includes(cookie)),'links are asked for with the viewer\'s own session');
@@ -730,5 +737,20 @@ test('the task table offers no script titles to a viewer the script department k
   const admin=await app.get('adm','/console/tasks?new=1');
   assert.match(await admin.text(),/name="script"/,'an administrator may read the library and picks from it');
   assert.equal((await app.post('lead','/console/tasks/new',{title:'一组的新剧',group:'u2',script:'1'})).status,403,'and cannot attach one it may not read');
+ }finally{await app.close();}
+});
+
+test('a project shown outside the script library\'s departments keeps its stage but not its script',async()=>{
+ const jobs=[{id:'k1',account:'u4',project:'丁的剧',purpose:'asset',prompt:'海报',fen:40,outputs:[{ref:'go_'+'7'.padStart(24,'0')+'_0',kind:'image'}],ago:5000}];
+ const app=await serve({jobs,scriptsDepartments:['d1']});
+ try{
+  addVersion(app.state,{scriptKey:'folder:丁',meta:{title:'丁的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const outside=await (await app.get('d','/console/projects')).text();
+  assert.ok(outside.includes('丁的剧'),'丁 opens the project of their own department');
+  assert.doesNotMatch(outside,/剧本 v1/,'but not the script library\'s version and episodes');
+  const page=await (await app.get('d','/console/project?p='+encodeURIComponent('丁的剧'))).text();
+  assert.match(page,/剧本只对剧本库的部门开放/);assert.doesNotMatch(page,/\/console\/scripts\/\d/);
+  const inside=await (await app.get('own','/console/project?p='+encodeURIComponent('丁的剧'))).text();
+  assert.match(inside,/\/console\/scripts\/\d/,'the owner sees the script');
  }finally{await app.close();}
 });
