@@ -297,6 +297,9 @@ describe('goal tool execution authority', () => {
     openTurn(root, { kind: 'test' })
     const nonHuman = await execute(ctx, 'create_goal', { objective: 'forged' }, root.agent)
     expect(nonHuman.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    // The refusal names both recoveries instead of only stating the rule.
+    expect(nonHuman.error?.message).toBe('a goal can only be created in a turn the user started directly; '
+      + 'an existing goal is read with get_goal before update_goal')
     closeTurn(root, 2)
 
     const child = stubAgent('goal-tool-child', ctx.sessions.create(SessionId('goal-tool-child'), { meta: { origin: 'subagent' } }), ctx)
@@ -363,6 +366,8 @@ describe('goal tool execution authority', () => {
       goal_id: 'goal-missing', revision: 1, action: 'complete',
     }, root.agent)
     expect(result.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(result.error?.message).toBe('complete and blocked require a direct human turn or the current goal round; '
+      + 'ask the user to confirm completion when neither applies')
     const malformed = await execute(ctx, 'update_goal', {
       goal_id: 'goal-missing', revision: 1, action: 'pause', objective: 'probe',
     }, root.agent)
