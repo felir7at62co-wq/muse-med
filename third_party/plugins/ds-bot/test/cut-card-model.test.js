@@ -1,0 +1,51 @@
+// What the edit card shows of the host's episodes, what it hands back, and the message that asks for a segment to be made again.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { episodeOf, exportNote, hostUrl, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
+
+const BASE = 'https://muse.example/app/'
+const url = path => videoUrl('S 1', path, BASE)
+
+test('a video address is relative to the page, names the session and the file, and gives the file back', () => {
+  assert.equal(url('/p/exports/cut/ep01/source.mp4'), 'https://muse.example/app/api/video?sessionId=S+1&path=%2Fp%2Fexports%2Fcut%2Fep01%2Fsource.mp4')
+  assert.equal(pathOfVideo(url('/p/a b.mp4')), '/p/a b.mp4')
+  assert.equal(pathOfVideo('not an address'), 'not an address')
+  assert.equal(hostUrl('api/muse-cut/asset', { name: 'edit-card.js' }, BASE), 'https://muse.example/app/api/muse-cut/asset?name=edit-card.js')
+})
+
+test('an episode with its picture ready is shown as done with its shots, lines, saved cut and new versions', () => {
+  const episode = {
+    number: 2, state: 'done', video: '/p/s.mp4', shots: [{ id: 's1', ms: 4000 }], cues: [{ id: 'c1', startMs: 0, endMs: 1, text: 'a' }],
+    cut: { version: 1, segments: [{ id: 'seg:s1', src: '/p/s.mp4', srcInMs: 0 }], transitions: [], cues: [] },
+    versions: { 'seg:s1': { src: '/p/new.mp4', ms: 4100 } },
+  }
+  const shown = episodeOf(episode, url, new Set(['seg:s1', 'seg:s2']))
+  assert.equal(shown.state, 'done')
+  assert.equal(shown.video, url('/p/s.mp4'))
+  assert.deepEqual(shown.versions, { 'seg:s1': { src: url('/p/new.mp4'), ms: 4100 } })
+  assert.equal(shown.cut.segments[0].src, url('/p/s.mp4'))
+  assert.deepEqual(shown.busy, ['seg:s2'], 'a segment that has its new version is no longer being made')
+})
+
+test('an episode whose picture is not ready is shown as being made, and a missing cut stays missing', () => {
+  assert.deepEqual(episodeOf({ number: 3, state: 'make' }, url), { number: 3, state: 'make', versions: {}, busy: [] })
+  assert.equal(episodeOf({ number: 3, state: 'done' }, url).state, 'make', 'done without a picture cannot be edited yet')
+  assert.equal('cut' in episodeOf({ number: 1, state: 'done', video: '/p/s.mp4', shots: [], cues: [] }, url), false)
+})
+
+test('the saved cut goes back to the host with file paths, not addresses', () => {
+  const cut = { version: 1, episode: 1, segments: [{ id: 'a', src: url('/p/s.mp4') }, { id: 'b', src: url('/p/new.mp4') }], transitions: [] }
+  assert.deepEqual(wireCut(cut).segments.map(segment => segment.src), ['/p/s.mp4', '/p/new.mp4'])
+  assert.equal(cut.segments[0].src, url('/p/s.mp4'), 'the card keeps its own state')
+})
+
+test('the request names the episode, the segment, its shots and length, and what the Bot does next', () => {
+  const text = regenerateText({ episode: 3, segment: 'seg:s4', shots: ['s4', 's5'], fromMs: 9500, ms: 5300 })
+  for (const part of ['第 3 集', 'seg:s4', '镜头 s4、s5', '约 5.3 秒', '合成一条视频', '确认卡', 'muse_cut_version', 'episode=3', 'segment=seg:s4']) assert.ok(text.includes(part), part)
+})
+
+test('the export note names the file and carries what the host says, or the failure', () => {
+  assert.equal(exportNote({ output: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated (slideleft)'] }), '已导出 ep01-cut.mp4（在项目的 exports/cut 里）；whip-pan: approximated (slideleft)')
+  assert.equal(exportNote({ output: 'C:\\p\\ep02-cut.mp4' }), '已导出 ep02-cut.mp4（在项目的 exports/cut 里）')
+  assert.equal(exportNote({ error: 'ffmpeg exited with 1' }), '导出失败：ffmpeg exited with 1')
+})

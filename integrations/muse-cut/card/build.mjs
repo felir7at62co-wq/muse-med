@@ -1,5 +1,6 @@
 // Builds the edit card into dist/edit-card.js and dist/edit-card.css. Run with Node 24:
-//   node build.mjs [--node-modules <folder with react and react-dom>] [--esbuild <path to the esbuild package>]
+//   node build.mjs [--node-modules <folder with react and react-dom>] [--esbuild <path to the esbuild package>] [--out <folder>]
+// The product ships the result from apps/desktop-host/muse-cut-card; the default folder is ./dist, which git ignores.
 // The imports of the modules in third_party/openchatcut-card/stubs are pointed at their stand-ins, and Vite-style `?raw`
 // imports are read as text.
 import { createRequire } from 'node:module'
@@ -11,6 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const upstream = resolve(here, '../../../third_party/openchatcut-card')
 const nodeModules = arg('--node-modules') ?? resolve(here, '../../../node_modules')
+const outDir = resolve(arg('--out') ?? join(here, 'dist'))
 const esbuildPath = arg('--esbuild') ?? join(nodeModules, 'esbuild')
 const { build } = createRequire(join(esbuildPath, 'package.json'))('./lib/main.js')
 
@@ -41,9 +43,9 @@ const plugin = {
 
 await build({
   entryPoints: [join(here, 'main.tsx')], bundle: true, format: 'iife', globalName: 'EditCard', platform: 'browser', target: 'es2022', jsx: 'automatic',
-  outfile: join(here, 'dist/edit-card.js'), nodePaths: [nodeModules], plugins: [plugin], external: ['/fonts/*'],
+  outfile: join(outDir, 'edit-card.js'), nodePaths: [nodeModules], plugins: [plugin], external: ['/fonts/*'],
   loader: { '.woff2': 'dataurl', '.png': 'dataurl', '.svg': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.MODE': '"production"' },
   legalComments: 'none', logLevel: 'error',
 })
-console.log('built dist/edit-card.js and dist/edit-card.css')
+console.log(`built ${join(outDir, 'edit-card.js')} and ${join(outDir, 'edit-card.css')}`)

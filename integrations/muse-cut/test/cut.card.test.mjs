@@ -1,9 +1,10 @@
 // The state of an edited episode and the transitions Muse renders itself. Run with: node --test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { baseSegmentId, cutOf, episodeFromMs, placeCues, playedOf } from '../card/cut.ts'
+import { baseSegmentId, closedAt, cutOf, episodeFromMs, placeCues, playedOf } from '../card/cut.ts'
 import { docOf } from '../card/episode.ts'
 import { TRANSITIONS, lookAt, offeredTransitions, xfadeFor } from '../card/transitions.ts'
+import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
 
 const shots = list => list.map((ms, index) => ({ id: `s${String(index + 1)}`, ms }))
 const episode = { number: 3, state: 'done', video: 'file:///e3.mp4', shots: shots([2000, 2500, 5000, 1000, 1500, 3000]) }
@@ -90,6 +91,8 @@ test('the cut state lists segments, transitions with their xfade, lines on the e
   assert.deepEqual(cut.transitions.map(t => [t.type, t.ms, t.xfade, t.fit, t.from, t.to]), [['page-curl', 500, 'fade', 'fallback', 'seg:s3', 'seg:s4']], 'a transition whose clip is gone is left out, and a type without an equivalent says so')
   assert.deepEqual(cut.cues.map(c => c.id), ['c1', 'c2', 'c3'])
   assert.equal(cut.timelineCues.length, 3)
+  // The host reads this state through its own copy of the types: what the card builds must pass its check unchanged.
+  assert.deepEqual(cutFrom(JSON.parse(JSON.stringify(cut))), cut)
 })
 
 test('a regenerated clip keeps its place on the episode clock', () => {
@@ -105,4 +108,35 @@ test('a clip split in two keeps the segment of the production', () => {
   assert.equal(baseSegmentId('seg:s3~2'), 'seg:s3')
   assert.equal(baseSegmentId('seg:s3~a'), 'seg:s3')
   assert.equal(baseSegmentId('seg:s3'), 'seg:s3')
+})
+
+test('a saved cut restores the clips, the transitions and the lines as they were left', () => {
+  const state = stateOf()
+  const ids = state.items.filter(item => item.track === 'V1').map(item => item.id)
+  const kept = { ...state, items: state.items.filter(item => !item.id.startsWith(ids[1])), transitions: [{ id: 't1', type: 'whip-pan', durationInFrames: 12, outgoingItemId: ids[0], incomingItemId: ids[2], direction: 'right' }] }
+  const edited = cues.map(cue => (cue.id === 'c1' ? { ...cue, text: '改过的字' } : cue))
+  const saved = cutOf(3, kept, edited)
+  assert.equal(saved.segments.length, ids.length - 1)
+  const restored = docOf({ ...episode, cut: saved }).timelines[0]
+  assert.deepEqual(restored.items.filter(item => item.track === 'V1').map(item => item.id), [ids[0], ids[2], ids[3]].slice(0, saved.segments.length))
+  const again = cutOf(3, { fps: restored.fps, items: restored.items, transitions: restored.transitions }, saved.cues)
+  assert.deepEqual(again.segments, saved.segments)
+  assert.deepEqual(again.transitions, saved.transitions)
+  assert.deepEqual([again.totalMs, again.cues, again.timelineCues], [saved.totalMs, saved.cues, saved.timelineCues])
+  assert.equal(restored.transitions[0].trackId, 'V1')
+  assert.equal(docOf({ ...episode, cut: { segments: [], transitions: [], cues: [] } }).timelines[0].items.length > 0, true, 'an empty saved cut falls back to the shots')
+})
+
+test('a gap left by a plain delete takes no time in the cut, the subtitle lines or the preview clock', () => {
+  const state = stateOf()
+  const ids = state.items.filter(item => item.track === 'V1').map(item => item.id)
+  const gap = { ...state, items: state.items.filter(item => !item.id.startsWith(ids[1])) }
+  const cut = cutOf(3, gap, cues)
+  assert.deepEqual(cut.segments.map(s => [s.id, s.startMs, s.ms]), [['seg:s1', 0, 4500], ['seg:s4', 4500, 5500]])
+  assert.equal(cut.totalMs, 10000)
+  assert.deepEqual(cut.timelineCues.map(p => [p.cue, p.startMs, p.endMs]), [['c1', 500, 1500], ['c3', 4500 + 500, 4500 + 1500]])
+  assert.equal(closedAt(gap, 2000), 2000, 'before the gap nothing moves')
+  assert.equal(closedAt(gap, 6000), 4500, 'inside the gap is the start of the clip after it')
+  assert.equal(closedAt(gap, 10000), 5000, 'a time on the clip after the gap is counted from where that clip now starts')
+  assert.equal(closedAt(gap, 99000), 10000, 'past the end is the end')
 })

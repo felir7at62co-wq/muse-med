@@ -1,0 +1,83 @@
+// The edit card in a Bot's chat (tool `muse_cut_card`): what the host sends is made into what the card shows, and what the
+// card hands over is made into what the host reads. No React and no network here, so a test can run it without a browser.
+
+export const CUT_TOOL = 'muse_cut_card'
+
+/**
+ * The address of a route or file of the host, from the document the chat runs in.
+ * @param {string} path - Relative to the page, as `/api/video` is.
+ * @param {Record<string, string>} [params] - Query parameters.
+ * @param {string} [base] - The address of the page.
+ * @returns {string} The absolute address.
+ */
+export function hostUrl(path, params = {}, base = document.baseURI) {
+  const url = new URL(path, base)
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+  return url.href
+}
+
+/**
+ * Where the picture of a file in the project plays from: the host's session-bound video route.
+ * @param {string} sessionId - The conversation.
+ * @param {string} path - Absolute path of the file in the project.
+ * @param {string} [base] - The address of the page.
+ * @returns {string} The address the card plays.
+ */
+export function videoUrl(sessionId, path, base) {
+  return hostUrl('api/video', { sessionId, path }, base)
+}
+
+/** The file a video address of {@link videoUrl} stands for; anything else is returned as it is. */
+export function pathOfVideo(src) {
+  try { return new URL(src).searchParams.get('path') ?? src } catch { return src }
+}
+
+/**
+ * One episode as the host lists it, in the form the card takes.
+ * @param {object} episode - The host's entry: number, state, shots, cues, video (a path), cut, versions.
+ * @param {(path: string) => string} url - Turns a file path into the address the card plays.
+ * @param {ReadonlySet<string>} [busy] - Segments that were asked for again and have no new version yet.
+ * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made.
+ */
+export function episodeOf(episode, url, busy = new Set()) {
+  const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]))
+  const ready = episode.state === 'done' && typeof episode.video === 'string'
+  return {
+    number: episode.number, state: ready ? 'done' : 'make',
+    ...(ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {}),
+    ...(ready && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: url(segment.src) })) } } : {}),
+    versions, busy: [...busy].filter(id => versions[id] === undefined),
+  }
+}
+
+/**
+ * The cut the card saved, with the addresses of its pictures turned back into the files they play.
+ * @param {object} cut - The card's cut state.
+ * @returns {object} The same state with file paths for `src`.
+ */
+export function wireCut(cut) {
+  return { ...cut, segments: cut.segments.map(segment => ({ ...segment, src: pathOfVideo(segment.src) })) }
+}
+
+/**
+ * The message that asks the Bot to make one segment again. The cost goes through the usual confirm card of the video tool.
+ * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number }} request - What the card asked for.
+ * @returns {string} The user message.
+ */
+export function regenerateText(request) {
+  const seconds = (request.ms / 1000).toFixed(1)
+  return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join('、')}，约 ${seconds} 秒），这几个镜头合成一条视频重做。`
+    + '先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记'
+    + `（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`
+}
+
+/**
+ * What the person is told after an export.
+ * @param {{ output?: string, notes?: readonly string[], error?: string }} result - The host's answer.
+ * @returns {string} One line, with the notes after it.
+ */
+export function exportNote(result) {
+  if (result.error !== undefined) return `导出失败：${result.error}`
+  const file = (result.output ?? '').split(/[\\/]/u).pop()
+  return [`已导出 ${file}（在项目的 exports/cut 里）`, ...(result.notes ?? [])].join('；')
+}

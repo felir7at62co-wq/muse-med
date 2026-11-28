@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
-import { baseSegmentId, cutOf, pictureItems, placeCues, playedOf } from './cut.ts'
+import { baseSegmentId, closedAt, cutOf, pictureItems, placeCues, playedOf } from './cut.ts'
 import type { Cue, CutState, StateLike } from './cut.ts'
 import { FPS, docOf, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData } from './episode.ts'
@@ -65,8 +65,10 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
   const playerRef = useRef(player)
   const stage = useRef<HTMLDivElement>(null)
   const line = useRef<HTMLDivElement>(null)
-  const [cues, setCues] = useState<readonly Cue[]>(episode.cues ?? [])
+  const [cues, setCues] = useState<readonly Cue[]>(episode.cut?.cues ?? episode.cues ?? [])
   const state = editor.state
+  const stateRef = useRef(state)
+  stateRef.current = state
   const placed = useMemo(() => placeCues(cues, state), [cues, state.items])
   const cut = useMemo(() => cutOf(episode.number, state, cues), [state, cues])
 
@@ -92,7 +94,7 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
   // The subtitle shown over the picture follows the playhead without drawing the card again.
   useEffect(() => {
     const show = (event: { detail: { frame: number } }): void => {
-      const ms = event.detail.frame * 1000 / FPS
+      const ms = closedAt(stateRef.current, event.detail.frame * 1000 / FPS)
       const hit = placed.find(cue => ms >= cue.startMs && ms < cue.endMs)
       if (line.current !== null) line.current.textContent = hit?.text ?? ''
     }

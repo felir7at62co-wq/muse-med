@@ -132,6 +132,32 @@ export function episodeFromMs(item: ItemLike, fps: number): number {
 }
 
 /**
+ * Where each picture clip starts when the gaps between clips are closed, which is how the export and the 剪映 draft join them: a
+ * stretch of the timeline with no clip shows nothing and takes no time.
+ * @param state - The timeline state.
+ * @returns For each picture clip, in timeline order, its start in frames once the gaps are closed.
+ */
+export function closedStarts(state: StateLike): number[] {
+  let at = 0
+  return pictureItems(state).map((item) => { const start = at; at += item.durationInFrames; return start })
+}
+
+/**
+ * Turn a time on the timeline into the time on the closed timeline (see {@link closedStarts}); a time inside a gap is the start of the clip after it.
+ * @param state - The timeline state.
+ * @param timelineMs - A time on the timeline as it is drawn.
+ * @returns The time with the gaps closed.
+ */
+export function closedAt(state: StateLike, timelineMs: number): number {
+  const starts = closedStarts(state)
+  const items = pictureItems(state)
+  const index = items.findIndex(item => timelineMs < toMs(item.startFrame + item.durationInFrames, state.fps))
+  const item = items[index]
+  if (item === undefined) return toMs(items.reduce((sum, other) => sum + other.durationInFrames, 0), state.fps)
+  return toMs(starts[index] ?? 0, state.fps) + Math.max(0, timelineMs - toMs(item.startFrame, state.fps))
+}
+
+/**
  * What the preview plays, with the transition into each segment.
  * @param state - The timeline state.
  * @returns One entry per picture clip.
@@ -156,15 +182,16 @@ export function playedOf(state: StateLike): PlayedSegment[] {
  */
 export function placeCues(cues: readonly Cue[], state: StateLike): PlacedCue[] {
   const items = pictureItems(state)
+  const starts = closedStarts(state)
   const placed: PlacedCue[] = []
   for (const cue of cues) {
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
       const from = episodeFromMs(item, state.fps)
       const length = toMs(item.durationInFrames, state.fps)
       const start = Math.max(cue.startMs, from)
       const end = Math.min(cue.endMs, from + length)
       if (end - start < 1) continue
-      const at = toMs(item.startFrame, state.fps) - from
+      const at = toMs(starts[index] ?? 0, state.fps) - from
       placed.push({ cue: cue.id, startMs: start + at, endMs: end + at, text: cue.text })
     }
   }
@@ -181,11 +208,12 @@ export function placeCues(cues: readonly Cue[], state: StateLike): PlacedCue[] {
  */
 export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean } = {}): CutState {
   const items = pictureItems(state)
+  const starts = closedStarts(state)
   const volumeOf = (item: ItemLike): number => state.items.find(other => other.track === 'A1' && other.startFrame === item.startFrame)?.volume ?? 1
-  const segments: CutSegment[] = items.map(item => ({
+  const segments: CutSegment[] = items.map((item, index) => ({
     id: item.id, segment: baseSegmentId(item.id), src: item.src ?? '', srcInMs: toMs(item.srcInFrame ?? 0, state.fps),
     srcOutMs: toMs((item.srcInFrame ?? 0) + item.durationInFrames, state.fps), episodeFromMs: episodeFromMs(item, state.fps),
-    startMs: toMs(item.startFrame, state.fps), ms: toMs(item.durationInFrames, state.fps), volume: volumeOf(item),
+    startMs: toMs(starts[index] ?? 0, state.fps), ms: toMs(item.durationInFrames, state.fps), volume: volumeOf(item),
   }))
   const transitions: CutTransition[] = (state.transitions ?? []).filter(transition => transition.enabled !== false).flatMap((transition) => {
     if (!items.some(item => item.id === transition.incomingItemId) || !items.some(item => item.id === transition.outgoingItemId)) return []

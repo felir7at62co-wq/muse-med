@@ -10,8 +10,8 @@
  * @module
  */
 import { spawn } from 'node:child_process'
-import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '../../packages/drama/tool-episode-render/src/delivery.ts'
-import type { CutState } from './card/cut.ts'
+import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import type { CutState } from './muse-cut-state.ts'
 
 /** The geometry of the delivered video. */
 export interface Delivery {
@@ -66,7 +66,8 @@ function assTime(ms: number): string {
  * @returns The text of the file.
  */
 export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'delivery'>): string {
-  const header = buildAssHeader({ subtitleFontFamily: options.fonts.subtitle, watermarkFontFamily: options.fonts.watermark }, options.delivery ?? DEFAULT_DELIVERY, cut.watermark)
+  const fonts = { subtitleFontFamily: options.fonts.subtitle, watermarkFontFamily: options.fonts.watermark }
+  const header = buildAssHeader(fonts, options.delivery ?? DEFAULT_DELIVERY, cut.watermark)
   const lines = cut.timelineCues.map(piece => `Dialogue: 0,${assTime(piece.startMs)},${assTime(piece.endMs)},Default,,0,0,0,,${piece.text.replaceAll('\\', '').replaceAll('{', '(').replaceAll('}', ')').replaceAll('\n', '\\N')}`)
   const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${WATERMARK_POSITION}${WATERMARK_TEXT}`] : []
   return `${header}${[...lines, ...mark].join('\n')}\n`
@@ -82,10 +83,12 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   const delivery = options.delivery ?? DEFAULT_DELIVERY
   const sources = [...new Set(cut.segments.map(segment => segment.src))]
   const seam = (index: number): { ms: number; xfade: string } | undefined => {
-    const into = cut.transitions.find(transition => transition.to === cut.segments[index]?.id && transition.from === cut.segments[index - 1]?.id)
+    const into = cut.transitions.find(transition => transition.to === cut.segments[index]?.id
+      && transition.from === cut.segments[index - 1]?.id)
     const segment = cut.segments[index]
     const before = cut.segments[index - 1]
-    return into === undefined || segment === undefined || before === undefined ? undefined : { ms: Math.min(into.ms, segment.ms, before.ms), xfade: into.xfade }
+    if (into === undefined || segment === undefined || before === undefined) return undefined
+    return { ms: Math.min(into.ms, segment.ms, before.ms), xfade: into.xfade }
   }
   const notes = cut.transitions.filter(transition => transition.fit !== 'exact').map(transition => `${transition.type}: ${transition.fit === 'fallback' ? 'rendered as a dissolve' : 'approximated'} (${transition.xfade})`)
   const scale = deliveryScaleFilter('yuv420p', delivery)

@@ -1,0 +1,108 @@
+// The edit card in a Bot's chat. The tool `muse_cut_card` says which project it is for; the card itself is the bundle the host
+// serves (/api/muse-cut/asset). It runs in a frame of its own, so the styles it sets stay inside it. It reads the episodes from
+// /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports
+// through /api/muse-cut/export, plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
+import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { CUT_TOOL, episodeOf, exportNote, hostUrl, regenerateText, videoUrl, wireCut } from './cut-card-model.js'
+
+export { CUT_TOOL }
+
+const POLL_MS = 4000
+const MIN_HEIGHT = 560
+
+const SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body{margin:0;background:transparent}</style></head><body><div id="root"></div></body></html>'
+
+const post = async (path, body) => {
+  const response = await fetch(hostUrl(path), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const answer = await response.json().catch(() => ({}))
+  return response.ok ? answer : { error: answer.error ?? `${response.status}` }
+}
+
+/**
+ * Put the card into an element.
+ * @param {HTMLElement} element - Where the frame goes.
+ * @param {{ sessionId: string, project: string, send?: (text: string) => unknown, note?: (text: string) => void }} options
+ * @returns {() => void} Takes the card away.
+ */
+export function mountCard(element, { sessionId, project, send, note = () => undefined }) {
+  const frame = document.createElement('iframe')
+  frame.className = 'bt-cut-frame'
+  frame.title = '剪辑卡片'
+  frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
+  element.append(frame)
+  const busy = new Map()
+  let stopped = false
+  let timer
+  let card
+  let latest = []
+  const url = path => videoUrl(sessionId, path)
+  const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number))))
+  const sessionBody = extra => ({ sessionId, project, ...extra })
+  const host = {
+    quote: () => null,
+    regenerate: (request) => {
+      const set = busy.get(request.episode) ?? new Set()
+      busy.set(request.episode, set.add(request.segment))
+      show()
+      void Promise.resolve(send?.(regenerateText(request)))
+        .catch((error) => { set.delete(request.segment); show(); note(`没能把请求发给 Bot：${error instanceof Error ? error.message : String(error)}`) })
+    },
+    save: (cut) => { void post('api/muse-cut/save', sessionBody({ cut: wireCut(cut) })).then((answer) => { if (answer.error !== undefined) note(`没能保存剪辑：${answer.error}`) }) },
+    export: (cut) => {
+      note('正在导出…')
+      void post('api/muse-cut/export', sessionBody({ cut: wireCut(cut) })).then(answer => note(exportNote(answer)))
+    },
+  }
+  const load = async () => {
+    try {
+      const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), { credentials: 'same-origin' })
+      if (!response.ok) throw new Error(`${response.status}`)
+      const body = await response.json()
+      latest = body.episodes
+      if (!stopped) show()
+    } catch (error) {
+      if (!stopped) note(`没能读到集数：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!stopped) timer = setTimeout(load, POLL_MS)
+  }
+  const start = () => {
+    const win = frame.contentWindow
+    if (stopped || win?.EditCard === undefined) { note('剪辑卡片文件没装上'); return }
+    card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host })
+    new win.ResizeObserver(() => { frame.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
+    void load()
+  }
+  const doc = frame.contentDocument
+  doc.open()
+  doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: 'edit-card.css' })))
+  doc.close()
+  const script = doc.createElement('script')
+  script.src = hostUrl('api/muse-cut/asset', { name: 'edit-card.js' })
+  script.onload = start
+  script.onerror = () => note('剪辑卡片文件没装上')
+  doc.head.append(script)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    card?.destroy()
+    frame.remove()
+  }
+}
+
+/** The card of a `muse_cut_card` call, drawn into the bubble of the words it goes with. */
+export function CutCard({ block, hold, cutSession, cutSend }) {
+  const meta = block?.meta
+  const project = meta?.kind === CUT_TOOL && typeof meta.project === 'string' ? meta.project : undefined
+  const box = useRef(null)
+  const [text, setText] = useState('')
+  useLayoutEffect(() => {
+    hold(project !== undefined)
+    return () => hold(false)
+  }, [hold, project])
+  useEffect(() => {
+    if (project === undefined || box.current === null || typeof cutSession !== 'string') return undefined
+    return mountCard(box.current, { sessionId: cutSession, project, send: cutSend, note: setText })
+  }, [project, cutSession])
+  if (project === undefined) return null
+  return h('div', { className: 'bt-cut-card' }, h('div', { ref: box }), text === '' ? null : h('div', { className: 'bt-cut-note', style: { fontSize: 12, opacity: 0.8, padding: '6px 2px 0' } }, text))
+}

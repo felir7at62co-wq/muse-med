@@ -1,0 +1,163 @@
+/** The edit card's routes and tools, with the connection and the sessions replaced by small stand-ins. */
+import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import * as MuseCut from '../src/muse-cut.ts'
+import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
+import type { CutState } from '../src/muse-cut-state.ts'
+
+type Handler = (request: Request) => Promise<Response>
+interface Registered { name: string; execute(args: Record<string, unknown>, exec: unknown): Promise<unknown> }
+
+/** The plugin applied to a fake context: the routes it registers by path and the tools by name. */
+async function mounted(config: MuseCut.Config, cwd: string | undefined) {
+  const routes = new Map<string, Handler>()
+  const tools = new Map<string, Registered>()
+  const ctx = {
+    effect: (make: () => unknown) => make(),
+    connection: {
+      fetch: { register: (route: { path: string; fetch: Handler }) => { routes.set(route.path, route.fetch); return () => undefined } },
+    },
+    tools: { register: (tool: Registered) => { tools.set(tool.name, tool); return () => undefined } },
+    sessionPersistence: { stat: async (id: string) => (id === 'S1' ? { header: { cwd } } : undefined) },
+  }
+  MuseCut.apply(ctx as unknown as Parameters<typeof MuseCut.apply>[0], config)
+  return { routes, tools }
+}
+
+const get = (url: string): Request => new Request(`http://host${url}`)
+const post = (url: string, body: unknown): Request => new Request(`http://host${url}`, { method: 'POST', body: JSON.stringify(body) })
+const cutOf = (episode = 1): CutState => ({
+  version: 1, episode, fps: 30, watermark: false, totalMs: 4000,
+  segments: [{ id: 'seg:s1', segment: 'seg:s1', src: '/p/e1.mp4', srcInMs: 0, srcOutMs: 4000, episodeFromMs: 0, startMs: 0, ms: 4000, volume: 1 }],
+  transitions: [], cues: [], timelineCues: [],
+})
+
+/** A workspace with a project folder in it and a folder for the card's built files. */
+async function workspace() {
+  const root = await mkdtemp(join(tmpdir(), 'muse-cut-'))
+  const project = join(root, 'drama')
+  const card = join(root, 'card')
+  await mkdir(join(project, 'editing'), { recursive: true })
+  await mkdir(card)
+  await writeFile(join(card, 'edit-card.js'), 'window.EditCard = {}')
+  return { root, project, card }
+}
+
+it('registers the card, export and version tools and the four routes', async () => {
+  const { tools, routes } = await mounted({}, undefined)
+  expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
+  expect([...routes.keys()]).toEqual(['/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/save', '/api/muse-cut/export'])
+})
+
+it('serves the built card files and nothing else', async () => {
+  const { card } = await workspace()
+  const { routes } = await mounted({ cardDirectory: card }, undefined)
+  const asset = routes.get('/api/muse-cut/asset') as Handler
+  const script = await asset(get('/api/muse-cut/asset?name=edit-card.js'))
+  expect(script.headers.get('content-type')).toContain('javascript')
+  expect(await script.text()).toBe('window.EditCard = {}')
+  expect((await asset(get('/api/muse-cut/asset?name=edit-card.css'))).status).toBe(404)
+  expect((await asset(get('/api/muse-cut/asset?name=../../etc/passwd'))).status).toBe(404)
+})
+
+it('answers only for a session whose workspace holds the project', async () => {
+  const { root, project } = await workspace()
+  const { routes } = await mounted({}, root)
+  const episodes = routes.get('/api/muse-cut/episodes') as Handler
+  expect((await episodes(get('/api/muse-cut/episodes?sessionId=nope'))).status).toBe(404)
+  expect((await episodes(get('/api/muse-cut/episodes'))).status).toBe(404)
+  expect((await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent('..')}`))).status).toBe(403)
+  expect((await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent(join(project, 'editing', 'none'))}`))).status).toBe(403)
+  const ok = await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent('drama')}`))
+  expect(ok.status).toBe(200)
+  expect(await ok.json()).toEqual({ project: await (await import('node:fs/promises')).realpath(project), episodes: [] })
+  const link = join(root, 'link')
+  await symlink(tmpdir(), link)
+  expect((await episodes(get('/api/muse-cut/episodes?sessionId=S1&project=link'))).status).toBe(403)
+})
+
+it('lists an episode that has a timeline as being made until its video exists', async () => {
+  const { root, project } = await workspace()
+  await writeFile(join(project, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 5_000_000 }] }))
+  const { routes } = await mounted({}, root)
+  const body = await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { episodes: { number: number; state: string }[] }
+  expect(body.episodes.map(episode => [episode.number, episode.state])).toEqual([[1, 'make']])
+})
+
+it('saves a valid cut where the 剪映 draft and the export read it and refuses a broken one', async () => {
+  const { root, project } = await workspace()
+  const { routes } = await mounted({}, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const done = await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(2) }))
+  expect(done.status).toBe(200)
+  const real = await (await import('node:fs/promises')).realpath(project)
+  expect(JSON.parse(await readFile(cutFilePath(real, 2), 'utf8'))).toEqual(cutOf(2))
+  expect((await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cutOf(2), segments: [] } }))).status).toBe(400)
+  expect((await save(post('/api/muse-cut/save', { sessionId: 'nope', project: 'drama', cut: cutOf(2) }))).status).toBe(404)
+  expect((await save(new Request('http://host/api/muse-cut/save', { method: 'POST', body: '{' }))).status).toBe(404)
+})
+
+/** A stand-in for ffmpeg: lists the filters, and for any other call writes the file named last. */
+async function fakeFfmpeg(filters: string): Promise<string> {
+  const path = join(await mkdtemp(join(tmpdir(), 'fake-ffmpeg-')), 'ffmpeg')
+  await writeFile(path, `#!/bin/sh\nif [ "$2" = "-filters" ]; then printf '%s\\n' '${filters}'; exit 0; fi\nfor last; do :; done\nprintf video > "$last"\n`)
+  await chmod(path, 0o755)
+  return path
+}
+
+it.skipIf(process.platform === 'win32')('exports the cut the card hands over and says when the subtitles could not be burned', async () => {
+  const { root, project } = await workspace()
+  const real = await (await import('node:fs/promises')).realpath(project)
+  const plain = await mounted({ ffmpegPath: await fakeFfmpeg(' T.. xfade  V->V\n') }, root)
+  const answer = await (plain.routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut: cutOf() }))
+  const result = await answer.json() as MuseCut.ExportResult
+  expect(answer.status).toBe(200)
+  expect(result.output).toBe(join(cutDirectory(real, 1), 'ep01-cut.mp4'))
+  expect(await readFile(result.output, 'utf8')).toBe('video')
+  expect(result.notes).toEqual(['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])
+  const burning = await mounted({ ffmpegPath: await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n') }, root)
+  const burned = await (await (burning.routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut: cutOf() }))).json() as MuseCut.ExportResult
+  expect(burned.notes).toEqual([])
+  expect(await readFile(`${burned.output}.ass`, 'utf8')).toContain('[Script Info]')
+  const broken = await (plain.routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut: { nope: true } }))
+  expect(broken.status).toBe(500)
+  const missing = await mounted({ ffmpegPath: join(root, 'no-such-ffmpeg') }, root)
+  expect((await (missing.routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut: cutOf() }))).status).toBe(500)
+})
+
+it('shows the card for the workspace project and tells which episodes are ready', async () => {
+  const { root, project } = await workspace()
+  await writeFile(join(project, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 5_000_000 }] }))
+  const { tools } = await mounted({}, root)
+  const exec = { agent: { session: { header: { cwd: root } } } }
+  const real = await (await import('node:fs/promises')).realpath(project)
+  expect(await tools.get('muse_cut_card')?.execute({ project: 'drama' }, exec)).toEqual({ project: real, episode: undefined, ready: [], making: [1] })
+  await expect(tools.get('muse_cut_card')?.execute({ project: '..' }, exec)).rejects.toThrow(/工作区之外/)
+  await expect(tools.get('muse_cut_card')?.execute({}, { agent: undefined })).rejects.toThrow(/没有工作区/)
+})
+
+/** A stand-in for ffprobe that prints something that is no length. */
+async function fakeProbe(): Promise<string> {
+  const path = join(await mkdtemp(join(tmpdir(), 'fake-ffprobe-')), 'ffprobe')
+  await writeFile(path, '#!/bin/sh\necho abc\n')
+  await chmod(path, 0o755)
+  return path
+}
+
+it('exports on request only an episode that was cut in the card, and registers a new segment video', async () => {
+  const { root, project } = await workspace()
+  const real = await (await import('node:fs/promises')).realpath(project)
+  const { tools } = await mounted({ ffmpegPath: await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n'), ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const exec = { agent: { session: { header: { cwd: root } } }, signal: new AbortController().signal }
+  await expect(tools.get('muse_cut_export')?.execute({ project: 'drama', episode: 1 }, exec)).rejects.toThrow(/还没有在剪辑卡片里保存过/)
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(cutFilePath(real, 1), JSON.stringify(cutOf()))
+  if (process.platform !== 'win32') expect(await tools.get('muse_cut_export')?.execute({ project: 'drama', episode: 1 }, exec)).toMatchObject({ output: join(cutDirectory(real, 1), 'ep01-cut.mp4') })
+  await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'bad id', file: 'x.mp4' }, exec)).rejects.toThrow(/片段编号/)
+  await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'seg:s1', file: 'missing.mp4' }, exec)).rejects.toThrow(/找不到文件/)
+  await writeFile(join(project, 'new.mp4'), 'v')
+  await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'seg:s1', file: 'new.mp4' }, exec)).rejects.toThrow(/时长/)
+  await expect(tools.get('muse_cut_version')?.execute({ project: 'drama', episode: 1, segment: 'seg:s1', file: join(root, 'card', 'edit-card.js') }, exec)).rejects.toThrow(/项目文件夹里/)
+})

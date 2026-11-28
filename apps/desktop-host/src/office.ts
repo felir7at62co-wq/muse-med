@@ -8,6 +8,7 @@ import * as screenplayDocx from './screenplay-docx.ts'
 import * as manuscriptRevisions from './manuscript-revisions.ts'
 import * as sourceRecovery from './source-recovery.ts'
 import * as jianyingDraft from './jianying-draft.ts'
+import * as museCut from './muse-cut.ts'
 import * as episodeSubtitles from '@deepseek-ai/dsh-tool-episode-subtitles'
 
 /** Loader identity for the application-owned Office composition. */
@@ -34,6 +35,8 @@ export interface Config {
   readonly jianyingDraft?: Partial<Omit<jianyingDraft.Config, 'source'>>
   /** Optional episode subtitle settings; it shares the draft builder's runtime, interpreter and media executables. */
   readonly episodeSubtitles?: Omit<episodeSubtitles.Config, 'source'>
+  /** Optional settings of the edit card's tools; media executables and fonts default to the draft builder's. */
+  readonly museCut?: Partial<museCut.Config>
 }
 
 /**
@@ -57,6 +60,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // Registered once the Muse account service exists; Desktop provides it application-wide. Its fiber logs a later
   // startup failure; awaiting it here would hold the Office composition until that service exists.
   void ctx.plugin(episodeSubtitles, subtitles)
+  await ctx.plugin(museCut, { ffmpegPath, ffprobePath,
+    ...(config.jianyingDraft?.fontsDir === undefined ? {} : { fontsDir: config.jianyingDraft.fontsDir }),
+    ...(config.jianyingDraft?.subtitleFontFamily === undefined ? {} : { subtitleFontFamily: config.jianyingDraft.subtitleFontFamily }),
+    ...config.museCut })
   await ctx.plugin(screenplayDocx, { source: config.source,
     reviewMode: config.docxReviewMode ?? 'strict', episodeLayout: config.docxEpisodeLayout ?? 'continuous',
     maxInputBytes: config.docxMaxInputBytes ?? 16 * 1024 * 1024, timeoutMs: config.docxTimeoutMs ?? 120_000,

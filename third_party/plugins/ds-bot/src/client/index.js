@@ -31,6 +31,7 @@ import { AppAccessDock, ComputerHandoffDock, ComputerIndicator, COMPUTER_CSS } f
 import { installHeaderNavigation } from './header-navigation.js'
 import { AssistantCell, TriggerCell, TurnProcessCell, Nothing, CellEmpty, TurnTailCell, ToolCell } from './cells.js'
 import { CARD_CSS, CARD_SLOT, EMPTY_CARDS, cardActions } from './bubble-cards.js'
+import { CUT_TOOL, CutCard } from './cut-card.js'
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -1254,6 +1255,8 @@ export function apply(ctx) {
   const installConversation = () => [
     () => installCompiledStyles(CONVERSATION_CSS + READ_ONLY_CSS, 'conversation'),
     () => installCompiledStyles(CARD_CSS, 'bubble-cards'),
+    // The edit card (剪辑卡片) for the tool muse_cut_card; it sends its requests as messages of the conversation it is in.
+    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: sessionId => ({ cutSession: sessionId, cutSend: text => actions.send?.(sessionId, text) }) }, CutCard)),
     () => installCompiledStyles(TURN_ERROR_CSS, 'turn-errors'),
     () => installCompiledStyles(QUEUE_CSS, 'queue'),
     () => installCompiledStyles(ANNOTATION_CSS, 'text-annotation'),

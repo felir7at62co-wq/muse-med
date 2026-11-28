@@ -55,3 +55,4 @@ packages/*/*/src/types.ts dsh-review-layer=interface
 
 # The OpenChatCut files of the edit card keep their upstream whitespace.
 third_party/openchatcut-card/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab
+apps/desktop-host/muse-cut-card/** linguist-generated whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab

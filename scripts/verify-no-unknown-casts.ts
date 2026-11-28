@@ -115,6 +115,7 @@ function isSource(file: string): boolean {
   return /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file)
     && !file.startsWith('vendor/')
     && !file.startsWith('third_party/openchatcut-card/')
+    && !file.startsWith('apps/desktop-host/muse-cut-card/')
     // The imported data station keeps the casts of the source that the cloud builds.
     && !file.startsWith('services/data-station/')
     // These exact source snapshots are pinned in sources.json; owned sibling adapters remain scanned.

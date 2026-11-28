@@ -1,0 +1,281 @@
+/**
+ * What the edit card shows of a short-drama project: which episodes exist, the shots of each with their lengths, the subtitle
+ * lines, the clean picture to cut (the shot videos joined in order, with their own sound, without burned subtitles), the saved
+ * edit state and the segments that were made again.
+ *
+ * Paths in the project follow the layout of `drama_render`: `editing/NN-timeline.json`, `editing/NN-sources.json`, `editing/NN.srt`,
+ * `matches/NN.matched.json`, `video/NN/shot_NNN.mp4` and the finished episode `exports/NN.mp4`. The card keeps its own files in
+ * `exports/cut/epNN`.
+ *
+ * @module
+ */
+import { spawn } from 'node:child_process'
+import { access, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
+import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
+
+/** One authored shot of an episode and how long it plays. */
+export interface EpisodeShot {
+  readonly id: string
+  readonly ms: number
+}
+
+/** A segment that was made again: the new file and how long it plays. */
+export interface SegmentVersion {
+  /** Absolute path of the new video. */
+  readonly src: string
+  readonly ms: number
+}
+
+/** One episode of the project, as the card needs it. Files are absolute paths. */
+export interface EpisodeView {
+  readonly number: number
+  /** `done` once the finished episode exists; `make` while only its timeline does. */
+  readonly state: 'make' | 'done'
+  readonly shots: readonly EpisodeShot[]
+  readonly cues: readonly Cue[]
+  /** The clean picture, when it is ready; undefined while it is not (or cannot be made). */
+  readonly source: string | undefined
+  readonly cut: CutState | undefined
+  readonly versions: Readonly<Record<string, SegmentVersion>>
+  /** Why a finished episode could not be read, when it could not. */
+  readonly problem?: string
+}
+
+interface Clip {
+  readonly shot: number
+  readonly durationUs: number
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const pad = (episode: number): string => String(episode).padStart(2, '0')
+
+/** The folder the card keeps its files for one episode in. */
+export function cutDirectory(project: string, episode: number): string {
+  return join(project, 'exports', 'cut', `ep${pad(episode)}`)
+}
+
+/** Where the saved edit state of one episode lies. */
+export function cutFilePath(project: string, episode: number): string {
+  return cutPath(join(project, 'exports', 'cut'), episode)
+}
+
+/**
+ * Read the lines of a subtitle file.
+ * @param text - The SRT text, on the clock of the episode.
+ * @returns One cue per block with a time line and some text; ids are `c1`, `c2`, in order.
+ */
+export function parseSrt(text: string): Cue[] {
+  const cues: Cue[] = []
+  for (const block of text.replace(/^﻿/u, '').replaceAll('\r\n', '\n').split(/\n{2,}/u)) {
+    const lines = block.split('\n').filter(line => line.trim() !== '')
+    const at = lines.findIndex(line => line.includes('-->'))
+    const match = at < 0 ? null : /(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/u.exec(lines[at] ?? '')
+    const body = lines.slice(at + 1).join('\n').trim()
+    if (match === null || body === '') continue
+    const ms = (h: string | undefined, m: string | undefined, s: string | undefined, f: string | undefined): number =>
+      ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number((f ?? '0').padEnd(3, '0'))
+    cues.push({ id: `c${String(cues.length + 1)}`, startMs: ms(match[1], match[2], match[3], match[4]), endMs: ms(match[5], match[6], match[7], match[8]), text: body })
+  }
+  return cues
+}
+
+/**
+ * The clips of a timeline file.
+ * @param value - The parsed `editing/NN-timeline.json`.
+ * @returns The package clips in order.
+ * @throws When the file has no clips.
+ */
+export function clipsOf(value: unknown): Clip[] {
+  const clips = isRecord(value) && Array.isArray(value['clips']) ? value['clips'] : []
+  const rows = clips.flatMap((clip): Clip[] => isRecord(clip) && typeof clip['shot'] === 'number' && typeof clip['duration_us'] === 'number' && clip['duration_us'] > 0
+    ? [{ shot: clip['shot'], durationUs: clip['duration_us'] }] : [])
+  if (rows.length === 0) throw new Error('the timeline has no clips')
+  return rows
+}
+
+/**
+ * The authored shots of an episode with their lengths on the clock of the finished picture.
+ *
+ * A package (one generated video) holds several authored shots whose planned lengths are whole seconds, while the video is
+ * a little longer or shorter; each shot gets its share of the real length of its package.
+ * @param clips - The package clips of the timeline.
+ * @param matched - The parsed `matches/NN.matched.json`, when the project has it.
+ * @returns One entry per authored shot; a package without a plan is one shot named `p<package>`.
+ */
+export function shotsOf(clips: readonly Clip[], matched: unknown): EpisodeShot[] {
+  const planned = new Map<number, number>()
+  const tasks: number[][] = []
+  if (isRecord(matched)) {
+    for (const row of Array.isArray(matched['shots']) ? matched['shots'] : []) {
+      if (isRecord(row) && typeof row['shot'] === 'number' && typeof row['duration_seconds'] === 'number' && row['duration_seconds'] > 0) planned.set(row['shot'], row['duration_seconds'])
+    }
+    for (const task of Array.isArray(matched['video_tasks']) ? matched['video_tasks'] : []) {
+      tasks.push(isRecord(task) && Array.isArray(task['shots']) ? task['shots'].filter((shot): shot is number => typeof shot === 'number') : [])
+    }
+  }
+  return clips.flatMap((clip): EpisodeShot[] => {
+    const ms = Math.round(clip.durationUs / 1000)
+    const numbers = (tasks[clip.shot - 1] ?? []).filter(shot => planned.has(shot))
+    const total = numbers.reduce((sum, shot) => sum + (planned.get(shot) ?? 0), 0)
+    if (numbers.length === 0 || total <= 0) return [{ id: `p${String(clip.shot)}`, ms }]
+    let used = 0
+    return numbers.map((shot, at): EpisodeShot => {
+      const share = at === numbers.length - 1 ? ms - used : Math.round(ms * (planned.get(shot) ?? 0) / total)
+      used += share
+      return { id: `s${String(shot)}`, ms: Math.max(1, share) }
+    })
+  })
+}
+
+async function readJson(path: string): Promise<unknown> {
+  return JSON.parse((await readFile(path, 'utf8')).replace(/^﻿/u, '')) as unknown
+}
+
+async function exists(path: string): Promise<boolean> {
+  try { await access(path); return true } catch (error) {
+    if (isRecord(error) && error['code'] === 'ENOENT') return false
+    throw error
+  }
+}
+
+/**
+ * The shot videos of an episode in order.
+ * @param project - Project root.
+ * @param episode - Episode number.
+ * @param clips - The package clips of the timeline.
+ * @returns Absolute paths, one per clip: `video/NN/shot_NNN.mp4` as `drama_render prepare` copies them, else the manifest row.
+ * @throws When a clip's video is in neither place.
+ */
+export async function shotVideos(project: string, episode: number, clips: readonly Clip[]): Promise<string[]> {
+  let manifest: Map<number, string> | undefined
+  const paths: string[] = []
+  for (const clip of clips) {
+    const copied = join(project, 'video', pad(episode), `shot_${String(clip.shot).padStart(3, '0')}.mp4`)
+    if (await exists(copied)) { paths.push(copied); continue }
+    if (manifest === undefined) {
+      manifest = new Map()
+      const document = await readJson(join(project, 'editing', `${pad(episode)}-sources.json`)).catch(() => undefined)
+      for (const row of isRecord(document) && Array.isArray(document['shots']) ? document['shots'] : []) {
+        if (isRecord(row) && typeof row['shot'] === 'number' && typeof row['video'] === 'string') manifest.set(row['shot'], isAbsolute(row['video']) ? row['video'] : resolve(project, row['video']))
+      }
+    }
+    const listed = manifest.get(clip.shot)
+    if (listed === undefined || !(await exists(listed))) throw new Error(`the video of shot ${String(clip.shot)} is missing`)
+    paths.push(listed)
+  }
+  return paths
+}
+
+/** What runs ffmpeg for the joined picture; tests give their own. */
+export type RunFfmpeg = (args: readonly string[]) => Promise<void>
+
+/**
+ * Run ffmpeg and wait for it.
+ * @param ffmpeg - The executable.
+ * @returns A runner that rejects with the end of ffmpeg's messages when it fails.
+ */
+export function spawnFfmpeg(ffmpeg: string): RunFfmpeg {
+  return args => new Promise<void>((done, fail) => {
+    const child = spawn(ffmpeg, [...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let tail = ''
+    child.stderr.on('data', (chunk: Buffer) => { tail = (tail + chunk.toString()).slice(-2000) })
+    child.on('error', fail)
+    child.on('close', (code) => {
+      if (code === 0) done()
+      else fail(new Error(`ffmpeg exited with ${String(code)}: ${tail.split('\n').slice(-4).join(' | ')}`))
+    })
+  })
+}
+
+/**
+ * Join the shot videos of an episode into the clean picture the card cuts: one file, their own sound, no burned subtitles.
+ * It is made once and again only when a shot video is newer.
+ * @param project - Project root.
+ * @param episode - Episode number.
+ * @param videos - The shot videos in order.
+ * @param run - What runs ffmpeg.
+ * @returns The absolute path of the joined file.
+ */
+export async function ensureSource(project: string, episode: number, videos: readonly string[], run: RunFfmpeg): Promise<string> {
+  const directory = cutDirectory(project, episode)
+  const target = join(directory, 'source.mp4')
+  const made = await stat(target).then(info => info.mtimeMs, () => 0)
+  const newest = Math.max(...await Promise.all(videos.map(async video => (await stat(video)).mtimeMs)))
+  if (made > newest) return target
+  await mkdir(directory, { recursive: true })
+  const list = join(directory, 'source.txt')
+  await writeFile(list, videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n'))
+  const staging = join(directory, 'source.partial.mp4')
+  const head = ['-nostdin', '-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', list]
+  // Shot videos of one model share their coding, so the join normally copies; a file that cannot be copied into one is coded again.
+  await run([...head, '-c', 'copy', '-movflags', '+faststart', staging]).catch(async () => {
+    await run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', staging])
+  })
+  await rename(staging, target)
+  return target
+}
+
+/**
+ * The segments that were made again.
+ * @param project - Project root.
+ * @param episode - Episode number.
+ * @returns The versions the card shows; none when none was registered.
+ */
+export async function readVersions(project: string, episode: number): Promise<Record<string, SegmentVersion>> {
+  const document = await readJson(join(cutDirectory(project, episode), 'versions.json')).catch((error: unknown) => {
+    if (isRecord(error) && error['code'] === 'ENOENT') return undefined
+    throw error
+  })
+  const versions: Record<string, SegmentVersion> = {}
+  for (const [id, row] of Object.entries(isRecord(document) ? document : {})) {
+    if (isRecord(row) && typeof row['src'] === 'string' && typeof row['ms'] === 'number' && row['ms'] > 0) versions[id] = { src: row['src'], ms: row['ms'] }
+  }
+  return versions
+}
+
+/**
+ * Register a video that replaces a segment.
+ * @param project - Project root.
+ * @param episode - Episode number.
+ * @param segment - The id of the segment (`seg:s3`).
+ * @param version - The new file and its length.
+ */
+export async function addVersion(project: string, episode: number, segment: string, version: SegmentVersion): Promise<void> {
+  const all = await readVersions(project, episode)
+  all[segment] = version
+  const directory = cutDirectory(project, episode)
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'versions.json'), `${JSON.stringify(all, null, 2)}\n`)
+}
+
+/**
+ * The episodes of a project that have a timeline, with what the card needs of each.
+ * @param project - Project root.
+ * @param run - What runs ffmpeg for the joined picture; without it the picture is not made.
+ * @returns The episodes in order. An episode whose files cannot be read is listed as `make`.
+ */
+export async function listEpisodes(project: string, run?: RunFfmpeg): Promise<EpisodeView[]> {
+  const names = await readdir(join(project, 'editing')).catch(() => [] as string[])
+  const numbers = names.flatMap((name) => {
+    const match = /^(\d+)-timeline\.json$/u.exec(name)
+    return match?.[1] === undefined ? [] : [Number(match[1])]
+  }).toSorted((left, right) => left - right)
+  const episodes: EpisodeView[] = []
+  for (const number of numbers) {
+    const waiting: EpisodeView = { number, state: 'make', shots: [], cues: [], source: undefined, cut: undefined, versions: {} }
+    try {
+      if (!(await exists(join(project, 'exports', `${pad(number)}.mp4`)))) { episodes.push(waiting); continue }
+      const clips = clipsOf(await readJson(join(project, 'editing', `${pad(number)}-timeline.json`)))
+      const matched = await readJson(join(project, 'matches', `${pad(number)}.matched.json`)).catch(() => undefined)
+      const cues = parseSrt(await readFile(join(project, 'editing', `${pad(number)}.srt`), 'utf8').catch(() => ''))
+      const videos = await shotVideos(project, number, clips)
+      const source = run === undefined ? undefined : await ensureSource(project, number, videos, run)
+      episodes.push({ number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut: await loadCut(cutFilePath(project, number)), versions: await readVersions(project, number) })
+    } catch (error) {
+      // One broken episode must not hide the others; it is listed as not ready, with the reason, and its files are left as they are.
+      episodes.push({ ...waiting, problem: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return episodes
+}

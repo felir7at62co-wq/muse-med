@@ -1,0 +1,11 @@
+The edit card (edit-card.js, edit-card.css) is generated; do not edit it by hand.
+
+It contains parts of OpenChatCut 0.2.8 (AGPL-3.0-or-later), the timeline and the editor store, with the Muse changes listed in
+third_party/openchatcut-card/NOTICE. This folder's LICENSE is the licence text of OpenChatCut.
+
+The source of this bundle is in the same repository:
+  third_party/openchatcut-card/   the OpenChatCut files and the stand-ins for the parts the card does not use
+  integrations/muse-cut/card/     the card itself, the preview player and the build
+
+Rebuild (Node 24, with react and react-dom in node_modules):
+  node integrations/muse-cut/card/build.mjs --out apps/desktop-host/muse-cut-card

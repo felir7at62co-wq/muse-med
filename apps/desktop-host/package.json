@@ -31,6 +31,7 @@
     "lib/retired-bot.js",
     "lib/product-drama-settings.js",
     "licenses",
+    "muse-cut-card",
     "lib/computer-use.js",
     "lib/computer-input-worker.js",
     "lib/delegation-policy.js",
