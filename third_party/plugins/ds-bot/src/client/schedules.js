@@ -197,10 +197,17 @@ function AutomationOff({ actions }) {
 // A plain `start` opens the create form for that Bot or group chat; the
 // `bot:<id>`/`room:<id>` form asks for just that owner's tasks, which is how a
 // Bot's own view gets here.
+const ownerOf = start => (start?.startsWith('bot:') ? start.slice(4) : start?.startsWith('room:') ? start.slice(5) : null)
+
 export function SchedulesPage({ roster, actions, start }) {
   const view = useSchedules(actions)
-  const owner = start?.startsWith('bot:') ? start.slice(4) : start?.startsWith('room:') ? start.slice(5) : null
-  const [adding, setAdding] = useState(Boolean(start) && owner === null)
+  // A `bot:` / `room:` route filters to that owner. "Show all" lifts it here rather than by
+  // routing: Settings keeps one Scheduled tasks part per visit, so a route to the same part
+  // would not reach it. A later route to another owner still switches the filter.
+  const [owner, setOwner] = useState(() => ownerOf(start))
+  useEffect(() => { setOwner(ownerOf(start)) }, [start])
+  const [adding, setAdding] = useState(Boolean(start) && ownerOf(start) === null)
+  const filter = start?.startsWith('bot:') || start?.startsWith('room:')
   if (view === null) return h('div', { className: 'bt-set-hint' }, t('Loading…'))
   if (!view.available) return h(AutomationOff, { actions })
   const shown = next => { publishSchedules(next); setAdding(false) }
@@ -209,10 +216,10 @@ export function SchedulesPage({ roster, actions, start }) {
     ...roster.rooms.map(room => [room.id, h(RoomAvatar, { room, roster, size: 18 }), room.name, view.tasks.filter(task => task.botId === undefined && task.roomId === room.id)]),
   ].filter(([id, , , tasks]) => tasks.length > 0 && (owner === null || id === owner))
   const addBar = adding ? null : h('div', { className: 'bt-actions' },
-    h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', onClick: () => setAdding(true) }, h(PlusIcon), t('New task')),
-    owner !== null ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openSettings('schedules') }, t('Show all')) : null)
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', 'data-tour': 'new-task', onClick: () => setAdding(true) }, h(PlusIcon), t('New task')),
+    owner !== null ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setOwner(null) }, t('Show all')) : null)
   return [
-    adding ? h(TaskForm, { key: 'form', roster, actions, start: owner ?? start, onDone: shown, onCancel: () => setAdding(false) }) : null,
+    adding ? h(TaskForm, { key: 'form', roster, actions, start: owner ?? (filter ? undefined : start), onDone: shown, onCancel: () => setAdding(false) }) : null,
     byChat.length === 0
       ? (!adding ? h('section', { key: 'none', className: 'bt-set-section' },
           h('div', { className: 'bt-la-sec-head' }, h('h3', null, t('Scheduled tasks')), addBar),

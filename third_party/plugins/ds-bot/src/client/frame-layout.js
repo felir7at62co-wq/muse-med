@@ -15,7 +15,7 @@ export const OPEN_CHAT = 520
 // Muse: below this window width the rail gives its room to the chat too; the top-left switch
 // then brings the column back as a drawer over the conversation.
 export const RAIL_MIN_WINDOW = 560
-export const PANEL_MIN = { details: 320, browser: 360, side: 320 }
+export const PANEL_MIN = { details: 320, browser: 360, side: 320, workspace: 360 }
 // The shell collapses its own sidebar below this width.
 export const DSH_NARROW = 1024
 // What the shell's collapsed track takes from the window. A phone-width shell parks the

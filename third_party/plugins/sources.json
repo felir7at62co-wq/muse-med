@@ -130,9 +130,9 @@
     "license": "MIT"
   },
   "ds-bot": {
-    "repository": "https://github.com/Fei2411/DS-Bot",
-    "version": "0.3.8",
-    "commit": "5e9b7da8882da3b68d8a0624342708c2150a9156",
+    "repository": "https://github.com/Fei-Craft/DS-Bot",
+    "version": "0.4.2",
+    "commit": "4a31316bb5c45aa7408c7157d09fd5ad26f7ee50",
     "license": "Apache-2.0"
   },
   "deep-view": {

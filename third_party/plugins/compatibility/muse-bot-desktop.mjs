@@ -5,7 +5,7 @@ import { load } from 'js-yaml'
 
 /** Source pin and deployment choices recorded in the packaged artifact. */
 export const museBotDesktopCompatibility = Object.freeze({
-  upstreamCommit: '5e9b7da8882da3b68d8a0624342708c2150a9156',
+  upstreamCommit: '4a31316bb5c45aa7408c7157d09fd5ad26f7ee50',
   agentPreset: 'short-drama-v2',
   updateCheck: false,
   mainName: 'Muse',
@@ -23,12 +23,12 @@ export const museBotDesktopCompatibility = Object.freeze({
 export function applyMuseBotDesktopCompatibility(directory) {
   const manifestPath = join(directory, 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  if (manifest.name !== 'ds-bot' || manifest.version !== '0.3.8' || manifest.license !== 'Apache-2.0') {
+  if (manifest.name !== 'ds-bot' || manifest.version !== '0.4.2' || manifest.license !== 'Apache-2.0') {
     throw new Error('community plugins: Muse Bot package requires a new source review')
   }
   const patch = load(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'))
   const expected = [
-    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'] } }] },
+    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'], codeMode: { enabled: false } } }] },
     { id: 'ui-settings-general', disabled: true },
     { id: 'agent-notes', disabled: true },
     { id: 'ui-settings-agent-notes', disabled: true },
@@ -40,10 +40,11 @@ export function applyMuseBotDesktopCompatibility(directory) {
     if (manifest[section]) delete manifest[section]['@deepseek-ai/dsh-web']
   }
   delete manifest.exports['./web-search']
+  delete manifest.exports['./web-fetch']
   delete manifest.bin
   manifest.description = 'Muse Bot: native persistent team workspaces for Muse'
   manifest.files = [
-    ...manifest.files.filter(file => file !== 'web-search.js' && file !== 'bin/'),
+    ...manifest.files.filter(file => file !== 'web-search.js' && file !== 'web-fetch.js' && file !== 'bin/'),
     'MUSE_SOURCE.json', 'NOTICE',
   ]
   if (!readFileSync(join(directory, 'NOTICE'), 'utf8').trim()) {

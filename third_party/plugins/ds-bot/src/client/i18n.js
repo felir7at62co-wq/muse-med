@@ -2147,6 +2147,12 @@ export function t(key, params) {
   return branded(bound ? bound(key, params) : fill(key, params))
 }
 
+// The host owns built-in preset copy, including languages DS Bot does not translate.
+export function presetText(key) {
+  const value = service?.bind('settings.agentPreset')(key)
+  return typeof value === 'string' && value !== key ? value : undefined
+}
+
 // A message from the host, in the interface language.
 export function hostText(message) {
   const lang = resolveLangKey(language())

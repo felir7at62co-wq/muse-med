@@ -29,7 +29,7 @@ test('qualifies the native plugin without changing its retained manifest or attr
     assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), patch)
     const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
     assert.equal(manifest.name, 'ds-bot')
-    assert.equal(manifest.version, '0.3.8')
+    assert.equal(manifest.version, '0.4.2')
     assert.equal(manifest.bin, undefined)
     assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-web'], undefined)
     assert.equal(manifest.exports['./web-search'], undefined)

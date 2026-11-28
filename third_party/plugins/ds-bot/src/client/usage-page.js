@@ -139,10 +139,10 @@ function kindLabel(kind, botFocus) {
 }
 
 // Buttons on a track; a thumb slides to the chosen one.
-function Tabs({ label, value, options, onChange, boxRef }) {
+function Tabs({ label, value, options, onChange, boxRef, tour = null }) {
   const names = options.map(([, text]) => text).join('\n')
   const glide = useGlide(`${value}\n${names}`, { box: boxRef })
-  return h('div', { ref: glide.box, className: 'bt-us-tabs', role: 'group', 'aria-label': label },
+  return h('div', { ref: glide.box, className: 'bt-us-tabs', role: 'group', 'aria-label': label, 'data-tour': tour || undefined },
     h('span', { ref: glide.thumb, className: 'bt-thumb', 'aria-hidden': true }),
     options.map(([id, text, icon]) => h('button', { key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id) }, icon ? h(icon) : null, text)))
 }
@@ -605,7 +605,7 @@ export function UsagePage({ roster, actions, focusId, run = promise => promise }
   }
 
   return render(body,
-    h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs }),
+    h(Tabs, { label: t('Time range'), value: rangeId, onChange: chooseRange, options: rangeOptions, boxRef: tabs, tour: 'usage-tabs' }),
     view.scanning ? h('span', { className: 'bt-us-note', role: 'status' }, t('Still reading older chats; totals may grow.')) : null,
     picking ? h(SpanPicker, { span, today, oldest, active: activeDays, near: tabs, onPick: pickSpan, onClose: () => setPicking(false) }) : null)
 }

@@ -43,13 +43,6 @@ const SOURCES = { turn: 'Model call', host: 'DS Bot', api: 'DS Bot', browser: 'T
 // Where the new issue opens; `go(url)` tells whether it did.
 const issueWindow = reserveWindow
 
-// Muse: the product's own feedback page. The host's account plugin publishes its address on
-// the page; anything but an https or loopback address is ignored.
-const suggestionBox = () => {
-  const url = globalThis.__MUSE_FEEDBACK_CONFIG__?.feedbackUrl
-  return typeof url === 'string' && /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/)/.test(url) ? url : null
-}
-
 export function FeedbackPage({ actions, run, Section, Row }) {
   const [what, setWhat] = useState('')
   const [report, setReport] = useState(null)
@@ -98,13 +91,17 @@ export function FeedbackPage({ actions, run, Section, Row }) {
   const shown = entries.slice(0, 8)
   return [
     h(Section, { key: 'report', title: t('Report a problem') },
-      suggestionBox() ? h(Row, { label: t('Suggestion box'), hint: t('Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.') },
-        h('a', { className: 'bt-fb-primary', style: { textDecoration: 'none' }, href: suggestionBox(), target: '_blank', rel: 'noopener noreferrer' }, t('Open'))) : null,
+      h('div', { className: 'bt-set-row bt-set-paste bt-fb-what' },
+        h('label', { className: 'bt-set-copy', htmlFor: 'bt-fb-what' },
+          h('span', null, t('What happened?')),
+          h('span', { className: 'bt-set-hint' }, t('What you did, what you expected, and what happened instead. It goes into the issue.'))),
+        h('textarea', { id: 'bt-fb-what', className: 'bt-input bt-input-area', value: what, maxLength: WHAT_MAX, placeholder: t('For example: I asked Writer in the group chat and it showed an error.'), onChange: event => setWhat(event.target.value) })),
       h(Row, { label: t('Diagnostics'), hint: t('Versions, system, models, and the latest errors. Saved keys, tokens, and your home folder are hidden.') },
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setPreview(!preview), 'aria-expanded': preview }, preview ? t('Hide') : t('Show')),
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: copyReport }, t('Copy'))),
       preview ? h('div', { className: 'bt-set-row bt-fb-preview' }, h('pre', { tabIndex: 0, 'aria-label': t('Diagnostics') }, report?.markdown || t('Loading…'))) : null,
-      ),
+      h(Row, { label: t('GitHub issue'), hint: t('Opens a new issue in the DS Bot repository with all of this filled in. Nothing is sent until you submit it there.') },
+        h('button', { type: 'button', className: 'bt-fb-primary', onClick: openIssue }, t('Report on GitHub')))),
     note ? h('div', { key: 'note', className: 'bt-note bt-fb-note', role: 'status' },
       note,
       issueLink ? [' ', h('a', { key: 'link', href: issueLink, target: '_blank', rel: 'noopener noreferrer' }, t('Open the issue'))] : null) : null,
@@ -138,15 +135,31 @@ export function signInExpiry(result, announced) {
 export function ErrorToast({ useUi, actions }) {
   const toast = useUi(state => state.toast)
   const [leaving, setLeaving] = useState(false)
+  const [paused, setPaused] = useState(false)
   useEffect(() => {
     if (!toast) return undefined
     setLeaving(false)
-    const fade = setTimeout(() => setLeaving(true), TOAST_MS)
-    const gone = setTimeout(() => actions.dismissToast(toast.token), TOAST_MS + 200)
-    return () => { clearTimeout(fade); clearTimeout(gone) }
+    setPaused(false)
+    return undefined
   }, [toast?.token])
+  useEffect(() => {
+    if (!toast || paused || leaving) return undefined
+    const fade = setTimeout(() => setLeaving(true), TOAST_MS)
+    return () => clearTimeout(fade)
+  }, [toast?.token, paused, leaving])
+  useEffect(() => {
+    if (!toast || !leaving) return undefined
+    const gone = setTimeout(() => actions.dismissToast(toast.token), 190)
+    return () => clearTimeout(gone)
+  }, [toast?.token, leaving])
   if (!toast) return null
-  return h('div', { className: 'bt-toast', role: 'alert', 'data-leaving': leaving || undefined },
+  return h('div', {
+    className: 'bt-toast', role: 'alert', 'data-leaving': leaving || undefined,
+    onMouseEnter: () => setPaused(true),
+    onMouseLeave: () => setPaused(false),
+    onFocus: () => setPaused(true),
+    onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false) },
+  },
     h('span', { className: 'bt-toast-text' }, toast.text),
     h('button', { type: 'button', className: 'bt-toast-link', onClick: () => { actions.dismissToast(toast.token); actions.openSettings(toast.target === 'account' ? 'account' : 'feedback') } },
       t(toast.target === 'account' ? 'Sign in' : 'Details')),
@@ -164,8 +177,8 @@ export const FEEDBACK_CSS = `
 .bt-fb-primary:active{filter:brightness(.94)}
 .bt-fb-note{margin:-8px 4px 0}
 .bt-fb-entry{cursor:default;align-items:flex-start}
-.bt-fb-dot{flex:none;width:6px;height:6px;border-radius:50%;margin-top:6px;background:var(--bt-danger,#e02135)}
-.bt-fb-dot[data-level=warn]{background:#e3a008}
+.bt-fb-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;margin-top:6px;background:var(--bt-danger,#e02135)}
+.bt-fb-dot[data-level=warn]{background:var(--bt-warn)}
 .bt-fb-text{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 .bt-fb-code{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
 .bt-event-error{color:var(--bt-danger,#e02135)}
@@ -173,7 +186,7 @@ export const FEEDBACK_CSS = `
 .bt-toast{bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 .bt-toast[data-leaving]{opacity:0;transform:translate(-50%,6px) scale(.98);filter:blur(3px);transition:opacity .18s ease-in,transform .18s ease-in,filter .18s ease-in}
 .bt-toast-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
-.bt-toast-text::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--bt-danger,#e02135);margin:0 8px 1px 0}
+.bt-toast-text::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--bt-danger,#e02135);margin:0 8px 1px 0}
 .bt-toast-link{flex:none;border:0;background:none;color:var(--bt-ink-2);font:inherit;font-size:12px;cursor:pointer;padding:4px 6px;border-radius:6px}
 .bt-toast-link:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-toast-close{flex:none}

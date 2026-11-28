@@ -91,20 +91,32 @@ export function badgeOf(rows) {
 }
 
 
+/**
+ * Each conversation's row for the notifications and the dock badge: its status, and what
+ * waits on the user in it — the host's inbox items there (src/host/inbox.js) and a card
+ * the shell holds itself. A group's items are the group's, not its member's own chat.
+ * @param {{ statuses?: Map<string, object>, roster: object, approvals?: object[], userWaits?: object }} input
+ * @returns {object[]} one row per conversation with something to say
+ */
 export function notificationRows({ statuses, roster, approvals = [], userWaits = {} }) {
   const rows = []
-  for (const [group, entries] of [[false, roster.bots ?? []], [true, roster.rooms ?? []]]) {
+  const own = new Map()
+  const groups = new Map()
+  for (const item of Array.isArray(roster?.inbox?.items) ? roster.inbox.items : []) {
+    const [index, id] = item.roomId === undefined ? [own, item.botId] : [groups, item.roomId]
+    if (id === undefined) continue
+    if (!index.has(id)) index.set(id, [])
+    index.get(id).push(item.id)
+  }
+  for (const [group, entries] of [[false, roster?.bots ?? []], [true, roster?.rooms ?? []]]) {
     for (const entry of entries) {
       const sessionId = entry.sessionId ?? entry.id
       const status = statuses?.get(sessionId)
-      const question = roster.questions?.[sessionId]
-      const waiting = approvals.filter(approval => group ? approval.roomId === entry.id : approval.roomId === undefined && approval.botId === entry.id)
       const interaction = status?.pendingInteraction
       const cards = group ? [] : userWaits[entry.id] ?? []
       const overdueAnswers = cards.filter(card => card.overdue).map(card => `${card.sessionId}:${card.id}`)
       const keys = [
-        ...(question ? [`question:${question.id}`] : []),
-        ...waiting.map(approval => `approval:${approval.id}`),
+        ...((group ? groups : own).get(entry.id) ?? []),
         ...(interaction !== undefined ? [`interaction:${interaction?.id ?? interaction?.kind ?? 'pending'}`] : []),
       ].sort()
       if (status === undefined && keys.length === 0 && cards.length === 0) continue

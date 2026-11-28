@@ -16,11 +16,12 @@ export function createSource(initial) {
   }
 }
 
-export const EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false }
+export const EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, views: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, connectorRequests: {}, mailRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false }
 // Any Main Bot holds the Main Bot powers. Muse: every Main Bot is a sidebar tile, in
 // `mainBotIds` order; `mainBotId`, the first one, is where the app lands.
 export const isMainOf = (roster, id) => id !== undefined && (roster.mainBotIds ?? []).includes(id)
 export const mainBotsOf = roster => (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean)
+export const sectionCollapsed = (section, sectionFolds) => sectionFolds?.[section.id] ?? section.collapsed
 
 // Muse: the chat app each Bot answers in, by Bot id, from the roster's IM view: the Bot of
 // an enabled IM connection and the Bot each of that connection's chats is bound to. `lark`
@@ -47,10 +48,10 @@ export function imLinksOf(im) {
 export function indexRoster(value) {
   const byId = {}
   for (const bot of value.bots) {
-    // A part opened while the Bot was busy is still its own chat: the panel opened on
-    // it keeps working after another part becomes current.
-    const open = (bot.openParts ?? []).flatMap(part => [part.sessionId, ...(part.parts ?? [])])
-    for (const id of [...(bot.parts ?? []), ...open, bot.sessionId ?? bot.id, bot.id]) byId[id] = bot
+    // Background tasks map back to their Bot so when a busy foreground moves to
+    // background, the main view automatically follows the Bot's new foreground sessionId.
+    const tasks = (bot.tasks ?? []).flatMap(task => [task.sessionId, ...(task.parts ?? [])])
+    for (const id of [...(bot.parts ?? []), ...tasks, bot.sessionId ?? bot.id, bot.id]) byId[id] = bot
   }
   const roomsById = {}
   // A group's own Session is a chain of parts like a Bot's chat: `room.id` is its

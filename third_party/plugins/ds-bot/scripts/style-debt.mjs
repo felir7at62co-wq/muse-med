@@ -14,8 +14,9 @@ const PLUGIN = resolve(import.meta.dirname, '..')
 const CLIENT = join(PLUGIN, 'src', 'client')
 export const DEBT = join(PLUGIN, 'test', 'style-debt.json')
 
-// The theme colors, the Bot colors, the generated characters and the service logos.
-const PALETTES = new Set(['themes.js', 'inks.js', 'characters.js', 'muse-spider.js', 'connector-marks.js'])
+// The theme colors, the Bot colors, the generated characters, the service logos and the
+// avatar engine's own palette files (unused by Muse, which keeps its own characters).
+const PALETTES = new Set(['themes.js', 'inks.js', 'characters.js', 'muse-spider.js', 'connector-marks.js', 'plugin-marks.js', 'browser-marks.js'])
 export const RADII = ['0', '4px', '6px', '8px', '10px', '12px', '16px', '18px', '20px', '22px', '999px', '50%', 'inherit']
 
 const COLOR = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)/gi
