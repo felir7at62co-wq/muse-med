@@ -197,7 +197,8 @@
               "delivery",
               "snapshot",
               "history",
-              "notes"
+              "notes",
+              "release"
             ]
           },
           "delivery_mode": {
@@ -404,10 +405,14 @@
           },
           "source_paths": {
             "type": "array",
-            "description": "snapshot/history/notes必填：明确实际原稿路径，保留完整原件、查询历史，或保存对应批注和完整真人要求。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。",
+            "description": "snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。",
             "items": {
               "type": "string"
             }
+          },
+          "current_session_only": {
+            "type": "boolean",
+            "description": "release可选：只释放本会话交付的基线，其他会话的基线保留。"
           },
           "candidate_paths": {
             "type": "array",
