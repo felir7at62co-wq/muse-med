@@ -59,8 +59,9 @@ kind: "package-reference"
 1. 建用户 `muse-source`、`/var/lib/muse-source`（权限 0700）和 `/opt/muse/source/current`，放入本目录并用 `pnpm install --prod --frozen-lockfile --ignore-workspace --ignore-scripts` 装好钉死版本的 `@volcengine/tos-sdk`。
 2. 在火山引擎控制台建一个子账号，它的密钥只能读写桶里的 `muse-source/` 前缀，把它的两行写进 `/etc/muse/source-tos.env`，并给这个前缀加一条生命周期规则：比 `MUSE_SOURCE_RETENTION_DAYS` 晚一天删除（默认 30 天对应 31 天）。
 3. 提供 dsh 运行环境、`hongguo` 配置，以及复制出来的 `hongguo-480`（`sdkMaxHeight` 设 480），并在子进程的配置里用 `MUSE_SDK_PLAYBACK_BIN` 指向引擎的本机 helper；子进程只拿到 `PATH`、`LANG`、`LC_ALL`、`TZ` 和配置里设的变量。
-4. 把 `deploy/source.example.env` 复制成 `/etc/muse/source.env`，装上 `deploy/muse-source.service`，把 `deploy/nginx-source.conf` 加进站点，重载 nginx 并启动单元。
-5. 先查回环端口的 `GET /healthz`，再用 Muse 客户端里一个真实账号的令牌查 `GET /api/muse-client/source/status`。
+4. 把 `deploy/source.example.env` 复制成 `/etc/muse/source.env`。用它里面的 `MUSE_SOURCE_TOS_*` 变量跑 `node deploy/check-tos.mjs`：它会在前缀下传一个小探针、用签名链接读回来，并指出钥匙卡在哪一步；探针对象留给生命周期规则删除。
+5. 装上 `deploy/muse-source.service`，把 `deploy/nginx-source.conf` 加进站点，重载 nginx 并启动单元。
+6. 先查回环端口的 `GET /healthz`，再用 Muse 客户端里一个真实账号的令牌查 `GET /api/muse-client/source/status`。
 
 ## Tests
 
