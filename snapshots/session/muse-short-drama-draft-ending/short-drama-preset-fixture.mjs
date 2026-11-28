@@ -18,7 +18,7 @@ class SnapshotShell extends ShellExecutor {
           exitCode: 0,
           timedOut: false,
           aborted: false,
-          stdout: { text: 'os\tLinux x86_64\nhost\tsnapshot-host\nssh\twriter-mac\ntool\tssh\n', truncated: false },
+          stdout: { text: 'os\tLinux x86_64\nshell\tbash\nssh\twriter-mac\ntool\tssh\n', truncated: false },
         }
       },
     }
@@ -45,9 +45,9 @@ export async function apply(ctx) {
     const runtime = options.messages.filter(message => message.source?.kind === 'runtime-context')
       .flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text))
       .join('\n')
-    assert.ok(runtime.includes('测试用服务器。\n系统 Linux x86_64，主机名 snapshot-host'), 'probed facts reach the model as runtime context')
-    assert.ok(runtime.includes('ssh 配置里的主机：writer-mac。'), 'only fixture-owned SSH aliases are recorded')
-    assert.ok(!system.includes('snapshot-host'), 'machine facts stay out of the system prompt')
+    assert.ok(runtime.includes('测试用服务器。\n系统 Linux x86_64，shell bash。\n已装的命令：ssh。'), 'probed facts reach the model as runtime context')
+    assert.ok(!runtime.includes('writer-mac'), 'SSH aliases stay out without the deployment opt-in')
+    assert.ok(!system.includes('shell bash'), 'machine facts stay out of the system prompt')
     assert.ok(system.includes('你是 muse-med 短剧编导 Agent。\n\n'), 'short-drama identity')
     assert.ok(system.includes('符合当前模型实际时长范围'), 'model-specific component durations')
     assert.ok(system.includes('不因提示词长、镜头多、固定秒数机械拆包'), 'content determines package planning')

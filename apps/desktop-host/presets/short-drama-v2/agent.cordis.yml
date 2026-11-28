@@ -38,10 +38,14 @@
 - id: muse-craft
   name: '@deepseek-ai/dsh-desktop-host/craft'
 # The persona names no machine: this row probes it. A deployment describes its machine in MUSE_MACHINE_NOTE.
+# SSH host aliases and mounted volume names reach the model only where the deployment sets
+# MUSE_MACHINE_SSH_HOSTS=1 or MUSE_MACHINE_VOLUMES=1, such as the cloud host whose Bots reach the owner's Mac.
 - id: muse-machine-context
   name: '@deepseek-ai/dsh-desktop-host/machine-context'
   config:
     note: !!js process.env.MUSE_MACHINE_NOTE || ''
+    sshHosts: !!js process.env.MUSE_MACHINE_SSH_HOSTS === '1'
+    volumes: !!js process.env.MUSE_MACHINE_VOLUMES === '1'
     tools: [ssh, scp, rsync, git, python3, node, ffmpeg, lark-cli]
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'

@@ -2,9 +2,11 @@
  * Probed facts about the machine this preset's commands run on, delivered as runtime context.
  *
  * The same preset runs on a user's own computer and on a shared server, so the persona names no
- * machine. One read-only command through the `shell` service reports the system, the host aliases
- * in the user's SSH configuration, attached volumes and the configured command names; the
- * deployment may add a note. The probe never opens a connection and never reads a key file.
+ * machine. One read-only command through the `shell` service reports the system, the shell that runs
+ * the agent's commands and the configured command names; the deployment may add a note. Host aliases
+ * from the SSH configuration and mounted volume names are reported only where the deployment turns
+ * them on. The host name, login user and home directory are never read, since every fact here reaches
+ * the model provider. The probe never opens a connection and never reads a key file.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -26,6 +28,16 @@ export interface Config {
   note?: string
   /** Command names whose presence the probe reports, in this order. */
   tools?: string[]
+  /**
+   * Report the host aliases declared in `~/.ssh/config`. They name the user's other computers, so only a
+   * deployment whose agents reach them turns this on.
+   */
+  sshHosts?: boolean
+  /**
+   * Report the directories under `/Volumes`, `/mnt` and `/media`. Their names can be personal, so only a
+   * deployment whose work lives there turns this on.
+   */
+  volumes?: boolean
   /** Milliseconds a probe result stays current; the next request after that starts another probe. */
   refreshIntervalMs?: number
   /** Milliseconds the preset mount waits for the first probe before requests proceed without it. */
@@ -38,6 +50,8 @@ export interface Config {
 export const Config: z<Config> = z.object({
   note: z.string().default(''),
   tools: z.array(z.string()).default([]),
+  sshHosts: z.boolean().default(false),
+  volumes: z.boolean().default(false),
   refreshIntervalMs: z.number().default(600_000),
   firstProbeWaitMs: z.number().default(1500),
   probeTimeoutMs: z.number().default(5000),
@@ -46,15 +60,21 @@ export const Config: z<Config> = z.object({
 /** What one probe reported; absent scalar facts are empty strings. */
 export interface MachineFacts {
   readonly os: string
-  readonly host: string
-  readonly user: string
-  readonly home: string
-  /** Host aliases declared in the SSH configuration, without patterns. */
-  readonly ssh: readonly string[]
-  /** Directories under the usual mount parents. */
-  readonly volumes: readonly string[]
+  /** Name of the shell that ran the probe, without its directory. */
+  readonly shell: string
+  /** Host aliases declared in the SSH configuration, without patterns; absent when the probe does not read them. */
+  readonly ssh?: readonly string[]
+  /** Directories under the usual mount parents; absent when the probe does not list them. */
+  readonly volumes?: readonly string[]
   readonly tools: readonly string[]
   readonly missing: readonly string[]
+}
+
+/** Which optional facts a probe reads. */
+export interface ProbeScope {
+  readonly tools: readonly string[]
+  readonly sshHosts: boolean
+  readonly volumes: boolean
 }
 
 /** A command name the probe may pass to `command -v` unquoted. */
@@ -67,10 +87,10 @@ const LIST_LIMIT = 20
 /**
  * Build the read-only probe. Every fact is one `key<TAB>value` line; a command that is missing or
  * fails leaves its value empty and the other lines intact.
- * @param tools - Validated command names to look up.
+ * @param scope - Validated command names to look up, and whether SSH aliases and volumes are read.
  * @returns POSIX shell text.
  */
-export function probeCommand(tools: readonly string[]): string {
+export function probeCommand(scope: ProbeScope): string {
   const lines = [
     String.raw`tab=$(printf '\t')
 emit() {
@@ -81,11 +101,14 @@ emit() {
   printf '%s\t%s\n' "$1" "$2"
 }`,
     'emit os "$(uname -sm 2>/dev/null)"',
-    'emit host "$(hostname 2>/dev/null)"',
-    'emit user "$(id -un 2>/dev/null)"',
-    'emit home "$HOME"',
-    'if [ -f "$HOME/.ssh/config" ] && [ -r "$HOME/.ssh/config" ]; then',
-    String.raw`  awk 'tolower($0) ~ /^[ \t]*host([ \t]|=)/ {
+    'sh_name=$(ps -p $$ -o comm= 2>/dev/null)',
+    'sh_name=${sh_name##*/}',
+    'emit shell "${sh_name#-}"',
+  ]
+  if (scope.sshHosts) {
+    lines.push(
+      'if [ -f "$HOME/.ssh/config" ] && [ -r "$HOME/.ssh/config" ]; then',
+      String.raw`  awk 'tolower($0) ~ /^[ \t]*host([ \t]|=)/ {
     sub(/^[ \t]*[^ \t=]+[ \t]*=?[ \t]*/, "")
     for (i = 1; i <= NF; i++) {
       if ($i ~ /^#/) break
@@ -97,14 +120,19 @@ emit() {
       }
     }
   }' "$HOME/.ssh/config"`,
-    'fi',
-    'for d in /Volumes/* /mnt/* /media/*; do',
-    '  if [ -d "$d" ] && [ ! -L "$d" ]; then emit volume "$d"; fi',
-    `done | head -n ${LIST_LIMIT}`,
-  ]
-  if (tools.length > 0) {
+      'fi',
+    )
+  }
+  if (scope.volumes) {
     lines.push(
-      `for t in ${tools.join(' ')}; do`,
+      'for d in /Volumes/* /mnt/* /media/*; do',
+      '  if [ -d "$d" ] && [ ! -L "$d" ]; then emit volume "$d"; fi',
+      `done | head -n ${LIST_LIMIT}`,
+    )
+  }
+  if (scope.tools.length > 0) {
+    lines.push(
+      `for t in ${scope.tools.join(' ')}; do`,
       String.raw`  if command -v "$t" >/dev/null 2>&1; then printf 'tool\t%s\n' "$t"; else printf 'missing\t%s\n' "$t"; fi`,
       'done',
     )
@@ -113,12 +141,14 @@ emit() {
 }
 
 /**
- * Read the probe's output. Lines without a known key are ignored, so shell noise cannot become a fact.
+ * Read the probe's output. Lines without a known key, and SSH or volume lines the scope does not read,
+ * are ignored, so shell noise cannot become a fact.
  * @param stdout - Captured standard output of {@link probeCommand}.
- * @returns the facts, or `undefined` when the output names neither a system nor a host.
+ * @param scope - The scope the probe was built with.
+ * @returns the facts, or `undefined` when the output names neither a system nor a shell.
  */
-export function parseFacts(stdout: string): MachineFacts | undefined {
-  const scalar = { os: '', host: '', user: '', home: '' }
+export function parseFacts(stdout: string, scope: Omit<ProbeScope, 'tools'>): MachineFacts | undefined {
+  const scalar = { os: '', shell: '' }
   const lists = { ssh: [] as string[], volume: [] as string[], tool: [] as string[], missing: [] as string[] }
   for (const line of stdout.split('\n')) {
     const tab = line.indexOf('\t')
@@ -127,13 +157,14 @@ export function parseFacts(stdout: string): MachineFacts | undefined {
     // Strip terminal control characters from captured values.
     const value = line.slice(tab + 1).replaceAll(/\p{Cc}/gu, '').trim().slice(0, VALUE_LIMIT)
     if (value.length === 0) continue
-    if (key === 'os' || key === 'host' || key === 'user' || key === 'home') scalar[key] = value
+    if (key === 'os' || key === 'shell') scalar[key] = value
     else if (key === 'ssh' || key === 'volume' || key === 'tool' || key === 'missing') {
       if (lists[key].length < LIST_LIMIT && !lists[key].includes(value)) lists[key].push(value)
     }
   }
-  if (scalar.os.length === 0 && scalar.host.length === 0) return undefined
-  return { ...scalar, ssh: lists.ssh, volumes: lists.volume, tools: lists.tool, missing: lists.missing }
+  if (scalar.os.length === 0 && scalar.shell.length === 0) return undefined
+  return { ...scalar, ...scope.sshHosts ? { ssh: lists.ssh } : {}, ...scope.volumes ? { volumes: lists.volume } : {},
+    tools: lists.tool, missing: lists.missing }
 }
 
 /**
@@ -147,12 +178,13 @@ export function renderMachineContext(note: string, facts: MachineFacts | undefin
   const lines: string[] = []
   if (note.length > 0) lines.push(note)
   if (facts !== undefined) {
-    const unknown = (value: string): string => value.length > 0 ? value : '未知'
-    lines.push(`系统 ${unknown(facts.os)}，主机名 ${unknown(facts.host)}，登录用户 ${unknown(facts.user)}，主目录 ${unknown(facts.home)}。`)
-    lines.push(facts.ssh.length > 0
-      ? `ssh 配置里的主机：${facts.ssh.join('、')}。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。`
-      : '未探测到 SSH 主机别名。')
-    lines.push(`/Volumes、/mnt、/media 下的目录：${facts.volumes.length > 0 ? facts.volumes.join('、') : '无'}。`)
+    lines.push(`系统 ${facts.os.length > 0 ? facts.os : '未知'}${facts.shell.length > 0 ? `，shell ${facts.shell}` : ''}。`)
+    if (facts.ssh !== undefined) {
+      lines.push(facts.ssh.length > 0
+        ? `ssh 配置里的主机：${facts.ssh.join('、')}。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。`
+        : '未探测到 SSH 主机别名。')
+    }
+    if (facts.volumes !== undefined) lines.push(`/Volumes、/mnt、/media 下的目录：${facts.volumes.length > 0 ? facts.volumes.join('、') : '无'}。`)
     if (facts.tools.length > 0 || facts.missing.length > 0) {
       lines.push(`已装的命令：${facts.tools.length > 0 ? facts.tools.join('、') : '无'}`
         + `${facts.missing.length > 0 ? `；没找到：${facts.missing.join('、')}` : ''}。`)
@@ -184,7 +216,7 @@ function validate(config: Required<Config>): void {
  * the session log and replaces the earlier snapshot when it changes. A missing `shell` service, a
  * rejected command or a failed command keeps the previous facts and never fails a request.
  * @param ctx - Preset scope; disposal cancels a running probe and removes the context.
- * @param input - Deployment note, command names and timing.
+ * @param input - Deployment note, command names, optional facts and timing.
  * @returns once the first probe finished or `firstProbeWaitMs` elapsed.
  * @throws when a command name or a duration is invalid.
  */
@@ -192,12 +224,14 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
   const config: Required<Config> = {
     note: (input.note ?? '').trim(),
     tools: input.tools ?? [],
+    sshHosts: input.sshHosts ?? false,
+    volumes: input.volumes ?? false,
     refreshIntervalMs: input.refreshIntervalMs ?? 600_000,
     firstProbeWaitMs: input.firstProbeWaitMs ?? 1500,
     probeTimeoutMs: input.probeTimeoutMs ?? 5000,
   }
   validate(config)
-  const command = probeCommand(config.tools)
+  const command = probeCommand(config)
   const disposed = new AbortController()
   let facts: MachineFacts | undefined
   let settledAt: number | undefined
@@ -212,7 +246,7 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
         const spec = shell.resolve({ command, timeoutMs: config.probeTimeoutMs, signal: disposed.signal })
         const result = await (await shell.execute(spec)).result()
         if (disposed.signal.aborted || result.exitCode !== 0 || result.timedOut || result.aborted || result.stdout.truncated) return
-        const next = parseFacts(result.stdout.text)
+        const next = parseFacts(result.stdout.text, config)
         if (next !== undefined) facts = next
       } catch (error: unknown) {
         // Machine facts are optional context: a refused or broken probe keeps the previous facts.

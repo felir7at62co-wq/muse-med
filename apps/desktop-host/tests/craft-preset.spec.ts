@@ -90,9 +90,11 @@ it('leaves the machine to the probed context and keeps the look-first and try-fi
   expect(persona).toContain(compact('用户要求先读的文件仍未读到时，暂停依赖该文件的操作'))
   const machine = lean.find(row => row.id === 'muse-machine-context')
   expect(machine?.name).toBe('@deepseek-ai/dsh-desktop-host/machine-context')
-  // The deployment words the note; the preset only names the commands worth reporting.
+  // The deployment words the note and opts into SSH aliases and volume names; the preset only names the commands worth reporting.
   expect(machine?.config).toEqual({
     note: { __jsExpr: "process.env.MUSE_MACHINE_NOTE || ''" },
+    sshHosts: { __jsExpr: "process.env.MUSE_MACHINE_SSH_HOSTS === '1'" },
+    volumes: { __jsExpr: "process.env.MUSE_MACHINE_VOLUMES === '1'" },
     tools: ['ssh', 'scp', 'rsync', 'git', 'python3', 'node', 'ffmpeg', 'lark-cli'],
   })
 })

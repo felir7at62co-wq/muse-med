@@ -37,7 +37,9 @@ function runResult(stdout: string, overrides: Partial<ShellRunResult> = {}): She
   }
 }
 
-const CLOUD = 'os\tLinux x86_64\nhost\tcloud-1\nuser\tmuse\nhome\t/home/muse\nssh\towner-mac\ntool\tssh\nmissing\trsync\n'
+const CLOUD = 'os\tLinux x86_64\nshell\tbash\nssh\towner-mac\ntool\tssh\nmissing\trsync\n'
+const ALL = { sshHosts: true, volumes: true }
+const NONE = { sshHosts: false, volumes: false }
 
 /** A scriptable `shell` service recording each probe it ran. */
 class FakeShell extends ShellExecutor {
@@ -89,7 +91,7 @@ async function mount(withShell = true) {
   return { ctx, shell, text }
 }
 
-it.skipIf(process.platform === 'win32')('probes the system, SSH host aliases and command names with one read-only POSIX command', () => {
+it.skipIf(process.platform === 'win32')('probes the system, the shell, opted-in SSH host aliases and command names with one read-only POSIX command', () => {
   const home = mkdtempSync(join(tmpdir(), 'muse-machine-'))
   onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
   mkdirSync(join(home, '.ssh'))
@@ -106,78 +108,100 @@ it.skipIf(process.platform === 'win32')('probes the system, SSH host aliases and
     '  ServerAliveInterval 30',
     '',
   ].join('\n'))
-  const command = MachineContext.probeCommand(['sh', 'no-such-command-muse'])
-  const run = (env: NodeJS.ProcessEnv): MachineContext.MachineFacts | undefined =>
-    MachineContext.parseFacts(execFileSync('sh', ['-c', command], { env, encoding: 'utf8' }))
+  const scope = { tools: ['sh', 'no-such-command-muse'], ...ALL }
+  const command = MachineContext.probeCommand(scope)
+  const run = (env: NodeJS.ProcessEnv, probe = command): MachineContext.MachineFacts | undefined =>
+    MachineContext.parseFacts(execFileSync('sh', ['-c', probe], { env, encoding: 'utf8' }), scope)
   const facts = run({ ...process.env, HOME: home })
   expect(facts?.os).toMatch(/^(Linux|Darwin) /u)
-  expect(facts?.user.length).toBeGreaterThan(0)
-  expect(facts?.home).toBe(home)
+  expect(facts?.shell).toMatch(/^(sh|bash|dash|zsh)$/u)
   // Patterns and negations name no computer; the key path on the IdentityFile line is never reported.
   expect(facts?.ssh).toEqual(['owner-mac', 'build-box', 'equals-form', 'compact-form', 'quoted-alias', 'lower-case'])
   expect(facts?.tools).toEqual(['sh'])
   expect(facts?.missing).toEqual(['no-such-command-muse'])
+  // The host name, login user and home directory are never read.
+  expect(Object.keys(facts ?? {}).sort()).toEqual(['missing', 'os', 'shell', 'ssh', 'tools', 'volumes'])
+  expect(JSON.stringify(facts)).not.toContain(home)
   expect(JSON.stringify(facts)).not.toContain('id_ed25519')
+  for (const word of ['hostname', 'id -un', 'emit home']) expect(command).not.toContain(word)
   rmSync(join(home, '.ssh'), { recursive: true })
   expect(run({ ...process.env, HOME: home })?.ssh).toEqual([])
-  const multilineHome = home + '\nhost\twrong-host'
-  expect(run({ ...process.env, HOME: multilineHome })).toMatchObject({ host: facts?.host, home: '' })
-  expect(MachineContext.probeCommand([])).not.toContain('command -v')
+  // Without the deployment's opt-in, neither the SSH configuration nor the mount parents are read.
+  const plain = MachineContext.probeCommand({ tools: [], ...NONE })
+  for (const word of ['.ssh/config', '/Volumes', 'command -v']) expect(plain).not.toContain(word)
+  expect(MachineContext.parseFacts(execFileSync('sh', ['-c', plain], { encoding: 'utf8' }), NONE)).toEqual({
+    os: facts?.os, shell: facts?.shell, tools: [], missing: [] })
 })
 
 it('keeps only known facts from probe output and bounds them', () => {
   const many = Array.from({ length: 30 }, (_, index) => `ssh\thost-${index}`).join('\n')
-  const facts = MachineContext.parseFacts([
+  const output = [
     'shell banner without a tab',
     '\tno key',
     'os\tLinux x86_64',
-    'host\tcloud\u001b[31m-1\u0007',
-    'user\t',
+    'shell\tba\u001b[31msh\u0007',
+    'host\tcloud-1',
+    'user\tmuse',
     `home\t/${'a'.repeat(400)}`,
+    `volume\t/mnt/${'v'.repeat(400)}`,
     'unknown\tvalue',
     'ssh\towner-mac',
     'ssh\towner-mac',
     many,
     'volume\t/mnt/data',
-  ].join('\n'))
-  expect(facts).toMatchObject({ os: 'Linux x86_64', host: 'cloud[31m-1', user: '', volumes: ['/mnt/data'], tools: [], missing: [] })
-  expect(facts?.home).toHaveLength(200)
+  ].join('\n')
+  const facts = MachineContext.parseFacts(output, ALL)
+  expect(facts).toMatchObject({ os: 'Linux x86_64', shell: 'ba[31msh', tools: [], missing: [] })
+  expect(facts).not.toHaveProperty('host')
+  expect(facts?.volumes?.[0]).toHaveLength(200)
+  expect(facts?.volumes?.[1]).toBe('/mnt/data')
   expect(facts?.ssh).toHaveLength(20)
-  expect(facts?.ssh.slice(0, 2)).toEqual(['owner-mac', 'host-0'])
-  expect(MachineContext.parseFacts('user\tmuse\nhome\t/home/muse\n')).toBeUndefined()
-  expect(MachineContext.parseFacts('')).toBeUndefined()
+  expect(facts?.ssh?.slice(0, 2)).toEqual(['owner-mac', 'host-0'])
+  // SSH and volume lines the deployment did not opt into are dropped even when the output has them.
+  expect(MachineContext.parseFacts(output, NONE)).toEqual({ os: 'Linux x86_64', shell: 'ba[31msh', tools: [], missing: [] })
+  expect(MachineContext.parseFacts('user\tmuse\nhome\t/home/muse\nhost\tcloud-1\n', ALL)).toBeUndefined()
+  expect(MachineContext.parseFacts('', ALL)).toBeUndefined()
 })
 
 it('words the note first, then the probed facts, and says nothing without either', () => {
-  const facts = MachineContext.parseFacts(CLOUD)
   expect(MachineContext.renderMachineContext('', undefined)).toBe('')
   expect(MachineContext.renderMachineContext('公司的云上服务器。', undefined))
     .toBe('本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：\n公司的云上服务器。')
-  expect(MachineContext.renderMachineContext('公司的云上服务器。', facts)).toBe([
+  expect(MachineContext.renderMachineContext('公司的云上服务器。', MachineContext.parseFacts(CLOUD, ALL))).toBe([
     '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
     '公司的云上服务器。',
-    '系统 Linux x86_64，主机名 cloud-1，登录用户 muse，主目录 /home/muse。',
+    '系统 Linux x86_64，shell bash。',
     'ssh 配置里的主机：owner-mac。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。',
     '/Volumes、/mnt、/media 下的目录：无。',
     '已装的命令：ssh；没找到：rsync。',
   ].join('\n'))
-  const bare = MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tDarwin arm64\nvolume\t/Volumes/Work\nmissing\tssh\n'))
-  expect(bare).toContain('系统 Darwin arm64，主机名 未知，登录用户 未知，主目录 未知。')
+  // A desktop without the opt-ins hears only the system, the shell and the commands.
+  expect(MachineContext.renderMachineContext('', MachineContext.parseFacts(CLOUD, NONE))).toBe([
+    '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
+    '系统 Linux x86_64，shell bash。',
+    '已装的命令：ssh；没找到：rsync。',
+  ].join('\n'))
+  const bare = MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tDarwin arm64\nvolume\t/Volumes/Work\nmissing\tssh\n', ALL))
+  expect(bare).toContain('系统 Darwin arm64。')
   expect(bare).toContain('未探测到 SSH 主机别名。')
   expect(bare).toContain('/Volumes、/mnt、/media 下的目录：/Volumes/Work。')
   expect(bare).toContain('已装的命令：无；没找到：ssh。')
-  expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tLinux\n'))).not.toContain('已装的命令')
+  expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('shell\tzsh\n', NONE))).toContain('系统 未知，shell zsh。')
+  expect(MachineContext.renderMachineContext('', MachineContext.parseFacts('os\tLinux\n', NONE))).not.toContain('已装的命令')
 })
 
 it('delivers the first probe as runtime context and removes it with the plugin', async () => {
   const { ctx, shell, text } = await mount()
-  const plugin = await ctx.plugin(MachineContext, { note: ' 公司的云上服务器。 ', tools: ['ssh', 'rsync'], refreshIntervalMs: 600_000 })
+  const plugin = await ctx.plugin(MachineContext, { note: ' 公司的云上服务器。 ', tools: ['ssh', 'rsync'], sshHosts: true, refreshIntervalMs: 600_000 })
   expect(shell?.specs).toHaveLength(1)
   expect(shell?.specs[0]).toMatchObject({ timeoutMs: 5000, onExpiry: 'kill' })
   expect(shell?.specs[0]?.command).toContain('for t in ssh rsync; do')
+  expect(shell?.specs[0]?.command).toContain('.ssh/config')
+  expect(shell?.specs[0]?.command).not.toContain('/Volumes')
   const first = await text()
-  expect(first).toContain('公司的云上服务器。\n系统 Linux x86_64，主机名 cloud-1')
+  expect(first).toContain('公司的云上服务器。\n系统 Linux x86_64，shell bash。')
   expect(first).toContain('ssh 配置里的主机：owner-mac。')
+  expect(first).not.toContain('/Volumes')
   // A current result is reused: assembling again starts no probe.
   await text()
   expect(shell?.specs).toHaveLength(1)
@@ -190,7 +214,7 @@ it('delivers the first probe as runtime context and removes it with the plugin',
 it('probes again once the result is old and keeps the previous facts when a probe fails', async () => {
   const { ctx, shell, text } = await mount()
   const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-  await ctx.plugin(MachineContext, { refreshIntervalMs: 0 })
+  await ctx.plugin(MachineContext, { refreshIntervalMs: 0, sshHosts: true })
   if (shell === undefined) throw new Error('The fake shell is missing')
   shell.result = runResult(CLOUD.replace('owner-mac', 'owner-mac\nssh\tedit-box'))
   // The request that finds the result old still reads it; the next one sees the new probe.
@@ -215,14 +239,14 @@ it('probes again once the result is old and keeps the previous facts when a prob
 
   delete shell.resolveError
   delete shell.runError
-  shell.result = runResult(CLOUD.replace('cloud-1', 'replacement-host'), { timedOut: true })
+  shell.result = runResult(CLOUD.replace('bash', 'zsh'), { timedOut: true })
   const failedProbes = shell.specs.length
   await text()
   await vi.waitFor(() => { expect(shell.specs.length).toBeGreaterThan(failedProbes) })
-  expect(await text()).not.toContain('replacement-host')
+  expect(await text()).not.toContain('shell zsh')
 
-  shell.result = runResult(CLOUD.replace('cloud-1', 'replacement-host'))
-  await vi.waitFor(async () => { expect(await text()).toContain('replacement-host') })
+  shell.result = runResult(CLOUD.replace('bash', 'zsh'))
+  await vi.waitFor(async () => { expect(await text()).toContain('shell zsh') })
 })
 
 it('awaits the pending probe after cancelling it during disposal', async () => {
@@ -251,13 +275,13 @@ it('lets requests proceed when the first probe is slow or no shell exists', asyn
   expect(await slow.text()).toBe('Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\n'
     + '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：\n主人的 Mac。')
   finish(runResult(CLOUD))
-  await vi.waitFor(async () => { expect(await slow.text()).toContain('主机名 cloud-1') })
+  await vi.waitFor(async () => { expect(await slow.text()).toContain('系统 Linux x86_64，shell bash。') })
 
   const bare = await mount(false)
   await bare.ctx.plugin(MachineContext, { refreshIntervalMs: 0 })
   expect(await bare.text()).toBe('')
   await bare.ctx.plugin(FakeShell)
-  await vi.waitFor(async () => { expect(await bare.text()).toContain('主机名 cloud-1') })
+  await vi.waitFor(async () => { expect(await bare.text()).toContain('系统 Linux x86_64，shell bash。') })
 })
 
 it('refuses command names and durations that cannot be used at plugin load', async () => {
@@ -284,7 +308,7 @@ it('reaches the model as a runtime-context snapshot when an agent preset mounts 
     await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] }).await()
     await ctx.plugin(AgentPresets, { default: 'lean' })
     const remove = await ctx.agentPresets.register({ id: 'lean', plugins: [
-      { name: 'cordis:machine', config: { note: '公司的云上服务器。', tools: ['ssh', 'rsync'] } },
+      { name: 'cordis:machine', config: { note: '公司的云上服务器。', tools: ['ssh', 'rsync'], sshHosts: true, volumes: true } },
     ] })
     ctx.effect(() => remove)
     await ctx.loader.await()
@@ -301,7 +325,7 @@ it('reaches the model as a runtime-context snapshot when an agent preset mounts 
     expect(snapshot).toContain([
       '本机情况（你的命令在这台机器上执行；由 Muse 自动查得，有变化会更新）：',
       '公司的云上服务器。',
-      '系统 Linux x86_64，主机名 cloud-1，登录用户 muse，主目录 /home/muse。',
+      '系统 Linux x86_64，shell bash。',
       'ssh 配置里的主机：owner-mac。尚未试连；任务需要且已获授权时，尝试连接对应机器，再按实际结果汇报。',
       '/Volumes、/mnt、/media 下的目录：无。',
       '已装的命令：ssh；没找到：rsync。',
