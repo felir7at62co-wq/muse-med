@@ -753,8 +753,11 @@ class Production:
         user = self.cfg["workerUser"]
         for path in (directory.parent, directory, directory / "series.json"):
             shutil.chown(path, user, user)
-        # The worker's selection review imports the Muse Python SDK from the source tree (`workerPythonPath`).
-        env = [f"HOME={self.cfg['workerHome']}"] + ([f"PYTHONPATH={self.cfg['workerPythonPath']}"] if self.cfg.get("workerPythonPath") else [])
+        # The worker's selection review imports the Muse Python SDK from the source tree: an explicit
+        # `workerPythonPath` wins, and otherwise the worker config's `sourceRoot` supplies python/sdk/src.
+        sdk = self.cfg.get("workerPythonPath") or (
+            str(Path(self.worker_cfg["sourceRoot"]) / "python" / "sdk" / "src") if self.worker_cfg.get("sourceRoot") else None)
+        env = [f"HOME={self.cfg['workerHome']}"] + ([f"PYTHONPATH={sdk}"] if sdk else [])
         result = self.run(["runuser", "-u", user, "--", "env", *env, self.cfg["workerPython"], "-B",
                            str(Path(self.cfg["workerApp"]) / "worker.py"),
                            self.cfg["workerConfig"], "--child", key, action, "--owner-pipe"],
