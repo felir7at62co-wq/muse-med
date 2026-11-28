@@ -41,6 +41,7 @@ import { DesktopBackendController } from './backend-controller.ts'
 import type { DesktopBackendState } from './ipc-types.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdatePresentation, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
+import { readDesktopDeviceName } from './device-name.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
@@ -499,8 +500,15 @@ async function main(): Promise<void> {
     }))
     const bytevc2Runtime = app.isPackaged ? join(process.resourcesPath, 'runtime', 'bytevc2')
       : resolve(process.env.DSH_DESKTOP_BYTEVC2_RUNTIME_DIR ?? resolve(primaryRuntime, '..', 'bytevc2'))
-    hostEnvironment = { ...hostEnvironment, ...hongguo, MUSE_HONGGUO_BYTEVC2_PATH:
-      join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg') }
+    // The account's computer list names this installation; a name set in the environment wins.
+    const deviceName = hostEnvironment.MUSE_DESKTOP_DEVICE_NAME === undefined
+      ? readDesktopDeviceName(app.isPackaged ? undefined : resolve(app.getAppPath(), '..', '..'))
+      : undefined
+    hostEnvironment = {
+      ...hostEnvironment, ...hongguo,
+      MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
+      ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),
+    }
   }
   let quitting = false
   let startup: Promise<void> | undefined
