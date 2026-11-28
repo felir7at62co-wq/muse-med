@@ -2042,7 +2042,8 @@ var JA = {
   "The video was not exported: {reason}": "動画を書き出せませんでした：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "先に剪映の下書きフォルダーを設定してください：Muse に設定を依頼してください",
-  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}"
+  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "セグメント（{name}）の動画を読み取れなかったため、カードは変更を検出できません：{reason}"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -4703,7 +4704,8 @@ var KO = {
   "The video was not exported: {reason}": "영상을 내보내지 못했습니다: {reason}",
   "The 剪映 draft was not made: {reason}": "剪映 초안을 만들지 못했습니다: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "먼저 剪映 초안 폴더를 설정하세요: Muse에게 설정을 요청하세요",
-  "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}"
+  "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "세그먼트({name})의 영상을 읽지 못해 카드가 변경 여부를 알 수 없습니다: {reason}"
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -7365,7 +7367,8 @@ var ES = {
   "The video was not exported: {reason}": "El vídeo no se exportó: {reason}",
   "The 剪映 draft was not made: {reason}": "El borrador de 剪映 no se creó: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Primero configura la carpeta de borradores de 剪映: pídeselo a Muse",
-  "The file could not be opened: {reason}": "No se pudo abrir el archivo: {reason}"
+  "The file could not be opened: {reason}": "No se pudo abrir el archivo: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "No se pudo leer el vídeo del segmento ({name}), así que la tarjeta no puede saber cuándo cambia: {reason}"
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -9986,7 +9989,8 @@ var FR = {
   "The video was not exported: {reason}": "La vidéo n'a pas été exportée : {reason}",
   "The 剪映 draft was not made: {reason}": "Le brouillon 剪映 n'a pas été créé : {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Choisissez d'abord le dossier des brouillons 剪映 : demandez à Muse de le définir",
-  "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}"
+  "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "La vidéo du segment ({name}) n'a pas pu être lue, la carte ne peut donc pas savoir quand elle change : {reason}"
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -12647,7 +12651,8 @@ var DE = {
   "The video was not exported: {reason}": "Das Video wurde nicht exportiert: {reason}",
   "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Wähle zuerst den 剪映-Entwurfsordner: bitte Muse, ihn einzustellen",
-  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}"
+  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "Das Video des Segments ({name}) konnte nicht gelesen werden, die Karte kann Änderungen daran nicht erkennen: {reason}"
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
@@ -15202,7 +15207,8 @@ var ZH = {
   "The video was not exported: {reason}": "导出失败：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
-  "The file could not be opened: {reason}": "没能打开文件：{reason}"
+  "The file could not be opened: {reason}": "没能打开文件：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "有一段（{name}）的视频读不出来，卡片没法知道它什么时候变过：{reason}"
 };
 var HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "连不上邮件服务器 $1，请检查服务器地址。"],
@@ -45162,7 +45168,14 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
             pending.delete(cut.episode);
             takeNewer(cut.episode, answer);
           } else if (answer.error !== void 0) note(t("The cut could not be saved: {reason}", { reason: answer.error }));
-          else if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+          else {
+            if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+            const unmeasured = Array.isArray(answer.unmeasured) ? answer.unmeasured : [];
+            if (unmeasured.length > 0) {
+              const [first] = unmeasured;
+              note(t("The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}", { name: pathOfVideo(first?.src ?? ""), reason: first?.reason ?? "" }));
+            }
+          }
         }
       } finally {
         saving.delete(cut.episode);

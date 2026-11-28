@@ -76,7 +76,15 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
           pending.delete(cut.episode)
           const answer = await post('api/muse-cut/save', sessionBody({ cut: wireCut(next), base: known.get(cut.episode) }))
           if (answer.conflict === true) { pending.delete(cut.episode); takeNewer(cut.episode, answer) } else if (answer.error !== undefined) note(t('The cut could not be saved: {reason}', { reason: answer.error }))
-          else if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+          else {
+            if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+            // A segment whose video the host could not measure is still saved; the card says which one, and why, instead of failing.
+            const unmeasured = Array.isArray(answer.unmeasured) ? answer.unmeasured : []
+            if (unmeasured.length > 0) {
+              const [first] = unmeasured
+              note(t('The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}', { name: pathOfVideo(first?.src ?? ''), reason: first?.reason ?? '' }))
+            }
+          }
         }
       } finally { saving.delete(cut.episode) }
     })()

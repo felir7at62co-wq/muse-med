@@ -1952,6 +1952,7 @@ export const DE = {
   "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Wähle zuerst den 剪映-Entwurfsordner: bitte Muse, ihn einzustellen",
   "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "Das Video des Segments ({name}) konnte nicht gelesen werden, die Karte kann Änderungen daran nicht erkennen: {reason}",
 }
 
 export const HOST_ERRORS_DE = [
