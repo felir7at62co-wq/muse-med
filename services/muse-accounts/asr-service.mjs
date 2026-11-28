@@ -18,10 +18,10 @@ export const asrReceiptIndex=Symbol('MUSE ASR receipt index');
 
 /** Resolve and validate private gateway configuration before creating workers or storage clients. */
 export function resolveAsrConfig(input){
- const config={providerKind:'standard',requestRatePerMinute:60,maxQueuedJobs:20,maxPendingUploadsPerAccount:4,pollIntervalMs:5000,queryBackoffMaxMs:60000,queryBlockedRetryMs:300000,terminalQueryConfirmations:3,storageKind:'tos',speakerDiarization:true,speakerDiarizationVersion:'200',speakerLongAudioSeconds:180,...input,...resolveAsrResources(input,true)};
+ const config={providerKind:'standard',requestRatePerMinute:60,maxQueuedJobs:20,maxPendingUploadsPerAccount:4,pollIntervalMs:5000,queryBackoffMaxMs:60000,queryBlockedRetryMs:300000,terminalQueryConfirmations:3,maxProcessingSeconds:21600,storageKind:'tos',speakerDiarization:true,speakerDiarizationVersion:'200',speakerLongAudioSeconds:180,...input,...resolveAsrResources(input,true)};
  if(typeof config.speakerDiarization!=='boolean'||!['200','300'].includes(config.speakerDiarizationVersion)||!Number.isSafeInteger(config.speakerLongAudioSeconds)||config.speakerLongAudioSeconds<=0)throw Error('Invalid MUSE ASR speaker configuration');
  const onlyFlash=config.resources.every(row=>row.serviceVersion==='flash');
- const positive=['requestRatePerMinute','timeoutMs','maxAudioBytes','maxDurationSeconds','maxDailySeconds','maxDailyJobs','maxActiveJobs','retentionSeconds','sweepIntervalSeconds','maxConcurrentJobs','maxQueuedJobs','maxPendingUploadsPerAccount','terminalQueryConfirmations'];
+ const positive=['requestRatePerMinute','timeoutMs','maxAudioBytes','maxDurationSeconds','maxDailySeconds','maxDailyJobs','maxActiveJobs','retentionSeconds','sweepIntervalSeconds','maxConcurrentJobs','maxQueuedJobs','maxPendingUploadsPerAccount','terminalQueryConfirmations','maxProcessingSeconds'];
  if(!['standard','flash'].includes(config.providerKind)||typeof config.ffprobePath!=='string'||!config.ffprobePath.trim()||typeof config.root!=='string'||!isAbsolute(config.root)||!positive.every(key=>Number.isSafeInteger(config[key])&&config[key]>0)||config.timeoutMs<1000||config.maxActiveJobs!==1||config.sweepIntervalSeconds<60||config.sweepIntervalSeconds>config.retentionSeconds||config.retentionSeconds<config.maxDurationSeconds+3600||config.maxDurationSeconds>(onlyFlash?7200:18000)||onlyFlash&&config.maxAudioBytes>100_000_000)throw Error('Invalid MUSE ASR server configuration');
  if(!Number.isSafeInteger(config.pollIntervalMs)||config.pollIntervalMs<1000||config.pollIntervalMs>60000||!['tos','gateway'].includes(config.storageKind))throw Error('Invalid MUSE ASR server configuration');
  if(!Number.isSafeInteger(config.queryBackoffMaxMs)||config.queryBackoffMaxMs<config.pollIntervalMs||config.queryBackoffMaxMs>86400000||!Number.isSafeInteger(config.queryBlockedRetryMs)||config.queryBlockedRetryMs<config.queryBackoffMaxMs||config.queryBlockedRetryMs>86400000)throw Error('Invalid MUSE ASR query retry configuration');
@@ -61,10 +61,10 @@ export function parseAudioMetadata(result){
  * The caller injects private storage and provider operations; no secrets enter receipts.
  */
 export function createAsrService(options){
- const {root,storage,providerKind='standard',storageKind='tos',maxQueuedJobs=20,maxPendingUploadsPerAccount=4,pollIntervalMs=5000,queryBackoffMaxMs=60000,queryBlockedRetryMs=300000,terminalQueryConfirmations=3,autoStart=true,probe=probeAudio,now=Date.now,maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds}=options;
+ const {root,storage,providerKind='standard',storageKind='tos',maxQueuedJobs=20,maxPendingUploadsPerAccount=4,pollIntervalMs=5000,queryBackoffMaxMs=60000,queryBlockedRetryMs=300000,terminalQueryConfirmations=3,maxProcessingSeconds=21600,autoStart=true,probe=probeAudio,now=Date.now,maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds}=options;
  const pool=resolveAsrResources(options),{maxConcurrentJobs}=pool;
  const resources=new Map(pool.resources.map(row=>[row.poolId,row])),groups=new Map(pool.quotaGroups.map(row=>[row.id,row]));
- if(!root||pool.resources.some(row=>row.serviceVersion!=='flash')&&!storage||![maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds,maxConcurrentJobs,maxQueuedJobs,maxPendingUploadsPerAccount,pollIntervalMs,terminalQueryConfirmations].every(n=>Number.isSafeInteger(n)&&n>0)||maxActiveJobs!==1||!['tos','gateway'].includes(storageKind))throw Error('Invalid ASR gateway configuration');
+ if(!root||pool.resources.some(row=>row.serviceVersion!=='flash')&&!storage||![maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds,maxConcurrentJobs,maxQueuedJobs,maxPendingUploadsPerAccount,pollIntervalMs,terminalQueryConfirmations,maxProcessingSeconds].every(n=>Number.isSafeInteger(n)&&n>0)||maxActiveJobs!==1||!['tos','gateway'].includes(storageKind))throw Error('Invalid ASR gateway configuration');
  if(!['standard','flash'].includes(providerKind)||pool.resources.some(row=>row.serviceVersion==='flash'?typeof row.provider?.recognize!=='function':typeof row.provider?.submit!=='function'||typeof row.provider?.query!=='function'))throw Error('Invalid ASR resource provider configuration');
  if(!Number.isSafeInteger(queryBackoffMaxMs)||queryBackoffMaxMs<pollIntervalMs||queryBackoffMaxMs>86400000||!Number.isSafeInteger(queryBlockedRetryMs)||queryBlockedRetryMs<queryBackoffMaxMs||queryBlockedRetryMs>86400000)throw Error('Invalid ASR query retry configuration');
  if(pool.resources.every(row=>row.serviceVersion==='flash')&&(maxDurationSeconds>7200||maxAudioBytes>100_000_000))throw Error('Invalid ASR provider configuration');
@@ -79,6 +79,12 @@ export function createAsrService(options){
  const longestRollingWindowMs=Math.max(0,...[...groups.values()].map(group=>group.rollingAudioWindowSeconds??0))*1000;
  const jobKey=job=>job.account+'\0'+job.id;
  const busy=key=>workers.has(key)||waiting.some(job=>jobKey(job)===key);
+ // Per-account count of receipts that have not settled. Every index write moves it, so a response never counts the ledger.
+ const inflightCounts=new Map();
+ function countInflight(account,status,delta){if(!unsettledStatuses.includes(status))return;const next=(inflightCounts.get(account)??0)+delta;if(next>0)inflightCounts.set(account,next);else inflightCounts.delete(account);}
+ function indexReceipt(target,row){const previous=receiptIndex.get(target);receiptIndex.set(target,row);if(previous?.account===row.account&&previous.status===row.status)return;if(previous)countInflight(previous.account,previous.status,-1);countInflight(row.account,row.status,1);}
+ function forgetReceipt(target){const previous=receiptIndex.get(target);if(!previous)return;receiptIndex.delete(target);countInflight(previous.account,previous.status,-1);}
+ const inflight=account=>inflightCounts.get(account)??0;
 
  function queueFull(category){const summary=queueFullSinceStart.get(category);summary.count++;summary.lastSeenAt=now();return fail(429,'Cloud transcription queue is full','queue_full',2);}
  function ageBucket(job,observedAt){
@@ -95,10 +101,11 @@ export function createAsrService(options){
   const flash=job.providerKind==='flash',unresolved=['submitting','processing','uncertain'].includes(job.status),observedAt=now();
   const recovery={capability:flash&&unresolved?'no_query':!flash&&unresolved?'query_original_task':'none',next_action:['complete','silent'].includes(job.status)?'use_result':['preparing','failed'].includes(job.status)&&job.submittedAtMs===undefined&&!job.providerFailure&&!job.retentionExpired&&!busy(jobKey(job))?'resume_upload':job.status==='failed'||flash&&job.status==='uncertain'&&!workers.has(jobKey(job))?'inspect_receipt':!flash&&unresolved?'poll_original':'wait',automatic_resubmit:false};
   if(!flash&&unresolved&&['audio_duration_lifetime','text_words_lifetime','tokens_lifetime'].includes(job.providerFailure?.quotaType))recovery.next_action='inspect_receipt';
+  if(!flash&&job.status==='uncertain'&&job.processingTimedOutAtMs!==undefined&&!busy(jobKey(job)))recovery.next_action='inspect_receipt';
   if(!flash&&unresolved&&job.queryRetry?.nextAttemptAtMs>observedAt)recovery.retry_after=Math.ceil((job.queryRetry.nextAttemptAtMs-observedAt)/1000);
   const failure=job.providerFailure,diagnostic=failure?{...['timeout','transport','http','response','json','result','audio'].includes(failure.reason)?{reason:failure.reason}:{},...['submit','query','flash'].includes(failure.operation)?{operation:failure.operation}:{},...Number.isInteger(failure.httpStatus)&&failure.httpStatus>=100&&failure.httpStatus<=599?{http_status:failure.httpStatus}:{},...typeof failure.providerCode==='string'&&/^\d{5,10}$/.test(failure.providerCode)?{provider_code:failure.providerCode}:{}}:undefined;
   if(failure?.quotaType&&['qps','concurrency','audio_duration','audio_duration_saas','audio_duration_lifetime','text_words_lifetime','tokens_lifetime'].includes(failure.quotaType))diagnostic.quota_type=failure.quotaType;
-  return {id:job.id,status:job.status==='queued'?'processing':job.status,...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic&&Object.keys(diagnostic).length?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{}};
+  return {id:job.id,status:job.status==='queued'?'processing':job.status,...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic&&Object.keys(diagnostic).length?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
  }
  const resourceOf=job=>resourceForJob(job,resources,pool.defaultPoolId);
  const applicationService=resource=>resource.appId+'\0'+resource.resourceId;
@@ -111,7 +118,7 @@ export function createAsrService(options){
   const prior=fileTails.get(target)??Promise.resolve(),pending=prior.then(operation),tail=pending.then(()=>{},()=>{});fileTails.set(target,tail);
   try{return await pending;}finally{if(fileTails.get(target)===tail)fileTails.delete(target);}
  }
- async function readTarget(target){return await fileOperation(target,async()=>{try{return JSON.parse(await readFile(target,'utf8'));}catch(error){if(error.code==='ENOENT'){receiptIndex.delete(target);return null;}throw error;}});}
+ async function readTarget(target){return await fileOperation(target,async()=>{try{return JSON.parse(await readFile(target,'utf8'));}catch(error){if(error.code==='ENOENT'){forgetReceipt(target);return null;}throw error;}});}
  async function read(account,key){return await readTarget(path(account,key));}
  /** Copy the indexed fields through JSON, so a row equals what rereading the written receipt would return; repeated strings share one copy. */
  function indexRow(job){
@@ -120,7 +127,7 @@ export function createAsrService(options){
   for(const field of indexFields)if(field!=='id'&&typeof copy[field]==='string'){const shared=indexStrings.get(copy[field]);if(shared===undefined)indexStrings.set(copy[field],copy[field]);else copy[field]=shared;}
   return Object.freeze(copy);
  }
- async function save(account,key,job){const target=path(account,key),body=JSON.stringify(job)+'\n',row=indexRow(job);await fileOperation(target,async()=>{const staged=target+'.'+randomUUID()+'.tmp';try{await writeFile(staged,body,{mode:0o600});await rename(staged,target);receiptIndex.set(target,row);}finally{await rm(staged,{force:true});}});}
+ async function save(account,key,job){const target=path(account,key),body=JSON.stringify(job)+'\n',row=indexRow(job);await fileOperation(target,async()=>{const staged=target+'.'+randomUUID()+'.tmp';try{await writeFile(staged,body,{mode:0o600});await rename(staged,target);indexReceipt(target,row);}finally{await rm(staged,{force:true});}});}
  /** Visit receipts in directory order; reads run 64 at a time, so startup never holds every parsed receipt. */
  async function scanReceipts(visit){
   const targets=(await readdir(jobs)).filter(name=>name.endsWith('.json')).map(name=>join(jobs,name));
@@ -219,6 +226,21 @@ export function createAsrService(options){
   expiring.set(key,operation);
   try{await operation;}catch(error){workerFailure=error;throw error;}finally{expiring.delete(key);}
  }
+ /** Mark a submitted receipt with no live worker as uncertain once the processing bound passes; its task ID and receipt stay. */
+ async function timeOutProcessing(row){
+  const key=jobKey(row);if(closing||busy(key))return;
+  const operation=(async()=>{
+   const pending=reservationTail.then(async()=>{
+    if(active.has(key)||busy(key))return;
+    const current=await read(row.account,row.id);
+    if(current?.status!=='processing'||current.processingTimedOutAtMs!==undefined)return;
+    if(!Number.isFinite(current.submittedAtMs)||now()-current.submittedAtMs<maxProcessingSeconds*1000)return;
+    await save(current.account,current.id,{...current,status:'uncertain',processingTimedOutAtMs:now()});
+   });
+   reservationTail=pending.catch(error=>{workerFailure=error;});await pending;
+  })();
+  try{await operation;}catch(error){workerFailure=error;throw error;}
+ }
  async function poll(job,account,key){let result;
   try{result=await resourceOf(job).provider.query(job.taskId);}catch(error){
    job.status='uncertain';delete job.providerQueued;recordProviderFailure(job,error);delete job.terminalQuery;
@@ -237,7 +259,7 @@ export function createAsrService(options){
    await save(account,key,job);if(job.status==='failed')await cleanup(job,account,key);return publicJob(job);
   }
   delete job.terminalQuery;
-  if(result.status==='processing'){job.status='processing';job.providerQueued=result.queued===true;delete job.failureCode;delete job.providerFailure;await save(account,key,job);return publicJob(job);}
+  if(result.status==='processing'){if(job.processingTimedOutAtMs===undefined)job.status='processing';job.providerQueued=result.queued===true;delete job.failureCode;delete job.providerFailure;await save(account,key,job);return publicJob(job);}
   if(result.status==='silent'){job.status='silent';delete job.failureCode;delete job.providerFailure;await save(account,key,job);await cleanup(job,account,key);return publicJob(job);}
   if(result.status!=='complete'||!Array.isArray(result.segments)||!result.segments.length)throw Error('Invalid ASR provider result');
   job.status='complete';job.segments=result.segments;delete job.failureCode;delete job.providerFailure;await save(account,key,job);await cleanup(job,account,key);return publicJob(job);
@@ -316,6 +338,11 @@ export function createAsrService(options){
    if(closing)return;
    await poll(job,job.account,job.id);
    if(['complete','silent','failed'].includes(job.status))return;
+   // The provider may have accepted and billed a task that never reports progress. The receipt keeps its ID, reports an
+   // unknown outcome instead of normal progress, and this worker keeps querying the original task.
+   if(job.status==='processing'&&job.processingTimedOutAtMs===undefined&&job.submittedAtMs!==undefined&&now()-job.submittedAtMs>=maxProcessingSeconds*1000){
+    job.status='uncertain';job.processingTimedOutAtMs=now();await save(job.account,job.id,job);
+   }
    if(!job.retentionExpired&&now()-job.objectStagedAt>=retentionSeconds*1000){job.retentionExpired=true;await cleanup(job,job.account,job.id);}
    try{await delay(pollIntervalMs,undefined,{signal:shutdown.signal});}catch(error){if(closing)return;throw error;}
   }
@@ -375,7 +402,7 @@ export function createAsrService(options){
   // One pass builds the index; a full receipt stays in memory only while recovery may queue or rewrite it.
   const recovering=[],migrating=[];let legacyCount=0,invalid;
   await scanReceipts((target,job)=>{
-   receiptIndex.set(target,indexRow(job));
+   indexReceipt(target,indexRow(job));
    const legacy=job.poolId===undefined&&job.appId===undefined&&job.quotaGroup===undefined,recover=['queued','submitting','processing','uncertain'].includes(job.status);
    if(legacy)legacyCount++;
    // The legacy-application error outranks the first invalid receipt, so validation failures wait for the whole scan.
@@ -509,6 +536,8 @@ export function createAsrService(options){
     // Candidates are every row that expiryWanted() could accept whether or not the job is waiting; expire() rereads each receipt first.
     for(const row of [...receiptIndex.values()]){
      const expired=Number.isFinite(row.objectStagedAt)&&now()-row.objectStagedAt>=retentionSeconds*1000;
+     // A submitted receipt with no live worker does not report progress again on its own; the processing bound decides its status.
+     if(row.status==='processing'&&Number.isFinite(row.submittedAtMs)&&now()-row.submittedAtMs>=maxProcessingSeconds*1000)await timeOutProcessing(row);
      if(row.cleanupPending||expired&&(!row.retentionExpired&&!terminalStatuses.includes(row.status)||row.status==='queued'&&row.submittedAtMs===undefined))await expire(row);
     }
    })();
