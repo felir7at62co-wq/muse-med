@@ -28,11 +28,16 @@ type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot
  * @param cwd - The workspace of session `S1`, and of the session the tools run in.
  * @param desk - The desktop and the draft builder; by default the desktop opens nothing and no drafts are made.
  */
+/** Where the tests stage the host's files: inside the repo's ignored artifacts, outside every temp folder. */
+const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'muse-cut-staging')
+
 async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
   const routes = new Map<string, Handler>()
   const tools = new Map<string, ToolDefinition>()
   const disposers: (() => unknown)[] = []
-  const stagingDirectory = config.stagingDirectory ?? await mkdtemp(join(tmpdir(), 'muse-cut-staging-'))
+  // Outside /tmp and the temp folder, which the sandbox lets the Bot write: a staging folder there is refused.
+  await mkdir(stagingRoot, { recursive: true })
+  const stagingDirectory = config.stagingDirectory ?? await mkdtemp(join(stagingRoot, 'muse-cut-staging-'))
   const scope: MuseCut.CardScope = {
     effect: (make) => { disposers.push(make()) },
     serve: (route) => { routes.set(route.path, route.fetch); return () => { routes.delete(route.path) } },
@@ -44,7 +49,7 @@ async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: De
     draftsRoot: desk.draftsRoot ?? (async () => undefined),
     makeDraft: desk.makeDraft,
   }
-  MuseCut.registerCard(scope, { stagingDirectory, ...config })
+  MuseCut.registerCard(scope, Object.assign({}, config, { stagingDirectory }))
   const run = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
     return await tools.get(name)?.execute(args, runContext(signal))
   }
@@ -297,6 +302,27 @@ it('refuses to work when the host\'s folder for ffmpeg lies in the workspace, wh
   expect(answer.status).toBe(403)
   expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在会话的工作区里/)
   await expect(run('muse_cut_card', { project: 'drama' })).rejects.toThrow(/暂存文件夹在会话的工作区里/)
+})
+
+it('refuses a folder for ffmpeg that lies in the system temp folder, where the Bot can put links too', async () => {
+  const { root } = await workspace()
+  const stagingDirectory = join(tmpdir(), `muse-cut-staging-${String(Date.now())}`)
+  const { routes } = await mounted({ stagingDirectory }, root)
+  const answer = await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect(answer.status).toBe(403)
+  expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在.*临时目录.*里/u)
+})
+
+it('makes the host\'s folder for ffmpeg again after a failure, instead of remembering it', async () => {
+  const { root } = await workspace()
+  const blocker = join(await realpath(stagingRoot), `blocker-${String(Date.now())}`)
+  await writeFile(blocker, 'a file where the staging folder should be')
+  const { routes } = await mounted({ stagingDirectory: join(blocker, 'staging') }, root)
+  const list = async () => await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect((await list()).status).toBe(403)
+  // The way is cleared: the next request makes the folder instead of failing with the remembered error.
+  await rm(blocker)
+  expect((await list()).status).toBe(200)
 })
 
 it('shows the card for the workspace project and tells which episodes are ready', async () => {

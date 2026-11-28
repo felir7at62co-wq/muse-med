@@ -13,6 +13,7 @@
  * @module
  */
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -312,15 +313,32 @@ export function registerCard(scope: CardScope, config: Config): void {
     await Promise.allSettled([...working])
   }, 'muse-cut: stop running ffmpeg')
   let staging: Promise<string> | undefined
-  /** The real path of the host's folder for ffmpeg, made the first time it is needed. */
+  /**
+   * The real path of the host's folder for ffmpeg, made the first time it is needed.
+   * A failure is not kept: the folder can be removed while the plugin runs, and the next request makes it again.
+   */
   const stagingFolder = (): Promise<string> => {
-    staging ??= mkdir(settings.stagingDirectory, { recursive: true, mode: 0o700 }).then(() => realpath(settings.stagingDirectory))
+    staging ??= mkdir(settings.stagingDirectory, { recursive: true, mode: 0o700 })
+      .then(() => realpath(settings.stagingDirectory))
+      .catch((error: unknown) => { staging = undefined; throw error })
     return staging
   }
-  /** The project, once it is inside the workspace and the workspace does not hold the host's folder (the Bot could plant links there). */
+  /**
+   * The project, once it is inside the workspace and no folder the Bot may write holds the host's folder (the Bot could plant links
+   * there for ffmpeg to follow).
+   */
   const checkedProject = async (workspace: string, project: string | undefined): Promise<string> => {
     const target = await projectIn(workspace, project)
-    if (isInside(await realpath(workspace), await stagingFolder())) throw new Error('剪辑卡片的暂存文件夹在会话的工作区里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区以外')
+    const staging = await stagingFolder()
+    const reachable: [label: string, folder: string | undefined][] = [
+      ['会话的工作区', await realpath(workspace)],
+      ['系统临时目录', await realpath(tmpdir()).catch(() => undefined)],
+      ['/tmp', process.platform === 'win32' ? undefined : '/tmp'],
+    ]
+    const holder = reachable.find(([, folder]) => folder !== undefined && isInside(folder, staging))
+    if (holder !== undefined) {
+      throw new Error(`剪辑卡片的暂存文件夹在${holder[0]}里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区和临时目录以外`)
+    }
     return target
   }
   const previews = new Map<string, Promise<unknown>>()
