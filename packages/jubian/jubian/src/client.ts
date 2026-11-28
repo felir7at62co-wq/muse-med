@@ -298,7 +298,7 @@ export class JubianClient {
         body: parsed === undefined ? describeUnparsed(text, bytes) : redactForDump(parsed) })
     }
     const responseEvidence = { httpStatus: response.status, applicationCode: reading.code, responseSha256: response_sha256 }
-    if (reading.problem !== null) throw new JubianError('CONTRACT_CHANGED', reading.problem, responseEvidence)
+    if (reading.problem !== null) throw new JubianError('CONTRACT_CHANGED', `HTTP ${response.status}: ${reading.problem}`, responseEvidence)
     if (reading.code !== null) {
       const failure = failureForEnvelopeCode(reading.code)
       if (failure !== null) {

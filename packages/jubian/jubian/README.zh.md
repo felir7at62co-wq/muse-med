@@ -86,7 +86,7 @@ try {
 
 HTTP 200 而信封 `code` 为 401，是该提供方对无法接受的令牌返回的形态，它的失败方式与 HTTP 401 完全一致。两个成功码是 `0` 与 `200`。
 
-被拒绝的响应体由 `describePayload()` 或 `describeUnparsed()` 描述，而不是被复述：顶层类型、自身键名、数组长度、字节数与一段有界摘录，其中凭据类字段的取值被移除、绝对 URL 被缩减为来源、长的不透明串被替换。`Jubian response did not match the expected envelope: top-level array of 7 elements, first element object with keys [id, scriptId, …]` 就是这类失败现在会说的话。
+被拒绝的响应体由 `describePayload()` 或 `describeUnparsed()` 描述，而不是被复述：顶层类型、自身键名、数组长度、字节数与一段有界摘录，其中凭据类字段的取值被移除、绝对 URL 被缩减为来源、长的不透明串被替换。`Jubian response did not match the expected envelope: top-level array of 7 elements, first element object with keys [id, scriptId, …]` 就是这类失败现在会说的话。传输层拒绝还会写明收到时的 HTTP 状态，空的 `200` 响应因此不会被当成网关故障。
 
 ### 给一个项目的花费设上限
 

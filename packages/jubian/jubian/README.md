@@ -86,7 +86,7 @@ Two layouts are documented, and the client hides the difference from you. A sing
 
 HTTP 200 with an envelope `code` of 401 is the shape this provider returns for a token it will not accept, and it fails exactly like an HTTP 401. The two success codes are `0` and `200`.
 
-A rejected body is described by `describePayload()` or `describeUnparsed()` rather than reproduced: the top-level type, the own key names, the array length, the byte count and one bounded excerpt, with the values of credential-named fields removed, absolute URLs reduced to their origin, and long opaque runs replaced. `Jubian response did not match the expected envelope: top-level array of 7 elements, first element object with keys [id, scriptId, …]` is what such a failure now says.
+A rejected body is described by `describePayload()` or `describeUnparsed()` rather than reproduced: the top-level type, the own key names, the array length, the byte count and one bounded excerpt, with the values of credential-named fields removed, absolute URLs reduced to their origin, and long opaque runs replaced. `Jubian response did not match the expected envelope: top-level array of 7 elements, first element object with keys [id, scriptId, …]` is what such a failure now says. A transport-level rejection also states the HTTP status it arrived with, so an empty `200` body is not mistaken for a gateway failure.
 
 ### Capping what a project may spend
 

@@ -101,6 +101,23 @@ describe('JubianClient unreadable-response diagnostics', () => {
     expect((thrown as Error).message).not.toContain(TOKEN)
   })
 
+  it('names the HTTP status of an unreadable response so an empty backend body is not mistaken for a gateway failure', async () => {
+    const empty = await client(async () => new Response('', { status: 200 }))
+      .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
+    expect((empty as JubianError).code).toBe('CONTRACT_CHANGED')
+    expect((empty as Error).message).toContain('HTTP 200: body is not JSON: 0 bytes')
+    expect((empty as JubianError).responseEvidence).toMatchObject({ httpStatus: 200 })
+
+    const noContent = await client(async () => new Response(null, { status: 204 }))
+      .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
+    expect((noContent as Error).message).toContain('HTTP 204: body is not JSON: 0 bytes')
+
+    const gateway = await client(async () => new Response('Bad Gateway', { status: 502 }))
+      .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
+    expect((gateway as JubianError).code).toBe('NETWORK_ERROR')
+    expect((gateway as Error).message).toContain('HTTP 502')
+  })
+
   it('describes an undecodable body by length and hex prefix', async () => {
     const thrown = await client(async () => new Response(new Uint8Array([0xff, 0xfe, 0x00, 0x41]), { status: 200 }))
       .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
