@@ -347,7 +347,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
  }finally{await app.close();}
 });
 
-test('every sidebar link stays in the console; only 账号 leaves for the gateway, so no tab asks for a computer',async()=>{
+test('every sidebar link stays in the console, 账号 included, so no tab asks for a computer',async()=>{
  const app=await serve({computers:{list:async()=>[]}});
  try{
   for(const who of ['c','lead','own']){
@@ -355,8 +355,9 @@ test('every sidebar link stays in the console; only 账号 leaves for the gatewa
    const nav=html.slice(html.indexOf('<div class="nav">'),html.indexOf('<div class="foot">'));
    const links=[...nav.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
    assert.ok(links.length>=4,who);
-   assert.deepEqual(links.filter(href=>!href.startsWith('/console/')),who==='own'?['/admin']:[],who+': '+links.join(' '));
+   assert.deepEqual(links.filter(href=>!href.startsWith('/console/')),[],who+': '+links.join(' '));
    assert.ok(links.includes('/console/computers'),'我的电脑 is a console page');
+   if(who==='own')assert.ok(links.includes('/console/admin'),'账号 is a console page');
   }
  }finally{await app.close();}
 });
@@ -615,5 +616,27 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
   const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
   assert.match(month,/数据榜 · 题材|30 天走势/);
   assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+ }finally{await app.close();}
+});
+
+test('用户管理 lists everyone with their role and department for the owner and administrators, and only them',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin')).text();
+  assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?账号<\/a>/,'the sidebar marks it');
+  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','员工'],['丁','员工']])
+   assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
+  assert.equal((page.match(/class="row acc"/g)??[]).length,5);
+  assert.match(page,/制作部 \/ 一组/,'the department is under the name');
+  const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
+  assert.equal((await app.get('lead','/console/admin')).status,403);
+  assert.equal((await app.get('c','/console/admin')).status,403);
+  const searched=await (await app.get('own','/console/admin?q=%E4%B8%99')).text();
+  assert.equal((searched.match(/class="row acc"/g)??[]).length,1);assert.match(searched,/&lt;丙&gt;/);
+  const group=await (await app.get('own','/console/admin?dept=d1')).text();
+  assert.equal((group.match(/class="row acc"/g)??[]).length,2,'one group only');
+  assert.doesNotMatch(group,/刘部长|丁<\/b>/);
+  const unset=await (await app.get('own','/console/admin?state=unset')).text();
+  assert.match(unset,/没分额度/,unset.includes('没有这样的账号')?'':'');
  }finally{await app.close();}
 });

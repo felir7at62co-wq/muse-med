@@ -24,13 +24,14 @@ import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
-import {usageData,personData,recordsData,quotaData,callsData,routeHealth} from './pagedata.mjs';
+import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
 import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
+import {accountsBody} from './pages/accounts.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -89,7 +90,7 @@ function navOf(ctx){
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin||ctx.scope.role==='lead'?[item('quota','/quota','用量管理')]:[]],
   [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
-  [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),{id:'accounts',href:'/admin',label:'账号'}]:[]],
+  [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),item('accounts','/admin','账号')]:[]],
  ];
 }
 
@@ -153,6 +154,27 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
+
+ // 用户管理: everyone the organization copy knows, with their role, this month's quota and spend.
+ function accountsPage(res,ctx,params){
+  const owner=ctx.config.roles.owner,admins=new Set(ctx.config.roles.admins??[]),month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
+  const q=(params.get('q')??'').trim().slice(0,60),dept=params.get('dept')??'',state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all';
+  const people=ctx.names.members.map(member=>{
+   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id;
+   return {account:member.id,name,username:member.username,department:ctx.names.departmentOf(member.id),
+    role:member.id===owner?'owner':admins.has(member.id)?'admin':ctx.leads.has(member.id)?'lead':'member',
+    quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled};
+  }).sort((a,b)=>(a.role==='owner'?0:a.role==='admin'?1:a.role==='lead'?2:3)-(b.role==='owner'?0:b.role==='admin'?1:b.role==='lead'?2:3)||a.name.localeCompare(b.name,'zh-CN'));
+  const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
+   disabled:people.filter(person=>person.disabled).length,unset:people.filter(person=>!person.disabled&&person.kind==='unset').length};
+  const shown=people.filter(person=>(!q||person.name.includes(q)||person.username.includes(q))
+   &&(!dept||ctx.names.membersOf(dept).includes(person.account))
+   &&(state==='all'||state==='unset'&&!person.disabled&&person.kind==='unset'||state==='disabled'&&person.disabled));
+  const departments=ctx.names.departmentOptions.filter(([id])=>shown.some(person=>ctx.names.membersOf(id).includes(person.account)));
+  const spent=[...month.spend.values()];
+  page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBody({base,people:shown,departments,q,dept,state,counts,
+   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null})});
+ }
 
  async function dataBoardPage(ctx,params){
   const cookie=ctx.viewer.session,platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
@@ -520,6 +542,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
     const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
     picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;
+   }
+   if(path==='/admin'){
+    if(!manages(ctx.scope))throw status('administrator_required',403);
+    accountsPage(res,ctx,params);return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
