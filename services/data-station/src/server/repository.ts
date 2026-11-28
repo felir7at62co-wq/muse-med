@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import type { DouyinSearchSettings } from '../shared/douyin-search.ts';
 import { z } from 'zod';
+import type { ThemeBoard } from '../shared/themes.ts';
 import type { BoardBatch, BoardBatchList, BoardComparison, BoardDayList, BoardPeriod, BoardPeriodView, CatalogQuery, CatalogResponse, CollectionBatch, CollectorStatus, Dashboard, DataOrigin, Observation, Platform, Selection, SelectionItem, SelectionStatus, TopicFacets, Work, WorkDetail } from '../shared/types.ts';
 import { createDemoWorks } from './seed.ts';
 import { PLATFORMS } from '../shared/types.ts';
@@ -8,6 +9,7 @@ import { platformSchema, workSchema } from '../shared/work-schema.ts';
 import { buildTopicFacets, classifyTopics } from './taxonomy.ts';
 import { availableBoards, compareBoardBatches, listBoardBatches, projectBoardBatch, projectBoardWorks } from './board-catalog.ts';
 import { listBoardDays, projectBoardPeriod } from './board-periods.ts';
+import { projectBoardThemes } from './board-themes.ts';
 
 const platforms: readonly Platform[] = PLATFORMS;
 /** Upper bound on held board periods and on held day lists. */
@@ -57,6 +59,11 @@ export class DataRepository {
   private readonly periodCache = new Map<string, { board: string; ids: ReadonlySet<string> | null; value: Promise<BoardPeriodView | null> }>();
   /** Collected-day lists by scope; valid until the board gains an observation. */
   private readonly daysCache = new Map<string, { board: string; value: Promise<BoardDayList> }>();
+  /**
+   * Topic totals by scope and window. Topics come from each work's own tags and text, so any changed work
+   * drops every entry, not only those of the changed work's board.
+   */
+  private readonly themesCache = new Map<string, { board: string; value: Promise<ThemeBoard | null> }>();
   constructor(readonly database: PGlite) {}
 
   /** Creates schema version one and optionally installs fictional preview data once. */
@@ -162,6 +169,7 @@ export class DataRepository {
       if (!entry.ids || boards.has(entry.board) || works.some(work => entry.ids!.has(work.id))) this.periodCache.delete(key);
     }
     for (const [key, entry] of this.daysCache) if (boards.has(entry.board)) this.daysCache.delete(key);
+    if (works.length) this.themesCache.clear();
   }
 
   /** Keeps a cache at most `CACHED_BOARD_VIEWS` entries by dropping the oldest. */
@@ -328,6 +336,24 @@ export class DataRepository {
     this.periodCache.set(key, entry);
     entry.value.then(view => { entry.ids = new Set(view?.items.map(item => item.work.id) ?? []); },
       () => { if (this.periodCache.get(key) === entry) this.periodCache.delete(key); });
+    return entry.value;
+  }
+
+  /**
+   * Each topic's summed heat over the collected days of a window ending at the board's latest day.
+   * @param query Platform, board, data origin and the window's calendar days (both ends included).
+   * @returns The topics, or null when that board has never been collected.
+   */
+  async themes(query: { platform: Platform; board: string; origin: DataOrigin; windowDays: number; now?: number }): Promise<ThemeBoard | null> {
+    const key = JSON.stringify([query.platform, query.board, query.origin, query.windowDays]);
+    const held = this.themesCache.get(key);
+    if (held) return held.value;
+    const entry: { board: string; value: Promise<ThemeBoard | null> } = { board: query.board, value: Promise.resolve(null) };
+    entry.value = this.worksById().then(works => projectBoardThemes(this.database, id => works.get(id),
+      { platform: query.platform, board: query.board, origin: query.origin }, query.windowDays, query.now ?? Date.now()));
+    DataRepository.bound(this.themesCache);
+    this.themesCache.set(key, entry);
+    entry.value.catch(() => { if (this.themesCache.get(key) === entry) this.themesCache.delete(key); });
     return entry.value;
   }
 

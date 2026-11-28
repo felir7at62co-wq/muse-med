@@ -585,3 +585,35 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
  }finally{await app.close();}
 });
+
+test('题材 sums the station\'s topics and shows them as the mockup does: the eight hottest, the heat-change plot, the sorted table and the opened topic\'s works',async()=>{
+ const asked=[],series=(base,step)=>['2026-11-22','2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28','2026-11-29'].map((date,i)=>({date,count:2,heat:base+step*i}));
+ const topic=(id,label,heat,change,since,works)=>({id,label,group:'plot',count:works.length,heat,change,since,series:series(heat-70,10),works});
+ const themes=[topic('revenge','复仇',900,0.2,'2026-11-22',[{id:'hongguo:1',title:'<盛夏芬德拉>',rank:1},{id:'hongguo:2',title:'好一个乖乖女',rank:3}]),
+  topic('rebirth','重生',800,-0.1,'2026-11-22',[{id:'hongguo:3',title:'重生八零',rank:2}]),
+  topic('urban','现代都市',700,null,null,[{id:'hongguo:4',title:'都市',rank:4}])];
+ const data={themes:async(cookie,query)=>{asked.push([cookie,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
+  metric:{key:'heat',label:'热度'},themes,works:40,untagged:6,updatedAt:'2026-11-29T10:00:00Z',generatedAt:'2026-11-29T10:05:00Z'};}};
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const page=await (await app.get('c','/console/data?view=topics')).text();
+  assert.deepEqual(asked,[['c','hongguo',8]],'7 天 asks the station for eight calendar days');
+  assert.match(page,/<a href="\/console\/data\?view=topics" aria-current="page">题材<\/a>/,'题材 is one of the views');
+  assert.match(page,/<span class="l1"><b>复仇<\/b><span class="n">2 部<\/span>/,'the hottest topic first');
+  assert.match(page,/▲ 20%/);assert.match(page,/▼ 10%/);
+  assert.match(page,/aria-label="每个题材的热度和涨跌"/);
+  assert.match(page,/aria-expanded="false">复仇<\/a>/);
+  assert.match(page,/1 部<\/span><\/div>/,'one of the topic\'s works has a finished script');
+  assert.match(page,/6 部没有题材/,'works without a topic are said apart');
+  assert.match(page,/热度是每部剧的.*?热度加总/);
+  const opened=await (await app.get('c','/console/data?view=topics&open=revenge')).text();
+  assert.match(opened,/aria-expanded="true">复仇<\/a>/);assert.match(opened,/aria-label="热度走势"/);
+  assert.match(opened,/<i>1<\/i><b>&lt;盛夏芬德拉&gt;<\/b><a class="t" href="\/console\/scripts\/\d+">/,'the opened topic lists its works with our script');
+  const byChange=await (await app.get('c','/console/data?view=topics&sort=change')).text();
+  assert.ok(byChange.indexOf('<b>复仇</b>')<byChange.indexOf('<b>重生</b>')&&byChange.indexOf('<b>重生</b>')<byChange.indexOf('<b>现代都市</b>'));
+  const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
+  assert.match(month,/数据榜 · 题材|30 天走势/);
+  assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+ }finally{await app.close();}
+});

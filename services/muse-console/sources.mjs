@@ -120,13 +120,13 @@ function remember(map,key,value,now,max){
 }
 
 /**
- * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/hits/board`).
+ * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/boards/themes`, `/api/hits/board`).
  *
  * Successful answers are cached `ttlMs` by query. A cached answer is served only to a viewer the station itself accepted
  * within `ttlMs` (remembered by a hash of the cookie); anyone else, and anyone whose last request was refused, goes to the
  * station. Refusals and errors are never cached.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Loopback station origin, cookie name, test seams and optional fixed headers the station's proxy mode needs (e.g. its private key header, supplied by the integrator).
- * @returns {{boards:(cookie:string,query:{platform:string,period?:string,date?:string,board?:string})=>Promise<{platform:string,board:string|null,boards:string[],view:object|null}>,days:(cookie:string,query:{platform:string,board:string})=>Promise<{date:string,observedAt:string}[]>,day:(cookie:string,query:{platform:string,board:string,date:string})=>Promise<object|null>,work:(cookie:string,query:{id:string,board:string})=>Promise<object|null>,hits:(cookie:string,query?:{filter?:string,q?:string,page?:number,limit?:number})=>Promise<object>,collectors:(cookie:string)=>Promise<object[]>,settings:(cookie:string)=>Promise<{intervalHours:number}>,saveSettings:(cookie:string,settings:{intervalHours:number},context:{origin:string})=>Promise<object>,collect:(cookie:string,platform:string,context:{origin:string})=>Promise<object>}} Data source.
+ * @returns {{boards:(cookie:string,query:{platform:string,period?:string,date?:string,board?:string})=>Promise<{platform:string,board:string|null,boards:string[],view:object|null}>,days:(cookie:string,query:{platform:string,board:string})=>Promise<{date:string,observedAt:string}[]>,day:(cookie:string,query:{platform:string,board:string,date:string})=>Promise<object|null>,work:(cookie:string,query:{id:string,board:string})=>Promise<object|null>,themes:(cookie:string,query:{platform:string,board?:string,windowDays:number})=>Promise<object|null>,hits:(cookie:string,query?:{filter?:string,q?:string,page?:number,limit?:number})=>Promise<object>,collectors:(cookie:string)=>Promise<object[]>,settings:(cookie:string)=>Promise<{intervalHours:number}>,saveSettings:(cookie:string,settings:{intervalHours:number},context:{origin:string})=>Promise<object>,collect:(cookie:string,platform:string,context:{origin:string})=>Promise<object>}} Data source.
  */
 export function createDataSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const call=jsonCaller({origin,fetch:request,timeoutMs,headers}),answers=new Map(),viewers=new Map();
@@ -192,6 +192,22 @@ export function createDataSource({origin,cookieName,fetch:request=globalThis.fet
   async work(cookie,{id,board}){
    if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
    try{const body=await read(cookie,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{platform:string,board?:string,windowDays:number}} query Platform, board (default the platform's preferred one) and the window's calendar days, 1–90.
+   * @returns {Promise<object|null>} Station `ThemeBoard`, or null when that board has no collection (station 404).
+   */
+  async themes(cookie,{platform,board,windowDays}){
+   if(!PLATFORMS.includes(platform)||!Number.isInteger(windowDays)||windowDays<1||windowDays>90||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
+   const search=new URLSearchParams({platform,windowDays:String(windowDays)});if(board)search.set('board',board);
+   try{
+    const body=await read(cookie,'/api/boards/themes?'+search);
+    if(!record(body)||!Array.isArray(body.themes)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
+    return body;
+   }
    catch(error){if(error.code==='not_found')return null;throw error;}
   },
   /**

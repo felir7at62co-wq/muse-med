@@ -30,7 +30,7 @@ import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,read
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
-import {dataBoardBody,reserveBody,dataSettingsBody} from './pages/data.mjs';
+import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -534,6 +534,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const board=await sources.data.hits(ctx.viewer.session,{filter}),every=filter==='all'?board:await sources.data.hits(ctx.viewer.session,{filter:'all',limit:1});
      const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
      page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,readsScripts:ctx.readsScripts,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
+    }
+    if(view==='topics'){
+     const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
+     const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
+     const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
+     const board=await sources.data.themes(ctx.viewer.session,{platform,windowDays:win===7?8:31});
+     if(board)for(const topic of board.themes){
+      const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
+      topic.works=works;topic.ours=works.filter(work=>work.script?.state==='final').length;
+     }
+     page(res,ctx,{active:'data',title:'数据榜 · 题材',body:topicsBody({base,admin,readsScripts:ctx.readsScripts,platform,win,sort,open,board,
+      notice:board?null:'这个平台还没有榜单记录'})});return;
     }
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);

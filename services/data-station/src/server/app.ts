@@ -67,7 +67,7 @@ const DESKTOP_DATA_PREFIX = '/api/muse-client/data/';
 /** Carries a one-time ticket naming the member verified for a desktop request; it outlives the body-limit's request copy. */
 const DESKTOP_MEMBER_HEADER = 'x-muse-data-desktop-member';
 const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
-  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|works|facets|hits\/board|lvpaopao\/status)$/ },
+  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status)$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
@@ -293,6 +293,15 @@ export function createApp(options: {
     const view = await options.repository.boardPeriod(query);
     if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
     return c.json(await withScripts(view, options.scripts));
+  });
+  app.get('/api/boards/themes', async c => {
+    const query = z.object({ platform: platformSchema, origin: z.enum(['live', 'demo']).default('live'), board: z.string().max(200).optional(),
+      windowDays: z.coerce.number().int().min(1).max(90).default(30) }).strict().parse(c.req.query());
+    const board = query.board ?? (await boardDirectory(options.repository, query.platform, query.origin)).defaultBoard;
+    if (!board) return c.json({ error: '该平台还没有榜单' }, 404);
+    const view = await options.repository.themes({ platform: query.platform, board, origin: query.origin, windowDays: query.windowDays });
+    if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
+    return c.json(view);
   });
   app.get('/api/boards/compare', async c => {
     const query = boardScopeSchema.extend({ from: batchTime, to: batchTime }).strict()

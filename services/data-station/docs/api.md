@@ -16,6 +16,7 @@
 | `GET /api/boards?platform=...` | 平台内榜单目录 `boards` 及默认榜单 `defaultBoard`；不受关键词或题材过滤影响 |
 | `GET /api/boards/days?platform=...&board=...` | 该平台该榜单有采集的北京时间日期 `days`（新到旧），每项含 `date` 与当天最后一次采集时间 `observedAt`，最多 400 天；还有更早日期时 `truncated` 为 `true` |
 | `GET /api/boards/period?platform=...&board=...&period=day\|week\|month&date=YYYY-MM-DD` | 该榜单的日榜、周榜或月榜完整名单，一次返回全部成员 |
+| `GET /api/boards/themes?platform=...&board=...&windowDays=30` | 每个题材在榜的作品与它们的热度合计，按采集日列出；省略 `board` 用该平台默认榜单 |
 | `GET /api/boards/batches?platform=...&board=...` | 该平台该榜单的采集批次时间 `batches`（新到旧），最多 2000 个；还有更早批次时 `truncated` 为 `true` |
 | `GET /api/boards/compare?platform=...&board=...&from=...&to=...` | 同一平台、榜单、来源中较早批次 `from` 与较晚批次 `to` 的成员和名次对比 |
 | `GET /api/works` | 分页作品；支持 `platform`、`board`、`at`、`tag`、`q`、`sort`、`page`、`limit`，默认真实来源 |
@@ -44,6 +45,16 @@
 当天或整个周期没有采集时返回 200，`days` 与 `items` 为空，不补造数据。每项 `items` 含 `position`（日榜为官方名次，来源未给时为 `null`；周、月榜为本站排名）、`daysOnBoard`、`averageRank`、`bestRank`（无已知名次时为 `null`）、`lastDate` 与 `work`（含剧本信息）。只统计同一平台、榜单、来源的观察，示例数据和其他平台的同名榜单不计入。查询沿榜单、来源、时间索引逐日定位，开销随所查天数增长，不随全部历史增长。
 
 网页一次读取所选周期的完整名单，在浏览器内完成分页、本榜搜索与题材筛选；同一账号的标签页按平台、榜单、周期、日期保留已读结果，切回时不再请求，首个榜单显示后在后台预读该平台其他榜单的同一日期。
+
+### 题材（题材大盘）
+
+`GET /api/boards/themes` 把每个题材的热度按采集日加总，供管理台的「数据榜 → 题材」和 Muse 的只读工具使用。`windowDays` 是回看的日历天数（1–90，默认 30），窗口结束在该榜单最近有采集的一天，两端都算；窗口外不补、不插值。每天用它最后一次采集。
+
+- **热度口径**：按平台取第一个有值的指标——红果 `heat`、绿泡泡 `likes`、番茄和七猫 `currentReaders`、抖音 `video_plays`；响应的 `metric` 给出实际用的键和名。不同平台的值不相加。
+- **题材来源**：作品自己的标签和文字推导出来的题材（与 `/api/facets` 同一套规则），不是当天观察里带的字段。没有题材的作品计入 `untagged`，不合成一个「待分类」题材。
+- **每行**：`count` 是最近一天在榜且带这个题材的作品数，`heat` 是它们热度之和（都没有时 `null`），`series` 是从这个题材首次出现那天到最近一天、有采集的日子（缺数据的日子 `heat` 为 `null`），`works` 是最近一天带这个题材的作品（按名次）。
+- **涨跌**：`change` 是最近一天与 `since`（这个题材在窗口里第一次有热度的那天）之比，`since` 是最近一天或没有可比的更早一天时为 `null`。
+- 该平台没有榜单或该榜从未采集时返回 404；`windowDays` 不是 1–90 的整数返回 400。桌面 Muse 的 `/api/muse-client/data/boards/themes` 走同一条路线。
 
 ### 榜单批次与对比
 
