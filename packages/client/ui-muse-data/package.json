@@ -44,6 +44,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-store": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-api-remotes": "workspace:*",
     "@deepseek-ai/dsh-client-locale": "workspace:*",
@@ -59,9 +60,6 @@
     "@deepseek-ai/dsh-client-resources": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-api-workspace-controller": "workspace:*"
-  },
-  "dependencies": {
-    "@deepseek-ai/dsh-client-store": "workspace:*"
   },
   "files": [
     "locale/*.json",

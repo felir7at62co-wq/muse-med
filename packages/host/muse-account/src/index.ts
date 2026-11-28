@@ -56,10 +56,8 @@ export type * from './types.ts'
 export { mountMuseFeedbackTools } from './feedback-tools.ts'
 export type { MuseDouyinToolOptions } from './douyin-tools.ts'
 export type { MuseDataToolOptions } from './data-tools.ts'
-export { MuseGenerationClient, MuseGenerationError } from './generation.ts'
-export { MUSE_GENERATION_PAID_TOOLS } from './generation-tools.ts'
+export { MuseGenerationError } from './generation.ts'
 export type * from './generation-types.ts'
-export { MuseVideoBatches } from './video-batch.ts'
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'muse-account'
