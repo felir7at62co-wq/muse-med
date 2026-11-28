@@ -13,18 +13,21 @@ const EPISODE_WIDTH=4;
 /**
  * Name of an episode's object in TOS.
  * @param {string} prefix Key prefix, for example `muse-source`.
- * @param {{platform:string,workId:string,episode:number,shortEdge:number|null,sha256:string}} o Episode facts.
- * @returns {string} Key; the hash tail keeps two different files for the same episode apart.
+ * @param {{platform:string,workId:string,episode:number,shortEdge:number|null,sha256:string,at:number}} o Episode facts and the upload time.
+ * @returns {string} Key. The hash tail keeps two different files for the same episode apart; the UTC upload day makes a
+ * download after expiry a new object with its own bucket lifetime, instead of reusing bytes the bucket is about to delete.
  */
 export function objectKey(prefix,o){
  const quality=o.shortEdge?`${o.shortEdge}p`:'src';
- return `${prefix}/${o.platform}/${o.workId}/${String(o.episode).padStart(EPISODE_WIDTH,'0')}-${quality}-${o.sha256.slice(0,8)}.mp4`;
+ const day=new Date(o.at).toISOString().slice(0,10).replaceAll('-','');
+ return `${prefix}/${o.platform}/${o.workId}/${String(o.episode).padStart(EPISODE_WIDTH,'0')}-${quality}-${o.sha256.slice(0,8)}-${day}.mp4`;
 }
 
 /**
  * Create the runner.
  * @param {{store:import('./store.mjs').Store,objects:{head:Function,put:Function},adapters:Record<string,{download:Function}>,
- *  workDir:string,keyPrefix:string,runTimeoutMs:number,now?:()=>number,log?:(entry:object)=>void,newId?:()=>string}} options Dependencies.
+ *  workDir:string,keyPrefix:string,runTimeoutMs:number,retentionDays:number,now?:()=>number,log?:(entry:object)=>void,newId?:()=>string}} options
+ *  Dependencies; `retentionDays` is how long a stored episode is served after its upload.
  * @returns {{pump:()=>Promise<void>,start:(tickMs:number)=>void,stop:()=>Promise<void>,status:()=>object}} Runner.
  */
 export function createRunner(options){
@@ -105,7 +108,7 @@ export function createRunner(options){
     if(!episodes.includes(item.episode)||done.has(item.episode))continue;
     try{
      const shortEdge=item.width&&item.height?Math.min(item.width,item.height):null;
-     const key=objectKey(options.keyPrefix,{platform:group.platform,workId:group.workId,episode:item.episode,shortEdge,sha256:item.sha256});
+     const key=objectKey(options.keyPrefix,{platform:group.platform,workId:group.workId,episode:item.episode,shortEdge,sha256:item.sha256,at:now()});
      const head=await objects.head(key);
      if(!head||head.bytes!==item.bytes)await objects.put(key,item.path,item.sha256,'video/mp4',controller.signal);
      const after=await objects.head(key);
@@ -113,7 +116,7 @@ export function createRunner(options){
      const created=now();
      store.addObject({platform:group.platform,workId:group.workId,episode:item.episode,width:item.width,height:item.height,shortEdge,durationMs:item.durationMs,
       codec:item.videoCodec,bytes:item.bytes,sha256:item.sha256,tosKey:key,engineRevision:result.engineRevision,capped:result.capped===true,createdAt:created,
-      expiresAt:created+settings.retentionDays*86400000});
+      expiresAt:created+options.retentionDays*86400000});
      for(const w of wants.filter(x=>x.episode===item.episode))store.deleteWant(w.platform,w.work_id,w.episode,w.quality);
      done.add(item.episode);
      bytes+=item.bytes;

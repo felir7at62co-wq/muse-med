@@ -152,8 +152,12 @@ export class Store{
   return this.db.prepare('SELECT * FROM objects WHERE platform=? AND work_id=? AND episode=? AND sha256=?').get(o.platform,o.workId,o.episode,o.sha256);
  }
 
- /** Extend an object's life and note its last use. @param {number} id @param {number} now @param {number} expiresAt */
- touchObject(id,now,expiresAt){this.db.prepare('UPDATE objects SET last_used_at=?,expires_at=MAX(expires_at,?) WHERE id=?').run(now,expiresAt,id);}
+ /**
+  * Note an object's last use. Its expiry stays fixed: the bucket deletes the bytes a set time after upload, whatever the use.
+  * @param {number} id Object row id.
+  * @param {number} now Milliseconds.
+  */
+ touchObject(id,now){this.db.prepare('UPDATE objects SET last_used_at=? WHERE id=?').run(now,id);}
 
  /** Remove expired object rows (TOS lifecycle removes the bytes). @param {number} now @returns {number} Rows removed. */
  expireObjects(now){return Number(this.db.prepare('DELETE FROM objects WHERE expires_at<=?').run(now).changes);}

@@ -39,6 +39,7 @@ export function readConfig(env){
   serviceKeyFile:env.MUSE_SOURCE_SERVICE_KEY_FILE??null,
   viewersFile:env.MUSE_SOURCE_VIEWERS_FILE??null,
   linkSeconds:integer(env,'MUSE_SOURCE_LINK_SECONDS',3600,60,86400),
+  retentionDays:integer(env,'MUSE_SOURCE_RETENTION_DAYS',30,1,365),
   runTimeoutMs:integer(env,'MUSE_SOURCE_RUN_TIMEOUT_MS',1200000,60000,7200000),
   hongguo:{command:command.startsWith('[')?JSON.parse(command):[command],
    profiles:{default:env.MUSE_SOURCE_HONGGUO_PROFILE??'hongguo',transcribe:env.MUSE_SOURCE_HONGGUO_PROFILE_TRANSCRIBE??null},
@@ -60,9 +61,9 @@ export async function start(env=process.env){
  const objects=await createTosStore(config.tos,credentials);
  const adapters={hongguo:createHongguoAdapter({...config.hongguo,runTimeoutMs:config.runTimeoutMs})};
  const workDir=join(config.stateDir,'work');
- const runner=createRunner({store,objects,adapters,workDir,keyPrefix:config.tos.prefix,runTimeoutMs:config.runTimeoutMs,log});
+ const runner=createRunner({store,objects,adapters,workDir,keyPrefix:config.tos.prefix,runTimeoutMs:config.runTimeoutMs,retentionDays:config.retentionDays,log});
  const viewers=createViewers(config.viewersFile);
- const service=createService({store,objects,adapters,runner,viewers,workDir,linkSeconds:config.linkSeconds});
+ const service=createService({store,objects,adapters,runner,viewers,workDir,linkSeconds:config.linkSeconds,retentionDays:config.retentionDays});
  const identity=createIdentity({lookup:gatewayLookup(config.gateway,config.publicHost,5000),cacheMs:60000});
  const server=createServer({service,identity,serviceKey:config.serviceKeyFile?readServiceKey(config.serviceKeyFile):null,log});
  await runner.start(1000);

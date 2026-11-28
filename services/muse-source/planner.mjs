@@ -83,7 +83,7 @@ export function createRequest(store,job){
    const object=store.findObject(platform,workId,episode,tier,job.now);
    if(object){
     hits++;
-    store.touchObject(object.id,job.now,job.now+settings.retentionDays*86400000);
+    store.touchObject(object.id,job.now);
     continue;
    }
    const running=store.wantsFor(platform,workId,episode,tier).filter(w=>w.state!=='failed');

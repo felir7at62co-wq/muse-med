@@ -30,7 +30,7 @@ The service downloads each episode of a platform drama once, on the server, stor
 - **Order.** Bots first, then accounts take turns, then oldest first. At most the configured number of downloads run at once, one per work, in batches of at most 20 episodes.
 - **Verification before storage.** The adapter checks every reported file's size and SHA-256 again and refuses paths outside the run's directory; the runner uploads each file once without overwriting, confirms it with HeadObject and only then records it.
 - **Failures.** A failed episode waits 10 minutes, 30 minutes and 2 hours before its retries, then stays failed until someone asks again. Limit-type platform answers trip a breaker that stops new runs for 15 minutes after five runs in a row.
-- **Retention.** A stored episode is served for 30 days from its last use. The bucket lifecycle rule deletes the bytes; the service only forgets the row.
+- **Retention.** A stored episode is served for `MUSE_SOURCE_RETENTION_DAYS` (30 by default) after its upload, however often it is used; afterwards the next request downloads it again. The bucket's lifecycle rule for the prefix deletes the bytes one day later, so no link outlives its object; the service only forgets the row. Every upload's key carries its UTC day, so a download after expiry becomes a new object with its own bucket lifetime.
 
 ## Settings
 
@@ -38,7 +38,7 @@ The service downloads each episode of a platform drama once, on the server, stor
 | --- | --- |
 | `perPersonDaily`, `botDaily`, `botAccounts`, `accountDaily` | 200, 2500, none, none |
 | `streams`, `batchEpisodes` | 6, 20 |
-| `retentionDays`, `maxEpisodesPerRequest` | 30, 300 |
+| `maxEpisodesPerRequest` | 300 |
 | `breakerRuns`, `breakerMinutes`, `retryMinutes` | 5, 15, 10 30 120 |
 
 ## Records
@@ -52,7 +52,7 @@ One SQLite file holds the settings and their change log, the stored episodes (TO
 ## Deploy
 
 1. Create the user `muse-source`, `/var/lib/muse-source` (mode 0700) and `/opt/muse/source/current` with this directory and `npm ci --omit=dev` for the pinned `@volcengine/tos-sdk`.
-2. In the Volcengine console create a sub-account whose key may only read and write the prefix `muse-source/` of the bucket, put its two lines in `/etc/muse/source-tos.env`, and add a 30-day lifecycle rule for that prefix.
+2. In the Volcengine console create a sub-account whose key may only read and write the prefix `muse-source/` of the bucket, put its two lines in `/etc/muse/source-tos.env`, and add a lifecycle rule that deletes objects under that prefix one day after `MUSE_SOURCE_RETENTION_DAYS` (31 days for the default 30).
 3. Provide the dsh runtime with the `hongguo` profile and a copy `hongguo-480` with `sdkMaxHeight` 480, and give the engine's native helper through `MUSE_SDK_PLAYBACK_BIN` in the child's configuration; the child runs with only `PATH`, `LANG`, `LC_ALL`, `TZ` and the variables set in the profile.
 4. Copy `deploy/source.example.env` to `/etc/muse/source.env`, install `deploy/muse-source.service`, add `deploy/nginx-source.conf` to the site, reload nginx and start the unit.
 5. Check `GET /healthz` on the loopback port, then `GET /api/muse-client/source/status` with a real account token from a Muse client.

@@ -14,7 +14,7 @@ const ORIGIN=/^[a-z][a-z-]{0,19}$/;
 /**
  * Create the service.
  * @param {{store:import('./store.mjs').Store,objects:{link:Function},adapters:Record<string,{info:Function}>,runner:{pump:()=>Promise<void>,status:()=>object},
- *  viewers:{scope:Function,canManage:Function},workDir:string,linkSeconds:number,now?:()=>number}} deps Collaborators.
+ *  viewers:{scope:Function,canManage:Function},workDir:string,linkSeconds:number,retentionDays:number,now?:()=>number}} deps Collaborators.
  * @returns {object} Operations.
  */
 export function createService(deps){
@@ -104,7 +104,7 @@ export function createService(deps){
    const settings=effective(store.settings());
    const {cap,bot}=allowanceFor(settings,account.id);
    const used=store.usedOn(account.id,dayOf(now()));
-   return {enabled:true,platforms:PLATFORMS,dailyLimit:cap,usedToday:used,remainingToday:Math.max(0,cap-used),bot,retentionDays:settings.retentionDays,
+   return {enabled:true,platforms:PLATFORMS,dailyLimit:cap,usedToday:used,remainingToday:Math.max(0,cap-used),bot,retentionDays:deps.retentionDays,
     queue:runner.status()};
   },
 

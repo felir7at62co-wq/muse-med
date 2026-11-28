@@ -19,11 +19,11 @@ test.afterEach(async()=>{for(const done of open)await done();open.clear();});
 async function boot(options={}){
  const store=memoryStore(),objects=memoryObjects(),time=clock(),workDir=await tempDir();
  const adapter=scriptedAdapter(async job=>({episodes:await Promise.all(job.episodes.map(e=>episodeFile(job.workDir,e)))}),{title:'测试剧',episodeCount:3});
- const runner=createRunner({store,objects,adapters:{hongguo:adapter},workDir,keyPrefix:'muse-source',runTimeoutMs:60000,now:time.now});
+ const runner=createRunner({store,objects,adapters:{hongguo:adapter},workDir,keyPrefix:'muse-source',runTimeoutMs:60000,retentionDays:30,now:time.now});
  const viewersFile=join(await tempDir(),'viewers.json');
  await writeFile(viewersFile,JSON.stringify({version:1,generated_at:time.now(),all:['acc-admin'],sees:{'acc-lead':['acc-alice']}}));
  const viewers=createViewers(viewersFile,{now:time.now,refreshMs:0});
- const service=createService({store,objects,adapters:{hongguo:adapter},runner,viewers,workDir,linkSeconds:3600,now:time.now});
+ const service=createService({store,objects,adapters:{hongguo:adapter},runner,viewers,workDir,linkSeconds:3600,retentionDays:30,now:time.now});
  const identity=createIdentity({lookup:async token=>tokens[token]??(token==='broken-token-0000000000'?Promise.reject(new Error('down')):null),cacheMs:0,now:time.now});
  const server=createServer({service,identity,serviceKey:Buffer.from(KEY,'hex'),...options});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

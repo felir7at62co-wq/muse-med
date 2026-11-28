@@ -30,7 +30,7 @@ kind: "package-reference"
 - **顺序。** Bot 先，其次各账号轮流，再按先来后到。同时最多跑配置的路数，每部作品一路，每批最多 20 集。
 - **存之前先验证。** 适配器会重新核对每个文件的大小和 SHA-256，并拒绝本次运行目录之外的路径；运行器把每个文件只上传一次且不覆盖，用 HeadObject 确认后才记录。
 - **失败。** 失败的集分别等 10 分钟、30 分钟和 2 小时再重试，之后保持失败，直到有人再次要。平台返回限流类的答复时，连续五次运行触发熔断，15 分钟内不再开始新的运行。
-- **保留期。** 存好的集从最后一次使用起 30 天内可取。桶的生命周期规则删除文件，服务只忘掉这一行记录。
+- **保留期。** 存好的集从上传起 `MUSE_SOURCE_RETENTION_DAYS`（默认 30）天内可取，用多少次都不延长；过了之后，下一次请求会重新下载。桶给这个前缀设的生命周期规则晚一天删除文件，所以链接不会比文件活得久；服务只忘掉这一行记录。每次上传的键都带上传当天的 UTC 日期，所以过期后的重新下载是一个新对象，有自己的生命周期。
 
 ## Settings
 
@@ -38,7 +38,7 @@ kind: "package-reference"
 | --- | --- |
 | `perPersonDaily`、`botDaily`、`botAccounts`、`accountDaily` | 200、2500、无、无 |
 | `streams`、`batchEpisodes` | 6、20 |
-| `retentionDays`、`maxEpisodesPerRequest` | 30、300 |
+| `maxEpisodesPerRequest` | 300 |
 | `breakerRuns`、`breakerMinutes`、`retryMinutes` | 5、15、10 30 120 |
 
 ## Records
@@ -52,7 +52,7 @@ kind: "package-reference"
 ## Deploy
 
 1. 建用户 `muse-source`、`/var/lib/muse-source`（权限 0700）和 `/opt/muse/source/current`，放入本目录并用 `npm ci --omit=dev` 装好钉死版本的 `@volcengine/tos-sdk`。
-2. 在火山引擎控制台建一个子账号，它的密钥只能读写桶里的 `muse-source/` 前缀，把它的两行写进 `/etc/muse/source-tos.env`，并给这个前缀加一条 30 天的生命周期规则。
+2. 在火山引擎控制台建一个子账号，它的密钥只能读写桶里的 `muse-source/` 前缀，把它的两行写进 `/etc/muse/source-tos.env`，并给这个前缀加一条生命周期规则：比 `MUSE_SOURCE_RETENTION_DAYS` 晚一天删除（默认 30 天对应 31 天）。
 3. 提供 dsh 运行环境、`hongguo` 配置，以及复制出来的 `hongguo-480`（`sdkMaxHeight` 设 480），并在子进程的配置里用 `MUSE_SDK_PLAYBACK_BIN` 指向引擎的本机 helper；子进程只拿到 `PATH`、`LANG`、`LC_ALL`、`TZ` 和配置里设的变量。
 4. 把 `deploy/source.example.env` 复制成 `/etc/muse/source.env`，装上 `deploy/muse-source.service`，把 `deploy/nginx-source.conf` 加进站点，重载 nginx 并启动单元。
 5. 先查回环端口的 `GET /healthz`，再用 Muse 客户端里一个真实账号的令牌查 `GET /api/muse-client/source/status`。

@@ -16,8 +16,6 @@ export const DEFAULTS=Object.freeze({
  streams:6,
  /** Episodes one download run takes at most. */
  batchEpisodes:20,
- /** Days a stored episode stays available. */
- retentionDays:30,
  /** Most episodes one request may name. */
  maxEpisodesPerRequest:300,
  /** Failed runs in a row, all with a limit-type code, that stop new runs. */
@@ -36,7 +34,6 @@ const RULES={
  botDaily:int(0,1000000),
  streams:int(1,32),
  batchEpisodes:int(1,100),
- retentionDays:int(1,365),
  maxEpisodesPerRequest:int(1,1000),
  breakerRuns:int(1,100),
  breakerMinutes:int(1,1440),
