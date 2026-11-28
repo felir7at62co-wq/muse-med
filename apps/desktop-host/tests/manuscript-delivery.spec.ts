@@ -78,7 +78,7 @@ async function runtime(seed?: { session: Session; root: string }) {
   }
   async function review(status: 'consistent' | 'issues' | 'unknown', lines?: { start: number; end: number }, referenceVersion?: string,
     selfOnly = false, action: 'continuity' | 'cross_episode' | 'repetitions' = 'continuity',
-    checks = [{ from_episode: 1, to_episode: 2 }]) {
+    checks = [{ from_episode: 1, to_episode: 2 }], extra: Record<string, unknown> = {}) {
     const materials = await readManuscriptMaterials(selfOnly
       ? [{ role: 'current', path: 'final.md', ...(lines === undefined ? {} : { lines }) }]
       : [{ role: 'current', path: 'adopted.md' }, { role: 'candidate', path: 'final.md', ...(lines === undefined ? {} : { lines }) }], root, config, signal)
@@ -94,7 +94,7 @@ async function runtime(seed?: { session: Session; root: string }) {
       unknowns: status === 'unknown' ? ['Missing facts'] : [], file_verification: 'verified', reviewer: { session_id: null, selection: null, requests: 1 },
       ...(notes === undefined ? {} : { notes_sha256: notes.notes_sha256 }),
       ...(action === 'cross_episode' ? { episode_plan: { checks } } : {}),
-      ...(action === 'repetitions' ? { repetition_review: true } : {}) }
+      ...(action === 'repetitions' ? { repetition_review: true } : {}), ...extra }
     return logResult(session, 'manuscript_revision', { action }, value)
   }
   async function present(description?: string, path = 'final.md') {
@@ -116,6 +116,14 @@ it('requires a fresh review when retained requirements are imported after an ear
   await f.review('consistent')
   const declaration = await f.declare('reviewed')
   expect(declaration.files[0]?.notes_sha256).toHaveLength(64)
+  expect((await f.present(declaration.files[0]!.label)).isError).toBe(false)
+})
+
+it('declares a consistent review as reviewed even when it lists waived look differences', async () => {
+  const f = await runtime()
+  await f.review('consistent', undefined, undefined, false, 'continuity', undefined, { waived: ['颈圈正中前一场写金色饰片，后一场写灰白纱花。'] })
+  const declaration = await f.declare('reviewed')
+  expect(declaration.files[0]?.label).toMatch(/^已复核/u)
   expect((await f.present(declaration.files[0]!.label)).isError).toBe(false)
 })
 

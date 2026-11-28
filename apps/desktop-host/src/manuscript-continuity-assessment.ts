@@ -9,9 +9,11 @@ const findingSchema = z.strictObject({
   description: z.string().min(1).refine(value => value.trim().length > 0), evidence: z.array(manuscriptReviewEvidenceSchema).min(2),
 })
 
-/** JSON returned through the child's committed structured_output tool. */
+/** JSON returned through the child's committed structured_output tool. `waived` lists differences the user lets pass
+ * (appearance, clothing, accessory or prop style between scenes); it never affects status, delivery or rewrites. */
 export const continuityAssessmentSchema = z.strictObject({ status: z.enum(['consistent', 'issues', 'unknown']),
   findings: z.array(findingSchema), unknowns: z.array(z.string().min(1).refine(value => value.trim().length > 0)),
+  waived: z.array(z.string().min(1).refine(value => value.trim().length > 0)).optional(),
   episode_checks: z.array(episodeCheckSchema).optional(), repeat_checks: z.array(repetitionCheckSchema).optional() })
 /** Validated review finding with two or more exact, distinct material citations. */
 export type ContinuityFinding = z.infer<typeof findingSchema>

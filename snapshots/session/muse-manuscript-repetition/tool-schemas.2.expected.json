@@ -116,6 +116,13 @@
             },
             "description": "Substantive uncertainties or missing evidence. A nonempty array cannot accompany consistent; preserve actual uncertainties and select unknown, or issues when evidenced findings are also present."
           },
+          "waived": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Differences the user lets pass: a character's appearance, clothing or accessories, or a prop's style, described differently across scenes. Never put these in findings or unknowns; they do not affect status."
+          },
           "repeat_checks": {
             "type": "array",
             "description": "Exactly one explained semantic verdict for every literal candidate. Empty only when the literal scan returned no candidates; still review the complete selected text for rephrased event replays.",

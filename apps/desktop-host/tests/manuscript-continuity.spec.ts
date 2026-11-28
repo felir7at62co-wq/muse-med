@@ -79,6 +79,17 @@ it('accepts two exact target locations and keeps the assessment limited to the s
     .toEqual({ status: 'consistent', findings: [], unknowns: [], reason: 'reviewed' })
 })
 
+it('keeps waived look and prop differences beside a consistent judgment without turning them into issues', async () => {
+  const { materials, target } = await materialFixture()
+  const waived = ['颈圈正中前一场写金色饰片，后一场写灰白纱花。']
+  expect(validateContinuityAssessment({ status: 'consistent', findings: [], unknowns: [], waived }, materials, target, 8))
+    .toEqual({ status: 'consistent', findings: [], unknowns: [], waived, reason: 'reviewed' })
+  expect(validateContinuityAssessment({ status: 'issues', findings: [], unknowns: [], waived }, materials, target, 8).status)
+    .toBe('unknown')
+  expect(validateContinuityAssessment({ status: 'consistent', findings: [], unknowns: [], waived: [' '] }, materials, target, 8))
+    .toMatchObject({ status: 'unknown', reason: 'invalid_result' })
+})
+
 function episodeCheck(document: ManuscriptMaterialsDocument) {
   return { from_episode: 1, to_episode: 2, status: 'consistent' as const,
     explanation: '普通场景切换未构成有证据的矛盾；人物此前尚未进门、后续已在室内，不据此强加过场戏。',
@@ -292,6 +303,8 @@ it('uses the newly selected model in a real isolated child and records its mater
   expect(encoded).toContain('Evaluate explicitly timed recollections in their own time')
   expect(encoded).toContain('Do not invent findings to cover every category; combine findings with the same underlying conflict')
   expect(encoded).toContain('Put substantive missing information in unknowns')
+  expect(encoded).toContain('list it in waived, never in findings or unknowns, unless the plot depends on that look')
+  expect(encoded).toContain('Do not record as an unknown only that other episodes, scenes or files were not supplied')
   expect(result).toMatchObject({ status: 'consistent', reason: 'reviewed', scope: 'returned_text_lines_only',
     file_verification: 'verified', reviewer: { requests: 1, selection: { provider: 'mock', model: 'selected-review-model', reasoningEffort: 'high' } } })
   const child = fixture.adapter.requests.filter(request => request.sessionId !== fixture.parent.id)
