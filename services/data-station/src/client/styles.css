@@ -1,9 +1,12 @@
-/* Muse website colors, type and radius, copied from the Muse gateway's site-shell.css under the same names; update both together. */
+/* Muse website colors, type and radius, copied from the Muse gateway's site-shell.css under the same names; update both together.
+   One difference: in dark mode the station's fills (--site-subtle) stay lighter than its cards, and the header takes the
+   gateway's subtle colour from --site-bar. */
 :root {
   color-scheme: light dark;
   --site-background: #fcfcfc;
   --site-surface: #fff;
   --site-subtle: #f7f7f7;
+  --site-bar: #f7f7f7;
   --site-text: #141414;
   --site-muted: #5c5c5c;
   --site-border: #e6e6e6;
@@ -32,7 +35,8 @@
   :root {
     --site-background: #141414;
     --site-surface: #1f1f1f;
-    --site-subtle: #1b1b1b;
+    --site-subtle: #2a2a2a;
+    --site-bar: #1b1b1b;
     --site-text: #f2f2f2;
     --site-muted: #a3a3a3;
     --site-border: #333;
@@ -76,7 +80,7 @@ small, .small { font-size: 12px; }
 [hidden] { display: none !important; }
 
 /* Muse website header, rendered by the server for Muse sign-in */
-.muse-site-bar { position: sticky; top: 0; z-index: 50; min-height: 56px; padding: 0 24px; border-bottom: .5px solid var(--site-border); background: var(--site-subtle); }
+.muse-site-bar { position: sticky; top: 0; z-index: 50; min-height: 56px; padding: 0 24px; border-bottom: .5px solid var(--site-border); background: var(--site-bar); }
 .muse-site-bar-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; max-width: var(--site-width); min-height: 56px; margin: 0 auto; }
 .muse-site-brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--site-text); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .muse-site-mark { display: block; flex: none; width: 22px; height: 22px; border-radius: 6px; }

@@ -22,6 +22,7 @@ details.ep[open]>summary .pv{display:none}
 .edit{display:flex;flex-direction:column;gap:8px;padding:12px 16px 16px 102px;border-top:.5px solid var(--line)}
 .edit textarea{width:100%;max-width:780px;min-height:320px;padding:10px 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;line-height:22px;resize:vertical}
 .edit .rowb{display:flex;gap:8px;align-items:center}.edit .err{margin:0;font-size:12px;color:var(--danger)}
+.notice{margin:0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--ink);font-size:12px}
 @media (max-width:760px){.text,.edit{padding-left:16px}}`;
 
 const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],adapting:['run','改编中'],checking:['warn','待查'],missing:['off','缺说明']};
@@ -102,15 +103,17 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
   return `<details class="ep" id="e${n}"${editing?' open':''}><summary class="row eps hov"><span class="num">${number(n)}</span><span class="two"><b>${escape(episode.title)}</b><span class="pv">${escape([...episode.content].slice(0,80).join('').replace(/\s+/g,' '))}</span></span><span class="num off">${number(chars)}</span></summary>${body}</details>`;
  });
  const parent=lineage[0];
- const made=(parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+parent.id+(parent.version?'?version='+parent.version:''))}"><b>${escape(parent.title)}</b></a></span>`:'')
-  +children.map(child=>`<span>${escape(KIND_LABELS[child.kind]??'改编')} <a class="t" href="${escape(base+'/scripts/'+child.id)}"><b>${escape(child.title)}</b></a></span>`).join('');
- const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><button class="btn" type="submit">定稿</button></form>`:'';
+ // A parent the server guessed from the drama is marked, so a guess never reads as a fact.
+ const guessed='<span class="tg c-gray">推测</span>';
+ const made=(parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+parent.id+(parent.version?'?version='+parent.version:''))}"><b>${escape(parent.title)}</b></a>${parent.inferred?' '+guessed:''}</span>`:'')
+  +children.map(child=>`<span>${escape(KIND_LABELS[child.kind]??'改编')} <a class="t" href="${escape(base+'/scripts/'+child.id)}"><b>${escape(child.title)}</b></a>${child.inferred?' '+guessed:''}</span>`).join('');
+ const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><button class="btn" type="submit">定稿</button></form>`:'';
  const all=script.episodes_total||script.episodes;
  const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
  const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 ${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
-${facts}
+${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${facts}
 ${transcriptions}
 <div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>
 <div class="card"><div class="tw"><div class="row eps th"><span style="text-align:right">集</span><span>内容</span><span style="text-align:right">字数</span></div>

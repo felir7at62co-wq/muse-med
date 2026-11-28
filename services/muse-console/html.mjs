@@ -51,7 +51,7 @@ export const departmentText=path=>{const text=String(path??'');return text.start
  * @param {string} [extra] Plain text appended to the department line.
  * @returns {string} HTML.
  */
-export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b>${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
+export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b class="nm">${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
 
 const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8);--k-video:#4d6bfe;--k-image:#0097a7;--k-language:#8a8a1a;--link:#3355e0;--head:rgba(20,20,20,.035)}
 @media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12);--k-video:#6584f5;--k-image:#19a3b0;--k-language:#a6a63a;--link:#8aa2ff;--head:rgba(255,255,255,.045)}}
@@ -62,7 +62,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px;position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh}
 .brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
 .logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
-.nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
+.nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
@@ -106,6 +106,8 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .two b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .two span{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .two span.err{color:var(--danger)}
+.two b.nm{white-space:normal;overflow-wrap:anywhere}
+.head .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .who{display:flex;align-items:center;gap:10px;min-width:0}
 .l1{display:flex;align-items:center;gap:6px;min-width:0}
 .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}

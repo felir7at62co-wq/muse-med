@@ -296,8 +296,9 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   const html=await (await app.get('own','/console/usage?range=today')).text();
   assert.match(html,/\.side\{[^}]*position:sticky;top:0;[^}]*height:100vh/,'the sidebar stays in the window while the page scrolls');
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
+  assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
   assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
-  assert.match(html,/<span class="two"><b>&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+  assert.match(html,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
  }finally{await app.close();}
 });
 
@@ -325,12 +326,15 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),here+'#e2');
   const after=await page('c',here);
   assert.match(after,/v2<\/a>/);assert.match(after,/&lt;丙&gt; · 网页 · 第 2 集/);assert.ok(after.includes(long.slice(0,70)));
-  // Saving over a version that moved on shows the form again with what was typed, not an error page.
-  const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1'});
+  // Saving over a version that moved on shows the form again with what was typed, not an error page, even when the
+  // edited episode is past the first page of episodes.
+  const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1',from:'21'});
   assert.equal(stale.status,409);
   const again=await stale.text();
   assert.match(again,/有了新版本/);assert.match(again,/组长改的第一集<\/textarea>/);assert.match(again,/name="version" value="2"/);
-  assert.equal((await app.post('c',here+'/final',{})).status,303);
+  assert.equal((await app.post('c',here+'/final',{version:'1'})).status,409,'a 定稿 made on an older version is refused');
+  assert.match(await (await app.post('c',here+'/final',{version:'1'})).text(),/有了新版本，没有定稿/);
+  assert.equal((await app.post('c',here+'/final',{version:'2'})).status,303);
   const final=await page('c',here);
   assert.doesNotMatch(final,/\/final"/);assert.match(final,/定稿/);
   // 「我的」 lists what the viewer made or saved a version of.

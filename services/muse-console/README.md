@@ -33,7 +33,7 @@ The sidebar stays in the window as the page scrolls, with the signed-in person a
 - A lead sees the members of the departments assigned to them on the quota page and, once the gateway's organization view carries `managerAccountId`, everyone below them in that tree.
 - Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. When `MUSE_CONSOLE_SCRIPTS_DEPARTMENTS` names Feishu departments (ids or names), the script library and its answers are only for people in those departments or below them, plus the owner and the full administrators.
 
-Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB. Every change is recorded with who made it.
+Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB (2 MB for the form that saves one edited episode). Every change is recorded with who made it.
 
 ## Muse interface
 

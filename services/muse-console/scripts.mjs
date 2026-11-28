@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
  for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // A person's 定稿 on the web: who and when. The transcription folder never lowers a status set this way.
- for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER'],['parent_inferred','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode
  // orders that differ from the version before it (JSON array; null for a first version).
  const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
@@ -403,21 +403,21 @@ export function scriptStats(db){
  * One script with its version list.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} id Script id.
- * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,account:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],children:{id:number,title:string,kind:string|null,version:number|null}[],provenance:object|null,lineage:object[]}|null} Row (with `state`, and the 剧壳 import details in `origin`), versions newest first with the episodes each changed, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), the scripts made from this one, where it came from and the scripts it was made from; or null.
+ * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,account:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],children:{id:number,title:string,kind:string|null,version:number|null,inferred:boolean}[],originRecord:object|null,lineage:object[]}|null} Row (with `state`, and the 剧壳 import details in `origin`), versions newest first with the episodes each changed, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), the scripts made from this one, where it came from and the scripts it was made from; or null.
  */
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
  if(!script)return null;
  const versions=db.prepare('SELECT number,chars,sha256,submitted_by,account,changed_json,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id)
   .map(({changed_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null}));
- const children=db.prepare('SELECT id,title,kind,parent_version version FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id);
+ const children=db.prepare('SELECT id,title,kind,parent_version version,coalesce(parent_inferred,0) inferred FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id).map(row=>({...row,inferred:!!row.inferred}));
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
  const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
  const related=script.kind==='shell'
   ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
- const {origin:provenance,lineage}=provenanceOf(db,script.id);
- return {script:{...script,state:stateOf(script),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,provenance,lineage};
+ const {origin:originRecord,lineage}=originRecordOf(db,script.id);
+ return {script:{...script,state:stateOf(script),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
 }
 
 /**
@@ -487,16 +487,16 @@ export function setOrigin(db,scriptId,fields,now){
  * Where a script came from and the chain of scripts it was made from, nearest first (at most 10 steps).
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {number} scriptId Script.
- * @returns {{origin:object|null,lineage:Array<{id:number,title:string,kind:string|null,version:number|null}>}} Origin row (null before anything was recorded) and lineage.
+ * @returns {{origin:object|null,lineage:Array<{id:number,title:string,kind:string|null,version:number|null,inferred:boolean}>}} Origin row (null before anything was recorded) and lineage; `inferred` marks a parent the server guessed from the drama.
  */
-export function provenanceOf(db,scriptId){
+export function originRecordOf(db,scriptId){
  const origin=db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId)??null;
  const lineage=[],seen=new Set([scriptId]);
- let row=db.prepare('SELECT parent_id,parent_version FROM scripts WHERE id=?').get(scriptId);
+ let row=db.prepare('SELECT parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(scriptId);
  while(row?.parent_id&&!seen.has(row.parent_id)&&lineage.length<10){
-  const parent=db.prepare('SELECT id,title,kind,parent_id,parent_version FROM scripts WHERE id=?').get(row.parent_id);
+  const parent=db.prepare('SELECT id,title,kind,parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(row.parent_id);
   if(!parent)break;
-  lineage.push({id:parent.id,title:parent.title,kind:parent.kind,version:row.parent_version??null});seen.add(parent.id);row=parent;
+  lineage.push({id:parent.id,title:parent.title,kind:parent.kind,version:row.parent_version??null,inferred:!!row.parent_inferred});seen.add(parent.id);row=parent;
  }
  return {origin,lineage};
 }
@@ -549,9 +549,10 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
  const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,submittedAt:now,source:'muse',sourceRef:bot??null});
  // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
  if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
- if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=? WHERE id=?').run(from.scriptId,from.version,stored.id);
+ if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=?,parent_inferred=? WHERE id=?').run(from.scriptId,from.version,from.inferred?1:0,stored.id);
+ // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
  setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
-  made_by_account:account,made_by_bot:bot,group_name:group,episodes_scope:scope},now);
+  made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
  return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from};
 }
 
@@ -593,47 +594,49 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now}){
 }
 
 /**
- * Mark a script final from the web (定稿) with who and when. A final script is left as it is; a folder without its
- * description (缺说明) cannot be marked final.
+ * Mark a script final from the web (定稿) with who and when, for the version the person saw: when a newer version came
+ * in since, nothing changes (409). A final script is left as it is; a folder without its description (缺说明) cannot
+ * be marked final.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{id:number,account:string,now:number}} input Script and who marks it.
+ * @param {{id:number,account:string,now:number,version:number}} input Script, who marks it, when, and the version shown.
  * @returns {{changed:boolean}} Whether the status changed.
  */
-export function finalizeScript(db,{id,account,now}){
- const script=db.prepare('SELECT status FROM scripts WHERE id=?').get(id);
+export function finalizeScript(db,{id,account,now,version}){
+ const script=db.prepare('SELECT status,current_version FROM scripts WHERE id=?').get(id);
  if(!script)throw fail('script_not_found',404);
+ if(script.current_version!==version)throw fail('version_changed',409);
  if(script.status==='final')return {changed:false};
  if(script.status==='missing')throw fail('not_finalizable',409);
  db.prepare("UPDATE scripts SET status='final',final_by=?,final_at=?,updated_at=max(updated_at,?) WHERE id=?").run(account,now,now,id);
  return {changed:true};
 }
 
+/** Version sources that are a person's or Muse's work in the console; a folder copy never takes their episodes back. */
+export const CONSOLE_SOURCES=['web','muse'];
 /**
- * The episodes changed in the console (web edits, Muse hand-ins) since the script last came from one of `sources`,
- * with their current text. Folder sync puts them back over a newer folder copy, so the folder never drops them.
+ * The episodes a person or Muse changed in the console (web edits, Muse hand-ins) at any version, with their current
+ * text. Folder sync puts them over the folder's copy every time, so no later folder copy takes a console change back.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {string} scriptKey Script.
- * @param {string[]} sources Version sources that are the folder's own copies.
- * @returns {Map<number,{order:number,title:string,content:string}>} Episodes by order; empty when nothing changed here.
+ * @returns {Map<number,{order:number,title:string,content:string}>} Episodes by order; empty when the console changed none.
  */
-export function editsSince(db,scriptKey,sources){
+export function consoleEpisodes(db,scriptKey){
  const script=db.prepare('SELECT id,current_version FROM scripts WHERE script_key=?').get(scriptKey);
  if(!script)return new Map();
  const orders=new Set();
- for(const version of db.prepare('SELECT source,changed_json FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id)){
-  if(sources.includes(version.source))break;
+ for(const version of db.prepare(`SELECT changed_json FROM script_versions WHERE script_id=? AND source IN (${CONSOLE_SOURCES.map(()=>'?').join(',')})`).all(script.id,...CONSOLE_SOURCES))
   for(const order of JSON.parse(version.changed_json??'[]'))orders.add(order);
- }
  if(!orders.size)return new Map();
  const current=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(script.id,script.current_version).episodes_json);
  return new Map(current.filter(episode=>orders.has(episode.order)).map(episode=>[episode.order,episode]));
 }
 
 /**
- * Write each script's original-drama spend into its provenance from the console's copy of the gateway's per-drama
+ * Write each script's original-drama spend into its origin record from the console's copy of the gateway's per-drama
  * table (export database, `drama_spend`). A script matches by the one written form (`dramaKey`) of its original drama:
- * the recorded drama name, else the 剧壳 剧目 or 上线剧名, and only when no drama is recorded its own title. Rows whose
- * fetch time is already stored are skipped.
+ * the recorded drama name, else the 剧壳 剧目 or 上线剧名, and only when no drama is recorded its own title. Each name
+ * is looked up among the table's 剧目 first and only then among its 上线剧名. Rows whose fetch time is already stored are
+ * skipped.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {DatabaseSync} records Console export database.
  * @param {number} now Time.
@@ -641,9 +644,14 @@ export function editsSince(db,scriptKey,sources){
  */
 export function refreshDramaSpend(db,records,now){
  if(!records.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drama_spend'").get())return {matched:0,updated:0};
- const byKey=new Map();
- for(const row of records.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend').all())
-  for(const key of [dramaKey(row.drama_title),dramaKey(row.online_title)])if(key&&!byKey.has(key))byKey.set(key,row);
+ // A name matches a drama's 剧目 first and only then another drama's 上线剧名.
+ const byDrama=new Map(),byOnline=new Map();
+ for(const row of records.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend').all()){
+  const drama=dramaKey(row.drama_title),online=dramaKey(row.online_title);
+  if(drama&&!byDrama.has(drama))byDrama.set(drama,row);
+  if(online&&!byOnline.has(online))byOnline.set(online,row);
+ }
+ const byKey={get:key=>byDrama.get(key)??byOnline.get(key)};
  let matched=0,updated=0;
  for(const script of db.prepare('SELECT s.id,s.title,s.origin_json,o.drama_title,o.spend_fetched_at FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()){
   let extra={};try{extra=JSON.parse(script.origin_json??'{}')??{};}catch{/* an unreadable 剧壳 detail only loses its extra names */}

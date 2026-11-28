@@ -81,7 +81,7 @@ const answers={
   const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:shown,versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,provenance:found.provenance,lineage:found.lineage,episodes};
+  return {script:shown,versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes};
  },
 };
 

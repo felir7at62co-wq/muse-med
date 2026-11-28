@@ -71,12 +71,12 @@ export function contextOf(viewer,deps){
  * Whether the viewer may change a script on the web (edit an episode, 定稿): whoever made it or saved a version of it,
  * a lead who sees its maker, and the owner and full administrators.
  * @param {object} ctx Request context.
- * @param {{provenance:object|null,versions:{account:string|null}[]}} found Script from `getScript`.
+ * @param {{originRecord:object|null,versions:{account:string|null}[]}} found Script from `getScript`.
  * @returns {boolean} Whether the viewer may change it.
  */
 function canEditScript(ctx,found){
  if(manages(ctx.scope))return true;
- const maker=found.provenance?.made_by_account??null;
+ const maker=found.originRecord?.made_by_account??null;
  if(maker===ctx.me.id||found.versions.some(version=>version.account===ctx.me.id))return true;
  return ctx.scope.role==='lead'&&maker!==null&&!!ctx.scope.sees?.has(maker);
 }
@@ -297,7 +297,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:match[2]?MAX_EDIT_FORM_BYTES:undefined});
   const here=base+'/scripts/'+found.script.id,subject=String(found.script.id);
   if(match[3]){
-   if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});
+   try{if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now,version:Number(form.get('version'))}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});}
+   catch(error){if(error?.message!=='version_changed')throw error;scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这份剧本在你看的时候有了新版本，没有定稿。请先看一下新版本，再点定稿。',code:409});return;}
    redirect(res,here);return;
   }
   const order=Number(match[2]),from=/^\d{1,5}$/.test(form.get('from')??'')?Number(form.get('from')):0,content=form.get('content')??'';
@@ -309,7 +310,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
    const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。'}[error?.message];
    if(!notice)throw error;
-   scriptPage(res,ctx,getScript(state,found.script.id),{from,edit:order,draft:content.replace(/\r\n?/g,'\n'),notice,code:error.status});
+   // The page starts at the edited episode, so the form and the typed text are in view whatever moved in between.
+   scriptPage(res,ctx,getScript(state,found.script.id),{from:order,edit:order,draft:content.replace(/\r\n?/g,'\n'),notice,code:error.status});
   }
  }
 

@@ -168,7 +168,7 @@ test('chat is counted in tokens, never money; money and quota are paid generatio
  }finally{await app.close();}
 });
 
-test('Muse hands in scripts with their provenance; parents are taken from the drama when the tool has none',async()=>{
+test('Muse hands in scripts with where they came from; parents are taken from the drama when the tool has none',async()=>{
  const app=await serve({scriptsDepartments:['d1']});
  const post=(token,body,headers={})=>fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json',...token?{'x-muse-account-token':token}:{},...headers},body:typeof body==='string'?body:JSON.stringify(body)});
  const episodes=[{order:1,content:'第一集正文'}];
@@ -185,8 +185,8 @@ test('Muse hands in scripts with their provenance; parents are taken from the dr
   const refine=await (await post('tok-c',{title:'盛夏芬德拉 精修',kind:'refine',scope:'episodes',bot:'Muse',drama:{workId:'hongguo:77'},episodes})).json();
   assert.deepEqual(refine.script.parent,{scriptId:base.id,version:1,inferred:true});
   const one=await (await app.api('tok-c','script?id='+refine.script.id)).json();
-  assert.equal(one.provenance.made_by_account,'u3');assert.equal(one.provenance.made_by_bot,'Muse');assert.equal(one.provenance.group_name,'一组');
-  assert.equal(one.provenance.episodes_scope,'episodes');assert.equal(one.provenance.state,'known');assert.equal(one.provenance.drama_platform,'hongguo');
+  assert.equal(one.originRecord.made_by_account,'u3');assert.equal(one.originRecord.made_by_bot,'Muse');assert.equal(one.originRecord.group_name,'一组');
+  assert.equal(one.originRecord.episodes_scope,'episodes');assert.equal(one.originRecord.state,'known');assert.equal(one.originRecord.drama_platform,'hongguo');
   assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
   const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
   assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
@@ -194,11 +194,11 @@ test('Muse hands in scripts with their provenance; parents are taken from the dr
   assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
   assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
   const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
-  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).provenance.state,'known','an original script needs no drama');
+  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).originRecord.state,'known','an original script needs no drama');
  }finally{await app.close();}
 });
 
-test('the fields the desktop Muse reads stay as they are (identity lane, main 65458f9f2d)',async()=>{
+test('the fields the desktop Muse reads stay as they are (its company_status tool reads usage, people, systems and records)',async()=>{
  const app=await serve();
  const has=(object,keys,label)=>{for(const key of keys)assert.ok(Object.hasOwn(object,key),label+'.'+key);};
  try{

@@ -10,7 +10,7 @@ import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoC
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
-import {dramaKey,setOrigin,editsSince} from './scripts.mjs';
+import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
 
 /**
  * Lead links from the stored organization copy and the assigned departments.
@@ -87,8 +87,8 @@ export function fileAge(path,now){
  * - The cloud workspace's library (default): each folder is one transcription, keyed by folder name.
  * - The 剧壳 import folder (`shell`): each folder is one official script, keyed by the `shellId` in its `说明.json`;
  *   a folder without a valid `说明.json` is skipped until it has one.
- * Episodes changed in the console since the last folder copy (web edits, Muse hand-ins) keep their console text, and a
- * 定稿 made on the web is not lowered by the folder's description.
+ * Episodes a person or Muse changed in the console (web edits, Muse hand-ins) keep their console text over every folder
+ * copy, and a 定稿 made on the web is not lowered by the folder's description.
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
@@ -111,9 +111,9 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
    const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
-   // Episodes changed in the console since the last folder copy keep their console text over the folder's.
+   // Episodes a person or Muse changed in the console keep their console text over every folder copy.
    const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
-   for(const [order,episode] of editsSince(state,scriptKey,[shell?'shell':'folder']))copy.set(order,episode);
+   for(const [order,episode] of consoleEpisodes(state,scriptKey))copy.set(order,episode);
    const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder,keepFinal:true});
    if(result.created)versions++;
    // Where it came from: the drama named in the folder, the Bot that transcribed it, or the 剧壳 import with its spend.
