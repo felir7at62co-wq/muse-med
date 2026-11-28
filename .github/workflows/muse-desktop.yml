@@ -109,8 +109,8 @@ jobs:
         run: node --test services/muse-accounts/account-details.test.mjs services/muse-accounts/account-profile.test.mjs services/muse-accounts/account-pages.test.mjs services/muse-accounts/feishu-login.test.mjs services/muse-accounts/feishu-organization.test.mjs services/muse-accounts/deployment/profile-overlay.test.mjs services/muse-accounts/deployment/profile-candidate.test.mjs
       - name: Check shared voice reservation and replacement
         run: node --test services/muse-accounts/voice-slots.test.mjs
-      - name: Check 剧壳 import and the feedback processor
-        run: node --test services/muse-accounts/shell-import.test.mjs services/muse-accounts/feedback-processor.test.mjs
+      - name: Check 剧壳 import
+        run: node --test services/muse-accounts/shell-import.test.mjs
       - name: Build Host peers for plugin packaging
         run: pnpm run build:lib:host
       - name: Check built-in Bot memory, shutdown and packaging policy

@@ -111,8 +111,8 @@ describe('CI workflow', () => {
     expect(voiceCheck).toMatchObject({ run: 'node --test services/muse-accounts/voice-slots.test.mjs' })
     expect(voiceCheck).not.toHaveProperty('continue-on-error')
     expect(voiceCheck).not.toHaveProperty('if')
-    const importCheck = steps.find(step => step.name === 'Check 剧壳 import and the feedback processor')
-    expect(importCheck).toMatchObject({ run: 'node --test services/muse-accounts/shell-import.test.mjs services/muse-accounts/feedback-processor.test.mjs' })
+    const importCheck = steps.find(step => step.name === 'Check 剧壳 import')
+    expect(importCheck).toMatchObject({ run: 'node --test services/muse-accounts/shell-import.test.mjs' })
     expect(importCheck).not.toHaveProperty('continue-on-error')
     expect(packagingCheck).not.toHaveProperty('continue-on-error')
     const installerUi = steps.find(step => step.name === 'Check native Windows install and automatic update UI')
@@ -122,7 +122,7 @@ describe('CI workflow', () => {
     expect(gatewayInstall).toBeGreaterThanOrEqual(0)
     expect(steps.indexOf(modelCheck ?? {})).toBeGreaterThan(gatewayInstall)
     expect(steps.indexOf(voiceCheck ?? {})).toBeGreaterThan(gatewayInstall)
-    expect(steps.indexOf(steps.find(step => step.name === 'Check 剧壳 import and the feedback processor') ?? {})).toBeGreaterThan(gatewayInstall)
+    expect(steps.indexOf(steps.find(step => step.name === 'Check 剧壳 import') ?? {})).toBeGreaterThan(gatewayInstall)
   })
 
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {
