@@ -833,6 +833,8 @@ export type MuseAdminUsageModel =
 export interface MuseAdminUsage extends MuseAdminUsageRequest {
   readonly at: number
   readonly exportedAt: number | null
+  /** Whom the figures cover: the owner and full administrators see everyone, a lead sees themself and their members. */
+  readonly scope: { readonly role: 'owner' | 'admin' | 'lead'; readonly everyone: boolean }
   readonly totals: {
     readonly tokens: { readonly input: number; readonly output: number; readonly cacheRead: number }
     readonly chatCalls: number

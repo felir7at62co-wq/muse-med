@@ -19,7 +19,7 @@ const usagePerson = (account, name, department, tokens, image, video) => ({ acco
 const answers = {
   adminSystems: async () => ({ at: 1, services: [{ id: 'gateway', name: '账号网关', state: 'running', since: 'Fri', restarts: 0, version: 'r36' }], routes: [] }),
   adminPeople: async () => ({ at: 1, organizationAt: 0, members }),
-  adminUsage: async request => ({ at: 1, exportedAt: 0, ...request, mediaConnected: true,
+  adminUsage: async request => ({ at: 1, exportedAt: 0, ...request, scope: { role: 'admin', everyone: true }, mediaConnected: true,
     totals: { tokens: { input: 9000, output: 1000, cacheRead: 4000 }, chatCalls: 6, imageFen: 150, videoFen: 1200, images: 1, videos: 1, unpriced: 1, totalFen: 1350 },
     series: [{ dayStart: 0, tokens: 10000, image: 150, video: 1200 }],
     people: [usagePerson('u2', '林一一', '制作部 / 二组', 2000, 0, 1200), usagePerson('u1', '林一', '制作部 / 一组', 5000, 150, 0), usagePerson('u3', '周二', '制作部 / 一组', 3000, 0, 0)],
@@ -158,6 +158,19 @@ test('usage says so when the console has no generation records', async (t) => {
   const { json, stop } = await start({ ...answers, adminUsage: async request => ({ ...await answers.adminUsage(request), mediaConnected: false }) })
   t.after(stop)
   assert.match((await json({ view: 'usage' })).generation.note, /no generation records yet/)
+})
+
+test('a lead\'s usage is marked as their group\'s, not the company\'s', async (t) => {
+  const { json, stop } = await start({ ...answers, adminUsage: async request => ({ ...await answers.adminUsage(request), scope: { role: 'lead', everyone: false } }) })
+  t.after(stop)
+  const value = await json({ view: 'usage' })
+  assert.deepEqual(value.scope, { role: 'lead', everyone: false })
+  assert.match(value.coverageNote, /only the people you lead and yourself, not the whole company/)
+  const whole = await start()
+  t.after(whole.stop)
+  const company = await whole.json({ view: 'usage' })
+  assert.deepEqual(company.scope, { role: 'admin', everyone: true })
+  assert.equal('coverageNote' in company, false)
 })
 
 test('records resolve a person by name, refuse an unclear one and carry tokens without a cost', async (t) => {

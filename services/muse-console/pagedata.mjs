@@ -49,6 +49,7 @@ function chatPeople(db,prices,range,accountIds){
  * @param {object} ctx Request context: records, prices, scope, names, now.
  * @param {URLSearchParams} params `range` today|7d|month|last, `kind` all|language|image|video.
  * @returns {object} Totals, daily series, people, departments and models: chat in tokens (input plus output), paid generation in fen.
+ *  `scope` says whom the figures cover: `everyone` for the owner and full administrators, otherwise the lead and their members.
  */
 export function usageData(ctx,params){
  if(ctx.scope.role==='member')throw fail('own_page_only',403);
@@ -74,7 +75,7 @@ export function usageData(ctx,params){
  const totals={tokens:chat.tokens,chatCalls:chat.requests,...mediaTotals,totalFen:(wanted('image')?mediaTotals.imageFen:0)+(wanted('video')?mediaTotals.videoFen:0)};
  const daily=mediaDaily(db,{...span,accountIds});
  const series=dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0}));
- return {range,ranges:USAGE_RANGES,kind,totals,series,people:rows,departments,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
+ return {range,ranges:USAGE_RANGES,kind,scope:{role:ctx.scope.role,everyone:ctx.scope.all},totals,series,people:rows,departments,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
 }
 
 /**

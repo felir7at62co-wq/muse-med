@@ -16,6 +16,7 @@ const systems = { version: 2, at: 1,
 const people = { version: 2, at: 1, organizationAt: 3,
   members: [{ id: 'u1', name: '甲', department: '制作部', disabled: false, lead: ['u9'], phone: 'dropped' }] }
 const usage = { version: 2, at: 1, range: '7d', ranges: [{ id: '7d', label: '7 天' }], kind: 'all', coverage: null, exportedAt: 2,
+  scope: { role: 'lead', everyone: false },
   mediaConnected: true,
   totals: { tokens: { input: 900, output: 100, cacheRead: 600 }, chatCalls: 4,
     imageFen: 120, videoFen: 300, images: 3, videos: 1, unpriced: 0, totalFen: 420 },
