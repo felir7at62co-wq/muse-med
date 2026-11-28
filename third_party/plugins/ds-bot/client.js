@@ -2028,7 +2028,20 @@ var JA = {
   "Member actions": "メンバーの操作",
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} を停止しますか？サインイン中のセッションは無効になります。",
   "Enable {name}?": "{name} を有効にしますか？",
-  "Loading members…": "メンバーを読み込み中…"
+  "Loading members…": "メンバーを読み込み中…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "編集カード",
+  "The edit card is not installed": "編集カードがインストールされていません",
+  "The edit card did not close cleanly: {reason}": "編集カードをきれいに閉じられませんでした：{reason}",
+  "The episodes could not be read: {reason}": "エピソードを読み込めませんでした：{reason}",
+  "The cut could not be saved: {reason}": "カットを保存できませんでした：{reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "このエピソードのカットは別の場所で変更されました。カードは最新のものを表示しています",
+  "The request could not reach the Bot: {reason}": "Bot にリクエストを届けられませんでした：{reason}",
+  "The episode could not start again: {reason}": "エピソードをやり直せませんでした：{reason}",
+  "The video was not exported: {reason}": "動画を書き出せませんでした：{reason}",
+  "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "先に剪映の下書きフォルダーを設定してください：Muse に設定を依頼してください",
+  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -4675,7 +4688,20 @@ var KO = {
   "Member actions": "구성원 작업",
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} 계정을 비활성화할까요? 로그인된 세션이 모두 해제됩니다.",
   "Enable {name}?": "{name} 계정을 활성화할까요?",
-  "Loading members…": "구성원을 불러오는 중…"
+  "Loading members…": "구성원을 불러오는 중…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "편집 카드",
+  "The edit card is not installed": "편집 카드가 설치되어 있지 않습니다",
+  "The edit card did not close cleanly: {reason}": "편집 카드를 깔끔하게 닫지 못했습니다: {reason}",
+  "The episodes could not be read: {reason}": "에피소드를 읽지 못했습니다: {reason}",
+  "The cut could not be saved: {reason}": "컷을 저장하지 못했습니다: {reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "이 에피소드의 컷이 다른 곳에서 변경되었습니다. 카드에 최신 컷을 표시합니다",
+  "The request could not reach the Bot: {reason}": "Bot에 요청을 전달하지 못했습니다: {reason}",
+  "The episode could not start again: {reason}": "에피소드를 다시 시작하지 못했습니다: {reason}",
+  "The video was not exported: {reason}": "영상을 내보내지 못했습니다: {reason}",
+  "The 剪映 draft was not made: {reason}": "剪映 초안을 만들지 못했습니다: {reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "먼저 剪映 초안 폴더를 설정하세요: Muse에게 설정을 요청하세요",
+  "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}"
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -7323,7 +7349,20 @@ var ES = {
   "Member actions": "Acciones del miembro",
   "Disable {name}? Their signed-in sessions will be revoked.": "¿Desactivar a {name}? Se cerrarán sus sesiones iniciadas.",
   "Enable {name}?": "¿Activar a {name}?",
-  "Loading members…": "Cargando miembros…"
+  "Loading members…": "Cargando miembros…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "Tarjeta de edición",
+  "The edit card is not installed": "La tarjeta de edición no está instalada",
+  "The edit card did not close cleanly: {reason}": "La tarjeta de edición no se cerró bien: {reason}",
+  "The episodes could not be read: {reason}": "No se pudieron leer los episodios: {reason}",
+  "The cut could not be saved: {reason}": "No se pudo guardar el montaje: {reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "El montaje de este episodio se cambió en otro sitio; la tarjeta muestra el más reciente",
+  "The request could not reach the Bot: {reason}": "No se pudo enviar la solicitud al Bot: {reason}",
+  "The episode could not start again: {reason}": "No se pudo reiniciar el episodio: {reason}",
+  "The video was not exported: {reason}": "El vídeo no se exportó: {reason}",
+  "The 剪映 draft was not made: {reason}": "El borrador de 剪映 no se creó: {reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "Primero configura la carpeta de borradores de 剪映: pídeselo a Muse",
+  "The file could not be opened: {reason}": "No se pudo abrir el archivo: {reason}"
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -9930,7 +9969,20 @@ var FR = {
   "Member actions": "Actions sur le membre",
   "Disable {name}? Their signed-in sessions will be revoked.": "Désactiver {name} ? Ses sessions connectées seront révoquées.",
   "Enable {name}?": "Activer {name} ?",
-  "Loading members…": "Chargement des membres…"
+  "Loading members…": "Chargement des membres…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "Carte de montage",
+  "The edit card is not installed": "La carte de montage n'est pas installée",
+  "The edit card did not close cleanly: {reason}": "La carte de montage ne s'est pas fermée correctement : {reason}",
+  "The episodes could not be read: {reason}": "Impossible de lire les épisodes : {reason}",
+  "The cut could not be saved: {reason}": "Impossible d'enregistrer le montage : {reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "Le montage de cet épisode a été modifié ailleurs ; la carte affiche le plus récent",
+  "The request could not reach the Bot: {reason}": "Impossible d'envoyer la demande au Bot : {reason}",
+  "The episode could not start again: {reason}": "Impossible de recommencer l'épisode : {reason}",
+  "The video was not exported: {reason}": "La vidéo n'a pas été exportée : {reason}",
+  "The 剪映 draft was not made: {reason}": "Le brouillon 剪映 n'a pas été créé : {reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "Choisissez d'abord le dossier des brouillons 剪映 : demandez à Muse de le définir",
+  "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}"
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -12577,7 +12629,20 @@ var DE = {
   "Member actions": "Mitgliedsaktionen",
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} deaktivieren? Die angemeldeten Sitzungen werden widerrufen.",
   "Enable {name}?": "{name} aktivieren?",
-  "Loading members…": "Mitglieder werden geladen…"
+  "Loading members…": "Mitglieder werden geladen…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "Schnittkarte",
+  "The edit card is not installed": "Die Schnittkarte ist nicht installiert",
+  "The edit card did not close cleanly: {reason}": "Die Schnittkarte wurde nicht sauber geschlossen: {reason}",
+  "The episodes could not be read: {reason}": "Die Episoden konnten nicht gelesen werden: {reason}",
+  "The cut could not be saved: {reason}": "Der Schnitt konnte nicht gespeichert werden: {reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "Der Schnitt dieser Episode wurde anderswo geändert; die Karte zeigt den neuesten",
+  "The request could not reach the Bot: {reason}": "Die Anfrage konnte den Bot nicht erreichen: {reason}",
+  "The episode could not start again: {reason}": "Die Episode konnte nicht neu beginnen: {reason}",
+  "The video was not exported: {reason}": "Das Video wurde nicht exportiert: {reason}",
+  "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "Wähle zuerst den 剪映-Entwurfsordner: bitte Muse, ihn einzustellen",
+  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}"
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
