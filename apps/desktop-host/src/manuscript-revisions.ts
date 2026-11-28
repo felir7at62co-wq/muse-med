@@ -323,10 +323,14 @@ export class ManuscriptRevisions {
       const known = new Set(ledger.baselines.filter(entry => entry.session === session).map(entry => entry.path))
       const additions = new Set(documents.map(document => document.path).filter(path => !known.has(path)))
       if (additions.size > 0 && ledger.baselines.length + additions.size > this.config.maxDocuments) {
-        const listed = ledger.baselines.slice(0, 10)
+        const own = ledger.baselines.filter(entry => entry.session === session)
+        const foreign = ledger.baselines.length - own.length
+        const listed = (own.length ? own : ledger.baselines).slice(0, 10)
           .map(entry => `${entry.path}（${entry.session.slice(0, 8)}）`).join('、')
         throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 已保留 ${ledger.baselines.length} 条交付基线，本次新增 ${additions.size} 条，上限 ${this.config.maxDocuments}。`
-          + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。未丢弃任何基线。`)
+          + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。`
+          + (foreign ? `其中 ${foreign} 条属于其他会话，release 默认不动它们；确需释放须显式设 all_sessions: true。` : '')
+          + '未丢弃任何基线。')
       }
       for (const document of documents) this.remember(ledger, document, session)
     })

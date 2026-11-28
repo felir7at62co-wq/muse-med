@@ -597,6 +597,20 @@ it('keeps a field a person added to a baseline out of the review record', async 
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
 })
 
+it('says when another Session’s baselines hold the delivery limit', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
+  await limited.delivered(f.root, other.id, ['returned.md'], signal)
+  const error: unknown = await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+    .catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  const message = (error as Error).message
+  expect(message).toContain('MANUSCRIPT_DOCUMENT_LIMIT')
+  expect(message).toContain('其中 1 条属于其他会话')
+  expect(message).toContain('all_sessions')
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })
