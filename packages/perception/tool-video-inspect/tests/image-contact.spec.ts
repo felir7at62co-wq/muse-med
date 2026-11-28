@@ -15,7 +15,6 @@ import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as VideoInspect from '../src/index.ts'
 import * as Media from '../src/media.ts'
-import type { ImageContactSheet } from '../src/image-contact.ts'
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
@@ -64,23 +63,28 @@ it('returns labelled grid pages as images with per-image facts and default label
   const h = await setup()
   const result = await h.sheet({ file_paths: h.images, columns: 2, rows: 1, ocr: false })
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
-  const value = result.value as unknown as ImageContactSheet
-  expect(value).toMatchObject({ columns: 2, rows: 1, ocr: { status: 'off' } })
-  expect(value.pages.map(page => page.page)).toEqual([1, 2])
-  expect(value.items.map(({ index, page, cell }) => [index, page, cell])).toEqual([[1, 1, 1], [2, 1, 2], [3, 2, 1], [4, 2, 2]])
-  expect(value.items[0]).toMatchObject({ label: '1 asset-red-with-a-very-long-file-name.png', width: 40, height: 30 })
-  expect(value.items[3]).toMatchObject({ width: 64, height: 30 })
-  expect(result.content.filter(block => block.type === 'image')).toHaveLength(2)
+  const images = result.content.flatMap(block => block.type === 'image' ? [block] : [])
+  expect(images).toHaveLength(2)
+  expect(result.value).toMatchObject({
+    columns: 2, rows: 1, ocr: { status: 'off' },
+    pages: images.map((block, index) => ({ page: index + 1, image: { attachmentId: block.attachment.attachmentId } })),
+    items: [
+      { index: 1, page: 1, cell: 1, label: '1 asset-red-with-a-very-long-file-name.png', width: 40, height: 30 },
+      { index: 2, page: 1, cell: 2 },
+      { index: 3, page: 2, cell: 1 },
+      { index: 4, page: 2, cell: 2, width: 64, height: 30 },
+    ],
+  })
   const first = result.content.find(block => block.type === 'text')
   expect(first && 'text' in first ? first.text : '').toContain('"page_count":2')
-  const stored = await h.ctx.attachments.readImage(value.pages[0]!.image)
+  const stored = await h.ctx.attachments.readImage(images[0]!.attachment)
   expect((await sharp(stored.data).metadata()).width).toBe(2 * 320)
 })
 
 it('uses explicit labels, rejects a mismatched label count, and presents every path', async () => {
   const h = await setup()
   const result = await h.sheet({ file_paths: h.images.slice(0, 2), labels: ['hero', 'villain'], ocr: false })
-  expect((result.value as unknown as ImageContactSheet).items.map(item => item.label)).toEqual(['hero', 'villain'])
+  expect(result.value).toMatchObject({ items: [{ label: 'hero' }, { label: 'villain' }] })
   expect((await h.sheet({ file_paths: h.images.slice(0, 2), labels: ['only one'] })).isError).toBe(true)
   expect(h.ctx.tools.get('image_contact_sheet')?.presentCall?.({ file_paths: ['a.png', 'b.png'] }))
     .toMatchObject({ kind: 'read', locations: [{ path: 'a.png' }, { path: 'b.png' }] })
@@ -91,10 +95,11 @@ it('reports unreadable files per item and fails only when none is readable', asy
   await writeFile(join(h.root, 'notes.png'), 'not an image')
   const result = await h.sheet({ file_paths: [h.images[0], 'missing.png', 'notes.png'], ocr: false })
   expect(result.isError).toBe(false)
-  const value = result.value as unknown as ImageContactSheet
-  expect(value.items.map(item => item.error === undefined)).toEqual([true, false, false])
-  expect(value.items[1]).not.toHaveProperty('page')
-  expect(value.pages).toHaveLength(1)
+  expect(result.value).toMatchObject({ pages: [expect.anything()], items: [{}, {}, {}] })
+  expect(result.value).not.toHaveProperty(['items', 0, 'error'])
+  expect(result.value).toHaveProperty(['items', 1, 'error'])
+  expect(result.value).toHaveProperty(['items', 2, 'error'])
+  expect(result.value).not.toHaveProperty(['items', 1, 'page'])
   const text = result.content.map(block => block.type === 'text' ? block.text : '').join('\n')
   expect(text).toContain('"failed"')
   expect(text).not.toContain('not an image')
@@ -109,7 +114,7 @@ it('refuses more images than maxContactImages and oversized source files', async
   const small = await setup({ maxContactImageBytes: 1024 })
   await sharp({ create: { width: 512, height: 512, channels: 3, background: '#000000', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).png().toFile(join(small.root, 'big.png'))
   const result = await small.sheet({ file_paths: [small.images[0], 'big.png'], ocr: false })
-  expect((result.value as unknown as ImageContactSheet).items[1]?.error).toContain('maxContactImageBytes')
+  expect(result.value).toHaveProperty(['items', 1, 'error'], expect.stringContaining('maxContactImageBytes'))
 })
 
 it('returns bounded recognized text per image and reports an unavailable engine without failing', async () => {
@@ -131,14 +136,12 @@ it('returns bounded recognized text per image and reports an unavailable engine 
   const result = await h.sheet({ file_paths: h.images.slice(0, 2) })
   expect(open).toHaveBeenCalledOnce()
   expect(worker.closed).toBe(1)
-  const value = result.value as unknown as ImageContactSheet
-  expect(value.ocr).toMatchObject({ status: 'ok', language_used: 'en-US' })
-  expect(value.items[0]).toMatchObject({ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true })
-  expect(value.items[1]).toMatchObject({ ocr_text: [] })
+  expect(result.value).toMatchObject({ ocr: { status: 'ok', language_used: 'en-US' },
+    items: [{ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true }, { ocr_text: [] }] })
   const unavailable = await setup({ ocrEngine: 'windows-native' })
   const missing = await unavailable.sheet({ file_paths: unavailable.images.slice(0, 1) })
   expect(missing.isError).toBe(false)
-  expect((missing.value as unknown as ImageContactSheet).ocr).toEqual({ status: 'unavailable', failure_code: 'windows_only' })
+  expect(missing.value).toHaveProperty('ocr', { status: 'unavailable', failure_code: 'windows_only' })
 })
 
 it('removes the tool when the plugin is disposed', async () => {

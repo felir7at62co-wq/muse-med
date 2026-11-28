@@ -18,6 +18,13 @@ import { chromium, webkit, type BrowserContext, type Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { REPO_ROOT } from './support.ts'
 
+declare global {
+  interface Window {
+    /** Messages the live card's frame posted to the test page, in arrival order. */
+    heard?: { type: string; token: string }[]
+  }
+}
+
 interface FrameShell {
   buildFrameDoc(options: {
     fragment: string
@@ -279,7 +286,7 @@ it('a card with live data shows what its page tells it, and runs nothing else', 
       }, doc)
       const inner = page.frameLocator('iframe')
       await expect.poll(() => inner.locator('#figure').textContent(), { timeout: 10_000 }).toBe('42')
-      const heard = await page.evaluate(() => (window as unknown as { heard: { type: string; token: string }[] }).heard.map(message => `${message.type} ${message.token}`))
+      const heard = await page.evaluate(() => (window.heard ?? []).map(message => `${message.type} ${message.token}`))
       expect(heard).toContain('dsh-visualize:height report')
       expect(heard).toContain('dsh-visualize:data data:1')
       expect(await inner.locator('html').evaluate(() => document.title)).toBe('Board')

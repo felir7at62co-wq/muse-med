@@ -209,8 +209,10 @@ export class MuseDataStationClient {
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
     catch (_error) { throw new MuseDataError('invalid-response') }
     if (text.includes(token)) throw new MuseDataError('invalid-response')
-    try { return JSON.parse(text) as unknown }
+    let value: unknown
+    try { value = JSON.parse(text) }
     catch (_error) { throw new MuseDataError('invalid-response') }
+    return value
   }
 
   private async readCapped(response: Response): Promise<Uint8Array> {

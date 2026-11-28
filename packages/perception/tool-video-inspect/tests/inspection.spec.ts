@@ -921,7 +921,7 @@ it('uses the isolated Python engine on macOS and preserves timestamped line evid
     language_used: 'zh-Hans-CN', coverage: { processed_frame_count: 2, failed_frame_count: 0 } })
   expect(run.worker.open).toHaveBeenCalledTimes(1)
   expect(run.worker.open.mock.calls[0]![1]).toEqual([process.execPath, '-I', '-B', '-X', 'utf8', expect.stringMatching(/ocr_bridge\.py$/), '--serve'])
-  expect(run.worker.requests.map(line => JSON.parse(line) as unknown)).toEqual([expect.objectContaining({ cpu_threads: 3 })])
+  expect(run.worker.requests.map((line): unknown => JSON.parse(line))).toEqual([expect.objectContaining({ cpu_threads: 3 })])
   expect(run.worker.closed).toBe(1)
   const raw = JSON.parse(await readFile(join(h.root, 'qa/rapid.json'), 'utf8')) as {
     frames: { timestamp_seconds: number; lines: { words: unknown[] }[] }[] }

@@ -526,10 +526,10 @@ describe('approval policy (the approval/policy fold)', () => {
 })
 
 describe('money requests (requestMoney)', () => {
-  function sessionAgent(ctx: Context, id: string): { agent: Agent; session: Session } {
-    const session = ctx.sessions.create(SessionId(id))
-    session.append('turn/start', { turn: 1 })
-    return { agent: { id, session } as unknown as Agent, session }
+  /** The structural Agent over a real Session whose turn is open, as request() requires. */
+  function sessionAgent(ctx: Context): { agent: Agent; session: Session } {
+    const { agent } = fakeAgent(ctx, [{ type: 'turn/start' }])
+    return { agent, session: agent.session }
   }
 
   it('asks under never for a named tool, marks the request money, and a grant stands', async () => {
@@ -538,7 +538,7 @@ describe('money requests (requestMoney)', () => {
     ctx.approval.allowMoneyAsks('pay')
     const seen = vi.fn()
     ctx.on('approval/request', (req) => { seen(req.money); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-    const { agent, session } = sessionAgent(ctx, 'sess-money-never')
+    const { agent, session } = sessionAgent(ctx)
     await expect(ctx.approval.requestMoney({ agent, toolName: 'pay', reason: '¥2,000' })).resolves.toBe('allowed-once')
     expect(seen).toHaveBeenCalledWith(true)
     expect(session.snapshotEvents().filter(e => e.type === 'approval/asked')).toHaveLength(1)
@@ -551,7 +551,7 @@ describe('money requests (requestMoney)', () => {
     ctx.approval.allowMoneyAsks('pay')
     const consulted = vi.fn()
     ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-    const { agent } = sessionAgent(ctx, 'sess-money-other')
+    const { agent } = sessionAgent(ctx)
     await expect(ctx.approval.request({ agent, toolName: 'pay' })).resolves.toBe('rejected')
     await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
     expect(consulted).not.toHaveBeenCalled()
@@ -563,7 +563,7 @@ describe('money requests (requestMoney)', () => {
     ctx.approval.allowMoneyAsks('pay')
     const consulted = vi.fn()
     ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-    const { agent } = sessionAgent(ctx, 'sess-money-forged')
+    const { agent } = sessionAgent(ctx)
     await expect(ctx.approval.request({ agent, toolName: 'pay', money: true })).rejects.toThrow(/requestMoney/)
     await expect(ctx.approval.requestMoney({ agent, toolName: 'pay', money: true })).rejects.toThrow(/allowMoneyAsks/)
     await expect(ctx.approval.requestMoney({ agent, toolName: 'bash' })).rejects.toThrow(/allowMoneyAsks/)
@@ -576,7 +576,7 @@ describe('money requests (requestMoney)', () => {
     const first = ctx.approval.allowMoneyAsks('pay')
     const second = ctx.approval.allowMoneyAsks('pay')
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
-    const { agent } = sessionAgent(ctx, 'sess-money-dispose')
+    const { agent } = sessionAgent(ctx)
     first()
     first()
     await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).resolves.toBe('allowed-once')
@@ -588,7 +588,7 @@ describe('money requests (requestMoney)', () => {
     const ctx = await context()
     await ctx.plugin(ApprovalService, { policy: 'never' })
     ctx.approval.allowMoneyAsks('pay')
-    const { agent } = sessionAgent(ctx, 'sess-money-closed')
+    const { agent } = sessionAgent(ctx)
     await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).resolves.toBe('unavailable')
     const stop = new AbortController()
     ctx.on('approval/request', () => new Promise<ApprovalOutcome>(() => {}))
@@ -601,7 +601,7 @@ describe('money requests (requestMoney)', () => {
     const ctx = await context()
     await ctx.plugin(ApprovalService, { policy: 'never' })
     ctx.approval.allowMoneyAsks('pay')
-    const session = ctx.sessions.create(SessionId('sess-money-idle'))
-    await expect(ctx.approval.requestMoney({ agent: { id: 'x', session } as unknown as Agent, toolName: 'pay' })).rejects.toThrow(/outside an open turn/)
+    const { agent } = fakeAgent(ctx, [])
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).rejects.toThrow(/outside an open turn/)
   })
 })
