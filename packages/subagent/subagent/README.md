@@ -77,7 +77,7 @@ The root is always `lead`. A descendant's full name is the slash-separated path 
 
 In-process spawn accepts an independent `agentPreset`; fork and external backends reject this option. Without a selection, a local child joins the parent's current preset revision. An explicit id mounts the currently available revision, even when that id matches the parent's. Configure model choices through [`dsh-tool-subagent`](../tool-subagent/README.md#selecting-a-child-preset) and persona and tools in the [preset composition](../../preset/agent-preset-registry/README.md). Cold resume preserves persona and tool restrictions recorded in historical child descriptors.
 
-Child `toolFilter` accepts the `allow` and `deny` name lists declared by `SubagentToolRestriction`. Continuable descriptors persist these lists and reapply them on cold resume. The descriptor reader refuses other filter keys; the tools registry's `futureDeny` field is outside this child-composition API.
+Child `toolFilter` accepts the `allow` and `deny` name lists declared by `SubagentToolRestriction`. A local activation may declare one in its `SubagentActivationSpec`; the runtime applies it to the child's own scope before the first request and records the same lists in the continuable descriptor. Continuable descriptors persist these lists and reapply them on cold resume. A provider that runs its child outside this process rejects a declared restriction with `UNSUPPORTED_CAPABILITY`. The descriptor reader refuses other filter keys; the tools registry's `futureDeny` field is outside this child-composition API.
 
 ### Messaging, interrupting, and discovering
 

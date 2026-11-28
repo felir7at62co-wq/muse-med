@@ -12,6 +12,7 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
+import type { SubagentToolRestriction } from './descriptor.ts'
 
 /** Identifies one subagent residency epoch across its lifecycle event pair. */
 export type SubagentRunId = Branded<'SubagentRunId'>
@@ -43,6 +44,13 @@ export interface SubagentActivationSpec extends Omit<SubagentStartRequest, 'labe
   readonly signal: AbortSignal
   /** Parent delivery notifies the model; caller delivery only returns the result. Local children always enter the parent catalog. */
   readonly delivery: 'parent' | 'caller'
+  /**
+   * Tool names hidden from this child, applied to the child's own scope before
+   * its first request and recorded in the continuable descriptor so a cold
+   * resume restores the same surface. Only a local backend can enforce it: an
+   * out-of-process backend runs its own runtime and rejects the request.
+   */
+  readonly toolFilter?: SubagentToolRestriction
 }
 
 /** A managed execution; disposal addresses this exact activation, never a later resume. */

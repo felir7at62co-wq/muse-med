@@ -6200,6 +6200,16 @@ export interface Config extends PresetSelectionConfig {
    * the current Host subagent depth setting (default `1`) at each delegation.
    */
   maxDepth?: number | 'provider-managed'
+  /**
+   * Registered tool names every child must not see, whatever composition it
+   * inherits. Each dispatch hides them in the child's own scope before its
+   * first request and records the list in the child descriptor, so a cold
+   * resume restores the same surface. Requires an in-process provider; a name
+   * that no registered tool provides fails that delegation instead of
+   * silently doing nothing. The tool layer only removes tools: prohibitions
+   * stated in free text still belong in the delegated task prompt.
+   */
+  denyTools?: string[] | undefined
 }
 
 /** Optional default and model-selectable preset ids for a spawn tool. */

@@ -52,6 +52,7 @@ kind: "package-reference"
 | `agentPreset` | — | 独立子级 preset 的默认 id；要求进程内 spawn |
 | `allowedAgentPresets` | — | 非空 preset-id 白名单，作为模型可选的 `agent_preset` 枚举；与 `agentPreset` 同时配置时必须包含后者 |
 | `maxDepth` | Host 设置（`1`） | 绝对委派深度上限（`0` 禁止委派）；`'provider-managed'` 不向进程外提供方发送上限 |
+| `denyTools` | — | 每个子级都不可见的已注册工具名（非空）；作用于子级自身作用域并记入其描述符。要求进程内提供方 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-subagent)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
@@ -62,6 +63,8 @@ kind: "package-reference"
 所有后端都由运行时自动递送完成通知，前提是子任务结束时调用方 Agent 仍在线。通知包含最终回答，除非子任务在结束前刚向该 Agent 发过消息。本地 Spawn 和 Fork 子任务还可以发送消息，在活跃期间通过 `send_message` 接受更多工作，或在结束后恢复。Codex、Claude Code、ACP 与 DSH SDK 后端不接受后续消息。
 
 `maxDepth` 限制递归深度（`0` 禁止委派）；省略时，每次委派读取 Host 当前的 `subagent.maxDepth` 设置，初始值为 `1`。数值深度要求提供方具备 `depthLimit` 能力；`'provider-managed'` 把预算留给进程外提供方。工具在达到上限时仍然可见；每次尝试启动都会检查调用 agent 的当前深度，被拒绝时返回出错的工具结果。
+
+设置 `denyTools` 可让每个子级都看不到指定的已注册工具，无论它继承什么组合。每次派发都会在子级的首次请求前于其自身作用域中隐藏这些名称，并把列表记入子级描述符，因此冷恢复会还原同一工具集合。该选项要求进程内提供方；没有任何已注册工具提供的名称会让那次委派失败，而不是静默不生效。工具层只移除工具本身：以自由文本表达的禁令仍应写进委派任务提示。
 
 <a id="selecting-a-child-preset"></a>
 ### 选择子级 preset

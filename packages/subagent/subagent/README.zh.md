@@ -77,7 +77,7 @@ kind: "package-reference"
 
 进程内 spawn 接受独立的 `agentPreset`；fork 与外部后端拒绝此选项。省略选择时，本地子级加入父方当前的 preset 代际。显式 id 挂载当前可用代际，即使该 id 与父方相同。通过 [`dsh-tool-subagent`](../tool-subagent/README.zh.md#selecting-a-child-preset) 配置模型可选项，并在 [preset 组装](../../preset/agent-preset-registry/README.zh.md)中配置 persona 与工具。冷恢复保留历史子级 descriptor 记录的 persona 和工具限制。
 
-子级 `toolFilter` 接受 `SubagentToolRestriction` 声明的 `allow` 与 `deny` 名称列表。可继续描述符持久化这些列表，并在冷恢复时重新应用。描述符读取器拒绝其他过滤键；工具注册表的 `futureDeny` 字段不属于此子级组合 API。
+子级 `toolFilter` 接受 `SubagentToolRestriction` 声明的 `allow` 与 `deny` 名称列表。本地 activation 可在其 `SubagentActivationSpec` 中声明该限制；运行时在首次请求前将其应用到子级自身作用域，并把同一列表记入可继续描述符。可继续描述符持久化这些列表，并在冷恢复时重新应用。子级运行在本进程之外的提供方会以 `UNSUPPORTED_CAPABILITY` 拒绝已声明的限制。描述符读取器拒绝其他过滤键；工具注册表的 `futureDeny` 字段不属于此子级组合 API。
 
 ### 消息、中断与发现
 
