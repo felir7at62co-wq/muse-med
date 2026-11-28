@@ -19,6 +19,12 @@ afterEach(async () => {
 })
 
 const MIB = 1024 * 1024
+/** A file the classifier refuses: `kind` is null and `reason` says why. Typed so the checks below stay safe. */
+function refused(name: string, says: string): void {
+  const found = classifyShellFile(name)
+  expect(found.kind, name).toBeNull()
+  expect(found.kind === null ? found.reason : '').toContain(says)
+}
 const md5 = (text: string | Buffer) => createHash('md5').update(text).digest('hex')
 const file = (id: number, name: string, extra: object = {}): MuseShellFile =>
   ({ id, name, resource_type: 'final', episode: null, bytes: null, md5: null, status: 'ready', ...extra })
@@ -101,19 +107,32 @@ it('names a file\'s kind and episode from its path, and says why one is not sent
   expect(classifyShellFile('EP03_1080P.mp4')).toEqual({ kind: 'final', episode: 3 })
   expect(classifyShellFile('雨夜01_4K.mp4')).toEqual({ kind: 'final', episode: 1 })
   expect(classifyShellFile('第3集-1080x1920-v2.mp4')).toEqual({ kind: 'final', episode: 3 })
+  expect(classifyShellFile('第3集-60帧.mp4')).toEqual({ kind: 'final', episode: 3 })
+  expect(classifyShellFile('第3集-20261128.mp4')).toEqual({ kind: 'final', episode: 3 })
   expect(classifyShellFile('高光-第2集.mp4')).toEqual({ kind: 'highlight_moment', episode: 2 })
   // A resolution or a version is not an episode: a final without one is not sent rather than filed under 1080.
-  expect(classifyShellFile('雨夜1080p.mp4')).toEqual({ kind: null, reason: expect.stringContaining('集数') })
-  expect(classifyShellFile('雨夜-V2.mp4')).toEqual({ kind: null, reason: expect.stringContaining('集数') })
-  expect(classifyShellFile('第1集 第2集.mp4')).toEqual({ kind: null, reason: expect.stringContaining('集数') })
+  refused('雨夜1080p.mp4', '集数')
+  refused('雨夜-V2.mp4', '集数')
+  refused('第1集 第2集.mp4', '集数')
+  // A date is not an episode, however it is written.
+  refused('雨夜2026-11-28.mp4', '集数')
+  refused('雨夜2026.11.28.mp4', '集数')
+  refused('雨夜20261128.mp4', '集数')
+  refused('雨夜2026年11月28日.mp4', '集数')
+  // A frame rate is not an episode either, however it is written.
+  refused('雨夜-60fps.mp4', '集数')
+  refused('雨夜60 fps.mp4', '集数')
+  refused('雨夜-60帧.mp4', '集数')
+  // A frame rate beside a written episode leaves the episode alone.
+  expect(classifyShellFile('雨夜60帧 第3集.mp4')).toEqual({ kind: 'final', episode: 3 })
   expect(classifyShellFile('全集剧本.docx')).toEqual({ kind: 'script', episode: null })
   expect(classifyShellFile('第5集.srt')).toEqual({ kind: 'subtitle', episode: 5 })
   expect(classifyShellFile('主角.jpg')).toEqual({ kind: 'lead', episode: null })
   expect(classifyShellFile(join('海报', '封面1.webp'))).toEqual({ kind: 'poster', episode: null })
   // A name that names no kind at all is not guessed at.
   expect(classifyShellFile('封面1.webp')).toEqual({ kind: 'poster', episode: null })
-  expect(classifyShellFile('林夏.webp')).toEqual({ kind: null, reason: expect.stringContaining('海报') })
-  expect(classifyShellFile('账号备注.txt')).toEqual({ kind: null, reason: expect.stringContaining('剧本还是字幕') })
+  refused('林夏.webp', '海报')
+  refused('账号备注.txt', '剧本还是字幕')
   expect(classifyShellFile('第2集字幕.txt')).toEqual({ kind: 'subtitle', episode: 2 })
   expect(classifyShellFile('设计稿.psd')).toEqual({ kind: null, reason: '不是能传的类型' })
 })
@@ -131,8 +150,9 @@ it('plans by default, then on one yes creates the drama once under a recorded re
   await dramaFolder(f.cwd)
   const plan = await f.call({ folder: '成片/雨夜', dry_run: true })
   expect(plan).toMatchObject({ state: 'plan', drama: { new: true, title: '雨夜', episodes: 2, type: '真人漫剧', account: 'alice' },
-    total: expect.any(String), notUploaded: [{ name: '笔记.psd', reason: '不是能传的类型' }] })
-  expect(plan.drama as object).not.toHaveProperty('group')
+    notUploaded: [{ name: '笔记.psd', reason: '不是能传的类型' }] })
+  expect(typeof plan.total).toBe('string')
+  expect(plan.drama).not.toHaveProperty('group')
   expect((plan.send as Array<{ name: string }>).map(item => item.name)).toEqual(['第1集.mp4', '02.mp4', '雨夜剧本.docx', join('海报', '主角-林夏.png')])
   expect(f.spend.ask).not.toHaveBeenCalled()
   expect(f.client.shellCreate).not.toHaveBeenCalled()
@@ -264,7 +284,66 @@ it('a file 剧壳 already holds by name and md5 in that drama is not sent again'
   // 剧壳 holds the same name with other bytes: the plan said so, and both stay in 剧壳.
   f.client.shellFiles.mockResolvedValue([file(6, '第1集.mp4', { episode: 1, md5: 'f'.repeat(32) })])
   const other = await f.call({ folder: '成片/雨夜', drama_id: '2014', dry_run: true })
-  expect(other).toMatchObject({ warnings: expect.arrayContaining([expect.stringContaining('剧壳里的 第1集.mp4 跟这边的内容不一样')]) })
+  // A warning is a sentence in the result; the checks read it as text rather than through a matcher typed as any.
+  const warnings: readonly string[] = Array.isArray(other.warnings) ? other.warnings : []
+  expect(warnings.some(warning => warning.includes('剧壳里的 第1集.mp4 跟这边的内容不一样'))).toBe(true)
+})
+
+it('moves the folder\'s record to the drama named even when 剧壳 already holds every file', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  // Sent first into 88, so the record names it.
+  await f.call({ folder: '成片/雨夜', drama_id: '88' })
+  expect((await f.record('成片/雨夜')).dramaId).toBe('88')
+  // The same files already sit in 99; nothing is sent, but the record must follow the drama the owner named.
+  f.shell.length = 0
+  f.client.shellDrama.mockResolvedValue(drama({ id: 99, title: '雨夜', group: '王龙组', writable: true }))
+  f.client.shellFiles.mockResolvedValue([
+    file(1, '第1集.mp4', { md5: md5('video-1') }), file(2, '02.mp4', { md5: md5(Buffer.alloc(5 * MIB + 10, 1)) }),
+    file(3, '雨夜剧本.docx', { resource_type: 'script', md5: md5('script') }), file(4, '主角-林夏.png', { resource_type: 'lead', md5: md5('lead') })])
+  const done = await f.call({ folder: '成片/雨夜', drama_id: '99' })
+  expect(done).toMatchObject({ state: 'ok', drama: { id: '99' }, uploaded: [], alreadyInShell: 4,
+    notes: ['这个文件夹的文件剧壳里都有了。'] })
+  const record = await f.record('成片/雨夜')
+  expect(record.dramaId).toBe('99')
+  // And the next call without drama_id stays on 99 instead of falling back to 88.
+  f.client.shellDrama.mockResolvedValue(drama({ id: 99, title: '雨夜', group: '王龙组', writable: true }))
+  expect(await f.call({ folder: '成片/雨夜' })).toMatchObject({ state: 'ok', drama: { id: '99' } })
+  expect(f.client.shellDrama).toHaveBeenLastCalledWith('99')
+  expect(folder).toBeDefined()
+})
+
+it('registers only what was read while the owner decided: a file changed in between is not registered as the new one', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  // The file grows while the card waits. The bytes read for the upload are the old ones, so the registration must not claim
+  // the new file's name and md5 for them.
+  f.spend.ask.mockImplementationOnce(async () => {
+    await writeFile(join(folder, '雨夜剧本.docx'), 'script-and-a-few-more-pages')
+    return { go: true }
+  })
+  const done = await f.call({ folder: '成片/雨夜' })
+  expect(done).toMatchObject({ state: 'partial', failed: [{ name: '雨夜剧本.docx' }] })
+  expect((done.failed as Array<{ reason: string }>)[0]?.reason).toContain('文件在上传途中被改过')
+  expect(f.client.shellRegister.mock.calls.every(([, body]) => body.file_name !== '雨夜剧本.docx')).toBe(true)
+  // The record does not claim it either, so a later call sends the new content.
+  expect(Object.keys((await f.record('成片/雨夜')).files)).not.toContain('雨夜剧本.docx')
+  expect((await f.call({ folder: '成片/雨夜' })).uploaded).toEqual([expect.objectContaining({ name: '雨夜剧本.docx' })])
+})
+
+it('writes into a drama it created even though 剧壳 reports can_manage false and no group for it', async () => {
+  const f = await fixture()
+  await dramaFolder(f.cwd)
+  // 剧壳's own answer for a drama just created: no group, no can_manage.
+  f.client.shellCreate.mockImplementation(async (requestId, body) => ({ request_id: requestId, created: true,
+    drama: drama({ title: body.title, episodes: body.episode_count, can_manage: false, group: null }) }))
+  f.client.shellDrama.mockRejectedValue(new MuseConnectorError('unavailable'))
+  const done = await f.call({ folder: '成片/雨夜' })
+  // The gateway said writable, so can_manage false does not stop the upload: every file is sent.
+  expect(done).toMatchObject({ state: 'ok', drama: { id: '88', title: '雨夜' } })
+  expect((done.uploaded as Array<{ name: string }>).map(item => item.name)).toEqual(['第1集.mp4', '02.mp4', '雨夜剧本.docx', join('海报', '主角-林夏.png')])
+  expect(f.client.shellPresign).toHaveBeenCalled()
+  expect(f.spend.ask).toHaveBeenCalledTimes(1)
 })
 
 it('a create whose outcome is unknown stops without creating again until the person names the drama or asks for a new one', async () => {

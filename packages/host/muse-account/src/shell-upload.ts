@@ -137,14 +137,19 @@ class NoAnswer extends Error {}
 
 const CHINESE_DIGITS: Readonly<Record<string, number>> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 const CHINESE_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1000 }
+/** A run of Chinese numerals (十二, 二十, 一百零五); Arabic digits never reach it. */
 function chineseNumber(text: string): number {
-  let total = 0, digit = 0
+  let total = 0, digit = 0, seen = false
   for (const char of text) {
     const unit = CHINESE_UNITS[char]
-    if (unit === undefined) digit = CHINESE_DIGITS[char] ?? 0
-    else { total += (digit || 1) * unit; digit = 0 }
+    if (unit === undefined) {
+      const value = CHINESE_DIGITS[char]
+      if (value === undefined) return Number.NaN
+      digit = value
+    } else { total += (digit || 1) * unit; digit = 0 }
+    seen = true
   }
-  return total + digit
+  return seen ? total + digit : Number.NaN
 }
 const episodeNumber = (text: string): number | null => {
   const value = /^\d+$/u.test(text) ? Number(text) : chineseNumber(text)
@@ -157,13 +162,21 @@ const MARKED = [
   /(?<![a-z])(?:episode|ep|e)\s*[._-]?\s*(\d{1,4})(?!\d)/iu,
   /(?<!\d)(\d{1,4})\s*[集话話]/u,
 ]
-// Numbers a video name carries that are not its episode: resolution, version, codec, frame rate and date.
-const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[kK]|\\d{3,4}\\s*[xX×*]\\s*\\d{3,4}|\\d{2,3}\\s*fps'
-  + '|[vV]\\s*\\d{1,3}|[hHxX]\\.?26[45]|(?:19|20)\\d{2}[-._]?\\d{1,2}[-._]?\\d{1,2})(?![A-Za-z0-9])', 'gu')
+// A date a video name carries: 2026-11-28, 2026.11.28, 2026_11_28, 2026年11月28日, 20261128, or the year alone.
+// Matched whole and before anything else, because its parts would otherwise read as an episode.
+const DATE = new RegExp('(?<!\\d)(?:19|20)\\d{2}(?:\\s*[-._年]\\s*(?:0?[1-9]|1[0-2])'
+  + '(?:\\s*[-._月]\\s*(?:0?[1-9]|[12]\\d|3[01])\\s*日?)?|(?:0[1-9]|1[0-2])(?:[01]\\d|3[01])|\\d{4})?(?!\\d)', 'gu')
+// Numbers a video name carries that are not its episode: resolution, version, codec and frame rate.
+const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[kK]|\\d{3,4}\\s*[xX×*]\\s*\\d{3,4}'
+  // A frame rate is written 60fps, 60 fps, 60帧, 60 帧 or 60帧/秒.
+  + '|\\d{2,3}\\s*[-_.]?\\s*(?:fps|帧(?:[/／]秒)?)'
+  + '|[vV]\\s*\\d{1,3}|[hHxX]\\.?26[45])' + '(?![A-Za-z0-9])', 'gu')
 
 // An episode named outright; with `loose`, also the one number left once resolution, version and date are taken out.
 // A name that names two different episodes (a file of two episodes joined) names none.
 function episodeOf(stem: string, loose: boolean): number | null {
+  // A date is removed first: 「2026-11-28」 would otherwise read as its last number.
+  const dated = stem.replace(DATE, ' ').replace(NOT_EPISODE, ' ')
   for (const pattern of MARKED) {
     const named = new Set([...stem.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
       .map(match => episodeNumber(match[1] ?? '')).filter(episode => episode !== null))
@@ -171,8 +184,9 @@ function episodeOf(stem: string, loose: boolean): number | null {
     if (named.size === 1) return [...named][0] ?? null
   }
   if (!loose) return null
-  const numbers = stem.replace(NOT_EPISODE, ' ').match(/\d+/gu) ?? []
-  return numbers.length === 1 ? episodeNumber(numbers[0] ?? '') : null
+  const numbers = dated.match(/\d+/gu) ?? []
+  const only = numbers.length === 1 ? numbers[0] : undefined
+  return only === undefined ? null : episodeNumber(only)
 }
 
 /**
@@ -648,8 +662,18 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           target.notes.push(`剧名以剧壳里的为准：《${target.drama.title}》；title 只在新建时用。`)
         const plan = await planFiles(target, record, items, signal)
         const view = planView(target, plan, skipped, me.name)
-        if (target.kind === 'existing' && plan.send.length === 0)
-          return { state: 'ok', drama: { id: target.id, title: target.drama.title, group: target.drama.group }, uploaded: [], alreadyInShell: plan.held.length, notes: ['这个文件夹的文件剧壳里都有了。'] }
+        // Nothing to send: the folder's record still moves to this drama, so the next call does not fall back to an older one.
+        if (target.kind === 'existing' && plan.send.length === 0) {
+          const notes = ['这个文件夹的文件剧壳里都有了。']
+          if (target.rebind) {
+            record.dramaId = target.id
+            record.create = null
+            try { await writeRecord(folder, record) }
+            catch (_error) { notes.push(`上传记录写不进这个文件夹，记录还指着别的剧；以后调时请带 drama_id: "${target.id}"。`) }
+          }
+          return { state: 'ok', drama: { id: target.id, title: target.drama.title, group: target.drama.group }, uploaded: [],
+            alreadyInShell: plan.held.length, ...target.notes.length > 0 ? { changes: target.notes } : {}, notes }
+        }
         const recordable = await canWrite(folder)
         if (args.dry_run === true) {
           const warnings = [...plan.warnings, ...recordable ? [] : ['文件夹不能写，记不下上传进度：要先换到能写的文件夹才能传。']]
