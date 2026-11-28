@@ -2,13 +2,14 @@
  * Drama ad spend (剧目消耗) over a period, built from the gateway's per-day nexus answers.
  *
  * Days are Beijing dates. Today and yesterday are always asked of the gateway, which keeps its own short cache; an
- * earlier day is kept on disk for `settledTtlMs` (spend numbers only, no token) and then asked again, and when the
+ * earlier day is kept on disk for `settledTtlMs` (spend numbers only, no token), in a folder of the signed-in account,
+ * and then asked again, and when the
  * new answer differs the earlier copy moves to `superseded/` instead of being overwritten. One query asks the gateway
  * for at most `fetchDaysPerQuery` days and stops at the first refusal: an expired or missing connection, or the
  * gateway's rate limit, ends the reads and the days not read are reported as such.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { MuseConnectorError, type MuseConnectorClient, type MuseNexusDay } from './connectors.ts'
@@ -35,8 +36,10 @@ type Row = MuseNexusDay['rows'][number]
 
 /** Where settled days are kept and how far one query reads. */
 export interface NexusSpendOptions {
-  /** Private directory for cached settled days. */
+  /** Private directory for cached settled days; each signed-in account gets a folder of its own inside it. */
   readonly directory: string
+  /** The signed-in account's private identifier, or null when nobody is signed in. */
+  readonly account: () => Promise<string | null>
   /** How long a cached settled day is used before the gateway is asked again. */
   readonly settledTtlMs: number
   /** Most days one query asks the gateway for. */
@@ -115,6 +118,9 @@ export class MuseNexusSpend {
    * @throws MuseConnectorError when not even the first day could be read.
    */
   async query(query: NexusQuery): Promise<NexusAnswer> {
+    const account = await this.options.account()
+    if (account === null) throw new MuseConnectorError('sign-in-required')
+    const folder = await this.accountFolder(account)
     const now = this.now()
     const today = beijingDay(now)
     if (!DAY.test(query.from) || !DAY.test(query.to) || query.from > query.to || query.to > today || span(query.from, query.to) > 92) throw new MuseConnectorError('invalid-input')
@@ -124,7 +130,7 @@ export class MuseNexusSpend {
     let asked = 0
     for (let date = query.from; date <= query.to; date = shiftDay(date, 1)) {
       const recent = date >= shiftDay(today, -1)
-      const cached = recent ? undefined : await this.cached(date)
+      const cached = recent ? undefined : await this.cached(folder, date)
       if (cached !== undefined && now - cached.fetchedAt < this.options.settledTtlMs) { days.push(cached); continue }
       if (stopped !== undefined || asked >= this.options.fetchDaysPerQuery) { notRead.push(date); continue }
       asked += 1
@@ -132,7 +138,7 @@ export class MuseNexusSpend {
         const answer = await this.client.nexusDay(date)
         const day: Day = { day: date, fetchedAt: instantOf(answer.fetched_at, now), intraday: answer.intraday,
           check: answer.summary?.matches === true ? 'match' : answer.summary?.matches === false ? 'mismatch' : 'unknown', rows: answer.rows }
-        if (!recent && !day.intraday) await this.store(day, cached)
+        if (!recent && !day.intraday) await this.store(folder, day, cached)
         days.push(day)
       } catch (error) {
         if (!(error instanceof MuseConnectorError) || days.length === 0 && ['sign-in-required', 'not-connected', 'expired', 'not-configured'].includes(error.code)) throw error
@@ -144,9 +150,27 @@ export class MuseNexusSpend {
     return summarize(days, query, { today, notRead, stopped: stopped?.code ?? null })
   }
 
-  private async cached(date: string): Promise<Day | undefined> {
+  /**
+   * Remove every cached day of every account, such as when the signed-in account changes.
+   * @returns Completion after the cache directory is gone.
+   */
+  async clear(): Promise<void> {
+    await rm(this.options.directory, { recursive: true, force: true })
+  }
+
+  // This account's folder; folders of other accounts are removed first, so one person never reads another's days.
+  private async accountFolder(account: string): Promise<string> {
+    const name = createHash('sha256').update(account).digest('hex').slice(0, 24)
+    let entries: string[] = []
+    try { entries = await readdir(this.options.directory) }
+    catch (_error) { /* No cache yet. */ }
+    for (const entry of entries) if (entry !== name) await rm(join(this.options.directory, entry), { recursive: true, force: true })
+    return join(this.options.directory, name)
+  }
+
+  private async cached(folder: string, date: string): Promise<Day | undefined> {
     try {
-      const value = JSON.parse(gunzipSync(await readFile(join(this.options.directory, 'days', `${date}.json.gz`))).toString('utf8')) as Day
+      const value = JSON.parse(gunzipSync(await readFile(join(folder, 'days', `${date}.json.gz`))).toString('utf8')) as Day
       return value.day === date && Array.isArray(value.rows) && typeof value.fetchedAt === 'number' ? value : undefined
     } catch (_error) {
       // A missing or damaged day is asked of the gateway again.
@@ -154,11 +178,11 @@ export class MuseNexusSpend {
     }
   }
 
-  private async store(day: Day, before: Day | undefined): Promise<void> {
-    const folder = join(this.options.directory, 'days')
+  private async store(root: string, day: Day, before: Day | undefined): Promise<void> {
+    const folder = join(root, 'days')
     await mkdir(folder, { recursive: true, mode: 0o700 })
     if (before !== undefined && digest(before.rows) !== digest(day.rows)) {
-      const kept = join(this.options.directory, 'superseded')
+      const kept = join(root, 'superseded')
       await mkdir(kept, { recursive: true, mode: 0o700 })
       await rename(join(folder, `${day.day}.json.gz`), join(kept, `${day.day}.${before.fetchedAt}.json.gz`))
     }

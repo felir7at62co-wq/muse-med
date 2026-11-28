@@ -72,7 +72,9 @@ it('builds a period from gateway days, keeps settled days on disk and moves a co
   }
   const nexusDay = vi.fn(async (date: string) => day(date, days[date] ?? []))
   let clock = NOW
-  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 31, now: () => clock })
+  let who: string | null = 'alice'
+  const spend = new MuseNexusSpend({ nexusDay },
+    { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 31, account: async () => who, now: () => clock })
   const answer = await spend.query({ from: '2026-11-21', to: '2026-11-27', limit: 20 })
   expect(nexusDay).toHaveBeenCalledTimes(7)
   expect(answer.totals).toEqual({ yuan: 365, shown: 365, dramas: 3 })
@@ -90,13 +92,24 @@ it('builds a period from gateway days, keeps settled days on disk and moves a co
   clock = NOW + 86_400_000 + 1
   days['2026-11-25'] = [row('烟火里见真心', [120, 0, 20, 0, 0])]
   await spend.query({ from: '2026-11-25', to: '2026-11-25', limit: 5 })
-  expect(await readdir(join(directory, 'superseded'))).toEqual([`2026-11-25.${NOW}.json.gz`])
+  const [folder] = await readdir(directory)
+  expect(await readdir(join(directory, folder!, 'superseded'))).toEqual([`2026-11-25.${NOW}.json.gz`])
+  // Another account never reads alice's days: her folder is removed and the gateway is asked again.
+  const asked = nexusDay.mock.calls.length
+  who = 'bob'
+  await spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })
+  expect(nexusDay.mock.calls.length).toBe(asked + 1)
+  expect((await readdir(directory)).includes(folder!)).toBe(false)
+  who = null
+  await expect(spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })).rejects.toMatchObject({ code: 'sign-in-required' })
+  await spend.clear()
+  await expect(readdir(directory)).rejects.toThrow()
 })
 
 it('reads at most the configured days, and stops at an expired connection without retrying', async () => {
   const directory = await temp('muse-nexus-stop-')
   const nexusDay = vi.fn(async (date: string) => day(date, [row('甲', [1, 0, 0, 0, 0])]))
-  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 3, now: () => NOW })
+  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 3, account: async () => 'alice', now: () => NOW })
   const capped = await spend.query({ from: '2026-11-21', to: '2026-11-27', limit: 5 })
   expect(nexusDay).toHaveBeenCalledTimes(3)
   expect(capped.coverage.notRead).toEqual(['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'])
@@ -147,7 +160,7 @@ it('registers three deferred Chinese tools that name the audiences, and removes 
 it('answers spend with the period, freshness and next steps, and turns an expired connection into reconnect guidance', async () => {
   const f = await tools()
   const spend = new MuseNexusSpend({ nexusDay: async date => day(date, [row('烟火里见真心', [30, 0, 0, 0, 0.123])]) },
-    { directory: await temp('muse-nexus-tool-'), settledTtlMs: 0, fetchDaysPerQuery: 31, now: () => NOW })
+    { directory: await temp('muse-nexus-tool-'), settledTtlMs: 0, fetchDaysPerQuery: 31, account: async () => 'alice', now: () => NOW })
   f.query.mockImplementation(async query => await spend.query(query))
   const value = await f.call('drama_spend_query', { range: '7d', drama: ' 烟火 ', limit: 5 })
   expect(f.query).toHaveBeenLastCalledWith({ from: '2026-11-21', to: '2026-11-27', group: 'all', limit: 5, offset: 0, drama: '烟火' })

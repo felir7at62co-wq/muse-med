@@ -35,6 +35,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
+import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -579,7 +580,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
     ctx.effect(() => () => { client.dispose() }, 'muse-account: stop connector reads')
-    const spend = new MuseNexusSpend(client, { directory: join(accountHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs, fetchDaysPerQuery: config.nexusFetchDaysPerQuery })
+    const sessionFile = join(accountHome, 'session.json')
+    const spend = new MuseNexusSpend(client, { directory: join(accountHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs,
+      fetchDaysPerQuery: config.nexusFetchDaysPerQuery,
+      account: async () => { const session = await readMuseSession(sessionFile, baseUrl); return session === null ? null : `${baseUrl}\n${session.username}` } })
+    // A sign-in, sign-out or switch of account drops every cached day, so the next person starts empty.
+    ctx.on('muse-account/session-changed', () => { spend.clear().catch((error: unknown) => { ctx.logger.warn('Muse drama spend cache could not be cleared', error) }) })
     mountMuseConnectorTools(ctx, spend, client, {
       scriptDirectory: config.connectorScriptDirectory, maxScriptBytes: config.connectorMaxScriptBytes,
       maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs })
