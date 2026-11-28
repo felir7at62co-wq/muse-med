@@ -109,7 +109,21 @@ test('an image submit answers 202 at once, copies the URL result into our bucket
  assert.deepEqual(again.body,{job_id:first.body.job_id,request_id:'batch1-0',state:'done'});assert.equal(again.status,202);
  const conflict=await s.call('POST','/api/muse/gen/image',{body:{...body,prompt:'别的'}});
  assert.equal(conflict.status,409);assert.equal(conflict.body.code,'request_conflict');
+ // A retry that only flips the spending card or changes a label is the same job: the original receipt, never a 409.
+ for(const retry of [{...body,carded:true},{...body,project:'剧B'},{...body,purpose:'cover'},{...body,episode:4}]){
+  const same=await s.call('POST','/api/muse/gen/image',{body:retry});
+  assert.equal(same.status,202,JSON.stringify(retry));assert.deepEqual(same.body,{job_id:first.body.job_id,request_id:'batch1-0',state:'done'});
+ }
  assert.equal(s.jubian.calls.filter(c=>c.op==='images').length,1,'never sent twice');
+ // A row stored under the earlier hash (everything but request_id, carded included) still matches a retry with carded flipped.
+ const {createHash}=await import('node:crypto');const legacyBody={...body,request_id:'legacy-1'};
+ const legacyFirst=await s.call('POST','/api/muse/gen/image',{body:legacyBody});await s.settled(legacyFirst.body.job_id);
+ const canonicalJson=value=>Array.isArray(value)?'['+value.map(canonicalJson).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalJson(value[key])).join(',')+'}':JSON.stringify(value);
+ const {request_id:_omit,...withoutId}=legacyBody;const {DatabaseSync}=await import('node:sqlite');const raw=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{raw.exec('PRAGMA busy_timeout=5000');raw.prepare('UPDATE generations SET params_hash=? WHERE id=?').run(createHash('sha256').update('image\n'+canonicalJson(withoutId)).digest('hex'),legacyFirst.body.job_id);}finally{raw.close();}
+ const legacyRetry=await s.call('POST','/api/muse/gen/image',{body:{...legacyBody,carded:!legacyBody.carded}});
+ assert.equal(legacyRetry.status,202);assert.equal(legacyRetry.body.job_id,legacyFirst.body.job_id);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='images').length,2,'the legacy job ran once and its retry was not sent');
  for(const bad of [{...body,request_id:'b2',extra:1},{...body,request_id:'b3',carded:'yes'},{...body,request_id:'b4',count:5},{...body,request_id:'has space'},{...body,request_id:'b5',ratio:'5:4'},{...body,request_id:'b6',refs:['gi_'+'0'.repeat(24)]},
   {...body,request_id:'b7',purpose:'banner'},{...body,request_id:'b8',episode:0},{...body,request_id:'b9',episode:1.5},{...body,request_id:'b10',episode:'3'},{...body,request_id:'b11',episode:10001}]){
   const answer=await s.call('POST','/api/muse/gen/image',{body:bad});assert.equal(answer.status,400,JSON.stringify(bad));assert.equal(answer.body.code,'invalid_request');assert.ok(answer.body.reason);

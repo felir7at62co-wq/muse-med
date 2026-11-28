@@ -145,6 +145,8 @@ const parse=(text,fallback)=>{try{const value=JSON.parse(text);return value??fal
 const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms);timer.unref?.();signal?.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+// Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode']);
 
 function text(value,{max,required,name}){
  if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
@@ -597,11 +599,19 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   rate('submit:'+kind,session.id,60);
   const body=await readJson(req);
   const requestId=plain(body)?body.request_id:undefined;
-  const hash=sha256(kind+'\n'+canonical(plain(body)?Object.fromEntries(Object.entries(body).filter(([key])=>key!=='request_id')):body));
+  // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,
+  // episode) may differ on a retry of the same request_id; they never make it a different job.
+  const identity=fields=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
+  const hash=identity(body);
+  // Rows stored before this rule hashed everything except request_id, `carded` included; a retry still matches them with
+  // `carded` as sent, flipped or absent.
+  const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
+   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'))))):[];
+  const same=row=>row.params_hash===hash||legacy.includes(row.params_hash);
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
    const existing=store.byRequest(session.id,requestId);
-   if(existing){if(existing.params_hash!==hash)throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
+   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
   }
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,body,session,{quote:false});
@@ -613,7 +623,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
    params_json:JSON.stringify(job.params),created_at:time,started_at:time});
-  if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&existing.params_hash===hash){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
