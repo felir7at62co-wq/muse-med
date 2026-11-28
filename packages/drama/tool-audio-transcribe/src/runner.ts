@@ -770,7 +770,9 @@ export async function finishAudioTranscription(
   return portableResult(result)
 }
 
-/** One receipt's live state from a batch refresh; a failed query is reported without stopping the rest. */
+/** One receipt's live state from a batch refresh; a failed query is reported without stopping the rest.
+ * `error_code` drops the `undefined` an indexed access of an optional property adds, so the item stays assignable to
+ * the tool's schema-derived result under `exactOptionalPropertyTypes`. */
 export interface AudioRefreshItem {
   readonly receipt: string
   readonly job_id?: string
@@ -778,7 +780,7 @@ export interface AudioRefreshItem {
   readonly output_txt?: string
   readonly output_json?: string
   readonly output_srt?: string
-  readonly error_code?: AudioRunResult['error_code']
+  readonly error_code?: NonNullable<AudioRunResult['error_code']>
   readonly error?: string
 }
 

@@ -9,7 +9,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
-import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult } from '../src/runner.ts'
+import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
   startAudioTranscription: vi.fn(async () => ({ status: 'processing', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
@@ -231,7 +231,7 @@ it('rejects incomplete and unsupported tool JSON before starting or querying a j
 
 it('refreshes a list of receipts in one read-only call and summarizes it', async () => {
   const { call } = await fixture()
-  const refreshed = { items: [
+  const refreshed: AudioRefreshResult = { items: [
     { receipt: 'project/transcript/jobs/ep1-v1.json', job_id: 'a', status: 'complete',
       output_txt: 'project/transcript/raw/ep1-v1.txt' },
     { receipt: 'project/transcript/jobs/ep2-v1.json', job_id: 'b', status: 'processing' },
