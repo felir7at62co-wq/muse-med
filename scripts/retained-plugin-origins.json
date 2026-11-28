@@ -252,7 +252,9 @@
       "repository": "https://github.com/felir7at62co-wq/dsh-visualize",
       "commit": "cf6b3a3f5a3f02b83a380890a5b672a350715344",
       "sha256": "296aeb1cb837617cb8eda69595498dfbf902835100d3fbb9f2b8d3db072eb341",
-      "license": "BSD-3-Clause"
+      "upstreamText": "scripts/fixtures/retained-plugin-origins/dsh-visualize/tests/style.spec.ts.upstream.txt",
+      "license": "BSD-3-Clause",
+      "licenseFile": "third_party/plugins/dsh-visualize/LICENSE"
     },
     {
       "path": "third_party/plugins/dsh-visualize/tests/tool.spec.ts",

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/README.md
 /community-plugin-source-and-builds:
-  en: 0305d3507044bc2e
-  zh: 1d7f7fd90f335a1c
+  en: 0ed1821566cd541e
+  zh: d14d102b1af6f38a
 /community-plugin-source-and-builds/build:
   en: 809a3090e8371c9c
   zh: 1901554b5b24dbdd
