@@ -338,15 +338,19 @@ def _non_speech_kind(line: str) -> str | None:
 
 
 def _direction_speaker(line: str, characters: set[str]) -> str | None:
-    """Read a terminal delivery cue with an explicit subject and no spoken payload."""
+    """Read a terminal delivery cue in the last clause with no spoken payload.
+
+    Semicolons separate clauses, so only the last clause may name the speaker
+    and carry the cue; any earlier clause with a speech hint stays pending.
+    """
     direction = re.fullmatch(r"(?:[△▲]\s*|(?:动作|画面)[：:]\s*)([^：:“”‘’\"'「」『』]+)", line.strip())
     if direction is None:
         return None
     body = SILENT_IDIOM.sub("", direction.group(1))
     if AMBIGUOUS_ANNOTATION.search(body) or re.search(r"[（）()]", body):
         return None
-    sentences = re.split(r"[。.!！?？]", body.rstrip("。.!！?？"))
-    sentence = sentences[-1]
+    sentences = re.split(r"[。.!！?？；;]", body.rstrip("。.!！?？；;"))
+    sentence = sentences[-1].strip()
     names = sorted((name for name in characters if name), key=len, reverse=True)
     speaker = next((name for name in names if sentence.startswith(name)), None)
     if speaker is None:

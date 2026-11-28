@@ -211,6 +211,27 @@ class CoverageTests(unittest.TestCase):
         rows = classify_source_lines("人物：江屹\n心声：我不能走。\n江屹：我来了。")
         self.assertEqual([row["kind"] for row in rows], ["scene", "os", "dialogue"])
 
+    def test_semicolon_clause_shout_belongs_to_the_next_same_speaker(self):
+        for direction in ("▲刘福贵把水桶放下；沈天赐急了，喊道。",
+                          "▲刘福贵把水桶放下;沈天赐转身说道。"):
+            with self.subTest(direction=direction):
+                rows = classify_source_lines("人物：沈天赐、刘福贵\n" + direction + "\n沈天赐：不是说两趟吗？")
+                self.assertEqual([row["kind"] for row in rows], ["scene", "action", "dialogue"])
+                self.assertEqual(rows[1]["source_text"], direction)
+
+    def test_semicolon_clause_cue_keeps_conservative_rejections(self):
+        for direction, following in (
+                ("▲刘福贵把水桶放下；沈天赐喊道。", "刘福贵：不是说两趟吗？"),
+                ("▲刘福贵把水桶放下；沈天赐喊道。", "沈天赐 VO：不是说两趟吗？"),
+                ("▲刘福贵把水桶放下；沈天赐喊道。", "12-2 院子 日 外\n沈天赐：不是说两趟吗？"),
+                ("▲刘福贵低声说出秘密；沈天赐喊道。", "沈天赐：不是说两趟吗？"),
+                ("▲刘福贵把水桶放下；他喊道。", "沈天赐：不是说两趟吗？"),
+                ("▲刘福贵把水桶放下；沈天赐说“快走”。", "沈天赐：不是说两趟吗？"),
+                ("▲刘福贵把水桶放下；沈天赐：喊道。", "沈天赐：不是说两趟吗？")):
+            with self.subTest(direction=direction, following=following):
+                rows = classify_source_lines("人物：沈天赐、刘福贵\n" + direction + "\n" + following)
+                self.assertIsNone(rows[1]["kind"])
+
     def test_real_cli_classification_audit_accept_gate_preserve_source(self):
         source = ("第03集\n3-1 办公室 日 内\n人物：小林\n"
                   "▲门牌上写着一行字：\n【事务部·主管】\n小林：新职位。")
@@ -358,6 +379,12 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(paid_ready(self.root, ["14"], episode_only=True)["status"], "passed")
         self.assertEqual((self.root / "episodes/14.txt").read_bytes(), original)
         self.assertEqual(accepted["episodes"]["14"]["speech_count"], 1)
+
+    def test_semicolon_delivery_direction_does_not_block_a_complete_episode(self):
+        self.direction_episode("▲刘福贵把水桶放下；沈天赐急了，冲刘福贵喊道。")
+        accepted = write_pass_records(self.root, ["14"], episode_only=True)
+        self.assertEqual(accepted["accept_status"], "passed", accepted["episodes"]["14"]["reasons"])
+        self.assertEqual(paid_ready(self.root, ["14"], episode_only=True)["status"], "passed")
 
     def test_context_does_not_hide_payload_or_guess_different_speakers(self):
         for direction, following in (
