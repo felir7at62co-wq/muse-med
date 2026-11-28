@@ -21,6 +21,11 @@ What was changed (2026-11-27)
                   system fonts are used.
   src/media/clipPreview.ts   a source the card's host can make previews for (window.museClipPreview) is fetched from the
                   host's routes instead of /api/filmstrip and /api/waveform; isPreviewable accepts it. Nothing else changed.
+
+What was changed (2026-11-28)
+  src/components/timeline/timelineUtil.ts   HEADER_W, the width of the track-head column, is 16 instead of 212: the card
+                  hides the track heads, so the column is a margin and the clips get the room. Every position of the timeline
+                  reads this constant, so the ruler, the playhead and pointer positions stay in line.
   stubs/          small Muse files that stand in for upstream modules the card does not use. The build
                   (integrations/muse-cut/card/build.mjs) points these imports at them instead of the upstream files:
   src/audio/recorder

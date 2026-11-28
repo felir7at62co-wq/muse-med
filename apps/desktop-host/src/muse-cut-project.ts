@@ -10,8 +10,8 @@
  * @module
  */
 import { lstat, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
-import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
 import { isStopOrTimeout, runMedia, type RunBounds } from './muse-cut-run.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
@@ -56,6 +56,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The id of a segment as the card makes it: `seg:` and the id of its first shot. */
 export const SEGMENT_ID = /^seg:[\w:-]{1,64}$/u
 const pad = (episode: number): string => String(episode).padStart(2, '0')
+
+/**
+ * Resolve a project folder and keep it inside the workspace of the session.
+ * @param workspace - The working directory of the session.
+ * @param project - The folder the card was made for; the workspace itself when not given.
+ * @returns The real absolute path of the project.
+ * @throws When the folder is outside the workspace or is not a folder.
+ */
+export async function projectIn(workspace: string, project: string | undefined): Promise<string> {
+  const root = await realpath(workspace)
+  const target = await realpath(resolve(workspace, project ?? '.'))
+  const inside = relative(root, target)
+  if (inside.startsWith('..') || isAbsolute(inside)) throw new Error('这个项目文件夹在会话的工作区之外')
+  if (!(await stat(target)).isDirectory()) throw new Error('项目路径不是文件夹')
+  return target
+}
 
 /** The folder the card keeps its files for one episode in. */
 export function cutDirectory(project: string, episode: number): string {
@@ -210,6 +226,20 @@ export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
 }
 
 /**
+ * One instruction of the concat list ffmpeg reads with `-safe 0`.
+ *
+ * The list has one instruction per line, so a path holding CR, LF or NUL cannot be written as one and is refused: a folder name with a
+ * newline in it would add a `file '…'` instruction of its own, and the join would read a file the card never named.
+ * @param path - A path of a shot video.
+ * @returns The instruction, `file '…'`.
+ * @throws When the path holds CR, LF or NUL.
+ */
+export function concatInstruction(path: string): string {
+  if (/[\r\n\0]/u.test(path)) throw new Error('剪辑的来源文件名里有换行或 NUL，没法拼成一条视频')
+  return `file '${path.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`
+}
+
+/**
  * Join the shot videos of an episode into the clean picture the card cuts: one file, their own sound, no burned subtitles.
  * It is made once and again only when a shot video is newer. ffmpeg writes it, and reads the list of the videos, in a new folder of
  * the host's own; it reads only mp4 or mov files from the disk, and the finished file is moved into the project.
@@ -221,6 +251,8 @@ export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
  * @throws {MediaRunError} When ffmpeg fails, is stopped or takes too long.
  */
 export async function ensureSource(project: string, episode: number, videos: readonly string[], maker: SourceMaker): Promise<string> {
+  // Refused before anything is read or run: a name with a line break in it cannot be a line of the list.
+  for (const video of videos) concatInstruction(video)
   const target = join(cutDirectory(project, episode), 'source.mp4')
   // A link in its place is not a joined picture, so it is made again, and the made file replaces the link.
   const made = await lstat(target).then(info => (info.isFile() ? info.mtimeMs : 0), () => 0)
@@ -228,7 +260,7 @@ export async function ensureSource(project: string, episode: number, videos: rea
   if (made > newest) return target
   return await inPrivateFolder(maker.privateBase, async (folder) => {
     const list = join(folder, 'source.txt')
-    await writeFile(list, `${videos.map(video => `file '${video.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`).join('\n')}\n`, { flag: 'wx' })
+    await writeFile(list, `${videos.map(concatInstruction).join('\n')}\n`, { flag: 'wx' })
     const head = ['-nostdin', '-hide_banner', '-n', '-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov', '-f', 'concat', '-safe', '0', '-i', list]
     let joined = join(folder, 'copied.mp4')
     try {
@@ -278,14 +310,16 @@ export async function addVersion(project: string, episode: number, segment: stri
 }
 
 /**
- * The videos a saved cut reads that changed since it was saved.
+ * The videos a saved cut reads that changed since it was saved. Only files of the project are looked at: `cut.json` can name any path.
+ * @param project - The real path of the project.
  * @param cut - The saved cut; one saved before sources were kept has no list and nothing is reported.
- * @returns The files whose size or time differ from the saved ones, or that are gone.
+ * @returns The files of the project whose size or time differ from the saved ones, or that are gone.
  */
-export async function staleSources(cut: CutState | undefined): Promise<string[]> {
+export async function staleSources(project: string, cut: CutState | undefined): Promise<string[]> {
   const stale: string[] = []
   for (const [file, key] of Object.entries(cut?.sources ?? {})) {
-    if (await fingerprintOf(file) !== key) stale.push(file)
+    const mark = await projectFingerprint(project, file)
+    if (mark.kind === 'missing' || (mark.kind === 'file' && mark.key !== key)) stale.push(file)
   }
   return stale
 }
@@ -316,7 +350,7 @@ export async function listEpisodes(project: string, maker?: SourceMaker, signal?
       const videos = await shotVideos(project, number, clips)
       const source = maker === undefined ? undefined : await ensureSource(project, number, videos, maker)
       const cut = await loadCut(cutFilePath(project, number))
-      const stale = await staleSources(cut)
+      const stale = await staleSources(project, cut)
       episodes.push({
         number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut, versions: await readVersions(project, number),
         ...stale.length === 0 ? {} : { stale },

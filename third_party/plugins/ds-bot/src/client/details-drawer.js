@@ -19,10 +19,11 @@ import { TaskBoard } from './task-board.js'
 import { BotComputerCard, ComputerView } from './computer.js'
 import { BotSchedules } from './schedules.js'
 import { t } from './i18n.js'
-import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, listTabOf, terminalOfTab } from './side-model.js'
+import { DRAWER_TAB_LABELS, drawerTabOf, drawerTabs, drawerTools, fileOfTab, listTabOf, terminalOfTab } from './side-model.js'
 import { TerminalCards } from './terminal-cards.js'
 import { BackgroundAvatar, botBackgroundSources, groupBackgroundSources } from './background-panel.js'
 import { FilesTree } from './files-tree.js'
+import { FileTabView } from './file-view.js'
 import { Elapsed } from './cells.js'
 import { botWaitRows } from './wait-status.js'
 
@@ -34,6 +35,7 @@ const TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, 
 const TERMINAL_SLOT = 'bot.drawer.terminal'
 export const DRAWER_SLOTS = { [TERMINAL_SLOT]: { kind: 'single', scope: 'root' } }
 const NO_TERMINALS = []
+const NO_FILES = []
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' } }
 const shortUrl = url => String(url ?? '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '')
@@ -295,7 +297,7 @@ function LookPicker({ bot, actions, run, children }) {
     shown ? h(AvatarEditor, { bot, actions, run, onClose: close, leaving }) : null)
 }
 
-export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
+export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS, files = NO_FILES, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
   const owner = roster.byId[sessionId]
   const part = owner ? currentPart(owner) : sessionId
   const isMainBot = isMainOf(roster, owner?.id)
@@ -307,6 +309,9 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
   // Muse: the open terminal this tab shows; a terminal tab that is gone leaves its list in view.
   const terminal = terminals.find(entry => entry.key === terminalOfTab(tab))
   useEffect(() => { if (terminalOfTab(tab) !== null && terminal === undefined) setTab('terminal') }, [tab, terminal])
+  // Muse: the open file this tab shows; a file tab that is gone leaves the file tree in view.
+  const file = files.find(entry => entry.key === fileOfTab(tab))
+  useEffect(() => { if (fileOfTab(tab) !== null && file === undefined) setTab('files') }, [tab, file])
   const room = roster.roomsById[sessionId]
   // The info pane swaps its overview for the group settings view in place. A Bot has no
   // settings view: what it had sits on its details page.
@@ -347,8 +352,8 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
         h(GroupSettingsForm, { room, roster, actions, run, onDeleted: close })),
     ]
   }
-  // An open data platform or terminal takes the whole drawer; every row tab keeps the Bot's top.
-  const onDetails = terminalOfTab(tab) === null
+  // An open terminal or file takes the whole drawer; every row tab keeps the Bot's top.
+  const onDetails = terminalOfTab(tab) === null && fileOfTab(tab) === null
   // A top-bar tool acts as its row tab did; `pick` is declared below and runs at click time.
   function pickTool(key) { return () => pick(key)() }
   const tools = bot ? drawerTools({ bot: true, canTerminal: actions.canOpenTerminal?.() === true, computer: roster.computer?.enabled === true }) : []
@@ -423,11 +428,12 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
       // Muse: the row spans the drawer in equal tabs.
       tabs.map(key => h('button', { key, type: 'button', role: 'tab', className: 'bt-tab', 'aria-selected': listTabOf(tab) === key, 'data-tab-key': key, onClick: pick(key) },
         t(DRAWER_TAB_LABELS[key])))) : null,
-    h('div', { key: `body:${tab}`, className: 'bt-drawer-body', 'data-move': move, 'data-fill': terminal !== undefined || undefined },
+    h('div', { key: `body:${tab}`, className: 'bt-drawer-body', 'data-move': move, 'data-fill': terminal !== undefined || file !== undefined || undefined },
       errorLine,
       room && tab === 'details' ? h(GroupOverview, { room, roster, actions, usage, useWork, openSettings: () => setView('settings') }) : null,
       bot && tab === 'computer' ? h(ComputerView, { bot, actions, hooks: { useComputer } }) : null,
-      bot && tab === 'files' ? h(FilesTree, { sessionId: part, actions }) : null,
+      bot && tab === 'files' ? h(FilesTree, { sessionId: part, owner: bot.id, panel: sessionId, actions }) : null,
+      bot && file !== undefined ? h(FileTabView, { key: file.key, entry: file, session: part, owner: bot.id, actions }) : null,
       bot && tab === 'terminal' && hostsTerminal ? h(TerminalCards, { sessionId, part, tabs: terminals, actions }) : null,
       bot && terminal !== undefined && hostsTerminal ? h('div', { key: terminal.key, className: 'bt-drawer-hosted' }, renderSlot(TERMINAL_SLOT, {
         sessionId: terminal.session, tabId: terminal.key, terminalId: terminal.terminalId, visible: true,

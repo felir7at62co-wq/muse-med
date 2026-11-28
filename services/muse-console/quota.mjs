@@ -1,11 +1,15 @@
 /**
- * Monthly quotas per person: one amount in fen for paid generation (images, upscale and erase, video). Chat is not
- * charged and has no limit (owner 11-28); its use is shown in tokens on the usage pages.
+ * Monthly quotas for paid generation (images, upscale and erase, video), in two levels (owner 11-27): the owner and the
+ * full administrators give each group a monthly amount (`group_quotas`, by lead), and the lead shares it out among the
+ * group's people, themself included (`quotas` with `group_lead`); what a lead shares out cannot pass the group's amount.
+ * The owner and administrators also give quotas to people outside groups. Chat is not charged and has no limit (owner
+ * 11-28); its use is shown in tokens on the usage pages.
  *
- * Owner rule (2026-11-26): when a person's quota is used up the gateway stops their image, upscale, erase and video submits
- * until the owner or a full administrator raises it; before that, reminders go to the person, their lead and the
- * owner. The console computes usage every minute and writes the stop list the gateway reads (`stopListDocument`);
- * the gateway refuses with 402 `quota_exhausted`. No quota set means no limit. Amounts are fen (integers).
+ * When a person's quota is used up, or nobody gave them one, the gateway stops their image, upscale, erase and video
+ * submits while the console enforces quotas (`MUSE_CONSOLE_QUOTA_ENFORCED`); before a quota runs out, reminders go to
+ * the person, their lead and the owner. The owner has no limit. The console computes usage every minute and writes the
+ * stop list the gateway reads (`stopListDocument`); the gateway refuses with 402 `quota_exhausted`. Amounts are fen
+ * (integers). Department defaults set before the two levels still count for the people of those departments.
  */
 import {recordChange} from './state.mjs';
 
@@ -33,7 +37,10 @@ export function quotaSchema(db){
   CREATE TABLE IF NOT EXISTS quota_defaults(department TEXT PRIMARY KEY,monthly_fen INTEGER NOT NULL,set_by TEXT NOT NULL,set_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS quota_stops(month TEXT NOT NULL,account TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(month,account));
   CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,kind TEXT NOT NULL,account TEXT,period TEXT NOT NULL,step INTEGER NOT NULL,
-   text TEXT NOT NULL,recipients TEXT NOT NULL,state TEXT NOT NULL,sent_at INTEGER,UNIQUE(kind,account,period,step));`);
+   text TEXT NOT NULL,recipients TEXT NOT NULL,state TEXT NOT NULL,sent_at INTEGER,UNIQUE(kind,account,period,step));
+  CREATE TABLE IF NOT EXISTS group_quotas(lead TEXT PRIMARY KEY,monthly_fen INTEGER NOT NULL,set_by TEXT NOT NULL,set_at INTEGER NOT NULL);`);
+ // The group whose amount a person's quota comes out of; null for quotas the owner or an administrator gave directly.
+ if(!db.prepare('SELECT name FROM pragma_table_info(?)').all('quotas').some(row=>row.name==='group_lead'))db.exec('ALTER TABLE quotas ADD COLUMN group_lead TEXT');
 }
 
 const monthKey=ms=>{const local=new Date(ms+8*3_600_000);return local.getUTCFullYear()+'-'+String(local.getUTCMonth()+1).padStart(2,'0');};
@@ -48,18 +55,50 @@ function checkFen(value){
 /**
  * Set, change or clear one person's monthly quota and record the change.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{account:string,fen:number|null,actor:string,now:number}} change Null clears it (back to the department default or no limit).
+ * @param {{account:string,fen:number|null,actor:string,now:number,group?:string|null}} change Null clears it; `group` is the lead whose group's amount it comes out of (null when the owner or an administrator gives it directly).
  * @returns {boolean} False when nothing changed.
  */
-export function setQuota(db,{account,fen,actor,now}){
+export function setQuota(db,{account,fen,actor,now,group=null}){
  if(!ACCOUNT.test(account))throw Object.assign(Error('invalid_account'),{status:400});
+ if(group!==null&&!ACCOUNT.test(group))throw Object.assign(Error('invalid_group'),{status:400});
  checkFen(fen);
- const before=db.prepare('SELECT monthly_fen FROM quotas WHERE account=?').get(account)?.monthly_fen??null;
- if(before===fen)return false;
+ const current=db.prepare('SELECT monthly_fen,group_lead FROM quotas WHERE account=?').get(account);
+ const before=current?.monthly_fen??null;
+ if(before===fen&&(fen===null||(current?.group_lead??null)===group))return false;
  if(fen===null)db.prepare('DELETE FROM quotas WHERE account=?').run(account);
- else db.prepare('INSERT INTO quotas(account,monthly_fen,set_by,set_at) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET monthly_fen=excluded.monthly_fen,set_by=excluded.set_by,set_at=excluded.set_at').run(account,fen,actor,now);
- recordChange(db,{at:now,actor,kind:'quota',subject:account,before:before===null?null:{fen:before},after:fen===null?null:{fen}});
+ else db.prepare('INSERT INTO quotas(account,monthly_fen,set_by,set_at,group_lead) VALUES(?,?,?,?,?) ON CONFLICT(account) DO UPDATE SET monthly_fen=excluded.monthly_fen,set_by=excluded.set_by,set_at=excluded.set_at,group_lead=excluded.group_lead').run(account,fen,actor,now,group);
+ recordChange(db,{at:now,actor,kind:'quota',subject:account,before:before===null?null:{fen:before},after:fen===null?null:{fen,...group?{group}:{}}});
  return true;
+}
+
+/**
+ * Set, change or clear the monthly amount of a group (by its lead) and record the change.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{lead:string,fen:number|null,actor:string,now:number}} change Null clears it.
+ * @returns {boolean} False when nothing changed.
+ */
+export function setGroupQuota(db,{lead,fen,actor,now}){
+ if(!ACCOUNT.test(lead))throw Object.assign(Error('invalid_group'),{status:400});
+ checkFen(fen);
+ const before=db.prepare('SELECT monthly_fen FROM group_quotas WHERE lead=?').get(lead)?.monthly_fen??null;
+ if(before===fen)return false;
+ if(fen===null)db.prepare('DELETE FROM group_quotas WHERE lead=?').run(lead);
+ else db.prepare('INSERT INTO group_quotas(lead,monthly_fen,set_by,set_at) VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET monthly_fen=excluded.monthly_fen,set_by=excluded.set_by,set_at=excluded.set_at').run(lead,fen,actor,now);
+ recordChange(db,{at:now,actor,kind:'quota-group',subject:lead,before:before===null?null:{fen:before},after:fen===null?null:{fen}});
+ return true;
+}
+
+/**
+ * Each group's monthly amount and what its lead has shared out of it.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @returns {Map<string,{fen:number|null,given:number}>} By lead; `fen` null when no amount is set.
+ */
+export function groupQuotas(db){
+ const result=new Map(db.prepare('SELECT lead,monthly_fen FROM group_quotas').all().map(row=>[row.lead,{fen:Number(row.monthly_fen),given:0}]));
+ for(const row of db.prepare('SELECT group_lead,sum(monthly_fen) given FROM quotas WHERE group_lead IS NOT NULL GROUP BY group_lead').all()){
+  const entry=result.get(row.group_lead)??{fen:null,given:0};entry.given=Number(row.given);result.set(row.group_lead,entry);
+ }
+ return result;
 }
 
 /**
@@ -83,13 +122,13 @@ export function setDepartmentQuota(db,{department,fen,actor,now}){
  * Every person's quota: their own, else the default of the deepest department on any of their paths, else none.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {Array<{id:string,departmentPaths?:Array<Array<{id:string}>>|null}>} members Organization members.
- * @returns {Map<string,{fen:number,source:string}>} Accounts that have a quota.
+ * @returns {Map<string,{fen:number,source:string,group?:string|null,setBy?:string}>} Accounts that have a quota; a person's own quota says which group it came from and who gave it.
  */
 export function quotasOf(db,members){
- const own=new Map(db.prepare('SELECT account,monthly_fen FROM quotas').all().map(row=>[row.account,Number(row.monthly_fen)]));
+ const own=db.prepare('SELECT account,monthly_fen,group_lead,set_by FROM quotas').all();
  const defaults=new Map(db.prepare('SELECT department,monthly_fen FROM quota_defaults').all().map(row=>[row.department,Number(row.monthly_fen)]));
  const result=new Map();
- for(const [account,fen] of own)result.set(account,{fen,source:'person'});
+ for(const row of own)result.set(row.account,{fen:Number(row.monthly_fen),source:'person',group:row.group_lead??null,setBy:row.set_by});
  for(const member of members){
   if(result.has(member.id))continue;
   let best=null;
@@ -131,25 +170,29 @@ export function quotaStates({quotas,spend}){
 /**
  * The stop list the gateway reads: people whose quota is used up this month. Remembers when each was first stopped.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,now:number,enforced?:boolean,leadNameOf?:(account:string)=>string|null}} input This month's states, time, whether the gateway enforces the list (without enforcement the start times are not recorded, so they mark when stopping really began) and the name of the person's lead for the sentence the gateway shows.
+ * @param {{states:ReturnType<typeof quotaStates>,unallocated?:string[],now:number,enforced?:boolean,leadNameOf?:(account:string)=>string|null}} input This month's states, the people nobody gave a quota (listed as `unallocated` while enforced), time, whether the gateway enforces the list (without enforcement the start times are not recorded, so they mark when stopping really began) and the name of the person's lead for the sentence the gateway shows.
  * @returns {{version:1,generated_at:number,month:string,blocked:Array<{account:string,quota_fen:number,used_fen:number,since:number}>,quotas?:Record<string,{quota_fen:number,used_fen:number,unpriced:number}>}} File content. Without enforcement `blocked` is empty and `quotas` is left out; with it, `quotas` lists everyone with a quota this month, stopped or not, so the gateway can tell a person how much is left (`unpriced` counts calls without a price, which `used_fen` leaves out). Entries with a malformed account are left out.
  */
-export function stopListDocument(db,{states,now,enforced=true,leadNameOf=()=>null}){
+export function stopListDocument(db,{states,unallocated=[],now,enforced=true,leadNameOf=()=>null}){
  const month=monthKey(now);
  // The gateway rejects the whole list over one malformed account, so leave such entries out.
  const listed=states.filter(state=>listedAccount(state.account)),stopped=listed.filter(state=>state.step===100);
+ const unset=unallocated.filter(listedAccount);
  // Forget earlier start times while not enforced, so turning enforcement on again starts counting from then.
  if(!enforced){db.prepare('DELETE FROM quota_stops WHERE month=?').run(month);return {version:1,generated_at:now,month,blocked:[]};}
- const keep=new Set(stopped.map(state=>state.account));
+ const keep=new Set([...stopped.map(state=>state.account),...unset]);
  for(const row of db.prepare('SELECT account FROM quota_stops WHERE month=?').all(month))if(!keep.has(row.account))db.prepare('DELETE FROM quota_stops WHERE month=? AND account=?').run(month,row.account);
- const blocked=stopped.map(state=>{
-  db.prepare('INSERT OR IGNORE INTO quota_stops(month,account,since) VALUES(?,?,?)').run(month,state.account,now);
-  const since=Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,state.account).since);
-  // The gateway shows at most 200 characters without control characters; bidirectional marks could reorder the sentence.
-  const lead=String(leadNameOf(state.account)??'').replace(/[\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]/g,'').slice(0,40)||null;
-  // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
-  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since,reason:`这个月的生成额度用完了，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
- }).sort((a,b)=>a.account<b.account?-1:1);
+ const sinceOf=account=>{db.prepare('INSERT OR IGNORE INTO quota_stops(month,account,since) VALUES(?,?,?)').run(month,account,now);return Number(db.prepare('SELECT since FROM quota_stops WHERE month=? AND account=?').get(month,account).since);};
+ // The gateway shows at most 200 characters without control characters; bidirectional marks could reorder the sentence.
+ const leadOf=account=>String(leadNameOf(account)??'').replace(/[\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]/g,'').slice(0,40)||null;
+ // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
+ const blocked=[...stopped.map(state=>{
+  const lead=leadOf(state.account);
+  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since:sinceOf(state.account),reason:`这个月的生成额度用完了，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
+ }),...unset.map(account=>{
+  const lead=leadOf(account);
+  return {account,since:sinceOf(account),reason:`你还没有生成额度，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 分':'找主人或管理员分'}`,kind:'unallocated',...lead?{lead_name:lead}:{}};
+ })].sort((a,b)=>a.account<b.account?-1:1);
  const quotas={};
  for(const state of [...listed].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen,unpriced:state.unpriced};
  return {version:1,generated_at:now,month,blocked,quotas};

@@ -30,8 +30,12 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   stationEvents?: { url: string; secretFile: string; batchMs: number; pollMs: number };
   /** Private DTK service for Douyin search; absent disables it. */
   dtkOrigin?: string; dtkKeyFile?: string;
-  /** Limits on every Douyin search, shared by members and hit selection. */
-  douyinSearchBudget: { perHour: number; perDay: number; pauseMs: number };
+  /** DTK administrator credential, needed to add, check and delete search accounts; absent leaves the page read-only. */
+  dtkAdminFile?: string;
+  /** Limits on every Douyin search, shared by members and hit selection, and each account's verification pause. */
+  douyinSearchBudget: { perHour: number; perDay: number };
+  /** The pause that follows Douyin asking the search account to verify, and the search-page cache lifetime. */
+  douyinIdentityPauseMs: number; douyinSearchCacheMs: number;
   /** Douyin → TOS downloads; enabled when both DTK and `tosEnvFile` are set. */
   tosEnvFile?: string;
   douyinDownload: { bucket: string; region: string; endpoint: string; access: 'private' | 'public'; linkSeconds: number; dailyLimit: number;
@@ -101,9 +105,11 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_STATION_EVENTS_POLL_SECONDS: z.coerce.number().int().min(5).max(300).default(15),
     MUSE_DATA_DTK_ORIGIN: z.string().optional(),
     MUSE_DATA_DTK_KEY_FILE: z.string().optional(),
+    MUSE_DATA_DTK_ADMIN_FILE: z.string().optional(),
     MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: z.coerce.number().int().min(1).max(600).default(6),
     MUSE_DATA_DOUYIN_SEARCH_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(100),
     MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: z.coerce.number().int().min(1).max(10_080).default(360),
+    MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
     MUSE_DATA_TOS_ENV_FILE: z.string().optional(),
     MUSE_DATA_TOS_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/).default('muse'),
     MUSE_DATA_TOS_REGION: z.string().regex(/^[a-z0-9-]{2,40}$/).default('cn-beijing'),
@@ -161,6 +167,10 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   if (config.MUSE_DATA_NOVEL_CA_FILE !== undefined && !isAbsolute(config.MUSE_DATA_NOVEL_CA_FILE)) throw new Error('MUSE_DATA_NOVEL_CA_FILE must be absolute');
   if ((config.MUSE_DATA_DTK_ORIGIN === undefined) !== (config.MUSE_DATA_DTK_KEY_FILE === undefined)) throw new Error('Douyin search requires both MUSE_DATA_DTK_ORIGIN and MUSE_DATA_DTK_KEY_FILE');
   if (config.MUSE_DATA_DTK_KEY_FILE !== undefined && !isAbsolute(config.MUSE_DATA_DTK_KEY_FILE)) throw new Error('MUSE_DATA_DTK_KEY_FILE must be absolute');
+  if (config.MUSE_DATA_DTK_ADMIN_FILE !== undefined) {
+    if (!isAbsolute(config.MUSE_DATA_DTK_ADMIN_FILE)) throw new Error('MUSE_DATA_DTK_ADMIN_FILE must be absolute');
+    if (config.MUSE_DATA_DTK_ORIGIN === undefined) throw new Error('MUSE_DATA_DTK_ADMIN_FILE requires MUSE_DATA_DTK_ORIGIN and MUSE_DATA_DTK_KEY_FILE');
+  }
   if (config.MUSE_DATA_TOS_ENV_FILE !== undefined && (!isAbsolute(config.MUSE_DATA_TOS_ENV_FILE) || resolve(config.MUSE_DATA_TOS_ENV_FILE) !== config.MUSE_DATA_TOS_ENV_FILE)) throw new Error('MUSE_DATA_TOS_ENV_FILE must be absolute');
   const douyinDownload = { bucket: config.MUSE_DATA_TOS_BUCKET, region: config.MUSE_DATA_TOS_REGION, endpoint: config.MUSE_DATA_TOS_ENDPOINT,
     access: config.MUSE_DATA_DOUYIN_OBJECT_ACCESS, linkSeconds: config.MUSE_DATA_DOUYIN_LINK_SECONDS, dailyLimit: config.MUSE_DATA_DOUYIN_DAILY_LIMIT,
@@ -170,8 +180,9 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     maxCooldownMs: config.MUSE_DATA_DOUYIN_DOWNLOAD_MAX_COOLDOWN_MINUTES * 60_000 };
   if (douyinDownload.maxCooldownMs < douyinDownload.cooldownMs) throw new Error('MUSE_DATA_DOUYIN_DOWNLOAD_MAX_COOLDOWN_MINUTES must be at least MUSE_DATA_DOUYIN_DOWNLOAD_COOLDOWN_MINUTES');
   if (config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY < config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR) throw new Error('MUSE_DATA_DOUYIN_SEARCH_PER_DAY must be at least MUSE_DATA_DOUYIN_SEARCH_PER_HOUR');
-  const douyinSearchBudget = { perHour: config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR, perDay: config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY, pauseMs: config.MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES * 60_000 };
-  const douyinSearch = config.MUSE_DATA_DTK_ORIGIN === undefined ? {} : { dtkOrigin: dtkOrigin(config.MUSE_DATA_DTK_ORIGIN), dtkKeyFile: config.MUSE_DATA_DTK_KEY_FILE };
+  const douyinSearchBudget = { perHour: config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR, perDay: config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY };
+  const douyinSearch = config.MUSE_DATA_DTK_ORIGIN === undefined ? {} : { dtkOrigin: dtkOrigin(config.MUSE_DATA_DTK_ORIGIN), dtkKeyFile: config.MUSE_DATA_DTK_KEY_FILE,
+    ...(config.MUSE_DATA_DTK_ADMIN_FILE === undefined ? {} : { dtkAdminFile: config.MUSE_DATA_DTK_ADMIN_FILE }) };
   return { hostname: config.MUSE_DATA_HOST, port: config.MUSE_DATA_PORT, dataDirectory: directory, seedDemo: config.MUSE_DATA_SEED_DEMO === '1', staticRoot: resolve(root, 'dist'), autoCollect: config.MUSE_DATA_AUTO_COLLECT === '1', intervalMs: config.MUSE_DATA_INTERVAL_HOURS * 3_600_000,
     collectionRetryMs: config.MUSE_DATA_COLLECTION_RETRY_MINUTES * 60_000,
     authentication: config.MUSE_DATA_AUTHENTICATION, museGateway: museGatewayOrigin(config.MUSE_DATA_MUSE_GATEWAY),
@@ -194,7 +205,10 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     discoveryMaxRetries: config.MUSE_DATA_DISCOVERY_MAX_RETRIES, discoveryResumeDelayMs: config.MUSE_DATA_DISCOVERY_RESUME_DELAY_MS,
     metricRefreshBatch: config.MUSE_DATA_METRIC_REFRESH_BATCH, metricRefreshIntervalMs: config.MUSE_DATA_METRIC_REFRESH_INTERVAL_MINUTES * 60_000,
     metricRefreshMaxAgeMs: config.MUSE_DATA_METRIC_REFRESH_MAX_AGE_HOURS * 3_600_000, metricRefreshRetryMs: config.MUSE_DATA_METRIC_REFRESH_RETRY_HOURS * 3_600_000,
-    metricRefreshRequestIntervalMs: config.MUSE_DATA_METRIC_REFRESH_REQUEST_INTERVAL_MS, ...douyinSearch, douyinSearchBudget, douyinDownload, ...(config.MUSE_DATA_TOS_ENV_FILE ? { tosEnvFile: config.MUSE_DATA_TOS_ENV_FILE } : {}),
+    metricRefreshRequestIntervalMs: config.MUSE_DATA_METRIC_REFRESH_REQUEST_INTERVAL_MS, ...douyinSearch, douyinSearchBudget,
+    douyinIdentityPauseMs: config.MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES * 60_000,
+    douyinSearchCacheMs: config.MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS * 3_600_000,
+    douyinDownload, ...(config.MUSE_DATA_TOS_ENV_FILE ? { tosEnvFile: config.MUSE_DATA_TOS_ENV_FILE } : {}),
     ...feishuDirectory, serviceTokenFile: config.MUSE_DATA_SERVICE_TOKEN_FILE, hitRulesFile: config.MUSE_DATA_HIT_RULES_FILE,
     lvpaopaoTokenFile: config.MUSE_DATA_LVPAOPAO_TOKEN_FILE, lvpaopaoAlertWebhookFile: config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE,
     lvpaopaoOfflineMs: config.MUSE_DATA_LVPAOPAO_OFFLINE_MINUTES * 60_000,

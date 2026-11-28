@@ -7,7 +7,7 @@ import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepse
 import { expect, it } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
-import type { CutState } from '../src/muse-cut-state.ts'
+import { loadCut, type CutState } from '../src/muse-cut-state.ts'
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -19,24 +19,37 @@ function runContext(signal = new AbortController().signal): ToolRunContext {
   }
 }
 
+/** What a test may give the plugin's scope besides the workspace: the desktop, the opener, the draft root and the draft builder. */
+type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft'>>
+
 /**
  * The plugin registered in a scope of stand-ins: the routes it serves by path, the tools by name, and how to unload it.
  * @param config - The plugin's settings; the host's folder for ffmpeg is a new folder of the test's own unless given.
  * @param cwd - The workspace of session `S1`, and of the session the tools run in.
+ * @param desk - The desktop and the draft builder; by default the desktop opens nothing and no drafts are made.
  */
-async function mounted(config: MuseCut.Config, cwd: string | undefined) {
+/** Where the tests stage the host's files: inside the repo's ignored artifacts, outside every temp folder. */
+const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'muse-cut-staging')
+
+async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
   const routes = new Map<string, Handler>()
   const tools = new Map<string, ToolDefinition>()
   const disposers: (() => unknown)[] = []
-  const stagingDirectory = config.stagingDirectory ?? await mkdtemp(join(tmpdir(), 'muse-cut-staging-'))
+  // Outside /tmp and the temp folder, which the sandbox lets the Bot write: a staging folder there is refused.
+  await mkdir(stagingRoot, { recursive: true })
+  const stagingDirectory = config.stagingDirectory ?? await mkdtemp(join(stagingRoot, 'muse-cut-staging-'))
   const scope: MuseCut.CardScope = {
     effect: (make) => { disposers.push(make()) },
     serve: (route) => { routes.set(route.path, route.fetch); return () => { routes.delete(route.path) } },
     addTool: (tool) => { tools.set(tool.name, tool); return () => { tools.delete(tool.name) } },
     sessionWorkspace: async id => (id === 'S1' ? cwd : undefined),
     toolWorkspace: () => cwd,
+    desktop: desk.desktop ?? (() => ({ open: false, fileManager: null })),
+    openPath: desk.openPath ?? (async () => { throw new Error('no desktop') }),
+    draftsRoot: desk.draftsRoot ?? (async () => undefined),
+    makeDraft: desk.makeDraft,
   }
-  MuseCut.registerCard(scope, { stagingDirectory, ...config })
+  MuseCut.registerCard(scope, Object.assign({}, config, { stagingDirectory }))
   const run = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
     return await tools.get(name)?.execute(args, runContext(signal))
   }
@@ -64,13 +77,96 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the seven routes', async () => {
+it('registers the card, export and version tools and the nine routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
     '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/reset',
-    '/api/muse-cut/export',
+    '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
   ])
+})
+
+it('tells the card what the machine can do: open files, show them in Finder, and make 剪映 drafts', async () => {
+  const { root } = await workspace()
+  const episodes = async (desk: Desk) => {
+    const { routes } = await mounted({}, root, desk)
+    return await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { desktop: MuseCut.CardDesktop; draft: boolean }
+  }
+  expect(await episodes({})).toMatchObject({ desktop: { open: false, fileManager: null }, draft: false })
+  const draft = async () => ({ name: 'd', path: '/d', notes: [] })
+  expect(await episodes({ desktop: () => ({ open: true, fileManager: 'finder' }), makeDraft: draft })).toMatchObject({ desktop: { open: true, fileManager: 'finder' }, draft: true })
+})
+
+it('makes a 剪映 draft from the cut the card hands over, once a draft folder is chosen, and saves the cut first', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const made: { project: string; draftsDir: string; total: number }[] = []
+  const drafts = await mkdtemp(join(tmpdir(), 'muse-cut-drafts-'))
+  const chosen: { root?: string } = {}
+  const { routes } = await mounted({}, root, {
+    draftsRoot: async () => chosen.root,
+    makeDraft: async (input) => { made.push({ project: input.project, draftsDir: input.draftsDir, total: input.cut.totalMs }); return { name: '剧-第01集-剪辑', path: join(input.draftsDir, '剧-第01集-剪辑'), notes: ['近似的转场'] } },
+  })
+  const draftRoute = routes.get('/api/muse-cut/draft') as Handler
+  const ask = async (cut: unknown) => await draftRoute(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut, base: undefined }))
+  const unset = await ask(cutOf(1, join(real, 'e1.mp4')))
+  expect(unset.status).toBe(409)
+  expect(await unset.json()).toMatchObject({ needsDraftsRoot: true, revision: 1 })
+  expect(made).toEqual([])
+  chosen.root = drafts
+  const answer = await ask({ ...cutOf(1, join(real, 'e1.mp4')), totalMs: 4001 })
+  expect(answer.status).toBe(200)
+  expect(await answer.json()).toEqual({ name: '剧-第01集-剪辑', path: join(drafts, '剧-第01集-剪辑'), notes: ['近似的转场'], revision: 2 })
+  expect(made).toEqual([{ project: real, draftsDir: drafts, total: 4001 }])
+  expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).totalMs).toBe(4001)
+  expect((await ask({ nope: true })).status).toBe(500)
+  const none = await mounted({}, root)
+  expect((await (none.routes.get('/api/muse-cut/draft') as Handler)(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut: cutOf(1) }))).status).toBe(404)
+})
+
+it('opens or shows only what the card made: an exported episode video, or a draft folder in the draft root', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const drafts = await realpath(await mkdtemp(join(tmpdir(), 'muse-cut-drafts-')))
+  await mkdir(join(drafts, '剧-第01集-剪辑'))
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'video')
+  await writeFile(join(cutDirectory(real, 1), 'cut.json'), '{}')
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'ep01-cut.mp4'), 'x')
+  await symlink(join(outside, 'ep01-cut.mp4'), join(cutDirectory(real, 1), 'ep02-cut.mp4'))
+  const opened: [string, string][] = []
+  const desk: Desk = { desktop: () => ({ open: true, fileManager: 'finder' }), openPath: async (path, action) => { opened.push([path, action]) }, draftsRoot: async () => drafts }
+  const { routes } = await mounted({}, root, desk)
+  const open = routes.get('/api/muse-cut/open') as Handler
+  const ask = async (path: string, action: unknown = 'open') => await open(post('/api/muse-cut/open', { sessionId: 'S1', project: 'drama', path, action }))
+  expect((await ask(join(cutDirectory(real, 1), 'ep01-cut.mp4'))).status).toBe(200)
+  expect((await ask(join(drafts, '剧-第01集-剪辑'), 'reveal')).status).toBe(200)
+  expect(opened).toEqual([[join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'open'], [join(drafts, '剧-第01集-剪辑'), 'reveal']])
+  // Nothing else: another file of the project, a link out of it, the draft root itself, a path outside, an unknown action.
+  for (const [path, status] of [[join(cutDirectory(real, 1), 'cut.json'), 403], [join(cutDirectory(real, 1), 'ep02-cut.mp4'), 403], [drafts, 403],
+    [join(outside, 'ep01-cut.mp4'), 403], [join(real, 'missing.mp4'), 404], ['', 400]] as const) expect({ path, status: (await ask(path)).status }).toEqual({ path, status })
+  expect((await ask(join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'delete')).status).toBe(400)
+  expect(opened).toHaveLength(2)
+  // A machine that cannot open files opens none.
+  const closed = await mounted({}, root, { ...desk, desktop: () => ({ open: false, fileManager: null }) })
+  expect((await (closed.routes.get('/api/muse-cut/open') as Handler)(post('/api/muse-cut/open', { sessionId: 'S1', project: 'drama', path: join(cutDirectory(real, 1), 'ep01-cut.mp4'), action: 'open' }))).status).toBe(409)
+  expect(opened).toHaveLength(2)
+})
+
+it('names a built draft and what to check in it, and refuses an answer that made no draft', () => {
+  type Answer = Parameters<typeof MuseCut.draftResultOf>[0]
+  type Draft = Pick<Answer['drafts'][number], 'success' | 'name' | 'path' | 'error' | 'warnings'>
+  const answer = (drafts: Draft[]): Answer => ({
+    success: drafts.some(entry => entry.success), drafts_created: drafts.length,
+    drafts: drafts.map(entry => ({ episode: '01', id: 'x', quality: 'needs_review', review_path: '', saved: entry.success, subtitle_font: undefined, ...entry })),
+    materials_dir: '', quality: 'needs_review', warnings: ['needs review'], library: { name: 'pyJianYingDraft', version: '0.3.1' },
+    editor_open_verified: false, error: '', mapped_transitions: [], dropped_transitions: [{ type: 'rack-focus', reason: 'none' }],
+  })
+  expect(MuseCut.draftResultOf(answer([{ success: true, name: 'n', path: '/d/n', error: '', warnings: ['font'] }]))).toEqual({
+    name: 'n', path: '/d/n', notes: ['needs review', 'font', '转场 rack-focus 剪映里没有，没放进草稿'],
+  })
+  expect(() => MuseCut.draftResultOf(answer([{ success: false, name: 'n', path: '', error: 'no python', warnings: [] }]))).toThrow('no python')
 })
 
 it('serves the built card files and nothing else', async () => {
@@ -94,7 +190,8 @@ it('answers only for a session whose workspace holds the project', async () => {
   expect((await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent(join(project, 'editing', 'none'))}`))).status).toBe(403)
   const ok = await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent('drama')}`))
   expect(ok.status).toBe(200)
-  expect(await ok.json()).toEqual({ project: await (await import('node:fs/promises')).realpath(project), episodes: [] })
+  const noDesktop = { desktop: { open: false, fileManager: null }, draft: false }
+  expect(await ok.json()).toEqual({ project: await realpath(project), ...noDesktop, episodes: [] })
   const link = join(root, 'link')
   await symlink(tmpdir(), link)
   expect((await episodes(get('/api/muse-cut/episodes?sessionId=S1&project=link'))).status).toBe(403)
@@ -205,6 +302,27 @@ it('refuses to work when the host\'s folder for ffmpeg lies in the workspace, wh
   expect(answer.status).toBe(403)
   expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在会话的工作区里/)
   await expect(run('muse_cut_card', { project: 'drama' })).rejects.toThrow(/暂存文件夹在会话的工作区里/)
+})
+
+it('refuses a folder for ffmpeg that lies in the system temp folder, where the Bot can put links too', async () => {
+  const { root } = await workspace()
+  const stagingDirectory = join(tmpdir(), `muse-cut-staging-${String(Date.now())}`)
+  const { routes } = await mounted({ stagingDirectory }, root)
+  const answer = await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect(answer.status).toBe(403)
+  expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在.*临时目录.*里/u)
+})
+
+it('makes the host\'s folder for ffmpeg again after a failure, instead of remembering it', async () => {
+  const { root } = await workspace()
+  const blocker = join(await realpath(stagingRoot), `blocker-${String(Date.now())}`)
+  await writeFile(blocker, 'a file where the staging folder should be')
+  const { routes } = await mounted({ stagingDirectory: join(blocker, 'staging') }, root)
+  const list = async () => await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect((await list()).status).toBe(403)
+  // The way is cleared: the next request makes the folder instead of failing with the remembered error.
+  await rm(blocker)
+  expect((await list()).status).toBe(200)
 })
 
 it('shows the card for the workspace project and tells which episodes are ready', async () => {
@@ -371,9 +489,100 @@ it('a save names the revision it started from: an old card cannot overwrite a ne
   expect(((await (await send({ ...cutOf(1, source), totalMs: 4002 })).json()) as { revision: number }).revision).toBe(3)
   expect((JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState).sources).toEqual({ [source]: expect.stringMatching(/^\d+:\d+$/u) as string })
   // Saves that come at once are run one after the other, so each sees the revision the one before wrote.
-  const burst = await Promise.all([3, 4, 5].map(async () => await send(cutOf(1, source), undefined)))
+  const burst = await Promise.all([3, 4, 5].map(async totalMs => await send({ ...cutOf(1, source), totalMs }, undefined)))
   const revisions = await Promise.all(burst.map(async answer => ((await answer.json()) as { revision: number }).revision))
   expect(revisions.toSorted()).toEqual([4, 5, 6])
+})
+
+it('an export saves the cut it is about to make without changing a cut that is already saved, so the card’s next edit is not a conflict', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const cut = cutOf(1, join(real, 'e1.mp4'))
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))).json()).toEqual({ saved: true, revision: 1 })
+  if (process.platform !== 'win32') {
+    const exported = await (routes.get('/api/muse-cut/export') as Handler)(post('/api/muse-cut/export', { sessionId: 'S1', project: 'drama', cut, base: 1 }))
+    expect(await exported.json()).toMatchObject({ revision: 1 })
+  }
+  // The card's edit after an export still starts from the revision it knows, and lands.
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cut, totalMs: 4001 }, base: 1 }))).json()).toEqual({ saved: true, revision: 2 })
+  // An export whose marks of the videos are what the cut does not have yet writes them, so that is a newer cut.
+  const marked = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
+  expect(Object.keys(marked.sources ?? {})).toEqual([join(real, 'e1.mp4')])
+})
+
+it('an edit keeps the mark of a changed video: only an export, which reads the videos, marks them as the ones the cut is for', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 5_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const listed = async () => (await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json()) as { episodes: { video: string; stale?: string[] }[] }
+  const video = ((await listed()).episodes[0] as { video: string }).video
+  const save = routes.get('/api/muse-cut/save') as Handler
+  await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(1, video), base: 0 }))
+  await writeFile(video, 'the picture was made again, and it is longer')
+  expect((await listed()).episodes[0]?.stale).toEqual([video])
+  // The user trims something: the mark stays the one the cut was aligned to, so the warning stays until the cut is aligned again.
+  const trimmed = cutOf(1, video)
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...trimmed, totalMs: trimmed.totalMs - 500 }, base: 1 }))).json()).toEqual({ saved: true, revision: 2 })
+  expect((await listed()).episodes[0]?.stale).toEqual([video])
+})
+
+it('a reset waits for the save it ran into, so the cut it puts aside is not written back after it', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const { routes } = await mounted({}, root)
+  const save = routes.get('/api/muse-cut/save') as Handler
+  const reset = routes.get('/api/muse-cut/reset') as Handler
+  const cut = cutOf(1, join(real, 'e1.mp4'))
+  await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))
+  const answers = await Promise.all([
+    save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: { ...cut, totalMs: 4100 }, base: 1 })),
+    reset(post('/api/muse-cut/reset', { sessionId: 'S1', project: 'drama', episode: 1 })),
+  ])
+  // Whichever ran first, the reset has the last word: no cut is left behind, and the card's next save starts from revision 1 again.
+  // A save that ran after the reset is refused, since the revision it started from is gone.
+  expect([200, 409]).toContain(answers[0]?.status)
+  expect(answers[1]?.status).toBe(200)
+  expect(await loadCut(cutFilePath(real, 1))).toBeUndefined()
+  expect(await (await save(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut, base: 0 }))).json()).toEqual({ saved: true, revision: 1 })
+})
+
+it('never looks at a file outside the project for a cut: no size or time of it is kept, sent or compared', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
+  await writeFile(join(outside, 'secret.mp4'), 'twelve bytes')
+  await symlink(join(outside, 'secret.mp4'), join(real, 'link.mp4'))
+  await mkdir(join(real, 'editing'), { recursive: true })
+  await mkdir(join(real, 'exports'), { recursive: true })
+  await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 4_000_000 }] }))
+  await writeFile(join(real, 'exports', '01.mp4'), 'finished')
+  await mkdir(join(real, 'video', '01'), { recursive: true })
+  await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
+  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path }, root)
+  const segment = (id: string, src: string) => ({
+    id, segment: id, src, srcInMs: 0, srcOutMs: 1000, episodeFromMs: 0, startMs: 0, ms: 1000, volume: 1,
+  })
+  const cut = { ...cutOf(1), totalMs: 3000, segments: [
+    segment('seg:s1', join(real, 'e1.mp4')),
+    { ...segment('seg:s2', '/etc/hosts'), startMs: 1000 },
+    { ...segment('seg:s3', join(real, 'link.mp4')), startMs: 2000 },
+  ] }
+  expect((await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut }))).status).toBe(200)
+  // Only the project's own file has a mark in cut.json; /etc/hosts and the link out of the project have none.
+  const saved = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
+  expect(Object.keys(saved.sources ?? {})).toEqual([join(real, 'e1.mp4')])
+  // A cut.json written by hand with marks for outside files: they are not compared, so the card learns nothing of them.
+  await writeFile(cutFilePath(real, 1), JSON.stringify({ ...saved, sources: { '/etc/hosts': '1:1', [join(real, 'link.mp4')]: '1:1', [join(real, 'gone.mp4')]: '1:1' } }))
+  const listed = await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { episodes: { stale?: string[] }[] }
+  expect(listed.episodes[0]?.stale).toEqual([join(real, 'gone.mp4')])
 })
 
 it('lists a cut as stale when a video it reads changed after it was saved, and a reset puts the cut aside', async () => {

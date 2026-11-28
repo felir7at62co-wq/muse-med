@@ -27,8 +27,9 @@ import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
-import { MuseSourceClient } from './source-service.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
+import { MuseConsoleClient } from './console.ts'
+import { mountMuseConsoleTools } from './console-tools.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseSecretRedaction } from './secret-redaction.ts'
@@ -57,15 +58,8 @@ export type * from './types.ts'
 export { mountMuseFeedbackTools } from './feedback-tools.ts'
 export type { MuseDouyinToolOptions } from './douyin-tools.ts'
 export type { MuseDataToolOptions } from './data-tools.ts'
-export { MuseGenerationClient, MuseGenerationError } from './generation.ts'
-export { MUSE_GENERATION_PAID_TOOLS } from './generation-tools.ts'
+export { MuseGenerationError } from './generation.ts'
 export type * from './generation-types.ts'
-export { MuseVideoBatches } from './video-batch.ts'
-export { MuseSourceClient, MuseSourceError } from './source-service.ts'
-export type {
-  MuseSource, MuseSourceControl, MuseSourceEpisode, MuseSourceEpisodeFacts, MuseSourceFailure, MuseSourceJob, MuseSourceOptions,
-  MuseSourceProgress, MuseSourceResult, MuseSourceShortfall,
-} from './source-service.ts'
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'muse-account'
@@ -217,27 +211,6 @@ export interface Config {
   /** Records requested by one query; the station serves at most 500 and queues at most its own series limit. */
   readonly douyinListLimit: number
   /**
-   * Provide `museSource`: platform episodes the server downloads once and stores, fetched with the current private Muse
-   * login. The Hongguo download plugin uses it when it is present.
-   */
-  readonly sourceService: boolean
-  /** Source-service route prefix joined to the `baseUrl` origin. */
-  readonly sourceServicePath: string
-  /** Label the service records as the requesting client, such as `desktop` or `cloud`. */
-  readonly sourceClient: string
-  /** Deadline for one source-service request and its complete reply. */
-  readonly sourceRequestTimeoutMs: number
-  /** Pause between reads of a request while the server prepares its episodes. */
-  readonly sourcePollIntervalMs: number
-  /** Longest time the service may stay unreachable while a fetch waits for episodes, before the fetch fails. */
-  readonly sourceOutageMs: number
-  /** Maximum complete JSON reply accepted from the source service. */
-  readonly sourceMaxReplyBytes: number
-  /** Deadline for fetching one stored episode file from storage. */
-  readonly sourceFileTimeoutMs: number
-  /** Largest episode file accepted from storage. */
-  readonly sourceMaxFileBytes: number
-  /**
    * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
    * collection and `data_station_requeue` for 立即转写, through the current private Muse login.
    */
@@ -256,6 +229,11 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /**
+   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
+   * person on a card. They carry the console's role rule, not a wider one.
+   */
+  readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -374,15 +352,6 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   douyinMaxWaitSeconds: Schema.number().step(1).min(0).max(600).default(60),
   douyinPollIntervalMs: Schema.number().step(1).min(1_000).max(60_000).default(5_000),
   douyinListLimit: Schema.number().step(1).min(1).max(500).default(300),
-  sourceService: Schema.boolean().default(false),
-  sourceServicePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/api/muse-client/source'),
-  sourceClient: Schema.string().pattern(/^[a-z][a-z-]{0,19}$/u).default('desktop'),
-  sourceRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(20_000),
-  sourcePollIntervalMs: Schema.number().step(1).min(1_000).max(60_000).default(3_000),
-  sourceOutageMs: Schema.number().step(1).min(0).max(3_600_000).default(120_000),
-  sourceMaxReplyBytes: Schema.number().step(1).min(1024).max(33_554_432).default(4_194_304),
-  sourceFileTimeoutMs: Schema.number().step(1).min(1_000).max(3_600_000).default(600_000),
-  sourceMaxFileBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1_073_741_824),
   dataStation: Schema.boolean().default(false),
   dataStationPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/data/api/muse-client/data'),
   dataRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(20_000),
@@ -391,6 +360,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
+  consoleTools: Schema.boolean().default(false),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
@@ -529,15 +499,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => station.dispose(), 'muse-account: settle data-station Douyin requests')
     mountMuseDouyinTools(ctx, station, { maxWaitSeconds: config.douyinMaxWaitSeconds, pollIntervalMs: config.douyinPollIntervalMs })
   }
-  if (config.sourceService) {
-    const source = new MuseSourceClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.sourceServicePath,
-      client: config.sourceClient, requestTimeoutMs: config.sourceRequestTimeoutMs, pollIntervalMs: config.sourcePollIntervalMs,
-      outageMs: config.sourceOutageMs, maxReplyBytes: config.sourceMaxReplyBytes, fileTimeoutMs: config.sourceFileTimeoutMs,
-      maxFileBytes: config.sourceMaxFileBytes })
-    ctx.effect(() => () => source.dispose(), 'muse-account: settle source-service fetches')
-    // Withdrawn before the client settles, so no consumer starts a fetch on a disposing client.
-    ctx.effect(() => ctx.provide('museSource', source), 'muse-account: provide museSource')
-  }
   const asr = new MuseAsrClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.asrRequestTimeoutMs,
     uploadIdleTimeoutMs: config.asrUploadIdleTimeoutMs, queryTimeoutMs: config.asrQueryTimeoutMs })
   const models = new MuseModels(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
@@ -619,6 +580,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
+  }
+  if (config.consoleTools) {
+    const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
+      requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
+    mountMuseConsoleTools(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {

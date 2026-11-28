@@ -137,13 +137,16 @@ const UNREACHABLE = '暂时读不到'
 /** The Host's status where it has no such card, or the card never got the source. */
 const REFUSED_STATUS = 403
 
+/** The part of `fetch` these readers use: one request per reading. Tests hand their own. */
+export type RouteFetch = (input: string | URL, init: RequestInit) => Promise<Response>
+
 /**
  * Read one source through the plugin's route.
  * @param watch - what to read.
  * @param fetchImpl - the fetch to use.
  * @returns the reading; an unreachable Host is a failed reading.
  */
-export async function readThroughRoute(watch: DataWatch, fetchImpl: typeof fetch = (...args) => fetch(...args)): Promise<DataReading> {
+export async function readThroughRoute(watch: DataWatch, fetchImpl: RouteFetch = (input, init) => fetch(input, init)): Promise<DataReading> {
   try {
     const response = await fetchImpl(new URL(DATA_ROUTE_PATH.slice(1), document.baseURI).href, {
       method: 'POST',
@@ -180,7 +183,7 @@ export interface MediaWatch {
  * @param fetchImpl - the fetch to use.
  * @returns one item per reference, in order; an unreachable Host fails each.
  */
-export async function readMediaThroughRoute(request: MediaWatch, hosts: readonly string[], fetchImpl: typeof fetch = (...args) => fetch(...args)): Promise<MediaItem[]> {
+export async function readMediaThroughRoute(request: MediaWatch, hosts: readonly string[], fetchImpl: RouteFetch = (input, init) => fetch(input, init)): Promise<MediaItem[]> {
   try {
     const response = await fetchImpl(new URL(MEDIA_ROUTE_PATH.slice(1), document.baseURI).href, {
       method: 'POST',

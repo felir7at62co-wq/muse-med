@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { apply } from '../src/index.ts'
 import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
@@ -18,14 +18,15 @@ function host(bridge: VisualizeBridge | undefined) {
   const registered: ToolDefinition[] = []
   let live = 0
   const scope = { effect: (start: () => () => void) => { start() } }
-  const ctx = {
+  // A real context for everything the plugin does not read; these stand in for the host's.
+  const ctx = Object.assign(new Context(), {
     tools: { register(tool: ToolDefinition) { registered.push(tool); live += 1; return () => { live -= 1 } } },
     skills: { registerProvider() {} },
     on() {},
     get: (name: string) => (name === 'visualizeBridge' ? bridge : undefined),
     // Only the bridge is here to be injected; the connection and the settings are not.
     inject: (names: string[], start: (given: typeof scope) => void) => { if (names[0] === 'visualizeBridge' && bridge !== undefined) start(scope) },
-  } as unknown as Context
+  })
   apply(ctx, { maxFragmentBytes: 1000, style: 'whale', selfRepair: false })
   return { registered, live: () => live }
 }

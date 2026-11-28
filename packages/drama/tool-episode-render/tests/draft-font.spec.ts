@@ -98,3 +98,22 @@ it('checks a hash-bound original snapshot after the user changes the live editab
   await writeFile(snapshot, 'replacement snapshot')
   await expect(verifyDraftSubtitleFont({ ...f.input, contentPath: snapshot })).rejects.toThrow('系统字体')
 })
+
+it('accepts the Windows source-audio project bound after the native CLI save, and only with the named notice track', async () => {
+  const f = await fixture(), editorFont = 'C:/JianyingPro/Resources/Font/SystemFont/zh-hans.ttf'
+  const content = { materials: { texts: [
+    { id: 'dialogue', font_path: f.fontPath, font_resource_id: '', font_name: '系统',
+      content: JSON.stringify({ text: '程昭宁', styles: [{ range: [0, 3], size: 11, font: { id: '', path: f.fontPath } }] }) },
+    { id: 'watermark', content: JSON.stringify({ text: '内容由AI生成', styles: [{ size: 7, font: { id: '7290', path: editorFont } }] }) },
+  ] }, tracks: [
+    { type: 'video', name: '', segments: [{ material_id: 'picture' }] },
+    { type: 'text', name: '', segments: [{ material_id: 'dialogue' }] },
+    { type: 'text', name: 'AI内容标识', segments: [{ material_id: 'watermark' }] },
+  ] }
+  const save = async () => { await f.json(f.contentPath, content); f.source.files[1]!.sha256 = sha(await readFile(f.contentPath)) }
+  await save()
+  await expect(verifyDraftSubtitleFont(f.input)).resolves.toHaveLength(7)
+  content.tracks[2]!.name = ''
+  await save()
+  await expect(verifyDraftSubtitleFont(f.input)).rejects.toThrow('系统字体')
+})

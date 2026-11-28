@@ -89,13 +89,41 @@ export function accountFilter(scope,wanted=null){
 }
 
 /**
- * The viewers file the gateway reads for generation lookups and media links. Seeing oneself is implied and not listed.
- * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number}} input Roles, lead links and time.
- * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>}} File content.
+ * The departments a person's own work belongs to: the last node of each of their department paths. Feishu paths start
+ * at the company root, so a path with that one node names no department and the root never puts everyone together.
+ * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} member Organization member.
+ * @returns {Set<string>} Department ids.
  */
-export function viewersDocument({roles,leads,now}){
- const sees={};
- for(const [lead,members] of [...leads].sort(([a],[b])=>a<b?-1:1))if(lead!==roles.owner&&!roles.admins.includes(lead))sees[lead]=[...members.keys()].sort();
+export const homeDepartments=member=>new Set((member?.departmentPaths??[]).filter(path=>path.length>1).map(path=>path.at(-1).id));
+/**
+ * Whether `viewer` is in a department `maker`'s work belongs to, sub-departments included (owner 11-28: a project
+ * belongs to its maker's department and everyone in that department sees it).
+ * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} viewer Who looks.
+ * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} maker Whose work it is.
+ * @returns {boolean} Whether they share it.
+ */
+export function sharesDepartment(viewer,maker){
+ const nodes=new Set((viewer?.departmentPaths??[]).flatMap(path=>path.map(node=>node.id)));
+ return [...homeDepartments(maker)].some(id=>nodes.has(id));
+}
+
+/**
+ * The viewers file the gateway reads to decide whose generated pictures an account may open: the owner and full
+ * administrators open all; everyone else opens the pictures of the people in their own department (sub-departments
+ * included, the company root never) and, for a lead, of their members.
+ * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number,org?:{members?:object[]}|null}} input Roles, lead links, time and the organization copy.
+ * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>}} File content. Seeing oneself is implied and not listed; an account that sees nobody else is left out.
+ */
+export function viewersDocument({roles,leads,now,org=null}){
+ const sees={},members=org?.members??[],byId=new Map(members.map(member=>[member.id,member]));
+ const accounts=new Set([...members.map(member=>member.id),...leads.keys()]);
+ for(const viewer of [...accounts].sort()){
+  if(viewer===roles.owner||roles.admins.includes(viewer))continue;
+  const set=new Set(leads.get(viewer)?.keys()??[]);
+  for(const other of members)if(other.id!==viewer&&sharesDepartment(byId.get(viewer),other))set.add(other.id);
+  set.delete(viewer);
+  if(set.size)sees[viewer]=[...set].sort();
+ }
  return {version:1,generated_at:now,all:[roles.owner,...roles.admins],sees};
 }
 

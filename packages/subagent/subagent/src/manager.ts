@@ -838,7 +838,11 @@ export class SubagentManager {
     return pool
   }
 
-  /** Read the caller's exact tree pool without creating one. */
+  /**
+   * Read the caller's exact tree pool without creating one.
+   * @param caller - Agent whose subagent tree supplies the pool.
+   * @returns The tree's active limit, occupied slots and remaining slots.
+   */
   capacityOf(caller: Agent): SubagentCapacity {
     const occupied = this.rootPools.get(this.rootOf(caller))?.occupied ?? 0
     const limit = this.maxActiveSubagents()

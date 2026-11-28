@@ -29,6 +29,11 @@ VISUAL_STYLE = {
     'font_size_px': 40, 'outline_px': 2, 'center_y_ratio': 0.75,
     'max_width_ratio': 0.8,
 }
+PRODUCT_FONT = 'Zhuque Fangsong (technical preview)'
+PORTRAIT_VISUAL = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854, 'font_size_px': 46,
+                   'outline_px': 1.25, 'center_y_ratio': 0.736747073, 'max_width_ratio': 0.9}
+LANDSCAPE_VISUAL = {'schema_version': 1, 'reference_width': 854, 'reference_height': 480, 'font_size_px': 23,
+                    'outline_px': 0.625, 'center_y_ratio': 0.86, 'max_width_ratio': 0.9}
 
 
 def load_module(name, filename):
@@ -125,6 +130,58 @@ class DraftStyleResolutionTests(unittest.TestCase):
                              {'master_gain': 0.8, 'bgm_gain': 0.35})
         self.assertEqual(timeline, original)
         self.assertEqual(self.inputs.draft_style(timeline, self.project)['subtitle']['font_size_ui'], 40)
+
+    def test_product_landscape_visual_halves_the_editor_size_at_86_percent(self):
+        timeline = {'delivery': {'width': 1920, 'height': 1080, 'draft_style': {
+            'watermark': {'font_size_ui': 8}, 'subtitle': {'font_size_ui': 13, 'transform_y': 0.2}}}}
+        product = {'MUSE_FORCE_SUBTITLE_VISUAL': '1', 'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(PORTRAIT_VISUAL),
+                   'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}
+        with patch.dict('os.environ', product):
+            self.assertEqual(self.inputs.product_orientation(1080, 1920), 'portrait')
+            self.assertIsNone(self.inputs.product_orientation(1920, 1080))
+            with patch.dict('os.environ', {'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL)}):
+                self.assertEqual(self.inputs.product_orientation(1920, 1080), 'landscape')
+                self.assertIsNone(self.inputs.product_orientation(1080, 1080))
+                self.assertEqual(self.inputs.subtitle_visual(timeline, self.project, orientation='landscape'),
+                                 {**LANDSCAPE_VISUAL, 'font_family': PRODUCT_FONT})
+                landscape = self.inputs.draft_style(timeline, self.project, enforce_product=True, orientation='landscape')
+                portrait = self.inputs.draft_style(timeline, self.project, enforce_product=True)
+        self.assertEqual(landscape['watermark'], {'font_size_ui': 8})
+        subtitle = landscape['subtitle']
+        self.assertEqual((subtitle['font_family'], subtitle['font_size_ui'], subtitle['border_width_ui']), (PRODUCT_FONT, 5.5, 20))
+        self.assertEqual(subtitle['font_size_ui'] * 2, portrait['subtitle']['font_size_ui'])
+        self.assertAlmostEqual((1 - subtitle['transform_y']) / 2, 0.86)
+        self.assertEqual((subtitle['auto_wrapping'], subtitle['max_line_width']), (False, 0.9))
+        with patch.dict('os.environ', {**product, 'MUSE_LANDSCAPE_SUBTITLE_VISUAL': ''}):
+            self.assertIsNone(self.inputs.product_orientation(1920, 1080))
+        with patch.dict('os.environ', {'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL)}):
+            self.assertIsNone(self.inputs.product_orientation(1920, 1080))
+
+    def test_landscape_render_policy_uses_its_product_visual_only_when_configured(self):
+        spec = importlib.util.spec_from_file_location('landscape_delivery_policy', Path(__file__).resolve().parents[2]
+                                                      / 'skills/tweet-drama-background-render/scripts/delivery_policy.py')
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        saved = {'font_size_px': 40, 'margin_bottom_px': 79}
+        timeline = {'delivery': {'visual_medium': 'photorealistic', 'width': 1920, 'height': 1080, 'fps': 30,
+                                 'subtitle': saved}}
+        product = {'MUSE_FORCE_SUBTITLE_VISUAL': '1', 'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(PORTRAIT_VISUAL)}
+        with patch.dict('os.environ', product):
+            legacy = policy.resolve_delivery(timeline)
+            with patch.dict('os.environ', {'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL)}):
+                landscape = policy.resolve_delivery(timeline)
+                portrait = policy.resolve_delivery({'delivery': {**timeline['delivery'], 'width': 1080, 'height': 1920}})
+                square = policy.resolve_delivery({'delivery': {**timeline['delivery'], 'width': 1080, 'height': 1080}})
+        self.assertEqual(legacy['subtitle'], saved)
+        self.assertNotIn('subtitle_visual', legacy)
+        self.assertEqual(landscape['subtitle_visual'], LANDSCAPE_VISUAL)
+        self.assertNotIn('subtitle', landscape)
+        self.assertEqual(portrait['subtitle_visual'], PORTRAIT_VISUAL)
+        self.assertEqual(square['subtitle'], saved)
+        # Same physical scale: half the portrait glyph on the same 1080 short side.
+        landscape_px = LANDSCAPE_VISUAL['font_size_px'] * 1080 / LANDSCAPE_VISUAL['reference_height']
+        portrait_px = PORTRAIT_VISUAL['font_size_px'] * 1920 / PORTRAIT_VISUAL['reference_height']
+        self.assertAlmostEqual(landscape_px / portrait_px, 0.5, places=3)
 
     def test_forced_subtitle_policy_retains_inherited_watermark_and_explicit_resets(self):
         config = {'project_bible': {'delivery': {'draft_style': {
@@ -506,6 +563,19 @@ class DraftProjectStyleGenerationTests(unittest.TestCase):
             content, _result, review = self.make_candidate(snapshot=old, has_snapshot=True)
         self.assert_subtitle_style(content, size=13, transform_y=0.2, stroke_width=0.05)
         self.assertEqual(review['draft_style']['watermark']['font_size_ui'], 7)
+
+    def test_product_landscape_visual_replaces_old_landscape_style(self):
+        old = {'watermark': {'font_size_ui': 7}, 'subtitle': {
+            'font_size_ui': 13, 'border_width_ui': 25, 'transform_y': 0.2}}
+        with patch.dict('os.environ', {'MUSE_FORCE_SUBTITLE_VISUAL': '1',
+                                      'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(PORTRAIT_VISUAL),
+                                      'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL),
+                                      'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}):
+            content, _result, review = self.make_candidate(snapshot=old, has_snapshot=True, expected_ready=False)
+        self.assert_subtitle_style(content, size=5.5, transform_y=1 - 2 * LANDSCAPE_VISUAL['center_y_ratio'])
+        self.assertEqual(review['draft_style']['watermark']['font_size_ui'], 7)
+        self.assertEqual((review['subtitle_font']['requested'], review['subtitle_font']['required']), (PRODUCT_FONT, True))
+        self.assertEqual(review['subtitle_visual_adapter']['typography_source'], 'product_editor_defaults')
 
     def test_visual_adapter_serializes_a_fixed_size_single_line_without_editor_auto_wrapping(self):
         inputs = load_module('serialized_subtitle_visual_inputs', 'draft_inputs.py')

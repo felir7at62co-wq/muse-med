@@ -104,7 +104,8 @@ describe('the route', () => {
     bridge.register({ ...base, name: 'board', admits: () => true })
     const ask = async (body: unknown) => {
       const response = await handleMediaRequest(bridge, post(body))
-      return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() as unknown }
+      const payload: unknown = await response.json()
+      return { status: response.status, cache: response.headers.get('cache-control'), body: payload }
     }
     return { bridge, media, ask }
   }
@@ -157,7 +158,7 @@ describe('in the frame', () => {
   }
   const asked = (frame: RunningFrame) => frame.posted.filter(message => (message as { type: string }).type === MEDIA_MESSAGE_TYPE) as { id: number; source: string; refs: string[]; size: string }[]
   async function answer(frame: RunningFrame, request: { id: number; source: string; refs: string[]; size: string }, items: MediaItem[], source: unknown = frame.window): Promise<void> {
-    frame.window.dispatchEvent(new (frame.window as unknown as { MessageEvent: typeof MessageEvent }).MessageEvent('message', {
+    frame.window.dispatchEvent(new frame.window.MessageEvent('message', {
       data: { ...request, type: MEDIA_REPLY_TYPE, token: 'data:1', items }, source: source as Window,
     }))
     await frame.settle()

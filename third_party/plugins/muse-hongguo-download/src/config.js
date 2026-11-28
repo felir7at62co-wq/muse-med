@@ -29,7 +29,7 @@ const defaults = {
   mergePreset: 'veryfast', mergeFrameRate: 30, mergeThreads: 2, mergeCrf: 23, mergeAudioBitrate: 128000, mergeDurationToleranceMs: 2000,
   taskDirectory: '.muse-downloads/hongguo', taskMaxRecords: 1000, taskMaxStateBytes: 1048576,
   taskPollIntervalMs: 250, taskControlWaitMs: 10000, taskLockWaitMs: 1000,
-  quality: 'auto', remoteMode: 'prefer', remotePurpose: 'view', sdkMaxHeight: null, sdkSourceBudgetMs: 60000, legacyBackend: 'v1', v2RuntimeDir: '', v2StateDir: '', v2Quality: '720p',
+  quality: 'auto', sdkMaxHeight: null, sdkSourceBudgetMs: 60000, legacyBackend: 'v1', v2RuntimeDir: '', v2StateDir: '', v2Quality: '720p',
   v2PollIntervalMs: 1000, v2RequestTimeoutMs: 120000, v2StartupTimeoutMs: 30000,
   v2ShutdownTimeoutMs: 10000, v2MaxLineBytes: 1048576, v2MaxPendingRequests: 8, v2MaxEpisodesPerJob: 10000, v2EpisodesAtOnce: 1, v2ConnectionsPerFile: 1,
   sourceMode: 'legacy', legacyAppDir: '', signServer: '', signTokenEnv: 'MUSE_HONGGUO_SIGN_TOKEN',
@@ -77,8 +77,6 @@ export function resolveConfig(value = {}) {
     || config.taskDirectory.split('/').some(part => !part || part === '.' || part === '..')) throw new TypeError('taskDirectory 必须是工作区内不含链接的相对目录');
   if (config.mediaConnectionLimit < config.concurrency) throw new TypeError('mediaConnectionLimit 不能小于 concurrency');
   if (!['1080p', '720p', 'auto'].includes(config.quality)) throw new TypeError('quality 必须是 1080p、720p 或 auto');
-  if (!['off', 'prefer', 'only'].includes(config.remoteMode)) throw new TypeError('remoteMode 必须是 off、prefer 或 only');
-  if (!['view', 'edit', 'transcribe'].includes(config.remotePurpose)) throw new TypeError('remotePurpose 必须是 view、edit 或 transcribe');
   if (config.legacyBackend !== 'v1') throw new TypeError('旧下载后端已移除，请使用 jackotom 引擎');
   if (!['1080p', '720p', '540p', '480p', '360p'].includes(config.v2Quality)) throw new TypeError('v2Quality 不是支持的视频清晰度');
   if (config.legacyBackend === 'v2' && (!config.v2RuntimeDir || !config.v2StateDir)) throw new TypeError('v2 后端必须配置 v2RuntimeDir 和 v2StateDir');

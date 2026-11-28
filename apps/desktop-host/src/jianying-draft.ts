@@ -3,19 +3,19 @@ import { access, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import { draftDirectory } from '@deepseek-ai/dsh-drama-settings'
+import { draftDirectory } from '@deepseek-ai/dsh-drama-settings/draft-directory'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type { default as SubprocessRuntime, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
+import { draftLibraryWarning, jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
 import { defaultNamePrefix, runDraftBatch } from './jianying-batch.ts'
 import { writeFileSafely } from './muse-cut-files.ts'
 import { cutDraftRequest } from './muse-cut-jianying.ts'
-import { cutDirectory, cutFilePath } from './muse-cut-project.ts'
+import { cutDirectory, cutFilePath, projectIn } from './muse-cut-project.ts'
 import { deliveryOf, withProjectSources } from './muse-cut-sources.ts'
 import { loadCut, type CutState } from './muse-cut-state.ts'
-import { projectIn } from './muse-cut.ts'
 
 /** Deployment-owned interpreter, process limits and bundled resource location. */
 export interface Config {
@@ -48,6 +48,8 @@ export interface Config {
     readonly max_width_ratio: number
     readonly font_family?: string
   } | undefined
+  /** Product visual for landscape drafts; when omitted, landscape drafts keep project styles. */
+  readonly landscapeSubtitleVisual?: Config['defaultSubtitleVisual']
   readonly timeoutMs: number
   readonly graceMs: number
   readonly maxInputBytes: number
@@ -67,6 +69,12 @@ export const Config: z<Config> = z.object({
   windowsLandscapeSubtitleY: z.number().min(-16384).max(16384),
   enforceSubtitleVisual: z.boolean().default(false),
   defaultSubtitleVisual: z.union([z.const(undefined), z.object({
+    schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
+    reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
+    outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
+    max_width_ratio: z.number().min(0.001).max(1).required(), font_family: z.string().min(1).max(128),
+  })]),
+  landscapeSubtitleVisual: z.union([z.const(undefined), z.object({
     schema_version: z.const(1).required(), reference_width: z.number().min(1).max(16384).required(),
     reference_height: z.number().min(1).max(16384).required(), font_size_px: z.number().min(0.001).max(16384).required(),
     outline_px: z.number().min(0).max(100).required(), center_y_ratio: z.number().min(0).max(1).required(),
@@ -179,6 +187,7 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     if (config.defaultSubtitleVisual === undefined) throw new Error('Forced subtitle visual requires the product visual configuration')
     env.MUSE_FORCE_SUBTITLE_VISUAL = '1'
     env.MUSE_DEFAULT_SUBTITLE_VISUAL = JSON.stringify(config.defaultSubtitleVisual)
+    if (config.landscapeSubtitleVisual !== undefined) env.MUSE_LANDSCAPE_SUBTITLE_VISUAL = JSON.stringify(config.landscapeSubtitleVisual)
   }
   if (config.ffmpegPath !== undefined) env.DSH_FFMPEG_PATH = config.ffmpegPath
   if (config.ffprobePath !== undefined) env.DSH_FFPROBE_PATH = config.ffprobePath
@@ -216,7 +225,10 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
   const row = value as Record<string, unknown>
   const summary = z.object({ success: z.boolean().required(), error: z.string().default('process did not complete successfully') })(row)
   if (outcome.exitCode !== 0 || outcome.signal || !summary.success) {
-    throw new Error(`Jianying draft generation failed: ${summary.error}`)
+    // The generator reports pyJianYingDraft's own message, which is English and can be long: it comes after what failed, cut short,
+    // so the model reads it as the generator's detail rather than as an instruction of its own.
+    const detail = summary.error.length > 600 ? `${summary.error.slice(0, 600)}…` : summary.error
+    throw new Error(`剪映草稿没能生成，生成器原话：${detail}`)
   }
   const result = DraftResult(row)
   if (result.drafts.some(draft => config.enforceSubtitleVisual && draft.subtitle_font === undefined
@@ -250,15 +262,18 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
   const request = resolveDraftRequest(requestBytes)
   const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
   const { result } = await runDraftScript(subprocess, input, backend, config, signal)
-  if (request.musicReminder !== undefined) {
-    result.warnings = [...new Set([...result.warnings, request.musicReminder])]
+  const libraryMismatch = process.platform === 'win32' ? await jianyingDraftLibraryMismatch(input.drafts_dir) : undefined
+  const libraryWarning = libraryMismatch === undefined ? undefined : draftLibraryWarning(libraryMismatch)
+  const pending = [request.musicReminder, libraryWarning].filter((note): note is string => note !== undefined)
+  if (pending.length) {
+    result.warnings = [...new Set([...result.warnings, ...pending])]
     result.quality = 'needs_review'
     for (const draft of result.drafts) {
-      draft.warnings = [...new Set([...draft.warnings, request.musicReminder])]
+      draft.warnings = [...new Set([...draft.warnings, ...pending])]
       draft.quality = 'needs_review'
     }
   }
-  return result
+  return libraryMismatch === undefined ? result : { ...result, draft_library: { status: 'different_root', ...libraryMismatch } }
 }
 
 /** Model-facing description: the batch call first, then the single-episode request file mode. */
@@ -331,9 +346,15 @@ export function apply(ctx: Context, config: Config): void {
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), interpolate: false,
     text: `## 剪映草稿：当前原生入口
 
-当前实例提供 jianying_draft。历史会话续做、升级后恢复或首次生成草稿时，以当前工具和技能为准，不以历史成功记录代替；不要沿用历史记录中的绝对开发路径、.desktop-build、sys.path 或 DraftGenerator 脚本来生成草稿。按集导出时，episode_subtitles 字幕就绪后调 jianying_draft，传 source、project、episodes 与 switches；单集 request_file 只用于人工字幕或旧请求。原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
+当前实例提供 jianying_draft。历史会话续做、升级后恢复或首次生成草稿时，以当前工具和技能为准，不以历史成功记录代替；不要沿用历史记录中的绝对开发路径、.desktop-build、sys.path 或 DraftGenerator 脚本来生成草稿。
 
-生成剪映文件时，先完成本集 BGM 并一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
+两种调用各管一条路：
+- **用户在剪辑卡片里剪过**（项目里有 exports/cut/epNN/cut.json，通常来自剪辑卡片的「导出剪映草稿」或一句「导出剪映草稿」）：传 cut_file，草稿按卡片里的剪辑出——片段的顺序、裁剪、音量、转场和字幕都以卡片的剪辑为准。这条路不读 editing/NN-timeline.json 的整集画面，也不收配乐：卡片没有配乐入口，草稿里就不会有 BGM。做完告诉用户草稿里没有配乐、要配乐得在剪映里自己加，不要假装配过。
+- **没有剪辑卡片**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
+
+原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
+
+**配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
   const manifest = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-drama-skills/package.json'))
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
   const skillsDir = join(dirname(manifest), 'skills')
@@ -400,6 +421,7 @@ export function apply(ctx: Context, config: Config): void {
         ffmpegPath: config.ffmpegPath ?? 'ffmpeg', ffprobePath: config.ffprobePath ?? 'ffprobe', skillsDir,
         maxEpisodesPerCall: config.maxEpisodesPerCall ?? 10,
         ...(config.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: config.defaultSubtitleVisual }),
+        ...(config.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: config.landscapeSubtitleVisual }),
         ...(config.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: config.enforceSubtitleVisual }),
         generate: async (requestFile, root, signal) => {
           const result = await generateJianyingDraft(ctx.subprocess, { request_file: requestFile, drafts_dir: root }, config, signal)

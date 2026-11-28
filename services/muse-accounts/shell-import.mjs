@@ -15,7 +15,7 @@
  * and ends the run; nothing is retried. No model is called.
  */
 import {createHash} from 'node:crypto';
-import {mkdir,readdir,rename,rm,writeFile,chmod} from 'node:fs/promises';
+import {mkdir,readdir,rename,rm,stat,writeFile,chmod} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {realpathSync} from 'node:fs';
@@ -27,7 +27,7 @@ import {scriptText,planEpisodes,unreadableReason,ScriptTextError} from './script
 /** Default spend threshold in yuan (owner 2026-11-28: cumulative ≥ ¥500,000). */
 export const SHELL_IMPORT_THRESHOLD=500000;
 const DAY_MS=86400000;
-const SYNOPSIS=/简介|梗概|大纲|人物小传|人设|宣发/;
+const SYNOPSIS=/简介|梗概|大纲|人物小传|人物介绍|人物关系|角色介绍|剧情介绍|分集剧情|人设|宣发/;
 /** Largest episode file the console reads from the import folder. */
 const MAX_EPISODE_BYTES=2*1024*1024;
 /** Most file entries `说明.json` lists. */
@@ -76,7 +76,7 @@ export function groupSpendRows(rows){
 /** Version of the rules that turn nexus rows and 剧壳 files into folders: matching, grouping and episodes. A database written under
  * other rules forgets its matches, file checks and file hashes when it opens, so the next run checks every drama again and rewrites
  * each folder it still imports. */
-export const SHELL_IMPORT_RULES=2;
+export const SHELL_IMPORT_RULES=3;
 
 /** Open the job's own small database next to the connector store.
  * @param {string} dir Connector store directory.
@@ -94,6 +94,7 @@ export async function openShellImportDb(dir){
   CREATE TABLE IF NOT EXISTS shell_import_skips(id INTEGER PRIMARY KEY,drama TEXT NOT NULL,online TEXT,reason TEXT NOT NULL,at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS shell_import_runs(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,finished_at INTEGER,result TEXT,considered INTEGER,imported INTEGER,skipped INTEGER);
   CREATE TABLE IF NOT EXISTS shell_import_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
+ if(!db.prepare('PRAGMA table_info(shell_checks)').all().some(column=>column.name==='listing'))db.exec('ALTER TABLE shell_checks ADD COLUMN listing TEXT');
  const rules=db.prepare("SELECT value FROM shell_import_meta WHERE key='rules'").get()?.value;
  if(rules!==String(SHELL_IMPORT_RULES)){
   db.exec('BEGIN');
@@ -124,12 +125,13 @@ export async function openDramaSpendDb(dir){
 /** Create the job.
  * @param {object} options `store` and `upstreams` of the connector service, `secure(connector)`, the `account` whose tokens are
  *  used, the import `root`, `db` from openShellImportDb, optional `spendDb` from openDramaSpendDb, `threshold`, `pauseMs`, `recheckMs`,
- *  `maxSearchPages` (pages of 剧壳's search read for one title; more results than that skip the drama), `fetch` for signed links,
+ *  `maxSearchPages` (pages of 剧壳's search read for one title; more results than that skip the drama), `maxRechecks` (dramas checked
+ *  again in one run once their daily check is due, oldest first; the rest wait for a later run), `fetch` for signed links,
  *  `maxFileBytes`, `now`, `sleep` and `log`.
  * @returns {{run:()=>Promise<object>}} `run` resolves with a summary; a run already going is not started twice.
  */
 export function createShellImport({store,upstreams,secure,account,root,db,spendDb,threshold=SHELL_IMPORT_THRESHOLD,pauseMs=1500,recheckMs=DAY_MS,
- maxSearchPages=10,fetch:fetcher=globalThis.fetch,maxFileBytes=50*1024*1024,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),log=()=>{}}){
+ maxSearchPages=10,maxRechecks=10,fetch:fetcher=globalThis.fetch,maxFileBytes=50*1024*1024,now=Date.now,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),log=()=>{}}){
  let running=null;
  const record=(connector,endpoint,query,started,result,extra={})=>{
   try{store.record({account,connector,endpoint,query:{job:'shell-import',...query},at:started,result,ms:Math.round(now()-started),...extra});}
@@ -235,9 +237,31 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   await rm(old,{recursive:true,force:true});
  }
 
- async function importOne(group,found,through){
+ // One drama's file list as 剧壳 gives it (id, name, size, md5, episode); equal lists mean the files did not change.
+ const listingOf=files=>createHash('sha256').update(JSON.stringify(files.map(file=>[String(file.id),file.name,file.bytes??null,file.md5??null,file.episode??null])
+  .sort((a,b)=>a[0].localeCompare(b[0])))).digest('hex');
+ // A previous outcome may only be reused while its folder is still there: an earlier run retires a folder it no longer
+ // imports, and the console reads only folders, so reusing the record without rewriting would hide the drama for good.
+ const folderExists=async shellId=>stat(join(root,'剧壳-'+safeName(shellId))).then(entry=>entry.isDirectory(),()=>false);
+ async function importOne(group,found,through,previous){
   const listed=await call('drama-shell','import/shell-scripts',{drama_id:found.id},async token=>{const value=await upstreams.shell.scripts(token,found.id);return {...value,rows:value.value.items.length};});
-  const files=listed.value.items;
+  const files=listed.value.items,listing=listingOf(files);
+  // A daily check of an unchanged list keeps the previous outcome without downloading anything. Only a list where 剧壳 gives every
+  // file's md5 is trusted: without it a file rewritten in place under the same id, name and size would look unchanged.
+  const trusted=files.length>0&&files.every(file=>typeof file.md5==='string'&&file.md5.length>0);
+  const intact=await folderExists(found.id);
+  if(intact&&trusted&&previous?.listing===listing)return previous.skipped?{skipped:previous.skipped,listing}:{unchanged:true,listing};
+  try{
+   const outcome=await importFiles(group,found,through,files,intact);
+   return {...outcome,listing};
+  }catch(error){
+   // A file that cannot be read stays unreadable until its bytes change, so its listing waits for the daily check;
+   // a download to try again next run is not pinned.
+   if(error instanceof ScriptTextError&&error.reason!=='下载失败'&&error.reason!=='下载内容与剧壳的校验值不一致')return {skipped:error.reason,listing};
+   throw error;
+  }
+ }
+ async function importFiles(group,found,through,files,intact){
   if(!files.length)return {skipped:'剧壳里没有剧本文件'};
   const scripts=files.filter(file=>!SYNOPSIS.test(file.name)),synopses=files.filter(file=>SYNOPSIS.test(file.name)&&!unreadableReason(file.name));
   if(!scripts.length)return {skipped:'剧壳里只有简介，没有剧本'};
@@ -247,11 +271,14 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   for(const file of [...scripts,...synopses.slice(0,1)]){
    const link=await call('drama-shell','import/shell-file-url',{drama_id:found.id,file_id:String(file.id)},async token=>await upstreams.shell.fileUrl(token,String(file.id)));
    const bytes=await download(link.value.url);
+   // 剧壳 lists the md5 of the file it stores; bytes that do not match it are not that file, so they are never written.
+   const digest=typeof file.md5==='string'&&/^[0-9a-f]{32}$/iu.test(file.md5)?file.md5.toLowerCase():null;
+   if(digest&&createHash('md5').update(bytes).digest('hex')!==digest)throw new ScriptTextError('下载内容与剧壳的校验值不一致');
    read.push({file,bytes,sha256:createHash('sha256').update(bytes).digest('hex'),synopsis:!scripts.includes(file)});
   }
   const shas=read.filter(item=>!item.synopsis).map(item=>item.sha256);
   const have=new Set(db.prepare('SELECT sha256 FROM shell_imports WHERE shell_id=?').all(found.id).map(item=>item.sha256));
-  if(shas.every(sha=>have.has(sha)))return {unchanged:true};
+  if(intact&&shas.every(sha=>have.has(sha)))return {unchanged:true};
   const plan=planEpisodes(read.filter(item=>!item.synopsis).map(item=>({episode:item.file.episode,sha256:item.sha256,text:scriptText(item.file.name,item.bytes)})));
   if(plan.skipped)return {skipped:plan.skipped};
   if(plan.episodes.some(episode=>Buffer.byteLength(episode.content)+1>MAX_EPISODE_BYTES))return {skipped:'单集超过 2 MB'};
@@ -268,6 +295,20 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   const insert=db.prepare('INSERT OR IGNORE INTO shell_imports(shell_id,sha256,title,file_name,imported_at) VALUES(?,?,?,?,?)');
   for(const item of read)if(!item.synopsis)insert.run(found.id,item.sha256,found.title,item.file.name,time);
   return {imported:true,episodes:plan.episodes.length};
+ }
+
+ // Folders this run did not keep (written under earlier rules, matched another way since, or skipped now) move aside under a `.retired-`
+ // name the console skips; nothing is deleted.
+ async function retireStale(keep){
+  const names=new Set([...keep].map(id=>'剧壳-'+safeName(id))),stamp=new Date(now()+8*3600000).toISOString().replace(/[-:T]/g,'').slice(0,14);
+  let entries=[];
+  try{entries=await readdir(root,{withFileTypes:true});}catch(error){if(error?.code==='ENOENT')return 0;throw error;}
+  let moved=0;
+  for(const entry of entries){
+   if(!entry.isDirectory()||!entry.name.startsWith('剧壳-')||names.has(entry.name))continue;
+   await rename(join(root,entry.name),join(root,`.retired-${entry.name}-${stamp}`));moved++;
+  }
+  return moved;
  }
 
  async function runOnce(){
@@ -288,39 +329,61 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    const groups=groupSpendRows(spend.value.rows).filter(group=>group.total>=threshold).sort((a,b)=>b.total-a.total);
    counts.considered=groups.length;
    // Every 剧目 is matched before anything is written, so a 剧壳 drama that two 剧目 match is skipped for both instead of written twice.
-   const matched=[];
+   const matched=[],failedSearches=new Set();let searched=false;
    for(const group of groups){
+    // Dramas are searched one at a time with a pause after each one that reached 剧壳; a cached match makes no call.
+    if(searched)await sleep(pauseMs);
     let found;
-    try{found=await match(group);}
+    try{found=await match(group);searched=found.fresh;}
     catch(error){
+     searched=true;
      if(error instanceof Expired)throw error;
+     failedSearches.add(group);
      skipped('搜索剧壳失败');skip(group.drama,group.online,'搜索剧壳失败');log(`search failed for one drama: ${String(error?.message??error).slice(0,120)}`);continue;
     }
     if(found.reason){skipped(found.reason);if(found.fresh)skip(group.drama,group.online,found.reason);continue;}
     matched.push({group,found});
-    await sleep(pauseMs);
    }
    const claims=new Map();
    for(const item of matched)claims.set(item.found.id,[...claims.get(item.found.id)??[],item]);
+   // Folders this run keeps: imported, unchanged, waiting for a later check, or not reached because of a passing failure.
+   const keep=new Set();
+   const due=[];
    for(const {group,found} of matched){
     const claimants=claims.get(found.id);
     if(claimants.length>1){const reason=`剧壳里的同一部剧同时对上了 ${claimants.length} 个剧目`;skipped(reason);if(claimants.some(item=>item.found.fresh))skip(group.drama,group.online,reason);continue;}
-    const checked=db.prepare('SELECT checked_at,skipped FROM shell_checks WHERE shell_id=?').get(found.id);
-    if(checked&&now()-checked.checked_at<recheckMs){if(checked.skipped)skipped(checked.skipped);else counts.unchanged++;continue;}
-    const check=skipped=>db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped) VALUES(?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped').run(found.id,now(),skipped);
+    const checked=db.prepare('SELECT checked_at,skipped,listing FROM shell_checks WHERE shell_id=?').get(found.id);
+    if(checked&&now()-checked.checked_at<recheckMs){if(checked.skipped)skipped(checked.skipped);else{counts.unchanged++;keep.add(found.id);}continue;}
+    due.push({group,found,checked});
+   }
+   // New dramas are checked now; daily checks go oldest first, at most maxRechecks a run, so they spread over the day's runs.
+   const rechecks=due.filter(item=>item.checked).sort((a,b)=>a.checked.checked_at-b.checked.checked_at);
+   const waiting=new Set(rechecks.slice(maxRechecks).map(item=>item.found.id));
+   let first=true;
+   for(const {group,found,checked} of due){
+    if(waiting.has(found.id)){if(checked.skipped)skipped(checked.skipped);else{counts.unchanged++;keep.add(found.id);}continue;}
+    if(!first)await sleep(pauseMs);
+    first=false;
+    const check=(reason,listing=null)=>db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped,listing) VALUES(?,?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped,listing=excluded.listing').run(found.id,now(),reason,listing);
     try{
-     const result=await importOne(group,found,to);
-     check(result.skipped??null);
-     if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else{skipped(result.skipped);skip(group.drama,group.online,result.skipped);}
+     const result=await importOne(group,found,to,checked);
+     check(result.skipped??null,result.listing);
+     if(result.imported){counts.imported++;keep.add(found.id);}else if(result.unchanged){counts.unchanged++;keep.add(found.id);}else{skipped(result.skipped);skip(group.drama,group.online,result.skipped);}
     }catch(error){
      if(error instanceof Expired)throw error;
      const reason=error instanceof ScriptTextError?error.reason:'取剧本失败';
      skipped(reason);
-     // An unreadable file stays unreadable until it changes, so it waits for the daily check; a failed download is tried next run.
-     if(error instanceof ScriptTextError&&error.reason!=='下载失败')check(reason);
+     // An unreadable file stays unreadable until it changes, so it waits for the daily check; a download that failed or did
+     // not match 剧壳's md5 may be worth another try, so its folder stays and the next run asks again.
+     const retried=error instanceof ScriptTextError&&(error.reason==='下载失败'||error.reason==='下载内容与剧壳的校验值不一致');
+     if(error instanceof ScriptTextError&&!retried)check(reason);else keep.add(found.id);
      skip(group.drama,group.online,reason);
     }
-    await sleep(pauseMs);
+   }
+   // A run that read no drama, or could not search one, cannot say which folder it no longer imports: it keeps them all.
+   if(groups.length>0&&failedSearches.size===0){
+    const retired=await retireStale(keep);
+    if(retired)log(`retired ${retired} folder(s) no longer imported under the current rules`);
    }
    log(`run done: ${counts.considered} over threshold, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped`);
    if(kinds.size)log('skipped by reason: '+JSON.stringify(Object.fromEntries([...kinds].sort((a,b)=>b[1]-a[1]))));
@@ -348,7 +411,7 @@ export async function cleanImportRoot(root){
 
 /** Run one import from the environment, as the systemd timer's command does.
  * Reads `MUSE_SHELL_IMPORT_ACCOUNT` (whose saved tokens are used), `MUSE_SHELL_IMPORT_ROOT`, optional
- * `MUSE_SHELL_IMPORT_THRESHOLD` and `MUSE_SHELL_IMPORT_PAUSE_MS`, and the gateway's connector settings
+ * `MUSE_SHELL_IMPORT_THRESHOLD`, `MUSE_SHELL_IMPORT_PAUSE_MS` and `MUSE_SHELL_IMPORT_MAX_RECHECKS` (default 10), and the gateway's connector settings
  * (`MUSE_CONNECTORS_DIR` or `MUSE_ACCOUNTS_FILE`, `MUSE_CONNECTOR_KEY_FILE`, bases and `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`).
  * @param {object} [env] Process environment.
  * @returns {Promise<number>} Exit code: 0 for a finished or skipped run, 1 for a failed one, 2 for bad settings.
@@ -356,8 +419,8 @@ export async function cleanImportRoot(root){
 export async function main(env=process.env){
  const account=(env.MUSE_SHELL_IMPORT_ACCOUNT??'').trim(),root=(env.MUSE_SHELL_IMPORT_ROOT??'').trim();
  if(!/^[A-Za-z0-9_-]{1,64}$/.test(account)||!root.startsWith('/')){console.error('[shell-import] MUSE_SHELL_IMPORT_ACCOUNT and an absolute MUSE_SHELL_IMPORT_ROOT are required');return 2;}
- const threshold=Number(env.MUSE_SHELL_IMPORT_THRESHOLD||SHELL_IMPORT_THRESHOLD),pauseMs=Number(env.MUSE_SHELL_IMPORT_PAUSE_MS||1500);
- if(!Number.isFinite(threshold)||threshold<=0||!Number.isSafeInteger(pauseMs)||pauseMs<0){console.error('[shell-import] bad threshold or pause');return 2;}
+ const threshold=Number(env.MUSE_SHELL_IMPORT_THRESHOLD||SHELL_IMPORT_THRESHOLD),pauseMs=Number(env.MUSE_SHELL_IMPORT_PAUSE_MS||1500),maxRechecks=Number(env.MUSE_SHELL_IMPORT_MAX_RECHECKS||10);
+ if(!Number.isFinite(threshold)||threshold<=0||!Number.isSafeInteger(pauseMs)||pauseMs<0||!Number.isSafeInteger(maxRechecks)||maxRechecks<1||maxRechecks>1000){console.error('[shell-import] bad threshold, pause or recheck count');return 2;}
  const options=resolveConnectorOptions(env,dirname(resolve(env.MUSE_ACCOUNTS_FILE||'/var/lib/muse/accounts.json')));
  const store=await openConnectorStore({dir:options.dir,keyFile:options.keyFile});
  if(!store.configured){console.error('[shell-import] connectors not configured: '+store.reason);return 2;}
@@ -366,7 +429,7 @@ export async function main(env=process.env){
  const db=await openShellImportDb(options.dir),spendDb=await openDramaSpendDb(options.dir);
  try{
   await mkdir(root,{recursive:true});await cleanImportRoot(root);
-  const job=createShellImport({store,upstreams:createConnectorUpstreams({bases,timeoutMs:options.timeoutMs}),secure,account,root,db,spendDb,threshold,pauseMs,log:line=>console.error('[shell-import] '+line)});
+  const job=createShellImport({store,upstreams:createConnectorUpstreams({bases,timeoutMs:options.timeoutMs}),secure,account,root,db,spendDb,threshold,pauseMs,maxRechecks,log:line=>console.error('[shell-import] '+line)});
   const summary=await job.run();
   console.error('[shell-import] '+JSON.stringify(summary));
   return summary.result==='failed'?1:0;

@@ -4,6 +4,7 @@ The Windows adapter edits a new native project and reads it back. FFmpeg only
 probes sources and extracts the optional ending image; body files stay unchanged.
 """
 
+import codecs
 import hashlib
 import importlib.util
 import json
@@ -28,11 +29,12 @@ sys.path.insert(0, str(SCRIPT_ROOT))
 CORE_SCRIPTS = SCRIPT_ROOT.parents[1] / 'tweet-drama-core' / 'scripts'
 sys.path.insert(0, str(CORE_SCRIPTS))
 from video_bans import check_videos, find_project
-from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues,
-                          subtitle_font_request, verify_draft_episode_scope, write_product_subtitles)
+from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_orientation, product_subtitle_cues,
+                          subtitle_font_recovery, subtitle_font_request, verify_draft_episode_scope, write_product_subtitles)
 from generate_draft_request import (attach_episode_source_receipt, delivery_switches, read_subtitle_overlay_report,
                                     verify_draft_subtitle_clock)
 from draft_stage_guard import BuildLease, DraftStageGuard
+import draft_fonts
 from draft_integrity import (DraftIntegrityUnavailable, verify_saved_identity, verify_embedded_source_ranges,
                              verify_native_material_durations)
 
@@ -194,13 +196,23 @@ def native_ratio(width: int, height: int) -> str:
     raise ValueError('The installed Jianying CLI cannot configure this custom aspect ratio')
 
 
-def resolve_landscape_subtitle_style() -> dict:
-    """Resolve deployment choices for the 16:9 editor subtitle style."""
-    size = float(os.environ.get('MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE', '7'))
-    position = float(os.environ.get('MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y', '-879'))
-    if not math.isfinite(size) or not 0 < size <= 100 or not math.isfinite(position) or not -16384 <= position <= 16384:
-        raise ValueError('The 16:9 subtitle size or position configuration is invalid')
-    return {'font_size_ui': size, 'editor_y': position}
+def native_font_choice(name: str | None, *, required: bool) -> dict:
+    """Select one manifest-verified bundled font file; the installed CLI has no font argument."""
+    choice = subtitle_font_request(name, 'aa-jianying', required=required)
+    if name is None:
+        return choice
+    try:
+        local = draft_fonts.resolve_managed_font(name)
+    except (OSError, ValueError) as error:
+        choice.update(status='resourceUnavailable', warnings=[
+            f'请求字体“{name}”的随包资源不可用：{error}；保留待修草稿，禁止交付。'])
+        return choice
+    if local is None:
+        choice['warnings'] = [f'请求字幕字体“{name}”；随包字体目录中没有该字族的受管文件，aa-jianying 无法绑定，'
+                              '草稿保留为待修候选，禁止交付。未下载或安装字体。']
+        return choice
+    choice.update(local, resolved=name, binding='local_file', status='localFilePending', warnings=[])
+    return choice
 
 
 def frame_time(frame: int) -> int:
@@ -390,6 +402,7 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
                        'source_duration_us': measured['duration_us'],
                        'video_duration_us': measured.get('video_duration_us') or measured['duration_us'],
                        'duration_us': row['duration_us'], 'has_audio': measured['audio']})
+    orientation = product_orientation(policy['width'], policy['height'])
     plan = {'schema_version': 1, 'audio_mode': 'embedded', 'name': name, 'ref': 'local://' + name,
             'ratio': ratio,
             'drafts_dir': str(root), 'draft_path': str(draft_path), 'videos': videos,
@@ -397,19 +410,16 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
             'native_frame_rate': NATIVE_FRAME_RATE, 'body_end_us': clock['body_end_us'],
             'duration_us': clock['body_end_us'] + policy['ending_duration_us'],
             'delivery': policy, 'audio': audio_gains(timeline, project),
-            'draft_style': draft_style(timeline, project, enforce_product=(
-                os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1' and policy['height'] > policy['width'])),
+            'draft_style': draft_style(timeline, project, enforce_product=orientation is not None,
+                                       orientation=orientation or 'portrait'),
             'warnings': warnings, 'materials': hashes}
-    if ratio == '16:9':
-        plan['draft_style']['subtitle'].update(resolve_landscape_subtitle_style())
     if overlay is not None:
         plan['subtitle_overlay'] = {key: value for key, value in overlay.items()
                                     if key not in ('source_path', 'report')}
         plan['subtitle_overlay']['report_path'] = str(stage / 'subtitle-overlay-report.json')
         warnings.extend(plan['subtitle_overlay']['warnings'])
-    plan['subtitle_font'] = subtitle_font_request(
-        plan['draft_style']['subtitle']['font_family'], 'aa-jianying', required=(
-            os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1' and policy['height'] > policy['width']))
+    plan['subtitle_font'] = native_font_choice(plan['draft_style']['subtitle']['font_family'],
+                                               required=orientation is not None)
     warnings.extend(plan['subtitle_font']['warnings'])
     if request.get('bgm'):
         decision = bgm_import(request.get('bgm_role'))
@@ -588,8 +598,7 @@ def verify_readback(plan: dict, result: dict) -> dict:
         attributes, layout = row.get('attributes', {}), row.get('layout', {})
         size, x, y = attributes.get('font_size'), layout.get('position_x'), layout.get('position_y')
         expected = plan['draft_style']['subtitle']
-        expected_y = (expected['editor_y'] / canvases[0]['height']
-                      if 'editor_y' in expected else expected['transform_y'])
+        expected_y = expected['transform_y']
         if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
                 for value in (size, x, y)) or not math.isclose(size, expected['font_size_ui'])
                 or not math.isclose(x, 0, abs_tol=1e-6)
@@ -714,6 +723,159 @@ def verify_readback(plan: dict, result: dict) -> dict:
             'editor_open_verified': False, 'listening_verified': False}
 
 
+WATERMARK_TEXT = '内容由AI生成'
+
+
+def apply_native_subtitle_font(content: dict, plan: dict, result: dict, font_path: str) -> dict:
+    """Point every saved subtitle style span at the retained font and label the AI notice track.
+
+    Subtitle segments are matched by the CLI's returned IDs, or else by exact cue text
+    and native start time. The AI notice keeps its editor font; its own track receives
+    the name that every font verifier excludes. ``content`` is changed in place.
+    """
+    groups, tracks = content.get('materials'), content.get('tracks')
+    if not isinstance(groups, dict) or not isinstance(groups.get('texts'), list) or not isinstance(tracks, list):
+        raise ValueError('草稿缺少可读文字素材或轨道数组')
+    rows = [(track, segment) for track in tracks if isinstance(track, dict) and track.get('type') == 'text'
+            for segment in (track.get('segments') if isinstance(track.get('segments'), list) else [])
+            if isinstance(segment, dict)]
+    texts = {}
+    for material in groups['texts']:
+        if isinstance(material, dict) and isinstance(material.get('id'), str):
+            texts.setdefault(material['id'], []).append(material)
+
+    def material_of(segment):
+        found = texts.get(segment.get('material_id'), [])
+        if len(found) != 1 or not isinstance(found[0].get('content'), str):
+            raise ValueError('文字片段没有唯一且可读的文字素材')
+        return found[0]
+
+    def text_of(segment):
+        document = json.loads(material_of(segment)['content'])
+        return document.get('text') if isinstance(document, dict) else None
+
+    def start_of(segment):
+        value = segment.get('target_timerange', {}).get('start') if isinstance(segment.get('target_timerange'), dict) else None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError('文字片段缺少整数微秒起点')
+        return value
+
+    def by_id(identifier):
+        key = str(identifier).upper()
+        return [row for row in rows if str(row[1].get('id')).upper() == key] if identifier else []
+
+    watermark = None
+    if plan['delivery']['add_watermark']:
+        found = by_id(result.get('watermark_segment_id'))
+        if len(found) != 1:
+            found = [row for row in rows if text_of(row[1]) == WATERMARK_TEXT]
+        if len(found) != 1:
+            raise ValueError('无法在保存的草稿中唯一定位 AI 内容标识')
+        watermark = found[0]
+    cues = plan['native_subtitles']
+    identifiers = result.get('subtitle_segment_ids') or []
+    matches = [by_id(identifier) for identifier in identifiers]
+    matched_by = 'segment_id'
+    if len(identifiers) != len(cues) or any(len(found) != 1 for found in matches):
+        matched_by = 'text_and_start'
+        candidates = [row for row in rows if watermark is None or row[1] is not watermark[1]]
+        matches = [[row for row in candidates if text_of(row[1]) == cue['text']
+                    and abs(start_of(row[1]) - cue['start_us']) <= 1000] for cue in cues]
+    if any(len(found) != 1 for found in matches):
+        raise ValueError('保存的字幕片段无法与本集字幕逐条对应')
+    selected = [found[0] for found in matches]
+    chosen = {id(segment) for _, segment in selected}
+    if len(chosen) != len(selected) or (watermark is not None and id(watermark[1]) in chosen):
+        raise ValueError('保存的字幕片段与 AI 内容标识或其他字幕重复')
+    if any(id(segment) not in chosen and (watermark is None or segment is not watermark[1]) for _, segment in rows):
+        raise ValueError('保存的草稿含有未选的文字片段')
+    if any(track.get('name') == draft_fonts.WATERMARK_TRACK for track, _ in selected):
+        raise ValueError('字幕片段位于 AI 内容标识专用轨道名下')
+    material_fields, other_font_fields = set(), set()
+    for (_, segment), cue in zip(selected, cues):
+        if text_of(segment) != cue['text']:
+            raise ValueError('保存的字幕文字与本集字幕不一致')
+        material = material_of(segment)
+        document = json.loads(material['content'])
+        styles = document.get('styles')
+        if not isinstance(styles, list) or not styles or any(not isinstance(span, dict) for span in styles):
+            raise ValueError('字幕文字素材没有可写入字体的样式段')
+        for span in styles:
+            span['font'] = {'id': '', 'path': font_path}
+        material['content'] = json.dumps(document, ensure_ascii=False)
+        # Top-level copies mirror the span reference so no field keeps naming the default font.
+        for field, value in (('font_path', font_path), ('font_resource_id', ''), ('font_id', '')):
+            if field in material:
+                material[field] = value
+                material_fields.add(field)
+        other_font_fields.update(key for key in material if key.startswith('font') and key not in material_fields)
+    notice_track = None
+    if watermark is not None:
+        track = watermark[0]
+        if len(track.get('segments', [])) != 1:
+            raise ValueError('AI 内容标识与其他文字共用一条轨道')
+        notice_track = {'previous_name': track.get('name'), 'name': draft_fonts.WATERMARK_TRACK}
+        track['name'] = draft_fonts.WATERMARK_TRACK
+    return {'method': 'post_save_local_file', 'matched_by': matched_by,
+            'segment_ids': [segment.get('id') for _, segment in selected],
+            'material_fields': sorted(material_fields), 'other_font_fields': sorted(other_font_fields),
+            'watermark_track': notice_track, 'editor_verified': False}
+
+
+def replace_saved_file(path: Path, data: bytes) -> None:
+    """Replace one saved draft file through a sibling temporary file."""
+    handle, temporary = tempfile.mkstemp(prefix='.muse-' + path.name + '-', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(handle, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def bind_saved_subtitle_font(plan: dict, result: dict, choice: dict) -> dict:
+    """Copy the selected bundled font into the saved candidate and bind it after the CLI exits.
+
+    Only a pending local-file choice changes the saved project. An unreadable project,
+    an inconsistent text track or a failed readback returns ``delivery_ready: false``
+    and keeps the editable candidate for repair.
+    """
+    if choice.get('binding') != 'local_file' or choice.get('status') != 'localFilePending':
+        return choice
+    failed = {**choice, 'warnings': list(choice['warnings']), 'delivery_ready': False, 'binding_verified': False}
+    draft = Path(plan['draft_path'])
+    content_path = draft / 'draft_content.json'
+    try:
+        raw = content_path.read_bytes()
+        content = json.loads(raw.decode('utf-8-sig'))
+        if not isinstance(content, dict):
+            raise ValueError('不是 JSON 对象')
+    except (OSError, UnicodeError, ValueError) as error:
+        failed['status'] = 'savedContentOpaque'
+        failed['warnings'].append(f'剪映保存的 draft_content.json 无法按 JSON 读取（{error}），未写入字幕字体引用；'
+                                  '候选已保留为待修，禁止交付。')
+        return failed
+    try:
+        retained = draft_fonts.retain_managed_font(choice, draft)
+        # The editor writes forward-slash Windows paths; verifiers compare this exact string.
+        retained.update(path=Path(retained['path']).as_posix(), license_path=Path(retained['license_path']).as_posix())
+        patch = apply_native_subtitle_font(content, plan, result, retained['path'])
+        encoded = json.dumps(content, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        replace_saved_file(content_path, (codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b'') + encoded)
+        saved = json.loads(content_path.read_bytes().decode('utf-8-sig'))
+        if saved != content:
+            raise ValueError('回读的 draft_content.json 与写入内容不一致')
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        failed['status'] = 'bindingFailed'
+        failed['warnings'].append(f'随稿字体写入剪映草稿失败：{error}；候选已保留为待修，禁止交付。')
+        return failed
+    checked = draft_fonts.verify_saved_subtitle_font(saved, retained, expected_subtitle_count=len(plan['native_subtitles']))
+    checked['native_patch'] = patch
+    return checked
+
+
 def generate_request(request: dict, drafts_dir: str) -> dict:
     """Keep this draft's lease and materials until native execution and saved checks settle."""
     _, root, _, name = resolve_draft_target(request, drafts_dir)
@@ -770,7 +932,9 @@ def generate_candidate(request: dict, drafts_dir: str, plan: dict, stage: Path) 
         raise ValueError(f'AA draft failed; keep {receipt} for recovery: {result.get("error", invocation.stderr[-3000:])}')
     verification = verify_readback(plan, result)
     saved_warnings = verify_saved_candidate(plan, result, verification)
-    warnings = list(dict.fromkeys([*plan['warnings'], *result.get('warnings', []), *verification['warnings'], *saved_warnings]))
+    verification['subtitle_font'] = bind_saved_subtitle_font(plan, result, verification['subtitle_font'])
+    warnings = list(dict.fromkeys([*plan['warnings'], *result.get('warnings', []), *verification['warnings'],
+                                   *saved_warnings, *verification['subtitle_font']['warnings']]))
     if verification['timeline_timing']['max_endpoint_offset_us']:
         warnings.append('原视频文件保留且未变速；原生时间线按 30fps 映射连续片段，实际最大边界偏差为 '
                         f'{verification["timeline_timing"]["max_endpoint_offset_us"] / 1000:g} ms，'
@@ -782,14 +946,15 @@ def generate_candidate(request: dict, drafts_dir: str, plan: dict, stage: Path) 
     subtitle_font = verification['subtitle_font']
     font_ready = subtitle_font['delivery_ready']
     quality = 'needs_review' if font_ready else 'needs_repair'
+    recovery = '' if font_ready else subtitle_font_recovery(subtitle_font)
     error = '' if font_ready else (
-        f'请求字幕字体尚未绑定并验证，禁止交付。可编辑候选：{plan["draft_path"]}；核对记录：{review_path}')
+        f'请求字幕字体尚未绑定并验证，禁止交付。可编辑候选：{plan["draft_path"]}；核对记录：{review_path}。{recovery}')
     review = {'status': quality, 'backend': 'aa-jianying', 'warnings': warnings,
               'draft_style': plan['draft_style'], 'subtitle_font': subtitle_font,
               'verification': verification, 'runtime_receipt': str(receipt),
               'materials': plan['materials'], 'runtime': result['runtime'],
               'next': ('原生草稿已保存并回读；实际剪映打开、重开、字幕与声音仍需验收。' if font_ready else
-                       '草稿字体待修，禁止交付；保留本候选，补齐后端字体绑定并重新验证。')}
+                       recovery)}
     if 'subtitle_overlay' in plan:
         review['subtitle_overlay'] = plan['subtitle_overlay']
     candidate = {'episode': str(request['episode']).zfill(2), 'name': plan['name'],
@@ -798,6 +963,8 @@ def generate_candidate(request: dict, drafts_dir: str, plan: dict, stage: Path) 
                  'quality': quality, 'warnings': warnings, 'review_path': str(review_path)}
     native_sources = (native_source_path(row['attributes']['source']) for row in extract_nodes(result['full'])
                       if row.get('type') in ('video', 'audio'))
+    # The source receipt binds this review's digest when it carries a bound local font.
+    review_path.write_text(json.dumps(review, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     if all(verification[key]['status'] == 'verified' for key in ('saved_identity', 'embedded_source_ranges')):
         warning = attach_episode_source_receipt(
             candidate, Path(plan['draft_path']), Path(drafts_dir), stage, request['episode'], plan['materials'],
@@ -807,9 +974,10 @@ def generate_candidate(request: dict, drafts_dir: str, plan: dict, stage: Path) 
         warning = '草稿已保存，但无法核对本集的交付凭据：身份或正文源时窗尚未验证；保留候选，不能归入交付目录。'
         candidate['warnings'].append(warning)
     if warning is not None:
+        # No receipt exists, so rewriting the review cannot invalidate a recorded digest.
         warnings = candidate['warnings']
-    review['warnings'] = warnings
-    review_path.write_text(json.dumps(review, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        review['warnings'] = warnings
+        review_path.write_text(json.dumps(review, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return {'success': font_ready, 'backend': 'aa-jianying', 'drafts_created': int(font_ready),
             'drafts': [candidate],
             'materials_dir': str(stage), 'quality': quality, 'warnings': warnings,

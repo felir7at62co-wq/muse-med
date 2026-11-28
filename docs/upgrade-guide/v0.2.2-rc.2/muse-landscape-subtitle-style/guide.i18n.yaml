@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-landscape-subtitle-style/guide.md
+/:
+  en: 76f40d44c3b10721
+  zh: e3718fd2122c0385
+/landscape-short-drama-subtitles-use-the-product-landscape-style:
+  en: b01256f85c56a825
+  zh: 2dc12c4cb55d7a93
+/landscape-short-drama-subtitles-use-the-product-landscape-style/change:
+  en: ebee0f55d6990263
+  zh: d1cb473da678e253
+/landscape-short-drama-subtitles-use-the-product-landscape-style/migration:
+  en: 3bcd9f99af66f6b1
+  zh: e303e5cb1b999ae0

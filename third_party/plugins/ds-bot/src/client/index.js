@@ -63,6 +63,7 @@ import { ErrorToast, FEEDBACK_CSS, signInExpiry } from './feedback.js'
 import { ABOUT_CSS } from './about.js'
 import { MEMBER_CSS, MemberDock } from './member-status.js'
 import { FILES_TREE_CSS } from './files-tree.js'
+import { FILE_VIEW_CSS, openFullPreview } from './file-view.js'
 import { TERMINAL_CSS } from './terminal-cards.js'
 import { BACKGROUND_CSS } from './background-panel.js'
 import { TASK_CSS } from './task-board.js'
@@ -1085,6 +1086,12 @@ export function apply(ctx) {
       actions.reportError(error, 'right-sidebar')
     }
   }
+  // Muse: a file tab's full preview is DSH's own file preview, in the right column (file-view.js).
+  actions.canFullPreview = () => ctx.get('sidebarRight') !== undefined
+  actions.openFullPreview = (session, path) => openFullPreview({
+    session, path, sidebar: ctx.get('sidebarRight'), mainView,
+    openSession: actions.openSession, closePanel: actions.closePanel, notice: actions.notice,
+  })
 
   // The drawer and DSH's right column never share the window: whichever the
   // user asked for last wins. The column's state is read off the frame's
@@ -1199,7 +1206,7 @@ export function apply(ctx) {
   // The shell group's sheets. Strip and panel styles also serve the side-chat tabs, which need no bridge.
   const SHELL_SHEETS = [
     [SHELL_CSS, 'shell'],
-    [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
+    [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + FILE_VIEW_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
     [SECRET_CSS + CONNECTOR_CSS + CONNECTORS_PAGE_CSS, 'secrets'],
     [LEARNING_CSS, 'learning'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],

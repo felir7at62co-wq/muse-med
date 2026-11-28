@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {claimScript} from './scripts.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -9,6 +10,7 @@ import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {createTask,saveTask} from './tasks.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
@@ -49,7 +51,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
- return {api,origin,records,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {api,origin,records,state,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
@@ -61,6 +63,12 @@ test('the interface needs an account token, refuses browser origins and applies 
   assert.equal((await app.api('tok-c','nope')).status,404);
   assert.equal((await app.api('tok-c','usage')).status,403);
   assert.equal((await app.api('tok-c','quota')).status,403);
+  // A lead reads the page's own numbers through the same interface instead of a server error.
+  const leadQuota=await app.api('tok-lead','quota');
+  assert.equal(leadQuota.status,200);
+  const leadBody=await leadQuota.json();
+  assert.equal(leadBody.view,'lead');assert.deepEqual(leadBody.notices,[]);assert.deepEqual(leadBody.history,[]);
+  assert.ok(leadBody.rows.some(row=>row.account==='u3'));
   const own=await (await app.api('tok-c','person')).json();
   assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
   assert.equal((await app.api('tok-c','person?id=u4')).status,403);
@@ -107,7 +115,7 @@ test('generation export re-reads two minutes and overwrites by job id',()=>{
   add.run('b','u1','image','jubian','m','done',1500,1000,50);
   assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:3000}).copied,2);
   assert.equal(target.prepare("SELECT status FROM generations WHERE id='a'").get().status,'done');
-  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1});
+  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1,seconds:0});
   source.close();target.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -167,7 +175,7 @@ test('chat is counted in tokens, never money; money and quota are paid generatio
  }finally{await app.close();}
 });
 
-test('Muse hands in scripts with their provenance; parents are taken from the drama when the tool has none',async()=>{
+test('Muse hands in scripts with where they came from; parents are taken from the drama when the tool has none',async()=>{
  const app=await serve({scriptsDepartments:['d1']});
  const post=(token,body,headers={})=>fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json',...token?{'x-muse-account-token':token}:{},...headers},body:typeof body==='string'?body:JSON.stringify(body)});
  const episodes=[{order:1,content:'第一集正文'}];
@@ -184,8 +192,8 @@ test('Muse hands in scripts with their provenance; parents are taken from the dr
   const refine=await (await post('tok-c',{title:'盛夏芬德拉 精修',kind:'refine',scope:'episodes',bot:'Muse',drama:{workId:'hongguo:77'},episodes})).json();
   assert.deepEqual(refine.script.parent,{scriptId:base.id,version:1,inferred:true});
   const one=await (await app.api('tok-c','script?id='+refine.script.id)).json();
-  assert.equal(one.provenance.made_by_account,'u3');assert.equal(one.provenance.made_by_bot,'Muse');assert.equal(one.provenance.group_name,'一组');
-  assert.equal(one.provenance.episodes_scope,'episodes');assert.equal(one.provenance.state,'known');assert.equal(one.provenance.drama_platform,'hongguo');
+  assert.equal(one.originRecord.made_by_account,'u3');assert.equal(one.originRecord.made_by_bot,'Muse');assert.equal(one.originRecord.group_name,'一组');
+  assert.equal(one.originRecord.episodes_scope,'episodes');assert.equal(one.originRecord.state,'known');assert.equal(one.originRecord.drama_platform,'hongguo');
   assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
   const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
   assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
@@ -193,11 +201,22 @@ test('Muse hands in scripts with their provenance; parents are taken from the dr
   assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
   assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
   const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
-  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).provenance.state,'known','an original script needs no drama');
+  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).originRecord.state,'known','an original script needs no drama');
+  assert.equal(original.script.id&&app.state.prepare('SELECT status FROM scripts WHERE id=?').get(original.script.id).status,'checking','a hand-in is a draft unless it says otherwise');
+  // A final script takes no version, and a drama someone else claimed takes nobody else's work: Muse is told who.
+  const done=await (await post('tok-c',{title:'定稿的剧',kind:'original',status:'final',episodes})).json();
+  const locked=await post('tok-c',{scriptId:done.script.id,title:'定稿的剧',kind:'original',episodes:[{order:1,content:'再改'}]});
+  assert.equal(locked.status,409);assert.deepEqual(await locked.json(),{error:'final_locked'});
+  claimScript(app.state,{id:original.script.id,account:'u4',now:1});
+  const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
+  assert.equal(taken.status,409);
+  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
+  const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
+  assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
  }finally{await app.close();}
 });
 
-test('the fields the desktop Muse reads stay as they are (identity lane, main 65458f9f2d)',async()=>{
+test('the fields the desktop Muse reads stay as they are (its company_status tool reads usage, people, systems and records)',async()=>{
  const app=await serve();
  const has=(object,keys,label)=>{for(const key of keys)assert.ok(Object.hasOwn(object,key),label+'.'+key);};
  try{
@@ -213,5 +232,24 @@ test('the fields the desktop Muse reads stay as they are (identity lane, main 65
   assert.equal(systems.version,2);has(systems,['services','routes'],'systems');
   const records=await (await app.api('tok-own','records')).json();
   assert.equal(records.version,2);has(records,['range','rows','next','exportedAt'],'records');
+ }finally{await app.close();}
+});
+
+test('Muse reads the task table and its record under the page\'s rules',async()=>{
+ const app=await serve();
+ try{
+  const own=createTask(app.state,{actor:'u2',fields:{title:'一组的剧',group:'u2',episodes:80},now:1}).id;
+  createTask(app.state,{actor:'u0',fields:{title:'没分组的剧'},now:1});
+  saveTask(app.state,{id:own,version:1,actor:'u2',changes:{editor:'u3',due:'2026-11-28'},now:2});
+  const read=async(token,path)=>(await app.api(token,path)).json();
+  const member=await read('tok-c','tasks');
+  assert.equal(member.version,2);assert.deepEqual(member.rows.map(row=>row.title),['一组的剧'],'a member sees their group\'s rows');
+  assert.deepEqual(member.rows[0].stage,{name:'待排'});assert.equal(member.rows[0].editor,'u3');
+  assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
+  assert.equal((await read('tok-own','tasks')).rows.length,2);
+  assert.deepEqual((await read('tok-d','tasks')).rows,[],'someone on no row and in no group sees none');
+  const history=await read('tok-c',`tasks/history?task=${own}`);
+  assert.deepEqual(history.entries.map(entry=>entry.changes.map(change=>change.kind+(change.field?':'+change.field:'')).join()),['set:editor,set:due','new']);
+  assert.equal((await app.api('tok-c','tasks',{origin:'https://evil.test'})).status,403,'a web page cannot read it');
  }finally{await app.close();}
 });

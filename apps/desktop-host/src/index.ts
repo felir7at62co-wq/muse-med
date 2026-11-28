@@ -273,6 +273,7 @@ async function main(): Promise<void> {
   control.quitInspection = installDesktopQuitInspection(ctx)
   const forceDraftSubtitleVisual = process.env.MUSE_FORCE_SUBTITLE_VISUAL === '1'
   const productSubtitleVisual = process.env.MUSE_DEFAULT_SUBTITLE_VISUAL
+  const landscapeSubtitleVisual = process.env.MUSE_LANDSCAPE_SUBTITLE_VISUAL
   if (forceDraftSubtitleVisual && productSubtitleVisual === undefined) {
     throw new Error('Forced product subtitle visual is missing from the Desktop environment')
   }
@@ -282,6 +283,8 @@ async function main(): Promise<void> {
     ...(forceDraftSubtitleVisual && productSubtitleVisual !== undefined ? { jianyingDraft: {
       enforceSubtitleVisual: true,
       defaultSubtitleVisual: JSON.parse(productSubtitleVisual) as NonNullable<NonNullable<desktopOffice.Config['jianyingDraft']>['defaultSubtitleVisual']>,
+      ...(landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual:
+        JSON.parse(landscapeSubtitleVisual) as NonNullable<NonNullable<desktopOffice.Config['jianyingDraft']>['landscapeSubtitleVisual']> }),
       ...(process.env.MUSE_FONTS_DIR === undefined ? {} : { fontsDir: process.env.MUSE_FONTS_DIR }),
       ...(process.env.MUSE_SUBTITLE_FONT_FAMILY === undefined ? {} : { subtitleFontFamily: process.env.MUSE_SUBTITLE_FONT_FAMILY }),
     } } : {}),

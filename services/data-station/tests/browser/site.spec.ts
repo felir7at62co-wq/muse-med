@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { servePage } from './page-fixture';
 import type { DouyinSearchState } from '../../src/shared/douyin-search';
+import type { DouyinIdentityList } from '../../src/shared/douyin-accounts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import type { BoardComparison, BoardDayList, BoardPeriod, BoardPeriodView, BookshelfItem, CollectorStatus, Platform, ScriptArtifact, Work } from '../../src/shared/types';
@@ -53,7 +54,10 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
   await servePage(page, { edit: options.editPage });
   let shelf: BookshelfItem[] = [];
   let intervalHours = 6;
-  let douyinSearch: DouyinSearchState = { perHour: 6, perDay: 100, stopped: false, pausedUntil: '2026-11-13T12:00:00.000Z', lastRiskAt: at, lastHour: 2, lastDay: 40, pauseMinutes: 360 };
+  let douyinSearch: DouyinSearchState = { perHour: 6, perDay: 100, stopped: false, lastHour: 2, lastDay: 40 };
+  const pausedUntil = '2026-11-13T12:00:00.000Z';
+  let pool: DouyinIdentityList = { manageable: true, pauseMinutes: 360, rotationPausedUntil: null,
+    identity: { id: 'identity-a', label: '小号 A', pausedUntil, login: 'live', lastCheckedAt: at, lastCheckNote: 'live', addedAt: at } };
   let shelfReads = 0;
   const role = options.role || 'admin';
   const requests: string[] = [];
@@ -73,10 +77,32 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
       if (role !== 'admin') return route.fulfill({ status: 403, body: '{"error":"只有管理员可以查看抖音搜索"}' });
       if (request.method() === 'PUT') {
         const change = JSON.parse(request.postData() || '{}');
-        if (change.resume) douyinSearch = { ...douyinSearch, pausedUntil: null };
         douyinSearch = { ...douyinSearch, ...(change.perHour ? { perHour: change.perHour, perDay: change.perDay } : {}), ...(change.stopped === undefined ? {} : { stopped: change.stopped }) };
       }
       return json(douyinSearch);
+    }
+    if (url.pathname === '/api/admin/douyin-identity') {
+      if (role !== 'admin') return route.fulfill({ status: 403, body: '{"error":"只有管理员可以管理抖音账号"}' });
+      // The pasted cookie must never come back: the fixture would fail a page that renders it.
+      if (request.method() === 'POST') {
+        const body = JSON.parse(request.postData() || '{}');
+        pool = { ...pool, identity: { id: 'identity-c', label: body.label ?? '抖音搜索小号', pausedUntil: null, login: 'unknown', lastCheckedAt: null, lastCheckNote: null, addedAt: at } };
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...pool, added: { id: 'identity-c', expiresAt: null } }) });
+      }
+      if (request.method() === 'DELETE') {
+        const removed = pool.identity!.id;
+        pool = { ...pool, identity: null, rotationPausedUntil: pausedUntil };
+        return json({ ...pool, removed: { id: removed, dtk: 'deleted' } });
+      }
+      return json(pool);
+    }
+    if (url.pathname === '/api/admin/douyin-identity/resume') {
+      pool = pool.identity === null ? { ...pool, rotationPausedUntil: null } : { ...pool, identity: { ...pool.identity, pausedUntil: null } };
+      return json(pool);
+    }
+    if (url.pathname === '/api/admin/douyin-identity/check') {
+      pool = { ...pool, identity: { ...pool.identity!, login: 'live', lastCheckedAt: at, lastCheckNote: 'live' } };
+      return json(pool);
     }
     if (url.pathname === '/api/hits/board') return json({ items: [] });
     if (/^\/api\/hits\/[^/]+\/rush$/.test(url.pathname)) return json({ workId: decodeURIComponent(url.pathname.split('/')[3]!), state: 'queued', lane: 'manual', rushAt: at });
@@ -149,7 +175,7 @@ test('opens the catalogue in the Muse page frame with real cover images', async 
   await expect(page.getByTestId('view-navigation').getByRole('button', { name: '作品数据', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('团队选题', { exact: true })).toHaveCount(0);
   await expect(page.getByText('今日风向', { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId('view-navigation').getByRole('button')).toHaveText(['作品数据', '储备看板', '我的书架', '采集管理']);
+  await expect(page.getByTestId('view-navigation').getByRole('button')).toHaveText(['作品数据', '储备看板', '我的书架', '采集管理', '抖音账号']);
   await expect(page.getByTestId('topic-filters').getByRole('button', { name: /穿越/ })).toBeVisible();
   await expect(page.getByTestId('topic-filters').getByRole('button', { name: /系统/ })).toBeVisible();
   await expect(boardChip(page, '红果综合榜')).toHaveAttribute('aria-pressed', 'true');
@@ -352,11 +378,9 @@ test('exports the current platform and board and exposes three independently sch
     expect(requests.some(url => url.startsWith(`POST /api/collectors/${platform}/run`))).toBe(true);
   }
   const search = page.getByTestId('douyin-search-panel');
-  await expect(search.getByTestId('douyin-search-state')).toContainText('抖音要求验证，暂停到');
+  await expect(search.getByTestId('douyin-search-state')).toHaveText('正常');
   await expect(search).toContainText('2 / 6 次');
   await expect(search).toContainText('40 / 100 次');
-  await search.getByRole('button', { name: '已完成验证，解除暂停' }).click();
-  await expect(search.getByTestId('douyin-search-state')).toHaveText('正常');
   await search.getByRole('spinbutton', { name: '每小时' }).fill('4');
   await search.getByRole('spinbutton', { name: '每天' }).fill('60');
   await search.getByRole('button', { name: '保存上限' }).click();
@@ -364,7 +388,7 @@ test('exports the current platform and board and exposes three independently sch
   await search.getByRole('button', { name: '暂停搜索' }).click();
   await expect(search.getByTestId('douyin-search-state')).toHaveText('已手动暂停');
   await expect(search.getByRole('button', { name: '恢复搜索' })).toBeVisible();
-  expect(requests.filter(url => url.startsWith('PUT /api/admin/douyin-search'))).toHaveLength(3);
+  expect(requests.filter(url => url.startsWith('PUT /api/admin/douyin-search'))).toHaveLength(2);
   await search.scrollIntoViewIfNeeded();
   await search.screenshot({ path: 'artifacts/douyin-search-panel.png' });
   const refresh = page.getByTestId('metric-refresh-qimao');
@@ -375,6 +399,28 @@ test('exports the current platform and board and exposes three independently sch
   expect(requests.some(url => url.startsWith('POST /api/admin/metric-refresh/qimao/run'))).toBe(true);
   await refresh.scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'artifacts/metric-refresh-panel.png' });
+  await page.getByTestId('view-navigation').getByRole('button', { name: '抖音账号', exact: true }).click();
+  const accounts = page.getByTestId('douyin-account-panel');
+  await expect(accounts.getByTestId('douyin-account-row')).toHaveCount(1);
+  await expect(accounts).toContainText('验证暂停到');
+  await accounts.getByRole('button', { name: '解除暂停' }).click();
+  await expect(page.getByRole('status')).toContainText('已解除暂停');
+  await expect(accounts.getByTestId('douyin-account-state')).toHaveText('正常');
+  await accounts.getByRole('button', { name: '检查登录' }).click();
+  await expect(page.getByRole('status')).toContainText('登录检查已完成');
+  await accounts.getByRole('textbox', { name: /user-agent/ }).fill('Mozilla/5.0 (Macintosh) Chrome/157.0.0.0');
+  await accounts.getByRole('textbox', { name: /备注/ }).fill('小号 C');
+  await accounts.getByLabel('cookie', { exact: false }).fill('ttwid=1; sessionid=private-browser-cookie');
+  await accounts.getByRole('button', { name: '替换账号' }).click();
+  await expect(accounts).toContainText('小号 C');
+  await expect(page.locator('body')).not.toContainText('private-browser-cookie');
+  await accounts.getByRole('button', { name: '删除账号 小号 C' }).click();
+  await accounts.getByRole('button', { name: '确认删除' }).click();
+  await expect(accounts.getByTestId('douyin-account-none')).toBeVisible();
+  await expect(accounts.getByTestId('douyin-rotation-paused')).toBeVisible();
+  expect(requests).toContain('POST /api/admin/douyin-identity');
+  expect(requests).toContain('DELETE /api/admin/douyin-identity');
+  await accounts.screenshot({ path: 'artifacts/douyin-account-pool.png' });
 });
 
 test('shows all accumulated works without a board filter and restores that view after reload', async ({ page }) => {

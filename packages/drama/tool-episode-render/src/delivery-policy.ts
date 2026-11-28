@@ -69,6 +69,20 @@ export function enforcePortraitSubtitleVisual(enabled: boolean | undefined, geom
     && geometry.height > geometry.width
 }
 
+/**
+ * Select the enforced product subtitle visual for one output orientation.
+ * @param enabled - Whether the deployment enforces its subtitle visuals.
+ * @param geometry - Output dimensions; square output always keeps project styles.
+ * @param portrait - Product visual for output taller than wide.
+ * @param landscape - Product visual for output wider than tall; when omitted, landscape keeps project styles.
+ * @returns The visual that replaces persisted subtitle styles, or undefined when project styles apply.
+ */
+export function enforcedSubtitleVisual(enabled: boolean | undefined, geometry: { width: unknown; height: unknown },
+  portrait: DeliverySubtitleVisual | undefined, landscape?: DeliverySubtitleVisual): DeliverySubtitleVisual | undefined {
+  if (enabled !== true || typeof geometry.width !== 'number' || typeof geometry.height !== 'number') return undefined
+  return geometry.height > geometry.width ? portrait : geometry.width > geometry.height ? landscape : undefined
+}
+
 /** Read the only two supported medium selectors. */
 function medium(value: unknown, path: string): VisualMedium {
   if (value !== 'animation_3d' && value !== 'photorealistic') {
@@ -217,11 +231,12 @@ export function parseTimelineDelivery(
  * @param defaultVisual - Deployment visual used when no project style is specified, or always when enforced.
  * @param enforceSubtitleVisual - Ignore project subtitle styles without changing their persisted configuration.
  * @param outputGeometry - Actual selected timeline geometry when this differs from the project geometry.
+ * @param landscapeVisual - Enforced product visual for landscape output; omitted keeps landscape project styles.
  * @returns Validated settings from project_config.json.project_bible, or legacy defaults.
  */
 export async function readProjectDelivery(
   project: string, defaultVisual?: DeliverySubtitleVisual, enforceSubtitleVisual = false,
-  outputGeometry?: Pick<TimelineDelivery, 'width' | 'height'>,
+  outputGeometry?: Pick<TimelineDelivery, 'width' | 'height'>, landscapeVisual?: DeliverySubtitleVisual,
 ): Promise<TimelineDelivery> {
   if (enforceSubtitleVisual && defaultVisual === undefined) {
     throw new Error('产品字幕视觉配置缺失。')
@@ -245,8 +260,9 @@ export async function readProjectDelivery(
   const selectedGeometry = outputGeometry ?? {
     width: geometry.width ?? DEFAULT_DELIVERY.width, height: geometry.height ?? DEFAULT_DELIVERY.height,
   }
-  const enforced = enforcePortraitSubtitleVisual(enforceSubtitleVisual, selectedGeometry)
-  const visual = enforceSubtitleVisual && !enforced ? undefined : defaultVisual
+  const enforcedVisual = enforcedSubtitleVisual(enforceSubtitleVisual, selectedGeometry, defaultVisual, landscapeVisual)
+  const enforced = enforcedVisual !== undefined
+  const visual = enforceSubtitleVisual && !enforced ? undefined : enforcedVisual ?? defaultVisual
   const delivery = parseTimelineDelivery({
     ...DEFAULT_DELIVERY,
     ...(Object.hasOwn(geometry, 'width') ? { width: geometry.width } : {}),
@@ -287,6 +303,7 @@ export function deliveryPolicyFor(delivery: TimelineDelivery = DEFAULT_DELIVERY)
  * @param snapshot - Delivery metadata read from the timeline, if present.
  * @param defaultVisual - Deployment visual used as a fallback, or always when enforcement is enabled.
  * @param enforceSubtitleVisual - Ignore saved subtitle style sections for this output only.
+ * @param landscapeVisual - Enforced product visual for landscape output; omitted keeps landscape project styles.
  * Subtitle, audio and draft-style sections inherit independently: an empty saved section resets it.
  * A nonempty draft-style snapshot also inherits an omitted watermark without changing its subtitles.
  * Omitted fields inside the selected section retain deployment/legacy defaults.
@@ -295,10 +312,13 @@ export function deliveryPolicyFor(delivery: TimelineDelivery = DEFAULT_DELIVERY)
  */
 export async function resolveDeliveryPolicy(
   project: string, snapshot?: TimelineDelivery, defaultVisual?: DeliverySubtitleVisual, enforceSubtitleVisual = false,
+  landscapeVisual?: DeliverySubtitleVisual,
 ): Promise<DeliveryPolicy> {
   const selectedGeometry = snapshot ?? DEFAULT_DELIVERY
-  const enforced = enforcePortraitSubtitleVisual(enforceSubtitleVisual, selectedGeometry)
-  const current = await readProjectDelivery(project, enforced ? defaultVisual : undefined, enforced, selectedGeometry)
+  const enforcedVisual = enforcedSubtitleVisual(enforceSubtitleVisual, selectedGeometry, defaultVisual, landscapeVisual)
+  const enforced = enforcedVisual !== undefined
+  const current = await readProjectDelivery(project, enforced ? defaultVisual : undefined, enforced, selectedGeometry,
+    enforced ? landscapeVisual : undefined)
   if (snapshot?.visual_medium !== undefined && current.visual_medium !== undefined
     && snapshot.visual_medium !== current.visual_medium) {
     throw new Error('时间线 delivery.visual_medium 与 project_bible.visual_medium 冲突；请重跑 prepare，禁止沿用旧时间线。')
@@ -319,14 +339,14 @@ export async function resolveDeliveryPolicy(
     ...(snapshot?.audio !== undefined || current.audio === undefined ? {} : { audio: current.audio }),
     ...(selectedDraftStyle === undefined ? {} : { draft_style: selectedDraftStyle }),
   }
-  const fallback = enforceSubtitleVisual && !enforced ? undefined : defaultVisual
+  const fallback = enforceSubtitleVisual && !enforced ? undefined : enforcedVisual ?? defaultVisual
   let delivery: TimelineDelivery = selected.subtitle_visual === undefined && selected.subtitle === undefined
     && fallback !== undefined ? { ...selected, subtitle_visual: fallback } : selected
-  if (enforced && defaultVisual !== undefined) {
+  if (enforcedVisual !== undefined) {
     const { subtitle: _oldSubtitle, subtitle_visual: _oldVisual, ...rest } = selected
     const selectedSubtitle = _oldSubtitle === undefined ? undefined
       : subtitle(_oldSubtitle, 'delivery.subtitle', selected.height, true)
-    delivery = { ...rest, subtitle_visual: defaultVisual,
+    delivery = { ...rest, subtitle_visual: enforcedVisual,
       ...(selectedSubtitle === undefined ? {} : { subtitle: selectedSubtitle }) }
   }
   // A legacy timeline may retain different geometry from the current project.

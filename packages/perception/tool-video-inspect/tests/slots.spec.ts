@@ -68,6 +68,32 @@ it('fails at once without a queue place when waiting is switched off', async () 
   holder.release()
 })
 
+it('takes a free slot without queueing, and fails at once while every slot is busy however long the wait is', async () => {
+  const { slots } = scheduler({ waitMs: 3_600_000, ticketMs: 5000 })
+  const holder = await slots.acquire({ tool: 'video_ocr', signal: never, queue: false, sessionId: 'a' })
+  expect(holder.signal.aborted).toBe(false)
+  const error = await slots.acquire({ tool: 'video_inspect', signal: never, queue: false, sessionId: 'a' })
+    .catch((failure: unknown) => failure) as Error
+  expect(error.message).toContain('Video inspection is busy: all 1 inspection slots are in use.')
+  expect(error.message).not.toContain('none was freed within')
+  // No place was kept, so a later queued caller neither waits behind this one nor sees it as waiting.
+  holder.release()
+  const next = await ask(slots, 'b')
+  next.release()
+  expect(slots.sweep()).toBe(0)
+})
+
+it('leaves a free slot to a caller already waiting rather than giving it to one that does not queue', async () => {
+  const { slots } = scheduler({ limit: 1, waitMs: 1000 })
+  const holder = await ask(slots, 'a')
+  const waiting = ask(slots, 'b')
+  holder.release()
+  const refused = await slots.acquire({ tool: 'video_inspect', signal: never, queue: false, sessionId: 'c' })
+    .catch((failure: unknown) => failure) as Error
+  expect(refused.message).toContain('Video inspection is busy')
+  ;(await waiting).release()
+})
+
 it('gives a freed slot to a waiting caller rather than leaving it idle for a kept place whose caller is away', async () => {
   const { slots } = scheduler({ waitMs: 1000, ticketMs: 60_000 })
   const holder = await ask(slots, 'holder')

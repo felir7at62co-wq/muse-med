@@ -165,6 +165,7 @@ export class SessionCommandController {
   /**
    * Validate and install one Session-local model selection; optionally save the default in the background.
    * @param request - Session identity, requested model, and default-persistence choice.
+   * @param retainSaved - accept a route or model hidden from new selections, for re-applying a saved choice.
    * @returns the validated selection recorded for the Session, without waiting for default persistence.
    */
   async selectModel(request: SessionSelectModelRequest, retainSaved = false): Promise<SessionSelectModelValue> {

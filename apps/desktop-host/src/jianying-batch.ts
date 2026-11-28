@@ -16,6 +16,7 @@ import { changedInputs, changedShots, createMediaToolkit, ENDING_AUDIO_ASSET, EN
   fileSha256, prepareEpisode, readProjectDelivery, readSubtitleClockReceipt, subtitleClockPath, subtitleClockRows, type MediaToolkit }
   from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import { localEpisodeSelection } from '@deepseek-ai/dsh-tool-episode-subtitles/selection'
+import { draftLibraryWarning, type DraftLibraryMismatch } from './jianying-draft-library.ts'
 
 /** Switches of one batch; omitted values keep the project's delivery policy. */
 export interface DraftSwitches {
@@ -52,6 +53,9 @@ export interface DraftBatchServices {
   readonly maxEpisodesPerCall: number
   readonly defaultSubtitleVisual?: Parameters<typeof prepareEpisode>[0]['defaultSubtitleVisual']
   readonly enforceSubtitleVisual?: boolean
+  readonly landscapeSubtitleVisual?: Parameters<typeof prepareEpisode>[0]['landscapeSubtitleVisual']
+  /** Compare the batch draft root with the editor's configured library; Windows only. */
+  readonly draftLibrary?: (draftsDir: string) => Promise<DraftLibraryMismatch | undefined>
   /** Generate one draft from a written request file. */
   readonly generate: (requestFile: string, draftsDir: string, signal?: AbortSignal) => Promise<GeneratedDraft>
 }
@@ -117,7 +121,10 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
       const audioMode = process.platform === 'win32' ? 'embedded' : 'independent'
       // The resolved delivery settings carry the subtitle style and the ending and label policy the draft is built with.
       let delivery
-      try { delivery = await readProjectDelivery(batch.project, services.defaultSubtitleVisual, services.enforceSubtitleVisual) }
+      try {
+        delivery = await readProjectDelivery(batch.project, services.defaultSubtitleVisual, services.enforceSubtitleVisual,
+          undefined, services.landscapeSubtitleVisual)
+      }
       catch (error) {
         refuse('draft_failed', { error: (error instanceof Error ? error.message : String(error)).slice(0, 300) })
         continue
@@ -137,7 +144,8 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
         const prepared = await prepareEpisode({ toolkit, project: batch.project, episode: code, shotsPath: manifestPath,
           subtitleSrt: staged,
           ...(services.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: services.defaultSubtitleVisual }),
-          ...(services.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: services.enforceSubtitleVisual }) })
+          ...(services.enforceSubtitleVisual === undefined ? {} : { enforceSubtitleVisual: services.enforceSubtitleVisual }),
+          ...(services.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: services.landscapeSubtitleVisual }) })
         let prefix = batch.namePrefix
         for (let version = 2; await exists(join(batch.draftsDir, `${prefix}${code}`)); version++) prefix = `${batch.namePrefix}v${String(version)}-`
         const request = { project: batch.project, episode, name_prefix: prefix,
@@ -169,9 +177,23 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
   const next = later.length > 0 ? { tool: 'jianying_draft', args: { source: 'local', project: batch.display, episodes: later } }
     : stale.length > 0 ? { tool: 'episode_subtitles', args: { method: 'build', source: 'local', project: batch.display, episodes: stale } }
       : undefined
-  return { created, existing, refused, needs_review: needsReview, music_missing: musicMissing, not_started: later,
+  const result = { created, existing, refused, needs_review: needsReview, music_missing: musicMissing, not_started: later,
     ...(batch.switches.watermark_text === undefined ? {} : { unsupported: ['watermark_text'] }),
     ...(next === undefined ? {} : { next }) }
+  return created.length + existing.length === 0 || services.draftLibrary === undefined ? result
+    : withDraftLibrary(result, await services.draftLibrary(batch.draftsDir))
+}
+
+/**
+ * Report a batch whose created or existing candidates live outside the editor's configured library.
+ * @param result - Batch result with at least one saved candidate.
+ * @param mismatch - Saved and configured roots, or undefined when they match or cannot be read.
+ * @returns The unchanged result, or the result with `draft_library` and the shared warning.
+ */
+export function withDraftLibrary(result: { [key: string]: Json }, mismatch: DraftLibraryMismatch | undefined): { [key: string]: Json } {
+  if (mismatch === undefined) return result
+  return { ...result, warnings: [draftLibraryWarning(mismatch)],
+    draft_library: { status: 'different_root', active_root: mismatch.active_root, saved_root: mismatch.saved_root } }
 }
 
 /**

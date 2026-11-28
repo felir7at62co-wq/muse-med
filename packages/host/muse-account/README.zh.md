@@ -69,6 +69,8 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 用户提出下载请求后，`muse_feedback_download` 根据反馈收据编号和附件索引（0–2）保存一份已有附件。意见箱按现有权限核验读取资格。工作区策略允许时，工具以生成的文件名将最多 2 MiB 保存到调用会话当前的本地工作目录。工具保留已有文件，并返回相对于该目录的路径、字节数和媒体类型。下载的附件应作为不可信的证据处理。
 
+Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。别人的用量和记录、以及每一笔改动，要本人在 Muse 里亲手打的字（`museSpend.whoAsked`）；共用资料和本账号自己的新增也接受本账号自己的 Bot 和定时任务；聊天软件的轮、或被群共享的定时轮什么都不改，并让本人到 Muse 里说。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
+
 ### 账号授权的网页搜索
 
 配置 `webSearch: true` 时，Muse Desktop 选择 `muse` 搜索提供方，`web_fetch` 继续使用现有 `http` 提供方。原有 `web_search` 工具使用已保存的 Muse 会话，把每条查询及可选结果数发送到同源 `/api/web/search` 接口。官方搜索 API Key 保留在服务器，不要求本地 `DEEPSEEK_API_KEY`、模型凭据或 DeepSeek Account 登录。非 Muse profile 保留各自配置的搜索提供方。
@@ -116,8 +118,6 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `douyinDownloadTool: true` 后，延迟加载的 `douyin_download` 是唯一的抖音视频下载工具。它把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，发送到 `baseUrl` 源站上 `douyinStationPath` 处的数据站；公网 `/data/` 代理会清空 `Authorization`，数据站拒绝带 `Origin` 的请求。请求不带 cookie、`Origin` 或请求人姓名，拒绝重定向，用 `douyinMaxReplyBytes` 限制完整 JSON 响应，并拒绝回显令牌的响应。数据站向 Muse 网关核对令牌，只放行成员名单中的账号，并把核对出的成员记为请求人。
 
-启用 `sourceService: true` 后，插件提供 `museSource` 服务：服务器上的统一下载服务把平台的每一集只下载一次并存好，再按已登录账号取用。红果下载插件在这个服务存在时使用它。一次取用向 `baseUrl` 源站上 `sourceServicePath` 处发一个请求，把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，带上作品、集数、画质和用途（`transcribe` 接受服务器的转写小版本，`edit` 和 `view` 只要完整版），并以 `sourceClient` 标明自己是哪个端。之后每隔 `sourcePollIntervalMs` 读一次这个请求，服务器存好一集就取一集：用服务给的签名存储链接下载，不带任何 Muse 凭据，不跟随重定向，受 `sourceFileTimeoutMs` 和 `sourceMaxFileBytes` 限制；大小或 SHA-256 与服务记录不一致的文件会被删除。调用方已经有同样字节的集不再重复下载。没有正在下载、也没有到点重试的集时就不再等待；失败的、因每日额度跳过的、以及要晚些才重试的集，连同服务器给出的代码和原因一起报告。等待期间服务最多可以连不上 `sourceOutageMs`。响应受 `sourceMaxReplyBytes` 限制，回显令牌的响应会被拒绝，取用过程中账号变了就以 `account-changed` 停止。卸载时先撤下这个服务，再中止并等每次取用都结束。
-
 启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。
 
 启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
@@ -126,7 +126,7 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `generationRecords` 后，`museAccount` 远程方法 `generationJobs` 从公司管理台 `adminConsolePath` + `/generations` 读一页已登录账号的图片和视频生成记录，令牌放在 `X-Muse-Account-Token` 中；它原样转交筛选参数 `state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`，该账号能看谁的记录由管理台判定。启用 `generationTools` 后，`generationJob` 读一个任务的实时状态，`generationMedia` 要 1–120 个产出的链接（`size` 为 `thumb` 或 `full`），每个链接只对一个文件有效，最长一小时；两者都经过与工具相同的网关客户端。记录行只带产出编号，不带链接，另带网关打的 `purpose`（`asset`、`shot`、`poster` 或 `other`）和 `episode` 标签，没打标签的任务为 null；链接只出现在 `generationMedia` 的回答里，从不保存。来自他人 Peer 的调用得到 `muse-gen/forbidden`，产品没有提供的读取得到 `muse-gen/not-offered`；其他失败以固定的 `muse-gen/*` 代码返回，服务器给了中文短句时放在 `reason` 中。启用 `generationTools` 后，`videoModels` 列出网关的视频模型及其价格、状态和可选项，`videoEstimate` 按标量改动（模型、清晰度、画幅、声音、集数范围）给一个待确认的视频批次重新估价，不保存也不询问，`videoBatch` 按集读一个批次（指定一集时带该集的镜头和产出编号）；三者读的是和工具同一份视频批次，失败同样是 `muse-gen/*` 代码。
 
-启用 `connectors` 后，`museAccount` 远程方法 `connectorStates` 报告这个人在网关上的连接器：消耗（`nexus`，nexus 后台的剧目投放消耗）和剧壳（`drama-shell`，剧变的剧壳资源库），状态是 `none`、`ready`、`expired` 或 `failed`，每个带上存 token 的管理台网页（`/console/connectors?c=<id>`）；设置 → 连接器显示它们并打开那个网页。每个人的 token 在那个网页上存，由网关加密保管，网关代调上游时带上它并记下每一次调用；这个包只带 Muse 登录（会话 cookie 加主站 `Origin`，跟生成一样），从不保存、记录或返回连接器 token。同一个开关注册四个延迟加载的工具。`drama_spend_query` 用网关的逐日回答（`/api/muse/connectors/nexus/day`）拼出最长 92 个北京日的时间段，每次最多向网关要 `nexusFetchDaysPerQuery` 天，昨天以前的已结算日存在账号目录里、按当前登录的账号分文件夹（登录、退出或换账号时清空），存 `nexusSettledTtlMs`，之后再取到的不一样时把旧的挪到一边，遇到第一个拒绝就停；它报告各渠道、两组渠道和受众（微信系是下沉熟龄男女，巨量是全年龄段）、各剧目类型的合计，每天一条（今天标盘中），排好的剧，没读到的日子和原因，以及跟 nexus 汇总的核对。`drama_script_search` 按剧名在剧壳里找剧。`drama_script_download` 把一部剧的剧本文件（只下剧本）存到工作区的 `connectorScriptDirectory/<剧名>/`，不覆盖已有文件，受 `connectorMaxScriptFiles`、`connectorMaxScriptBytes` 和 `connectorDownloadTimeoutMs` 限制；签名链接只在工具里用。上游回 401 时网关把连接器标成已过期，工具回复请用户到 设置 → 连接器 重新连接。`drama_shell_upload` 把工作区里一个文件夹中做好的剧上传到剧壳：按文件名给文件分类（成片，集数从文件名里取；剧本、字幕、海报、主角图和高光），`dry_run` 只列计划。否则在任何权限模式下都先在确认卡上问主人一次，写明剧名、集数、各类文件数、这个人自己在剧壳里的组和总大小；然后新建这部剧，或者加到网关报告本组能管理的一部剧里，再把每个文件直接传到剧壳给的签名存储地址：不超过 5 MiB 的一次 PUT，更大的按 5 MiB 分片，每次 `connectorUploadPartConcurrency` 片，每次 PUT 限时 `connectorUploadPutTimeoutMs`。剧壳里已有的同名同 md5 文件跳过；文件夹里留 `.剧壳上传.json`，之后再调会接着传进同一部剧，不另建；网关回每人限流时等一分钟，连接过期就停；从不删除、改名或修改剧壳里的任何东西。
+启用 `connectors` 后，`museAccount` 远程方法 `connectorStates` 报告这个人在网关上的连接器：消耗（`nexus`，nexus 后台的剧目投放消耗）和剧壳（`drama-shell`，剧变的剧壳资源库），状态是 `none`、`ready`、`expired` 或 `failed`，每个带上存 token 的管理台网页（`/console/connectors?c=<id>`）；设置 → 连接器显示它们并打开那个网页。每个人的 token 在那个网页上存，由网关加密保管，网关代调上游时带上它并记下每一次调用；这个包只带 Muse 登录（会话 cookie 加主站 `Origin`，跟生成一样），从不保存、记录或返回连接器 token。同一个开关注册四个延迟加载的工具。`drama_spend_query` 用网关的逐日回答（`/api/muse/connectors/nexus/day`）拼出最长 92 个北京日的时间段，每次最多向网关要 `nexusFetchDaysPerQuery` 天，昨天以前的已结算日存在账号目录里、按当前登录的账号分文件夹（登录、退出或换账号时清空），存 `nexusSettledTtlMs`，之后再取到的不一样时把旧的挪到一边，遇到第一个拒绝就停；它报告各渠道、两组渠道和受众（微信系是下沉熟龄男女，巨量是全年龄段）、各剧目类型的合计，每天一条（今天标盘中），排好的剧，没读到的日子和原因，以及跟 nexus 汇总的核对。`drama_script_search` 按剧名在剧壳里找剧。`drama_script_download` 把一部剧的剧本文件（只下剧本）存到工作区的 `connectorScriptDirectory/<剧名>/`，不覆盖已有文件，受 `connectorMaxScriptFiles`、`connectorMaxScriptBytes` 和 `connectorDownloadTimeoutMs` 限制；签名链接只在工具里用。上游回 401 时网关把连接器标成已过期，工具回复请用户到 设置 → 连接器 重新连接。`drama_shell_upload` 把工作区里一个文件夹中做好的剧上传到剧壳：按路径给文件分类（成片的集数从文件名里取，清晰度、版本号和日期不会当成集数，认不出集数的成片不传；`.docx`/`.doc` 和名字带「剧本」的 `.txt` 是剧本；`.srt` 或名字带「字幕」的 `.txt` 是字幕；名字里或所在文件夹带「海报」「主角」的图；名字带「高光」的视频是高光），`dry_run` 只列计划，卡片上会有的提醒也一并列出。否则在任何权限模式下都先在确认卡上问主人一次，写明剧壳里的这部剧——已有的剧是编号、剧名、所属组和集数，新建的是剧名、集数和类型，用这个人自己的剧壳账号建，所属组由剧壳定——以及要传的每个文件和它的类型、集号。然后按一个请求号建剧，请求号在调用发出之前就写进 `.剧壳上传.json`，所以中途停下、超时、没有回答或者文件夹只读时都不会建出第二部剧：剧壳没给结果的请求会停住，直到主人用 `drama_id` 指明剧壳里已有的那部，或者用 `new_drama` 要求另建。本人通过网关建的剧，不管剧壳报的 `can_manage` 是什么都能往里传文件。每个文件直接传到剧壳给的签名存储地址：不超过 5 MiB 的一次 PUT，更大的按 5 MiB 分片，一次 `connectorUploadPartConcurrency` 片，每次 PUT 不超过 `connectorUploadPutTimeoutMs`。只有剧壳列出同名同 md5 的文件、或者记录里那个 md5 相同的文件编号还在时，才算已经传过，所以大小没变但内容改过的文件会重传；传到别的剧的文件，这部也照传。分片或完成被拒时会 abort，并且先等已经发出的分片；没有收到回答的写操作报 `uncertain`，不报失败。网关按人限频时等一分钟，连接过期就停下，从不删除、改名或改动剧壳里的任何东西。
 
 `action: download` 按 URL、分享文本或 `aweme_id` 排队一个作品，或按 `mix_id`、`douyin.com/collection/<编号>` 链接排队一个合集的全部剧集。`v.douyin.com` 分享短链在 `douyinLinkTimeoutMs` 内读取一次重定向解析，不读取正文，也不携带任何账号凭据。`action: query` 只读取已有记录、不提交；`action: quota` 报告可用状态以及数据站网页与 Muse 共用的每日额度。`wait_seconds` 取 0 至 `douyinMaxWaitSeconds`，按 `douyinPollIntervalMs` 轮询记录，直到每个作品为 `done` 或 `failed`；取消会结束等待。一次查询最多请求 `douyinListLimit` 条记录。结果列出每个作品的状态，完成时附公开存储地址；私有模式的记录会读取签名地址与 `expiresAt`。这些地址不是本地文件。数据站不会重复下载已排队或已保存的作品，再次提交失败的作品会重新排队。固定代码报告登录、成员名单、每日额度、数据站可用性、账号变化、提交未确认、超时与取消，不包含数据站响应文本。每次请求都会复核调用开始时捕获的登录修订。
 
@@ -220,21 +220,13 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 | `douyinMaxWaitSeconds` | 60 | `wait_seconds` 上限，范围 0–600。 |
 | `douyinPollIntervalMs` | 5,000 | 等待期间两次记录查询的间隔，范围 1,000–60,000 毫秒。 |
 | `douyinListLimit` | 300 | 一次查询请求的记录数，范围 1–500；数据站单页最多 500 条。 |
-| `sourceService` | `false` | 提供 `museSource`，经服务器上的统一下载服务下载；桌面默认启用。 |
-| `sourceServicePath` | `/api/muse-client/source` | 拼接到 `baseUrl` 源站的绝对路由前缀，路径段规则与 `douyinStationPath` 相同。 |
-| `sourceClient` | `desktop` | 服务记录的客户端标签：一个小写字母，后面最多 19 个小写字母或连字符；云上主机设为 `cloud`。 |
-| `sourceRequestTimeoutMs` | 20,000 | 单次服务请求及完整响应时限，范围 1,000–120,000 毫秒。 |
-| `sourcePollIntervalMs` | 3,000 | 服务器准备各集期间两次读取请求的间隔，范围 1,000–60,000 毫秒。 |
-| `sourceOutageMs` | 120,000 | 等待期间服务最长可连不上的时间，范围 0–3,600,000 毫秒。 |
-| `sourceMaxReplyBytes` | 4,194,304 | 服务完整 JSON 响应上限，范围 1 KiB–32 MiB。 |
-| `sourceFileTimeoutMs` | 600,000 | 下载一个已存好的分集文件的时限，范围 1,000–3,600,000 毫秒。 |
-| `sourceMaxFileBytes` | 1,073,741,824 | 从存储接受的最大分集文件；正的安全整数。 |
 | `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search` 和 `data_station_requeue`（立即转写）；桌面默认启用。 |
 | `dataStationPath` | `/data/api/muse-client/data` | 拼接到 `baseUrl` 源站的成员路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `dataRequestTimeoutMs` | 20,000 | 一次数据站读取或立即转写及其完整响应的时限，范围 1,000–120,000 毫秒。 |
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
+| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |

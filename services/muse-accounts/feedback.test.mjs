@@ -126,3 +126,55 @@ test('feedback retains package-era records and screenshots for manual review',as
  assert.deepEqual(reopened.history.slice(0,previous.history.length),previous.history);
  assert.equal(await readFile(state,'utf8'),oldState);
 });
+test('a damaged record is skipped and logged, its files untouched, while the gateway keeps every other record',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-damaged-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=await openFeedback(root);
+ const kept=await store.create(alice,{requestId:'desktop:keep-1',title:'保存失败',category:'bug',body:'保存时报错'});
+ await store.create(bob,{title:'加快捷键',category:'suggestion',body:'希望有快捷键'});
+ const damagedIds=['1'.repeat(32),'2'.repeat(32),'3'.repeat(32),'4'.repeat(32),'5'.repeat(32)];
+ const contents=['{"id":',JSON.stringify({...kept,id:'9'.repeat(32)}),undefined,JSON.stringify({...kept,id:damagedIds[3],attachments:undefined}),
+  JSON.stringify({...kept,id:damagedIds[4],createdAt:'2099-01-01T00:00:00.000Z'})];
+ for(const [index,id] of damagedIds.entries()){
+  await mkdir(join(root,id));
+  if(contents[index]===undefined)await writeFile(join(root,id,'0.png'),'image');else await writeFile(join(root,id,'record.json'),contents[index]);
+ }
+ const logged=[];t.mock.method(console,'error',message=>logged.push(message));
+ const reopened=await openFeedback(root);
+ t.mock.restoreAll();
+ assert.deepEqual(reopened.damaged(),[
+  {id:damagedIds[0],reason:'record.json is not valid JSON'},{id:damagedIds[1],reason:'its id does not match its folder'},
+  {id:damagedIds[2],reason:'record.json is missing'},{id:damagedIds[3],reason:'a required field is missing or invalid'},
+  {id:damagedIds[4],reason:'it repeats the request id of '+kept.id}]);
+ assert.deepEqual(logged,reopened.damaged().map(({id,reason})=>`[muse-feedback] skipped damaged record ${id}: ${reason}`));
+ assert.equal((await reopened.list(admin)).total,2);
+ assert.equal(await readFile(join(root,damagedIds[0],'record.json'),'utf8'),'{"id":');
+ assert.equal(await readFile(join(root,damagedIds[2],'0.png'),'utf8'),'image');
+ await assert.rejects(reopened.get(admin,damagedIds[4]),/不存在/);
+ const again=await reopened.create(alice,{requestId:'desktop:keep-1',title:'保存失败',category:'bug',body:'保存时报错'});
+ assert.equal(again.id,kept.id,'the earliest record stays the receipt of its request id');
+ assert.equal((await reopened.create(alice,{title:'新意见',category:'other',body:'照常提交'})).status,'new');
+});
+test('an unreadable record file still stops opening the inbox',{skip:process.platform==='win32'||process.getuid?.()===0?'needs POSIX permissions without root':false},async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-unreadable-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const item=await (await openFeedback(root)).create(alice,{title:'权限',category:'bug',body:'读不了'});
+ const {chmod}=await import('node:fs/promises'),file=join(root,item.id,'record.json');
+ await chmod(file,0o000);
+ try{await assert.rejects(openFeedback(root),error=>error.code==='EACCES');}finally{await chmod(file,0o600);}
+});
+test('the store marks a history entry via muse only when asked to',async t=>{
+ const {openFeedback}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-via-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=await openFeedback(root);
+ const item=await store.create(alice,{title:'意见',category:'bug',body:'内容'});
+ const marked=await store.update(admin,item.id,{status:'planned',reply:'排期',revision:1},{via:'muse'});
+ assert.equal(marked.history.at(-1).via,'muse');
+ const plain=await store.update(admin,item.id,{status:'resolved',reply:'好了',revision:2});
+ assert.equal('via' in plain.history.at(-1),false);
+ const other=await store.update(admin,item.id,{status:'closed',reply:'关闭',revision:3},{via:'web'});
+ assert.equal('via' in other.history.at(-1),false,'only muse is recorded');
+ const archived=await store.setArchived(admin,item.id,{revision:4,archived:true},{via:'muse'});
+ assert.deepEqual([archived.history.at(-1).action,archived.history.at(-1).via],['archive','muse']);
+ assert.equal((await (await openFeedback(root)).get(admin,item.id)).history.at(-1).via,'muse','kept on disk');
+});

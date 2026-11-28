@@ -50,6 +50,7 @@ const people = answered.extend({
 })
 const usage = answered.extend({
   range: z.enum(['today', '7d', 'month', 'last']),
+  scope: z.object({ role: z.enum(['owner', 'admin', 'lead']), everyone: z.boolean() }),
   totals: z.object({
     tokens: z.object({ input: count, output: count, cacheRead: count }), chatCalls: count,
     imageFen: fen, videoFen: fen, images: count, videos: count, unpriced: count, totalFen: fen,

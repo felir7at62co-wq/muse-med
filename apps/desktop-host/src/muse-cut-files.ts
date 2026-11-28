@@ -16,8 +16,8 @@
  */
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 /** Turns the failure of a file that is not there into `undefined`; any other failure is thrown again. */
@@ -47,13 +47,27 @@ export async function refuseLinks(root: string, path: string): Promise<void> {
 }
 
 /**
- * A short mark of a file's content, to see later that it changed: its size and its time.
- * @param path - The file.
- * @returns `size:time`, or `undefined` when the file is not there.
+ * What a file named by a cut is, seen from the project: a file of the project with its fingerprint (its size and time, to see later that
+ * it changed), a missing one, or something the host does not look at.
  */
-export async function fingerprintOf(path: string): Promise<string | undefined> {
-  const info = await stat(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
-  return info === undefined ? undefined : `${String(info.size)}:${String(Math.round(info.mtimeMs))}`
+export type ProjectFileMark = { readonly kind: 'file'; readonly key: string } | { readonly kind: 'missing' } | { readonly kind: 'outside' }
+
+/**
+ * The fingerprint of a file a cut names, looked at only when it lies in the project. The path comes from `cut.json` or from the card,
+ * so the host never looks at a file outside the project for it: no size or time of such a file can reach the card.
+ * @param project - The real path of the project.
+ * @param path - The file as the cut names it.
+ * @returns The fingerprint of a regular file in the project, `missing` for a path in the project with nothing there, else `outside`
+ *   (a relative path, a path outside the project, or a link from the project to a place outside it).
+ */
+export async function projectFingerprint(project: string, path: string): Promise<ProjectFileMark> {
+  if (!isAbsolute(path) || !isInside(project, resolve(path))) return { kind: 'outside' }
+  const real = await realpath(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
+  if (real === undefined) return { kind: 'missing' }
+  if (!isInside(project, real)) return { kind: 'outside' }
+  const info = await stat(real)
+  if (!info.isFile()) return { kind: 'outside' }
+  return { kind: 'file', key: `${String(info.size)}:${String(Math.round(info.mtimeMs))}` }
 }
 
 /**
@@ -150,26 +164,39 @@ export async function moveIntoProject(root: string, file: string, path: string):
     try {
       await copyFile(file, staging, constants.COPYFILE_EXCL)
       await putInPlace(root, staging, path)
-    } finally { await rm(staging, { force: true }) }
+    } catch (copyError) {
+      // Cleaning up after a failed copy must not replace the failure that is worth reporting.
+      await rm(staging, { force: true }).catch(() => undefined)
+      throw copyError
+    }
+    await rm(staging, { force: true }).catch(() => undefined)
   }
-}
-
-/**
- * Read a file below the project that the host wrote, refusing a link anywhere below the project.
- * @param root - The project folder.
- * @param path - The file.
- * @returns Its bytes, or `undefined` when it is not there.
- * @throws When a part of the path is a link or the file cannot be read.
- */
-export async function readFileSafely(root: string, path: string): Promise<Buffer<ArrayBuffer> | undefined> {
-  await refuseLinks(root, path)
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(missingAsUndefined)
-  if (handle === undefined) return undefined
-  try { return await handle.readFile() } finally { await handle.close() }
 }
 
 /** Largest project file the card reads: timelines, subtitles, cuts and lists are far smaller. */
 const MAX_PROJECT_FILE_BYTES = 64 * 1024 * 1024
+
+/**
+ * Read a file below the project that the host wrote, refusing a link anywhere below the project.
+ *
+ * Only a regular file is read, and it is opened non-blocking: the cache names the card's previews are made from are predictable, so a
+ * Bot that puts a pipe or a device in a cache file's place must not be able to hold a request or the plugin's teardown open.
+ * @param root - The project folder.
+ * @param path - The file.
+ * @returns Its bytes, or `undefined` when it is not there.
+ * @throws When a part of the path is a link, the file is not a regular file, is larger than 64 MiB, or cannot be read.
+ */
+export async function readFileSafely(root: string, path: string): Promise<Buffer<ArrayBuffer> | undefined> {
+  await refuseLinks(root, path)
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(missingAsUndefined)
+  if (handle === undefined) return undefined
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error(`${basename(path)} 不是普通文件`)
+    if (info.size > MAX_PROJECT_FILE_BYTES) throw new Error(`${basename(path)} 超过 ${String(MAX_PROJECT_FILE_BYTES / 1024 / 1024)} MiB`)
+    return await handle.readFile()
+  } finally { await handle.close() }
+}
 
 /**
  * Read a file of the project that the Bot may have made: only a regular file is read, so a pipe or a device in its place

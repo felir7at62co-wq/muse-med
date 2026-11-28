@@ -193,6 +193,16 @@ describe('buildAssDocument', () => {
     expect(document).not.toContain('\\an9')
   })
 
+  it('keeps the AI-content mark on the last line when a cue carries a lone CR or a NUL', () => {
+    const document = buildAssDocument([cue(1, 0, 1, 'a\rDialogue: 0,0:00:00.00,9:59:59.99,Default,,0,0,0,,骗\u0000b')], fonts)
+    // Every CR and LF became \N and the NUL is gone, so the cue stays one event and the mark is still the last line.
+    expect(document).toContain('a\\NDialogue: 0,0:00:00.00,9:59:59.99,Default,,0,0,0,,骗b')
+    expect(document).not.toMatch(/[\r\u0000]/u)
+    const lines = document.trimEnd().split('\n')
+    expect(lines.at(-1)).toContain(WATERMARK_TEXT)
+    expect(lines.filter(line => line.includes(WATERMARK_TEXT))).toHaveLength(1)
+  })
+
   it('escapes ASS control text and preserves punctuation instead of rejecting the cue', () => {
     const document = buildAssDocument([cue(1, 0, 1, String.raw`{\fs120}放大`), cue(2, 1, 2, '来了！')], fonts)
     expect(document).toContain(String.raw`（\fs120）放大`)

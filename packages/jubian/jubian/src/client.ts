@@ -109,6 +109,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/**
+ * Whether an unmapped envelope states a balance refusal.
+ *
+ * Only the provider's own message field is read, and nothing from it is copied
+ * out: the caller learns the category, never the text.
+ * @param parsed - The parsed body of a response whose envelope code is not mapped.
+ * @returns True when the message names an exhausted balance or credit line.
+ */
+function namesBalanceRefusal(parsed: unknown): boolean {
+  if (!isRecord(parsed)) return false
+  const message = parsed.msg ?? parsed.message
+  if (typeof message !== 'string') return false
+  return /exceeded_current_quota|insufficient[_\s-]*(?:balance|credit|quota|funds)|balance[^a-z]{0,8}not\s+enough|余额不足|欠费/u.test(message)
+}
+
 /** The integer application code of one candidate envelope object, or null. */
 function envelopeCode(value: Record<string, unknown>): number | null {
   const code = value.code
@@ -302,7 +317,8 @@ export class JubianClient {
     if (reading.code !== null) {
       const failure = failureForEnvelopeCode(reading.code)
       if (failure !== null) {
-        throw new JubianError(failure, failure === 'CONTRACT_CHANGED'
+        const balance = failure === 'CONTRACT_CHANGED' && namesBalanceRefusal(parsed)
+        throw new JubianError(balance ? 'INSUFFICIENT_BALANCE' : failure, failure === 'CONTRACT_CHANGED' && !balance
           ? `unmapped envelope code ${reading.code}, ${describeRejection(parsed)}` : undefined,
         responseEvidence)
       }
@@ -313,9 +329,12 @@ export class JubianClient {
 
   private async resolveToken(): Promise<string> {
     let stored: string
-    try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED') }
+    try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED', 'the local credential store could not be read') }
     const trimmed = trimBearerToken(stored)
-    if (!isUsableBearerToken(trimmed)) throw new JubianError('AUTHENTICATION_REQUIRED')
+    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', 'no Jubian token is stored')
+    if (!isUsableBearerToken(trimmed)) {
+      throw new JubianError('AUTHENTICATION_REQUIRED', 'the stored value cannot be used as a bearer token; save the token again')
+    }
     return trimmed
   }
 

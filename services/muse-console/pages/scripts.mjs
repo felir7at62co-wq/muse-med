@@ -3,7 +3,9 @@ import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX} from '../scripts.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
-export const SCRIPTS_CSS=`.scr{grid-template-columns:minmax(200px,1.6fr) minmax(110px,.8fr) 80px 110px minmax(120px,.8fr) 60px 40px;min-width:880px}
+export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
+.confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.confirm form{display:inline-flex}.claim{padding:10px 14px}.claimline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.claimline form{display:inline-flex;align-items:center;gap:6px}
+.scr{grid-template-columns:minmax(200px,1.6fr) minmax(110px,.8fr) 80px 110px minmax(120px,.8fr) 60px 40px;min-width:880px}
 .eps{grid-template-columns:70px minmax(160px,1fr) 80px;min-width:420px}
 .ver{grid-template-columns:50px 90px minmax(120px,1fr) 150px;min-width:520px}
 .st2{display:flex;align-items:center;gap:6px}.st2 .dot{justify-self:auto}
@@ -22,6 +24,7 @@ details.ep[open]>summary .pv{display:none}
 .edit{display:flex;flex-direction:column;gap:8px;padding:12px 16px 16px 102px;border-top:.5px solid var(--line)}
 .edit textarea{width:100%;max-width:780px;min-height:320px;padding:10px 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;line-height:22px;resize:vertical}
 .edit .rowb{display:flex;gap:8px;align-items:center}.edit .err{margin:0;font-size:12px;color:var(--danger)}
+.notice{margin:0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--ink);font-size:12px}
 @media (max-width:760px){.text,.edit{padding-left:16px}}`;
 
 const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],adapting:['run','改编中'],checking:['warn','待查'],missing:['off','缺说明']};
@@ -56,14 +59,14 @@ function originFacts(origin,title){
  * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
  * @returns {string} Page body.
  */
-export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map()}){
- const link=changes=>base+'/scripts'+query({status,sort,q,...changes});
+export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,title='剧本库'}){
+ const link=changes=>base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null,...changes});
  const lines=rows.map(row=>{
   const [state,label]=STATUS[row.state??row.status]??['off',row.status];
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${platformChip(row.platform)}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${platformChip(row.platform)}${row.claim?chip('green','在做的 '+nameOf(row.claim.account)):''}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
@@ -72,9 +75,10 @@ ${pill(state,label)}
 <a href="${escape(base+'/scripts/'+row.id+'/download')}" aria-label="下载">${icon(ICONS.download)}</a></div>`;
  });
  const stat=(label,value,cls='')=>`<div class="stat"><span class="sl">${label}</span><span class="sv${cls}">${value}</span></div>`;
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>剧本库</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}</div>
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}</div>
 <div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数',number(stats.chars))}${stat('字/分钟 中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)))}</div>
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}
+${seg([['all','全部剧本'],['mine','我认领的']].map(([id,text])=>({label:text,on:id==='mine'?claimed:!claimed,href:id==='mine'?base+'/scripts?claimed=me':base+'/scripts'})),'谁在做')}
 <form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
 <div class="card"><div class="tw"><div class="row scr th"><span>剧名</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有剧本</span></div>'}</div>
@@ -88,9 +92,9 @@ ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">�
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it and a line saying why it was not saved.
  * @returns {string} Page body.
  */
-export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null}){
+export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
- const here=`${base}/scripts/${script.id}`,current=version===script.current_version,editable=canEdit&&current;
+ const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
  const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([item.submitted_by??'—',SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
@@ -102,16 +106,29 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
   return `<details class="ep" id="e${n}"${editing?' open':''}><summary class="row eps hov"><span class="num">${number(n)}</span><span class="two"><b>${escape(episode.title)}</b><span class="pv">${escape([...episode.content].slice(0,80).join('').replace(/\s+/g,' '))}</span></span><span class="num off">${number(chars)}</span></summary>${body}</details>`;
  });
  const parent=lineage[0];
- const made=(parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+parent.id+(parent.version?'?version='+parent.version:''))}"><b>${escape(parent.title)}</b></a></span>`:'')
-  +children.map(child=>`<span>${escape(KIND_LABELS[child.kind]??'改编')} <a class="t" href="${escape(base+'/scripts/'+child.id)}"><b>${escape(child.title)}</b></a></span>`).join('');
- const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><button class="btn" type="submit">定稿</button></form>`:'';
+ // A parent the server guessed from the drama is marked, so a guess never reads as a fact.
+ const guessed='<span class="tg c-gray">推测</span>';
+ const made=(parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+parent.id+(parent.version?'?version='+parent.version:''))}"><b>${escape(parent.title)}</b></a>${parent.inferred?' '+guessed:''}</span>`:'')
+  +children.map(child=>`<span>${escape(KIND_LABELS[child.kind]??'改编')} <a class="t" href="${escape(base+'/scripts/'+child.id)}"><b>${escape(child.title)}</b></a>${child.inferred?' '+guessed:''}</span>`).join('');
+ const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><button class="btn" type="submit">定稿</button></form>`:'';
+ // A save refused because the script can no longer be edited (final, or someone else's drama) keeps what was typed, to copy.
+ const kept=notice&&edit!==null&&draft!==null&&!editable?`<div class="card kept"><p class="notice" role="alert">${escape(notice)}</p><textarea readonly aria-label="你刚写的第 ${number(edit)} 集">\n${escape(draft)}</textarea></div>`:'';
+ const withdraw=mayWithdraw?`<form method="post" action="${escape(here+'/unfinal')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><button class="btn ghost" type="submit" onclick="return confirm('撤回定稿？撤回以后可以接着改。')">撤回定稿</button></form>`:'';
+ const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><span class="note">定稿以后谁都不能直接改；要改，先由组长、管理员或主人撤回定稿。</span><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
+ // Who is working on it: one person at a time; a lead, administrator or the owner may hand it to someone else.
+ const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
+ const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:'<span class="note">还没人认领</span>'}
+${mayClaim?`<form method="post" action="${escape(here+'/claim')}">${hidden}<button class="btn sm dark" type="submit">我来做</button></form>`:''}
+${claim&&mayRelease?`<form method="post" action="${escape(here+'/release')}">${hidden}<button class="btn ghost sm" type="submit">${claim.mine?'放弃':'收回'}</button></form>`:''}
+${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<select name="to" aria-label="改给谁"><option value="">— 谁都还没有 —</option>${assignees.map(([id,name])=>`<option value="${escape(id)}"${claim?.account===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn ghost sm" type="submit">改给</button></form>`:''}</div></div>`;
  const all=script.episodes_total||script.episodes;
  const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
  const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
-${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
-${facts}
-${transcriptions}
+${withdraw}${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
+${confirmBox}
+${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${locked&&canEdit?'<p class="note">已定稿，不能再改。要改，先撤回定稿（组长、管理员和主人能撤回）。</p>':''}${kept}${facts}
+${claimCard}${transcriptions}
 <div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>
 <div class="card"><div class="tw"><div class="row eps th"><span style="text-align:right">集</span><span>内容</span><span style="text-align:right">字数</span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有分集</span></div>'}</div>

@@ -544,6 +544,26 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it.each([
+    [401, 'upstream', 'AUTH'],
+    [401, 'session', 'MISSING_CREDENTIAL'],
+    [503, 'missing', 'INVALID_CONFIG'],
+    [401, 'Muse', 'AUTH'],
+  ] as const)('HTTP %s marked x-muse-auth %s classifies the failure as %s', async (status, mark, code) => {
+    const server = await mockServer([{
+      status,
+      headers: { 'x-muse-auth': mark },
+      body: JSON.stringify({ error: { message: 'opaque provider failure' } }),
+    }])
+    const ctx = await harness(server.url)
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code, status } })
+    // The mark decides the wording; it is not a fact of the failure the session records.
+    expect(JSON.stringify(result.finish)).not.toContain('authReason')
+  })
+
+  it.each([
     ['content_filter', 'CONTENT_FILTER', false],
     ['network_error', 'TRANSPORT', true],
   ] as const)('preserves the distinct recovery meaning of finish_reason %s', async (reason, code, retryable) => {

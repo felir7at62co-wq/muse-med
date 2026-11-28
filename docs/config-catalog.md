@@ -5366,6 +5366,8 @@ export interface Config {
   defaultSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Enforce the product subtitle target for old projects and timelines. */
   enforceSubtitleVisual?: boolean
+  /** Product subtitle target enforced for landscape output; when omitted, landscape keeps project styles. */
+  landscapeSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Normalize dialogue display punctuation and line breaks during rendering. */
   normalizeSubtitleText?: boolean
   /** ffmpeg executable; defaults to `ffmpeg` from `PATH`. */
@@ -5654,7 +5656,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:99`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:100`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */

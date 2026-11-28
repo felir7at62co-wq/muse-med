@@ -47,6 +47,14 @@ export interface AudioRunResult extends Omit<MuseAsrMetadata, 'error_code'> {
   readonly output_txt?: string
   readonly output_json?: string
   readonly output_srt?: string
+  /** True when `status` comes from the local receipt file and this call did not query the gateway. */
+  readonly remote_status_unknown?: boolean
+  /** Audio seconds this receipt submitted; the sum of its parts when the media was split. */
+  readonly audio_seconds?: number
+  /** Submitted parts; 1 when the media was not split. */
+  readonly segment_count?: number
+  /** Receipts this account has not settled yet, from a live gateway response; a stored receipt never carries it. */
+  readonly account_inflight?: number
   /** Observed labels in the published JSON; groups are not character identities or listening evidence. */
   readonly speaker_summary?: {
     readonly status: 'available' | 'partial' | 'not_provided'
@@ -233,6 +241,10 @@ interface Receipt extends MuseAsrMetadata {
   readonly sha256: string
   readonly mp3: string
   readonly status: MuseAsrJob['status'] | 'prepared'
+  /** Audio seconds submitted; the sum of `parts` durations when split. */
+  readonly audio_seconds?: number
+  /** Submitted parts; 1 when not split. */
+  readonly segment_count?: number
 }
 
 async function command(executable: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<string> {
@@ -331,6 +343,8 @@ async function readReceipt(file: string): Promise<Receipt> {
     || typeof row.mp3 !== 'string' || !['prepared', 'preparing', 'processing', 'submitting', 'uncertain', 'complete', 'silent', 'failed'].includes(String(row.status))) throw new Error('Invalid transcription receipt')
   if (row.sourceSha256 !== undefined && (typeof row.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(row.sourceSha256))) throw new Error('Invalid source digest')
   if (row.purpose !== undefined && row.purpose !== 'subtitles' && row.purpose !== 'screenplay') throw new Error('Invalid transcription purpose')
+  if (row.audio_seconds !== undefined && (typeof row.audio_seconds !== 'number' || !Number.isFinite(row.audio_seconds) || row.audio_seconds <= 0)) throw new Error('Invalid transcription receipt audio duration')
+  if (row.segment_count !== undefined && (typeof row.segment_count !== 'number' || !Number.isSafeInteger(row.segment_count) || row.segment_count < 1)) throw new Error('Invalid transcription receipt part count')
   if (row.parts !== undefined && (!Array.isArray(row.parts) || row.parts.length === 0 || row.parts.some((part: unknown) => {
     if (typeof part !== 'object' || part === null) return true
     const item = part as Record<string, unknown>
@@ -353,7 +367,9 @@ async function readReceipt(file: string): Promise<Receipt> {
     ...(row.parts === undefined ? {} : { parts: row.parts as AudioPart[] }),
     accountUsername: row.accountUsername, stem: row.stem, version: row.version,
     language: row.language as 'zh' | 'auto', ...purposeField(row.purpose), sha256: row.sha256, mp3: row.mp3,
-    status: row.status as Receipt['status'], ...parseMuseAsrMetadata(row) }
+    status: row.status as Receipt['status'], ...parseMuseAsrMetadata(row),
+    ...(row.audio_seconds === undefined ? {} : { audio_seconds: row.audio_seconds }),
+    ...(row.segment_count === undefined ? {} : { segment_count: row.segment_count }) }
 }
 
 function metadataFields(value: MuseAsrMetadata): MuseAsrMetadata {
@@ -369,6 +385,20 @@ function metadataFields(value: MuseAsrMetadata): MuseAsrMetadata {
 function updatedReceipt(receipt: Receipt, job: MuseAsrJob): Receipt {
   const { queued: _queued, error_code: _error, provider_diagnostic: _diagnostic, recovery: _recovery, ...prior } = receipt
   return { ...prior, status: job.status, ...metadataFields(job) }
+}
+
+/** Audio seconds and part count recorded when the receipt was created; absent on older receipts. */
+function durationFields(receipt: Receipt): Pick<AudioRunResult, 'audio_seconds' | 'segment_count'> {
+  return {
+    ...(receipt.audio_seconds === undefined ? {} : { audio_seconds: receipt.audio_seconds }),
+    ...(receipt.segment_count === undefined ? {} : { segment_count: receipt.segment_count }),
+  }
+}
+
+/** Outstanding count for the account behind live gateway responses; receipts read back later cannot prove it. */
+function accountFields(jobs: readonly MuseAsrJob[]): Pick<AudioRunResult, 'account_inflight'> {
+  const value = jobs.find(job => job.account_inflight !== undefined)?.account_inflight
+  return value === undefined ? {} : { account_inflight: value }
 }
 
 function assertJobService(job: MuseAsrJob, previous: MuseAsrMetadata): void {
@@ -439,7 +469,8 @@ function unacceptedResult(project: string, file: string, receipt: Receipt, partI
 }
 
 function storedResult(file: string, receipt: Receipt): AudioRunResult {
-  return { status: receipt.status === 'prepared' ? 'uncertain' : receipt.status, receipt: file, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt) }
+  return { status: receipt.status === 'prepared' ? 'uncertain' : receipt.status, receipt: file, job_id: receipt.id,
+    ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), remote_status_unknown: true }
 }
 
 function portableResult(result: AudioRunResult): AudioRunResult {
@@ -697,7 +728,7 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     const size = (await stat(mp3)).size
     if (!size || size > config.maxAudioBytes) throw new Error('Compressed audio exceeds the cloud transcription size limit')
     if (await digest(source, signal) !== sourceSha256) throw new Error('Media changed during audio extraction')
-    const receipt: Receipt = { id, source, sourceSha256, accountUsername: identity.username, stem, version, language, purpose: resolvedPurpose, sha256: await digest(mp3, signal), mp3, status: 'prepared' }
+    const receipt: Receipt = { id, source, sourceSha256, accountUsername: identity.username, stem, version, language, purpose: resolvedPurpose, sha256: await digest(mp3, signal), mp3, status: 'prepared', audio_seconds: duration, segment_count: 1 }
     await createReceipt(receiptPath, receipt, signal)
     persisted = true
     signal?.throwIfAborted()
@@ -706,9 +737,11 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     if (job.id !== id) throw new Error('Cloud transcription returned a different task ID')
     assertJobPurpose(job, receipt.purpose)
     assertJobService(job, receipt)
-    await save(receiptPath, updatedReceipt(receipt, job), signal)
+    const next = updatedReceipt(receipt, job)
+    await save(receiptPath, next, signal)
     return {
-      result: { status: job.status, receipt: receiptPath, job_id: id, ...purposeField(receipt.purpose), ...metadataFields(job) },
+      result: { status: job.status, receipt: receiptPath, job_id: id, ...purposeField(receipt.purpose),
+        ...metadataFields(job), ...durationFields(next), ...accountFields([job]) },
       refused: false,
     }
   } catch (error) {
@@ -743,6 +776,60 @@ export async function finishAudioTranscription(
   const { result } = await settleReceipt(
     projectPath, receiptPath, account, signal, allowResumeUpload, uploadRetryBudget(pacing), options?.probe, options)
   return portableResult(result)
+}
+
+/** One receipt's live state from a batch refresh; a failed query is reported without stopping the rest.
+ * `error_code` drops the `undefined` an indexed access of an optional property adds, so the item stays assignable to
+ * the tool's schema-derived result under `exactOptionalPropertyTypes`. */
+export interface AudioRefreshItem {
+  readonly receipt: string
+  readonly job_id?: string
+  readonly status?: MuseAsrJob['status']
+  readonly output_txt?: string
+  readonly output_json?: string
+  readonly output_srt?: string
+  readonly error_code?: NonNullable<AudioRunResult['error_code']>
+  readonly error?: string
+}
+
+/** Batch refresh result in receipt order. */
+export interface AudioRefreshResult {
+  /** One entry per receipt, in input order. */
+  readonly items: AudioRefreshItem[]
+}
+
+/**
+ * Query the gateway for many receipts in one call, publishing any completed result.
+ * Never submits audio or resumes an upload; a receipt that cannot be queried reports its own error.
+ * @param projectPath - Project containing the receipts and outputs.
+ * @param receiptPaths - Receipts previously returned by start, relative to the project.
+ * @param account - Current Host account operations.
+ * @param config - Media binaries, used only to verify a legacy staged duration.
+ * @param signal - Cancellation; stops before the next receipt.
+ * @returns One entry per receipt in input order.
+ */
+export async function refreshAudioTranscriptions(projectPath: string, receiptPaths: readonly string[], account: AudioAccount,
+  config: AudioRunnerConfig, signal?: AbortSignal): Promise<AudioRefreshResult> {
+  if (receiptPaths.length === 0) throw new Error('refresh requires at least one receipt')
+  const project = resolve(projectPath)
+  const items: AudioRefreshItem[] = []
+  for (const receipt of receiptPaths) {
+    signal?.throwIfAborted()
+    try {
+      const result = await finishAudioTranscription(project, receipt, account, signal, false,
+        { waitMs: 0, pollIntervalMs: 1, probe: (file, probeSignal) => probeMediaDuration(file, config, probeSignal) })
+      items.push({ receipt: result.receipt, job_id: result.job_id, status: result.status,
+        ...(result.error_code === undefined ? {} : { error_code: result.error_code }),
+        ...(result.output_txt === undefined ? {} : { output_txt: result.output_txt }),
+        ...(result.output_json === undefined ? {} : { output_json: result.output_json }),
+        ...(result.output_srt === undefined ? {} : { output_srt: result.output_srt }) })
+    } catch (error) {
+      signal?.throwIfAborted()
+      items.push({ receipt, ...(error instanceof MuseAsrError ? { error_code: error.code } : {}),
+        error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return { items }
 }
 
 async function settleReceipt(
@@ -803,7 +890,7 @@ async function finishReceipt(
   }
   const target = paths(project, receipt)
   if (receipt.status === 'complete' && await stat(target.txt).then(() => true, () => false)
-    && await stat(target.json).then(() => true, () => false)) return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
+    && await stat(target.json).then(() => true, () => false)) return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
   let job: MuseAsrJob
   let submitted = false
   try { job = await query(receipt.id) }
@@ -835,15 +922,18 @@ async function finishReceipt(
   if (job.status === 'complete') {
     if (!job.segments?.length) throw new Error('Cloud transcription has no timed speech segments')
     await publish(project, receipt, job.segments, signal)
-    await save(receiptFile, updatedReceipt(receipt, job), signal)
+    const next = updatedReceipt(receipt, job)
+    await save(receiptFile, next, signal)
     signal?.throwIfAborted()
     await rm(receipt.mp3, { force: true })
-    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
+    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), ...durationFields(next), ...accountFields([job]), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
   }
-  await save(receiptFile, updatedReceipt(receipt, job), signal)
+  const next = updatedReceipt(receipt, job)
+  await save(receiptFile, next, signal)
   signal?.throwIfAborted()
   if (job.status === 'silent' || (job.status === 'failed' && !canResumeUpload(job)) || job.retentionExpired) await rm(receipt.mp3, { force: true })
-  return { status: job.status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job) }
+  return { status: job.status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
+    ...metadataFields(job), ...durationFields(next), ...accountFields([job]) }
 }
 
 
@@ -872,7 +962,7 @@ async function startParts(project: string, source: string, sourceSha256: string,
     }
     if (await digest(source, signal) !== sourceSha256) throw new Error('Media changed during audio extraction')
     let receipt: Receipt = { id, source, sourceSha256, stem, version, language, purpose, accountUsername: username,
-      mp3: join(jobs, `.${id}.wav`), sha256: sourceSha256, parts, status: 'prepared' }
+      mp3: join(jobs, `.${id}.wav`), sha256: sourceSha256, parts, status: 'prepared', audio_seconds: duration, segment_count: parts.length }
     await createReceipt(receiptFile, receipt, signal)
     persisted = true
     for (const [index, part] of parts.entries()) {
@@ -888,8 +978,10 @@ async function startParts(project: string, source: string, sourceSha256: string,
       await save(receiptFile, receipt, signal)
     }
     const status = combinedStatus(submittedJobs)
-    await save(receiptFile, { ...receipt, status, ...metadataFields(combinedMetadata(submittedJobs)) }, signal)
-    return { result: { status, receipt: receiptFile, job_id: id, purpose, ...combinedMetadata(submittedJobs) }, refused: false }
+    const next = { ...receipt, status, ...metadataFields(combinedMetadata(submittedJobs)) }
+    await save(receiptFile, next, signal)
+    return { result: { status, receipt: receiptFile, job_id: id, purpose, ...combinedMetadata(submittedJobs),
+      ...durationFields(next) }, refused: false }
   } catch (error) {
     signal?.throwIfAborted()
     if (persisted && error instanceof MuseAsrError) {
@@ -909,7 +1001,7 @@ async function finishParts(
   if (receipt.status === 'complete' && await stat(target.json).then(() => true, () => false)
     && await stat(target.txt).then(() => true, () => false) && await stat(target.srt).then(() => true, () => false)) {
     return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt),
-      progress: { completed_parts: parts.length, total_parts: parts.length }, ...partTimingFields(parts),
+      progress: { completed_parts: parts.length, total_parts: parts.length }, ...partTimingFields(parts), ...durationFields(receipt),
       output_txt: target.txt, output_json: target.json, output_srt: target.srt }
   }
   let offset = 0
@@ -999,7 +1091,8 @@ async function finishParts(
       && (job.status !== 'failed' || !canResumeUpload(job)))) await rm(part.mp3, { force: true })
   }
   return { status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
-    ...combinedMetadata(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
+    ...combinedMetadata(results.map(({ job }) => job)), ...accountFields(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
+    ...durationFields(receipt),
     ...partTimingFields(updatedParts), ...(status === 'complete' ? { output_txt: target.txt, output_json: target.json, output_srt: target.srt } : {}) }
 }
 

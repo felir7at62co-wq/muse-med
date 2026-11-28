@@ -1,7 +1,7 @@
 // What the edit card shows of the host's episodes, what it hands back, and the message that asks for a segment to be made again.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { episodeOf, exportNote, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
+import { episodeOf, exportState, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
 
 const BASE = 'https://muse.example/app/'
 const url = path => videoUrl('S 1', path, BASE)
@@ -67,8 +67,12 @@ test('the request also names the video packages of the shots, when the host know
   assert.equal(regenerateText(request).includes('视频包'), false)
 })
 
-test('the export note names the file and carries what the host says, or the failure', () => {
-  assert.equal(exportNote({ output: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated (slideleft)'] }), '已导出 ep01-cut.mp4（在项目的 exports/cut 里）；whip-pan: approximated (slideleft)')
-  assert.equal(exportNote({ output: 'C:\\p\\ep02-cut.mp4' }), '已导出 ep02-cut.mp4（在项目的 exports/cut 里）')
-  assert.equal(exportNote({ error: 'ffmpeg exited with 1' }), '导出失败：ffmpeg exited with 1')
+test('an export is shown as the file it made, with the notes, or as why it made none', () => {
+  assert.deepEqual(exportState('video', { output: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated (slideleft)'] }),
+    { status: 'done', kind: 'video', name: 'ep01-cut.mp4', path: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated (slideleft)'] })
+  assert.equal(exportState('video', { output: 'C:\\p\\ep02-cut.mp4' }).name, 'ep02-cut.mp4')
+  assert.deepEqual(exportState('draft', { name: '剧-第01集-剪辑', path: '/drafts/剧-第01集-剪辑', notes: [] }),
+    { status: 'done', kind: 'draft', name: '剧-第01集-剪辑', path: '/drafts/剧-第01集-剪辑', notes: [] })
+  assert.deepEqual(exportState('video', { error: 'ffmpeg exited with 1' }, reason => `failed: ${reason}`), { status: 'failed', kind: 'video', message: 'failed: ffmpeg exited with 1' })
+  assert.equal(exportState('draft', {}).status, 'failed', 'an answer without a place is not a draft')
 })

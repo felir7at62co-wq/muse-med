@@ -7,9 +7,14 @@ clip before the seam; the lines become one text track; the AI notice is the same
 
 Unlike generate_draft_request.py this does not read a drama_render timeline or its receipts: an edited cut has no such receipt. What was
 not exactly what the card showed is reported in `warnings` and `dropped_transitions`, and the draft is saved as `needs_review`.
+
+剪映 takes no overlap on a track and no clip longer than what is left of its file, so a clip that runs into the next one ends where the
+next one starts, and a clip that runs past the end of its file is shortened to it, as jianying_draft does. When the draft cannot be made,
+the folder this run created is removed, so nothing half-made is left in the draft root.
 """
 import contextlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -62,10 +67,37 @@ def checked(request):
     return request
 
 
-def add_transitions(request, lib, clips):
+def placed_segments(request, materials, warnings):
+    """Where each clip goes and which stretch of its file it plays, kept within the file and off the next clip."""
+    ordered = sorted(request['segments'], key=lambda segment: segment['start_us'])
+    placed = []
+    for index, segment in enumerate(ordered):
+        start, duration, source = segment['start_us'], segment['duration_us'], segment['src_in_us']
+        following = ordered[index + 1]['start_us'] if index + 1 < len(ordered) else None
+        if following is not None and start + duration > following:
+            duration = following - start
+        available = int(materials[segment['src']].duration) - source
+        if available <= 0:
+            raise CutDraftError(f"片段 {segment['id']} 从它的视频结束以后开始：视频只有 {int(materials[segment['src']].duration) / 1e6:.2f} 秒")
+        if duration > available:
+            if duration - available >= frame_us(request):
+                warnings.append(f"片段 {segment['id']} 的视频比剪辑短 {(duration - available) / 1e6:.2f} 秒，草稿里这一段截短了。")
+            duration = available
+        if duration <= 0:
+            raise CutDraftError(f"片段 {segment['id']} 和下一段在时间线上同时开始")
+        placed.append({**segment, 'duration_us': duration})
+    return placed
+
+
+def frame_us(request):
+    """How long one frame of the draft lasts, in microseconds."""
+    return int(round(1e6 / float(request['fps'])))
+
+
+def add_transitions(request, lib, clips, placed):
     """Put each transition on the clip before its seam; return what was put and what could not be."""
-    order = [segment['id'] for segment in request['segments']]
-    lengths = {segment['id']: segment['duration_us'] for segment in request['segments']}
+    order = [segment['id'] for segment in placed]
+    lengths = {segment['id']: segment['duration_us'] for segment in placed}
     kinds = lib.draft.TransitionType
     mapped, dropped = [], list(request.get('dropped_transitions', []))
     for transition in request.get('transitions', []):
@@ -90,8 +122,8 @@ def add_transitions(request, lib, clips):
     return mapped, dropped
 
 
-def add_subtitles(request, lib, script, warnings):
-    """One text track with the subtitle lines as edited; returns what is known about the font, for the host's check."""
+def add_subtitles(request, lib, script, warnings, end_us):
+    """One text track with the subtitle lines as edited, none past `end_us`; returns what is known about the font, for the host's check."""
     font_name = request.get('subtitle_font')
     report = {'requested': font_name or None, 'required': False, 'status': 'unrequested' if not font_name else 'unverified',
               'delivery_ready': False, 'binding_verified': False}
@@ -116,8 +148,13 @@ def add_subtitles(request, lib, script, warnings):
     settings = lib.ClipSettings(transform_y=lib.SUBTITLE_TRANSFORM_Y)
     border = lib.TextBorder(alpha=1.0, color=lib.SUBTITLE_BORDER_COLOR, width=lib.SUBTITLE_BORDER_UI_WIDTH)
     track = script.append_track(lib.TrackSpec(lib.draft.TrackType.text, '字幕轨道'))
-    for cue in cues:
+    ordered = sorted(cues, key=lambda cue: int(cue['start_us']))
+    for index, cue in enumerate(ordered):
         start, end = int(cue['start_us']), int(cue['end_us'])
+        # One text track takes no overlap: a line still showing when the next one starts ends there, and none outlasts the picture.
+        if index + 1 < len(ordered):
+            end = min(end, int(ordered[index + 1]['start_us']))
+        end = min(end, end_us)
         if end <= start or not str(cue.get('text', '')).strip():
             continue
         span = lib.Timerange(start, end - start)
@@ -139,40 +176,56 @@ def build(request, drafts_dir, lib):
     if draft_path.exists():
         raise CutDraftError(f"草稿「{request['name']}」已经存在，不覆盖；换一个名字再来。")
     warnings = []
+    for segment in request['segments']:
+        if not Path(segment['src']).is_file():
+            raise CutDraftError(f"找不到片段 {segment['id']} 的视频：{segment['src']}")
     folder = lib.draft.DraftFolder(str(root))
     script = folder.create_draft(request['name'], width=request['width'], height=request['height'], fps=request['fps'])
+    try:
+        made = fill(request, lib, script, draft_path, warnings)
+    except BaseException:
+        # The folder is this run's own (it did not exist before), so a draft that could not be made leaves nothing behind.
+        shutil.rmtree(draft_path, ignore_errors=True)
+        raise
+    return {
+        'success': True, 'drafts_created': 1, 'editor_open_verified': False, 'warnings': warnings, 'quality': 'needs_review',
+        'library': {'name': 'pyJianYingDraft', 'version': lib.library_version()},
+        'drafts': [{'episode': str(request.get('episode', '')), 'name': request['name'], 'path': str(draft_path), 'id': made['id'],
+                    'success': True, 'error': '', 'quality': 'needs_review', 'warnings': warnings, 'saved': True,
+                    'subtitle_font': made['font']}],
+        'mapped_transitions': made['mapped'], 'dropped_transitions': made['dropped'],
+    }
+
+
+def fill(request, lib, script, draft_path, warnings):
+    """Put the clips, the transitions, the subtitle lines and the notice into a new draft and save it.
+
+    Returns the draft's id, the transitions placed and left out, and what is known about the subtitle font.
+    """
     lib.assign_new_draft_identity(script, draft_path)
     script.maintrack_adsorb = False
     track = script.append_track(lib.TrackSpec(lib.draft.TrackType.video, '视频轨道'))
     materials, clips, total = {}, {}, 0
     for segment in request['segments']:
-        if not Path(segment['src']).is_file():
-            raise CutDraftError(f"找不到片段 {segment['id']} 的视频：{segment['src']}")
         if segment['src'] not in materials:
             materials[segment['src']] = lib.draft.VideoMaterial(segment['src'])
+    placed = placed_segments(request, materials, warnings)
+    for segment in placed:
         clips[segment['id']] = lib.draft.VideoSegment(
             materials[segment['src']], lib.Timerange(segment['start_us'], segment['duration_us']),
             source_timerange=lib.Timerange(segment['src_in_us'], segment['duration_us']), volume=float(segment['volume']))
         total = max(total, segment['start_us'] + segment['duration_us'])
-    mapped, dropped = add_transitions(request, lib, clips)
-    for segment in request['segments']:
+    mapped, dropped = add_transitions(request, lib, clips, placed)
+    for segment in placed:
         script.add_segment(clips[segment['id']], track)
-    font_report = add_subtitles(request, lib, script, warnings)
+    font_report = add_subtitles(request, lib, script, warnings, total)
     if request.get('watermark', True):
         lib.append_draft_watermark(script, total, {'width': request['width'], 'height': request['height']})
     if dropped:
         warnings.append(f'{len(dropped)} 个转场没有放进草稿，见 dropped_transitions。')
     warnings.append('这份草稿是按剪辑卡片的结果生成的，没有成片回执，打开剪映后请核对画面、字幕和转场。')
     lib.save_verified_draft(script, draft_path)
-    identity = str(script.content.get('id', ''))
-    return {
-        'success': True, 'drafts_created': 1, 'editor_open_verified': False, 'warnings': warnings, 'quality': 'needs_review',
-        'library': {'name': 'pyJianYingDraft', 'version': lib.library_version()},
-        'drafts': [{'episode': str(request.get('episode', '')), 'name': request['name'], 'path': str(draft_path), 'id': identity,
-                    'success': True, 'error': '', 'quality': 'needs_review', 'warnings': warnings, 'saved': True,
-                    'subtitle_font': font_report}],
-        'mapped_transitions': mapped, 'dropped_transitions': dropped,
-    }
+    return {'id': str(script.content.get('id', '')), 'mapped': mapped, 'dropped': dropped, 'font': font_report}
 
 
 def real_library():

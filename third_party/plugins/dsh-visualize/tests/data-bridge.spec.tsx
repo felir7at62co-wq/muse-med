@@ -26,7 +26,10 @@ const DATA: CardData[] = [
 describe('around the frame', () => {
   beforeAll(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+    window.matchMedia = (query: string): MediaQueryList => ({
+      matches: false, media: query, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+    })
   })
   const roots: Root[] = []
   let watched: { watch: DataWatch; show: (reading: DataReading) => void; open: boolean; seen: boolean[] }[]

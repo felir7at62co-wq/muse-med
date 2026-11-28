@@ -51,7 +51,7 @@ export const departmentText=path=>{const text=String(path??'');return text.start
  * @param {string} [extra] Plain text appended to the department line.
  * @returns {string} HTML.
  */
-export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b>${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
+export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b class="nm">${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
 
 const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8);--k-video:#4d6bfe;--k-image:#0097a7;--k-language:#8a8a1a;--link:#3355e0;--head:rgba(20,20,20,.035)}
 @media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12);--k-video:#6584f5;--k-image:#19a3b0;--k-language:#a6a63a;--link:#8aa2ff;--head:rgba(255,255,255,.045)}}
@@ -62,7 +62,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .side{flex:1 1 232px;max-width:232px;padding:14px 10px 12px;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:14px;position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh}
 .brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600;white-space:nowrap}
 .logo{flex:none;width:22px;height:22px;border-radius:6px;display:block}
-.nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
+.nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;scrollbar-width:thin;margin:0 -4px;padding:1px 4px 3px}
 .nav a{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
@@ -106,6 +106,8 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .two b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .two span{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .two span.err{color:var(--danger)}
+.two b.nm{white-space:normal;overflow-wrap:anywhere}
+.head .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .who{display:flex;align-items:center;gap:10px;min-width:0}
 .l1{display:flex;align-items:center;gap:6px;min-width:0}
 .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}
@@ -153,7 +155,7 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
  records:'<path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"></path>',
- tasks:'<circle cx="8" cy="8" r="5.8"></circle><path d="M8 4.8V8l2.2 1.6"></path>',
+ tasks:'<rect x="2.5" y="2.5" width="3" height="11" rx="1"></rect><rect x="6.5" y="2.5" width="3" height="7" rx="1"></rect><rect x="10.5" y="2.5" width="3" height="9" rx="1"></rect>',
  spend:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
  services:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
  accounts:'<circle cx="8" cy="5.5" r="2.6"></circle><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"></path>',

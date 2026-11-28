@@ -40,6 +40,9 @@ function readAttachment(file){
 function el(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
 async function api(path,options={}){const response=await fetch(path,{credentials:'same-origin',...options,headers:{'content-type':'application/json',...options.headers}});if(response.redirected||response.status===401)throw Error('登录已过期，请返回工作间重新登录');const body=await response.json().catch(()=>({error:'服务暂时不可用，请稍后重试'}));if(!response.ok)throw Object.assign(Error(body.error||'请求失败'),{status:response.status});return body;}
 function note(node,message,error=false){node.textContent=message;node.classList.toggle('error',error);node.classList.toggle('success',!error);}
+// The latest history entry matching `test`, and the note shown when it was made through Muse.
+const lastEntry=(item,test)=>[...(Array.isArray(item.history)?item.history:[])].reverse().find(entry=>entry&&test(entry));
+const viaText=entry=>entry?.via==='muse'?' · 经 Muse':'';
 function dateText(value){return value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无';}
 function feedbackPath(item){return '/api/muse.feedback/'+encodeURIComponent(item.id);}
 function bodyExcerpt(body){
@@ -87,8 +90,8 @@ function render(item){
  card.append(el('p',(admin?item.username+' · ':'')+dateText(item.createdAt)+attachmentCount,'meta'));
  const details=el('details',undefined,'feedback-detail'),summary=el('summary',admin?'查看详情与处理':'查看详情'),content=el('div',undefined,'feedback-detail-content');details.dataset.feedbackId=item.id;details.open=editorDrafts.has(item.id)||expandedDetails.get(item.id)===true;summary.id='feedback-detail-label-'+item.id;summary.setAttribute('aria-labelledby',summary.id+' '+title.id);details.append(summary,content);content.append(el('p',item.body,'item-body'));
  if(item.attachments.length)content.append(el('p','意见编号 '+item.id,'meta'),attachmentList(item));
- if(item.reply){const reply=el('div',undefined,'response');reply.append(el('strong','管理员回复'),el('span',item.reply));content.append(reply);}
- if(item.archivedAt)content.append(el('p','已归档 · '+dateText(item.archivedAt),'meta'));
+ if(item.reply){const reply=el('div',undefined,'response');reply.append(el('strong','管理员回复'+viaText(lastEntry(item,entry=>!entry.action))),el('span',item.reply));content.append(reply);}
+ if(item.archivedAt)content.append(el('p','已归档 · '+dateText(item.archivedAt)+viaText(lastEntry(item,entry=>entry.action==='archive')),'meta'));
  if(admin){
   content.append(adminEditor(item));
   if(item.archivedAt||status!=='unresolved'){const row=el('div',undefined,'archive-actions'),message=el('p'),button=actionButton(item.archivedAt?'取消归档':'归档这条意见',()=>itemAction(button,message,feedbackPath(item)+'/archive',{archived:!item.archivedAt,revision:item.revision}));message.setAttribute('role','status');message.setAttribute('aria-live','polite');row.append(button,message);content.append(row);}

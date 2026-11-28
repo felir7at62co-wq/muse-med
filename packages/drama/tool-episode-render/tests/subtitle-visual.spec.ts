@@ -236,6 +236,33 @@ describe('explicit shared subtitle visual intent', () => {
       expect((await resolveDeliveryPolicy(project, canvas, visual, true)).delivery.subtitle_visual).toBeUndefined()
     })
 
+  it('enforces the configured landscape visual on landscape output only, at half the portrait glyph', async () => {
+    const landscapeVisual = { schema_version: 1 as const, reference_width: 854, reference_height: 480,
+      font_size_px: 23, outline_px: 0.625, center_y_ratio: 0.86, max_width_ratio: 0.9 }
+    const productVisual = { ...visual, font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073 }
+    const project = await mkdtemp(join(tmpdir(), 'subtitle-product-landscape-'))
+    const canvas = { width: 1920, height: 1080, fps: 30 }
+    await writeFile(join(project, 'project_config.json'), JSON.stringify({ project_bible: { delivery: { ...canvas,
+      subtitle: { font_size_px: 25, font_family: 'LegacyFont' } } } }))
+    const prepared = await readProjectDelivery(project, productVisual, true, undefined, landscapeVisual)
+    expect(prepared.subtitle_visual).toEqual(landscapeVisual)
+    expect(prepared.subtitle).toBeUndefined()
+    const saved = { ...canvas, subtitle: { font_size_px: 40, margin_bottom_px: 79 } }
+    const selected = (await resolveDeliveryPolicy(project, saved, productVisual, true, landscapeVisual)).delivery
+    expect(selected.subtitle_visual).toEqual(landscapeVisual)
+    expect(selected.subtitle).toBeUndefined()
+    expect((await resolveDeliveryPolicy(project, saved, productVisual, true)).delivery).toMatchObject(saved)
+    expect((await resolveDeliveryPolicy(project, saved, productVisual, false, landscapeVisual)).delivery).toMatchObject(saved)
+    expect((await resolveDeliveryPolicy(project, { ...geometry }, productVisual, true, landscapeVisual)).delivery.subtitle_visual)
+      .toEqual(productVisual)
+    const square = { width: 1080, height: 1080, fps: 30, subtitle: { font_size_px: 20 } }
+    expect((await resolveDeliveryPolicy(project, square, productVisual, true, landscapeVisual)).delivery.subtitle_visual).toBeUndefined()
+    const landscapeStyle = subtitleRenderStyle({ ...canvas, subtitle_visual: landscapeVisual })
+    const portraitStyle = subtitleRenderStyle({ width: 1080, height: 1920, fps: 30, subtitle_visual: productVisual })
+    expect(landscapeStyle).toMatchObject({ font_size_output_px: 51.75, center_y_output_px: 928.8, max_width_output_px: 1728 })
+    expect(landscapeStyle.font_size_output_px / portraitStyle.font_size_output_px).toBeCloseTo(0.5, 3)
+  })
+
   it('uses actual timeline geometry to choose enforcement when the project and timeline orientation differ', async () => {
     const project = await mkdtemp(join(tmpdir(), 'subtitle-force-orientation-'))
     const projectConfig = { project_bible: { delivery: { width: 1920, height: 1080, fps: 30,

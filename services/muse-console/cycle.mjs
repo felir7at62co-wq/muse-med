@@ -10,7 +10,7 @@ import {quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoC
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
-import {dramaKey,setOrigin,editsSince} from './scripts.mjs';
+import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
 
 /**
  * Lead links from the stored organization copy and the assigned departments.
@@ -26,20 +26,22 @@ export const currentLeads=({org,state})=>leadMembers(org.current()??{members:[]}
  */
 export function writeViewers({config,org,state,now}){
  if(!config.viewersFile)return false;
- writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now})));
+ writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;
 }
 
 /**
  * This month's quota states for the people in the organization copy and everyone with a quota.
- * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,now:number}} deps Stores, generation data and time.
- * @returns {{states:Array<object>,spend:Map<string,object>}} States of people with a quota and month spend of everyone.
+ * @param {{org:object,state:import('node:sqlite').DatabaseSync,records:import('node:sqlite').DatabaseSync,now:number,owner?:string}} deps Stores, generation data, time and the owner (who has no limit).
+ * @returns {{states:Array<object>,spend:Map<string,object>,quotas:Map<string,object>,unallocated:string[]}} States of people with a quota, month spend of everyone, the quotas, and the people of the organization nobody gave one (not the owner, not disabled accounts).
  */
-export function monthQuotas({org,state,records,now}){
+export function monthQuotas({org,state,records,now,owner=null}){
  const members=org.current()?.members??[];
  const range={from:monthStart(now),to:now+1};
  const spend=spendOf({media:span=>mediaByAccount(records,span),range});
- return {states:quotaStates({quotas:quotasOf(state,members),spend}),spend};
+ const quotas=quotasOf(state,members);
+ const unallocated=members.filter(member=>!member.disabled&&member.id!==owner&&!quotas.has(member.id)).map(member=>member.id);
+ return {states:quotaStates({quotas,spend}),spend,quotas,unallocated};
 }
 
 /**
@@ -48,17 +50,18 @@ export function monthQuotas({org,state,records,now}){
  * @returns {{stopped:number,queued:number,skipped:string[]}} People stopped, reminders queued and accounts the stop list leaves out because the gateway would refuse them.
  */
 export function quotaTick({config,org,state,records,enforced,now}){
- const {states}=monthQuotas({org,state,records,now});
+ const {states,quotas,unallocated}=monthQuotas({org,state,records,now,owner:config.roles.owner});
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
  const managers=new Map((org.current()?.members??[]).map(member=>[member.id,member.managerAccountId]));
- // Name the direct manager when they are one of the person's leads; otherwise the first lead (an assigned department comes before higher managers).
- const leadOf=account=>{const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
+ // Name the lead whose group the quota came from; else the direct manager when they are one of the person's leads;
+ // otherwise the first lead (an assigned department comes before higher managers).
+ const leadOf=account=>{const group=quotas.get(account)?.group;if(group)return group;const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
  state.exec('BEGIN');
  let document,queued=0;
  try{
-  document=stopListDocument(state,{states,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
+  document=stopListDocument(state,{states,unallocated,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
   queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);
@@ -87,8 +90,8 @@ export function fileAge(path,now){
  * - The cloud workspace's library (default): each folder is one transcription, keyed by folder name.
  * - The 剧壳 import folder (`shell`): each folder is one official script, keyed by the `shellId` in its `说明.json`;
  *   a folder without a valid `说明.json` is skipped until it has one.
- * Episodes changed in the console since the last folder copy (web edits, Muse hand-ins) keep their console text, and a
- * 定稿 made on the web is not lowered by the folder's description.
+ * Episodes a person or Muse changed in the console (web edits, Muse hand-ins) keep their console text over every folder
+ * copy, and a 定稿 made on the web is not lowered by the folder's description.
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
@@ -111,9 +114,9 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
    const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
-   // Episodes changed in the console since the last folder copy keep their console text over the folder's.
+   // Episodes a person or Muse changed in the console keep their console text over every folder copy.
    const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
-   for(const [order,episode] of editsSince(state,scriptKey,[shell?'shell':'folder']))copy.set(order,episode);
+   for(const [order,episode] of consoleEpisodes(state,scriptKey))copy.set(order,episode);
    const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder,keepFinal:true});
    if(result.created)versions++;
    // Where it came from: the drama named in the folder, the Bot that transcribed it, or the 剧壳 import with its spend.

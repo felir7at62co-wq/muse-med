@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { VisualizeBridge, type Config, type DataSource } from '../src/bridge.ts'
 import { sourcesSection, visualizeSkillProvider } from '../src/skill.ts'
 import { noteCommittedCard, visualizeTool } from '../src/tool.ts'
@@ -24,14 +24,15 @@ const library: DataSource = {
 
 function setup(bridge: VisualizeBridge | undefined = offered()) {
   const written: string[] = []
-  const ctx = {
+  // A real context for everything the tool does not read; these stand in for the host's.
+  const ctx = Object.assign(new Context(), {
     get: () => undefined,
     fs: {
       resolve: async (path: string) => ({ displayPath: path, path }),
       readText: async () => '<p id="x" data-viz-text="board.active"></p>',
       writeText: async (_target: unknown, content: string) => { written.push(content); return { version: 1 } },
     },
-  } as unknown as Context
+  })
   const tool = visualizeTool(ctx, 10_000, 'whale', { delivery: () => false }, () => bridge)
   const messages = [{ role: 'user', source: { kind: 'user' } }]
   const call = (args: Record<string, unknown>) => tool.execute(args as never, { callId: 'call-1', agent: { session: { header: { id: 'conversation', cwd: '/work' }, deriveMessages: () => messages } } } as never) as Promise<Record<string, unknown>>
@@ -200,7 +201,7 @@ describe('uses', () => {
   it('says so on a host that offers none', async () => {
     const none = /this host offers no live sources/u
     await expect(setup(new VisualizeBridge(CONFIG)).call({ fragment: CARD, uses: { data: [{ source: 'board' }] } })).rejects.toThrow(none)
-    const tool = visualizeTool({ get: () => undefined } as unknown as Context, 10_000)
+    const tool = visualizeTool(new Context(), 10_000)
     await expect(tool.execute({ fragment: CARD, uses: { data: [{ source: 'board' }] } } as never, {} as never)).rejects.toThrow(none)
   })
 

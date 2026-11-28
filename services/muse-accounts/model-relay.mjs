@@ -119,6 +119,17 @@ export async function fetchPublicModelListing(url,init){
   request.on('error',reject);request.end();
  });
 }
+/** Supplier answers that refuse the gateway's own credential. */
+const AUTH_REJECTED=new Set([401,403]);
+/** Response header naming which credential check a refusal failed, so a client can say which one to fix.
+ * Only a gateway answer carries it; a supplied `x-muse-auth` on the request never reaches this header. */
+export const AUTH_MARK='x-muse-auth';
+/** `AUTH_MARK` value: the supplier refused the credential this gateway holds; the person's sign-in is unrelated. */
+export const AUTH_UPSTREAM='upstream';
+/** `AUTH_MARK` value: the person's Muse sign-in is gone or expired. */
+export const AUTH_SESSION='session';
+/** `AUTH_MARK` value: the administrator never configured a credential for the route. */
+export const AUTH_MISSING='missing';
 const failoverStatus=new Set([402,429,500,502,503,504]);
 const failoverConnectError=new Set(['ECONNREFUSED','ECONNRESET','EAI_AGAIN','ENOTFOUND','ETIMEDOUT']);
 // Lookup and TCP/TLS connect failures that are retried only while no request byte can have left this process.
@@ -174,6 +185,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
    const {failure,detail}=await readModelRefusal(response);metadata?.upstreamError(detail);
    const retryAfter=response.headers['retry-after'];
    res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
+    ...AUTH_REJECTED.has(response.statusCode)?{[AUTH_MARK]:AUTH_UPSTREAM}:{},
     ...(response.statusCode===429&&typeof retryAfter==='string'&&/^\d{1,5}$/.test(retryAfter)?{'retry-after':retryAfter}:{})});
    res.end(JSON.stringify(failure));return;
   }
@@ -234,7 +246,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
   let controllers,controller,abort,id,lease,queueMs,usageTicket;
   try{
    const token=req.headers.authorization?.replace(/^Bearer /,'');id=token?.split('.')[0];
-   if(!/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(token||'')||!timingSafeEqual(Buffer.from(token),Buffer.from(accountToken(secret,id)))||!accounts.get(id)||accounts.get(id).disabled){fail(401,'工作间认证失效');return;}
+   if(!/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(token||'')||!timingSafeEqual(Buffer.from(token),Buffer.from(accountToken(secret,id)))||!accounts.get(id)||accounts.get(id).disabled){fail(401,'工作间认证失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    let current=config?.private()||{};
    if(req.url==='/v1/muse-config'&&req.method==='GET'){
     const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicModelIds,publicModelRoles);
@@ -259,8 +271,8 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    else if(globalModels){current=globalModels.resolve('muse-shared',current.model);if(!current){fail(400,'统一模型已撤回，请重新选择管理员配置的模型');return;}
    }
    metadata?.request(body.model);
-   if(!flash&&!current.apiKey){fail(503,'管理员尚未配置模型凭据');return;}
-   if(!accounts.get(id)||accounts.get(id).disabled){fail(401,'账户不可用');return;}
+   if(!flash&&!current.apiKey){fail(503,'管理员尚未配置模型凭据',{[AUTH_MARK]:AUTH_MISSING});return;}
+   if(!accounts.get(id)||accounts.get(id).disabled){fail(401,'账户不可用',{[AUTH_MARK]:AUTH_SESSION});return;}
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined&&(!Number.isSafeInteger(body[key])||body[key]<1)){fail(400,'输出上限无效');return;}
    try{resolveModelReasoning(current,{...body});}catch(error){fail(400,error.message);return;}
    if(route==='zhipu-official'&&poolKeys().length){

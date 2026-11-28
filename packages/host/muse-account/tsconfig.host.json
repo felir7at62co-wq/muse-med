@@ -37,7 +37,6 @@
     "src/media-file-helper.ts",
     "src/media-tools.ts",
     "src/douyin-station.ts",
-    "src/source-service.ts",
     "src/admin-console.ts",
     "src/administrators.ts",
     "src/data-station.ts",
@@ -53,7 +52,9 @@
     "src/connectors.ts",
     "src/nexus.ts",
     "src/connector-tools.ts",
-    "src/shell-upload.ts"
+    "src/shell-upload.ts",
+    "src/console.ts",
+    "src/console-tools.ts"
   ],
   "references": [
     {

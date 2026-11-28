@@ -16,10 +16,11 @@ export const MUSE_CONNECTORS = ['nexus', 'drama-shell'] as const
 export type MuseConnectorId = typeof MUSE_CONNECTORS[number]
 
 /** Fixed failures; gateway reply bodies are never retained beyond the gateway's own short Chinese reason. `forbidden` also
- * answers a write to a 剧壳 drama of another group. */
+ * answers a write to a 剧壳 drama of another group; `create-uncertain` answers a 剧壳 create request whose earlier attempt got
+ * no answer from 剧壳, so the drama may exist and the gateway did not create another. */
 export type MuseConnectorFailure =
   | 'sign-in-required' | 'not-connected' | 'expired' | 'not-configured' | 'upstream-failed' | 'rate-limited'
-  | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable'
+  | 'invalid-input' | 'forbidden' | 'not-found' | 'invalid-response' | 'timeout' | 'unavailable' | 'create-uncertain'
 
 /** Coded connector failure with the gateway's reason where it gave one. */
 export class MuseConnectorError extends Error {
@@ -62,9 +63,11 @@ const search = z.object({ items: z.array(shellDrama).max(200), page: z.number().
 const script = z.object({ id, name: text(300), bytes: z.number().int().nonnegative().nullish(), episode: z.number().int().nullish() })
 const scripts = z.object({ items: z.array(script).max(2000) })
 const link = z.object({ url: z.url().max(8192), expires_at: instant })
-const shellMe = z.object({ name: text(100).nullable(), group: text(200).nullable() })
+const shellMe = z.object({ name: text(100).nullable(), role: text(40).nullish(), team: text(100).nullish() })
 const shellDramaInfo = z.object({ id, title: text(300), episodes: z.number().int().nonnegative().nullable(), can_manage: z.boolean(),
-  group: text(200).nullable(), status: text(40).nullable() })
+  group: text(200).nullable(), status: text(40).nullable(), writable: z.boolean().optional() })
+const shellCreated = z.object({ request_id: text(64), created: z.boolean(), drama: shellDramaInfo })
+const shellCreateState = z.object({ request_id: text(64), state: z.enum(['none', 'uncertain', 'created']), drama_id: text(64).nullable() })
 const shellFile = z.object({ id, name: text(300), resource_type: text(40), episode: z.number().int().nullable(),
   bytes: z.number().int().nonnegative().nullable(),
   md5: text(64).nullable(), status: text(40).nullable() })
@@ -86,10 +89,17 @@ export type MuseShellSearch = z.infer<typeof search>
 export type MuseShellScripts = z.infer<typeof scripts>
 /** A signed link to one script file. */
 export type MuseShellLink = z.infer<typeof link>
-/** The signed-in person in 剧壳: name and group. */
+/** The signed-in person in 剧壳: name, role and team. 剧壳 names no group here; a drama's `group` is its 所属组. */
 export type MuseShellMe = z.infer<typeof shellMe>
-/** One 剧壳 drama as the upload routes describe it. */
+/**
+ * One 剧壳 drama as the upload routes describe it: `group` is its 所属组 and `can_manage` what 剧壳 answered; `writable`,
+ * absent from older gateways, is the gateway's decision, true also for a drama this person created through it.
+ */
 export type MuseShellDramaInfo = z.infer<typeof shellDramaInfo>
+/** A drama made, or found made, for one create request. */
+export type MuseShellCreated = z.infer<typeof shellCreated>
+/** What became of one create request: never sent to 剧壳, sent without an answer, or created. */
+export type MuseShellCreateState = z.infer<typeof shellCreateState>
 /** One file of a 剧壳 drama. */
 export type MuseShellFile = z.infer<typeof shellFile>
 /** A signed address to PUT one small file to, with the headers 剧壳 asks for. */
@@ -112,6 +122,7 @@ export interface MuseShellFileFields {
 const CODES: Record<string, MuseConnectorFailure> = {
   connector_expired: 'expired', connector_not_connected: 'not-connected', connector_upstream_failed: 'upstream-failed',
   rate_limited: 'rate-limited', connector_not_configured: 'not-configured', invalid_request: 'invalid-input', forbidden: 'forbidden', not_found: 'not-found',
+  create_uncertain: 'create-uncertain',
 }
 
 function byStatus(status: number): MuseConnectorFailure {
@@ -190,31 +201,48 @@ export class MuseConnectorClient {
     return await this.read(`/api/muse/connectors/drama-shell/files/${encodeURIComponent(fileId)}/url`, link)
   }
 
-  /** @returns The signed-in person's name and group in 剧壳. */
+  /**
+   * Who the signed-in person is in 剧壳.
+   * @returns Their 剧壳 name, role and team.
+   */
   async shellMe(): Promise<MuseShellMe> {
     return await this.read('/api/muse/connectors/drama-shell/me', shellMe)
   }
 
   /**
-   * Create a 剧壳 drama in the signed-in person's own group.
+   * Create a 剧壳 drama under one request id; 剧壳 places it in the signed-in person's own group. Asking again with the same
+   * id and fields answers the drama that request made; a request whose earlier attempt got no answer from 剧壳 fails with
+   * `create-uncertain` and is never sent again.
+   * @param requestId - Caller-chosen id of this one create, 16–64 of `A-Za-z0-9_-`.
    * @param drama - Title, episode count and kind.
-   * @returns The new drama.
+   * @returns The drama and whether this call created it.
    */
-  async shellCreate(drama: MuseShellNewDrama): Promise<MuseShellDramaInfo> {
-    return await this.read('/api/muse/connectors/drama-shell/dramas', shellDramaInfo, drama)
+  async shellCreate(requestId: string, drama: MuseShellNewDrama): Promise<MuseShellCreated> {
+    return await this.read(`/api/muse/connectors/drama-shell/creates/${encodeURIComponent(requestId)}`, shellCreated, drama, 'PUT')
   }
 
   /**
+   * What became of one create request, without calling 剧壳.
+   * @param requestId - The id given to {@link shellCreate}.
+   * @returns `none` (it never reached 剧壳), `uncertain` (no answer came back) or `created` with the drama id.
+   */
+  async shellCreateStatus(requestId: string): Promise<MuseShellCreateState> {
+    return await this.read(`/api/muse/connectors/drama-shell/creates/${encodeURIComponent(requestId)}`, shellCreateState)
+  }
+
+  /**
+   * One 剧壳 drama as the upload routes see it.
    * @param dramaId - 剧壳 drama id.
-   * @returns The drama, with whether this person may add files to it.
+   * @returns The drama, its 所属组, and whether this person may add files to it.
    */
   async shellDrama(dramaId: string): Promise<MuseShellDramaInfo> {
     return await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}`, shellDramaInfo)
   }
 
   /**
+   * Every file of one 剧壳 drama, of every kind.
    * @param dramaId - 剧壳 drama id.
-   * @returns Every file of the drama, of every kind.
+   * @returns The files with their names, kinds, episodes, sizes and md5 where 剧壳 lists one.
    */
   async shellFiles(dramaId: string): Promise<MuseShellFile[]> {
     return (await this.read(`/api/muse/connectors/drama-shell/dramas/${encodeURIComponent(dramaId)}/files`, shellFiles)).items
@@ -287,8 +315,8 @@ export class MuseConnectorClient {
     this.stop.abort()
   }
 
-  // A GET, or a POST of `body` as JSON when one is given.
-  private async read<T>(path: string, schema: z.ZodType<T>, body?: object): Promise<T> {
+  // A GET, or `body` as JSON by POST or the given method.
+  private async read<T>(path: string, schema: z.ZodType<T>, body?: object, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConnectorError('unavailable') }
@@ -299,7 +327,7 @@ export class MuseConnectorClient {
       response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
         redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
         headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
-        ...body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) },
+        ...body === undefined ? {} : { method, body: JSON.stringify(body) },
       })
     } catch (_error) {
       throw new MuseConnectorError(timeout.aborted ? 'timeout' : 'unavailable')

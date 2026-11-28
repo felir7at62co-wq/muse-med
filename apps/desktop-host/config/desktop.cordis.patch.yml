@@ -242,15 +242,13 @@
         baseUrl: !!js process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'
         webSearch: true
         feedbackTools: true
+        # The console's own ability list, and two-step changes the person confirms on a card.
+        consoleTools: true
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
         # The 数据 drawer tab reads rankings and the 储备看板 as the signed-in member.
         dataStation: true
-        # Hongguo episodes come from the server's source service, which downloads each one once; the Hongguo plugin falls
-        # back to its local engine while the service cannot take a download. The cloud host labels its requests `cloud`.
-        sourceService: true
-        sourceClient: !!js process.env.MUSE_SOURCE_CLIENT || 'desktop'
         # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
         connectors: true
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
@@ -301,6 +299,8 @@
         b: 0.75
         keywords:
           muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
+          muse_console_read: [管理台, 网页管理台, 剧本库, 任务表, 我的任务, 项目和资产, 资产库, 我的用量, 用量管理, 额度, 生成记录, 意见箱, 处理意见, 连接器记录, 我的电脑, 服务器状态, 数据榜, 人员, 我在管理台能做什么]
+          muse_console_change: [改管理台, 交剧本, 定稿, 认领剧本, 分派任务, 改任务, 撤回, 处理意见, 回复意见, 归档意见, 改额度, 删连接器]
           jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
           jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
           jubian_manuscript: [剧变稿件, 剧变上传剧本]
@@ -372,6 +372,10 @@
             title: 对话交互与反馈
             description: 展示交互卡片、收集选择与表单，提交和查询产品反馈，下载有权查看的意见附件。
             tools: [ask_user_question, show_view, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
+          - id: console
+            title: 网页管理台
+            description: 用这个人自己的 Muse 登录读写网页管理台，权限跟他在网页上一样：剧本库、任务表和认领、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态。先问「我能做什么」；改东西会在卡片上问本人。
+            tools: [muse_console_read, muse_console_change]
           - id: workspace
             title: 文件与工作间
             description: 查找、读取、编辑项目文件并交付文档。

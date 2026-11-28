@@ -2796,8 +2796,9 @@ it('reads and records without a media slot while every slot is busy, and only un
   expect(h.results().at(-1)?.isError).toBe(false)
 })
 
-it('keeps the recorded observations and points to next when the following batch cannot get a slot', async () => {
-  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0, reviewObserveNextBatch: true } })
+it('keeps the recorded observations and points to next without waiting when the following batch cannot get a slot', async () => {
+  // The longest wait the schema allows: an observe that queued for the slot would never return while it is held.
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 3_600_000, reviewObserveNextBatch: true } })
   await h.run(h.call('scan'), h.call('next'), undefined)
   const holder = await holdMediaSlot(h)
   try {
@@ -2808,4 +2809,39 @@ it('keeps the recorded observations and points to next when the following batch 
     expect(text).toContain('本批观察已记录；看视频的名额暂时都在用，下一批图片没有取出，稍后用next继续。')
     expect(h.review().frames.filter(frame => frame.observation !== undefined)).toHaveLength(2)
   } finally { await holder.release() }
+  // The observe kept no place in the queue, so the freed slot serves the next call at once.
+  await h.run(h.call('next'), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+})
+
+it.each([false, true])('returns a batch whose images are already saved while every slot is busy, as a grid page: %s', async (grid) => {
+  const h = await fixture({ config: { ...TILE, maxConcurrent: 1, slotWaitMs: 0 } })
+  await h.run(h.call('scan'), h.call('next'), undefined)
+  const waiting = h.review().frames.filter(frame => frame.image !== undefined && frame.observation === undefined).map(frame => frame.id)
+  expect(waiting.length).toBeGreaterThan(0)
+  const holder = await holdMediaSlot(h)
+  try {
+    await h.run(grid ? gridded(h.call('next')) : h.call('next'), undefined)
+    const result = h.results().at(-1)!
+    expect(result.isError).toBe(false)
+    expect(texts(result.content).some(text => text.startsWith(grid ? 'VIDEO_FRAME_GRID ' : 'VIDEO_FRAME '))).toBe(true)
+    expect(result.content.some(block => block.type === 'image')).toBe(true)
+  } finally { await holder.release() }
+})
+
+it('leaves the review being read in place when a fresh scan cannot get a slot', async () => {
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0 } })
+  await h.run(h.call('scan'), undefined)
+  const before = structuredClone(h.review())
+  expect(before.scan_complete).toBe(true)
+  const holder = await holdMediaSlot(h)
+  try {
+    await h.run(h.call('scan', { fresh_scan: true }), undefined)
+    expect(h.results().at(-1)?.isError).toBe(true)
+    expect(JSON.stringify(h.results().at(-1)?.content)).toContain('Video inspection is busy')
+    expect(h.review()).toEqual(before)
+  } finally { await holder.release() }
+  await h.run(h.call('next'), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.review().id).toBe(before.id)
 })

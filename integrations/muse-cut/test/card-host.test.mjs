@@ -1,7 +1,7 @@
 // The page side of the edit card in a Bot's chat (ds-bot's client): which cut an episode starts from. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
+import { exportState, needsNewFrame, withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
 
 test('an episode starts from the cut this card handed over until the host has a newer one saved from somewhere else', () => {
   const polled = [
@@ -17,4 +17,23 @@ test('an episode starts from the cut this card handed over until the host has a 
   // A list from before the card's last save (revision 2 while the card is at 3) does not replace the card's cut either.
   assert.equal(withOwnCuts([{ number: 1, state: 'done', cut: { revision: 2, segments: [{ id: 'older' }] } }], own, new Map([[1, 3]])).episodes[0].cut.segments[0].id, 'mine')
   assert.equal(polled[0].cut.segments[0].id, 'old', 'the host list itself is left as it was')
+})
+
+test('an export is shown as the file it made, with the notes, or as why it made none', () => {
+  assert.deepEqual(exportState('video', { output: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated'] }),
+    { status: 'done', kind: 'video', name: 'ep01-cut.mp4', path: '/p/exports/cut/ep01/ep01-cut.mp4', notes: ['whip-pan: approximated'] })
+  assert.deepEqual(exportState('draft', { name: '剧-第01集-剪辑', path: '/drafts/剧-第01集-剪辑' }),
+    { status: 'done', kind: 'draft', name: '剧-第01集-剪辑', path: '/drafts/剧-第01集-剪辑', notes: [] })
+  assert.deepEqual(exportState('video', { error: 'ffmpeg exited with 1' }, reason => `导出失败：${reason}`), { status: 'failed', kind: 'video', message: '导出失败：ffmpeg exited with 1' })
+  assert.equal(exportState('draft', {}).status, 'failed', 'an answer without a place is not a draft')
+})
+
+test('a card moved in the page while its frame still loads makes its frame again instead of staying empty', () => {
+  // The frame holds the card's own document and is still loading: it is kept, whether the editor has mounted or not.
+  assert.equal(needsNewFrame({ connected: true, hasFrame: true, documentIsOwn: true }), false)
+  // A move of the card in the page replaced the frame's document: the script the card wrote there never finishes.
+  assert.equal(needsNewFrame({ connected: true, hasFrame: true, documentIsOwn: false }), true)
+  assert.equal(needsNewFrame({ connected: true, hasFrame: false, documentIsOwn: false }), true)
+  // The chat keeps a card in a detached element until its bubble exists; nothing is made there.
+  assert.equal(needsNewFrame({ connected: false, hasFrame: false, documentIsOwn: false }), false)
 })

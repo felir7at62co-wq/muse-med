@@ -6,7 +6,7 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { afterEach, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
@@ -144,7 +144,7 @@ it('returns exact user changes and candidate differences without preventing deli
   const review = z.object({ advisory: z.boolean(), differences: z.array(z.unknown()) }).parse(JSON.parse(await f.revisions.request({ action: 'review', candidate_paths: ['candidate.md'] }, f.agent, signal)))
   expect(review.advisory).toBe(true)
   expect(review.differences.length).toBeGreaterThan(0)
-  await expect(f.revisions.delivered(f.root, f.agent.id, ['candidate.md'], signal)).resolves.toBeUndefined()
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['candidate.md'], signal)).resolves.toMatchObject({ skipped: [] })
   expect(await readFile(join(f.root, 'returned.md'), 'utf8')).toBe(returned)
 })
 
@@ -399,11 +399,77 @@ it('keeps an unknown ledger field instead of failing every later delivery', asyn
   const ledgerPath = join(directory, 'ledger.json')
   const archive = [{ at: '2026-11-01', path: '第1集.md' }]
   await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines: [], reviews: {}, archive }))
-  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toBeUndefined()
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
   const ledger = z.object({ baselines: z.array(z.unknown()), archive: z.array(z.unknown()) })
     .parse(JSON.parse(await readFile(ledgerPath, 'utf8')))
   expect(ledger.archive).toEqual(archive)
   expect(ledger.baselines).toHaveLength(1)
+})
+
+it('releases a chosen delivery baseline and names the occupancy when the limit is reached', async () => {
+  const f = await fixture()
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
+  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).rejects.toThrow(
+    /MANUSCRIPT_DOCUMENT_LIMIT: 已保留 1 条交付基线，本次新增 1 条，上限 1/u)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    retained: z.object({ count: z.number(), max: z.number() }) }).parse(JSON.parse(
+    await limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal)))
+  expect(released.state).toBe('released')
+  expect(released.removed).toHaveLength(1)
+  expect(released.retained).toEqual({ count: 0, max: 1 })
+  await expect(limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal))
+    .rejects.toThrow('MANUSCRIPT_RELEASE_MISSING')
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).resolves.toMatchObject({ skipped: [] })
+})
+
+it('releases through the published tool schema, counting only the baselines a delivery adds', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  const schema = JSON.stringify(f.ctx.tools.schemas(f.agent).find(tool => tool.name === 'manuscript_revision'))
+  for (const name of ['release', 'current_session_only']) expect(schema).toContain(name)
+  const result = await executeModelToolFixture(f.ctx, { signal, callId: ToolCallId('release-baseline'),
+    name: 'manuscript_revision', arguments: { action: 'release', source_paths: ['baseline.md'], current_session_only: true },
+    agent: f.agent })
+  expect(result.isError).toBe(false)
+  const body = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    result.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')))
+  expect(body.state).toBe('released')
+  expect(body.removed).toEqual([{ path: await realpath(join(f.root, 'baseline.md')), session: f.agent.id }])
+  expect(body.retained.count).toBe(0)
+})
+
+it('names only persisted baselines when a delivery would exceed the limit', async () => {
+  const f = await fixture()
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
+  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await expect(limited.delivered(f.root, f.agent.id, ['baseline.md', 'returned.md'], signal)).rejects.toThrow(
+    /MANUSCRIPT_DOCUMENT_LIMIT: 已保留 1 条交付基线，本次新增 1 条，上限 1/u)
+  const error: unknown = await limited.delivered(f.root, f.agent.id, ['returned.md'], signal).catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  const message = (error as Error).message
+  expect(message).toContain('baseline.md')
+  expect(message).not.toContain('returned.md')
+  await expect(limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
+})
+
+it.skipIf(process.platform === 'win32')('releases a deleted episode through a differently canonicalized workspace', async () => {
+  const f = await fixture()
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 8 }))
+  await mkdir(join(f.root, 'episode'))
+  await writeFile(join(f.root, 'episode', '第1集.md'), baseline)
+  const alias = join(f.root, 'alias')
+  await symlink(f.root, alias)
+  const aliased = await f.ctx.agentLoop.create(SessionId('manuscript-alias'), { provider: 'mock', model: 'mock' }, { cwd: alias })
+  await limited.delivered(alias, aliased.id, ['episode/第1集.md'], signal)
+  const stored = await realpath(join(f.root, 'episode', '第1集.md'))
+  await rm(join(f.root, 'episode'), { recursive: true })
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })) }).parse(JSON.parse(
+    await limited.request({ action: 'release', source_paths: ['episode/第1集.md'] }, aliased, signal)))
+  expect(released.state).toBe('released')
+  expect(released.removed).toEqual([{ path: stored, session: aliased.id }])
 })
 
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {

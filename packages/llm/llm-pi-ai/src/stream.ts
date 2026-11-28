@@ -31,6 +31,21 @@ export function mapUsage(usage: PiUsage): TokenUsage {
   }
 }
 
+/**
+ * Credential check the Muse gateway named when it refused a request.
+ *
+ * The gateway answers a refused supplier credential, a missing route configuration and an
+ * ended sign-in with the same HTTP status for the first two, so it names which one it was in
+ * `x-muse-auth`. Any other value is ignored.
+ */
+export type ProviderAuthReason = 'upstream' | 'missing' | 'session'
+
+/** Structured non-success response facts captured at the HTTP boundary, before pi-ai flattens its SDK error into text. */
+export interface ProviderResponseFacts extends Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'> {
+  /** Which credential check the gateway named, when it named one; never persisted with the failure. */
+  readonly authReason?: ProviderAuthReason
+}
+
 // pi-ai's SDK-backed providers render an HTTP failure as `<status> <body>`
 // (Anthropic and OpenAI SDK `APIError`, pi-messages `<status> <statusText>: …`).
 // The body can quote another hop's status, such as a gateway 500 that embeds its
@@ -46,7 +61,7 @@ const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 // wrapper a bare `terminated`, so transport failures still require matching
 // terse words here. HTTP response facts are captured before this conversion; if
 // pi-ai forwards the original Error, classify transport on `code`/`cause` instead.
-function classifyPiAiError(message: string, status?: number): BuiltinLlmFailureCode {
+function classifyPiAiError(message: string, status?: number, authReason?: ProviderAuthReason): BuiltinLlmFailureCode {
   // These are SDK-owned terminal protocol labels, not provider prose.
   if (message === 'Provider finish_reason: content_filter') return 'CONTENT_FILTER'
   if (message === 'Provider finish_reason: network_error') return 'TRANSPORT'
@@ -54,6 +69,12 @@ function classifyPiAiError(message: string, status?: number): BuiltinLlmFailureC
   // finish reason, with this fixed text; the response is truncated like one
   // that ends between events.
   if (message === 'Error reading response: malformed server-sent event JSON.') return 'TRANSPORT'
+  // A gateway that names the failed credential check outranks the status: a refused supplier key,
+  // an ended sign-in and an unconfigured route are three different things to fix, and the first
+  // two share an HTTP status.
+  if (authReason === 'upstream') return 'AUTH'
+  if (authReason === 'session') return 'MISSING_CREDENTIAL'
+  if (authReason === 'missing') return 'INVALID_CONFIG'
   // Prefer the response boundary over provider prose. Quota wording remains a
   // deliberate refinement of HTTP 429 because resending it cannot recover.
   if (status === 401 || status === 403) return 'AUTH'
@@ -105,8 +126,9 @@ function classifyPiAiError(message: string, status?: number): BuiltinLlmFailureC
 export function mapStopReason(
   message: AssistantMessage,
   contextWindow?: number,
-  providerFailure?: Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'>,
+  providerFailure?: ProviderResponseFacts,
 ): FinishReason {
+  const { authReason, ...retained } = providerFailure ?? {}
   const piAiOverflow = (message.stopReason !== 'stop' || message.content.length === 0)
     && isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
@@ -118,7 +140,7 @@ export function mapStopReason(
       failure: {
         message: message.errorMessage ?? `pi-ai detected context overflow for model "${message.model}"`,
         code: CONTEXT_WINDOW_EXCEEDED_CODE,
-        ...providerFailure,
+        ...retained,
       },
     }
   }
@@ -155,7 +177,7 @@ export function mapStopReason(
       const text = message.errorMessage ?? 'pi-ai stream error'
       return {
         kind: 'error',
-        failure: { message: text, code: classifyPiAiError(text, providerFailure?.status), ...providerFailure },
+        failure: { message: text, code: classifyPiAiError(text, retained.status, authReason), ...retained },
       }
     }
   }
@@ -183,7 +205,7 @@ export async function* toStreamChunks(
   contextWindow?: number,
   callerSignal?: AbortSignal,
   requestedModel?: string,
-  providerFailure?: () => Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'> | undefined,
+  providerFailure?: () => ProviderResponseFacts | undefined,
   prefixDigest?: string,
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0

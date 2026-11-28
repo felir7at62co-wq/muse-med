@@ -1,29 +1,40 @@
-// Muse: the file tree of the panel's Files tab — the conversation's working folder, one
-// level at a time. A folder row opens in place; a file row puts the file's path into the
-// conversation's message box.
+// Muse: the file tree of the panel's Files tab — the working folder of the Bot `owner`, read
+// through its conversation's part `sessionId`, one level at a time. A folder row opens in
+// place; a file row opens the file in a tab of the panel `panel` names (file-view.js).
 import { createElement as h, useEffect, useState } from 'react'
 import { FolderIcon, TextIcon } from './icons.js'
 import { t } from './i18n.js'
 
 const INDENT = 22
+// The folders each Bot's tree had open, so the row tab and a file tab can be visited in turn,
+// and the conversation can move on to a new part, without folding the tree back to its root.
+const openFolders = new Map()
 
-export function FilesTree({ sessionId, actions }) {
+export function FilesTree({ sessionId, owner, panel, actions }) {
   // Listings by folder path ('' is the working folder itself): { entries, truncated } or { error }.
   const [levels, setLevels] = useState({})
-  const [open, setOpen] = useState(() => new Set(['']))
+  const [open, setOpen] = useState(() => new Set(openFolders.get(owner) ?? ['']))
   const [name, setName] = useState('')
+  // The working folder's real path, which a file tab keeps to know its folder.
+  const [root, setRoot] = useState(undefined)
   const load = path => Promise.resolve(actions.workFiles(sessionId, path)).then(
     (listing) => {
-      if (path === '') setName(listing.name)
+      if (path === '') { setName(listing.name); setRoot(listing.root) }
       setLevels(map => ({ ...map, [path]: { entries: listing.entries, truncated: listing.truncated === true } }))
     },
     error => setLevels(map => ({ ...map, [path]: { error: error?.message ?? String(error) } })),
   )
-  useEffect(() => { setLevels({}); setOpen(new Set([''])); void load('') }, [sessionId])
+  useEffect(() => {
+    const shown = new Set(openFolders.get(owner) ?? [''])
+    setLevels({})
+    setOpen(shown)
+    for (const path of shown) void load(path)
+  }, [sessionId, owner])
   const toggle = (path) => {
     const next = new Set(open)
     if (next.has(path)) next.delete(path)
     else { next.add(path); if (levels[path] === undefined) void load(path) }
+    openFolders.set(owner, next)
     setOpen(next)
   }
   const rows = []
@@ -37,7 +48,7 @@ export function FilesTree({ sessionId, actions }) {
       rows.push(entry.dir
         ? h('button', { key: child, type: 'button', className: 'bt-ft-row', 'aria-expanded': open.has(child), style: { paddingLeft: 8 + depth * INDENT }, onClick: () => toggle(child) },
           h(FolderIcon), h('span', { className: 'bt-ft-name' }, entry.name))
-        : h('button', { key: child, type: 'button', className: 'bt-ft-row', title: t('Put this file into the message box'), style: { paddingLeft: 8 + depth * INDENT }, onClick: () => actions.quote(sessionId, child, { plain: true }) },
+        : h('button', { key: child, type: 'button', className: 'bt-ft-row', title: entry.name, style: { paddingLeft: 8 + depth * INDENT }, onClick: () => actions.openFileTab(panel, { path: child, root }) },
           h(TextIcon), h('span', { className: 'bt-ft-name' }, entry.name)))
       if (entry.dir && open.has(child)) walk(child, depth + 1)
     }

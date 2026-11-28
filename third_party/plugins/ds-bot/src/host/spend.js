@@ -5,7 +5,7 @@
 // one big spend unseen. A cost the studio did not price counts as big. Where nobody is watching (another Bot's request, a chat app, a schedule, a
 // group, a sub-task), a spend that would be asked is refused at once instead of waiting for a card nobody sees.
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { companyRefusal, ownerChatRefusal } from './company.js'
+import { companyRefusal, ownerChatRefusal, whoAsked } from './company.js'
 import { output } from './tools.js'
 import { SPEND_LIMIT_MAX_YUAN, SPEND_WINDOW_MAX_MINUTES, spendLimits, yuanText } from '../shared/spend-limit.js'
 
@@ -113,6 +113,7 @@ export function install(rt) {
       confirm: request => confirm({ ...request, kind: 'spend' }),
       ask: ({ exec, tool, reason, nothing }) => ask({ exec, tool, reason, nothing }),
       preview: ({ exec, fen }) => preview({ exec, kind: 'spend', fen }),
+      whoAsked: exec => whoAsked(rt, exec),
     })), 'ds-bot: spending rule')
   }
 

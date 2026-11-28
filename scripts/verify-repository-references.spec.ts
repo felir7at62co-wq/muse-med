@@ -80,6 +80,16 @@ describe('maintained repository reference policy', () => {
     expect(findRepositoryReferences('third_party/plugins/muse-douyin-download/src/index.js', commit, commits)).toHaveLength(1)
     expect(findRepositoryReferences('third_party/plugins/dsh-skill-mcp-panel/README.md', organizationUrl, commits)).toHaveLength(1)
   })
+  it('retains the commits that the kept gateway release scripts name, and checks the rest of deploy/gateway', () => {
+    const commit = 'e'.repeat(40)
+    const commits = new Set([commit])
+    for (const folder of ['r40-20261127', 'r41-20261128', 'r41.1-20261128', 'r42-20261128']) {
+      expect(findRepositoryReferences(`deploy/gateway/${folder}/build.sh`, `C=${commit}`, commits)).toEqual([])
+    }
+    for (const file of ['deploy/gateway/README.md', 'deploy/gateway/r43-20261129/build.sh', 'deploy/gateway/r41.2-20261128/build.sh']) {
+      expect(findRepositoryReferences(file, `C=${commit}`, commits)).toEqual([{ file, line: 1, kind: 'commit-hash' }])
+    }
+  })
   const numericCommit = String(6_344_383)
 
   it.each([

@@ -14,7 +14,8 @@ import { SPRING_LEAD, SPRING_SHAPE, SPRING_TRAIL, reducedMotion, stepMenuFocus, 
 import { FLIGHT_ENDS, INTENT_MS, createFlight, flightEnd, flightStart, planFlight, uniqueIds } from './mark-flight.js'
 import { DetailsDrawer } from './details-drawer.js'
 import { SideChatView } from './side-chat.js'
-import { drawerTabOf, listTabOf, panelHasStrip, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
+import { drawerTabOf, fileOfTab, listTabOf, panelHasStrip, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
+import { FileStripTab } from './file-view.js'
 import { useTerminals } from './terminal-cards.js'
 import { currentPart } from './text.js'
 import { ChatsIcon, DotsIcon, SideIcon, TerminalIcon } from './icons.js'
@@ -134,11 +135,11 @@ const sideTitle = chat => chat?.entries?.[0]?.question?.trim() || t('Side chat')
 // The strip across the panel's top: the Bot's own tab first (the details view,
 // collapsed), then one tab per browser page, one per side chat, then `···` and
 // close.
-// Muse: the strip also holds one tab per open terminal and data platform, beside the pages and
+// Muse: the strip also holds one tab per open terminal and file, beside the pages and
 // the side chats; `tab` is the drawer tab shown while the view is the Bot's own.
 // Muse: a group's panel has the strip too once a data platform is open in it; `group` is that
 // group and stands where the Bot's own tab does.
-function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
+function PanelStrip({ bot, group, subject, view, tab, terminals, files, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages(map => map)
   // A terminal tab is named as the Host names its terminal.
   const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions)
@@ -154,7 +155,8 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
     if (!box || !capsule) return undefined
     const node = view === 'details'
       ? (terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`)
-        : box.querySelector('.bt-ptab-bot'))
+        : fileOfTab(tab) !== null ? box.querySelector(`[data-file="${CSS.escape(fileOfTab(tab))}"]`)
+          : box.querySelector('.bt-ptab-bot'))
       : view === 'side'
         ? box.querySelector(`[data-side="${side}"]`)
         : box.querySelector(`[data-tab="${active}"]`)
@@ -166,7 +168,7 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
     if (!node) { capsule.style.opacity = '0'; spot.current = null; return undefined }
     // The Bot tab is pinned at the strip's start; showing it scrolls the pages back
     // so the capsule and the pinned tab line up.
-    if (view === 'details' && !listed && terminalOfTab(tab) === null) box.scrollLeft = 0
+    if (view === 'details' && !listed && terminalOfTab(tab) === null && fileOfTab(tab) === null) box.scrollLeft = 0
     else node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     const to = { left: node.offsetLeft, right: box.offsetWidth - node.offsetLeft - node.offsetWidth }
     const from = spot.current
@@ -205,7 +207,8 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
     canTerminal: actions.canOpenTerminal?.() === true,
   }).map(key => menuItemFor(key, actions, subject))
   const shownTerminal = view === 'details' ? terminalOfTab(tab) : null
-  const onBot = view === 'details' && shownTerminal === null
+  const shownFile = view === 'details' ? fileOfTab(tab) : null
+  const onBot = view === 'details' && shownTerminal === null && shownFile === null
   const terminalTab = (entry) => {
     const title = listed.find(info => info.id === actions.terminalOf(entry))?.title || t('Terminal')
     const end = () => actions.endTerminal(subject, entry.session, { tab: entry.key })
@@ -265,6 +268,10 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, onTab, ids, act
           }, '×'))
       }),
       terminals.map(terminalTab),
+      files.map(entry => h(FileStripTab, {
+        key: entry.key, entry, shown: shownFile === entry.key,
+        onShow: () => onTab(`file:${entry.key}`), onClose: () => actions.closeFileTab(subject, entry.key),
+      })),
       h('span', { ref: ind, className: 'bt-ptab-ind', 'aria-hidden': true })),
     // The `···` and Close stay outside the scrolling tabs, so a narrow panel keeps both.
     h(PanelMenu, { items, className: 'bt-ptab-new', 'aria-label': t('More') }),
@@ -551,7 +558,7 @@ function ImportCard({ flow, page, busy, onApply, onCancel, onCloseAndImport, onD
  * Session id the panel follows and `side` the open chat's id. Without the
  * Desktop bridge the browser view never shows; side chats need no bridge.
  */
-export function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
+export function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTRIES, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
   const bot = roster.byId[pane.id]
   const canBrowse = Boolean(bot && roster.browser === true && actions.browserShow)
   const sideChats = bot ? sideChatsOf(roster, bot.id) : []
@@ -750,9 +757,10 @@ export function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, leaving,
     for (const name of ends) grip.addEventListener(name, onEnd)
   }
 
-  // Muse: an open data platform or terminal has a strip tab too, so the strip shows for it as well.
+  // Muse: an open terminal or file has a strip tab too, so the strip shows for it as well.
   const group = bot === undefined ? roster.roomsById[pane.id] : undefined
   const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || ((bot !== undefined || group !== undefined) && terminals.length > 0)
+    || (bot !== undefined && files.length > 0)
   const drawerTab = drawerTabOf(pane.tab)
   const openTab = (key) => {
     if (view !== 'details') beginSwitch('details')
@@ -769,14 +777,14 @@ export function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, leaving,
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? createPortal(h('div', { className: 'bt-drag-shield', 'aria-hidden': true }), document.body) : null,
-    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
+    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, terminals, files: bot === undefined ? NO_ENTRIES : files, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
     view === 'browser' && bot
       ? h(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold })
       : view === 'side' && sideChat
         ? h('div', { key: `side:${sideChat.id}`, className: 'bt-panel-view' }, h(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions }))
         : h('div', { key: `details:${pane.id}:${pane.renaming ? 'rename' : ''}:${pane.tab ?? ''}`, className: 'bt-panel-view' },
             h(DetailsDrawer, {
-              sessionId: pane.id, startRenaming: pane.renaming, startTab: pane.tab, hasStrip, terminals,
+              sessionId: pane.id, startRenaming: pane.renaming, startTab: pane.tab, hasStrip, terminals, files,
               roster, actions: panelActions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot,
             })))
 }

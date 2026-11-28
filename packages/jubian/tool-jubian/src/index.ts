@@ -35,12 +35,13 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { assertNewNativeDispatchAllowed, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
 import { projectShareMethod, type ProjectShareArgs } from './project-share.ts'
+import { defaultProjectInventoryLimits } from './project-inventory.ts'
 import { findMethod } from './find.ts'
 import type { FindArgs } from './find.ts'
 import { claimMethod, claimWatchArgs, claimWatchJob, resolveClaimWatchConfig } from './claim.ts'
@@ -74,8 +75,8 @@ import type {
 } from './character-reference-qa-bridge.ts'
 import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
-import { GenerationWatchStore } from './generation-watch-store.ts'
-import { GenerationSessionBindings } from './generation-binding.ts'
+import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
+import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
 import type { GenerationSessionBinding } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
@@ -644,6 +645,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     || new Set(config.imageAllowedStandardIds).size !== config.imageAllowedStandardIds.length)) {
     throw new Error('imageAllowedStandardIds must contain distinct positive catalogue row IDs')
   }
+  const allowedRoutes = config.imageAllowedRoutes
+  if (allowedRoutes !== undefined && (!Array.isArray(allowedRoutes) || allowedRoutes.length === 0
+    || allowedRoutes.some((route: unknown) => route === null || typeof route !== 'object' || Array.isArray(route)
+      || !('modelId' in route) || !('platformId' in route)
+      || [route.modelId, route.platformId].some(id => typeof id !== 'string' || !id || id !== id.trim()))
+    || new Set(allowedRoutes.map(route => JSON.stringify([route.modelId, route.platformId]))).size !== allowedRoutes.length)) {
+    throw new Error('imageAllowedRoutes must contain distinct modelId and platformId pairs')
+  }
   const documentUploadOptions = { maxBytes: config.documentUploadMaxBytes ?? 32 * 1024 * 1024,
     timeoutMs: config.documentUploadTimeoutMs ?? 120000 }
   if (!Number.isSafeInteger(documentUploadOptions.maxBytes) || documentUploadOptions.maxBytes < 1) {
@@ -655,8 +664,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
   const watchConfig = resolveWatchConfig(config)
   const projectShare = {
-    pageSize: config.projectSharePageSize ?? 100,
-    pageLimit: config.projectSharePageLimit ?? 20,
+    pageSize: config.projectSharePageSize ?? defaultProjectInventoryLimits.pageSize,
+    pageLimit: config.projectSharePageLimit ?? defaultProjectInventoryLimits.pageLimit,
     maxDirectoryItems: config.projectShareMaxDirectoryItems ?? 10000,
     maxPreviewBytes: config.projectShareMaxPreviewBytes ?? 2097152,
     maxResultChars: config.projectShareMaxResultChars ?? 24000,
@@ -811,8 +820,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
   // The rows a Settings page may pick between. It shares the transport above, so
   // the token that authorizes the read stays in this process.
-  ctx.plugin(JubianImageRoutes, { client,
-    ...(config.imageAllowedStandardIds === undefined ? {} : { allowedStandardIds: config.imageAllowedStandardIds }) })
+  const imageCataloguePolicy = {
+    ...(config.imageAllowedStandardIds === undefined ? {} : { allowedStandardIds: config.imageAllowedStandardIds }),
+    ...(allowedRoutes === undefined ? {} : { allowedRoutes }),
+  }
+  ctx.plugin(JubianImageRoutes, { client, ...imageCataloguePolicy })
   ctx.plugin(JubianVideoSelection, { client, ledger, enabled: config.sessionVideoSelection ?? false,
     ...(config.defaultVideoModel === undefined ? {} : { defaultModel: config.defaultVideoModel }) })
   if (config.sessionVideoSelection) {
@@ -853,7 +865,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // `gpt-image-2` row.
   const image = (): ImageMethodOptions => ({
     selection: pinnedImageSelection(ctx, config),
-    ...(config.imageAllowedStandardIds === undefined ? {} : { allowedStandardIds: config.imageAllowedStandardIds }),
+    ...imageCataloguePolicy,
     ...(config.imageActiveTimeoutMs === undefined ? {} : { activeTimeoutMs: config.imageActiveTimeoutMs }),
     ...(config.imageActivePollMs === undefined ? {} : { pollIntervalMs: config.imageActivePollMs }),
   })
@@ -938,15 +950,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   registerJubianTool(defineTool({
     name: 'jubian_catalog',
-    description: '剧变（Jubian）目录与项目只读查询：账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。',
+    description: '剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。',
     parameters: {
-      method: { type: 'string', required: true, enum: ['models', 'rate', 'script', 'episodes'],
-        description: 'models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
+      method: { type: 'string', required: true, enum: ['auth', 'models', 'rate', 'script', 'episodes'],
+        description: 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
       task_type: ARGS.task_type, standard_id: ARGS.standard_id, script_id: ARGS.script_id,
       page_num: ARGS.page_num, page_size: ARGS.page_size,
     },
     output: OUTPUT,
-    execute: guarded('jubian_catalog', args => catalogMethod(client, args, config.imageAllowedStandardIds)),
+    execute: guarded('jubian_catalog', args => catalogMethod(client, args, imageCataloguePolicy.allowedStandardIds,
+      imageCataloguePolicy.allowedRoutes)),
   }))
 
   registerJubianTool(defineTool({
@@ -1331,6 +1344,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
+            projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
@@ -1354,14 +1368,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
-        const captured = await generationSessionBindings.capture(agent, exec.signal)
-        if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+        let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
+        let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
         try {
+          captured = await generationSessionBindings.capture(agent, exec.signal)
+          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
           await assertNewNativeDispatchAllowed(ledger, packs)
           captured.lease.assertCurrent()
-          const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+          enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+        } catch (error) {
+          captured?.lease.release()
+          if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
+          const original = method === 'submit_video' ? packs[0] : undefined
+          if (original !== undefined) {
+            const evidence = await reconcileRecordedVideo(client, ledger,
+              { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
+            if (evidence !== undefined) return { ...evidence, put_sent: false }
+          }
+          throw new Error(error.message + '。本次未发出生成 PUT。已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对。'
+            + '新任务请等当前续跑结束后重新核对。', { cause: error })
+        }
+        try {
           captured.lease.assertCurrent()
           const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
             captured.lease.assertCurrent()

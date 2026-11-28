@@ -77,6 +77,21 @@ function validDate(value: string): boolean {
   return !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().startsWith(text);
 }
 
+/**
+ * Bound one job-event note without losing why it was cut.
+ *
+ * A failure reason often lists every episode that failed, so the ceiling has to
+ * fit a 30-episode list; a note past it keeps a marker with the original length
+ * so a reader knows the text was shortened instead of assuming it ended.
+ * @param note - The note as the caller composed it.
+ * @returns The note, shortened with a marker only when it exceeds the ceiling.
+ */
+function boundedNote(note: string | null): string | null {
+  if (note === null) return null;
+  const limit = 4_000;
+  return note.length <= limit ? note : `${note.slice(0, limit)}…[已截断，原文 ${note.length} 字]`;
+}
+
 /** Owns the loop's tables. All job transitions are single conditional statements, so concurrent claims cannot both win. */
 export class HitStore {
   private readonly now: () => number;
@@ -114,9 +129,10 @@ export class HitStore {
     `);
   }
 
+
   private async event(workId: string, from: string | null, to: string, actor: string, note: string | null = null): Promise<void> {
     await this.database.query('INSERT INTO transcription_job_events(work_id,at,from_state,to_state,actor,note) VALUES($1,$2,$3,$4,$5,$6)',
-      [workId, this.time(), from, to, actor.slice(0, 200), note?.slice(0, 1_000) ?? null]);
+      [workId, this.time(), from, to, actor.slice(0, 200), boundedNote(note)]);
   }
 
   /** Events of one job, oldest first. */

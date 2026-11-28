@@ -25,10 +25,10 @@ import {pathToFileURL} from 'node:url';
 import {dirname,join,resolve} from 'node:path';
 import {openFeedback} from './feedback.mjs';
 import {feedbackRoute} from './feedback-http.mjs';
-import {openFeedbackProcessor} from './feedback-processor.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
+import {openShellCreates} from './shell-creates.mjs';
 import {openAdminAccess} from './admin-access.mjs';
 import {openStore,validId} from './store.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
@@ -537,7 +537,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  * @param options Listening gateway, provider service, and owned model resources.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,feedbackProcessor,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const sockets=new Set();let completion;
  const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
@@ -555,13 +555,12 @@ export function installGatewayShutdown({accountServer,asr,market,modelRelay,mode
    try{await asr?.close();}catch(error){failure??=error;}
    try{await companyCli?.close();}catch(error){failure??=error;}
    try{await market?.close();}catch(error){failure??=error;}
-   try{await feedbackProcessor?.close();}catch(error){failure??=error;}
    for(const socket of sockets)socket.destroy();
    let nativeDrained=false;
    const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
@@ -633,23 +632,19 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
+ // 剧壳 create requests live beside the connector databases, in the private directory a configured store makes.
+ const shellCreates=connectorStore.configured?await openShellCreates({dir:connectorOptions.dir}):undefined;
  const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase};
  const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
  console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(connectorStore.configured)void upgradeConnectorBases({bases:connectorBases}).catch(error=>console.error('[muse-connectors] https check failed: '+String(error?.message??error).slice(0,120)));
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);
  const modelKeyPool=createModelKeyPool({keys:()=>globalModels?.credentialPool?.('zhipu-official')??[],...modelKeyPoolPolicy});
  const feedbackRoot=join(dirname(accountFile),'feedback');
  const feedback=await openFeedback(feedbackRoot);
- // The processor socket is a server-local channel for the feedback processor; if it cannot open, the gateway serves without it.
- let feedbackProcessor;
- if(process.env.MUSE_FEEDBACK_PROCESSOR_SOCKET){
-  try{feedbackProcessor=await openFeedbackProcessor({feedback,socketPath:process.env.MUSE_FEEDBACK_PROCESSOR_SOCKET});console.error('[muse-feedback-processor] ready');}
-  catch(error){console.error('[muse-feedback-processor] unavailable: '+String(error?.message??'error').slice(0,200));}
- }
  const adminAccess=process.env.MUSE_ADMIN_ROOT?await openAdminAccess(process.env.MUSE_ADMIN_ROOT):undefined;
  const adminHosts=process.env.MUSE_ADMIN_HOSTS?JSON.parse(await readFile(process.env.MUSE_ADMIN_HOSTS,'utf8')):{};
  const kb=await loadKnowledgeBase();
@@ -698,7 +693,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,feedbackProcessor,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
+ installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));

@@ -13,20 +13,25 @@
  * @module
  */
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import { draftDirectory } from '@deepseek-ai/dsh-drama-settings/draft-directory'
 import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, ToolArgsError, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
+import * as jianyingDraft from './jianying-draft.ts'
 import { buildExportPlan, runExport } from './muse-cut-export.ts'
 import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
-import { addVersion, cutDirectory, cutFilePath, listEpisodes, SEGMENT_ID, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
+import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
-import { fingerprintOf, inPrivateFolder, isInside, moveIntoProject } from './muse-cut-files.ts'
+import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from './muse-cut-files.ts'
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 
@@ -59,6 +64,8 @@ export interface Config {
    * 2 minutes when not given.
    */
   readonly previewTimeoutMs?: number
+  /** The settings of `jianying_draft`, with which the card's 导出剪映草稿 builds a draft; without them the card offers no draft. */
+  readonly draft?: jianyingDraft.Config | undefined
 }
 
 const timeout = (): z<number> => z.number().step(1).min(1000).max(24 * 60 * 60 * 1000)
@@ -68,6 +75,7 @@ export const Config: z<Config> = z.object({
   ffmpegPath: z.string().min(1), ffprobePath: z.string().min(1), fontsDir: z.string().min(1),
   subtitleFontFamily: z.string().min(1).max(128), watermarkFontFamily: z.string().min(1).max(128), cardDirectory: z.string().min(1),
   stagingDirectory: z.string().min(1), exportTimeoutMs: timeout(), joinTimeoutMs: timeout(), previewTimeoutMs: timeout(),
+  draft: z.union([z.const(undefined), jianyingDraft.Config]),
 })
 
 /** Every setting of the plugin, with what was not given filled in. */
@@ -111,22 +119,6 @@ export const inject = ['tools', 'connection', 'sessionPersistence']
 
 const ASSETS: Readonly<Record<string, string>> = { 'edit-card.js': 'text/javascript; charset=utf-8', 'edit-card.css': 'text/css; charset=utf-8' }
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
-
-/**
- * Resolve a project folder and keep it inside the workspace of the session.
- * @param workspace - The working directory of the session.
- * @param project - The folder the card was made for; the workspace itself when not given.
- * @returns The real absolute path of the project.
- * @throws When the folder is outside the workspace or is not a folder.
- */
-export async function projectIn(workspace: string, project: string | undefined): Promise<string> {
-  const root = await realpath(workspace)
-  const target = await realpath(resolve(workspace, project ?? '.'))
-  const inside = relative(root, target)
-  if (inside.startsWith('..') || isAbsolute(inside)) throw new Error('这个项目文件夹在会话的工作区之外')
-  if (!(await stat(target)).isDirectory()) throw new Error('项目路径不是文件夹')
-  return target
-}
 
 /**
  * Whether an ffmpeg can burn subtitles: it needs the `ass` filter, which comes with libass.
@@ -181,6 +173,34 @@ export async function exportCut(project: string, cut: CutState, settings: Settin
   })
 }
 
+/** Whether the desktop the host runs on can open a file, and which file manager shows one. */
+export interface CardDesktop {
+  readonly open: boolean
+  readonly fileManager: 'finder' | 'explorer' | 'directory' | null
+}
+
+/** A draft the card made: its folder in the 剪映 draft root, and what the person should check. */
+export interface DraftResult {
+  readonly name: string
+  readonly path: string
+  readonly notes: readonly string[]
+}
+
+/** What a 剪映 draft is made from: the project, its saved cut, and the draft root to put it in. */
+export interface DraftInput {
+  readonly project: string
+  readonly cut: CutState
+  readonly draftsDir: string
+}
+
+/** What the card sends to open a file. */
+interface OpenBody {
+  readonly sessionId?: string
+  readonly project?: string
+  readonly path?: unknown
+  readonly action?: unknown
+}
+
 /** What the card sends to save or export a cut. */
 interface SaveBody {
   readonly sessionId?: string
@@ -206,6 +226,14 @@ export interface CardScope {
   sessionWorkspace(sessionId: SessionId, signal: AbortSignal): Promise<string | undefined>
   /** The working directory of the session a tool runs in, or `undefined` when it has none. */
   toolWorkspace(exec: ToolRunContext): string | undefined
+  /** Whether the desktop can open files; a deployment without a desktop opens none. */
+  desktop(): CardDesktop
+  /** Open a file with its default application, or show it in the file manager. */
+  openPath(path: string, action: 'open' | 'reveal', signal: AbortSignal): Promise<void>
+  /** The 剪映 draft root the person chose, or `undefined` when none is set yet. */
+  draftsRoot(signal: AbortSignal): Promise<string | undefined>
+  /** Build a 剪映 draft from a saved cut; `undefined` when the deployment builds no drafts. */
+  readonly makeDraft: ((input: DraftInput, signal: AbortSignal) => Promise<DraftResult>) | undefined
 }
 
 /**
@@ -214,13 +242,54 @@ export interface CardScope {
  * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
  */
 export function apply(ctx: Context, config: Config): void {
+  const draft = config.draft
   registerCard({
     effect: (make, label) => { ctx.effect(make, label) },
     serve: route => ctx.connection.fetch.register(route),
     addTool: tool => ctx.tools.register(tool),
     sessionWorkspace: async (sessionId, signal) => (await ctx.sessionPersistence.stat(sessionId, { signal }))?.header.cwd || undefined,
     toolWorkspace: exec => exec.agent?.session.header.cwd,
+    desktop: () => {
+      const found = ctx.get('sessionController')?.workspaceDesktop()
+      return { open: found?.available === true, fileManager: found?.fileManager ?? null }
+    },
+    openPath: async (path, action, signal) => {
+      const controller = ctx.get('sessionController')
+      if (controller === undefined) throw new Error('这台电脑打不开文件')
+      await controller.openWorkspacePath({ path, ...action === 'reveal' ? { action } : {} }, signal)
+    },
+    draftsRoot: async () => {
+      const settings = ctx.get('settings')
+      if (settings === undefined) return undefined
+      // Without the drama settings there is no saved root, as when none was chosen yet.
+      const saved = await draftDirectory(settings).catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'Drama settings are unavailable.') return undefined
+        throw error
+      })
+      return saved?.status === 'ready' ? saved.path : undefined
+    },
+    makeDraft: draft === undefined ? undefined : async (input, signal) => {
+      const subprocess = ctx.get('subprocess')
+      if (subprocess === undefined) throw new Error('这里不能出剪映草稿：没有子进程服务')
+      return draftResultOf(await jianyingDraft.generateCutDraft(subprocess, input, draft, signal))
+    },
   }, config)
+}
+
+/**
+ * What the card shows of a built draft.
+ * @param result - The answer of the draft builder.
+ * @returns The draft's name and folder, and the warnings and transitions the person should check.
+ * @throws When the builder made no draft.
+ */
+export function draftResultOf(result: Awaited<ReturnType<typeof jianyingDraft.generateCutDraft>>): DraftResult {
+  const made = result.drafts.find(entry => entry.success)
+  if (!result.success || made === undefined) throw new Error(result.drafts[0]?.error || result.error || '剪映草稿没有生成')
+  const dropped = result.dropped_transitions.map((entry) => {
+    const type = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry['type'] : undefined
+    return `转场 ${typeof type === 'string' ? type : ''} 剪映里没有，没放进草稿`
+  })
+  return { name: made.name, path: made.path, notes: [...new Set([...result.warnings, ...made.warnings, ...dropped])] }
 }
 
 /**
@@ -244,15 +313,32 @@ export function registerCard(scope: CardScope, config: Config): void {
     await Promise.allSettled([...working])
   }, 'muse-cut: stop running ffmpeg')
   let staging: Promise<string> | undefined
-  /** The real path of the host's folder for ffmpeg, made the first time it is needed. */
+  /**
+   * The real path of the host's folder for ffmpeg, made the first time it is needed.
+   * A failure is not kept: the folder can be removed while the plugin runs, and the next request makes it again.
+   */
   const stagingFolder = (): Promise<string> => {
-    staging ??= mkdir(settings.stagingDirectory, { recursive: true, mode: 0o700 }).then(() => realpath(settings.stagingDirectory))
+    staging ??= mkdir(settings.stagingDirectory, { recursive: true, mode: 0o700 })
+      .then(() => realpath(settings.stagingDirectory))
+      .catch((error: unknown) => { staging = undefined; throw error })
     return staging
   }
-  /** The project, once it is inside the workspace and the workspace does not hold the host's folder (the Bot could plant links there). */
+  /**
+   * The project, once it is inside the workspace and no folder the Bot may write holds the host's folder (the Bot could plant links
+   * there for ffmpeg to follow).
+   */
   const checkedProject = async (workspace: string, project: string | undefined): Promise<string> => {
     const target = await projectIn(workspace, project)
-    if (isInside(await realpath(workspace), await stagingFolder())) throw new Error('剪辑卡片的暂存文件夹在会话的工作区里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区以外')
+    const staging = await stagingFolder()
+    const reachable: [label: string, folder: string | undefined][] = [
+      ['会话的工作区', await realpath(workspace)],
+      ['系统临时目录', await realpath(tmpdir()).catch(() => undefined)],
+      ['/tmp', process.platform === 'win32' ? undefined : '/tmp'],
+    ]
+    const holder = reachable.find(([, folder]) => folder !== undefined && isInside(folder, staging))
+    if (holder !== undefined) {
+      throw new Error(`剪辑卡片的暂存文件夹在${holder[0]}里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区和临时目录以外`)
+    }
     return target
   }
   const previews = new Map<string, Promise<unknown>>()
@@ -269,22 +355,39 @@ export function registerCard(scope: CardScope, config: Config): void {
     exporting.set(key, work)
     try { return await work } finally { if (exporting.get(key) === work) exporting.delete(key) }
   }
-  const saving = new Map<string, Promise<unknown>>()
-  /** Saves of one cut run one after the other, since the revision is read before it is written. */
-  const saveInTurn = async (project: string, cut: unknown, base: unknown): Promise<CutState> => {
+  const cutTurn = new Map<string, Promise<unknown>>()
+  /** Work on one cut file runs one piece after another: a save reads the revision before it writes it, and a reset renames the file. */
+  const inCutTurn = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
+    const before = cutTurn.get(path) ?? Promise.resolve()
+    const run = before.catch(() => undefined).then(work)
+    cutTurn.set(path, run)
+    try { return await run } finally { if (cutTurn.get(path) === run) cutTurn.delete(path) }
+  }
+  /**
+   * Save a cut the card sent, and optionally mark its videos as read now.
+   * The marks of the videos are the ones the cut was aligned to, not the ones of its files now: an edit moves, trims or reorders
+   * clips of videos it already reads, so taking the marks again would clear "the video changed" without the cut being aligned to it.
+   * A file the saved cut does not have yet is marked now, and one it no longer reads loses its mark.
+   * @param project - The project folder.
+   * @param cut - The cut to keep.
+   * @param base - The revision the cut was made from, when the card names one.
+   * @param aligned - Whether this save is the one the cut is used from now: an export does, and takes every mark again.
+   * @returns The cut as written, with its revision.
+   */
+  const saveInTurn = async (project: string, cut: unknown, base: unknown, aligned = false): Promise<CutState> => {
     const checked = cutFrom(cut)
     const path = cutFilePath(project, checked.episode)
-    const before = saving.get(path) ?? Promise.resolve()
-    const work = before.catch(() => undefined).then(async () => {
+    return await inCutTurn(path, async () => {
+      const kept = await loadCut(path).catch(() => undefined)
       const sources: Record<string, string> = {}
       for (const file of new Set(checked.segments.map(segment => segment.src))) {
-        const key = await fingerprintOf(file).catch(() => undefined)
-        if (key !== undefined) sources[file] = key
+        const mark = await projectFingerprint(project, file)
+        if (mark.kind !== 'file') continue
+        const known = kept?.sources?.[file]
+        sources[file] = aligned || known === undefined ? mark.key : known
       }
       return await saveCut(project, path, checked, { sources, ...typeof base === 'number' ? { base } : {} })
     })
-    saving.set(path, work)
-    try { return await work } finally { if (saving.get(path) === work) saving.delete(path) }
   }
   const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: error.current }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
@@ -321,11 +424,14 @@ export function registerCard(scope: CardScope, config: Config): void {
     const url = new URL(request.url)
     const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
     if (project instanceof Response) return project
-    return json({ project, episodes: (await episodesOf(project)).map(episode => ({
+    const desktop = scope.desktop()
+    const episodes = (await episodesOf(project)).map(episode => ({
       number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source, cut: episode.cut,
       versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
       ...episode.stale === undefined ? {} : { stale: episode.stale },
-    })) })
+    }))
+    const can = { desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined }
+    return json({ project, ...can, episodes })
   })
 
   const previewTools = (project: string): PreviewTools => ({
@@ -372,8 +478,11 @@ export function registerCard(scope: CardScope, config: Config): void {
     const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
     if (project instanceof Response) return project
     if (typeof body?.episode !== 'number' || !Number.isInteger(body.episode) || body.episode < 1) return refuse(400, 'episode required')
+    const path = cutFilePath(project, body.episode)
     try {
-      return json({ reset: await setCutAside(project, cutFilePath(project, body.episode)) })
+      // In the same turn as the saves of this cut: a save that was read before the reset must not write the old cut back after it, and
+      // the card's next save starts from revision 0 again.
+      return json({ reset: await inCutTurn(path, async () => await setCutAside(project, path)) })
     } catch (error) { return refuse(500, messageOf(error)) }
   })
 
@@ -382,12 +491,58 @@ export function registerCard(scope: CardScope, config: Config): void {
     const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
     if (project instanceof Response) return project
     try {
-      const saved = await saveInTurn(project, body?.cut, body?.base)
+      // The export saves the cut only when it is not the one on disk already, and takes the marks of its videos again either way: it
+      // reads those files now, so they are the ones this video was made from, and the card's later edits keep that answer.
+      const saved = await saveInTurn(project, body?.cut, body?.base, true)
       return json({ ...await exportInTurn(project, saved, request.signal), revision: saved.revision })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)
       return refuse(500, messageOf(error))
     }
+  })
+
+  route('/api/muse-cut/draft', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as SaveBody | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    const make = scope.makeDraft
+    if (make === undefined) return refuse(404, '这里不能出剪映草稿')
+    try {
+      const saved = await saveInTurn(project, body?.cut, body?.base)
+      const draftsDir = await scope.draftsRoot(request.signal)
+      if (draftsDir === undefined) return json({ error: '还没有设置剪映草稿文件夹', needsDraftsRoot: true, revision: saved.revision }, 409)
+      const signal = AbortSignal.any([request.signal, stopped.signal])
+      return json({ ...await make({ project, cut: saved, draftsDir }, signal), revision: saved.revision })
+    } catch (error) {
+      if (error instanceof CutConflict) return conflictOf(error)
+      return refuse(500, messageOf(error))
+    }
+  })
+
+  /** What the card may open: an exported video of one of its episodes, or a 剪映 draft folder in the draft root. */
+  const openable = async (project: string, path: string | null, signal: AbortSignal): Promise<string | Response> => {
+    if (path === null || path === '' || path.includes('\0')) return refuse(400, 'path required')
+    const file = await realpath(resolve(project, path)).catch(() => undefined)
+    if (file === undefined) return refuse(404, 'not found')
+    if (/^ep\d{2,}-cut\.mp4$/u.test(file.split(/[\\/]/u).pop() ?? '') && isInside(join(project, 'exports', 'cut'), file)) return file
+    const drafts = await scope.draftsRoot(signal)
+    const root = drafts === undefined ? undefined : await realpath(drafts).catch(() => undefined)
+    if (root !== undefined && file !== root && isInside(root, file) && (await stat(file)).isDirectory()) return file
+    return refuse(403, '卡片只打开自己导出的视频和剪映草稿')
+  }
+  route('/api/muse-cut/open', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as OpenBody | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    const action = body?.action === 'reveal' ? 'reveal' : body?.action === 'open' ? 'open' : undefined
+    if (action === undefined) return refuse(400, 'action must be open or reveal')
+    if (!scope.desktop().open) return refuse(409, '这台电脑打不开文件')
+    const file = await openable(project, typeof body?.path === 'string' ? body.path : null, request.signal)
+    if (file instanceof Response) return file
+    try {
+      await scope.openPath(file, action, request.signal)
+      return json({ opened: true })
+    } catch (error) { return refuse(500, messageOf(error)) }
   })
 
   const resolveProject = async (cwd: string | undefined, project: string | undefined): Promise<string> => {

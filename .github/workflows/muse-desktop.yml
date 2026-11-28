@@ -80,7 +80,7 @@ jobs:
           console.log(JSON.stringify({ stage: 'muse-tos-route-check', status, elapsedMs: Date.now() - started }));
           if (status !== 200 && status !== 403) process.exitCode = 1;
           } catch { console.error('Muse TOS route check failed before packaging'); process.exitCode = 1; } }"
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check draft build ownership and saved source ranges
@@ -105,12 +105,16 @@ jobs:
         run: gh release download muse-desktop-v0.1.6-alpha.1 --repo felir7at62co-wq/muse-med --pattern muse-ffmpeg-9.0.2-win-x64.zip --dir apps/desktop/.desktop-build/downloads/media
       - name: Check model relay behavior
         run: node --test services/muse-accounts/desktop-models.test.mjs services/muse-accounts/model-relay.test.mjs services/muse-accounts/global-models.test.mjs services/muse-accounts/selected-models.test.mjs services/muse-accounts/prepare-selected-models.test.mjs
+      - name: Check gateway wiring
+        run: node --test services/muse-accounts/gateway.test.mjs
       - name: Check user groups, Feishu organization and token history
         run: node --test services/muse-accounts/account-details.test.mjs services/muse-accounts/account-profile.test.mjs services/muse-accounts/account-pages.test.mjs services/muse-accounts/feishu-login.test.mjs services/muse-accounts/feishu-organization.test.mjs services/muse-accounts/deployment/profile-overlay.test.mjs services/muse-accounts/deployment/profile-candidate.test.mjs
       - name: Check shared voice reservation and replacement
         run: node --test services/muse-accounts/voice-slots.test.mjs
-      - name: Check 剧壳 import and the feedback processor
-        run: node --test services/muse-accounts/shell-import.test.mjs services/muse-accounts/feedback-processor.test.mjs
+      - name: Check 剧壳 import
+        run: node --test services/muse-accounts/shell-import.test.mjs
+      - name: Check connector reads and 剧壳 uploads
+        run: node --test services/muse-accounts/connectors.test.mjs services/muse-accounts/connectors-shell-write.test.mjs
       - name: Build Host peers for plugin packaging
         run: pnpm run build:lib:host
       - name: Check built-in Bot memory, shutdown and packaging policy
@@ -121,6 +125,8 @@ jobs:
         run: node --test third_party/plugins/download-pack.test.mjs third_party/plugins/muse-fanqie-download/tests/client.test.js apps/desktop/tests/hongguo-live-smoke.test.mjs apps/desktop/tests/fanqie-live-smoke.test.mjs
       - name: Check bundled 3D anime skill preflight
         run: python -B -m unittest discover -s packages/drama/skills/tests/anime_3d
+      - name: Check the 剪映 draft builders, including the edit card's
+        run: python -B -m unittest discover -s packages/drama/skills/skills/tweet-drama-draft-build/tests -p "test_*.py"
       - name: Check offline OCR process protocol
         run: python -B -m unittest discover -s packages/perception/tool-video-inspect/tests -p test_ocr_bridge.py
       - name: Check Mac raw-source cache preparation

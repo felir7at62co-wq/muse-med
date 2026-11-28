@@ -97,6 +97,8 @@ export interface Config {
   defaultSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Enforce the product subtitle target for old projects and timelines. */
   enforceSubtitleVisual?: boolean
+  /** Product subtitle target enforced for landscape output; when omitted, landscape keeps project styles. */
+  landscapeSubtitleVisual?: DeliverySubtitleVisual | undefined
   /** Normalize dialogue display punctuation and line breaks during rendering. */
   normalizeSubtitleText?: boolean
   /** ffmpeg executable; defaults to `ffmpeg` from `PATH`. */
@@ -119,21 +121,25 @@ export interface Config {
   watermarkFontFamily?: string
 }
 
+/** One optional reference-canvas subtitle target in deployment config. */
+const subtitleVisualConfig = z.union([z.const(undefined), z.object({
+  schema_version: z.const(1).required(),
+  reference_width: z.number().min(1).max(16384).required(),
+  reference_height: z.number().min(1).max(16384).required(),
+  font_size_px: z.number().min(0.001).max(16384).required(),
+  outline_px: z.number().min(0).max(100).required(),
+  center_y_ratio: z.number().min(0).max(1).required(),
+  max_width_ratio: z.number().min(0.001).max(1).required(),
+  font_family: z.string().pattern(FONT_FAMILY_PATTERN),
+})])
+
 /** Validated deployment config, including gain ranges and ASS-safe font families. */
 export const Config: z<Config> = z.object({
   defaultEndingEffectFit: z.union(['source_once', 'stretch_to_window']),
   normalizeSubtitleText: z.boolean().default(false),
   enforceSubtitleVisual: z.boolean().default(false),
-  defaultSubtitleVisual: z.union([z.const(undefined), z.object({
-    schema_version: z.const(1).required(),
-    reference_width: z.number().min(1).max(16384).required(),
-    reference_height: z.number().min(1).max(16384).required(),
-    font_size_px: z.number().min(0.001).max(16384).required(),
-    outline_px: z.number().min(0).max(100).required(),
-    center_y_ratio: z.number().min(0).max(1).required(),
-    max_width_ratio: z.number().min(0.001).max(1).required(),
-    font_family: z.string().pattern(FONT_FAMILY_PATTERN),
-  })]),
+  defaultSubtitleVisual: subtitleVisualConfig,
+  landscapeSubtitleVisual: subtitleVisualConfig,
   ffmpegPath: z.string().default(DEFAULT_FFMPEG),
   ffprobePath: z.string().default(DEFAULT_FFPROBE),
   masterVolume: z.number().min(0).max(8).default(DEFAULT_MASTER_VOLUME),
@@ -323,6 +329,7 @@ export function resolveSettings(config: Config = {}): RenderSettings {
     ...(config.normalizeSubtitleText ? { normalizeSubtitleText: true } : {}),
     ...(config.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: config.defaultSubtitleVisual }),
     ...(config.enforceSubtitleVisual ? { enforceSubtitleVisual: true } : {}),
+    ...(config.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: config.landscapeSubtitleVisual }),
     ffmpeg: config.ffmpegPath ?? DEFAULT_FFMPEG,
     ffprobe: config.ffprobePath ?? DEFAULT_FFPROBE,
     masterVolume: config.masterVolume ?? DEFAULT_MASTER_VOLUME,
@@ -634,7 +641,8 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
   const input = { toolkit, project: call.project, episode: call.episode, shotsPath: call.shotsPath, subtitleSrt: call.subtitleSrt,
     ...(settings.defaultEndingEffectFit === undefined ? {} : { defaultEndingEffectFit: settings.defaultEndingEffectFit }),
     ...(settings.defaultSubtitleVisual === undefined ? {} : { defaultSubtitleVisual: settings.defaultSubtitleVisual }),
-    ...(settings.enforceSubtitleVisual ? { enforceSubtitleVisual: true } : {}) }
+    ...(settings.enforceSubtitleVisual ? { enforceSubtitleVisual: true } : {}),
+    ...(settings.landscapeSubtitleVisual === undefined ? {} : { landscapeSubtitleVisual: settings.landscapeSubtitleVisual }) }
   try {
     return await prepareEpisode(input)
   } catch (error) {
@@ -691,6 +699,7 @@ export async function runDramaRender(
     const timeline = await readTimeline(call.timelinePath, settings.enforceSubtitleVisual)
     const policy = await resolveDeliveryPolicy(
       call.project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual,
+      settings.landscapeSubtitleVisual,
     )
     const originalCues = await readSubtitleCues(call.subtitleSrt)
     const cues = settings.normalizeSubtitleText ? normalizeSubtitleDisplay(originalCues) : originalCues

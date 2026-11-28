@@ -69,6 +69,8 @@ export interface PrepareInput {
   readonly defaultSubtitleVisual?: DeliverySubtitleVisual
   /** Enforce the deployment subtitle target regardless of saved project overrides. */
   readonly enforceSubtitleVisual?: boolean
+  /** Enforced subtitle target for landscape output; omitted keeps landscape project styles. */
+  readonly landscapeSubtitleVisual?: DeliverySubtitleVisual
   /** The binaries and channel to use, or a stub in tests. */
   readonly toolkit: MediaToolkit
   /** Absolute project root. */
@@ -292,7 +294,8 @@ async function buildMaster(
 export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpisode> {
   const paths = episodePaths(input.project, input.episode)
   const subtitleWarnings = await subtitleReviewWarnings(input.subtitleSrt)
-  const delivery = await readProjectDelivery(input.project, input.defaultSubtitleVisual, input.enforceSubtitleVisual)
+  const delivery = await readProjectDelivery(input.project, input.defaultSubtitleVisual, input.enforceSubtitleVisual,
+    undefined, input.landscapeSubtitleVisual)
   let priorFit: EndingEffectFit | undefined
   if (input.defaultEndingEffectFit !== undefined) {
     try {
@@ -408,11 +411,11 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
  */
 export async function stagedEpisodeEndingAssets(
   input: { readonly project: string; readonly timelinePath: string },
-  settings: Pick<RenderSettings, 'defaultSubtitleVisual' | 'enforceSubtitleVisual'>,
+  settings: Pick<RenderSettings, 'defaultSubtitleVisual' | 'enforceSubtitleVisual' | 'landscapeSubtitleVisual'>,
 ): Promise<{ readonly audio: ShippedEndingAsset; readonly effect: ShippedEndingAsset } | undefined> {
   const timeline = await readTimeline(input.timelinePath, settings.enforceSubtitleVisual)
   const policy = await resolveDeliveryPolicy(input.project, timeline.delivery,
-    settings.defaultSubtitleVisual, settings.enforceSubtitleVisual)
+    settings.defaultSubtitleVisual, settings.enforceSubtitleVisual, settings.landscapeSubtitleVisual)
   return policy.endingSeconds === 0 ? undefined : { audio: ENDING_AUDIO_ASSET, effect: ENDING_EFFECT_ASSET }
 }
 

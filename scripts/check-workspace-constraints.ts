@@ -90,7 +90,7 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
     'lib/craft.js', 'lib/machine-context.js',
     'lib/manuscript-revisions.js', 'lib/manuscript-continuity-preset.js', 'lib/manuscript-source-review.js',
     'lib/jianying-draft.js', 'lib/feishu-migration.js',
-    'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'lib/computer-use.js',
+    'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'muse-cut-card', 'lib/computer-use.js',
     'lib/computer-input-worker.js', 'lib/delegation-policy.js',
     'lib/approved-episode-render.js', 'lib/episode-render-worker.js',
     'lib/workspace-owned-storage.js', 'lib/workspace-owner-lease.js',
@@ -245,8 +245,14 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice': ['runtime/assets.json'],
   // Local OCR executes these fixed bridges relative to the bundled plugin entry.
   '@deepseek-ai/dsh-tool-video-inspect': ['scripts/ocr_bridge.ps1', 'scripts/ocr_bridge.py', 'lib/source-qa.js', 'lib/shared-*.js'],
-  // Desktop delivery reuses the same source review and project lookup implementations.
-  '@deepseek-ai/dsh-tool-episode-render': ['lib/source-qa.js', 'lib/delivery.js', 'lib/shared-*.js'],
+  // Desktop delivery reuses the same source review, subtitle and project lookup implementations.
+  '@deepseek-ai/dsh-tool-episode-render': ['lib/source-qa.js', 'lib/delivery.js', 'lib/subtitles.js', 'lib/shared-*.js'],
+  // The transcription runner is a subpath entry the desktop batch driver resolves on its own.
+  '@deepseek-ai/dsh-tool-audio-transcribe': ['lib/runner.js', 'lib/shared-*.js'],
+  // Episode selection is a subpath entry shared with the desktop subtitle tools.
+  '@deepseek-ai/dsh-tool-episode-subtitles': ['lib/selection.js', 'lib/shared-*.js'],
+  // The bundled Agent Zero skill keeps its upstream license beside the skill it came with.
+  '@deepseek-ai/dsh-tool-skill': ['licenses'],
   // Node profile configuration and process bootstraps have separate bundles.
   '@deepseek-ai/dsh-ptc-runtime-node': ['lib/configuration.js', 'lib/process.js', 'lib/persistent-process.js'],
   // The Inspector owns a Worker and a mirrored frontend outside package export paths.

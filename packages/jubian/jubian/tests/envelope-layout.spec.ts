@@ -147,4 +147,17 @@ describe('JubianClient unreadable-response diagnostics', () => {
     await expect(subject.request({ method: 'GET', path: '/x' })).rejects
       .toThrow('Jubian response did not match the expected envelope: response body exceeded the 512-byte cap')
   })
+
+  it('classifies a balance refusal as its own failure without copying the provider message', async () => {
+    for (const msg of ['exceeded_current_quota', '余额不足，请充值', 'insufficient balance']) {
+      const thrown = await client(async () => jsonResponse({ code: 500, msg, data: null }))
+        .request({ method: 'POST', path: '/paid' }).catch((error: unknown) => error)
+      expect((thrown as JubianError).code).toBe('INSUFFICIENT_BALANCE')
+      expect((thrown as Error).message).not.toContain(msg)
+      expect((thrown as Error).message).toContain('balance is insufficient')
+    }
+    const other = await client(async () => jsonResponse({ code: 500, msg: 'system busy', data: null }))
+      .request({ method: 'POST', path: '/paid' }).catch((error: unknown) => error)
+    expect((other as JubianError).code).toBe('CONTRACT_CHANGED')
+  })
 })

@@ -1,11 +1,13 @@
 // The state of an edited episode and the transitions Muse renders itself. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { closedAt, cutOf, episodeFromMs, placeCues, playedOf, segmentOfClip, versionPlacements } from '../card/cut.ts'
+import { closedAt, cutOf, episodeFromMs, keyOfCut, placeCues, playedOf, saveStep, segmentOfClip, versionPlacements } from '../card/cut.ts'
 import { docOf, reopened } from '../card/episode.ts'
+import { copyFor } from '../card/copy.ts'
 import { splitTimelineItem } from '../../../third_party/openchatcut-card/src/editor/reducerOverwrite.ts'
 import { TRANSITIONS, lookAt, offeredTransitions, xfadeFor } from '../card/transitions.ts'
 import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
+import { cutDraftRequest } from '../../../apps/desktop-host/src/muse-cut-jianying.ts'
 
 const shots = list => list.map((ms, index) => ({ id: `s${String(index + 1)}`, ms }))
 const episode = { number: 3, state: 'done', video: 'file:///e3.mp4', shots: shots([2000, 2500, 5000, 1000, 1500, 3000]) }
@@ -163,6 +165,11 @@ test('going back to an episode starts from where the card left it, unless the pa
   // The page started the episode again (a newer cut saved elsewhere, or a reset): the card follows the page.
   assert.equal(reopened({ ...page, epoch: 1 }, left).cut, page.cut)
   assert.equal(reopened(page, undefined), page)
+  // The same epoch, but the page has a newer cut: someone saved it while the card was away, so the page's is shown, not the card's.
+  const newer = { ...page, cut: { ...page.cut, revision: (left.cut.revision ?? 0) + 1 } }
+  assert.equal(reopened(newer, left).cut, newer.cut)
+  // A page cut that is the card's, or older, leaves the card's own edits in place.
+  assert.equal(reopened({ ...page, cut: { ...page.cut, revision: left.cut.revision } }, left).cut, left.cut)
 })
 
 test('a saved cut restores the clips, the transitions and the lines as they were left', () => {
@@ -194,4 +201,62 @@ test('a gap left by a plain delete takes no time in the cut, the subtitle lines 
   assert.equal(closedAt(gap, 6000), 4500, 'inside the gap is the start of the clip after it')
   assert.equal(closedAt(gap, 10000), 5000, 'a time on the clip after the gap is counted from where that clip now starts')
   assert.equal(closedAt(gap, 99000), 10000, 'past the end is the end')
+})
+
+test('the card speaks the language of the page: Chinese for any Chinese tag, English otherwise', () => {
+  assert.equal(copyFor('zh-CN')('Episode {n}', { n: 3 }), '第 3 集')
+  assert.equal(copyFor('zh')('Export 剪映 draft'), '导出剪映草稿')
+  assert.equal(copyFor('en')('Episode {n}', { n: 3 }), 'Episode 3')
+  assert.equal(copyFor(undefined)('Show in Finder'), 'Show in Finder')
+  assert.equal(copyFor('zh-CN')('Episode {n}'), '第 {n} 集', 'a placeholder without a value stays as it is')
+})
+
+test('across many episodes cut from awkward frame counts, every clip ends exactly where the next starts, in the cut and in the 剪映 request', () => {
+  // A small fixed-seed generator, so the episodes are the same on every run.
+  let seed = 20261128
+  const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+  let checked = 0
+  for (let run = 0; run < 400; run += 1) {
+    const count = 3 + Math.floor(next() * 10)
+    let at = 0
+    const items = []
+    for (let index = 0; index < count; index += 1) {
+      const frames = 30 + Math.floor(next() * 150)
+      const srcIn = Math.floor(next() * 200)
+      const base = { name: String(index), src: 'file:///e.mp4', srcInFrame: srcIn, durationInFrames: frames, startFrame: at, volume: 1, props: { epBaseMs: 0, segment: `seg:s${String(index)}` } }
+      items.push({ ...base, id: `seg:s${String(index)}`, track: 'V1', kind: 'video' }, { ...base, id: `seg:s${String(index)}~a`, track: 'A1', kind: 'audio' })
+      at += frames
+    }
+    const lines = [{ id: 'c1', startMs: 0, endMs: 900_000, text: '一句贯穿全集的字幕' }]
+    const cut = cutFrom(JSON.parse(JSON.stringify(cutOf(1, { fps: 30, items, transitions: [] }, lines))))
+    cut.segments.forEach((segment, index) => {
+      const following = cut.segments[index + 1]
+      if (following !== undefined) assert.equal(segment.startMs + segment.ms, following.startMs, `run ${String(run)}: segment ${String(index)} meets the next`)
+      assert.equal(segment.srcOutMs - segment.srcInMs, segment.ms, 'the stretch of the file is as long as the clip')
+    })
+    cut.timelineCues.forEach((piece, index) => {
+      const following = cut.timelineCues[index + 1]
+      if (following !== undefined) assert.ok(piece.endMs <= following.startMs, `run ${String(run)}: a subtitle piece ends before the next starts`)
+    })
+    const request = cutDraftRequest(cut, { name: 'x', width: 1080, height: 1920, fps: 30 })
+    request.segments.forEach((segment, index) => {
+      const following = request.segments[index + 1]
+      if (following !== undefined) assert.equal(segment.start_us + segment.duration_us, following.start_us)
+    })
+    checked += 1
+  }
+  assert.equal(checked, 400)
+})
+
+test('the cut a card opens with is not saved, a change is, and a change the user undid is not', () => {
+  // The first cut the card shows is the one the host already has.
+  assert.equal(saveStep(undefined, '{"a":1}'), 'seed')
+  // An edit the user made and then undid leaves the cut as it was saved.
+  assert.equal(saveStep('{"a":1}', '{"a":1}'), 'skip')
+  // A real change is saved, and the same cut saved twice is not saved again.
+  assert.equal(saveStep('{"a":1}', '{"a":2}'), 'save')
+  assert.equal(saveStep('{"a":2}', '{"a":2}'), 'skip')
+  const cut = { version: 1, episode: 1, fps: 30, watermark: true, segments: [], transitions: [], cues: [], timelineCues: [], totalMs: 0 }
+  assert.equal(keyOfCut(cut), JSON.stringify(cut))
+  assert.equal(saveStep(keyOfCut(cut), keyOfCut({ ...cut, totalMs: 1 })), 'save')
 })

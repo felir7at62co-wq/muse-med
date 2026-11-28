@@ -1,0 +1,111 @@
+/**
+ * The task table for one viewer: groups, who sees and changes which rows, each row's stage and facts, and the log
+ * entries the viewer may see. Shared by the page (server.mjs) and the JSON interface (api.mjs).
+ *
+ * Owner rules (11-27) with the mockup's recommendations for the questions still open:
+ * - A group is a lead and the people the console says that lead sees; its name defaults to 「<lead>组」.
+ * - The owner and full administrators see and change every row. A lead sees and changes their group's rows. Anyone
+ *   also sees the rows they are on (editor, generation, asset artist) and the rows of the groups they are in.
+ * - Leads, the owner and administrators add rows and change tags. Undo and restore: the owner and administrators any
+ *   entry, a lead the entries of their group's rows and of tags; members only read.
+ */
+import {manages,canSee} from './access.mjs';
+import {listProjects} from './projects.mjs';
+import {stateOf} from './scripts.mjs';
+import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask} from './tasks.mjs';
+
+/**
+ * The groups and the viewer's place in them.
+ * @param {object} ctx Request context (server.mjs `contextOf`).
+ * @returns {{groups:Map<string,string>,members:Map<string,Set<string>>,mine:Set<string>,isLead:boolean}} Group names and members by lead (the lead included), and the groups the viewer is in.
+ */
+export function groupsOf(ctx){
+ const leads=[...ctx.leads.keys()].filter(lead=>lead!==ctx.config.roles.owner);
+ const names=groupNames(ctx.state,leads,ctx.names.nameOf);
+ const groups=new Map([...names].sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')));
+ const members=new Map(leads.map(lead=>[lead,new Set([lead,...ctx.leads.get(lead).keys()])]));
+ const mine=new Set([...members].filter(([,set])=>set.has(ctx.me.id)).map(([lead])=>lead));
+ return {groups,members,mine,isLead:members.has(ctx.me.id)};
+}
+
+const crewOf=task=>[task.editor,...task.gens,task.asset].filter(Boolean);
+
+/**
+ * What the viewer may do in the task table.
+ * @param {object} ctx Request context.
+ * @param {{members:Map<string,Set<string>>,mine:Set<string>,isLead:boolean}} place From `groupsOf`.
+ * @returns {{sees:(task:object)=>boolean,assigns:(task:object)=>boolean,create:boolean,tags:boolean,allGroups:boolean,undoes:(entry:object)=>boolean}} Checks.
+ */
+export function rightsOf(ctx,place){
+ const all=manages(ctx.scope),me=ctx.me.id;
+ const sees=task=>all||place.mine.has(task.group)||crewOf(task).includes(me);
+ const assigns=task=>all||(place.isLead&&task.group===me);
+ return {sees,assigns,create:all||place.isLead,tags:all||place.isLead,allGroups:all,
+  undoes:entry=>{if(all)return true;if(!place.isLead)return false;if(entry.set)return true;const task=entry.task?getTask(ctx.state,entry.task):null;return !!task&&task.group===me;}};
+}
+
+/**
+ * The facts a row's stage and cells come from: its project (by the project name, else the title) as the system sees
+ * it, the same project as the viewer may see it, and its script.
+ * @param {object} ctx Request context.
+ * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:object|null}} Facts of one row.
+ */
+export function factsReader(ctx){
+ const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state});
+ const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
+ const scripts=ctx.readsScripts?new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}])):new Map();
+ return task=>{
+  const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
+  return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,
+   fen:visible&&(visible.fen||visible.unpriced)?visible.fen:null,script:task.script?scripts.get(task.script)??null:null};
+ };
+}
+
+/**
+ * Bring every row's stage up to date (the system's log entries) and return the rows the viewer sees.
+ * @param {object} ctx Request context.
+ * @param {{rights:object,facts:(task:object)=>object}} input Rights and the facts reader.
+ * @returns {object[]} Rows: `{task,stage,facts,canAssign,siblings}`.
+ */
+export function visibleRows(ctx,{rights,facts}){
+ refreshStages(ctx.state,{factsOf:facts,now:ctx.now});
+ const tasks=allTasks(ctx.state),byScript=new Map();
+ for(const task of tasks)if(task.script)byScript.set(task.script,(byScript.get(task.script)??0)+1);
+ return tasks.filter(rights.sees).map(task=>{const fact=facts(task);return {task,stage:stageOf(task,fact),facts:fact,canAssign:rights.assigns(task),siblings:task.script?(byScript.get(task.script)??1)-1:0};});
+}
+
+/**
+ * The log entries the viewer may see, with what each would undo or restore.
+ * @param {object} ctx Request context.
+ * @param {{rights:object,rf:''|number|'tags',peek:number|null}} input Rights, the filter (all, one row, tags) and the entry whose restore is previewed.
+ * @returns {{entries:object[],tasksById:Map<number,object>}} Entries and the rows they name (deleted ones too).
+ */
+export function visibleLog(ctx,{rights,rf,peek}){
+ // Only the rows this viewer may see: the record column names a row by its id, and an id is guessable.
+ const tasksById=new Map(allTasks(ctx.state,{deleted:true}).filter(rights.sees).map(task=>[task.id,task]));
+ const entries=logEntries(ctx.state,{task:typeof rf==='number'?rf:null,tags:rf==='tags',limit:150})
+  .filter(entry=>entry.set||(entry.task&&tasksById.has(entry.task)&&rights.sees(tasksById.get(entry.task))))
+  .map(entry=>{
+   const mayUndo=rights.undoes(entry);
+   const item={...entry,mayUndo,canUndo:mayUndo&&canUndo(ctx.state,entry)};
+   if(mayUndo&&typeof rf==='number'&&entry.task===rf)item.plan=planTaskRestore(ctx.state,{task:rf,batch:entry.batches[0]});
+   if(mayUndo&&rf==='tags'&&entry.set&&peek===entry.batches[0])item.preview=previewSetRestore(ctx.state,{set:entry.set,batch:peek,now:ctx.now});
+   return item;
+  });
+ return {entries,tasksById};
+}
+
+/**
+ * Each person's generation quota this month as the people view shows it, for the people the viewer may see.
+ * @param {object} ctx Request context.
+ * @param {(input:object)=>{states:object[],spend:Map<string,{totalFen:number}>}} monthQuotas The quota reader (cycle.mjs).
+ * @returns {Map<string,{quotaFen:number|null,usedFen:number,step:number}>} Quota by person.
+ */
+export function quotasForPeople(ctx,monthQuotas){
+ const {states,spend}=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now});
+ const result=new Map();
+ for(const item of states)if(canSee(ctx.scope,item.account))result.set(item.account,{quotaFen:item.quotaFen,usedFen:spend.get(item.account)?.totalFen??0,step:item.step});
+ return result;
+}
+
+export {tagsOf};

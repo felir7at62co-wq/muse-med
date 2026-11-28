@@ -119,12 +119,34 @@ def write_product_subtitles(path: Path, cues: list[dict]) -> None:
     path.write_text('\n\n'.join(blocks) + ('\n' if blocks else ''), encoding='utf-8')
 
 
-def subtitle_visual(timeline: dict, project: Path | None = None, *, _ignore_force: bool = False) -> dict | None:
+PRODUCT_VISUAL_ENV = {'portrait': 'MUSE_DEFAULT_SUBTITLE_VISUAL', 'landscape': 'MUSE_LANDSCAPE_SUBTITLE_VISUAL'}
+PRODUCT_EDITOR_FONT_SIZE_UI = {'portrait': 11.0, 'landscape': 5.5}
+"""Product editor sizes; landscape is half of portrait on canvases that share a 1080 short side."""
+
+
+def product_orientation(width: int, height: int) -> str | None:
+    """Name the product visual that replaces saved subtitle styles on this canvas, or None.
+
+    Portrait output is enforced whenever the product mode is on and requires its visual.
+    Landscape output is enforced only when a landscape visual is configured; square output
+    and other deployments keep the project's own subtitle styles.
+    """
+    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') != '1':
+        return None
+    if height > width:
+        return 'portrait'
+    if width > height and os.environ.get(PRODUCT_VISUAL_ENV['landscape']):
+        return 'landscape'
+    return None
+
+
+def subtitle_visual(timeline: dict, project: Path | None = None, *, _ignore_force: bool = False,
+                    orientation: str = 'portrait') -> dict | None:
     """Select a complete reference-canvas subtitle section; an empty snapshot disables it."""
     if not _ignore_force and os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
-        raw = os.environ.get('MUSE_DEFAULT_SUBTITLE_VISUAL')
+        raw = os.environ.get(PRODUCT_VISUAL_ENV[orientation])
         if not raw:
-            raise ValueError('The product subtitle visual configuration is missing')
+            raise ValueError(f'The product {orientation} subtitle visual configuration is missing')
         configured = json.loads(raw)
         if isinstance(configured, dict) and 'font_family' not in configured:
             family = os.environ.get('MUSE_SUBTITLE_FONT_FAMILY')
@@ -210,9 +232,26 @@ def subtitle_font_request(name: str | None, backend: str, *, required: bool = Fa
             'gui_verified': False, 'warnings': [warning] if name or required else []}
 
 
+def subtitle_font_recovery(font: dict) -> str:
+    """Describe how to recover an unverified candidate without relaxing font verification."""
+    status = font['status']
+    if status == 'backendUnsupported' and font['backend'] == 'aa-jianying':
+        return ('Windows 原声后端不能绑定此字体。若已有核准的本集未混配乐完整原声，'
+                '用同一版时间线与字幕，设置 audio_mode=independent 并传入原声 audio，另存新草稿后回读随稿字体。'
+                '必须保留内嵌原声时，当前候选保持待修。')
+    if status == 'missingIdentity':
+        return '请核对当前项目或产品字幕样式中的明确字族，补齐后另存新草稿并重新回读。'
+    if status == 'readbackMismatch':
+        return '请按核对记录检查字幕跨度的字体路径与随稿字体及许可证摘要，再用同一集输入另存并重新回读。'
+    return '请核对请求字族与 Muse 随包的已验证本地字体及许可证，补齐可用的受管资源后另存新草稿并重新回读。'
+
+
 def draft_style(timeline: dict, project: Path | None = None, *, center_y_ratio: float | None = None,
-                enforce_product: bool | None = None) -> dict:
-    """Inherit an omitted watermark while retaining snapshot subtitles, explicit resets and product enforcement."""
+                enforce_product: bool | None = None, orientation: str = 'portrait') -> dict:
+    """Inherit an omitted watermark while retaining snapshot subtitles, explicit resets and product enforcement.
+
+    ``orientation`` selects the enforced product visual and editor size ('portrait' or 'landscape').
+    """
     force = os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1' if enforce_product is None else enforce_product
     project_delivery = {}
     if project is not None:
@@ -265,9 +304,10 @@ def draft_style(timeline: dict, project: Path | None = None, *, center_y_ratio: 
         watermark = project_delivery.get('draft_style', {}).get('watermark', {})
     subtitle = selected.get('subtitle', {})
     if force:
-        visual = subtitle_visual(timeline, project)
+        visual = subtitle_visual(timeline, project, orientation=orientation)
         return {'watermark': {'font_size_ui': watermark.get('font_size_ui', 7.0)},
-                'subtitle': {'font_family': visual.get('font_family'), 'font_size_ui': 11.0, 'border_width_ui': 20.0,
+                'subtitle': {'font_family': visual.get('font_family'),
+                             'font_size_ui': PRODUCT_EDITOR_FONT_SIZE_UI[orientation], 'border_width_ui': 20.0,
                              'transform_y': 1 - 2 * visual['center_y_ratio'],
                              'auto_wrapping': False, 'max_line_width': visual['max_width_ratio']}}
     default_position = -0.465625 if center_y_ratio is None else 1 - 2 * center_y_ratio

@@ -133,20 +133,24 @@ def resolve_delivery(timeline: dict, project: Path | None = None) -> dict:
         dimensions, fps = canvas or {'width': 1440, 'height': 2560}, 60
     selected = {}
     default_visual = os.environ.get('MUSE_DEFAULT_SUBTITLE_VISUAL')
-    # In the packaged Muse short-drama product's portrait output, stale project/timeline
-    # visual snapshots must not override the accepted style. Do not change persisted choices.
-    # Other deployments (and environments without a configured product visual) keep their
-    # existing explicit-style inheritance and fallback behaviour.
+    # In the packaged Muse short-drama product, portrait output uses the default visual and
+    # landscape output uses the landscape visual; stale project/timeline visual snapshots must
+    # not override them. Square output, and landscape without a configured landscape visual,
+    # keep the existing explicit-style inheritance. Persisted choices are not changed.
     product_visual_enabled = os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1'
-    force_product_visual = (product_visual_enabled and default_visual
-                            and dimensions['height'] > dimensions['width'])
+    product_name = ('MUSE_DEFAULT_SUBTITLE_VISUAL' if dimensions['height'] > dimensions['width']
+                    else 'MUSE_LANDSCAPE_SUBTITLE_VISUAL' if dimensions['width'] > dimensions['height'] else None)
+    product_visual = os.environ.get(product_name) if product_name else None
+    force_product_visual = bool(product_visual_enabled and product_visual)
     if not force_product_visual:
         for key in ('subtitle', 'subtitle_visual'):
             source = snapshot if key in snapshot else project_delivery
             if key in source:
                 selected[key] = (_subtitle(source[key], f'delivery.{key}', dimensions['height']) if key == 'subtitle'
                                  else _subtitle_visual(source[key], f'delivery.{key}'))
-    if default_visual and (force_product_visual or (not product_visual_enabled and not selected)):
+    if force_product_visual:
+        selected['subtitle_visual'] = _subtitle_visual(json.loads(product_visual), product_name)
+    elif default_visual and not product_visual_enabled and not selected:
         selected['subtitle_visual'] = _subtitle_visual(json.loads(default_visual), 'MUSE_DEFAULT_SUBTITLE_VISUAL')
     return {'visual_medium': medium, **dimensions, 'fps': fps, **selected,
             'ending_duration_us': 0 if medium == 'animation_3d' else 2_000_000,

@@ -17,7 +17,7 @@ export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;whi
 .wk{display:flex;align-items:flex-end;gap:10px;height:120px}.wk div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end;min-width:0}
 .wk .pair{display:flex;align-items:flex-end;gap:3px;height:100%;width:100%;justify-content:center}.wk .pair i{display:block;width:40%;max-width:14px;border-radius:3px 3px 0 0}.wk small{font-size:11px;color:var(--ink2);white-space:nowrap}
 .meter{display:block;height:4px;border-radius:999px;background:var(--hover);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--green)}
-.rk{grid-template-columns:44px minmax(180px,1.6fr) 90px 90px 110px 100px;min-width:700px}.spark{display:block;color:var(--accent)}
+.spark{display:block;color:var(--accent)}
 .up{color:var(--green)}.down{color:var(--danger)}.fresh{color:var(--accent)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);text-decoration:none;font-size:12px}.chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.sk{padding:14px 16px;display:flex;flex-direction:column;gap:8px}.sk .who b{font-weight:500}
@@ -53,37 +53,6 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
 <div class="split"><div class="card fbl">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}</div>${detail}</div>`;
 }
 
-const spark=ranks=>{
- const label='近 7 天名次 '+ranks.map(rank=>rank??'无').join('、'),known=ranks.filter(rank=>rank!==null);
- if(known.length<2)return `<svg class="spark" width="84" height="24" role="img" aria-label="${escape(label)}"></svg>`;
- const low=Math.min(...known),high=Math.max(...known),span=Math.max(1,high-low),step=ranks.length>1?80/(ranks.length-1):0;
- const runs=[];let run=[];
- ranks.forEach((rank,index)=>{if(rank===null){if(run.length)runs.push(run);run=[];return;}run.push((2+index*step).toFixed(1)+','+(2+(rank-low)/span*20).toFixed(1));});
- if(run.length)runs.push(run);
- return `<svg class="spark" width="84" height="24" viewBox="0 0 84 24" role="img" aria-label="${escape(label)}">${runs.filter(points=>points.length>1).map(points=>`<polyline points="${points.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></polyline>`).join('')}</svg>`;
-};
-
-/**
- * Data-station page body: platform and period filters, counts and the ranking table.
- * @param {{base:string,platform:string,period:string,date:string,rows:{workId:string,title:string,meta:string,heat:number|null,rank:number|null,change:number|null,isNew:boolean,ranks:(number|null)[]}[],ours:Map<string,string>,updatedAt:number|null}} data `ours` maps a work id, then its title, to `script` or `running`; `ranks` are up to 7 daily ranks oldest first, null where off the board.
- * @returns {string} Page body.
- */
-export function dataBody({base,platform,period,date,rows,ours,updatedAt}){
- const link=changes=>`${base}/data${query({platform,period,date:'',...changes})}`;
- const platforms=[['hongguo','红果'],['lvpaopao','绿泡泡'],['fanqie','番茄'],['qimao','七猫'],['douyin','抖音']].map(([id,label])=>({label,on:platform===id,href:link({platform:id})}));
- const periods=[['day','日榜'],['week','周榜'],['month','月榜']].map(([id,label])=>({label,on:period===id,href:link({period:id})}));
- const stateOf=row=>ours.get(row.workId)??ours.get(row.title)??null;
- const have=rows.filter(row=>stateOf(row)==='script').length,running=rows.filter(row=>stateOf(row)==='running').length;
- const move=row=>row.isNew?'<span class="fresh">新上榜</span>':row.change>0?`<span class="up">↑ ${number(row.change)}</span>`:row.change<0?`<span class="down">↓ ${number(-row.change)}</span>`:'<span class="note">—</span>';
- const mine=state=>state==='script'?dot('have','有剧本'):state==='running'?dot('running','转写中'):dot('none','没有');
- const lines=rows.map(row=>`<div class="row rk"><span class="num off">${row.rank===null?'—':number(row.rank)}</span><span class="two"><b>${escape(row.title)}</b><span>${escape(row.meta)}</span></span><span class="num">${number(row.heat)}</span><span class="num" style="text-align:left">${move(row)}</span>${spark(row.ranks)}${mine(stateOf(row))}</div>`).join('');
- return `<div class="head"><h1>数据</h1>${date?`<span class="tag">${escape(date)}</span>`:''}<span class="sp"></span>${seg(platforms,'平台')}${seg(periods,'周期')}</div>
-<div class="stats" style="grid-template-columns:repeat(3,1fr)"><div class="stat"><span class="sl">上榜</span><span class="sv big">${number(rows.length)}</span></div>
-<div class="stat"><span class="sl">我们有剧本</span><span class="sv">${number(have)}<span class="note"> / ${number(rows.length)}</span></span><span class="meter" role="img" aria-label="${escape(`有剧本 ${have} / ${rows.length}`)}"><i style="width:${rows.length?(100*have/rows.length).toFixed(1):0}%"></i></span></div>
-<div class="stat"><span class="sl">正在转写</span><span class="sv">${number(running)}</span></div></div>
-<div class="card"><div class="tw"><div class="row rk th"><span>名次</span><span>作品</span><span style="text-align:right">热度</span><span>变化</span><span>7 天</span><span>我们</span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有数据</span></div>'}</div></div>
-<p class="note">数据更新于 ${escape(updatedAt?time(updatedAt):'—')}</p>`;
-}
 
 /**
  * Skills page body: review queue (reviewers only), category chips and skill cards.

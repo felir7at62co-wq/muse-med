@@ -55,12 +55,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   episodeSubtitles.Config(subtitles)
   await ctx.plugin(manuscriptRevisions, config.manuscriptRevisions ?? {})
   if (config.sourceRecovery !== false) await ctx.plugin(sourceRecovery, config.sourceRecovery ?? {})
-  await ctx.plugin(jianyingDraft, { source: config.source, timeoutMs: 600_000, graceMs: 1000,
-    ffmpegPath, ffprobePath, maxInputBytes: 1024 * 1024, maxOutputBytes: 1024 * 1024, maxBgmGain: 1, ...config.jianyingDraft })
+  const draft = { source: config.source, timeoutMs: 600_000, graceMs: 1000,
+    ffmpegPath, ffprobePath, maxInputBytes: 1024 * 1024, maxOutputBytes: 1024 * 1024, maxBgmGain: 1, ...config.jianyingDraft }
+  await ctx.plugin(jianyingDraft, draft)
   // Registered once the Muse account service exists; Desktop provides it application-wide. Its fiber logs a later
   // startup failure; awaiting it here would hold the Office composition until that service exists.
   void ctx.plugin(episodeSubtitles, subtitles)
-  await ctx.plugin(museCut, { ffmpegPath, ffprobePath,
+  // The card's 导出剪映草稿 builds the same draft as jianying_draft does from a cut, with the same settings.
+  await ctx.plugin(museCut, { ffmpegPath, ffprobePath, draft,
     ...(config.jianyingDraft?.fontsDir === undefined ? {} : { fontsDir: config.jianyingDraft.fontsDir }),
     ...(config.jianyingDraft?.subtitleFontFamily === undefined ? {} : { subtitleFontFamily: config.jianyingDraft.subtitleFontFamily }),
     ...config.museCut })

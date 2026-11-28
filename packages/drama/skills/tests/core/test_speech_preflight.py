@@ -33,6 +33,34 @@ class SpeechPreflight(unittest.TestCase):
         self.assertFalse(result['coverage_acceptance'])
         return result
 
+    def test_parse_gaps_report_pending_without_counting_as_dialogue(self):
+        source = '人物：甲\n片头：旧梦\n甲（少年时期）：我来了。\n甲：走吧。'
+        result = self.run_check(source, shot(1, '甲', '走吧。'))
+        self.assertEqual('pending', result['status'], result)
+        self.assertEqual('parse', result['failure_scope'])
+        self.assertEqual([2, 3], [gap['line'] for gap in result['parse_gaps']])
+        self.assertEqual(result['pending'], result['parse_gaps'])
+        self.assertEqual([], result['changes'])
+
+    def test_dialogue_deviation_fails_even_beside_parse_gaps(self):
+        result = self.run_check('人物：甲\n片头：旧梦\n甲：走吧。', shot(1, '甲', '快走。'))
+        self.assertEqual('failed', result['status'])
+        self.assertEqual('dialogue', result['failure_scope'])
+        self.assertEqual([2], [gap['line'] for gap in result['parse_gaps']])
+        self.assertTrue(result['changes'])
+
+    def test_clean_preflight_reports_no_failure_scope(self):
+        result = self.run_check('人物：甲\n甲：好。', shot(1, '甲', '好。'))
+        self.assertEqual('passed', result['status'])
+        self.assertEqual('none', result['failure_scope'])
+        self.assertEqual([], result['parse_gaps'])
+
+    def test_scene_and_caption_headings_do_not_count_as_dialogue(self):
+        source = '第12集\n场：1-1 公司大厅 日 内\n字幕：三年后\n人物：江屹\n江屹：我来了。'
+        result = self.run_check(source, shot(1, '江屹', '我来了。'))
+        self.assertEqual('passed', result['status'], result)
+        self.assertEqual(1, len(result['source_speech']))
+
     def test_preserves_vo_tail_and_rejects_omitted_sentence(self):
         result = self.run_check('12-1 院子 日 外\n人物：刘福贵\n刘福贵 VO：他认真劈完。这是一种干完活后的踏实。',
                                 shot(1, '刘福贵', '他认真劈完。', 'vo'))

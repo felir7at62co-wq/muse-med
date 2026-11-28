@@ -8,6 +8,7 @@ import subprocess
 import hashlib
 import math
 import importlib.util
+from bisect import bisect_right
 from uuid import uuid4
 from fractions import Fraction
 from pathlib import Path
@@ -107,7 +108,7 @@ SUBTITLE_PUNCTUATION = "，。！？；：、,.!?;:\"'“”‘’（）()《》
 VOICE_VOLUME = 1.0
 BGM_VOLUME = 1.0
 WATERMARK_TEXT = "内容由AI生成"
-WATERMARK_TRACK = "AI内容标识"
+WATERMARK_TRACK = _draft_fonts.WATERMARK_TRACK
 WATERMARK_FONT_SIZE = _DEFAULT_DRAFT_STYLE['watermark']['font_size_ui']
 WATERMARK_REFERENCE_FONT_SIZE = 6.0
 """Editor UI size used to calibrate estimated text width, independent of the current default."""
@@ -147,51 +148,8 @@ def draft_font_choice(name: str | None, *, required: bool = False) -> dict:
 
 
 def verify_saved_subtitle_font(content: dict, choice: dict, *, expected_subtitle_count: int | None = None) -> dict:
-    """Check every saved subtitle span; a catalog ID alone does not verify the loaded font."""
-    checked = {**choice, 'warnings': list(choice['warnings']), 'saved_reference_matched': False}
-    segments = [segment for track in content.get('tracks', [])
-                if track.get('type') == 'text' and track.get('name') != WATERMARK_TRACK
-                for segment in track.get('segments', [])]
-    if choice['required'] and expected_subtitle_count is not None and len(segments) != expected_subtitle_count:
-        checked.update(status='readbackMismatch', delivery_ready=False)
-        checked['warnings'].append('保存后的字幕数量与字体绑定计划不一致；候选已保留，禁止交付。')
-        return checked
-    if not segments:
-        if expected_subtitle_count == 0:
-            checked.update(status='notApplicable', delivery_ready=True)
-        elif choice['required']:
-            checked.update(status='readbackMismatch', delivery_ready=False)
-        return checked
-    local = choice.get('binding') == 'local_file'
-    if local:
-        try:
-            for key, hash_key in (('path', 'sha256'), ('license_path', 'license_sha256')):
-                path = Path(choice[key])
-                if not path.is_absolute() or path.is_symlink() or _draft_fonts.file_hash(path) != choice[hash_key]:
-                    raise ValueError('随稿字体或许可证文件发生变化')
-            if choice['requested'] not in _draft_fonts.family_names(Path(choice['path'])):
-                raise ValueError('随稿字体字族与请求不一致')
-        except (KeyError, OSError, ValueError) as error:
-            checked.update(status='readbackMismatch', delivery_ready=False)
-            checked['warnings'].append(f'随稿字体校验失败：{error}；禁止交付。')
-            return checked
-    elif choice['resource_id'] is None:
-        return checked
-    materials = {item.get('id'): item for item in content.get('materials', {}).get('texts', [])}
-    for segment in segments:
-        material = materials.get(segment.get('material_id'), {})
-        data = json.loads(material.get('content') or '{}')
-        spans = data.get('styles') or []
-        if (not spans or any(
-                span.get('font') != {'id': '', 'path': choice['path']} if local
-                else span.get('font', {}).get('id') != choice['resource_id'] for span in spans)):
-            checked.update(status='readbackMismatch', delivery_ready=False)
-            checked['warnings'].append('保存后的字幕字体引用缺失或与请求不符；候选已保留，禁止交付。')
-            return checked
-    checked['saved_reference_matched'] = True
-    if local:
-        checked.update(status='localFileBound', delivery_ready=True, binding_verified=True)
-    return checked
+    """Check every saved subtitle span with the verifier shared by both draft backends."""
+    return _draft_fonts.verify_saved_subtitle_font(content, choice, expected_subtitle_count=expected_subtitle_count)
 
 
 def draft_ending_plan(timeline_path, clips: dict, project=None, switches=None) -> dict:
@@ -206,24 +164,25 @@ def draft_ending_plan(timeline_path, clips: dict, project=None, switches=None) -
         policy = _delivery_policy.apply_switches(_delivery_policy.resolve_delivery(payload, project), switches)
         audio = _draft_inputs.audio_gains(payload, project)
         effect_fit = _delivery_policy.ending_effect_fit(payload)
-        force_portrait = (os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1'
-                          and policy['height'] > policy['width'])
-        visual = _draft_inputs.subtitle_visual(payload, project, _ignore_force=not force_portrait)
+        orientation = _draft_inputs.product_orientation(policy['width'], policy['height'])
+        force_product = orientation is not None
+        visual = _draft_inputs.subtitle_visual(payload, project, _ignore_force=not force_product,
+                                               orientation=orientation or 'portrait')
         style = _draft_inputs.draft_style(payload, project,
                                          center_y_ratio=None if visual is None else visual['center_y_ratio'],
-                                         enforce_product=force_portrait)
+                                         enforce_product=force_product, orientation=orientation or 'portrait')
         visual_mapping = None if visual is None else _draft_inputs.draft_subtitle_visual(
-            visual, style['subtitle'], product=force_portrait)
+            visual, style['subtitle'], product=force_product)
         if visual_mapping is not None:
             style = {**style, 'subtitle': visual_mapping['subtitle']}
         _delivery_policy.reject_animation_ending({**payload, "body_end": clock["body_end_us"] / 1e6}, end, policy)
     except ValueError as error:
         raise DraftInputError(str(error)) from error
     body_end, included = clock["body_end_us"], clock["included"]
-    font = draft_font_choice(style['subtitle']['font_family'], required=force_portrait)
+    font = draft_font_choice(style['subtitle']['font_family'], required=force_product)
     style_warnings = []
     if visual_mapping is not None:
-        typography_source = ('产品统一的剪映可编辑字幕配置' if force_portrait
+        typography_source = ('产品统一的剪映可编辑字幕配置' if force_product
                              else 'delivery.draft_style.subtitle 的剪映配置')
         unconfigured = (f'请求字族“{font["requested"]}”，字体绑定状态单独核验' if font['requested'] else
                         '未配置字段保留旧默认')
@@ -302,7 +261,7 @@ def decoded_frame_hashes(source: Path, duration_us: int | None = None) -> list[s
 
 
 def selected_project_frames(source: Path, selected_us: int, fps: int) -> dict:
-    """Verify actual selected PTS cadence before treating source frames as project frames."""
+    """Verify actual selected PTS against the source cadence before mapping to a project grid."""
     executable = (os.environ.get('DSH_FFPROBE_PATH') or os.environ.get('FFPROBE_PATH')
                   or os.environ.get('FFPROBE_BINARY') or shutil.which('ffprobe') or 'ffprobe')
     try:
@@ -319,15 +278,17 @@ def selected_project_frames(source: Path, selected_us: int, fps: int) -> dict:
         payload = json.loads(result.stdout)
         stream = payload['streams'][0]
         tick = Fraction(stream['time_base'])
-        if tick <= 0 or tick > Fraction(1, fps) or Fraction(stream['avg_frame_rate']) != fps:
-            return {'status': 'unsupported', 'reason': '源帧率与项目 fps 不同或不可确认'}
+        source_fps = Fraction(stream['avg_frame_rate'])
+        if source_fps <= 0 or tick <= 0 or tick > 1 / source_fps:
+            return {'status': 'unsupported', 'reason': '源帧率或时间基不可确认'}
         times = [int(frame['best_effort_timestamp']) * tick for frame in payload['frames']]
         times = [time for time in times if time < Fraction(selected_us, 1_000_000)]
         if len(times) < 2 or times[0] != 0 or any(right <= left for left, right in zip(times, times[1:])) or any(
-                time / tick not in {math.floor(Fraction(index, fps) / tick), math.ceil(Fraction(index, fps) / tick)}
+                time / tick not in {math.floor(index / source_fps / tick), math.ceil(index / source_fps / tick)}
                 for index, time in enumerate(times)):
-            return {'status': 'unsupported', 'reason': '实际 PTS 未证实从零开始的同 fps CFR（可能为 VFR）'}
-        return {'status': 'verified_same_fps_cfr', 'times': times}
+            return {'status': 'unsupported', 'reason': '实际 PTS 未证实从零开始的 CFR（可能为 VFR）'}
+        status = 'verified_same_fps_cfr' if source_fps == fps else 'verified_cross_fps_cfr'
+        return {'status': status, 'fps': source_fps, 'times': times, 'covered_until': times[-1] + 1 / source_fps}
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError) as error:
         return {'status': 'unsupported', 'reason': f'实际 PTS 不可确认（{type(error).__name__}）'}
 
@@ -339,6 +300,8 @@ def prepare_project_frame_clock(plan: dict, media_files: list[Path], video_exten
     materials = {}
     if clock['status'] == 'unsupported':
         return materials, clock
+    status = 'verified_same_fps_cfr'
+    source_rates = set()
     for source in media_files:
         shot = _media_shot_number(source)
         clip = plan['body_clips'].get(shot)
@@ -358,9 +321,29 @@ def prepare_project_frame_clock(plan: dict, media_files: list[Path], video_exten
         if clip['duration_us'] - selected_us > TIMELINE_TOLERANCE_US:
             return materials, {'status': 'unsupported', 'reason': f'镜头 {shot} 的原始正文缺口超过容差'}
         probe = selected_project_frames(source, selected_us, clock['fps'])
-        if probe['status'] != 'verified_same_fps_cfr':
+        if probe['status'] == 'unsupported':
             return materials, {'status': 'unsupported', 'reason': f"镜头 {shot}：{probe['reason']}"}
+        source_rates.add(probe['fps'])
         available = len(probe['times'])
+        if probe['status'] == 'verified_cross_fps_cfr':
+            # A verified source interval must cover the authored cut and the last target-frame instant.
+            # Larger differences still take the existing review path, without adding a frozen tail.
+            last_target_time = Fraction(wanted - 1, clock['fps'])
+            if (clip['duration_us'] > round(probe['covered_until'] * 1_000_000) + 1
+                    or last_target_time >= Fraction(selected_us, 1_000_000)
+                    or abs(row['duration_us'] - selected_us) > math.ceil(1_000_000 / clock['fps'])):
+                return materials, {'status': 'unsupported', 'reason': f'镜头 {shot} 的实测源窗不能覆盖项目 fps 切点'}
+            source_window_us = min(selected_us, row['duration_us'])
+            # The ending freeze samples the last displayed target frame, before the next source PTS.
+            next_frame = bisect_right(probe['times'], last_target_time)
+            ending_source_us = source_window_us if next_frame == available else min(
+                source_window_us, math.floor(probe['times'][next_frame] * 1_000_000))
+            row.update(original_source_window_us=selected_us, source_window_us=source_window_us,
+                       ending_source_us=ending_source_us,
+                       source_frame_count=available, video_frames=wanted, video_duration_us=row['duration_us'],
+                       hold_frames=0, retimed=False)
+            status = 'verified_mixed_fps_cfr'
+            continue
         used = min(wanted, available)
         row['original_source_window_us'] = selected_us
         if used < available:
@@ -378,7 +361,9 @@ def prepare_project_frame_clock(plan: dict, media_files: list[Path], video_exten
         row.update(source_window_us=selected_us, source_frame_count=available, video_frames=used,
                    video_duration_us=row['duration_us'] if retimed else video_end_us - row['start_us'],
                    hold_frames=0, retimed=retimed)
-    clock['status'] = 'verified_same_fps_cfr'
+    if status == 'verified_mixed_fps_cfr' and len(source_rates) < 2:
+        return materials, {'status': 'unsupported', 'reason': '统一源帧率与项目 fps 不同'}
+    clock['status'] = status
     return materials, clock
 
 
@@ -1827,10 +1812,10 @@ def main_with_args(args, results=None):
                 last_duration = None
 
                 project_materials, project_clock = prepare_project_frame_clock(ending_plan, media_files, video_extensions)
-                if (project_clock['status'] == 'verified_same_fps_cfr' and audio_duration is not None
+                if (project_clock['status'] != 'unsupported' and audio_duration is not None
                         and audio_duration > project_clock['duration_us']):
                     project_clock = {'status': 'unsupported', 'reason': '原主音轨超出量化后的项目终点'}
-                if project_clock['status'] == 'verified_same_fps_cfr':
+                if project_clock['status'] != 'unsupported':
                     ending_plan['frame_clock'] = project_clock
                     ending_plan['body_end_us'] = project_clock['body_end_us']
                     ending_plan['duration_us'] = project_clock['duration_us']
@@ -1896,7 +1881,8 @@ def main_with_args(args, results=None):
                         media_added_count += 1
 
                         if shot == ending_plan["last_shot"]:
-                            last_source, last_duration = media_file, duration
+                            last_source = media_file
+                            last_duration = frame_clip.get('ending_source_us', duration) if frame_clip else duration
                         if bounded_retime:
                             logger.info(f"镜头 {shot} 的 {gap / 1e6:.6f} 秒尾差均匀微调速，未添加定格帧")
                         elif frame_clip is None and gap > 0:

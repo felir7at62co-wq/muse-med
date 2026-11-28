@@ -19,6 +19,15 @@ from draft_stage_guard import DraftBuildBusyError
 spec = importlib.util.spec_from_file_location('windows_aa_draft_tests', SCRIPTS / 'windows_aa_draft.py')
 aa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(aa)
+_fixture_spec = importlib.util.spec_from_file_location('windows_aa_font_fixture', Path(__file__).with_name('test_draft_fonts.py'))
+font_fixture = importlib.util.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(font_fixture)
+PRODUCT_FONT = 'Zhuque Fangsong (technical preview)'
+DEFAULT_FONT = 'C:/JianyingPro/Resources/Font/SystemFont/zh-hans.ttf'
+PORTRAIT_VISUAL = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854, 'font_size_px': 46,
+                   'outline_px': 1.25, 'center_y_ratio': 0.736747073, 'max_width_ratio': 0.9}
+LANDSCAPE_VISUAL = {'schema_version': 1, 'reference_width': 854, 'reference_height': 480, 'font_size_px': 23,
+                    'outline_px': 0.625, 'center_y_ratio': 0.86, 'max_width_ratio': 0.9}
 
 
 class AaDraftTests(unittest.TestCase):
@@ -367,10 +376,7 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
             rows.append({'id': identifier, 'type': 'text', 'attributes': {
                              'content': json.dumps({'text': cue['text']}),
                              'font_size': plan['draft_style']['subtitle']['font_size_ui']},
-                         'layout': {'position_x': 0, 'position_y': (
-                             plan['draft_style']['subtitle']['editor_y'] / plan['delivery']['height']
-                             if 'editor_y' in plan['draft_style']['subtitle']
-                             else plan['draft_style']['subtitle']['transform_y'])},
+                         'layout': {'position_x': 0, 'position_y': plan['draft_style']['subtitle']['transform_y']},
                          'timeline': {'start.ms': cue['start_us'] // 1000,
                                       'duration.ms': cue['duration_us'] // 1000}})
         rows.append({'id': 'body-track', 'type': 'track', 'attributes': {'segments': list(body_ids)}})
@@ -399,28 +405,29 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
         with self.assertRaisesRegex(ValueError, 'custom aspect ratio'):
             aa.native_ratio(1000, 1234)
 
-    def test_landscape_uses_size_seven_and_requested_position_even_with_old_project_style(self):
+    def test_landscape_follows_the_product_landscape_visual_or_else_the_project_style(self):
         document = json.loads(self.timeline.read_text())
-        document['delivery']['draft_style'] = {'subtitle': {'font_size_ui': 11, 'transform_y': 0.6}}
+        document['delivery']['draft_style'] = {'subtitle': {'font_size_ui': 13, 'transform_y': 0.6}}
         self.timeline.write_text(json.dumps(document))
         plan, _ = self.plan()
-        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 7)
-        self.assertEqual(plan['draft_style']['subtitle']['editor_y'], -879)
-        with patch.dict(aa.os.environ, {'MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE': '8',
-                                       'MUSE_JIANYING_LANDSCAPE_SUBTITLE_Y': '-700'}):
-            self.assertEqual(aa.resolve_landscape_subtitle_style(), {'font_size_ui': 8, 'editor_y': -700})
-        with patch.dict(aa.os.environ, {'MUSE_JIANYING_LANDSCAPE_SUBTITLE_SIZE': 'NaN'}):
-            with self.assertRaisesRegex(ValueError, 'configuration is invalid'):
-                aa.resolve_landscape_subtitle_style()
-        visual = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854,
-                  'font_size_px': 48, 'outline_px': 2, 'center_y_ratio': 0.736747073,
-                  'max_width_ratio': 0.9}
-        with patch.dict(aa.os.environ, {'MUSE_FORCE_SUBTITLE_VISUAL': '1',
-                                        'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(visual)}):
+        self.assertEqual((plan['draft_style']['subtitle']['font_size_ui'], plan['draft_style']['subtitle']['transform_y']),
+                         (13, 0.6))
+        self.assertNotIn('editor_y', plan['draft_style']['subtitle'])
+        product = {'MUSE_FORCE_SUBTITLE_VISUAL': '1', 'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(PORTRAIT_VISUAL),
+                   'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}
+        with patch.dict(aa.os.environ, product):
             plan, _ = self.plan()
-        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 7)
-        self.assertEqual(plan['draft_style']['subtitle']['editor_y'], -879)
-        self.assertEqual(plan['draft_style']['subtitle']['transform_y'], 0.6)
+        self.assertEqual(plan['draft_style']['subtitle']['font_size_ui'], 13)
+        self.assertFalse(plan['subtitle_font']['required'])
+        with patch.dict(aa.os.environ, {**product, 'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL)}):
+            plan, _ = self.plan()
+        subtitle = plan['draft_style']['subtitle']
+        self.assertEqual((subtitle['font_family'], subtitle['font_size_ui'], subtitle['border_width_ui']),
+                         (PRODUCT_FONT, 5.5, 20))
+        self.assertAlmostEqual(subtitle['transform_y'], 1 - 2 * 0.86)
+        self.assertEqual((subtitle['auto_wrapping'], subtitle['max_line_width']), (False, 0.9))
+        self.assertTrue(plan['subtitle_font']['required'])
+        self.assertEqual(plan['subtitle_font']['requested'], PRODUCT_FONT)
 
     def test_native_readback_rejects_wrong_subtitle_size_or_position(self):
         plan, _ = self.plan()
@@ -428,7 +435,7 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
             result, rows = self.saved(plan)
             cue = next(row for row in rows if row.get('id') == 'subtitle-0')
             if change == 'size':
-                cue['attributes']['font_size'] = 11
+                cue['attributes']['font_size'] = plan['draft_style']['subtitle']['font_size_ui'] + 1
             else:
                 cue['layout']['position_y'] = 0
             result['full'] = rows
@@ -959,6 +966,199 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
                 aa.native_run(['powershell'])
         self.assertEqual(kill.call_args.args[0][-4:], ['/PID', '1042', '/T', '/F'])
         self.assertEqual(process.communicate.call_count, 2)
+
+
+class AaLocalFontTests(unittest.TestCase):
+    """Portrait product drafts bind the bundled font file after the native CLI saves them."""
+
+    draft_id = AaDraftTests.draft_id
+    save_content = AaDraftTests.save_content
+    saved = AaDraftTests.saved
+
+    def setUp(self):
+        AaDraftTests.setUp(self)
+        (self.project / 'project_config.json').write_text(json.dumps({
+            'project_bible': {'visual_medium': 'photorealistic'}}), encoding='utf-8')
+        document = json.loads(self.timeline.read_text())
+        document['delivery'].update(visual_medium='photorealistic', width=1080, height=1920)
+        self.timeline.write_text(json.dumps(document), encoding='utf-8')
+        self.font, self.notice = font_fixture.managed_font(self.root / 'media/fonts', PRODUCT_FONT)
+        visual = {'schema_version': 1, 'reference_width': 480, 'reference_height': 854,
+                  'font_size_px': 46, 'outline_px': 1.25, 'center_y_ratio': 0.736747073,
+                  'max_width_ratio': 0.9, 'font_family': PRODUCT_FONT}
+        environment = patch.dict(aa.os.environ, {
+            'MUSE_FORCE_SUBTITLE_VISUAL': '1', 'MUSE_DEFAULT_SUBTITLE_VISUAL': json.dumps(visual),
+            'MUSE_FONTS_DIR': str(self.root / 'media/fonts'), 'MUSE_JIANYING_POWERSHELL': sys.executable})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.request.update(ending=False)
+
+    def native_save(self, arguments, *, change=None):
+        """Write a readable saved project with editor-default subtitle fonts and a separate AI notice track."""
+        plan = json.loads(Path(arguments[arguments.index('-PlanPath') + 1]).read_text(encoding='utf-8'))
+        output = Path(plan['draft_path'])
+        output.mkdir()
+        content = self.save_content(plan)
+        result, rows = self.saved(plan)
+        texts, segments = [], []
+        for index, cue in enumerate(plan['native_subtitles']):
+            texts.append({'id': f'text-{index}', 'font_path': DEFAULT_FONT, 'font_resource_id': '7290',
+                          'font_name': '系统', 'content': json.dumps({'text': cue['text'], 'styles': [
+                              {'range': [0, len(cue['text'])], 'size': 11,
+                               'font': {'id': '7290', 'path': DEFAULT_FONT}}]}, ensure_ascii=False)})
+            segments.append({'id': f'subtitle-{index}', 'material_id': f'text-{index}',
+                             'target_timerange': {'start': cue['start_us'], 'duration': cue['duration_us']}})
+        notice = {'id': 'notice', 'content': json.dumps({'text': '内容由AI生成', 'styles': [
+            {'range': [0, 6], 'size': 7, 'font': {'id': '7290', 'path': DEFAULT_FONT}}]}, ensure_ascii=False)}
+        content['materials']['texts'] = [*texts, notice]
+        content['tracks'] += [{'type': 'text', 'name': '', 'segments': segments},
+                              {'type': 'text', 'name': '', 'segments': [{
+                                  'id': 'watermark', 'material_id': 'notice',
+                                  'target_timerange': {'start': 0, 'duration': plan['native_duration_us']}}]}]
+        rows.append({'id': 'watermark', 'type': 'text', 'attributes': {
+            'content': json.dumps({'text': '内容由AI生成'}), 'font_size': plan['draft_style']['watermark']['font_size_ui']},
+            'timeline': {'start.ms': 0, 'duration.ms': plan['native_duration_us'] / 1000}})
+        if change is not None:
+            change(content)
+        target = output / 'draft_content.json'
+        target.write_text(json.dumps(content, ensure_ascii=False), encoding='utf-8')
+        self.native_bytes = target.read_bytes()
+        result.update(full=rows, watermark_segment_id='watermark', draft_id=self.draft_id, path=str(output),
+                      runtime={'font_capability': {'status': 'postSaveLocalFile'}})
+        Path(arguments[arguments.index('-ResultPath') + 1]).write_text(json.dumps(result), encoding='utf-8')
+        return SimpleNamespace(returncode=0, stderr='')
+
+    def generate(self, change=None, prefix='AA-FONT-'):
+        with patch.object(aa, 'native_run', side_effect=lambda arguments: self.native_save(arguments, change=change)):
+            return aa.generate_request({**self.request, 'name_prefix': prefix}, str(self.drafts))
+
+    def test_plan_selects_the_manifest_verified_bundled_file(self):
+        plan, _ = aa.prepare_plan(self.request, str(self.drafts))
+        font = plan['subtitle_font']
+        self.assertEqual((font['status'], font['binding'], font['source_path']),
+                         ('localFilePending', 'local_file', str(self.font.resolve())))
+        self.assertFalse(font['delivery_ready'])
+        self.assertEqual(font['warnings'], [])
+        self.assertFalse(any('字体' in warning for warning in plan['warnings']))
+
+    def test_saved_candidate_is_bound_read_back_and_receipted(self):
+        result = self.generate()
+        self.assertTrue(result['success'], result.get('error'))
+        self.assertEqual((result['drafts_created'], result['quality']), (1, 'needs_review'))
+        candidate = result['drafts'][0]
+        font = candidate['subtitle_font']
+        draft = Path(candidate['path'])
+        retained = (draft / 'Resources/fonts/ZhuqueFangsong-Regular.ttf').resolve()
+        self.assertEqual((font['status'], font['delivery_ready'], font['binding_verified']), ('localFileBound', True, True))
+        self.assertEqual(font['path'], retained.as_posix())
+        self.assertEqual(retained.read_bytes(), self.font.read_bytes())
+        self.assertEqual(Path(font['license_path']).read_bytes(), self.notice.read_bytes())
+        self.assertEqual(font['native_patch']['matched_by'], 'segment_id')
+        self.assertEqual(font['native_patch']['material_fields'], ['font_path', 'font_resource_id'])
+        self.assertIn('font_name', font['native_patch']['other_font_fields'])
+        content = json.loads((draft / 'draft_content.json').read_text(encoding='utf-8'))
+        texts = {row['id']: row for row in content['materials']['texts']}
+        for index in range(2):
+            material = texts[f'text-{index}']
+            spans = json.loads(material['content'])['styles']
+            self.assertEqual([span['font'] for span in spans], [{'id': '', 'path': font['path']}])
+            self.assertEqual((material['font_path'], material['font_resource_id'], material['font_name']),
+                             (font['path'], '', '系统'))
+        before = json.loads(self.native_bytes)
+        self.assertEqual(texts['notice'], next(row for row in before['materials']['texts'] if row['id'] == 'notice'))
+        self.assertEqual([track.get('name') for track in content['tracks'] if track['type'] == 'text'], ['', 'AI内容标识'])
+        self.assertEqual(content['materials']['videos'], before['materials']['videos'])
+        self.assertEqual([track for track in content['tracks'] if track['type'] == 'video'],
+                         [track for track in before['tracks'] if track['type'] == 'video'])
+        review_path = Path(candidate['review_path'])
+        review = json.loads(review_path.read_text(encoding='utf-8'))
+        self.assertEqual(review['status'], 'needs_review')
+        self.assertEqual(review['subtitle_font'], font)
+        self.assertEqual(review['runtime']['font_capability']['status'], 'postSaveLocalFile')
+        receipt = json.loads(Path(candidate['episode_source_path']).read_text(encoding='utf-8'))
+        self.assertEqual(receipt['subtitle_font']['status'], 'localFileBound')
+        self.assertEqual(receipt['subtitle_font']['review_sha256'], hashlib.sha256(review_path.read_bytes()).hexdigest())
+        self.assertIn(font['path'], [Path(row['path']).as_posix() for row in receipt['materials']])
+        self.assertIn('muse-review.json', [row['path'] for row in receipt['files']])
+
+    def test_unmatched_native_ids_fall_back_to_cue_text_and_start(self):
+        def rename(content):
+            for track in content['tracks']:
+                for segment in track['segments']:
+                    if segment.get('id', '').startswith('subtitle-'):
+                        segment['id'] = 'native-' + segment['id']
+        result = self.generate(rename)
+        self.assertTrue(result['success'], result.get('error'))
+        self.assertEqual(result['drafts'][0]['subtitle_font']['native_patch']['matched_by'], 'text_and_start')
+
+    def test_unbindable_saved_projects_keep_an_unchanged_repair_candidate(self):
+        def foreign_text(content):
+            rename = content['tracks'][-2]['segments'][0]
+            rename['id'] = 'native-0'
+            material = content['materials']['texts'][0]
+            material['content'] = json.dumps({'text': '别的字', 'styles': [{'range': [0, 3]}]}, ensure_ascii=False)
+
+        def shared_track(content):
+            notice = content['tracks'].pop()
+            content['tracks'][-1]['segments'] += notice['segments']
+
+        def no_styles(content):
+            content['materials']['texts'][0]['content'] = json.dumps({'text': '程昭宁', 'styles': []}, ensure_ascii=False)
+
+        def extra_text(content):
+            content['tracks'][-1]['segments'].append({'id': 'stray', 'material_id': 'notice',
+                                                      'target_timerange': {'start': 0, 'duration': 1}})
+        for name, change, status in (('opaque', 'opaque', 'savedContentOpaque'), ('foreign', foreign_text, 'bindingFailed'),
+                                     ('shared', shared_track, 'bindingFailed'), ('styles', no_styles, 'bindingFailed'),
+                                     ('extra', extra_text, 'bindingFailed')):
+            with self.subTest(name=name):
+                prefix = f'AA-{name}-'
+                result = self.generate_opaque(prefix) if change == 'opaque' else self.generate(change, prefix)
+                candidate = result['drafts'][0]
+                self.assertFalse(result['success'])
+                self.assertEqual((result['drafts_created'], result['quality']), (0, 'needs_repair'))
+                self.assertTrue(candidate['saved'])
+                self.assertIn(candidate['path'], result['error'])
+                self.assertEqual(candidate['subtitle_font']['status'], status)
+                self.assertFalse(candidate['subtitle_font']['delivery_ready'])
+                self.assertEqual((Path(candidate['path']) / 'draft_content.json').read_bytes(), self.native_bytes)
+                review = json.loads(Path(candidate['review_path']).read_text(encoding='utf-8'))
+                self.assertEqual((review['status'], review['subtitle_font']['status']), ('needs_repair', status))
+                self.assertTrue(any('禁止交付' in warning for warning in candidate['warnings']))
+
+    def generate_opaque(self, prefix):
+        def save(arguments):
+            completed = self.native_save(arguments)
+            plan = json.loads(Path(arguments[arguments.index('-PlanPath') + 1]).read_text(encoding='utf-8'))
+            target = Path(plan['draft_path']) / 'draft_content.json'
+            target.write_bytes(b'opaque native format')
+            self.native_bytes = target.read_bytes()
+            return completed
+        with patch.object(aa, 'native_run', side_effect=save):
+            return aa.generate_request({**self.request, 'name_prefix': prefix}, str(self.drafts))
+
+    def test_missing_bundled_family_stays_unsupported(self):
+        font_fixture.managed_font(self.root / 'media/fonts', 'Another Family')
+        plan, _ = aa.prepare_plan(self.request, str(self.drafts))
+        self.assertEqual(plan['subtitle_font']['status'], 'backendUnsupported')
+        self.assertNotIn('binding', plan['subtitle_font'])
+        self.assertTrue(any('随包字体目录' in warning for warning in plan['warnings']))
+
+    def test_landscape_product_draft_is_bound_at_the_landscape_position(self):
+        document = json.loads(self.timeline.read_text())
+        document['delivery'].update(width=1920, height=1080, draft_style={'subtitle': {'font_size_ui': 7}})
+        self.timeline.write_text(json.dumps(document), encoding='utf-8')
+        with patch.dict(aa.os.environ, {'MUSE_LANDSCAPE_SUBTITLE_VISUAL': json.dumps(LANDSCAPE_VISUAL),
+                                       'MUSE_SUBTITLE_FONT_FAMILY': PRODUCT_FONT}):
+            result = self.generate(prefix='AA-LANDSCAPE-')
+        self.assertTrue(result['success'], result.get('error'))
+        candidate = result['drafts'][0]
+        self.assertEqual(candidate['subtitle_font']['status'], 'localFileBound')
+        review = json.loads(Path(candidate['review_path']).read_text(encoding='utf-8'))
+        subtitle = review['draft_style']['subtitle']
+        self.assertEqual((subtitle['font_size_ui'], subtitle['font_family']), (5.5, PRODUCT_FONT))
+        self.assertAlmostEqual((1 - subtitle['transform_y']) / 2, 0.86)
+        self.assertNotIn('editor_y', subtitle)
 
 
 if __name__ == '__main__':

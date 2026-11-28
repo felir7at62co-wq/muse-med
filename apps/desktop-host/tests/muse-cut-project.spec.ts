@@ -1,10 +1,10 @@
 /** What the edit card reads of a short-drama project. */
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { MediaRunError } from '../src/muse-cut-run.ts'
-import { addVersion, clipsOf, cutDirectory, ensureSource, listEpisodes, parseSrt, readVersions, shotsOf, shotVideos, type RunFfmpeg } from '../src/muse-cut-project.ts'
+import { addVersion, clipsOf, concatInstruction, cutDirectory, ensureSource, listEpisodes, parseSrt, readVersions, shotsOf, shotVideos, type RunFfmpeg } from '../src/muse-cut-project.ts'
 
 /** A folder of the test's own for what ffmpeg writes first, outside the project as the host's is. */
 const privateBase = await mkdtemp(join(tmpdir(), 'muse-cut-staging-'))
@@ -106,6 +106,25 @@ it('finds a shot video in the sources manifest when it was not copied into video
   await expect(shotVideos(root, 6, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/不是项目里的视频文件/)
 })
 
+it('lists an episode whose shot video name holds a line break as not ready, rather than joining it', async () => {
+  const root = await project()
+  const calls: string[][] = []
+  // The manifest names a file whose name would add an instruction of its own to the join list; the copied shot videos are gone, so
+  // the manifest is what the episode reads.
+  await rm(join(root, 'video', '01', 'shot_001.mp4'))
+  await rm(join(root, 'video', '01', 'shot_002.mp4'))
+  await writeFile(join(root, 'editing', '01-sources.json'), JSON.stringify({ shots: [
+    { shot: 1, video: 'media/take\nA.mp4' },
+    { shot: 2, video: 'media/take\nA.mp4' },
+  ] }))
+  await mkdir(join(root, 'media'), { recursive: true })
+  await writeFile(join(root, 'media', 'take\nA.mp4'), 'x')
+  const episodes = await listEpisodes(root, maker(async (args) => { calls.push([...args]) }))
+  expect(episodes[0]?.state).toBe('make')
+  expect(episodes[0]?.problem).toMatch(/换行或 NUL/u)
+  expect(calls).toHaveLength(0)
+})
+
 it('writes only below links it has checked: a folder or a file that is a link is not written through', async () => {
   const root = await project()
   const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
@@ -161,6 +180,19 @@ it('joins by copying, codes again when a copy fails, escapes quotes in the list,
   await ensureSource(root, 1, videos, maker(async (args) => { seen.push([...args]); await writeFile(args.at(-1) ?? '', 'again') }))
   expect(await readFile(target, 'utf8')).toBe('again')
   expect((await stat(target)).isFile()).toBe(true)
+})
+
+it('refuses a shot video whose name holds a line break, rather than let the list gain an instruction of its own', async () => {
+  expect(concatInstruction('/p/video/01/shot_001.mp4')).toBe("file '/p/video/01/shot_001.mp4'")
+  for (const path of ['/p/a\nb.mp4', '/p/a\rb.mp4', '/p/a\0b.mp4', "/p/ok.mp4\nfile '/etc/hosts'"]) {
+    expect(() => concatInstruction(path), JSON.stringify(path)).toThrow(/换行或 NUL/u)
+  }
+  const root = await project()
+  const runs: string[][] = []
+  const bad = join(root, 'video', '01', "shot\nfile '/etc/hosts'.mp4")
+  await expect(ensureSource(root, 1, [bad], maker(async (args) => { runs.push([...args]) }))).rejects.toThrow(/换行或 NUL/u)
+  expect(runs).toHaveLength(0)
+  expect(await lstat(join(cutDirectory(root, 1), 'source.mp4')).then(() => true, () => false)).toBe(false)
 })
 
 it('does not code the picture again when the copy was stopped or ran out of time', async () => {

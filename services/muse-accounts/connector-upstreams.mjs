@@ -107,7 +107,8 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
    const result=await call(bases['drama-shell']+'/dramas/'+encodeURIComponent(dramaId)+'/files',{token,signal});
    const files=Array.isArray(result.value)?result.value:Array.isArray(result.value?.items)?result.value.items:[];
    const items=files.filter(file=>file?.resource_type==='script').slice(0,2000).map(file=>({
-    id:Number.isSafeInteger(file?.id)&&file.id>=0?file.id:text(file?.id,64),name:text(file?.file_name,300),bytes:count(file?.file_size),episode:Number.isSafeInteger(file?.episode_no)?file.episode_no:null}));
+    id:Number.isSafeInteger(file?.id)&&file.id>=0?file.id:text(file?.id,64),name:text(file?.file_name,300),bytes:count(file?.file_size),episode:Number.isSafeInteger(file?.episode_no)?file.episode_no:null,
+    md5:optionalText(file?.file_md5,64)}));
    return {value:{items},bytes:result.bytes};
   },
   async fileUrl(token,fileId,{signal}={}){
@@ -127,8 +128,9 @@ export function createConnectorUpstreams({bases:given,nexusBase,shellBase,timeou
  const at=drama=>bases['drama-shell']+'/dramas/'+encodeURIComponent(drama);
  const post=(url,token,body)=>call(url,{token,method:'POST',body});
  const shellWrite={
+  // 剧壳's own front end reads `username`, `role` and `team` here; the person's group is not part of this answer.
   async me(token){const result=await call(bases['drama-shell']+'/auth/me',{token});const v=result.value;
-   return {value:{name:optionalText(v?.username??v?.nickname??v?.name,100),group:groupOf(v?.group??v?.owner_group??v?.team)??optionalText(v?.group_name,200)},bytes:result.bytes};},
+   return {value:{name:optionalText(v?.username??v?.nickname??v?.name,100),role:optionalText(v?.role,40),team:optionalText(v?.team,100)},bytes:result.bytes};},
   async create(token,body){const result=await post(bases['drama-shell']+'/dramas',token,body);return {value:dramaOf(result.value),bytes:result.bytes};},
   async drama(token,drama){const result=await call(at(drama),{token});return {value:dramaOf(result.value),bytes:result.bytes};},
   async files(token,drama){const result=await call(at(drama)+'/files',{token});const list=Array.isArray(result.value)?result.value:Array.isArray(result.value?.items)?result.value.items:[];

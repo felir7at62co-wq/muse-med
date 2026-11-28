@@ -22,6 +22,8 @@ import { registerDouyinSearchRoutes } from './douyin-search-routes.ts';
 import { registerDouyinDownloadRoutes } from './douyin-download-routes.ts';
 import type { DouyinDownloadManager } from './douyin-downloads.ts';
 import type { DouyinSearchBudget, DouyinSearchService } from './douyin-search.ts';
+import type { DouyinIdentityStore, DtkAdminClient } from './douyin-identities.ts';
+import { registerDouyinIdentityRoutes } from './douyin-identity-routes.ts';
 import { DouyinCollectionError } from './collectors/douyin.ts';
 import type { DiscoveryManager } from './discovery/manager.ts';
 import type { MetricRefresher } from './metrics/refresher.ts';
@@ -67,7 +69,7 @@ const DESKTOP_DATA_PREFIX = '/api/muse-client/data/';
 /** Carries a one-time ticket naming the member verified for a desktop request; it outlives the body-limit's request copy. */
 const DESKTOP_MEMBER_HEADER = 'x-muse-data-desktop-member';
 const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
-  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|works|facets|hits\/board|lvpaopao\/status)$/ },
+  { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status)$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
@@ -110,6 +112,8 @@ export function createApp(options: {
   douyinSearch?: Pick<DouyinSearchService, 'searchPosts' | 'searchAccounts' | 'mixPosts'>;
   /** The shared Douyin search budget, shown and changed on the administrator page; absent answers 503. */
   douyinSearchAdmin?: Pick<DouyinSearchBudget, 'state' | 'configure'>;
+  /** The one managed Douyin search account and, when a DTK administrator credential is configured, its DTK administration. */
+  douyinIdentity?: { store: DouyinIdentityStore; admin?: Pick<DtkAdminClient, 'import' | 'check' | 'delete'>; pauseMs: number };
   /** Member Douyin → TOS downloads; absent answers 503. */
   douyinDownloads?: Pick<DouyinDownloadManager, 'status' | 'list' | 'requestPost' | 'requestMix' | 'link' | 'get'>;
   /** Why Douyin downloads are off, shown to members, when `douyinDownloads` is absent. */
@@ -294,6 +298,15 @@ export function createApp(options: {
     if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
     return c.json(await withScripts(view, options.scripts));
   });
+  app.get('/api/boards/themes', async c => {
+    const query = z.object({ platform: platformSchema, origin: z.enum(['live', 'demo']).default('live'), board: z.string().max(200).optional(),
+      windowDays: z.coerce.number().int().min(1).max(90).default(30) }).strict().parse(c.req.query());
+    const board = query.board ?? (await boardDirectory(options.repository, query.platform, query.origin)).defaultBoard;
+    if (!board) return c.json({ error: '该平台还没有榜单' }, 404);
+    const view = await options.repository.themes({ platform: query.platform, board, origin: query.origin, windowDays: query.windowDays });
+    if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
+    return c.json(view);
+  });
   app.get('/api/boards/compare', async c => {
     const query = boardScopeSchema.extend({ from: batchTime, to: batchTime }).strict()
       .refine(value => Date.parse(value.from) < Date.parse(value.to)).parse(c.req.query());
@@ -363,7 +376,7 @@ export function createApp(options: {
     if ((await identity(c.req.raw))?.role !== 'admin') return c.json({ error: '只有管理员可以修改抖音搜索' }, 403);
     if (!options.douyinSearchAdmin) return c.json({ error: '抖音搜索服务未配置' }, 503);
     const change = z.object({ perHour: z.number().int().min(1).max(600).optional(), perDay: z.number().int().min(1).max(10_000).optional(),
-      stopped: z.boolean().optional(), resume: z.literal(true).optional() }).strict().parse(await c.req.json());
+      stopped: z.boolean().optional() }).strict().parse(await c.req.json());
     if ((change.perDay ?? options.douyinSearchAdmin.state().perDay) < (change.perHour ?? options.douyinSearchAdmin.state().perHour)) return c.json({ error: '每天上限不能小于每小时上限' }, 400);
     return c.json(await options.douyinSearchAdmin.configure(change));
   });
@@ -415,6 +428,10 @@ export function createApp(options: {
     await next();
   });
   registerDouyinSourceRoutes(app, { store: options.douyinSources ?? new DouyinSourceStore(options.repository.database), identity });
+  if (options.douyinIdentity) {
+    registerDouyinIdentityRoutes(app, { store: options.douyinIdentity.store, ...(options.douyinIdentity.admin ? { admin: options.douyinIdentity.admin } : {}),
+      identity, pauseMs: options.douyinIdentity.pauseMs });
+  }
   app.get('/api/export', async c => {
     const query: CatalogQuery = querySchema.parse(c.req.query());
     // Bounded to 10,000 rows; pagination controls from a table do not truncate an export silently.
@@ -433,7 +450,8 @@ export function createApp(options: {
   if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, ...(options.service ? { service: options.service } : {}) });
   if (options.novels) registerNovelRoutes(app, { ...options.novels, identity, getWork: id => options.repository.getWork(id) });
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
-  registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity });
+  registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
+    ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}) });
   registerDouyinDownloadRoutes(app, { manager: options.douyinDownloads, identity, service: Boolean(options.service),
     ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}), ...(options.douyinDownloadsUnavailable ? { unavailable: options.douyinDownloadsUnavailable } : {}) });
   app.all('/api/*', c => c.json({ error: '接口不存在' }, 404));

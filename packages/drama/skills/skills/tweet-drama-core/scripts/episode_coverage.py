@@ -32,6 +32,10 @@ SHOT_MARKER = re.compile(r"^【镜头(\d+)】[ \t]*$", re.MULTILINE)
 SHOT_SPEECH = re.compile(r"^(台词|画外音|画外声|心声|旁白|解说|VO|OS|dialogue)[：:][ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 SOURCE_PREFIX = re.compile(r"^([^：:]{1,30})[：:]\s*(.+)$")
 EPISODE_HEADER = re.compile(r"^\s*(?:第\s*(\d+)\s*[集话回章]|(?:EP|EPISODE)\s*[._-]?\s*(\d+)\b)", re.IGNORECASE)
+SCENE_HEADING = re.compile(r"^(?:场|景)\s*[：:]")
+SCENE_NUMBER = re.compile(r"^\s*(?:第\s*\d{1,4}\s*场|\d{1,4}\s*[-－]\s*\d{1,3}|\d{1,3})(?![0-9])")
+DAY_NIGHT_LAYOUT = re.compile(r"(?:日|夜)\s*[/、，,\-－]?\s*(?:内|外)|(?:内|外)\s*[/、，,\-－]?\s*(?:日|夜)")
+SUBTITLE_HEADING = re.compile(r"^字幕\s*[：:]")
 AMBIGUOUS_ANNOTATION = re.compile(
     r"(?<![A-Za-z])(?:OS|VO)(?![A-Za-z])|画外|心声|旁白|独白|配音|变声|少年|青年|中年|老年|幼年|童年|成年|年前|年后"
     r"|分身|替身|冒充|假扮|伪装|代说|代言|附身|幻影|前世|今生|回忆|声线|身份|分饰|饰演"
@@ -101,7 +105,7 @@ PAIRED_PHYSICAL_ACTION = re.compile(
     r'''[^：:，,。.!！?？；;“”‘’"'「」『』\n]+)[。.!]?$'''
 )
 PHYSICAL_TRANSMISSION = re.compile(r"转告|通知|示意|交代|请求|命令|要求|提醒|解释|重复|表示|话|并|随后|接着|然后|同时")
-SKIP_SPEAKER = {"场景", "时间", "地点", "镜头", "画面", "动作", "人物", "状态", "环境", "转场", "备注", "说明"}
+SKIP_SPEAKER = {"场", "景", "字幕", "场景", "时间", "地点", "镜头", "画面", "动作", "人物", "状态", "环境", "转场", "备注", "说明"}
 PARSER_REPAIR_HINT = "识别能力缺口应保留原文并修复解析器；不改原文凑格式，不以人工备注代替accept/gate，不提供‘先跳过门禁’选项。pending期间不进行收费提交。"
 
 
@@ -254,6 +258,8 @@ def _source_identity(prefix: str, characters: set[str]) -> tuple[str, str] | Non
 def _source_speech(line: str, characters: set[str]) -> tuple[str, str, str] | None:
     """Recognize source speech without inferring an undeclared annotated identity.
 
+    A plain dialogue prefix must resolve to an established roster identity; an
+    explicit OS/VO, 旁白, 解说 or 心声 marker supplies its own voice kind.
     Generic offscreen speech lacks OS/VO evidence for full coverage acceptance.
     Unsupported source speech layouts require review rather than a machine pass.
     """
@@ -279,14 +285,14 @@ def _source_speech(line: str, characters: set[str]) -> tuple[str, str, str] | No
         if inner is None:
             return None
         identity = _source_identity(inner.group(1).strip(), characters)
-        if identity is None or identity[0] != "dialogue":
+        if identity is None or identity[0] != "dialogue" or characters and identity[1] not in characters:
             return None
         return prefix.lower(), identity[1], inner.group(2).strip()
     identity = _source_identity(prefix, characters)
     if identity is None:
         return None
     kind, speaker = identity
-    if not speaker or not text:
+    if not speaker or not text or kind == "dialogue" and speaker not in characters:
         return None
     return kind, speaker, text
 
@@ -298,6 +304,12 @@ def _non_speech_kind(line: str) -> str | None:
         return "heading"
     if EPISODE_HEADER.fullmatch(stripped) or re.fullmatch(r"(?:第\s*\d+\s*集|EP\s*\d+)[：:].+", stripped, re.IGNORECASE):
         return "heading"
+    scene = SCENE_HEADING.match(stripped)
+    if scene is not None and (SCENE_NUMBER.match(stripped[scene.end():])
+                              or DAY_NIGHT_LAYOUT.search(stripped[scene.end():])):
+        return "scene"
+    if SUBTITLE_HEADING.match(stripped):
+        return "scene"
     if re.match(r"^[0-9]{1,4}[-－]\d{1,3}(?:\s|$)", stripped) or CAST_PREFIX.fullmatch(stripped) or re.match(r"^(?:场景|场次|地点|时间|环境)\s*[：:]", stripped):
         return "scene"
     if stripped.startswith(("△", "▲")) or re.match(r"^(?:动作|画面)[：:]", stripped):
@@ -326,15 +338,19 @@ def _non_speech_kind(line: str) -> str | None:
 
 
 def _direction_speaker(line: str, characters: set[str]) -> str | None:
-    """Read a terminal delivery cue with an explicit subject and no spoken payload."""
+    """Read a terminal delivery cue in the last clause with no spoken payload.
+
+    Semicolons separate clauses, so only the last clause may name the speaker
+    and carry the cue; any earlier clause with a speech hint stays pending.
+    """
     direction = re.fullmatch(r"(?:[△▲]\s*|(?:动作|画面)[：:]\s*)([^：:“”‘’\"'「」『』]+)", line.strip())
     if direction is None:
         return None
     body = SILENT_IDIOM.sub("", direction.group(1))
     if AMBIGUOUS_ANNOTATION.search(body) or re.search(r"[（）()]", body):
         return None
-    sentences = re.split(r"[。.!！?？]", body.rstrip("。.!！?？"))
-    sentence = sentences[-1]
+    sentences = re.split(r"[。.!！?？；;]", body.rstrip("。.!！?？；;"))
+    sentence = sentences[-1].strip()
     names = sorted((name for name in characters if name), key=len, reverse=True)
     speaker = next((name for name in names if sentence.startswith(name)), None)
     if speaker is None:
@@ -1046,7 +1062,10 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
     This supports ordinary screenplay performance annotations for characters
     explicitly listed in the source. Unknown source layouts require review.
     Punctuation and whitespace do not distinguish text; characters, speaker and
-    dialogue versus offscreen speech do. Full OS/VO and action coverage remains
+    dialogue versus offscreen speech do. failure_scope separates resolved
+    dialogue additions, omissions and rewrites (dialogue, failed) from
+    unresolved source rows (parse, pending, listed in parse_gaps); none
+    accompanies a passing result. Full OS/VO and action coverage remains
     owned by audit/accept/gate and their explicit source maps.
     """
     project = Path(project).resolve()
@@ -1066,11 +1085,11 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
         raise ValueError("原文集号与预检集号不一致")
     names = _source_characters(source)
     expected, actual = [], []
-    pending, source_rows = [], []
+    parse_gaps, source_rows = [], []
     for row in classify_source_lines(source):
         number, stripped, kind = row["source_line"], row["source_text"].strip(), row["kind"]
         if kind is None:
-            pending.append({"line": number, "text": stripped, "reason": row["reason"]})
+            parse_gaps.append({"line": number, "text": stripped, "reason": row["reason"]})
         if "speech_text" not in row:
             continue
         speaker, spoken = row["speaker"], row["speech_text"]
@@ -1090,13 +1109,16 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
                             "shots": "".join(t[2] for t in actual[start:end]),
                             "source_speaker": expected[left][0] if left < right else None,
                             "shot_speaker": actual[start][0] if start < end else None})
-    return {"status": "failed" if changes else "pending" if pending else "passed", "episode": ep,
+    failure_scope = "dialogue" if changes else "parse" if parse_gaps else "none"
+    status = "failed" if changes else "pending" if parse_gaps else "passed"
+    return {"status": status, "failure_scope": failure_scope, "episode": ep,
             "check": "ordered_speech_only", "source": str(source_path), "script": str(shot_path),
             "source_sha256": _content_sha(source), "script_sha256": _content_sha(authored),
-            "source_speech": source_rows, "changes": changes, "pending": pending,
+            "source_speech": source_rows, "changes": changes,
+            "pending": parse_gaps, "parse_gaps": parse_gaps,
             "coverage_acceptance": False,
-            "next": "缺词、增词、换说话人或发声方式变化先修正；本检查不签发动作覆盖或成片验收，不能替代accept/gate、实际看图和逐句听校。"
-                    + (PARSER_REPAIR_HINT if pending else "")}
+            "next": "缺词、增词、换说话人或发声方式变化先修正；parse_gaps只表示来源表达尚未识别，须保留原文核对。本检查不签发动作覆盖或成片验收，不能替代accept/gate、实际看图和逐句听校。"
+                    + (PARSER_REPAIR_HINT if parse_gaps else "")}
 
 
 def main() -> int:

@@ -9,13 +9,14 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
-import { finishAudioTranscription, probeMediaDuration, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult } from '../src/runner.ts'
+import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
   startAudioTranscription: vi.fn(async () => ({ status: 'processing', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
   startAudioTranscriptionBatch: vi.fn(async () => ({ items: [{ input: 'ep1.mp4', status: 'processing', receipt: 'project/transcript/jobs/ep1-v1.json', job_id: 'job' }] })),
   probeMediaDuration: vi.fn(async () => 30),
   finishAudioTranscription: vi.fn(async () => ({ status: 'complete', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
+  refreshAudioTranscriptions: vi.fn(async () => ({ items: [] })),
 }))
 
 type Agent = NonNullable<Parameters<typeof executeModelToolFixture>[1]['agent']>
@@ -226,4 +227,32 @@ it('rejects incomplete and unsupported tool JSON before starting or querying a j
     { method: 'unknown', project: 'project', input: 'source.mp4' }]) expect((await call(args)).isError).toBe(true)
   expect(startAudioTranscription).not.toHaveBeenCalled()
   expect(finishAudioTranscription).not.toHaveBeenCalled()
+})
+
+it('refreshes a list of receipts in one read-only call and summarizes it', async () => {
+  const { call } = await fixture()
+  const refreshed: AudioRefreshResult = { items: [
+    { receipt: 'project/transcript/jobs/ep1-v1.json', job_id: 'a', status: 'complete',
+      output_txt: 'project/transcript/raw/ep1-v1.txt' },
+    { receipt: 'project/transcript/jobs/ep2-v1.json', job_id: 'b', status: 'processing' },
+    { receipt: 'project/transcript/jobs/ap-v1.json', error: 'no such file' },
+  ] }
+  vi.mocked(refreshAudioTranscriptions).mockResolvedValueOnce(refreshed)
+  const result = await call({ method: 'refresh', project: 'project', receipts: refreshed.items.map(item => item.receipt) })
+  expect(result.isError).toBe(false)
+  expect(refreshAudioTranscriptions).toHaveBeenCalledWith(resolve('/workspace', 'project'),
+    refreshed.items.map(item => item.receipt), expect.anything(), expect.anything(), expect.anything())
+  expect(result.value).toEqual({ refreshed: 3, items: refreshed.items })
+  expect(result.content).toEqual([
+    { type: 'text', text: '刷新 3 张收据：完成 1、无语音 0、失败或出错 1，其余仍在处理。' },
+    { type: 'text', text: JSON.stringify({ refreshed: 3, items: refreshed.items }) },
+  ])
+})
+
+it('refuses a refresh without receipts before querying anything', async () => {
+  const { call } = await fixture()
+  for (const args of [{ method: 'refresh', project: 'project' }, { method: 'refresh', project: 'project', receipts: [] }]) {
+    expect((await call(args)).isError).toBe(true)
+  }
+  expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
 })

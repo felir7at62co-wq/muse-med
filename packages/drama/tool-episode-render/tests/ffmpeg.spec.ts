@@ -13,6 +13,7 @@ import {
   createSpawnChannel,
   describeCommand,
   exitCodeOf,
+  concatLineOf,
   filterPathValue,
   firstStreamOfType,
   frameRateOf,
@@ -257,6 +258,20 @@ describe('frameRateOf', () => {
 })
 
 const haveFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0
+
+describe('concatLineOf', () => {
+  it('writes one instruction with forward slashes and an escaped quote', () => {
+    expect(concatLineOf('/w/ep 01/a.mp4')).toBe("file '/w/ep 01/a.mp4'")
+    expect(concatLineOf('C:\\shots\\a.mp4')).toBe("file 'C:/shots/a.mp4'")
+    expect(concatLineOf("/w/Tom's drama/a.mp4")).toBe(String.raw`file '/w/Tom'\''s drama/a.mp4'`)
+  })
+
+  it('refuses a path whose line break would add an instruction of its own, or a NUL that ends the text early', () => {
+    for (const path of ['/w/a\nb.mp4', '/w/a\rb.mp4', '/w/a\0b.mp4', "/w/ok.mp4\nfile '/etc/hosts'"]) {
+      expect(() => concatLineOf(path), JSON.stringify(path)).toThrow(/line break or NUL/u)
+    }
+  })
+})
 
 describe('filterPathValue', () => {
   it('quotes a Windows path with forward slashes and an escaped drive colon', () => {

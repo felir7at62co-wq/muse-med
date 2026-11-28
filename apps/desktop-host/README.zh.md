@@ -54,7 +54,7 @@ Desktop 默认组合包在用户配置补丁之前注册[短剧设置](../../pac
 <a id="compaction-defaults"></a>
 短剧交付按项目明确类型和已准备画布执行；选择方式与旧项目行为见[项目圣经](../../packages/drama/drama-settings/README.zh.md)。
 
-编辑与创作策略在 `present`、`send_file`、`dsh_im_return_file` 交付前检查原生工具已登记的单集输出，以及已绑定短剧项目的 `exports`、`export`、`final`、`01_可交付视频` 或 `00-交付上传` 位置中的视频。交付须有当前 `stage_delivery` 候选及已绑定的源片复验证据，渲染、字幕、时间线、选源与原草稿配对证据须一致。依据已绑定时间线判为竖屏的成片还须有产品字幕配置及实际朱雀字族测量；横屏和方形保留原字体规则。视频输入变化后需重建并重新归档。后续编辑原生草稿不使 MP4 失效，也不证明编辑草稿仍与其一致。状态保持 `candidate`，不保证内容质量或剪映显示；普通文件和原始视频包附件保持原行为。任意 shell 复制与 Markdown 链接不受这些检查约束；项目 JSON 回执用于一致性核对，并非防篡改签名。创作模式保留原 `video_inspect` 抽样，新增 `video_source_review` 完成源片观察。见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/short-drama-file-delivery/guide.zh.md)。
+编辑与创作策略在 `present`、`send_file`、`dsh_im_return_file` 交付前检查原生工具已登记的单集输出，以及已绑定短剧项目的 `exports`、`export`、`final`、`01_可交付视频` 或 `00-交付上传` 位置中的视频。交付须有当前 `stage_delivery` 候选及已绑定的源片复验证据，渲染、字幕、时间线、选源与原草稿配对证据须一致。依据已绑定时间线判为竖屏和横屏的成片还须有对应画幅的产品字幕配置、实际朱雀字族测量和原始草稿的字体证据；方形保留原字体规则。视频输入变化后需重建并重新归档。后续编辑原生草稿不使 MP4 失效，也不证明编辑草稿仍与其一致。状态保持 `candidate`，不保证内容质量或剪映显示；普通文件和原始视频包附件保持原行为。任意 shell 复制与 Markdown 链接不受这些检查约束；项目 JSON 回执用于一致性核对，并非防篡改签名。创作模式保留原 `video_inspect` 抽样，新增 `video_source_review` 完成源片观察。见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/short-drama-file-delivery/guide.zh.md)。
 
 最终交付还会对照实际发起会话，复核归档时的[单集内容证据](../../packages/drama/tool-episode-render/README.zh.md)。物理逻辑与连续性判断需要当前分包及成片的实际观察记录；试听需要对该确切成片提问后的真实回答。缺失、过期或仍有疑点的证据阻止交付。这些检查不会自动提问、保证感知判断质量或停止其他无关工作。
 
@@ -233,7 +233,9 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 
 严格受管交付识别依赖约定的标记和目录；未标记项目，或移出范围且没有记录的文档，无法被识别为视频转剧本。文件系统权限仍可编辑项目与校验文件；这些是一致性记录，不是签名授权。直接文件链接和外部应用不调用 `present`。Agent 仍负责已整理清单之外的画面完整性与含义。建议型采用及交付检查不能证明抽样找到了全部事件，也不能证明创作审校通过。
 
-`jianying_draft` 通过受管子进程调用内置生成器，输入为有大小限制的单集 JSON 请求和已有剪映草稿根目录。Windows 请求指定 `audio_mode: "embedded"` 时选择随包 aa剪映适配器，保留视频原声，BGM 独立；仅 `9:16` 添加片尾，`16:9` 在正文结束。未声明模式或显式使用 `"independent"` 时沿用 pyJianYingDraft，Mac 的 embedded 请求明确报错。Windows 适配器探测已安装 CLI，不用 FFmpeg 渲染替代原生草稿创建。可选 `windowsPowerShellPath`、`windowsCliPath`、`windowsHostPath`、`ffmpegPath` 和 `ffprobePath` 配置已有部署可执行文件。`windowsLandscapeSubtitleSize` 和 `windowsLandscapeSubtitleY` 可覆盖 Windows 16:9 默认字号 7 与剪映界面 Y -879。完成、失败和取消均等待进程退出。启动失败未返回 JSON 时保留受限长度的进程诊断。字幕、配乐和轨道质量疑点通过 `warnings` 与逐稿 `review_path` 返回；技术失败仍拒绝。保存回读不代表原生编辑器打开、播放或声音已验收。
+`jianying_draft` 通过受管子进程调用内置生成器，输入为有大小限制的单集 JSON 请求和已有剪映草稿根目录。Windows 请求指定 `audio_mode: "embedded"` 时选择随包 aa剪映适配器，保留视频原声，BGM 独立；仅 `9:16` 添加片尾，`16:9` 在正文结束。未声明模式或显式使用 `"independent"` 时沿用 pyJianYingDraft，Mac 的 embedded 请求明确报错。Windows 适配器探测已安装 CLI，不用 FFmpeg 渲染替代原生草稿创建。可选 `windowsPowerShellPath`、`windowsCliPath`、`windowsHostPath`、`ffmpegPath` 和 `ffprobePath` 配置已有部署可执行文件。横屏草稿在两个后端都使用产品横屏视觉，不再有只属于 Windows 的横屏字号或位置。完成、失败和取消均等待进程退出。启动失败未返回 JSON 时保留受限长度的进程诊断。字幕、配乐和轨道质量疑点通过 `warnings` 与逐稿 `review_path` 返回；技术失败仍拒绝。保存回读不代表原生编辑器打开、播放或声音已验收。
+
+Windows 保存位置如果与剪映专业版明确配置的 `currentCustomDraftPath` 不同，单集和批量结果都会返回 `draft_library.status: different_root`、两处根目录和提醒，保留候选与剪映设置。要另存到草稿箱，使用 `drama_draft_dir` 保存已确认的根目录，再用唯一新名称生成。
 
 批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取当前已审核选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。
 
@@ -247,6 +249,8 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 ## 剪辑卡片
 
 Office 组合还注册剪辑卡片。`muse_cut_card` 在聊天里显示短剧项目已做好的集数，`muse_cut_export` 把卡片里剪好的一集导出成视频，`muse_cut_version` 登记重新生成的片段。卡片把剪辑保存到 `exports/cut/epNN/cut.json` 并带版本号，旧卡片不能覆盖较新的剪辑；在同一张卡片里重新打开一集，从这张卡片最后一次的编辑开始。重新生成按整个片段的长度请求。新视频让每个片段保持它在整集时间轴上的位置，并按实际长度放入。
+
+卡片在自己的预览里播放剪辑。它的导出菜单导出视频，或者按保存的剪辑出剪映草稿；出草稿用和 `jianying_draft` 相同的设置，由 Office 组合以 `draft` 传入。出草稿需要剧集设置里的剪映草稿文件夹；没有设置时卡片会说明。导出之后，在能打开文件的电脑上，卡片提供打开视频，以及在文件管理器里显示视频或草稿文件夹。它不打开别的东西：只打开 `exports/cut` 下某一集的 `epNN-cut.mp4`，或所选草稿文件夹里的文件夹。
 
 ffmpeg 在 Host 里处理 Bot 能改动的文件。它只从磁盘读取 mp4 和 mov 文件，从不在 Bot 可写的文件夹里写入。它写在 `stagingDirectory`（默认是 harness 缓存文件夹里的 `muse-cut`）下新建的文件夹里，再由 Host 把做好的文件移进项目；目标位置若是链接，会被替换而不会被跟随。`stagingDirectory` 位于会话工作区内时会被拒绝。缩略图条和声音峰值取自 ffmpeg 的标准输出。`exportTimeoutMs`（30 分钟）、`joinTimeoutMs`（10 分钟）和 `previewTimeoutMs`（2 分钟）限制每次运行的时长。卸载插件会停下所有运行，等每个进程都退出后才返回。导出的每一段都保持计划的长度：视频比片段短时停在最后一帧，导出结果会注明。没有 libass 的 ffmpeg 导出时不烧字幕，并会说明。
 

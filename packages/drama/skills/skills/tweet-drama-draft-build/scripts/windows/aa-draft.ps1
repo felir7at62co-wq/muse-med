@@ -133,9 +133,7 @@ function Style-Text([string] $Id, [object] $Style, [switch] $Watermark) {
   else { $args += @('--outline-color','#000000','--outline-width',(Format-Number ($Style.border_width_ui * 0.002))) }
   Invoke-Step 'text-style' $args | Out-Null
   $x = if ($Watermark) { '0.7' } else { '0' }
-  $y = if ($Watermark) { '-0.8625' } elseif ($null -ne $Style.editor_y) {
-    Format-Number ([double]$Style.editor_y / $script:canvasHeight)
-  } else { Format-Number $Style.transform_y }
+  $y = if ($Watermark) { '-0.8625' } else { Format-Number $Style.transform_y }
   Invoke-Step 'text-position' @('draft','text','translate','--ref',$script:ref,'--seg-id',$Id,'--x',$x,'--y',$y) | Out-Null
 }
 
@@ -174,7 +172,9 @@ try {
   $fontCapability = [ordered]@{ status = 'backendUnsupported'; requested = $plan.subtitle_font.requested;
     help_font_lines = @($fontHelp -split "`r?`n" | Where-Object { $_ -match '(?i)font|字体' }) }
   # Unimplemented font arguments must not be guessed from a family name or catalog ID.
-  if ($plan.subtitle_font.required) { $warnings.Add('Requested subtitle font has no verified native binding; editable candidate requires repair before delivery') }
+  # A bundled local file is bound in the saved project after this process exits, then read back.
+  if ($plan.subtitle_font.binding -ceq 'local_file') { $fontCapability.status = 'postSaveLocalFile' }
+  elseif ($plan.subtitle_font.required) { $warnings.Add('Requested subtitle font has no verified native binding; editable candidate requires repair before delivery') }
   Require-Flags @('draft','text','translate') @('--ref','--seg-id','--x','--y')
   $configHelp = Invoke-Native @('draft','config','--help') -HelpText
   if ($configHelp -notmatch '--ratio') { throw 'Installed Jianying cannot set the draft aspect ratio' }
@@ -197,12 +197,6 @@ try {
     else { $warnings.Add("Installed Jianying config has no --$field; verify actual editor geometry before delivery") }
   }
   if ($geometry.Count -gt 4) { Invoke-Step 'geometry' $geometry | Out-Null }
-  if ($null -ne $plan.draft_style.subtitle.editor_y) {
-    $canvas = Invoke-Step 'canvas-readback' @('draft','extract','--ref',$ref,'--scope','full')
-    $rows = @($canvas.json_result | ConvertFrom-Json | Where-Object { $_.type -eq 'draft' })
-    if ($rows.Count -ne 1 -or [double]$rows[0].attributes.height -le 0) { throw 'Cannot read the native canvas height for subtitle positioning' }
-    $script:canvasHeight = [double]$rows[0].attributes.height
-  }
 
   $bodyIds = New-Object Collections.Generic.List[string]
   foreach ($video in @($plan.native_videos)) {

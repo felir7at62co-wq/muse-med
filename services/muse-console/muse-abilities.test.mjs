@@ -1,0 +1,275 @@
+/**
+ * Muse's abilities on the console: the inbox slice, its cards, one-time plans, and the guard that a new console route
+ * must decide what Muse does with it.
+ *
+ * The guard reads the routes out of server.mjs and api.mjs as text and compares them with the table in
+ * muse-abilities.mjs. A route with no entry, and an entry for a route that no longer exists, both fail, so adding a page
+ * without saying what Muse does with it cannot reach main quietly.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {createPrices} from './prices.mjs';
+import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
+import {openState,formSecret} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {setLeadDepartment} from './access.mjs';
+import {abilitiesFor,shown,STATUS,ROUTES,PLANNED_ABILITIES} from './muse-abilities.mjs';
+import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
+
+const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
+const PUBLIC='https://muse.test';
+const org={administrator:true,organization:{departments:[]},members:[
+ {id:'u0',name:'主人',departmentPaths:[]},{id:'u1',name:'管理员',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[]},
+ {id:'u3',name:'员工',departmentPaths:[]}]};
+const tokens={'tok-own':'u0','tok-adm':'u1','tok-lead':'u2','tok-c':'u3'};
+
+// One inbox entry as the gateway answers it.
+const entry=overrides=>({id:'a'.repeat(32),ownerId:'u3',username:'员工',title:'导出太慢',body:'导出要等很久',category:'bug',
+ status:'new',reply:'',revision:3,createdAt:'2026-11-28T01:00:00.000Z',updatedAt:'2026-11-28T01:00:00.000Z',
+ attachments:[{name:'a.png',type:'image/png',size:10}],history:[{at:'2026-11-28T01:00:00.000Z',by:'员工',status:'new',reply:''}],...overrides});
+
+// A gateway stub that records what Muse sent it.
+function inboxStub(){
+ const calls=[];
+ let record=entry();
+ const server=createServer(async(req,res)=>{
+  const chunks=[];
+  for await(const chunk of req)chunks.push(chunk);
+  const url=new URL(req.url,'http://gateway.invalid');
+  calls.push({method:req.method,path:url.pathname,query:url.search,headers:req.headers,body:chunks.length?JSON.parse(Buffer.concat(chunks)):null});
+  const send=value=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  if(req.method==='GET'&&url.pathname==='/api/muse.feedback')return send({total:1,items:[record]});
+  if(req.method==='GET'&&url.pathname.startsWith('/api/muse.feedback/'))return send(record);
+  if(req.method==='PATCH'){
+   const body=JSON.parse(Buffer.concat(chunks));
+   if(body.revision!==record.revision){res.writeHead(409,{'content-type':'application/json'});res.end(JSON.stringify({error:'意见已变化'}));return;}
+   record={...record,...body,revision:record.revision+1,history:[...record.history,{at:'2026-11-28T02:00:00.000Z',by:'管理员',status:body.status,reply:body.reply,...req.headers['x-muse-via']==='muse'?{via:'muse'}:{}}]};
+   return send(record);
+  }
+  if(req.method==='POST'&&url.pathname.endsWith('/archive')){
+   const body=JSON.parse(Buffer.concat(chunks));
+   if(body.revision!==record.revision){res.writeHead(409,{'content-type':'application/json'});res.end(JSON.stringify({error:'意见已变化'}));return;}
+   record={...record,revision:record.revision+1,...body.archived?{archivedAt:'2026-11-28T03:00:00.000Z'}:{},history:[...record.history,{at:'2026-11-28T03:00:00.000Z',by:'管理员',status:record.status,reply:record.reply,action:body.archived?'archive':'restore'}]};
+   return send(record);
+  }
+  res.writeHead(404,{'content-type':'application/json'});res.end('{}');
+ });
+ return {server,calls,reset(){record=entry();},get record(){return record;}};
+}
+
+async function serve(stub){
+ const dir=mkdtempSync(join(tmpdir(),'muse-abilities-'));
+ const state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const store=createOrganizationStore({path:join(dir,'org.json')});
+ store.update(org,Date.now());
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:Date.now()});
+ const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];
+  return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},
+  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null,
+  gatewayOrigin:'http://127.0.0.1:'+stub.server.address().port};
+ const server=createServer(createConsole({config,prices,gateway,records:()=>{throw Error('no records');},state,org:store,
+  secret:formSecret(state),sources:{museFeedback:createMuseFeedback({origin:config.gatewayOrigin,cookieName:'__Host-muse'})}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const call=async(token,path,{method='GET',body,headers={}}={})=>{
+  const response=await fetch(origin+'/console/api/'+path,{method,headers:{...token?{'x-muse-account-token':token}:{},...body?{'content-type':'application/json'}:{},...headers},body:body?JSON.stringify(body):undefined});
+  return {status:response.status,value:await response.json()};
+ };
+ return {call,config,state,org:store,close:async()=>{
+  await new Promise(resolve=>{server.closeAllConnections();server.close(resolve);});
+  state.close();rmSync(dir,{recursive:true,force:true});
+ }};
+}
+
+const gatewayOf=stub=>new Promise(resolve=>stub.server.listen(0,'127.0.0.1',resolve));
+
+test('abilities answer for the viewer, and what only an administrator sees stays hidden',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const own=await app.call('tok-own','muse/abilities');
+  assert.equal(own.status,200);
+  const names=own.value.abilities.map(item=>item.name);
+  assert.ok(names.includes('feedback.list')&&names.includes('feedback.handle'));
+  const handle=own.value.abilities.find(item=>item.name==='feedback.handle');
+  assert.equal(handle.confirm,'card');
+  const member=(await app.call('tok-c','muse/abilities')).value.abilities.map(item=>item.name);
+  assert.ok(!member.includes('feedback.handle')&&!member.includes('feedback.archive'));
+  assert.ok(member.includes('feedback.list'));
+  const handed=(await app.call('tok-c','muse/abilities')).value.abilities.find(item=>item.name==='feedback.submit');
+  assert.equal(handed.available,false);
+  assert.equal(handed.reason.includes('muse_feedback_'),true);
+  const lead=(await app.call('tok-lead','muse/abilities')).value.abilities.map(item=>item.name);
+  assert.ok(!lead.includes('feedback.handle'));
+ } finally{await app.close();stub.server.close();}
+});
+
+test('the Muse interface refuses a browser origin, a missing token and unknown routes',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  assert.equal((await app.call(null,'muse/abilities')).status,401);
+  assert.equal((await app.call('tok-own','muse/abilities',{headers:{origin:'https://evil.test'}})).status,403);
+  assert.equal((await app.call('tok-own','muse/nope')).status,404);
+  assert.equal((await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.list'}})).status,400);
+ } finally{await app.close();stub.server.close();}
+});
+
+test('a change is prepared against the version read, confirmed once, and marked 经 Muse',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const prepared=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,status:'resolved',reply:'修好了，提交 1234abc。'}});
+  assert.equal(prepared.status,200);
+  assert.equal(prepared.value.state,'prepared');
+  assert.match(prepared.value.card,/导出太慢/);
+  assert.match(prepared.value.card,/new → resolved/);
+  // Nothing was written yet.
+  assert.equal(stub.calls.filter(call=>call.method!=='GET').length,0);
+  const done=await app.call('tok-own','muse/commit',{method:'POST',body:{token:prepared.value.token}});
+  assert.equal(done.status,200);
+  assert.equal(done.value.result.item.status,'resolved');
+  assert.equal(done.value.result.item.history.at(-1).via,'muse');
+  const write=stub.calls.find(call=>call.method==='PATCH');
+  assert.equal(write.headers['x-muse-via'],'muse');
+  assert.equal(write.headers.origin,PUBLIC);
+  assert.equal(write.body.revision,3);
+  // A token works once.
+  assert.equal((await app.call('tok-own','muse/commit',{method:'POST',body:{token:prepared.value.token}})).status,400);
+ } finally{await app.close();stub.server.close();}
+});
+
+test('a change made by someone else in between is refused, not overwritten',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const prepared=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,status:'planned',reply:'先记着'}});
+  assert.equal(prepared.status,200);
+  // Someone else answers the entry meanwhile.
+  stub.server.emit('note',0);
+  const other=await fetch('http://127.0.0.1:'+stub.server.address().port+'/api/muse.feedback/'+entry().id,{method:'PATCH',
+   headers:{'content-type':'application/json'},body:JSON.stringify({status:'reviewing',reply:'另一个人改的',revision:3})});
+  assert.equal(other.status,200);
+  const done=await app.call('tok-own','muse/commit',{method:'POST',body:{token:prepared.value.token}});
+  assert.equal(done.status,409);
+  assert.equal(done.value.error,'conflict');
+ } finally{await app.close();stub.server.close();}
+});
+
+test('a member may look but not change, and an administrator is still required by the gateway',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const list=await app.call('tok-c','muse/prepare',{method:'POST',body:{ability:'feedback.handle',id:entry().id,status:'resolved',reply:'x'}});
+  assert.equal(list.status,404);
+  assert.equal(stub.calls.filter(call=>call.method!=='GET').length,0);
+ } finally{await app.close();stub.server.close();}
+});
+
+test('archiving after a handle is one card and two marked writes',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const prepared=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,status:'closed',reply:'不处理：是重复的。',archive:true}});
+  assert.match(prepared.value.card,/顺手归档/);
+  const done=await app.call('tok-own','muse/commit',{method:'POST',body:{token:prepared.value.token}});
+  assert.equal(done.status,200);
+  assert.equal(done.value.result.item.archivedAt!==undefined,true);
+  const writes=stub.calls.filter(call=>call.method!=='GET');
+  assert.equal(writes.length,2);
+  assert.equal(writes.every(call=>call.headers['x-muse-via']==='muse'),true);
+ } finally{await app.close();stub.server.close();}
+});
+
+test('the inbox client refuses a malformed id and an unknown status before calling the gateway',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const client=createMuseFeedback({origin:'http://127.0.0.1:'+stub.server.address().port,cookieName:'__Host-muse'});
+ await assert.rejects(()=>client.get('session','not-an-id'),error=>error.code==='invalid');
+ await assert.rejects(()=>client.list('session',{status:'waiting'}),error=>error.code==='invalid');
+ await assert.rejects(()=>client.update('session','a'.repeat(32),{status:'resolved',reply:'x'.repeat(2001),revision:1},{origin:PUBLIC}),error=>error.code==='invalid');
+ assert.equal(stub.calls.length,0);
+ stub.server.close();
+});
+
+test('plans are for one account, expire, and cap what one account holds',async()=>{
+ let at=1_000_000;
+ const plans=createPlans({now:()=>at});
+ const token=plans.put('u1',{do:'feedback.handle'});
+ assert.throws(()=>plans.take('u0',token),error=>error.code==='forbidden');
+ assert.deepEqual(plans.take('u1',token),{do:'feedback.handle'});
+ assert.throws(()=>plans.take('u1',token),error=>error.code==='invalid');
+ const old=plans.put('u0',{do:'feedback.handle'});
+ at+=600_001;
+ assert.throws(()=>plans.take('u0',old),error=>error.code==='invalid');
+ for(let index=0;index<40;index+=1)plans.put('u0',{});
+ assert.throws(()=>plans.put('u0',{}),error=>error.code==='rate_limited');
+ assert.equal(plans.held('u0')>0,true);
+});
+
+test('every console route has an entry: an ability, or a stated reason Muse cannot have it',async()=>{
+ const routes=consoleRoutes();
+ const declared=new Set(Object.keys(ROUTES));
+ const missing=routes.filter(route=>!declared.has(route));
+ assert.deepEqual(missing,[],`管理台多了这些路由，在 muse-abilities.mjs 的 ROUTES 里补一行（能力或不给的理由）：${missing.join(', ')}`);
+ const stale=[...declared].filter(route=>!routes.includes(route));
+ assert.deepEqual(stale,[],`ROUTES 里有对不上任何路由的条目：${stale.join(', ')}`);
+ const blank=Object.entries(ROUTES).filter(([,entry])=>!entry.ability&&!entry.abilities?.length&&!entry.never).map(([route])=>route);
+ assert.deepEqual(blank,[],`这些路由什么都没写：${blank.join(', ')}`);
+});
+
+test('a route that names an ability names one the table has, or one still planned',async()=>{
+ const known=new Set([...abilitiesFor({manage:true,readsScripts:true}).keys(),...PLANNED_ABILITIES]);
+ const unknown=[];
+ for(const [route,entry] of Object.entries(ROUTES)){
+  if(entry.never!==undefined)continue;
+  for(const name of entry.abilities??[entry.ability]){
+   if(!known.has(name))unknown.push(`${route} → ${name}`);
+  }
+ }
+ assert.deepEqual(unknown,[],`这些路由写了 Muse 没有、也没列进 PLANNED_ABILITIES 的能力名：${unknown.join(', ')}`);
+});
+
+test('a planned ability that is built is dropped from the planned list',async()=>{
+ const offered=new Set(abilitiesFor({manage:true,readsScripts:true}).keys());
+ const built=PLANNED_ABILITIES.filter(name=>offered.has(name));
+ assert.deepEqual(built,[],`这些能力已经做出来了，从 PLANNED_ABILITIES 里删掉：${built.join(', ')}`);
+});
+
+// Every page, form and JSON route server.mjs and api.mjs answer, from their own source text.
+function consoleRoutes(){
+ const read=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8');
+ const routes=new Set();
+ for(const match of read('server.mjs').matchAll(/path==='([^']+)'/gu))routes.add(match[1]);
+ // The JSON answers are written as `name(ctx)`, `'name'(ctx)` or `name:ctx=>…` at one space of indent.
+ const answers=read('api.mjs').split('const answers={')[1]?.split('\n};')[0]??'';
+ for(const line of answers.split('\n')){
+  const match=/^ (?:'([a-z-]+(?:\/[a-z-]+)*)'|(?:async )?([a-z]+)(?:\(|:))/u.exec(line);
+  if(match&&match[1]!=='async')routes.add('/api/'+(match[1]??match[2]));
+ }
+ routes.add('/api/muse/abilities');routes.add('/api/muse/prepare');routes.add('/api/muse/commit');
+ return [...routes].sort();
+}
+
+test('the table answers through the console context, not through a second permission rule',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const ctx=contextOf({state:'signed-in',account:{id:'u1',name:'管理员'},gatewayAdmin:false,session:'s1'},
+   {config:app.config,prices,gateway:null,records:()=>{throw Error('x');},state:app.state,org:app.org,secret:null,sources:{},now:Date.now});
+  const manage=shown(abilitiesFor({manage:true,readsScripts:true}).get('feedback.handle'));
+  const read=shown(abilitiesFor({manage:false,readsScripts:false}).get('feedback.list'));
+  assert.equal(manage.confirm,'card');
+  assert.equal(manage.asker,'owner');
+  assert.equal(read.kind,'read');
+  assert.equal(STATUS.conflict,409);
+  assert.equal(ctx.scope.role,'admin');
+ } finally{await app.close();stub.server.close();}
+});

@@ -312,6 +312,17 @@ def check_parent():
         raise WorkError("PREPARATION_STOPPED", "原片准备已停止")
 
 
+def missing_runtime(cfg, error):
+    """Name the module a child could not import and the setting that puts it on the path."""
+    module = error.name or str(error)
+    if module != "deepseek_harness":
+        return f"转写工作进程缺少 Python 模块 {module}：请把它装进工作进程使用的 Python 环境（工作台配置 workerPython）"
+    root = cfg.get("sourceRoot")
+    where = f"指向 {Path(root) / 'python' / 'sdk' / 'src'}" if root else "指向源码树的 python/sdk/src"
+    return ("转写工作进程缺少 Python 模块 deepseek_harness：审片用的 Muse SDK 不在工作进程的导入路径里，"
+            f"请在工作台配置 workerPythonPath {where}，或把该 SDK 装进工作进程的 Python 环境")
+
+
 def child(cfg, root, key, action, owner_pipe=False):
     """Record completion or a visible native check failure without exposing raw input."""
     directory = root / series_id(key)
@@ -335,6 +346,10 @@ def child(cfg, root, key, action, owner_pipe=False):
     except DeliveryRejected as error:
         emit({"ok": False, "code": "DELIVERY_CHECK", "message": "原片依据、格式或最新稿件未通过程序检查"})
         print(str(error), file=sys.stderr)
+        return 1
+    except ModuleNotFoundError as error:
+        emit({"ok": False, "code": "MISSING_RUNTIME", "message": missing_runtime(cfg, error)})
+        traceback.print_exc()
         return 1
     except Exception as error:
         emit({"ok": False, "code": "MUSE_RUN", "message": f"Muse 未完成本次操作（{type(error).__name__}）"})

@@ -58,10 +58,6 @@
 
 发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 `cloud.patch.yml.next` 有这一行，drop-in 指向了助手。
 
-### 经统一下载服务
-
-账号插件在云上和桌面一样提供统一下载服务的客户端。发布改装构建出的插件之后，云上的下载先试[统一下载服务](../../services/muse-source/README.zh.md)，服务暂时接不了时回到本机引擎。同一次发布在这一行里加上 `remotePurpose: transcribe`，让云上要转写小版本；并在 drop-in 里加上 `Environment=MUSE_SOURCE_CLIENT=cloud`，让服务把云上记为客户端。服务上线、已经为云上下载过之后，再在这一行加上 `remoteMode: only`：云上从此不再运行本机引擎，下载改为等服务。把云上登录的账号列进服务的 `botAccounts`，因为云上所有 Bot 都用这个账号下载。
-
 ## 常驻设置
 
 发布 drop-in 旁边有两个 drop-in，放的是主人给这台主机定的设置。发布从不写它们，所以重建的主机要在第一次发布前重新装上；缺了第一个时，准备和检查都会停下。

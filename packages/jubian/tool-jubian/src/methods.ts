@@ -18,6 +18,7 @@ import { dirname, resolve } from 'node:path'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
   buildVideoUpscaleRequest, downloadMedia, readAssetList, readAssetPage, readEpisodes, readGeneratedImage,
@@ -40,6 +41,8 @@ import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.t
 import type { ReferenceUploadDeps } from './reference.ts'
 import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
+import { storyboardCreateReadback } from './storyboard-create-readback.ts'
+import { defaultProjectInventoryLimits } from './project-inventory.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { storyboardDeleteMethod } from './storyboard-delete.ts'
 import { resolveDeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
@@ -59,6 +62,7 @@ import type { VideoSourceOptions } from './video-sources.ts'
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
+import { allowedImageCatalogue, isFixedImagePriceUnit, type ImageRouteIdentity } from './image.ts'
 
 export { bodyHash, writeUnderLedger } from './write.ts'
 export type { WriteOutcome } from './write.ts'
@@ -273,6 +277,8 @@ export function resolveStoryboardBatchOptions(config: {
 export interface ImageMethodOptions {
   /** Exact catalogue rows permitted by this deployment. */
   allowedStandardIds?: readonly number[]
+  /** Additional exact routes with live per-image pricing permitted by this deployment. */
+  allowedRoutes?: readonly ImageRouteIdentity[]
   /** Deployment image selection; explicit per-call models replace it. */
   selection?: ImageModelSelection
   /** Total budget for reaching `hsAssetStatus === 'Active'`, in milliseconds. */
@@ -285,14 +291,36 @@ export interface ImageMethodOptions {
   sleep?: (ms: number) => Promise<void>
 }
 
-/** Explicit model selection does not retain another model's configured platform or standard. */
+/** A partial override inherits the actual model or channel of a saved price row. */
 function imageSelection(args: { image_model_id?: string; image_platform_id?: string; image_resolution?: string; image_spec_id?: number },
-  configured: ImageModelSelection | undefined): ImageModelSelection {
-  const base = args.image_model_id === undefined ? configured ?? {} : { modelId: args.image_model_id }
-  const platform = args.image_platform_id === undefined ? base
-    : { ...(base.modelId === undefined ? {} : { modelId: base.modelId }), platformId: args.image_platform_id }
+  configured: ImageModelSelection | undefined, catalogue: unknown, options: ImageMethodOptions | undefined): ImageModelSelection {
+  let saved = configured ?? {}
+  const { image_model_id: modelId, image_platform_id: platformId } = args
+  const partialOverride = (modelId === undefined) !== (platformId === undefined)
+  if (partialOverride && saved.standardId !== undefined && (saved.modelId === undefined || saved.platformId === undefined)
+    && (platformId !== undefined || saved.platformId === undefined)) {
+    const rows = readModels(imageSubmissionCatalogue(catalogue, options, saved))
+    const pinned = rows.filter(row => Number(row.id ?? row.standardId) === saved.standardId)
+    const [row] = pinned
+    if (pinned.length !== 1 || typeof row?.modelId !== 'string' || typeof row.platformId !== 'string') {
+      throw new JubianError('CONTRACT_CHANGED', 'The saved image route could not be identified; specify both image_model_id and image_platform_id')
+    }
+    saved = { ...saved, modelId: row.modelId, platformId: row.platformId }
+  }
+  const base = modelId === undefined || modelId === saved.modelId ? saved : { modelId }
+  const platform = platformId === undefined || platformId === base.platformId ? base
+    : { ...(base.modelId === undefined ? {} : { modelId: base.modelId }), platformId }
   return { ...platform, ...(args.image_spec_id === undefined ? {} : { videoStandardId: args.image_spec_id }),
     ...(args.image_resolution === undefined ? {} : { resolution: args.image_resolution }) }
+}
+
+/** Additional routes require a channel or row choice so model-only calls keep their existing route. */
+function imageSubmissionCatalogue(value: unknown, image: ImageMethodOptions | undefined,
+  selection: ImageModelSelection): unknown {
+  if (image?.allowedRoutes !== undefined && selection.platformId === undefined && selection.standardId === undefined) {
+    return allowedImageCatalogue(value, image.allowedStandardIds ?? [], undefined)
+  }
+  return allowedImageCatalogue(value, image?.allowedStandardIds, image?.allowedRoutes)
 }
 
 /** The seams a method needs besides the provider transport, injectable for tests. */
@@ -301,7 +329,9 @@ export interface MethodDeps {
   creationWorkspaceDir?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
-  /** Foreground cancellation for image-reference reads and reservation. */
+  /** Shared project inventory bounds for complete free-storyboard creation readback. */
+  projectInventoryLimits?: { pageSize: number; pageLimit: number }
+  /** Foreground cancellation for provider reads and reservation. */
   signal?: AbortSignal
   /** Complete project inventory bounds for omitted character regeneration references. */
   imageReferenceScan?: ImageReferenceScanOptions
@@ -664,7 +694,7 @@ async function readProjectImageStyle(client: JubianClient, scriptId: number, sig
 }
 
 /** Validate every local batch argument before any item reads the provider or writes the ledger. */
-function preparedImageBatch(args: MethodArgs, naming: Naming, maxItems: number, selection: ImageModelSelection): Array<{
+function preparedImageBatch(args: MethodArgs, naming: Naming, maxItems: number): Array<{
   item: ImageBatchItem
   key: string
   assetName: string
@@ -694,9 +724,6 @@ function preparedImageBatch(args: MethodArgs, naming: Naming, maxItems: number, 
     const item: ImageBatchItem = { ...requested,
       ...(resolution === undefined ? {} : { image_resolution: resolution }),
       ...(aspectRatio === undefined ? {} : { image_aspect_ratio: aspectRatio }) }
-    if (item.image_model_id !== undefined && item.image_model_id === selection.modelId) delete item.image_model_id
-    if (item.image_model_id === undefined && item.image_platform_id !== undefined
-      && item.image_platform_id === selection.platformId) delete item.image_platform_id
     const key = requireKey(item.idempotency_key)
     if (key !== key.trim() || !key.isWellFormed() || /[\u0000-\u001f\u007f]/u.test(key) || keys.has(key)) {
       throw new JubianError('INVALID_ARGUMENT', `items[${index}].idempotency_key is blank, padded or duplicated`)
@@ -752,35 +779,25 @@ function page(args: MethodArgs): string {
 }
 
 /**
- * `jubian_catalog` — catalogue, screenplay and episode reads.
- * @param client - Jubian transport.
- * @param args - Dispatched on `method`.
- * @returns The requested slice, keyed by the `method` that asked for it.
- */
-/** Restrict image catalogue rows before any request body or quote is prepared. */
-function imageCatalogue(value: unknown, allowed: readonly number[] | undefined): unknown {
-  if (allowed === undefined) return value
-  if (!Array.isArray(value)) throw new JubianError('CONTRACT_CHANGED', 'Unreadable image catalogue')
-  return value.filter(item => item && typeof item === 'object' && allowed.includes(Number((item as Record<string, unknown>).id)))
-}
-
-/**
  * Read provider catalogues with an optional deployment image-channel restriction.
  * @param client - Authenticated read transport.
  * @param args - Catalogue operation and exact identifiers.
- * @param allowedImageStandards - Permitted taskType=2 catalogue row IDs; omission keeps all rows.
+ * @param allowedImageStandards - Permitted taskType=2 catalogue row IDs.
+ * @param allowedImageRoutes - Additional exact model and platform pairs with per-image pricing.
  * @returns Requested catalogue or project information.
  */
 export async function catalogMethod(client: JubianClient, args: MethodArgs,
-  allowedImageStandards?: readonly number[]): Promise<Record<string, unknown>> {
+  allowedImageStandards?: readonly number[], allowedImageRoutes?: readonly ImageRouteIdentity[]): Promise<Record<string, unknown>> {
   switch (args.method) {
+    case 'auth': return authenticationMethod(client)
     case 'models': {
       const taskType = need(args.task_type)
       if (![TASKS.video, TASKS.image, TASKS.subtitleErasure, 20].includes(taskType)) {
         throw new JubianError('CONTRACT_CHANGED')
       }
       const result = await client.request({ method: 'GET', path: `/model/charge/getSelectList?taskType=${taskType}` })
-      return { models: readModels(taskType === 2 ? imageCatalogue(result.data, allowedImageStandards) : result.data) }
+      return { models: readModels(taskType === 2
+        ? allowedImageCatalogue(result.data, allowedImageStandards, allowedImageRoutes) : result.data) }
     }
     case 'rate': {
       const standardId = need(args.standard_id)
@@ -1094,8 +1111,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'image_generate_batch': {
       deps.signal?.throwIfAborted()
       const limits = deps.imageBatch ?? resolveImageBatchOptions()
-      const image = { ...deps.image, selection: imageSelection(args, deps.image?.selection) }
-      const requests = preparedImageBatch(args, deps.naming ?? resolveNaming(), limits.maxItems, image.selection)
+      const requests = preparedImageBatch(args, deps.naming ?? resolveNaming(), limits.maxItems)
       const resolveReferences = createImageReferenceResolver(client,
         deps.imageReferenceScan ?? resolveImageReferenceScanOptions(), deps.signal)
       const scriptId = need(args.script_id)
@@ -1108,15 +1124,17 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           ...(request.item.references === undefined ? {} : { references: request.item.references }) })
         prepared.push({ ...request, style, reference })
       }
-      const catalogueRows = imageCatalogue((await client.request({
-        method: 'GET', path: `/model/charge/getSelectList?taskType=${TASKS.image}` })).data, deps.image?.allowedStandardIds)
+      const catalogueRows = (await client.request({
+        method: 'GET', path: `/model/charge/getSelectList?taskType=${TASKS.image}` })).data
+      const image = { ...deps.image, selection: imageSelection(args, deps.image?.selection, catalogueRows, deps.image) }
       for (const { item, key, assetName, assetType, style, reference } of prepared) {
-        const selection: ImageModelSelection = imageSelection(item, image.selection)
+        const selection = imageSelection(item, image.selection, catalogueRows, image)
         const payload = buildImageRequest({ scriptId, assetName,
           assetType, prompt: need(item.prompt), imageStyle: style,
           references: reference.references,
           ...(item.image_aspect_ratio === undefined ? {} : { aspectRatio: item.image_aspect_ratio }),
-          ...(item.parent_asset_id === undefined ? {} : { parentAssetId: item.parent_asset_id }) }, catalogueRows, selection)
+          ...(item.parent_asset_id === undefined ? {} : { parentAssetId: item.parent_asset_id }) },
+        imageSubmissionCatalogue(catalogueRows, image, selection), selection)
         const existing = await ledger.find(key)
         if (existing !== undefined && (existing.method !== 'image_generate' || existing.script_id !== args.script_id
           || existing.request_sha256 !== bodyHash(payload))) {
@@ -1213,7 +1231,6 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           throw new JubianError('INVALID_ARGUMENT', 'Managed character-reference generation cannot replace an existing asset')
         }
       }
-      const selection: ImageModelSelection = imageSelection(args, deps.image?.selection)
       // An episode locates the source scene, but a managed reference always creates
       // the current character's asset. Trust the Host identity over a caller-supplied
       // display name, and do not prefix that character name with EPxx.
@@ -1244,6 +1261,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       }))
       // Use the same permitted catalogue rows to build the request and reserve its cost.
       let catalogueRows: unknown
+      let selection: ImageModelSelection
       let selectors: ImageModelSelectors | undefined
       let result: Awaited<ReturnType<typeof writeUnderLedger>>
       try {
@@ -1252,7 +1270,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             const style = imageStyle ??= await readProjectImageStyle(client, scriptId, deps.signal)
             const rows = deps.imageCatalogue !== undefined ? deps.imageCatalogue : (await client.request({
               method: 'GET', path: `/model/charge/getSelectList?taskType=${TASKS.image}` })).data
-            catalogueRows = imageCatalogue(rows, deps.image?.allowedStandardIds)
+            selection = imageSelection(args, deps.image?.selection, rows, deps.image)
+            catalogueRows = imageSubmissionCatalogue(rows, deps.image, selection)
             selectors = resolveImageModel(catalogueRows, selection, args.image_aspect_ratio)
             return buildImageRequest({ scriptId, assetName,
               assetType, prompt, imageStyle: style,
@@ -1265,9 +1284,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           () => {
             const price = readImageDisplayPrice(catalogueRows, selection)
             const observedAt = new Date().toISOString()
-            const pricingUnit = typeof price.unit === 'string' ? price.unit.trim() : undefined
-            if (price.status === 'available'
-              && (pricingUnit === '张' || pricingUnit === '条' || pricingUnit === '元/张' || pricingUnit === '元/条')) {
+            if (price.status === 'available' && isFixedImagePriceUnit(price.unit)) {
               return { amount: String(price.unit_price), unit: 'CNY', observedAt }
             }
             return { observedAt }
@@ -1538,28 +1555,49 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         prepared.push({ key, body: { ...body, isGenerate: 0 } })
       }
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
-      let cursor = 0
-      const worker = async (): Promise<void> => {
-        for (;;) {
-          const index = cursor++
-          const item = prepared[index]
-          if (item === undefined) return
-          const identity = { index, idempotency_key: item.key, storyboard_name: item.body.storyboardName }
-          try {
-            const result = await writeUnderLedger(ledger, item.key, 'storyboard_create', () => item.body,
-              body => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(body) }),
-              undefined, { scriptId, verifyReplayBody: true })
-            results[index] = { ...identity, status: 'returned', ...result }
-          } catch (error) {
-            results[index] = { ...identity, status: 'error', outcome: 'reconcile_required',
-              error: error instanceof Error ? error.message : 'Storyboard creation failed' }
+      const runBatch = async (operation: (item: (typeof prepared)[number], index: number) => Promise<void>) => {
+        let cursor = 0
+        const worker = async (): Promise<void> => {
+          for (;;) {
+            const index = cursor++, item = prepared[index]
+            if (item === undefined) return
+            await operation(item, index)
           }
         }
+        await Promise.all(Array.from({ length: Math.min(limits.concurrency, prepared.length) }, () => worker()))
       }
-      await Promise.all(Array.from({ length: Math.min(limits.concurrency, prepared.length) }, () => worker()))
+      await runBatch(async (item, index) => {
+        const identity = { index, idempotency_key: item.key, script_id: scriptId,
+          episode_id: Number(item.body.episodeId), storyboard_name: item.body.storyboardName, sort_order: item.body.sortOrder }
+        try {
+          const result = await writeUnderLedger(ledger, item.key, 'storyboard_create', () => item.body,
+            body => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(body) }),
+            undefined, { scriptId, verifyReplayBody: true })
+          const id = result.data
+          results[index] = { ...identity, status: 'returned', ...result,
+            ...(result.outcome === 'accepted' && typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+              ? { storyboard_id: id } : {}) }
+        } catch (error) {
+          results[index] = { ...identity, status: 'error', outcome: 'reconcile_required',
+            error: error instanceof Error ? error.message : 'Storyboard creation failed' }
+        }
+      })
+      const readback = storyboardCreateReadback(client, ledger, scriptId,
+        deps.projectInventoryLimits ?? defaultProjectInventoryLimits, deps.signal)
+      await runBatch(async (item, index) => {
+        const result = need(results[index])
+        if (result.storyboard_id !== undefined) return
+        const reconciliation = await readback(item.key, item.body)
+        result.reconciliation = reconciliation
+        if (reconciliation.status === 'verified_matching_card') result.storyboard_id = reconciliation.storyboard_id
+      })
       const errors = results.filter(row => row.status === 'error').length
-      return { script_id: scriptId, total: results.length, returned: results.length - errors, errors, results,
-        next: '整批创建免费，不生成。逐项按返回 ID get 回读 model_config.prompt 与分集归属，再选材；returned 不代表校验完成。未知结果先 list/get 对账，保留原 key，不能换 key 重建。' }
+      const verifiedExisting = results.filter(row => (row.reconciliation as { status: string } | undefined)?.status === 'verified_matching_card').length
+      const needsReconciliation = results.filter(row => row.storyboard_id === undefined).length
+      return { script_id: scriptId, total: results.length, returned: results.length - errors, errors,
+        verified_existing: verifiedExisting, reconcile_required: needsReconciliation, results,
+        next: '整批创建免费，不生成。供应商直接返回的卡 ID 请用 get 核对；reconciliation.status=verified_matching_card 指已核对项目、分集及卡片内容的既有卡。'
+          + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。' }
     }
 
     case 'list': {

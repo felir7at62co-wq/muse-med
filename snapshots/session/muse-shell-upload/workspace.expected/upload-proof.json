@@ -1,0 +1,29 @@
+{
+  "gatewayCalls": [
+    "GET /drama-shell/me",
+    "GET /drama-shell/creates/<request>",
+    "PUT /drama-shell/creates/<request>",
+    "GET /drama-shell/dramas/3001",
+    "POST /drama-shell/dramas/3001/files/instant",
+    "POST /drama-shell/dramas/3001/files/presign",
+    "POST /drama-shell/dramas/3001/files",
+    "POST /drama-shell/dramas/3001/files/instant",
+    "POST /drama-shell/dramas/3001/files/presign",
+    "POST /drama-shell/dramas/3001/files",
+    "POST /drama-shell/dramas/3001/files/instant",
+    "POST /drama-shell/dramas/3001/files/presign",
+    "POST /drama-shell/dramas/3001/files",
+    "POST /drama-shell/dramas/3001/files/instant",
+    "POST /drama-shell/dramas/3001/files/presign",
+    "POST /drama-shell/dramas/3001/files"
+  ],
+  "storedBytes": [
+    7,
+    7,
+    6,
+    4
+  ],
+  "registeredFiles": 4,
+  "createdOnce": true,
+  "connectorTokenOnDesktop": false
+}

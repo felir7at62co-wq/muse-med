@@ -1,0 +1,106 @@
+{
+  "initial": [
+    {
+      "name": "drama_shell_upload",
+      "description": "把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧，或往本组已有的一部里加文件，再按类型传文件。成片 mp4/mov/m4v 按文件名里的集数传（如「第3集.mp4」「03.mp4」「EP03_1080P.mp4」；认不出集数的成片不传）；剧本 docx/doc，或名字带「剧本」的 txt；字幕 srt，或名字带「字幕」的 txt；海报和主角图 jpg/png/webp 的文件名或所在文件夹要带「海报/封面」或「主角/人物」；名字带「高光」的视频算高光。别的文件不传，结果里会列出原因。上传前在卡片上请用户确认一次：剧壳里的剧（编号、剧名、所属组；新建时是剧名、集数和用哪个剧壳账号建），以及要传的每个文件和集号。文件直接从这台电脑传到剧壳的存储；剧壳里同名同内容的文件不重传；中断后再调一次会接着传到同一部剧，不会重复建剧。建剧没收到结果时会停下，请用户确认剧壳里有没有这部剧。不能删除或改剧壳里的任何东西。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "工作区里的文件夹路径，里面放这部剧要传的文件（可以有一两层子文件夹）。"
+          },
+          "title": {
+            "type": "string",
+            "description": "新建时的剧名；不填就用文件夹名。往已有的剧里传时以剧壳里的剧名为准。"
+          },
+          "episodes": {
+            "type": "integer",
+            "description": "新建时的全剧集数；不填就按成片的最大集数算。"
+          },
+          "drama_type": {
+            "type": "string",
+            "description": "新建时的类型：live_comic 真人漫剧（默认），anime 动漫剧目，digital_human 数字真人。",
+            "enum": [
+              "live_comic",
+              "anime",
+              "digital_human"
+            ]
+          },
+          "drama_id": {
+            "type": "string",
+            "description": "传到剧壳里本组已有的一部剧：填它的编号。不填时，这个文件夹传过就接着传到上次那部，没传过就新建。"
+          },
+          "new_drama": {
+            "type": "boolean",
+            "description": "true 新建一部剧，即使这个文件夹已经传到过一部（上次那部不能用了，或上次建剧没收到结果、用户确认剧壳里没有时用）。"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。"
+          }
+        },
+        "required": [
+          "folder"
+        ]
+      },
+      "deferLoading": true
+    },
+    {
+      "name": "tool_context",
+      "description": "Manage tool definitions for your current session. status lists loaded and pinned tools. load exposes exact tools for this session. pin also marks them as preferred; a configured preference provider can retain them for future sessions. release removes session loading and the preference; unpin removes only the preference and keeps currently loaded tools. Constant base tools, tool_search and tool_context cannot be released. Changes apply to your next model request; historical definitions and results remain in conversation history. Search can load a released tool again. This does not grant permissions or change other agents.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "Read status, load for this session, pin preferred tools, release, or cancel a preference.",
+            "enum": [
+              "status",
+              "load",
+              "pin",
+              "release",
+              "unpin"
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "description": "Exact tool names; required for changes. Use tool_search to find names.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "operation"
+        ]
+      }
+    },
+    {
+      "name": "tool_search",
+      "description": "Find authorized tools not loaded upfront by task or exact name; matching full definitions load next step. With no arguments, list capability groups without loading tools. Supply capability alone to browse and load a group, or combine it with query to narrow a search. A category query with no matches also searches globally. If results are omitted, use next_offset or narrow the query. No match does not establish that a capability is unavailable. Search does not execute tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Task description or exact tool name; supports Chinese and English. Omit both query and capability to list capabilities."
+          },
+          "capability": {
+            "type": "string",
+            "description": "Optional capability id from the directory. Omit to search across groups."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Zero-based result offset for the same query or capability; use next_offset from an earlier result. Defaults to zero."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum matching tools to load, from 1 to 8; defaults to 8."
+          }
+        }
+      }
+    }
+  ],
+  "changes": []
+}

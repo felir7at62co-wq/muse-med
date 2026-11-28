@@ -20545,7 +20545,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   var TIMELINE_MAX_HEIGHT = timelineHeightForVisibleTracks(TIMELINE_MAX_VISIBLE_TRACKS);
 
   // ../../../third_party/openchatcut-card/src/components/timeline/timelineUtil.ts
-  var HEADER_W = 212;
+  var HEADER_W = 16;
   var MIN_ROW = 34;
   var RULER_H = TIMELINE_RULER_HEIGHT;
   var TRACK_ROW = TIMELINE_DEFAULT_TRACK_HEIGHT;
@@ -27876,6 +27876,63 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     };
   }
 
+  // copy.ts
+  init_define_import_meta_env();
+  var EN2 = {
+    "Episode {n}": "Episode {n}",
+    Episodes: "Episodes",
+    Play: "Play",
+    Pause: "Pause",
+    Export: "Export",
+    "Export video": "Export video",
+    "Export \u526A\u6620 draft": "Export \u526A\u6620 draft",
+    "Exporting\u2026": "Exporting\u2026",
+    "Making the draft\u2026": "Making the draft\u2026",
+    Open: "Open",
+    "Show in Finder": "Show in Finder",
+    "Show in folder": "Show in folder",
+    Regenerate: "Regenerate",
+    Transition: "Transition",
+    None: "None",
+    Subtitles: "Subtitles",
+    Start: "Start",
+    End: "End",
+    "Subtitle text": "Subtitle text",
+    "Start again": "Start again",
+    "The video of this episode changed after it was cut; the cut may not match the picture": "The video of this episode changed after it was cut; the cut may not match the picture",
+    "Content made by AI": "Content made by AI",
+    "Close": "Close"
+  };
+  var ZH = {
+    "Episode {n}": "\u7B2C {n} \u96C6",
+    Episodes: "\u96C6\u6570",
+    Play: "\u64AD\u653E",
+    Pause: "\u6682\u505C",
+    Export: "\u5BFC\u51FA",
+    "Export video": "\u5BFC\u51FA\u89C6\u9891",
+    "Export \u526A\u6620 draft": "\u5BFC\u51FA\u526A\u6620\u8349\u7A3F",
+    "Exporting\u2026": "\u6B63\u5728\u5BFC\u51FA\u2026",
+    "Making the draft\u2026": "\u6B63\u5728\u51FA\u8349\u7A3F\u2026",
+    Open: "\u6253\u5F00",
+    "Show in Finder": "\u5728\u8BBF\u8FBE\u4E2D\u663E\u793A",
+    "Show in folder": "\u5728\u6587\u4EF6\u5939\u4E2D\u663E\u793A",
+    Regenerate: "\u91CD\u65B0\u751F\u6210",
+    Transition: "\u8F6C\u573A",
+    None: "\u65E0",
+    Subtitles: "\u5B57\u5E55",
+    Start: "\u5F00\u59CB",
+    End: "\u7ED3\u675F",
+    "Subtitle text": "\u5B57\u5E55\u6587\u5B57",
+    "Start again": "\u91CD\u65B0\u5F00\u59CB",
+    "The video of this episode changed after it was cut; the cut may not match the picture": "\u8FD9\u4E00\u96C6\u7684\u89C6\u9891\u5728\u526A\u8F91\u4E4B\u540E\u53D8\u8FC7\u4E86\uFF0C\u526A\u8F91\u53EF\u80FD\u5BF9\u4E0D\u4E0A\u753B\u9762",
+    "Content made by AI": "\u5185\u5BB9\u7531AI\u751F\u6210",
+    Close: "\u5173\u95ED"
+  };
+  function copyFor(language) {
+    const table = (language ?? "").toLowerCase().startsWith("zh") ? ZH : EN2;
+    return (key, params) => table[key].replace(/\{(\w+)\}/gu, (whole, name) => params !== void 0 && Object.hasOwn(params, name) ? String(params[name]) : whole);
+  }
+
   // cut.ts
   init_define_import_meta_env();
 
@@ -28425,13 +28482,29 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
 
   // Card.tsx
   var import_jsx_runtime17 = __toESM(require_jsx_runtime());
-  var yuan = (fen) => fen === null ? "\xA5 \u2014" : `\xA5${(fen / 100).toFixed(2)}`;
+  var yuan = (fen) => `\xA5${(fen / 100).toFixed(2)}`;
   var clock = (ms) => `${String(Math.floor(ms / 6e4))}:${(ms % 6e4 / 1e3).toFixed(1).padStart(4, "0")}`;
   var seconds = (ms) => (ms / 1e3).toFixed(1);
   var parseSeconds = (text) => {
     const value = Number(text.trim().replace(/^0*:/u, ""));
     return Number.isFinite(value) ? Math.round(value * 1e3) : void 0;
   };
+  var ICONS = {
+    check: "m4.500 10.500 3.600 3.500 7.400-8",
+    play: "M7 4.800v10.400a.6.6 0 0 0 .9.5l8-5.200a.6.6 0 0 0 0-1L7.900 4.300a.6.6 0 0 0-.9.5Z",
+    pause: "M7 4.500v11M13 4.500v11",
+    export: "M10 3.500v9M6.500 7 10 3.500 13.500 7M4 12.500v2.500A1.500 1.500 0 0 0 5.500 16.500h9a1.500 1.500 0 0 0 1.500-1.500v-2.500",
+    chevron: "m6 8 4 4 4-4",
+    film: "M4.500 4h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM7 4v12M13 4v12M3.500 8H7M3.500 12H7M13 8h3.500M13 12h3.500",
+    draft: "M4.500 5.500h11M4.500 10h11M4.500 14.500h6.500",
+    regenerate: "M16 10a6 6 0 1 1-1.800-4.300M16 4v3.700h-3.700",
+    open: "M8.500 4.500H5a1 1 0 0 0-1 1V15a1 1 0 0 0 1 1h9.500a1 1 0 0 0 1-1v-3.500M11.500 4h4.500v4.500M16 4l-7 7",
+    folder: "M3.500 6a1.500 1.500 0 0 1 1.500-1.500h3l1.500 1.800h5.500A1.500 1.500 0 0 1 16.500 7.800V14a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 14Z",
+    close: "M5.500 5.500l9 9M14.500 5.500l-9 9"
+  };
+  function Glyph({ name }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { className: "ec-g", viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: ICONS[name] }) });
+  }
   function Ring({ percent: percent2, size = 16 }) {
     return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("i", { className: "ec-ring", style: { "--p": percent2, width: size, height: size } });
   }
@@ -28441,22 +28514,129 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: episode.state === "make" ? `${String(episode.progress ?? 0)}%` : "" })
     ] }) });
   }
-  function Edit({ episode, host, onCut }) {
+  function ExportMenu({ t: t2, draft, busy, onPick }) {
+    const [open, setOpen] = (0, import_react22.useState)(false);
+    const box = (0, import_react22.useRef)(null);
+    (0, import_react22.useEffect)(() => {
+      if (!open) return void 0;
+      const away = (event) => {
+        if (box.current !== null && !box.current.contains(event.target)) setOpen(false);
+      };
+      const key = (event) => {
+        if (event.key === "Escape") {
+          setOpen(false);
+          box.current?.querySelector("button")?.focus();
+        }
+      };
+      box.current?.ownerDocument.addEventListener("pointerdown", away);
+      box.current?.ownerDocument.addEventListener("keydown", key);
+      box.current?.querySelector("[role=menuitem]")?.focus();
+      return () => {
+        box.current?.ownerDocument.removeEventListener("pointerdown", away);
+        box.current?.ownerDocument.removeEventListener("keydown", key);
+      };
+    }, [open]);
+    const pick = (kind) => {
+      setOpen(false);
+      onPick(kind);
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-menuwrap", ref: box, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: "ec-btn ec-export", "aria-haspopup": "menu", "aria-expanded": open, disabled: busy, onClick: () => {
+        setOpen((value) => !value);
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "export" }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("Export") }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "chevron" })
+      ] }),
+      !open ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-menu", role: "menu", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
+          pick("video");
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "film" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("Export video") })
+        ] }),
+        !draft ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
+          pick("draft");
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "draft" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("Export \u526A\u6620 draft") })
+        ] })
+      ] })
+    ] });
+  }
+  function ExportResult({ t: t2, state, setting, host, onClose }) {
+    if (state.status === "running") {
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-result ec-running", role: "status", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: 35, size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2(state.kind === "video" ? "Exporting\u2026" : "Making the draft\u2026") })
+      ] });
+    }
+    if (state.status === "failed") {
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-result ec-failed", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-result-text", title: state.message, children: state.message }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Close"), title: t2("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "close" }) })
+      ] });
+    }
+    const canOpen = setting.canOpen === true && host.open !== void 0;
+    const reveal = setting.fileManager === "finder" ? t2("Show in Finder") : t2("Show in folder");
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-result", role: "status", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-result-icon", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: state.kind === "video" ? "film" : "draft" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ec-result-text", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { title: state.name, children: state.name }),
+        state.notes.length === 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { title: state.notes.join("\n"), children: state.notes.join("\uFF1B") })
+      ] }),
+      !canOpen ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+        state.kind !== "video" ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
+          host.open?.(state.path, "open");
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "open" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("Open") })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
+          host.open?.(state.path, "reveal");
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "folder" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: reveal })
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Close"), title: t2("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "close" }) })
+    ] });
+  }
+  function Edit({ episode, host, onCut, setting, t: t2 }) {
     const editor = useEditor((0, import_react22.useMemo)(() => docOf(episode), []));
     const player = (0, import_react22.useMemo)(() => new SequencePlayer(), []);
     const playerRef = (0, import_react22.useRef)(player);
     const stage = (0, import_react22.useRef)(null);
     const line = (0, import_react22.useRef)(null);
+    const time = (0, import_react22.useRef)(null);
+    const [playing, setPlaying] = (0, import_react22.useState)(false);
     const [cues, setCues] = (0, import_react22.useState)(episode.cut?.cues ?? episode.cues ?? []);
+    const [hidden, setHidden] = (0, import_react22.useState)(void 0);
     const state = editor.state;
     const stateRef = (0, import_react22.useRef)(state);
     stateRef.current = state;
     const placed = (0, import_react22.useMemo)(() => placeCues(cues, state), [cues, state.items]);
     const cut = (0, import_react22.useMemo)(() => cutOf(episode.number, state, cues), [state, cues]);
     (0, import_react22.useEffect)(() => {
-      stage.current?.append(player.node);
+      stage.current?.prepend(player.node);
       return () => {
         player.destroy();
+      };
+    }, []);
+    (0, import_react22.useEffect)(() => {
+      const on = () => {
+        setPlaying(true);
+      };
+      const off = () => {
+        setPlaying(false);
+      };
+      player.addEventListener("play", on);
+      player.addEventListener("pause", off);
+      player.addEventListener("ended", off);
+      return () => {
+        player.removeEventListener("play", on);
+        player.removeEventListener("pause", off);
+        player.removeEventListener("ended", off);
       };
     }, []);
     (0, import_react22.useEffect)(() => {
@@ -28481,6 +28661,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         const ms = closedAt(stateRef.current, event.detail.frame * 1e3 / FPS);
         const hit = placed.find((cue) => ms >= cue.startMs && ms < cue.endMs);
         if (line.current !== null) line.current.textContent = hit?.text ?? "";
+        if (time.current !== null) time.current.textContent = clock(ms);
       };
       player.addEventListener("frameupdate", show);
       show({ detail: { frame: player.getCurrentFrame() } });
@@ -28536,6 +28717,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const chosen = selected === void 0 ? void 0 : segments.find((segment) => segment.id === segmentOfClip(selected));
     const busy = chosen !== void 0 && (episode.busy ?? []).includes(chosen.id);
     const request = chosen === void 0 ? void 0 : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map((shot) => shot.id), fromMs: chosen.fromMs, ms: chosen.ms };
+    const price = request === void 0 ? null : host.quote(request);
     const position = selected === void 0 ? -1 : pictures.indexOf(selected);
     const into = selected === void 0 ? void 0 : (state.transitions ?? []).find((transition) => transition.incomingItemId === selected.id);
     const setTransition = (type) => {
@@ -28564,86 +28746,119 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const last = pieces.at(-1);
       return first === void 0 || last === void 0 ? [] : [{ cue, first, last }];
     });
+    const exported = setting.exports?.[episode.number];
+    const shown = exported === void 0 || exported === hidden ? void 0 : exported;
     return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
       episode.stale !== true ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-warn", role: "alert", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: "\u8FD9\u4E00\u96C6\u7684\u89C6\u9891\u5728\u526A\u8F91\u4E4B\u540E\u53D8\u8FC7\u4E86\uFF0C\u526A\u8F91\u53EF\u80FD\u5BF9\u4E0D\u4E0A\u753B\u9762" }),
-        host.reset === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-pill", onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("The video of this episode changed after it was cut; the cut may not match the picture") }),
+        host.reset === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
           unsaved.current = void 0;
           host.reset?.(episode.number);
-        }, children: "\u91CD\u65B0\u5F00\u59CB" })
+        }, children: t2("Start again") })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-top", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: `\u7B2C ${String(episode.number)} \u96C6` }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: t2("Episode {n}", { n: episode.number }) }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-total", children: clock(total) }),
-        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-pill ec-white", onClick: () => {
-          host.export?.(cut);
-        }, children: "\u5BFC\u51FA" })
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-gap" }),
+        request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", disabled: busy, onClick: () => {
+          host.regenerate(request);
+        }, children: [
+          busy ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "regenerate" }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t2("Regenerate") }),
+          price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { children: yuan(price) })
+        ] }),
+        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ExportMenu, { t: t2, draft: setting.draft === true, busy: exported?.status === "running", onPick: (kind) => {
+          setHidden(void 0);
+          host.export?.(cut, kind);
+        } })
       ] }),
+      shown === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ExportResult, { t: t2, state: shown, setting, host, onClose: () => {
+        setHidden(shown);
+      } }),
       /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-center", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-stagewrap", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-stage", ref: stage, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-sub", ref: line }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-mark", children: "\u5185\u5BB9\u7531AI\u751F\u6210" })
-        ] }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-cues", "aria-label": "\u5B57\u5E55", children: rows.map(({ cue, first, last }) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-cue", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-preview", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-stage", ref: stage, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-sub", ref: line }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-mark", children: t2("Content made by AI") }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: `ec-stagebtn${playing ? " on" : ""}`, "aria-label": playing ? t2("Pause") : t2("Play"), onClick: () => {
+              player.toggle();
+            }, children: playing ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-bigplay", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "play" }) }) })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-transport", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("button", { type: "button", className: "ec-play", "aria-label": playing ? t2("Pause") : t2("Play"), title: playing ? t2("Pause") : t2("Play"), onClick: () => {
+              player.toggle();
+            }, children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: playing ? "pause" : "play" }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ec-time", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { ref: time, children: "0:00.0" }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("i", { children: "/" }),
+              clock(total)
+            ] })
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-cues", "aria-label": t2("Subtitles"), children: rows.map(({ cue, first, last }) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-cue", children: [
           /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-times", children: [
             /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { defaultValue: seconds(first.startMs), onBlur: (event) => {
               nudge(cue.id, "startMs", first.startMs, event.target.value);
-            }, "aria-label": "\u5F00\u59CB" }, `s${String(first.startMs)}`),
+            }, "aria-label": t2("Start") }, `s${String(first.startMs)}`),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("i", { children: "\u2013" }),
             /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { defaultValue: seconds(last.endMs), onBlur: (event) => {
               nudge(cue.id, "endMs", last.endMs, event.target.value);
-            }, "aria-label": "\u7ED3\u675F" }, `e${String(last.endMs)}`)
+            }, "aria-label": t2("End") }, `e${String(last.endMs)}`)
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { className: "ec-text", value: cue.text, onChange: (event) => {
             edit(cue.id, { text: event.target.value });
-          }, "aria-label": "\u5B57\u5E55\u6587\u5B57" })
+          }, "aria-label": t2("Subtitle text") })
         ] }, cue.id)) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-bar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-tl", children: [
         position < 1 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("select", { className: "ec-sel", value: into?.type ?? "", onChange: (event) => {
           setTransition(event.target.value);
-        }, "aria-label": "\u8F6C\u573A", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("option", { value: "", children: "\u8F6C\u573A" }),
+        }, "aria-label": t2("Transition"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("option", { value: "", children: t2("Transition") }),
           offeredTransitions().map(([type, label]) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("option", { value: type, children: label }, type))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-gap" }),
-        request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: "ec-pill", disabled: busy, onClick: () => {
-          host.regenerate(request);
-        }, children: [
-          busy ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "M16 10a6 6 0 1 1-1.800-4.300" }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "M16 4v3.700h-3.700" })
-          ] }),
-          "\u91CD\u65B0\u751F\u6210",
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { children: yuan(host.quote(request)) })
-        ] })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-tl", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Timeline, { state, commands: editor.commands, playerRef, projectId: `ep${String(episode.number)}` }) })
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Timeline, { state, commands: editor.commands, playerRef, projectId: `ep${String(episode.number)}` })
+      ] })
     ] });
   }
-  function Card({ episodes, host }) {
+  function Card({ episodes, host, setting = {} }) {
+    const t2 = (0, import_react22.useMemo)(() => copyFor(setting.language), [setting.language]);
     const listed = episodes.filter((item) => item.state !== "wait");
     const [chosen, setChosen] = (0, import_react22.useState)(void 0);
     const episode = listed.find((item) => item.number === chosen) ?? listed.find((item) => item.state === "done") ?? listed[0];
     const left = (0, import_react22.useRef)(/* @__PURE__ */ new Map());
     return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("section", { className: "ec", tabIndex: -1, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("nav", { className: "ec-eps", "aria-label": "\u96C6", children: listed.map((item) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("button", { type: "button", className: `ec-ep${item.number === episode?.number ? " on" : ""}`, onClick: () => {
-        setChosen(item.number);
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: `\u7B2C ${String(item.number)} \u96C6` }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: "m4.500 10.500 3.600 3.500 7.400-8" }) }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: item.progress ?? 0 }) })
-      ] }, item.number)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("nav", { className: "ec-eps", "aria-label": t2("Episodes"), children: listed.map((item) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+        "button",
+        {
+          type: "button",
+          className: `ec-ep${item.number === episode?.number ? " on" : ""}`,
+          "aria-current": item.number === episode?.number ? "true" : void 0,
+          title: t2("Episode {n}", { n: item.number }),
+          onClick: () => {
+            setChosen(item.number);
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-epn", children: String(item.number) }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Glyph, { name: "check" }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Ring, { percent: item.progress ?? 0, size: 12 }) })
+          ]
+        },
+        item.number
+      )) }),
       episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
         Edit,
         {
           episode: reopened(episode, left.current.get(episode.number)),
           host,
+          setting,
+          t: t2,
           onCut: (cut) => {
             left.current.set(episode.number, { epoch: episode.epoch ?? 0, cut });
           }
         },
         `${String(episode.number)}:${String(episode.epoch ?? 0)}`
       ) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ec-pane", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-top", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: `\u7B2C ${String(episode.number)} \u96C6` }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ec-top", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h1", { children: t2("Episode {n}", { n: episode.number }) }) }),
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Making, { episode })
       ] })
     ] });
@@ -28653,13 +28868,23 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
   function mount(element, options) {
     initSkins();
-    applySkin(matchMedia("(prefers-color-scheme: dark)").matches ? "graphite" : "latte");
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const skin = () => {
+      applySkin(dark.matches ? "graphite" : "latte");
+    };
+    skin();
+    dark.addEventListener("change", skin);
     const root = (0, import_client.createRoot)(element);
-    const draw = (episodes) => {
-      root.render(/* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Card, { episodes, host: options.host }));
+    let setting = options.setting ?? {};
+    let shown = options.episodes;
+    const draw = (episodes, next) => {
+      shown = episodes;
+      if (next !== void 0) setting = next;
+      root.render(/* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Card, { episodes: shown, host: options.host, setting }));
     };
     draw(options.episodes);
     return { update: draw, destroy: () => {
+      dark.removeEventListener("change", skin);
       root.unmount();
     } };
   }

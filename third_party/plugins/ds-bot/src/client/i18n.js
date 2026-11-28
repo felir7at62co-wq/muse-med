@@ -1055,6 +1055,15 @@ const ZH = {
   'Starting…': '正在启动…',
   'Put this file into the message box': '把这个文件放进聊天框',
   'Some items are not shown': '还有一些没有显示',
+  'Close file': '关闭文件',
+  'Full preview': '完整预览',
+  'This file cannot be shown here.': '这个文件不能在这里显示',
+  'This file is too large to show here.': '这个文件太大，这里显示不了',
+  'This Word file could not be read here.': '这个 Word 文件在这里读不出来',
+  'The working folder has changed since this file was opened. Open it again from the file tree.': '工作文件夹换过了，请从文件树重新打开这个文件',
+  'This kind of file opens in the full preview.': '这种文件要在完整预览里看',
+  'Only the beginning of this file is shown here.': '这里只显示了文件的开头',
+  'This window cannot open the full preview.': '这个窗口打不开完整预览',
   '{name} is waiting for you': '{name} 在等你',
   '{first} and {second} are waiting for you': '{first}、{second} 在等你',
   '{first}, {second} and {count} more are waiting for you': '{first}、{second} 等 {count} 个在等你',
@@ -1834,6 +1843,19 @@ const ZH = {
   "Disable {name}? Their signed-in sessions will be revoked.": "停用 {name}？该账号的登录会话将失效。",
   "Enable {name}?": "启用 {name}？",
   "Loading members…": "正在加载成员…",
+  // Muse: the edit card (剪辑卡片) of the tool muse_cut_card.
+  "Edit card": "剪辑卡片",
+  "The edit card is not installed": "剪辑卡片文件没装上",
+  "The edit card did not close cleanly: {reason}": "剪辑卡片没能关干净：{reason}",
+  "The episodes could not be read: {reason}": "没能读到集数：{reason}",
+  "The cut could not be saved: {reason}": "没能保存剪辑：{reason}",
+  "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
+  "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
+  "The episode could not start again: {reason}": "没能重新开始：{reason}",
+  "The video was not exported: {reason}": "导出失败：{reason}",
+  "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
+  "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
+  "The file could not be opened: {reason}": "没能打开文件：{reason}",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the
@@ -1896,6 +1918,12 @@ const HOST_ERRORS = [
   [/^Memory cannot change now: [\s\S]*$/, '现在不能修改记忆：另一个 dsh 正在使用这个 Bot 团队'],
 ]
 const HOST_ZH = {
+  'That file is not there anymore': '这个文件已经不在了',
+  'That file is outside the working folder': '这个文件不在工作文件夹里',
+  'That is not a file': '这不是一个文件',
+  'That file changed while it was being opened': '打开时这个文件被换掉了',
+  'That file cannot be opened': '这个文件打不开',
+  'This conversation is not part of your Bot team': '这个对话不属于你的 Bot 团队',
   'The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.': '浏览器交接答复可能已被接收，但尚未确认保存成功。发送新请求前，请先检查会话',
   'The Server address must start with ws:// or wss://': '服务器地址必须以 ws:// 或 wss:// 开头',
   'Enter the Server address first': '请先填服务器地址',

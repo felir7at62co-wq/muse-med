@@ -82,6 +82,17 @@ export function withOwnCuts(polled, own, known) {
 }
 
 /**
+ * Whether the card has to make its frame again. The chat can move a card while its frame is still loading the editor: the frame's
+ * document is then replaced by the move, its script never finishes, and the card would stay empty for as long as it is in the page.
+ * @param {{ connected: boolean, hasFrame: boolean, documentIsOwn: boolean }} now - Whether the element is in the page, whether a frame
+ *   was made, and whether that frame still holds the document the card wrote into it.
+ * @returns {boolean} True when the card should take its frame down and make a new one.
+ */
+export function needsNewFrame({ connected, hasFrame, documentIsOwn }) {
+  return connected && (!hasFrame || !documentIsOwn)
+}
+
+/**
  * The video packages (`EPnn-P<n>`) the shots of a request belong to, so the Bot can find their storyboard cards.
  * @param {readonly {id: string, package?: number}[]} shots - The shots of the episode, as the host lists them.
  * @param {readonly string[]} ids - The shots of the request.
@@ -107,12 +118,17 @@ export function regenerateText(request, packages = []) {
 }
 
 /**
- * What the person is told after an export.
- * @param {{ output?: string, notes?: readonly string[], error?: string }} result - The host's answer.
- * @returns {string} One line, with the notes after it.
+ * What the card shows after an export: the file it made, or why it made none.
+ * @param {'video' | 'draft'} kind - What was asked for.
+ * @param {{ output?: string, name?: string, path?: string, notes?: readonly string[], error?: string }} answer - The host's answer:
+ *   a video names its `output`, a draft its `name` and folder `path`.
+ * @param {(message: string) => string} [failed] - The words for a failure, around the host's reason.
+ * @returns {{ status: 'done', kind: string, name: string, path: string, notes: string[] } | { status: 'failed', kind: string, message: string }}
  */
-export function exportNote(result) {
-  if (result.error !== undefined) return `导出失败：${result.error}`
-  const file = (result.output ?? '').split(/[\\/]/u).pop()
-  return [`已导出 ${file}（在项目的 exports/cut 里）`, ...(result.notes ?? [])].join('；')
+export function exportState(kind, answer, failed = message => message) {
+  if (answer.error !== undefined) return { status: 'failed', kind, message: failed(answer.error) }
+  const path = kind === 'video' ? answer.output : answer.path
+  if (typeof path !== 'string' || path === '') return { status: 'failed', kind, message: failed('') }
+  const name = kind === 'video' ? path.split(/[\\/]/u).pop() : answer.name
+  return { status: 'done', kind, name: name ?? path, path, notes: [...(answer.notes ?? [])] }
 }

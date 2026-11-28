@@ -77,10 +77,10 @@ interface ToolArgsMap {
       multi_select?: boolean;
     } & Record<string, JsonValue>)[];
   } & Record<string, JsonValue>;
-  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据不会自行刷新，用本工具回读，不能只循环读本地文件，也不要删除收据。需要先登录 Muse。 */
+  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。需要先登录 Muse。 */
   audio_transcribe: {
-    /** start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
-    method: "start" | "inspect" | "status";
+    /** start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
+    method: "start" | "inspect" | "status" | "refresh";
     /** 项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。 */
     project: string;
     /** start 单个输入（与 inputs 二选一）：获授权的本地音频或视频文件路径；相对路径以 project 为基准。 */
@@ -91,6 +91,8 @@ interface ToolArgsMap {
     wait_seconds?: number;
     /** inspect/status 必填：start 返回的 transcript/jobs 收据路径；相对路径以 project 为基准。 */
     receipt?: string;
+    /** refresh 必填（1–100 张）：要一次刷新的收据路径，相对路径以 project 为基准；逐张实时查询，任何一张出错不影响其余。 */
+    receipts?: string[];
     /** start 识别语种；默认 zh。 */
     language?: "zh" | "auto";
     /** start 用途：字幕校时用 subtitles（默认，极速）；音视频转小说或剧本用 screenplay（标准）。inspect/status 沿用收据用途，不可更改同一任务用途。 */
@@ -500,10 +502,10 @@ interface ToolArgsMap {
     /** Update only: exact revision returned by read. Stale writes do not change the authorization. */
     expected_revision?: string;
   } & Record<string, JsonValue>;
-  /** 剧变（Jubian）目录与项目只读查询：账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。 */
+  /** 剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。 */
   jubian_catalog: {
-    /** models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。 */
-    method: "models" | "rate" | "script" | "episodes";
+    /** auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。 */
+    method: "auth" | "models" | "rate" | "script" | "episodes";
     /** models 必填：1=视频，2=图片，10=去字幕，20=转高清。 */
     task_type?: number;
     /** rate 必填：models 返回的模型计价行 id/standardId，不是 videoStandards 中的 videoStandardId。 */
@@ -1828,6 +1830,14 @@ interface ToolOutputMap {
     output_json?: string;
     output_srt?: string;
     purpose?: "subtitles" | "screenplay";
+    /** true 表示状态只来自本地收据，本次没有查询云端；判断死活前先用 inspect 或 refresh。 */
+    remote_status_unknown?: boolean;
+    /** 这张收据提交的音频秒数；分段转写为各段之和。 */
+    audio_seconds?: number;
+    /** 提交的分段数；未分段为 1。 */
+    segment_count?: number;
+    /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地收据读出的结果没有这个字段。 */
+    account_inflight?: number;
     /** 原任务实际识别服务；旧任务未提供时不推断版本。 */
     service_version?: "flash" | "standard-v1" | "standard-v2";
     /** 原任务已受理并正在等容量；不等于整个 ASR 池已满，不重复提交。 */
@@ -1893,6 +1903,14 @@ interface ToolOutputMap {
       output_json?: string;
       output_srt?: string;
       purpose?: "subtitles" | "screenplay";
+      /** true 表示状态只来自本地收据，本次没有查询云端；判断死活前先用 inspect 或 refresh。 */
+      remote_status_unknown?: boolean;
+      /** 这张收据提交的音频秒数；分段转写为各段之和。 */
+      audio_seconds?: number;
+      /** 提交的分段数；未分段为 1。 */
+      segment_count?: number;
+      /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地收据读出的结果没有这个字段。 */
+      account_inflight?: number;
       /** 原任务实际识别服务；旧任务未提供时不推断版本。 */
       service_version?: "flash" | "standard-v1" | "standard-v2";
       /** 原任务已受理并正在等容量；不等于整个 ASR 池已满，不重复提交。 */
@@ -1951,6 +1969,19 @@ interface ToolOutputMap {
     /** 本次未处理的输入；处理停止原因后，把同一 inputs 原样再次 start 即可继续。 */
     not_started?: string[];
     polling_note?: string;
+  } | {
+    refreshed: number;
+    /** 与 receipts 同序；每条是本次实时查询得到的状态，或该条自己的查询错误。 */
+    items: {
+      receipt: string;
+      job_id?: string;
+      status?: string;
+      output_txt?: string;
+      output_json?: string;
+      output_srt?: string;
+      error_code?: string;
+      error?: string;
+    }[];
   };
   bgm_match: Record<string, JsonValue>;
   create_goal: {

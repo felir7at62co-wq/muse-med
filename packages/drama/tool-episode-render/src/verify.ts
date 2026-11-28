@@ -501,6 +501,7 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
   const timeline = await readTimeline(input.timelinePath, input.settings.enforceSubtitleVisual)
   const policy = await resolveDeliveryPolicy(
     input.project, timeline.delivery, input.settings.defaultSubtitleVisual, input.settings.enforceSubtitleVisual,
+    input.settings.landscapeSubtitleVisual,
   )
   assertBodyOnlyAnimation(timeline, policy)
   const expectedDurationSeconds = Number((timeline.bodyEndSeconds + policy.endingSeconds).toFixed(6))

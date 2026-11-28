@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +16,7 @@ from native import RECOVERY, acquire_media, episode_records, quota_refusal, reco
 import station
 from station import Lease, Station, StationError
 from verification import ocr_coverage, recognition_covers_source
+import worker
 from worker import Interrupted, Worker
 
 FIRST, SECOND = "7701676176305032217", "7705664276085623832"
@@ -580,6 +582,35 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(cli.call_count, 1)
             self.assertEqual(video.read_bytes(), b"other")
             self.assertIsNone(read(download / "progress.json")["missingEpisodes"])
+
+
+class MissingRuntimeReport(unittest.TestCase):
+    """A worker child that cannot import a module names it instead of a bare MUSE_RUN."""
+
+    def report(self, error, cfg=None):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with patch("worker.child_action", side_effect=error), patch("sys.stdout", new_callable=io.StringIO) as out:
+                code = worker.child(cfg or {}, root, FIRST, "review")
+            self.assertEqual(code, 1)
+            return json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_names_the_missing_sdk_and_the_setting_that_supplies_it(self):
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "source"
+            report = self.report(ModuleNotFoundError("No module named 'deepseek_harness'", name="deepseek_harness"),
+                                 {"sourceRoot": str(source)})
+        self.assertEqual(report["code"], "MISSING_RUNTIME")
+        self.assertIn("deepseek_harness", report["message"])
+        self.assertIn("workerPythonPath", report["message"])
+        self.assertIn(str(source / "python" / "sdk" / "src"), report["message"])
+
+    def test_names_any_other_missing_module_for_the_worker_environment(self):
+        report = self.report(ModuleNotFoundError("No module named 'tomllib'", name="tomllib"))
+        self.assertEqual(report["code"], "MISSING_RUNTIME")
+        self.assertIn("tomllib", report["message"])
+        self.assertIn("workerPython", report["message"])
+        self.assertNotIn("deepseek_harness", report["message"])
 
 
 if __name__ == "__main__":

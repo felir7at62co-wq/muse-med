@@ -114,7 +114,7 @@ describe('markup without the denied elements', () => {
   })
 
   it('leaves a script that compares with a variable of such a name the same', () => {
-    const run = (script: string) => new Function('a', 'base', withoutDenied(script))(1, 2) as unknown
+    const run = (script: string): unknown => new Function('a', 'base', withoutDenied(script))(1, 2)
     expect(run('return a<base && !(a<base-1)')).toBe(true)
   })
 })

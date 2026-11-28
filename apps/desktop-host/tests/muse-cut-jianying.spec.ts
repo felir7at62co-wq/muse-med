@@ -1,6 +1,6 @@
 /** The transitions of the edit card in 剪映's own names, and those a draft has to leave out. */
 import { expect, it } from 'vitest'
-import { jianyingTransitions } from '../src/muse-cut-jianying.ts'
+import { cutDraftRequest, jianyingTransitions } from '../src/muse-cut-jianying.ts'
 import type { CutState, CutTransition } from '../src/muse-cut-state.ts'
 
 const seam = (type: string, direction: CutTransition['direction'] = 'left', ms = 800): CutTransition => ({
@@ -50,4 +50,35 @@ it('a type with no equivalent is dropped with the segments it joined and a reaso
   expect(mapped.map(item => item.type)).toEqual(['cross-dissolve'])
   expect(dropped.map(item => item.type)).toEqual(['rack-focus', 'custom-shader', 'impact-shake', 'something-new'])
   expect(dropped[0]).toEqual({ type: 'rack-focus', from: 'seg:s1', to: 'seg:s3', reason: '剪映里没有对应的转场' })
+})
+
+it('a type named after a property every object has is no 剪映 transition', () => {
+  const { mapped, dropped } = jianyingTransitions(cutWith(seam('__proto__'), seam('constructor'), seam('toString')))
+  expect(mapped).toEqual([])
+  expect(dropped.map(item => item.type)).toEqual(['__proto__', 'constructor', 'toString'])
+})
+
+const options = { name: 'ep01', width: 1080, height: 1920, fps: 30 }
+const segment = (id: string, startMs: number, ms: number) => ({
+  id, segment: id, src: '/p/s.mp4', srcInMs: startMs, srcOutMs: startMs + ms, episodeFromMs: startMs, startMs, ms, volume: 1,
+})
+const spans = (cut: CutState) => cutDraftRequest(cut, options).segments.map(item => [item.start_us, item.duration_us])
+
+it('a clip ends where the next one starts when a saved cut rounded them a millisecond apart, so 剪映 sees no overlap', () => {
+  const rounded = { ...cutWith(), segments: [segment('a', 0, 8134), segment('b', 8133, 8134), segment('c', 16267, 8133)] }
+  expect(spans(rounded)).toEqual([[0, 8_133_000], [8_133_000, 8_134_000], [16_267_000, 8_133_000]])
+  // A real overlap is cut where the next clip starts; a real gap stays.
+  const apart = { ...cutWith(), segments: [segment('a', 0, 5000), segment('b', 4000, 3000), segment('c', 9000, 1000)] }
+  expect(spans(apart)).toEqual([[0, 4_000_000], [4_000_000, 3_000_000], [9_000_000, 1_000_000]])
+  expect(() => cutDraftRequest({ ...cutWith(), segments: [segment('a', 0, 1000), segment('b', 0, 1000)] }, options)).toThrow(/同时开始/)
+})
+
+it('subtitle lines that overlap end where the next starts, and none outlasts the picture', () => {
+  const line = (text: string, startMs: number, endMs: number) => ({ cue: text, text, startMs, endMs })
+  const cut = { ...cutWith(), timelineCues: [line('二', 2000, 3000), line('一', 0, 2500), line('空', 3000, 4000), line('三', 8000, 9000), line('外', 8700, 9900)] }
+  const blank = { ...cut, timelineCues: [...cut.timelineCues.map(item => (item.text === '空' ? { ...item, text: '  ' } : item))] }
+  expect(cutDraftRequest(blank, options).cues).toEqual([
+    { text: '一', start_us: 0, end_us: 2_000_000 }, { text: '二', start_us: 2_000_000, end_us: 3_000_000 },
+    { text: '三', start_us: 8_000_000, end_us: 8_600_000 },
+  ])
 })

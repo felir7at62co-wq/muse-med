@@ -135,7 +135,7 @@ def write_episode_source_receipt(draft, stage, episode, retained, timeline, subt
             raise ValueError('Saved draft font review must be an object')
         font = review.get('subtitle_font', {})
         if font.get('binding') == 'local_file':
-            from jianying_draft import verify_saved_subtitle_font
+            from draft_fonts import verify_saved_subtitle_font
             checked = verify_saved_subtitle_font(content, font)
             if not checked['delivery_ready'] or checked['status'] != 'localFileBound':
                 raise ValueError('Saved local font files and subtitle references do not match')
