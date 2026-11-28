@@ -67,6 +67,8 @@ In the API, each entry in `attachments` carries a `name` and base64-encoded `dat
 
 Clients may include a `requestId` of 1–128 ASCII characters, starting with a letter or digit and otherwise using letters, digits, `.`, `_`, `:`, or `-`. Within one account, repeating that ID with the same title, body, category, and normalized attachments returns the original record with HTTP 201, including any later status and revision. Reusing it for different content returns HTTP 409. The gateway stores the ID and SHA-256 content fingerprint atomically with the record, so it can recognize repeated requests after a restart and before checking the daily submission quota. Clients without an ID retain independent submissions. Clients decide whether to retry an uncertain submission and use the same ID and content when they do. A single gateway process owns an inbox directory.
 
+At startup the gateway skips a record whose `record.json` is missing or invalid, names another id, lacks a required field or repeats the request ID of an earlier record, and logs `[muse-feedback] skipped damaged record <id>: <reason>`. The skipped record's files stay as they are and every other record is served. An unreadable directory or file still stops startup.
+
 <a id="skill-market-proxy"></a>
 ## Skill market proxy
 

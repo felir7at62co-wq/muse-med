@@ -31,15 +31,42 @@ function fingerprint(title,body,category,files){
  const attachments=files.map(file=>({name:file.meta.name,type:file.meta.type,digest:createHash('sha256').update(file.data).digest('hex')}));
  return createHash('sha256').update(JSON.stringify({title,body,category,attachments})).digest('hex');
 }
+// Why a stored record cannot be served, or undefined when it can.
+function damage(item,id){
+ if(!item||typeof item!=='object'||Array.isArray(item))return 'record.json is not an object';
+ if(item.id!==id)return 'its id does not match its folder';
+ if(typeof item.ownerId!=='string'||typeof item.createdAt!=='string'||!states.has(item.status)||!Number.isSafeInteger(item.revision)
+  ||!Array.isArray(item.attachments)||!Array.isArray(item.history))return 'a required field is missing or invalid';
+ if((item.requestId!==undefined||item.requestFingerprint!==undefined)
+  &&(!requestIdOK(item.requestId)||typeof item.requestFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(item.requestFingerprint)))return 'its request id is invalid';
+}
+/** Open the feedback directory. A record that cannot be served (missing or invalid `record.json`, another id, a missing field, or the
+ * request id of an earlier record) is skipped and logged, its files untouched, so one damaged record never stops the gateway;
+ * an unreadable directory or file still rejects.
+ * @param {string} root Private feedback directory, written by this process only.
+ * @returns {Promise<object>} Store operations, with `damaged()` listing the skipped records as `{id, reason}`.
+ */
 export async function openFeedback(root){
- await mkdir(root,{recursive:true,mode:0o700});const records=new Map(),requests=new Map();
+ await mkdir(root,{recursive:true,mode:0o700});const records=new Map(),requests=new Map(),damaged=new Map();
  const requestKey=(ownerId,requestId)=>JSON.stringify([ownerId,requestId]);
+ const skip=(id,reason)=>{damaged.set(id,reason);console.error(`[muse-feedback] skipped damaged record ${id}: ${reason}`);};
+ const loaded=[];
  for(const entry of await readdir(root,{withFileTypes:true})){
   if(!entry.isDirectory()||!idOK(entry.name))continue;
-  const item=JSON.parse(await readFile(join(root,entry.name,'record.json'),'utf8'));if(item.id!==entry.name)throw Error('Invalid feedback record');
-  if(item.requestId!==undefined||item.requestFingerprint!==undefined){
-   if(!requestIdOK(item.requestId)||typeof item.requestFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(item.requestFingerprint))throw Error('Invalid feedback request record');
-   const key=requestKey(item.ownerId,item.requestId);if(requests.has(key))throw Error('Duplicate feedback request record');requests.set(key,item.id);
+  let text,item;
+  try{text=await readFile(join(root,entry.name,'record.json'),'utf8');}
+  catch(error){if(error.code!=='ENOENT')throw error;skip(entry.name,'record.json is missing');continue;}
+  try{item=JSON.parse(text);}catch(error){skip(entry.name,'record.json is not valid JSON');continue;}
+  const reason=damage(item,entry.name);if(reason){skip(entry.name,reason);continue;}
+  loaded.push(item);
+ }
+ // A repeated request id keeps the earliest record as the receipt that the client first received.
+ loaded.sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+ for(const item of loaded){
+  if(item.requestId!==undefined){
+   const key=requestKey(item.ownerId,item.requestId);
+   if(requests.has(key)){skip(item.id,'it repeats the request id of '+requests.get(key));continue;}
+   requests.set(key,item.id);
   }
   records.set(item.id,item);
  }
@@ -52,6 +79,7 @@ export async function openFeedback(root){
   records.set(item.id,item);return structuredClone(item);
  }
  return {
+  damaged:()=>[...damaged].map(([id,reason])=>({id,reason})),
   get:async(actor,id)=>get(actor,id),
   list:async(actor,{offset=0,limit=30,status,archive='all'}={})=>{
    if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100
