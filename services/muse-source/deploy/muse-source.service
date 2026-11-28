@@ -1,0 +1,31 @@
+[Unit]
+Description=Muse source downloads (one download per episode into TOS, shared by everyone)
+After=network-online.target muse-minimal-accounts.service
+
+[Service]
+Type=simple
+User=muse-source
+Group=muse-source
+EnvironmentFile=/etc/muse/source.env
+WorkingDirectory=/opt/muse/source/current
+ExecStart=/opt/muse/runtime/node/bin/node /opt/muse/source/current/main.mjs
+Restart=on-failure
+RestartSec=3
+# A stop cancels running downloads and waits for them; their wants return to the queue at the next start.
+TimeoutStopSec=60
+# Heavy work (FFmpeg conversion, decoding) has its own budget so it cannot slow cloud Muse's Bots.
+CPUQuota=1200%
+MemoryMax=8G
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# Own records and temporary work; everything else, including the dsh runtime and its profiles, stays read-only.
+ReadWritePaths=/var/lib/muse-source
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
