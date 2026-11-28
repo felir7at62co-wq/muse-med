@@ -118,7 +118,7 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。
 
-启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminSpend`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、估算花费和模型请求元数据。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
+启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
 
 启用 `administrators` 后，`museAccount` 远程方法 `adminAdministrators`、`adminPrepareRole`、`adminConfirmRole` 通过账号网关的 `/api/muse/administrators` 列出已启用的全权管理员，并给予或收回全权管理员。它们把当前 Muse 会话令牌作为 Bearer 凭据发送。一次修改分两步：`adminPrepareRole` 指明账号、新角色和页面显示时的角色，返回两分钟内有效的一次性确认单，附账号名称、创建时间和飞书部门；`adminConfirmRole` 携带该确认单和网关管理员口令，Host 不记录也不保存口令。任何一次确认尝试都会用掉确认单。网关拒绝：修改调用者自己的角色、修改已配置的主人账号、修改后没有已启用的管理员、给没有公司飞书登录的账号授予，以及未配置主人账号或管理员口令时的任何修改。来自他人 Peer 的调用得到 `muse-admin/administrator-required`；网关的拒绝以固定的 `muse-admin/*` 代码返回。
 

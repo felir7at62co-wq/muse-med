@@ -24,7 +24,7 @@ import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
   MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
 } from './types.ts'
-import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems } from './types.ts'
+import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
@@ -53,8 +53,8 @@ export interface MuseAccountServiceOptions {
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
   /** Data-station reads and 立即转写 for the 数据 drawer tab; absent where the product does not offer it. */
   readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
-  /** Administrator reads of company systems, people, spend and generation records; absent where the product does not offer them. */
-  readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'spend' | 'records'>
+  /** Administrator reads of company systems, people, usage and model-request records; absent where the product does not offer them. */
+  readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'usage' | 'records'>
   /** The list of the signed-in account's generations from the console's copy; absent where the product does not offer it. */
   readonly generationRecords?: Pick<MuseGenerationRecordsClient, 'records'>
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
@@ -252,7 +252,7 @@ export class MuseAccountService extends TypertRemoteService {
 
   /**
    * Company accounts, as the signed-in administrator.
-   * @returns Accounts with their department, role and connected computers.
+   * @returns Accounts with their department and the leads who manage them.
    */
   @Remote('adminPeople')
   async adminPeople(): Promise<MuseAdminPeople> {
@@ -260,13 +260,13 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * Estimated spend, as the signed-in administrator.
-   * @param request - Range and ranked dimension.
-   * @returns Totals, one entry per day and the largest rows.
+   * Usage, as the signed-in administrator: chat in tokens, paid generation in fen.
+   * @param request - Range.
+   * @returns Totals, one entry per day, one row per person and one per model.
    */
-  @Remote('adminSpend')
-  async adminSpend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend> {
-    return await this.withAdmin(admin => admin.spend(request))
+  @Remote('adminUsage')
+  async adminUsage(request: MuseAdminUsageRequest): Promise<MuseAdminUsage> {
+    return await this.withAdmin(admin => admin.usage(request))
   }
 
   /**

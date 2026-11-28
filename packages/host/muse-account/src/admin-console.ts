@@ -1,10 +1,10 @@
-/** Read-only company systems, people, spend and generation records, authorized by the signed-in administrator's Muse account. */
+/** Read-only company systems, people, usage and model-request records, authorized by the signed-in administrator's Muse account. */
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
 import type {
-  MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSpend, MuseAdminSpendRequest, MuseAdminSystems,
+  MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest,
 } from './types.ts'
 
 /** Fixed failures; console response bodies and the account token are never retained. */
@@ -31,45 +31,51 @@ export interface MuseAdminConsoleOptions {
 
 const label = z.string().max(4096)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-const money = z.number().nonnegative()
+const fen = z.number().nonnegative()
 const instant = z.number().int().nonnegative()
-const answered = z.object({ version: z.literal(1), at: instant })
-const exported = answered.extend({ exportedAt: instant.nullable() })
-const systems = exported.extend({
+/** Every console answer carries its format version and the time it was made. */
+const answered = z.object({ version: z.literal(2), at: instant })
+const systems = answered.extend({
   services: z.array(z.object({
     id: z.string().max(40), name: label, state: z.string().max(64), since: z.string().max(64).nullable(),
     restarts: count.nullable(), version: label.nullable(),
   })).max(40),
   routes: z.array(z.object({ provider: label, requests: count, people: count, failed: count, averageMs: count.nullable() })).max(500),
 })
-const device = z.object({
-  name: label, role: z.string().max(40), platform: label.nullable(), botStatus: z.string().max(40),
-  mainBot: label.nullable(), activeTasks: count,
-})
-const person = z.object({
-  id: z.string().max(64), name: label, department: label.nullable(), admin: z.boolean(), disabled: z.boolean(),
-  requestsToday: count.nullable(),
-  devices: z.array(device).max(100),
-})
 const people = answered.extend({
-  organization: z.string().max(40), departments: z.array(z.object({ id: z.string().max(256), name: label })).max(5000),
-  total: count, online: count, members: z.array(person).max(20_000),
+  organizationAt: instant.nullable(),
+  members: z.array(z.object({
+    id: z.string().max(64), name: label, department: label, disabled: z.boolean(), lead: z.array(z.string().max(64)).max(200),
+  })).max(20_000),
 })
-const spend = exported.extend({
-  range: z.enum(['month', 'last', '7d', '30d']), group: z.enum(['department', 'person', 'model']),
-  totals: z.object({ requests: count, people: count, failed: count, yuan: money, unpricedRequests: count }),
-  days: z.array(z.object({ dayStart: instant, requests: count, yuan: money })).max(400),
-  ranking: z.array(z.object({ key: label, label, sub: label, requests: count, yuan: money })).max(200), ranked: count,
+const usage = answered.extend({
+  range: z.enum(['today', '7d', 'month', 'last']),
+  totals: z.object({
+    tokens: z.object({ input: count, output: count, cacheRead: count }), chatCalls: count,
+    imageFen: fen, videoFen: fen, images: count, videos: count, unpriced: count, totalFen: fen,
+  }),
+  series: z.array(z.object({ dayStart: instant, tokens: count, image: fen, video: fen })).max(400),
+  people: z.array(z.object({
+    account: z.string().max(64), name: label, department: label, tokens: count, calls: count,
+    split: z.object({ image: fen, video: fen }), totalFen: fen, images: count, videos: count, unpriced: count,
+  })).max(20_000),
+  models: z.array(z.union([
+    z.object({ kind: z.literal('language'), provider: label, model: label, tokens: count, count }),
+    z.object({ kind: z.enum(['image', 'video']), provider: label, model: label, fen, count, unit: z.string().max(8), unpriced: count }),
+  ])).max(2000),
+  mediaConnected: z.boolean(),
+  exportedAt: instant.nullable(),
 })
-const records = exported.extend({
+const records = answered.extend({
   range: z.enum(['today', '7d', '30d']),
   rows: z.array(z.object({
     id: z.string().max(200), startedAt: instant, name: label, department: label, provider: label, model: label,
     state: z.string().max(40).nullable(),
     httpStatus: count.nullable(), inputTokens: count.nullable(), cacheReadTokens: count.nullable(), outputTokens: count.nullable(),
-    durationMs: z.number().nullable(), yuan: money.nullable(),
+    durationMs: z.number().nullable(),
   })).max(200),
   next: z.string().max(256).nullable(),
+  exportedAt: instant.nullable(),
 })
 
 function failure(status: number): MuseAdminFailure {
@@ -100,20 +106,20 @@ export class MuseAdminConsoleClient {
   }
 
   /**
-   * Company accounts with their department, role, and connected computers.
-   * @returns Every account the gateway lets this administrator see.
+   * Company accounts with their department and the leads who manage them.
+   * @returns Every account the console lets this administrator see.
    */
   async people(): Promise<MuseAdminPeople> {
     return people.parse(await this.read('/people'))
   }
 
   /**
-   * Estimated spend for one range, ranked by department, person or model.
-   * @param request - Range and ranked dimension.
-   * @returns Totals, one entry per day and the largest rows.
+   * Usage for one range: chat in tokens, paid image and video generation in fen.
+   * @param request - Range.
+   * @returns Totals, one entry per day, one row per person and one per model.
    */
-  async spend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend> {
-    return spend.parse(await this.read(`/spend?${new URLSearchParams({ range: request.range, group: request.group })}`))
+  async usage(request: MuseAdminUsageRequest): Promise<MuseAdminUsage> {
+    return usage.parse(await this.read(`/usage?${new URLSearchParams({ range: request.range })}`))
   }
 
   /**

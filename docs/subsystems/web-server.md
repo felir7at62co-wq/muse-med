@@ -266,16 +266,16 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 
 /**
  * Company accounts, as the signed-in administrator.
- * @returns Accounts with their department, role and connected computers.
+ * @returns Accounts with their department and the leads who manage them.
  */
 @Remote('adminPeople') async adminPeople(): Promise<MuseAdminPeople>
 
 /**
- * Estimated spend, as the signed-in administrator.
- * @param request - Range and ranked dimension.
- * @returns Totals, one entry per day and the largest rows.
+ * Usage, as the signed-in administrator: chat in tokens, paid generation in fen.
+ * @param request - Range.
+ * @returns Totals, one entry per day, one row per person and one per model.
  */
-@Remote('adminSpend') async adminSpend(request: MuseAdminSpendRequest): Promise<MuseAdminSpend>
+@Remote('adminUsage') async adminUsage(request: MuseAdminUsageRequest): Promise<MuseAdminUsage>
 
 /**
  * One page of model requests without prompts or results, as the signed-in administrator.

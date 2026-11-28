@@ -11,15 +11,20 @@ import { fakeContext } from './fake-ctx.js'
 const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
 const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: UUID }, content: [] }]
 const members = [
-  { id: 'u1', name: '林一', department: '制作部 / 一组', admin: false, disabled: false, requestsToday: 4, devices: [{ name: '林一的电脑', role: 'local', platform: 'macOS', botStatus: 'running', mainBot: 'Muse', activeTasks: 1 }] },
-  { id: 'u2', name: '林一一', department: '制作部 / 二组', admin: false, disabled: false, requestsToday: null, devices: [] },
-  { id: 'u3', name: '周二', department: null, admin: true, disabled: false, requestsToday: 0, devices: [] },
+  { id: 'u1', name: '林一', department: '制作部 / 一组', disabled: false, lead: ['u3'] },
+  { id: 'u2', name: '林一一', department: '制作部 / 二组', disabled: false, lead: [] },
+  { id: 'u3', name: '周二', department: '—', disabled: true, lead: ['gone'] },
 ]
+const usagePerson = (account, name, department, tokens, image, video) => ({ account, name, department, tokens, calls: 2, split: { image, video }, totalFen: image + video, images: image > 0 ? 1 : 0, videos: video > 0 ? 1 : 0, unpriced: 0 })
 const answers = {
-  adminSystems: async () => ({ at: 1, exportedAt: 0, services: [{ id: 'gateway', name: '账号网关', state: 'running', since: 'Fri', restarts: 0, version: 'r36' }], routes: [] }),
-  adminPeople: async () => ({ at: 1, organization: 'ready', departments: [{ id: 'd1', name: '制作部 / 一组' }, { id: 'd2', name: '制作部 / 二组' }], total: 3, online: 1, members }),
-  adminSpend: async request => ({ at: 1, exportedAt: 0, ...request, totals: { requests: 1, people: 1, failed: 0, yuan: 2, unpricedRequests: 0 }, days: [{ dayStart: 0, requests: 1, yuan: 2 }], ranking: [{ key: 'k', label: '制作部', sub: '2 人', requests: 1, yuan: 2 }], ranked: 1 }),
-  adminRecords: async request => ({ at: 1, exportedAt: 0, range: request.range, next: null, rows: [{ id: 'r1', startedAt: 0, name: '林一', department: '制作部 / 一组', provider: 'p', model: 'm', state: 'failed', httpStatus: 402, inputTokens: 1, cacheReadTokens: 0, outputTokens: 1, durationMs: 1234, yuan: null }] }),
+  adminSystems: async () => ({ at: 1, services: [{ id: 'gateway', name: '账号网关', state: 'running', since: 'Fri', restarts: 0, version: 'r36' }], routes: [] }),
+  adminPeople: async () => ({ at: 1, organizationAt: 0, members }),
+  adminUsage: async request => ({ at: 1, exportedAt: 0, ...request, mediaConnected: true,
+    totals: { tokens: { input: 9000, output: 1000, cacheRead: 4000 }, chatCalls: 6, imageFen: 150, videoFen: 1200, images: 1, videos: 1, unpriced: 1, totalFen: 1350 },
+    series: [{ dayStart: 0, tokens: 10000, image: 150, video: 1200 }],
+    people: [usagePerson('u2', '林一一', '制作部 / 二组', 2000, 0, 1200), usagePerson('u1', '林一', '制作部 / 一组', 5000, 150, 0), usagePerson('u3', '周二', '制作部 / 一组', 3000, 0, 0)],
+    models: [{ kind: 'video', provider: 'jubian', model: 'seedance', fen: 1200, count: 1, unit: '条', unpriced: 1 }, { kind: 'language', provider: 'deepseek', model: 'deepseek-v4', tokens: 10000, count: 6, unit: '次' }] }),
+  adminRecords: async request => ({ at: 1, exportedAt: 0, range: request.range, next: null, rows: [{ id: 'r1', startedAt: 0, name: '林一', department: '制作部 / 一组', provider: 'p', model: 'm', state: 'failed', httpStatus: 402, inputTokens: 1, cacheReadTokens: 0, outputTokens: 1, durationMs: 1234 }] }),
 }
 
 async function start(service = answers) {
@@ -95,13 +100,13 @@ test('every asking message of the turn must be the owner\'s own: a request throu
 test('a chat Bot, another Bot\'s request, a schedule and a chat app get no company data', async (t) => {
   const { rt, run, asked, stop } = await start()
   t.after(stop)
-  assert.match(await run({ view: 'spend' }, { id: 'b' }), /Only a Main Bot/)
+  assert.match(await run({ view: 'usage' }, { id: 'b' }), /Only a Main Bot/)
   for (const source of [{ kind: 'user', rpcId: 'im:feishu:1' }, { kind: 'user', rpcId: 'station:d-1' }, { kind: 'user', rpcId: 'feishu-0c3f' }, { kind: 'bot', role: 'request' }, { kind: 'schedule' }]) {
-    assert.match(await run({ view: 'spend' }, { messages: [...TYPED, { role: 'user', source }] }), /ask in Muse/)
+    assert.match(await run({ view: 'usage' }, { messages: [...TYPED, { role: 'user', source }] }), /ask in Muse/)
   }
   const originOf = rt.imOriginOf
   rt.imOriginOf = () => ({ chatKey: 'feishu' })
-  assert.match(await run({ view: 'spend' }), /ask in Muse/)
+  assert.match(await run({ view: 'usage' }), /ask in Muse/)
   rt.imOriginOf = originOf
   assert.equal(typeof originOf, 'function')
   assert.deepEqual(asked, [])
@@ -115,33 +120,62 @@ test('systems list the company services and model routes', async (t) => {
   assert.equal('thisMuse' in value, false)
 })
 
-test('people are searched by name, department and connection, without account ids', async (t) => {
+test('people are searched by name and department, with their leads by name and without account ids', async (t) => {
   const { json, stop } = await start()
   t.after(stop)
   const group = await json({ view: 'people', query: '一组' })
-  assert.deepEqual(group.people.map(person => person.name), ['林一'])
-  assert.equal('id' in group.people[0], false)
-  assert.equal((await json({ view: 'people', online: true })).matched, 1)
-  assert.equal((await json({ view: 'people' })).matched, 3)
+  assert.deepEqual(group.people, [{ name: '林一', department: '制作部 / 一组', disabled: false, leads: ['周二'] }])
+  const all = await json({ view: 'people' })
+  assert.deepEqual([all.total, all.matched, all.people[2].leads], [3, 3, ['gone']])
 })
 
-test('records resolve a person and a department by name and refuse an unclear one', async (t) => {
+test('usage counts chat in tokens without a price and only paid generation in yuan', async (t) => {
   const { json, run, asked, stop } = await start()
   t.after(stop)
-  const value = await json({ view: 'records', person: '林一', department: '一组', range: '7d', status: 'failed', limit: 500 })
-  assert.deepEqual(asked.at(-1), ['adminRecords', { range: '7d', limit: 50, account: 'u1', department: 'd1', status: 'failed' }])
-  assert.deepEqual([value.records[0].seconds, value.records[0].httpStatus, 'id' in value.records[0]], [1.2, 402, false])
+  const departments = await json({ view: 'usage' })
+  assert.deepEqual(asked.at(-1), ['adminUsage', { range: 'month' }])
+  assert.deepEqual(departments.chat, { tokens: 10000, inputTokens: 9000, outputTokens: 1000, cachedInputTokens: 4000, requests: 6 })
+  assert.deepEqual(departments.generation, { yuan: 13.5, imageYuan: 1.5, videoYuan: 12, images: 1, videos: 1, unpricedJobs: 1 })
+  assert.deepEqual(departments.days, [{ date: '1970-01-01', chatTokens: 10000, generationYuan: 13.5 }])
+  assert.deepEqual(departments.ranking, [
+    { department: '制作部 / 二组', people: 1, tokens: 2000, calls: 2, images: 0, videos: 1, unpricedJobs: 0, generationYuan: 12 },
+    { department: '制作部 / 一组', people: 2, tokens: 8000, calls: 4, images: 1, videos: 0, unpricedJobs: 0, generationYuan: 1.5 },
+  ])
+  assert.equal(JSON.stringify(departments.chat).includes('yuan'), false)
+  const person = await json({ view: 'usage', group: 'person', range: 'today' })
+  assert.deepEqual(asked.at(-1), ['adminUsage', { range: 'today' }])
+  assert.deepEqual(person.ranking[1], { name: '林一', department: '制作部 / 一组', tokens: 5000, calls: 2, generationYuan: 1.5, images: 1, videos: 0, unpricedJobs: 0 })
+  const model = await json({ view: 'usage', group: 'model', range: 'last' })
+  assert.deepEqual(model.ranking, [
+    { kind: 'video', provider: 'jubian', model: 'seedance', yuan: 12, count: 1, unit: '条', unpricedJobs: 1 },
+    { kind: 'chat', provider: 'deepseek', model: 'deepseek-v4', tokens: 10000, requests: 6 },
+  ])
+  assert.match(await run({ view: 'usage', range: '30d' }), /usage covers today, 7d, month, last; 30d is for records/)
+  assert.match(await run({ view: 'records', range: 'month' }), /records cover today, 7d, 30d; month is for usage/)
+})
+
+test('usage says so when the console has no generation records', async (t) => {
+  const { json, stop } = await start({ ...answers, adminUsage: async request => ({ ...await answers.adminUsage(request), mediaConnected: false }) })
+  t.after(stop)
+  assert.match((await json({ view: 'usage' })).generation.note, /no generation records yet/)
+})
+
+test('records resolve a person by name, refuse an unclear one and carry tokens without a cost', async (t) => {
+  const { json, run, asked, stop } = await start()
+  t.after(stop)
+  const value = await json({ view: 'records', person: '林一', range: '7d', status: 'failed', limit: 500 })
+  assert.deepEqual(asked.at(-1), ['adminRecords', { range: '7d', limit: 50, account: 'u1', status: 'failed' }])
+  assert.deepEqual([value.records[0].seconds, value.records[0].httpStatus, 'id' in value.records[0], 'yuan' in value.records[0]], [1.2, 402, false, false])
+  assert.equal('estimated' in value, false)
   assert.match(await run({ view: 'records', person: '林' }), /fits 2 people: 林一, 林一一/)
   assert.match(await run({ view: 'records', person: '不存在' }), /No person is named/)
-  assert.equal((await json({ view: 'spend', range: 'today' })).range, '7d')
-  assert.equal((await json({ view: 'spend' })).ranking[0].label, '制作部')
 })
 
 test('a refused or unreachable console is explained, and a Muse without the service does not offer the tool', async (t) => {
-  const refused = await start({ ...answers, adminPeople: async () => { throw Object.assign(new Error('x'), { code: 'muse-admin/administrator-required' }) }, adminSpend: async () => { throw new Error('boom') } })
+  const refused = await start({ ...answers, adminPeople: async () => { throw Object.assign(new Error('x'), { code: 'muse-admin/administrator-required' }) }, adminUsage: async () => { throw new Error('boom') } })
   t.after(refused.stop)
   assert.match(await refused.run({ view: 'people' }), /not a company administrator/)
-  assert.match(await refused.run({ view: 'spend' }), /cannot be reached/)
+  assert.match(await refused.run({ view: 'usage' }), /cannot be reached/)
   assert.equal(refused.rt.companyOffered(), true)
   const absent = await start(null)
   t.after(absent.stop)
@@ -160,7 +194,7 @@ test('a Main Bot that other people reach in a chat app gives no company data', a
   for (const [chats, fields] of refused) {
     connect(chats, fields)
     assert.equal(rt.imSharesChat('a'), true)
-    assert.match(await run({ view: 'spend' }), /Settings → IM/)
+    assert.match(await run({ view: 'usage' }), /Settings → IM/)
   }
   assert.deepEqual(asked, [])
   const open = [
@@ -170,6 +204,6 @@ test('a Main Bot that other people reach in a chat app gives no company data', a
   for (const [chats, fields] of open) {
     connect(chats, fields)
     assert.equal(rt.imSharesChat('a'), false)
-    assert.equal((await json({ view: 'spend' })).view, 'spend')
+    assert.equal((await json({ view: 'usage' })).view, 'usage')
   }
 })

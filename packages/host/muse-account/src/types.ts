@@ -771,76 +771,86 @@ export interface MuseAdminRoute {
 /** Company services and model routes as an administrator sees them. */
 export interface MuseAdminSystems {
   readonly at: number
-  /** When request metadata was last copied, in epoch milliseconds. */
-  readonly exportedAt: number | null
   readonly services: readonly MuseAdminService[]
   readonly routes: readonly MuseAdminRoute[]
 }
 
-/** One computer a member has connected now. */
-export interface MuseAdminDevice {
-  readonly name: string
-  /** `local` for a member's computer, `cloud` for the designated cloud Muse. */
-  readonly role: string
-  readonly platform: string | null
-  /** `unreported` when the computer has not reported its Bot's state recently. */
-  readonly botStatus: string
-  readonly mainBot: string | null
-  readonly activeTasks: number
-}
-
-/** One company account with its department, role and connected computers. */
+/** One company account with its department and the leads who manage it. */
 export interface MuseAdminPerson {
   readonly id: string
   readonly name: string
-  readonly department: string | null
-  readonly admin: boolean
+  /** Department path such as `制作部 / 一组`, or `—` without one. */
+  readonly department: string
   readonly disabled: boolean
-  readonly requestsToday: number | null
-  readonly devices: readonly MuseAdminDevice[]
+  /** Account ids of the leads who manage this account. */
+  readonly lead: readonly string[]
 }
 
 /** Company accounts as an administrator sees them. */
 export interface MuseAdminPeople {
   readonly at: number
-  /** State of the Feishu organization copy, such as `ready` or `unavailable`. */
-  readonly organization: string
-  readonly departments: readonly { readonly id: string; readonly name: string }[]
-  readonly total: number
-  readonly online: number
+  /** When the Feishu organization copy was last refreshed, in epoch milliseconds, or null before the first copy. */
+  readonly organizationAt: number | null
   readonly members: readonly MuseAdminPerson[]
 }
 
-/** Estimated spend to read. */
-export interface MuseAdminSpendRequest {
-  readonly range: 'month' | 'last' | '7d' | '30d'
-  readonly group: 'department' | 'person' | 'model'
+/** Usage to read. */
+export interface MuseAdminUsageRequest {
+  readonly range: 'today' | '7d' | 'month' | 'last'
 }
 
-/** Estimated spend in CNY; requests without a known price are counted, not priced. */
-export interface MuseAdminSpend extends MuseAdminSpendRequest {
+/** Chat token totals of one person, with what their paid generation cost in fen (分). */
+export interface MuseAdminUsagePerson {
+  readonly account: string
+  readonly name: string
+  readonly department: string
+  /** Input plus output tokens of chat requests. */
+  readonly tokens: number
+  readonly calls: number
+  readonly split: { readonly image: number; readonly video: number }
+  readonly totalFen: number
+  readonly images: number
+  readonly videos: number
+  /** Generation jobs without a known price, counted and not priced. */
+  readonly unpriced: number
+}
+
+/** One chat model's tokens, or one generation model's cost in fen (分). */
+export type MuseAdminUsageModel =
+  | { readonly kind: 'language'; readonly provider: string; readonly model: string; readonly tokens: number; readonly count: number }
+  | {
+    readonly kind: 'image' | 'video'
+    readonly provider: string
+    readonly model: string
+    readonly fen: number
+    readonly count: number
+    readonly unit: string
+    readonly unpriced: number
+  }
+
+/** Chat is counted in tokens and not priced; paid image and video generation is counted in fen (分). */
+export interface MuseAdminUsage extends MuseAdminUsageRequest {
   readonly at: number
   readonly exportedAt: number | null
   readonly totals: {
-    readonly requests: number
-    readonly people: number
-    readonly failed: number
-    readonly yuan: number
-    readonly unpricedRequests: number
+    readonly tokens: { readonly input: number; readonly output: number; readonly cacheRead: number }
+    readonly chatCalls: number
+    readonly imageFen: number
+    readonly videoFen: number
+    readonly images: number
+    readonly videos: number
+    readonly unpriced: number
+    readonly totalFen: number
   }
-  readonly days: readonly { readonly dayStart: number; readonly requests: number; readonly yuan: number }[]
-  readonly ranking: readonly {
-    readonly key: string
-    readonly label: string
-    readonly sub: string
-    readonly requests: number
-    readonly yuan: number
-  }[]
-  /** Rows before the ranking was cut to its largest ones. */
-  readonly ranked: number
+  /** One entry per day: chat tokens and generation fen. */
+  readonly series: readonly { readonly dayStart: number; readonly tokens: number; readonly image: number; readonly video: number }[]
+  readonly people: readonly MuseAdminUsagePerson[]
+  readonly models: readonly MuseAdminUsageModel[]
+  /** Whether the console holds generation records; without them generation cost reads as zero. */
+  readonly mediaConnected: boolean
 }
 
-/** One page of generation records to read. */
+/** One page of model-request records to read. */
 export interface MuseAdminRecordsRequest {
   readonly range: 'today' | '7d' | '30d'
   readonly limit: number
@@ -867,11 +877,9 @@ export interface MuseAdminRecord {
   readonly cacheReadTokens: number | null
   readonly outputTokens: number | null
   readonly durationMs: number | null
-  /** Estimated cost in CNY, or null without a known price. */
-  readonly yuan: number | null
 }
 
-/** One page of generation records, newest first. */
+/** One page of model-request records, newest first. */
 export interface MuseAdminRecords {
   readonly at: number
   readonly exportedAt: number | null

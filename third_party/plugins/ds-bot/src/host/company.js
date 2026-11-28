@@ -1,4 +1,4 @@
-// Muse: company systems, people, spend and generation records for the Main Bot of an administrator. The account
+// Muse: company systems, people, usage and model-request records for the Main Bot of an administrator. The account
 // gateway decides who is an administrator; this module decides which turns may ask. Every read answers the person
 // at this Muse: a turn that a chat app, another Bot or a schedule started gets nothing, so nobody can have the
 // administrator's Bot read company data out to them.
@@ -8,7 +8,9 @@ import { viaOf } from '../shared/im-platforms.js'
 import { output } from './tools.js'
 
 export const COMPANY_TOOL = 'company_status'
-const VIEWS = ['systems', 'people', 'spend', 'records']
+const VIEWS = ['systems', 'people', 'usage', 'records']
+const USAGE_RANGES = ['today', '7d', 'month', 'last']
+const RECORD_RANGES = ['today', '7d', '30d']
 const PEOPLE_MAX = 60
 const RANKED_MAX = 30
 const RECORDS_MAX = 50
@@ -68,8 +70,8 @@ export function askedBy(messages, accepts) {
 // Whether the turn answers messages the owner typed in Muse.
 export const askedInMuse = messages => askedBy(messages, typedInMuse)
 
-// A name in the call that fits nobody, or more than one.
-class NameError extends Error {}
+// A name that fits nobody or more than one, or a range the view does not cover.
+class CallError extends Error {}
 
 // Why this call gets no company data, or undefined: a Main Bot's own chat that no other person's chat app
 // shares, and a message the owner typed there in Muse.
@@ -101,49 +103,93 @@ const same = (value, wanted) => String(value ?? '').toLocaleLowerCase() === want
 const holds = (value, wanted) => String(value ?? '').toLocaleLowerCase().includes(wanted)
 const failureOf = error => FAILURES[String(error?.code ?? '').replace(/^muse-admin\//u, '')] ?? FAILURES.unavailable
 
-// One account or department by its exact name, else the only one whose name holds the words.
-function pick(list, words, nameOf, kind) {
+// One account by its exact name, else the only one whose name holds the words.
+function pickPerson(members, words) {
   const wanted = words.trim().toLocaleLowerCase()
-  const exact = list.filter(item => same(nameOf(item), wanted))
-  const found = exact.length > 0 ? exact : list.filter(item => holds(nameOf(item), wanted))
+  const exact = members.filter(member => same(member.name, wanted))
+  const found = exact.length > 0 ? exact : members.filter(member => holds(member.name, wanted))
   if (found.length === 1) return found[0]
-  if (found.length === 0) throw new NameError(`No ${kind} is named "${words}".`)
-  throw new NameError(`"${words}" fits ${found.length} ${kind === 'person' ? 'people' : 'departments'}: ${found.slice(0, 10).map(nameOf).join(', ')}. Use one exact name.`)
+  if (found.length === 0) throw new CallError(`No person is named "${words}".`)
+  throw new CallError(`"${words}" fits ${found.length} people: ${found.slice(0, 10).map(member => member.name).join(', ')}. Use one exact name.`)
+}
+
+const yuan = fen => Math.round(fen) / 100
+const chatTokens = tokens => tokens.input + tokens.output
+
+// One department's chat tokens and generation cost, summed over its people.
+function byDepartment(people) {
+  const departments = new Map()
+  for (const row of people) {
+    const entry = departments.get(row.department) ?? { department: row.department, people: 0, tokens: 0, calls: 0, generationFen: 0, images: 0, videos: 0, unpricedJobs: 0 }
+    entry.people += 1
+    entry.tokens += row.tokens
+    entry.calls += row.calls
+    entry.generationFen += row.totalFen
+    entry.images += row.images
+    entry.videos += row.videos
+    entry.unpricedJobs += row.unpriced
+    departments.set(row.department, entry)
+  }
+  return [...departments.values()].sort((a, b) => b.generationFen - a.generationFen || b.tokens - a.tokens)
+    .map(({ generationFen, ...entry }) => ({ ...entry, generationYuan: yuan(generationFen) }))
+}
+
+// Chat is counted in tokens and never priced; only paid image and video generation has a cost.
+function usageView(value, group) {
+  const ranked = group === 'person'
+    ? value.people.map(row => ({ name: row.name, department: row.department, tokens: row.tokens, calls: row.calls,
+      generationYuan: yuan(row.totalFen), images: row.images, videos: row.videos, unpricedJobs: row.unpriced }))
+    : group === 'model'
+      ? value.models.map(row => (row.kind === 'language'
+        ? { kind: 'chat', provider: row.provider, model: row.model, tokens: row.tokens, requests: row.count }
+        : { kind: row.kind, provider: row.provider, model: row.model, yuan: yuan(row.fen), count: row.count, unit: row.unit, unpricedJobs: row.unpriced }))
+      : byDepartment(value.people)
+  const { tokens } = value.totals
+  return {
+    view: 'usage', range: value.range, group,
+    // Cache reads are part of the input tokens, so `tokens` (input plus output) already counts them.
+    chat: { tokens: chatTokens(tokens), inputTokens: tokens.input, outputTokens: tokens.output, cachedInputTokens: tokens.cacheRead, requests: value.totals.chatCalls },
+    generation: { yuan: yuan(value.totals.totalFen), imageYuan: yuan(value.totals.imageFen), videoYuan: yuan(value.totals.videoFen),
+      images: value.totals.images, videos: value.totals.videos, unpricedJobs: value.totals.unpriced,
+      ...(value.mediaConnected ? {} : { note: 'The console has no generation records yet, so generation cost reads as zero.' }) },
+    days: value.series.map(day => ({ date: beijing(day.dayStart)?.slice(0, 10), chatTokens: day.tokens, generationYuan: yuan(day.image + day.video) })),
+    ranking: ranked.slice(0, RANKED_MAX), ranked: ranked.length, recordsCopiedAt: beijing(value.exportedAt),
+  }
 }
 
 async function read(company, args) {
   switch (args.view) {
     case 'systems': {
       const value = await company.adminSystems()
-      return { view: 'systems', services: value.services, routesLast24h: value.routes, recordsCopiedAt: beijing(value.exportedAt) }
+      return { view: 'systems', services: value.services, routesLast24h: value.routes }
     }
     case 'people': {
       const value = await company.adminPeople()
+      const names = new Map(value.members.map(member => [member.id, member.name]))
       const words = args.query?.trim().toLocaleLowerCase() ?? ''
-      const found = value.members.filter(member => (words === '' || holds(member.name, words) || holds(member.department, words))
-        && (args.online !== true || member.devices.length > 0))
-      return { view: 'people', total: value.total, online: value.online, matched: found.length,
-        people: found.slice(0, PEOPLE_MAX).map(({ id: _id, ...member }) => member),
-        ...(found.length > PEOPLE_MAX ? { note: `Only the first ${PEOPLE_MAX} are listed; narrow it with query.` } : {}) }
+      const found = value.members.filter(member => words === '' || holds(member.name, words) || holds(member.department, words))
+      return { view: 'people', total: value.members.length, matched: found.length,
+        people: found.slice(0, PEOPLE_MAX).map(member => ({ name: member.name, department: member.department, disabled: member.disabled,
+          leads: member.lead.map(id => names.get(id) ?? id) })),
+        ...(found.length > PEOPLE_MAX ? { note: `Only the first ${PEOPLE_MAX} are listed; narrow it with query.` } : {}),
+        organizationCopiedAt: beijing(value.organizationAt) }
     }
-    case 'spend': {
-      const value = await company.adminSpend({ range: args.range === 'today' ? '7d' : args.range ?? 'month', group: args.group ?? 'department' })
-      return { view: 'spend', range: value.range, group: value.group, estimated: true, totals: value.totals,
-        days: value.days.map(day => ({ date: beijing(day.dayStart)?.slice(0, 10), requests: day.requests, yuan: day.yuan })),
-        ranking: value.ranking.slice(0, RANKED_MAX).map(({ key: _key, ...row }) => row), ranked: value.ranked, recordsCopiedAt: beijing(value.exportedAt) }
+    case 'usage': {
+      const range = args.range ?? 'month'
+      if (!USAGE_RANGES.includes(range)) throw new CallError(`usage covers ${USAGE_RANGES.join(', ')}; ${range} is for records.`)
+      return usageView(await company.adminUsage({ range }), args.group ?? 'department')
     }
     default: {
-      const directory = args.person !== undefined || args.department !== undefined ? await company.adminPeople() : undefined
-      const person = args.person === undefined ? undefined : pick(directory.members, args.person, member => member.name, 'person')
-      const department = args.department === undefined ? undefined : pick(directory.departments, args.department, item => item.name, 'department')
+      const range = args.range ?? 'today'
+      if (!RECORD_RANGES.includes(range)) throw new CallError(`records cover ${RECORD_RANGES.join(', ')}; ${range} is for usage.`)
+      const person = args.person === undefined ? undefined : pickPerson((await company.adminPeople()).members, args.person)
       const value = await company.adminRecords({
-        range: args.range === '7d' || args.range === '30d' ? args.range : 'today',
-        limit: Math.min(Math.max(Number.isInteger(args.limit) ? args.limit : RECORDS_DEFAULT, 1), RECORDS_MAX),
-        ...(person === undefined ? {} : { account: person.id }), ...(department === undefined ? {} : { department: department.id }),
+        range, limit: Math.min(Math.max(Number.isInteger(args.limit) ? args.limit : RECORDS_DEFAULT, 1), RECORDS_MAX),
+        ...(person === undefined ? {} : { account: person.id }),
         ...(args.model === undefined ? {} : { model: args.model }), ...(args.status === undefined ? {} : { status: args.status }),
         ...(args.before === undefined ? {} : { before: args.before }),
       })
-      return { view: 'records', range: value.range, estimated: true, next: value.next, recordsCopiedAt: beijing(value.exportedAt),
+      return { view: 'records', range: value.range, next: value.next, recordsCopiedAt: beijing(value.exportedAt),
         records: value.rows.map(({ id: _id, startedAt, durationMs, ...row }) => ({ at: beijing(startedAt), seconds: durationMs === null ? null : Math.round(durationMs / 100) / 10, ...row })) }
     }
   }
@@ -159,15 +205,13 @@ export function install(rt) {
   // Not in rt.teamTools: tools.js adds it to a Main Bot's own chat only.
   rt.companyTools = [defineTool({
     name: COMPANY_TOOL,
-    description: 'Main Bot only. Read the company as its signed-in Muse administrator. "systems": every company service (account gateway, data station, cloud Muse and others) with its state, start time and release, and each model route over the last 24 hours. "people": accounts with department, role, connected computers and Bot state. "spend": estimated spend by department, person or model. "records": model requests with who, model, result, tokens, time and estimated cost, without prompts. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
+    description: 'Main Bot only. Read the company as its signed-in Muse administrator. "systems": every company service (account gateway, data station, cloud Muse and others) with its state, start time and release, and each model route over the last 24 hours. "people": accounts with their department, whether they are disabled, and their leads. "usage": chat counted in tokens (chat is not priced) and paid image and video generation in yuan, ranked by department, person or model. "records": model requests with who, model, result, tokens and time, without prompts. It changes nothing. Company data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
     parameters: {
       view: { type: 'string', required: true, enum: VIEWS, description: 'What to read' },
       query: { type: 'string', description: 'people: words in a name or department' },
-      online: { type: 'boolean', description: 'people: only those with a connected computer' },
-      range: { type: 'string', enum: ['today', '7d', '30d', 'month', 'last'], description: 'records: today (default), 7d or 30d. spend: month (default), last (month), 7d or 30d' },
-      group: { type: 'string', enum: ['department', 'person', 'model'], description: 'spend: what to rank; department by default' },
+      range: { type: 'string', enum: ['today', '7d', '30d', 'month', 'last'], description: 'usage: month (default), last (month), 7d or today. records: today (default), 7d or 30d' },
+      group: { type: 'string', enum: ['department', 'person', 'model'], description: 'usage: what to rank; department by default' },
       person: { type: 'string', description: 'records: one person by name' },
-      department: { type: 'string', description: 'records: one department by name' },
       model: { type: 'string', description: 'records: one exact model id' },
       status: { type: 'string', enum: ['failed', 'completed', 'active', 'interrupted'], description: 'records: one result' },
       limit: { type: 'integer', description: `records: 1 to ${RECORDS_MAX}, ${RECORDS_DEFAULT} by default` },
@@ -183,7 +227,7 @@ export function install(rt) {
       try {
         return JSON.stringify(await read(service, args))
       } catch (error) {
-        return error instanceof NameError ? error.message : failureOf(error)
+        return error instanceof CallError ? error.message : failureOf(error)
       }
     },
   })]

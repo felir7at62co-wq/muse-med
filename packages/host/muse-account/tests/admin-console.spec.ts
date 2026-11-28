@@ -1,4 +1,4 @@
-/** Account-token reads of company systems, people, spend and generation records for administrators. */
+/** Account-token reads of company systems, people, usage and model-request records for administrators. */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,18 +10,22 @@ import { writeMuseSession } from '../src/session.ts'
 const origin = 'https://muse.test'
 const token = 'T'.repeat(43)
 const directories: string[] = []
-const systems = { version: 1, at: 1, exportedAt: 2,
+const systems = { version: 2, at: 1,
   services: [{ id: 'gateway', name: '账号网关', state: 'running', since: 'Fri', restarts: 0, version: 'r36' }],
   routes: [{ provider: 'deepseek-official', requests: 3, people: 1, failed: 0, averageMs: 900 }] }
-const people = { version: 1, at: 1, organization: 'ready', departments: [{ id: 'd1', name: '制作部' }], total: 1, online: 1,
-  members: [{ id: 'u1', name: '甲', department: '制作部', admin: true, disabled: false, requestsToday: 3, phone: 'dropped',
-    devices: [{ name: '甲的电脑', role: 'local', platform: 'macOS', botStatus: 'running', mainBot: 'Muse', activeTasks: 0 }] }] }
-const spend = { version: 1, at: 1, exportedAt: 2, range: '7d', group: 'person',
-  totals: { requests: 2, people: 1, failed: 0, yuan: 1.5, unpricedRequests: 0 },
-  days: [{ dayStart: 0, requests: 2, yuan: 1.5 }],
-  ranking: [{ key: 'u1', label: '甲', sub: '制作部', requests: 2, yuan: 1.5 }], ranked: 1, estimated: true }
-const records = { version: 1, at: 1, exportedAt: 2, range: 'today', next: '5.r1', rows: [{ id: 'r1', startedAt: 5, name: '甲',
-  department: '制作部', provider: 'p', model: 'm', state: 'completed', httpStatus: 200, inputTokens: 1, cacheReadTokens: 0, outputTokens: 2, durationMs: 500, yuan: null }] }
+const people = { version: 2, at: 1, organizationAt: 3,
+  members: [{ id: 'u1', name: '甲', department: '制作部', disabled: false, lead: ['u9'], phone: 'dropped' }] }
+const usage = { version: 2, at: 1, range: '7d', ranges: [{ id: '7d', label: '7 天' }], kind: 'all', coverage: null, exportedAt: 2,
+  mediaConnected: true,
+  totals: { tokens: { input: 900, output: 100, cacheRead: 600 }, chatCalls: 4,
+    imageFen: 120, videoFen: 300, images: 3, videos: 1, unpriced: 0, totalFen: 420 },
+  series: [{ dayStart: 0, tokens: 1000, image: 120, video: 300 }],
+  people: [{ account: 'u1', name: '甲', department: '制作部', split: { image: 120, video: 300 }, totalFen: 420, tokens: 1000, calls: 4, images: 3, videos: 1, unpriced: 0 }],
+  models: [{ kind: 'video', provider: 'jubian', model: 'seedance', fen: 300, count: 1, unit: '条', unpriced: 0 },
+    { kind: 'language', provider: 'deepseek', model: 'deepseek-v4', tokens: 1000, count: 4, unit: '次' }] }
+const records = { version: 2, at: 1, exportedAt: 2, range: 'today', next: '5.r1', priceVersion: 'p1', estimated: true,
+  rows: [{ id: 'r1', startedAt: 5, account: 'u1', name: '甲', department: '制作部', provider: 'p', model: 'm', state: 'completed', httpStatus: 200,
+    inputTokens: 1, cacheReadTokens: 0, outputTokens: 2, durationMs: 500, yuan: null }] }
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -46,16 +50,23 @@ async function fixture(reply: Reply, overrides: Partial<MuseAdminConsoleOptions>
 const code = async (promise: Promise<unknown>) => await promise.then(() => 'resolved', (error: unknown) => museAdminFailure(error).code)
 
 it('reads every view with the account token, without an Origin, and drops fields it does not know', async () => {
-  const replies: Record<string, unknown> = { systems, people, spend, records }
+  const replies: Record<string, unknown> = { systems, people, usage, records }
   const { client, fetcher } = await fixture(url => Response.json(replies[new URL(url).pathname.split('/').at(-1) ?? '']))
   expect((await client.systems()).services[0]?.name).toBe('账号网关')
-  expect((await client.people()).members[0]).not.toHaveProperty('phone')
-  expect((await client.spend({ range: '7d', group: 'person' })).ranking[0]?.label).toBe('甲')
+  expect((await client.people()).members[0]).toEqual({ id: 'u1', name: '甲', department: '制作部', disabled: false, lead: ['u9'] })
+  const read = await client.usage({ range: '7d' })
+  expect(read.totals).toMatchObject({ tokens: { input: 900, output: 100, cacheRead: 600 }, totalFen: 420 })
+  expect(read.people[0]).toMatchObject({ name: '甲', tokens: 1000, totalFen: 420 })
+  expect(read.models.map(model => model.kind)).toEqual(['video', 'language'])
+  expect(read).not.toHaveProperty('ranges')
   const page = await client.records({ range: 'today', limit: 20, status: 'failed', account: 'u1', before: '9.r2', model: '' })
   expect(page.next).toBe('5.r1')
+  // Chat is not priced: a row carries tokens and no cost.
+  expect(page.rows[0]).not.toHaveProperty('yuan')
+  expect(page.rows[0]).not.toHaveProperty('account')
   expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([
     `${origin}/console/api/systems`, `${origin}/console/api/people`,
-    `${origin}/console/api/spend?range=7d&group=person`,
+    `${origin}/console/api/usage?range=7d`,
     `${origin}/console/api/records?range=today&limit=20&account=u1&status=failed&before=9.r2`,
   ])
   const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers)
@@ -75,7 +86,8 @@ it('reports a missing login, an unreadable login file, odd replies, timeouts and
   expect(await code(broken.client.systems())).toBe('unavailable')
   const page = await fixture(() => new Response('<html>', { headers: { 'content-type': 'text/html' } }))
   expect(await code(page.client.systems())).toBe('invalid-response')
-  expect(await code((await fixture(() => Response.json({ ...systems, version: 2 }))).client.systems())).toBe('invalid-response')
+  // The first console's answers (version 1) and its spend route are gone; such an answer is not understood.
+  expect(await code((await fixture(() => Response.json({ ...systems, version: 1 }))).client.systems())).toBe('invalid-response')
   expect(await code((await fixture(() => Response.json({ ...systems, leaked: token }))).client.systems())).toBe('invalid-response')
   const hang = async (_url: string, init?: RequestInit) => await new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
@@ -92,7 +104,7 @@ it('uses the global fetch when none is given', async () => {
   const { sessionFile } = await fixture(() => Response.json(systems))
   const global = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(systems))
   const client = new MuseAdminConsoleClient({ baseUrl: origin, sessionFile, path: '/console/api', requestTimeoutMs: 60_000 })
-  expect((await client.systems()).exportedAt).toBe(2)
+  expect((await client.systems()).routes[0]?.provider).toBe('deepseek-official')
   expect(global).toHaveBeenCalledOnce()
 })
 
