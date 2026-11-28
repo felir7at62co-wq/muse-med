@@ -3,7 +3,7 @@
 exports[`prepares the original mixed-audio card and rejects invalid audio before any upload > audio reference order diagnostic 1`] = `
 [
   {
-    "text": "Error: Jubian response did not match the expected envelope: prepare_video stage=preview_validation; paid_request_sent=false; Audio reference sortOrder must match its consecutive group position and prompt key order",
+    "text": "Error: Jubian response did not match the expected envelope: prepare_video stage=preview_validation; paid_request_sent=false; Audio reference materialKey="zhou-voice" fileName="周海生声音": sortOrder 2 must match its consecutive group position 1 and prompt key order",
     "type": "text",
   },
 ]

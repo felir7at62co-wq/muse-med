@@ -50,26 +50,63 @@ export function readReferenceAudio(bytes: Uint8Array): ReferenceAudio {
     sample_rate: sampleRate, channels }
 }
 
+/** Maximum characters of one reference key or file name a rejection detail may quote. */
+const REFERENCE_LABEL_LIMIT = 40
+
+/**
+ * Quote one reference field in a rejection detail.
+ *
+ * The detail reaches the model, so a value that could carry a signed URL,
+ * a credential or provider boilerplate is replaced instead of copied, and a
+ * long value is cut after {@link REFERENCE_LABEL_LIMIT} characters.
+ * @param value - A material's `materialKey`, `fileName` or `materialName`.
+ * @returns The quoted single-line value, or null when it is absent or unreadable.
+ */
+function referenceText(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!text) return null
+  if (text.includes('://')) return '<url-like>'
+  return JSON.stringify(text.length > REFERENCE_LABEL_LIMIT ? `${text.slice(0, REFERENCE_LABEL_LIMIT)}…` : text)
+}
+
+/**
+ * Name one rejected audio reference by its key and file name.
+ * @param material - The material whose rule failed.
+ * @returns A label such as `Audio reference materialKey="voice" fileName="voice.wav"`.
+ */
+function referenceLabel(material: Record<string, unknown>): string {
+  const fields: string[] = []
+  const key = referenceText(material.materialKey)
+  if (key !== null) fields.push(`materialKey=${key}`)
+  const name = referenceText(material.fileName) ?? referenceText(material.materialName)
+  fields.push(`fileName=${name ?? '<none>'}`)
+  return `Audio reference ${fields.join(' ')}`
+}
+
 /**
  * Validate an uploaded audio row without requiring a character-image parent ID.
  * @param material - Live storyboard audio material.
  * @returns The same row after its URL, marker, order and available duration are checked.
+ * @throws {JubianError} `CONTRACT_CHANGED` when a rule fails; the detail names the reference's key and file name and never its URL.
  */
 export function validateAudioMaterial(material: Record<string, unknown>): Record<string, unknown> {
-  const refuse = (detail: string): never => { throw new JubianError('CONTRACT_CHANGED', detail) }
-  if (material.materialType !== 'audio') refuse('Reference material is not audio')
-  if (typeof material.materialKey !== 'string' || !material.materialKey.trim()) refuse('Audio reference is missing materialKey')
+  const refuse = (detail: string): never => {
+    throw new JubianError('CONTRACT_CHANGED', `${referenceLabel(material)}: ${detail}`)
+  }
+  if (material.materialType !== 'audio') refuse('materialType must be audio')
+  if (typeof material.materialKey !== 'string' || !material.materialKey.trim()) refuse('materialKey must be nonempty text')
   const order = Number(material.sortOrder)
-  if (!Number.isSafeInteger(order) || order < 1) refuse('Audio reference is missing sortOrder')
-  if (typeof material.materialUrl !== 'string') refuse('Audio reference is missing materialUrl')
+  if (!Number.isSafeInteger(order) || order < 1) refuse('sortOrder must be a positive integer')
+  if (typeof material.materialUrl !== 'string') refuse('materialUrl must be text')
   let url: URL
-  try { url = new URL(String(material.materialUrl)) } catch (_error) { return refuse('Audio reference materialUrl is invalid') }
+  try { url = new URL(String(material.materialUrl)) } catch (_error) { return refuse('materialUrl is not a URL') }
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.hash
-    || String(material.materialUrl).includes('\\')) refuse('Audio reference must use a credential-free HTTPS materialUrl')
+    || String(material.materialUrl).includes('\\')) refuse('materialUrl must be a credential-free HTTPS URL')
   const duration = material.audioDuration
   if (duration !== undefined && duration !== null) {
     if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0
-      || duration > REFERENCE_AUDIO_MAX_SECONDS) refuse('Reference audio duration must be greater than 0 and at most 15 seconds')
+      || duration > REFERENCE_AUDIO_MAX_SECONDS) refuse(`audioDuration must be greater than 0 and at most ${REFERENCE_AUDIO_MAX_SECONDS} seconds`)
   }
   return material
 }
@@ -78,6 +115,8 @@ export function validateAudioMaterial(material: Record<string, unknown>): Record
  * Read ordered reference audio URLs from a mixed storyboard material list.
  * @param materials - Already parsed live storyboard materials.
  * @returns Audio URLs in consecutive group order; absent duration metadata stays unverified.
+ * @throws {JubianError} `INVALID_ARGUMENT` when the known durations exceed the shared budget, naming the reference that crossed it.
+ * @throws {JubianError} `CONTRACT_CHANGED` when a reference breaks a field rule or its group order.
  */
 export function referenceAudioUrls(materials: Record<string, unknown>[]): string[] {
   let total = 0
@@ -86,10 +125,12 @@ export function referenceAudioUrls(materials: Record<string, unknown>[]): string
       const audio = validateAudioMaterial(material)
       if (typeof audio.audioDuration === 'number') total += audio.audioDuration
       if (total > REFERENCE_AUDIO_MAX_SECONDS) throw new JubianError('INVALID_ARGUMENT',
-        'Total reference audio duration exceeds 15 seconds; use short speech samples (normally 2 seconds per character)')
+        `Total reference audio duration exceeds ${REFERENCE_AUDIO_MAX_SECONDS} seconds at ${referenceLabel(audio)}; `
+        + 'use short speech samples (normally 2 seconds per character)')
       if (Number(audio.sortOrder) !== index + 1) {
         throw new JubianError('CONTRACT_CHANGED',
-          'Audio reference sortOrder must match its consecutive group position and prompt key order')
+          `${referenceLabel(audio)}: sortOrder ${Number(audio.sortOrder)} must match its consecutive group position `
+          + `${index + 1} and prompt key order`)
       }
       return String(audio.materialUrl)
     })
