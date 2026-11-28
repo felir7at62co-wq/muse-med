@@ -57,7 +57,7 @@
 1. 在有仓库的机器上：`git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`，`<C10>` 是 C 的前 10 个字符，再 `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`。把两个文件拷进 `/opt/muse/platform/operations/shell-import/incoming/`（只有 root 能进）。
 2. `shell-import-timer.py prepare C`：核对 sha256，确认包是 C，解到 `/opt/muse/platform/releases/shell-import-<C10>`，再以 `muse-gateway` 身份加载导入任务的模块。
 3. `shell-import-timer.py trial C`：用一个没有 token 的账号跑一次，必须在调用对方之前停下。C 改了匹配或分集规则时，这第一次打开会让下一轮把每部剧重新检查一遍。
-4. `shell-import-timer.py install C`：按 C 写好两个单元并开启定时器，下一次在下一个 4 小时整点跑。`run-now` 马上跑一轮并打印数量；`status` 显示定时器、正在用的提交和最近几轮；`remove` 关掉定时器，导入文件夹留着。
+4. `shell-import-timer.py install C`：按 C 写好两个单元并开启定时器。定时器会补跑：关着的时候错过了整点，装上时马上跑一轮；否则下一次在下一个 4 小时整点跑。`run-now` 马上跑一轮并打印数量；`status` 显示定时器、正在用的提交和最近几轮；`remove` 关掉定时器，导入文件夹留着。
 
 脚本只打印状态和数量，从不打开连接器钥匙文件、连接器数据库或环境文件。
 

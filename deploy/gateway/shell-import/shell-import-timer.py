@@ -10,7 +10,8 @@ trial    one run of C as muse-gateway with the live key and connector folder for
          absent; when C's SHELL_IMPORT_RULES differ from the database's, that open forgets the job's matches, file checks and hashes.
 check    prerequisites and the two unit files install would write for C; changes nothing.
 install  creates /var/lib/muse-shell-import (muse-gateway:muse-console 2750) when absent, writes muse-shell-import.service (running C)
-         and .timer, daemon-reload, enables the timer. The next run is the next 4-hour slot; nothing runs at install.
+         and .timer, daemon-reload, enables the timer. The timer is Persistent: when a slot passed while it was off (as after
+         `remove` or a disabled timer), one run starts at install; otherwise the next run is the next 4-hour slot.
 status   timer state, the commit the service runs, next and last run, and the last runs' summary lines (counts only).
 run-now  starts one run and waits for it (at most 3 hours), then prints its summary line.
 remove   disables the timer and deletes both unit files; the import folder and shell-imports.sqlite stay.

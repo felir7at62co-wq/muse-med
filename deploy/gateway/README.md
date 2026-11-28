@@ -57,7 +57,7 @@ The 剧壳 import ([`shell-import.mjs`](../../services/muse-accounts/README.md))
 1. On the machine with the repository: `git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`, where `<C10>` is the first 10 characters of C, and `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`. Copy both into `/opt/muse/platform/operations/shell-import/incoming/` (root only).
 2. `shell-import-timer.py prepare C`: checks the sha256 and that the archive is C, extracts it into `/opt/muse/platform/releases/shell-import-<C10>`, and loads the job's modules as `muse-gateway`.
 3. `shell-import-timer.py trial C`: one run for an account without tokens, which must stop before any upstream call. When C changes the job's matching or episode rules, this first open makes the next run check every drama again.
-4. `shell-import-timer.py install C`: writes both units for C and enables the timer; the next run is the next 4-hour slot. `run-now` starts one run and prints its counts; `status` shows the timer, the commit it runs and the last runs; `remove` disables the timer and keeps the import folder.
+4. `shell-import-timer.py install C`: writes both units for C and enables the timer. The timer catches up: when a slot passed while it was off, one run starts at install; otherwise the next run is the next 4-hour slot. `run-now` starts one run and prints its counts; `status` shows the timer, the commit it runs and the last runs; `remove` disables the timer and keeps the import folder.
 
 The script prints states and counts only; it never opens the connector key file, the connector databases or an env file.
 
