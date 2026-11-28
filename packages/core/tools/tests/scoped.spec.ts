@@ -997,3 +997,43 @@ describe('scoped execution dispatch', () => {
     ]))
   })
 })
+
+describe('unknown tool suggestions', () => {
+  it('names the calling agent’s own visible tools that resemble the request', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'asker')
+    ctx.tools.register(tool('ask_user_question'))
+    scope.ctx.tools.register(tool('read'))
+    ctx.tools.register(tool('unrelated'))
+
+    expect(await run(ctx, 'ask_user', key))
+      .toBe('Error: unknown tool "ask_user"; visible tools with similar names: ask_user_question')
+    // A suffix relation names the longer tool, and an edit distance of two covers a transposition.
+    expect(await run(ctx, 'user_question', key))
+      .toBe('Error: unknown tool "user_question"; visible tools with similar names: ask_user_question')
+    expect(await run(ctx, 'raed', key))
+      .toBe('Error: unknown tool "raed"; visible tools with similar names: read')
+    expect(await run(ctx, 'zzz', key)).toBe('Error: unknown tool "zzz"')
+  })
+
+  it('names at most five visible tools, nearest first', async () => {
+    const ctx = await mount()
+    // Swapped registration pairs: every suggestion ties on rank, so the name order decides.
+    for (const suffix of ['b', 'a', 'd', 'c', 'f', 'e']) ctx.tools.register(tool(`task_${suffix}`))
+    expect(await run(ctx, 'task')).toBe(
+      'Error: unknown tool "task"; visible tools with similar names: task_a, task_b, task_c, task_d, task_e')
+  })
+
+  it('never suggests another agent’s tools', async () => {
+    const ctx = await mount()
+    const owner = await mintAgentScope(ctx, 'owner')
+    const other = await mintAgentScope(ctx, 'other')
+    owner.scope.ctx.tools.register(tool('ask_user_question'))
+    other.scope.ctx.tools.register(tool('echo'))
+
+    expect(await run(ctx, 'ask_user', other.key)).toBe('Error: unknown tool "ask_user"')
+    expect(await run(ctx, 'ask_user')).toBe('Error: unknown tool "ask_user"')
+    expect(await run(ctx, 'ask_user', owner.key))
+      .toBe('Error: unknown tool "ask_user"; visible tools with similar names: ask_user_question')
+  })
+})
