@@ -105,11 +105,16 @@ function Edit({ episode, host }: { episode: EpisodeData; host: CardHost }): Reac
     return () => { player.removeEventListener('frameupdate', show) }
   }, [placed])
   // The host keeps the cut where the export and the draft can read it. A change is saved 300 ms after it is made, and at once when the
-  // card goes away before that time is up, so the last change is not lost.
+  // card goes away before that time is up, so the last change is not lost. What the card starts from is not saved again: opening an
+  // episode must not write its cut, or two cards on one episode would fight over the first save.
   const unsaved = useRef<CutState | undefined>(undefined)
+  const savedKey = useRef<string | undefined>(undefined)
   useEffect(() => {
+    const key = JSON.stringify(cut)
+    if (savedKey.current === undefined) { savedKey.current = key; return undefined }
+    if (key === savedKey.current) { unsaved.current = undefined; return undefined }
     unsaved.current = cut
-    const timer = setTimeout(() => { unsaved.current = undefined; host.save?.(cut) }, 300)
+    const timer = setTimeout(() => { unsaved.current = undefined; savedKey.current = key; host.save?.(cut) }, 300)
     return () => { clearTimeout(timer) }
   }, [cut])
   useEffect(() => () => {

@@ -28466,10 +28466,21 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       };
     }, [placed]);
     const unsaved = (0, import_react22.useRef)(void 0);
+    const savedKey = (0, import_react22.useRef)(void 0);
     (0, import_react22.useEffect)(() => {
+      const key = JSON.stringify(cut);
+      if (savedKey.current === void 0) {
+        savedKey.current = key;
+        return void 0;
+      }
+      if (key === savedKey.current) {
+        unsaved.current = void 0;
+        return void 0;
+      }
       unsaved.current = cut;
       const timer = setTimeout(() => {
         unsaved.current = void 0;
+        savedKey.current = key;
         host.save?.(cut);
       }, 300);
       return () => {

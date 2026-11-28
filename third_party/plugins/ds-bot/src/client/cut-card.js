@@ -10,7 +10,7 @@ export { CUT_TOOL }
 const POLL_MS = 4000
 const MIN_HEIGHT = 560
 
-const SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body{margin:0;background:transparent}</style></head><body><div id="root"></div></body></html>'
+const SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>'
 
 const post = async (path, body) => {
   const response = await fetch(hostUrl(path), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -25,11 +25,9 @@ const post = async (path, body) => {
  * @returns {() => void} Takes the card away.
  */
 export function mountCard(element, { sessionId, project, send, note = () => undefined }) {
-  const frame = document.createElement('iframe')
-  frame.className = 'bt-cut-frame'
-  frame.title = '剪辑卡片'
-  frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
-  element.append(frame)
+  let frame
+  let started = false
+  let polling = false
   const busy = new Map()
   // The revision of the saved cut each episode is based on, set when the card first sees the episode and after each save; a save names
   // it, so a card that is out of date cannot overwrite a newer cut. `epochs` makes the card start an episode again when that happens.
@@ -116,29 +114,58 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     if (!stopped) timer = setTimeout(load, POLL_MS)
   }
   const start = () => {
-    const win = frame.contentWindow
+    const win = frame?.contentWindow
     if (stopped || win?.EditCard === undefined) { note('剪辑卡片文件没装上'); return }
     // The timeline asks this for the frames and the sound of a clip; only pictures the host plays can have them.
     const preview = kind => src => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) })
     win.museClipPreview = { previewable: src => typeof src === 'string' && src.includes('/api/video?'), filmstrip: preview('filmstrip'), waveform: preview('waveform') }
     card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host })
-    new win.ResizeObserver(() => { frame.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
-    void load()
+    started = true
+    const mine = frame
+    new win.ResizeObserver(() => { mine.style.height = `${Math.max(MIN_HEIGHT, win.document.documentElement.scrollHeight)}px` }).observe(win.document.body)
+    show()
+    if (!polling) { polling = true; void load() }
   }
-  const doc = frame.contentDocument
-  doc.open()
-  doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: 'edit-card.css' })))
-  doc.close()
-  const script = doc.createElement('script')
-  script.src = hostUrl('api/muse-cut/asset', { name: 'edit-card.js' })
-  script.onload = start
-  script.onerror = () => note('剪辑卡片文件没装上')
-  doc.head.append(script)
+  const takeDown = () => {
+    started = false
+    try { card?.destroy() } catch (error) { note(`剪辑卡片没能关干净：${error instanceof Error ? error.message : String(error)}`) }
+    card = undefined
+    frame?.remove()
+    frame = undefined
+  }
+  // The frame is made when the element stands in the page: the chat keeps a card in a detached element until its bubble exists, and a
+  // frame that is moved in the page loads again and loses what was written into it, so it is made again when that happens.
+  const setup = () => {
+    frame = document.createElement('iframe')
+    frame.className = 'bt-cut-frame'
+    frame.title = '剪辑卡片'
+    frame.style.cssText = `width:100%;height:${MIN_HEIGHT}px;border:0;display:block;background:transparent`
+    element.append(frame)
+    const doc = frame.contentDocument
+    doc.open()
+    doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: 'edit-card.css' })))
+    doc.close()
+    const script = doc.createElement('script')
+    script.src = hostUrl('api/muse-cut/asset', { name: 'edit-card.js' })
+    script.onload = start
+    script.onerror = () => note('剪辑卡片文件没装上')
+    doc.head.append(script)
+  }
+  let watch
+  const keep = () => {
+    if (stopped) return
+    if (element.isConnected && (frame === undefined || (started && frame.contentWindow?.EditCard === undefined))) {
+      takeDown()
+      setup()
+    }
+    watch = setTimeout(keep, 250)
+  }
+  keep()
   return () => {
     stopped = true
     clearTimeout(timer)
-    card?.destroy()
-    frame.remove()
+    clearTimeout(watch)
+    takeDown()
   }
 }
 

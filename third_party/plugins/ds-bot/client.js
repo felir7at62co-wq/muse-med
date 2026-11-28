@@ -44513,18 +44513,16 @@ function exportNote(result) {
 var import_react69 = require("react");
 var POLL_MS3 = 4e3;
 var MIN_HEIGHT2 = 560;
-var SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body{margin:0;background:transparent}</style></head><body><div id="root"></div></body></html>';
+var SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>';
 var post = async (path2, body) => {
   const response = await fetch(hostUrl(path2), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const answer = await response.json().catch(() => ({}));
   return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}`, status: response.status };
 };
 function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
-  const frame = document.createElement("iframe");
-  frame.className = "bt-cut-frame";
-  frame.title = "剪辑卡片";
-  frame.style.cssText = `width:100%;height:${MIN_HEIGHT2}px;border:0;display:block;background:transparent`;
-  element.append(frame);
+  let frame;
+  let started = false;
+  let polling = false;
   const busy = /* @__PURE__ */ new Map();
   const known = /* @__PURE__ */ new Map();
   const epochs = /* @__PURE__ */ new Map();
@@ -44620,7 +44618,7 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     if (!stopped) timer = setTimeout(load, POLL_MS3);
   };
   const start = () => {
-    const win = frame.contentWindow;
+    const win = frame?.contentWindow;
     if (stopped || win?.EditCard === void 0) {
       note("剪辑卡片文件没装上");
       return;
@@ -44628,25 +44626,59 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     const preview = (kind) => (src) => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) });
     win.museClipPreview = { previewable: (src) => typeof src === "string" && src.includes("/api/video?"), filmstrip: preview("filmstrip"), waveform: preview("waveform") };
     card = win.EditCard.mount(win.document.getElementById("root"), { episodes: [], host });
+    started = true;
+    const mine = frame;
     new win.ResizeObserver(() => {
-      frame.style.height = `${Math.max(MIN_HEIGHT2, win.document.documentElement.scrollHeight)}px`;
+      mine.style.height = `${Math.max(MIN_HEIGHT2, win.document.documentElement.scrollHeight)}px`;
     }).observe(win.document.body);
-    void load();
+    show2();
+    if (!polling) {
+      polling = true;
+      void load();
+    }
   };
-  const doc = frame.contentDocument;
-  doc.open();
-  doc.write(SHELL.replace("%CSS%", hostUrl("api/muse-cut/asset", { name: "edit-card.css" })));
-  doc.close();
-  const script = doc.createElement("script");
-  script.src = hostUrl("api/muse-cut/asset", { name: "edit-card.js" });
-  script.onload = start;
-  script.onerror = () => note("剪辑卡片文件没装上");
-  doc.head.append(script);
+  const takeDown = () => {
+    started = false;
+    try {
+      card?.destroy();
+    } catch (error) {
+      note(`剪辑卡片没能关干净：${error instanceof Error ? error.message : String(error)}`);
+    }
+    card = void 0;
+    frame?.remove();
+    frame = void 0;
+  };
+  const setup = () => {
+    frame = document.createElement("iframe");
+    frame.className = "bt-cut-frame";
+    frame.title = "剪辑卡片";
+    frame.style.cssText = `width:100%;height:${MIN_HEIGHT2}px;border:0;display:block;background:transparent`;
+    element.append(frame);
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write(SHELL.replace("%CSS%", hostUrl("api/muse-cut/asset", { name: "edit-card.css" })));
+    doc.close();
+    const script = doc.createElement("script");
+    script.src = hostUrl("api/muse-cut/asset", { name: "edit-card.js" });
+    script.onload = start;
+    script.onerror = () => note("剪辑卡片文件没装上");
+    doc.head.append(script);
+  };
+  let watch;
+  const keep = () => {
+    if (stopped) return;
+    if (element.isConnected && (frame === void 0 || started && frame.contentWindow?.EditCard === void 0)) {
+      takeDown();
+      setup();
+    }
+    watch = setTimeout(keep, 250);
+  };
+  keep();
   return () => {
     stopped = true;
     clearTimeout(timer);
-    card?.destroy();
-    frame.remove();
+    clearTimeout(watch);
+    takeDown();
   };
 }
 function CutCard({ block, hold, cutSession, cutSend }) {
