@@ -506,6 +506,21 @@ it('lists requested paths that released nothing, including another Session’s b
     .rejects.toThrow(/MANUSCRIPT_RELEASE_MISSING: .*missing\.md/u)
 })
 
+it('keeps the other baselines when one delivered file cannot be read as a manuscript', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'broken.docx'), new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]))
+  await writeFile(join(f.root, 'binary.md'), new Uint8Array([0xe7, 0xac, 0xac, 0xff, 0xfe]))
+  const outcome = await f.revisions.delivered(f.root, f.agent.id,
+    ['baseline.md', 'broken.docx', 'binary.md', 'returned.md'], signal)
+  expect(outcome.saved).toEqual([await realpath(join(f.root, 'baseline.md')), await realpath(join(f.root, 'returned.md'))])
+  expect(outcome.skipped.map(entry => entry.path)).toEqual(['broken.docx', 'binary.md'])
+  expect(outcome.skipped[0]?.message).toMatch(/^MANUSCRIPT_INVALID_DOCX:/u)
+  expect(outcome.skipped[1]?.message).toMatch(/^MANUSCRIPT_INVALID_TEXT:/u)
+  const ledger = z.object({ baselines: z.array(z.object({ path: z.string() })) }).parse(
+    JSON.parse(await readFile(join(f.root, '.muse', 'manuscript-revisions', 'ledger.json'), 'utf8')))
+  expect(ledger.baselines.map(entry => entry.path).toSorted()).toEqual(outcome.saved.toSorted())
+})
+
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
 })

@@ -11,7 +11,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { diffManuscript, validateManuscriptCandidate, type ManuscriptDiff } from './manuscript-diff.ts'
-import { isManuscript, readManuscript, type ManuscriptDocument } from './manuscript-document.ts'
+import { isManuscript, ManuscriptReadError, readManuscript, type ManuscriptDocument } from './manuscript-document.ts'
 import { ManuscriptVersions, snapshotManuscripts } from './manuscript-versions.ts'
 import { ManuscriptNotes } from './manuscript-notes.ts'
 import { scanManuscriptRepetitions } from './manuscript-repeat-scan.ts'
@@ -278,8 +278,8 @@ export class ManuscriptRevisions {
 
   /**
    * Snapshot successfully presented documents for later comparisons.
-   * A file over the configured size or type limits is skipped with its reason, so one
-   * oversized episode no longer costs the rest of the batch its baselines.
+   * A file this reader cannot turn into manuscript text is skipped with its reason, so one corrupt
+   * episode no longer costs the rest of the batch its baselines.
    * @param cwd - Canonical workspace.
    * @param session - Initiating session identity.
    * @param paths - Final manuscript paths, in delivery order.
@@ -292,7 +292,7 @@ export class ManuscriptRevisions {
     for (const path of paths.filter(isManuscript)) {
       try { documents.push(await readManuscript(path, cwd, this.config, signal)) }
       catch (error) {
-        if (error instanceof Error && /^MANUSCRIPT_(?:SIZE|FILE):/u.test(error.message)) {
+        if (error instanceof ManuscriptReadError) {
           skipped.push({ path, message: error.message })
           continue
         }
