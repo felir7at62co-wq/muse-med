@@ -115,7 +115,9 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    if(!DAY.test(date)||Number.isNaN(Date.parse(date+'T00:00:00Z'))||date>today||date<'2020-01-01'){fail(400,'invalid_request');return true;}
    const key=account+'|'+date,ttl=date===today?connectors.todayCacheMs:connectors.pastCacheMs,cached=connectors.days.get(key);
    if(cached&&now()-cached.fetched_at<ttl){
-    if(store.state(account,'nexus').state!=='ready'){fail(409,store.state(account,'nexus').state==='expired'?'connector_expired':'connector_not_connected');return true;}
+    // A saved token whose last test only failed to connect still owns its cached days; only a missing or expired token is refused.
+    const latest=store.state(account,'nexus').state;
+    if(latest==='none'||latest==='expired'){fail(409,latest==='expired'?'connector_expired':'connector_not_connected');return true;}
     record('nexus','nexus/day',{date},now(),'ok',{rows:cached.rows.length,bytes:0,cached:true,ms:0});
     send(200,{...cached,cached:true});return true;
    }

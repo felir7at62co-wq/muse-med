@@ -100,8 +100,11 @@ test('a nexus token is sealed, tested, used for paged day reads with a summary c
  assert.deepEqual(day.body.summary,{matches:true,detail_total:121.5,summary_total:121.5});
  assert.equal(f.up.state.hits.get('/nexus/finder/dramaExpend/list'),2);
  const again=await f.call('/api/muse/connectors/nexus/day?date='+yesterday);assert.equal(again.body.cached,true);assert.equal(f.up.state.hits.get('/nexus/finder/dramaExpend/list'),2);
+ // A token whose last use only failed to connect keeps its cached day; it is not reported as never connected.
+ f.store.setState(ACCOUNT,'nexus','failed','连不上');const failedState=await f.call('/api/muse/connectors/nexus/day?date='+yesterday);
+ assert.equal(failedState.status,200);assert.equal(failedState.body.cached,true);f.store.setState(ACCOUNT,'nexus','ready');
  const records=f.store.recent();
- assert.deepEqual(records.map(row=>[row.endpoint,row.result,row.cached]).sort(),[['nexus/day','ok',0],['nexus/day','ok',1],['token-test','ok',0]]);
+ assert.deepEqual(records.map(row=>[row.endpoint,row.result,row.cached]).sort(),[['nexus/day','ok',0],['nexus/day','ok',1],['nexus/day','ok',1],['token-test','ok',0]]);
  assert.equal(records.find(row=>row.endpoint==='nexus/day'&&!row.cached).rows,3);assert.deepEqual(JSON.parse(records[0].query_json),records[0].endpoint==='token-test'?{}:{date:yesterday});
  for(const file of ['calls.sqlite','calls.sqlite-wal']){const bytes=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(bytes.includes(Buffer.from('tok-nexus')),false);}
  assert.ok(f.bodies.every(text=>!text.includes('tok-nexus')&&!text.includes('private-upstream-text')));
