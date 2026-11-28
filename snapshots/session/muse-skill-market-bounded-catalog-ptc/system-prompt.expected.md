@@ -107,9 +107,9 @@ interface ToolArgsMap {
       multi_select?: boolean;
     } & Record<string, JsonValue>)[];
   } & Record<string, JsonValue>;
-  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张回执，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。回执只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect。需要先登录 Muse。 */
+  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。需要先登录 Muse。 */
   audio_transcribe: {
-    /** start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张回执，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
+    /** start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
     method: "start" | "inspect" | "status" | "refresh";
     /** 项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。 */
     project: string;
@@ -726,13 +726,13 @@ interface ToolOutputMap {
     output_json?: string;
     output_srt?: string;
     purpose?: "subtitles" | "screenplay";
-    /** true 表示状态仅来自本地回执，本次没有查询网关；判活死前先用 inspect 或 refresh。 */
+    /** true 表示状态只来自本地收据，本次没有查询云端；判断死活前先用 inspect 或 refresh。 */
     remote_status_unknown?: boolean;
-    /** 这张回执提交的音频秒数；分段转写为各段之和。 */
+    /** 这张收据提交的音频秒数；分段转写为各段之和。 */
     audio_seconds?: number;
     /** 提交的分段数；未分段为 1。 */
     segment_count?: number;
-    /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地回执读出的结果没有这个字段。 */
+    /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地收据读出的结果没有这个字段。 */
     account_inflight?: number;
     /** 原任务实际识别服务；旧任务未提供时不推断版本。 */
     service_version?: "flash" | "standard-v1" | "standard-v2";
@@ -799,13 +799,13 @@ interface ToolOutputMap {
       output_json?: string;
       output_srt?: string;
       purpose?: "subtitles" | "screenplay";
-      /** true 表示状态仅来自本地回执，本次没有查询网关；判活死前先用 inspect 或 refresh。 */
+      /** true 表示状态只来自本地收据，本次没有查询云端；判断死活前先用 inspect 或 refresh。 */
       remote_status_unknown?: boolean;
-      /** 这张回执提交的音频秒数；分段转写为各段之和。 */
+      /** 这张收据提交的音频秒数；分段转写为各段之和。 */
       audio_seconds?: number;
       /** 提交的分段数；未分段为 1。 */
       segment_count?: number;
-      /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地回执读出的结果没有这个字段。 */
+      /** 本次查询时这个账号还没结束的任务数（含结果不明的）；从本地收据读出的结果没有这个字段。 */
       account_inflight?: number;
       /** 原任务实际识别服务；旧任务未提供时不推断版本。 */
       service_version?: "flash" | "standard-v1" | "standard-v2";

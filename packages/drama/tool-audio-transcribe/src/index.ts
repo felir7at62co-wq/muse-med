@@ -55,10 +55,10 @@ const resultProperties = {
   status: { type: 'string', required: true }, receipt: { type: 'string', required: true },
   job_id: { type: 'string', required: true }, diagnostic_job_id: { type: 'string', description: '长音轨结果中的诊断对应此原始分段 ID；所有分段的服务版本和诊断保留在原收据，不代表其他分段同样失败。' }, output_txt: { type: 'string' }, output_json: { type: 'string' }, output_srt: { type: 'string' },
   purpose: { type: 'string', enum: ['subtitles', 'screenplay'] },
-  remote_status_unknown: { type: 'boolean', description: 'true 表示状态仅来自本地回执，本次没有查询网关；判活死前先用 inspect 或 refresh。' },
-  audio_seconds: { type: 'number', description: '这张回执提交的音频秒数；分段转写为各段之和。' },
+  remote_status_unknown: { type: 'boolean', description: 'true 表示状态只来自本地收据，本次没有查询云端；判断死活前先用 inspect 或 refresh。' },
+  audio_seconds: { type: 'number', description: '这张收据提交的音频秒数；分段转写为各段之和。' },
   segment_count: { type: 'number', description: '提交的分段数；未分段为 1。' },
-  account_inflight: { type: 'number', description: '本次查询时这个账号还没结束的任务数（含结果不明的）；从本地回执读出的结果没有这个字段。' },
+  account_inflight: { type: 'number', description: '本次查询时这个账号还没结束的任务数（含结果不明的）；从本地收据读出的结果没有这个字段。' },
   service_version: { type: 'string', enum: ['flash', 'standard-v1', 'standard-v2'], description: '原任务实际识别服务；旧任务未提供时不推断版本。' },
   queued: { type: 'boolean', description: '原任务已受理并正在等容量；不等于整个 ASR 池已满，不重复提交。' },
   provider_diagnostic: { type: 'object', additionalProperties: false, properties: {
@@ -141,7 +141,7 @@ function refreshSummary(result: { readonly items: readonly { readonly status?: s
   const done = result.items.filter(item => item.status === 'complete').length
   const silent = result.items.filter(item => item.status === 'silent').length
   const stopped = result.items.filter(item => item.status === 'failed' || item.error !== undefined).length
-  return `刷新 ${result.items.length} 张回执：完成 ${done}、无语音 ${silent}、失败或出错 ${stopped}，其余仍在处理。`
+  return `刷新 ${result.items.length} 张收据：完成 ${done}、无语音 ${silent}、失败或出错 ${stopped}，其余仍在处理。`
 }
 
 function batchItemStage(item: BatchStage): string {
@@ -189,9 +189,9 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.tools.register(defineTool({
     name: 'audio_transcribe',
-    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张回执，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。回执只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect。需要先登录 Muse。',
+    description: '使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。需要先登录 Muse。',
     parameters: {
-      method: { type: 'string', required: true, enum: ['start', 'inspect', 'status', 'refresh'], description: 'start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张回执，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。' },
+      method: { type: 'string', required: true, enum: ['start', 'inspect', 'status', 'refresh'], description: 'start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。' },
       project: { type: 'string', required: true, description: '项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。' },
       input: { type: 'string', description: 'start 单个输入（与 inputs 二选一）：获授权的本地音频或视频文件路径；相对路径以 project 为基准。' },
       inputs: { type: 'array', items: { type: 'string' }, description: `start 多集输入（与 input 二选一，1–${config.maxBatchInputs} 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。` },

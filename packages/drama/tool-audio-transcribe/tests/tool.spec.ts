@@ -244,7 +244,7 @@ it('refreshes a list of receipts in one read-only call and summarizes it', async
     refreshed.items.map(item => item.receipt), expect.anything(), expect.anything(), expect.anything())
   expect(result.value).toEqual({ refreshed: 3, items: refreshed.items })
   expect(result.content).toEqual([
-    { type: 'text', text: '刷新 3 张回执：完成 1、无语音 0、失败或出错 1，其余仍在处理。' },
+    { type: 'text', text: '刷新 3 张收据：完成 1、无语音 0、失败或出错 1，其余仍在处理。' },
     { type: 'text', text: JSON.stringify({ refreshed: 3, items: refreshed.items }) },
   ])
 })
