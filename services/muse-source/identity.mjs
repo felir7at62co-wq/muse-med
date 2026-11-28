@@ -11,7 +11,7 @@ const TOKEN=/^[A-Za-z0-9._~+/=-]{16,2048}$/;
 
 /**
  * Validate a loopback HTTP origin for the Muse gateway.
- * @param {string} value Origin such as `http://127.0.0.1:19480`.
+ * @param {string} value Origin such as `http://127.0.0.1:19389`.
  * @returns {string} The same origin, normalized.
  */
 export function gatewayOrigin(value){
