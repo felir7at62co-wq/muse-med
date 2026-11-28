@@ -2072,7 +2072,8 @@ it('requires observation services and handles a nameless image reference without
   const h = await fixture(), empty = new Context()
   try {
     await expect(installReviewState(empty)).rejects.toThrow('sessionProjections')
-    await expect(applyCompleteReview(empty, h.config, async (exec, operation) => operation(exec.signal), async () => {}))
+    await expect(applyCompleteReview(empty, h.config, { track: async (exec, operation) => operation(exec.signal),
+      capacity: async (_exec, signal, work) => work(signal) }, async () => {}))
       .rejects.toThrow('sessionProjections and llm')
     expect(reviewImage({ id: 'F00001', time: 0, reasons: [], exposed: false,
       image: { attachmentId: 'sha256:' + '0'.repeat(64), mediaType: 'image/png', bytes: 1, width: 1, height: 1 } })).not.toHaveProperty('name')
@@ -2754,4 +2755,57 @@ it('escapes caption markup when composing a grid page', async () => {
   const page = await renderContactPage([{ bytes: tile, label: 'F<1> & \'a\' "b"' }],
     { columns: 1, rows: 1, tileWidth: 160, tileHeight: 160, labelHeight: 20 }, 1_000_000, { format: 'jpeg', quality: 80 })
   expect(await sharp(page).metadata()).toMatchObject({ format: 'jpeg', width: 160, height: 180 })
+})
+
+/** Holds the plugin's only media slot with one `video_ocr` call whose first command produces nothing until it is cancelled. */
+async function holdMediaSlot(h: Awaited<ReturnType<typeof fixture>>): Promise<{ release: () => Promise<void> }> {
+  const original = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
+  const entered = Promise.withResolvers<undefined>()
+  let holding = true
+  vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
+    if (!holding) return original(spec)
+    holding = false
+    entered.resolve(undefined)
+    const aborted = new Promise<never>((_resolve, reject) => {
+      spec.signal?.addEventListener('abort', () => { reject(new Error('the held media command was cancelled')) }, { once: true })
+    })
+    aborted.catch(() => undefined)
+    return { done: aborted, stdout: (async function* () { await aborted })(), terminate() {}, waitForExit: async () => true,
+      collected: { stderr: { readFrom: () => ({ text: '', lossy: false, truncated: false }) } } } as never
+  })
+  const owner = new AbortController()
+  const ocr = executeToolFixture(h.ctx, { name: 'video_ocr', arguments: { file_path: h.input },
+    callId: ToolCallId('slot-holder'), signal: owner.signal })
+  await entered.promise
+  return { release: async () => { owner.abort(); await ocr; vi.restoreAllMocks() } }
+}
+
+it('reads and records without a media slot while every slot is busy, and only uncached frames need one', async () => {
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0 } })
+  await h.run(h.call('scan'), h.call('next'), undefined)
+  const holder = await holdMediaSlot(h)
+  try {
+    await h.run(h.record, h.call('status'), h.call('timeline'), h.call('next'), undefined)
+    const [observed, status, timeline, next] = h.results().slice(-4)
+    for (const result of [observed, status, timeline]) expect(result?.isError).toBe(false)
+    expect(h.review().frames.filter(frame => frame.observation !== undefined)).toHaveLength(2)
+    expect(next?.isError).toBe(true)
+    expect(JSON.stringify(next?.content)).toContain('Video inspection is busy')
+  } finally { await holder.release() }
+  await h.run(h.call('next'), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+})
+
+it('keeps the recorded observations and points to next when the following batch cannot get a slot', async () => {
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0, reviewObserveNextBatch: true } })
+  await h.run(h.call('scan'), h.call('next'), undefined)
+  const holder = await holdMediaSlot(h)
+  try {
+    await h.run(h.record, undefined)
+    const observed = h.results().at(-1)!
+    expect(observed.isError).toBe(false)
+    const text = observed.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    expect(text).toContain('本批观察已记录；看视频的名额暂时都在用，下一批图片没有取出，稍后用next继续。')
+    expect(h.review().frames.filter(frame => frame.observation !== undefined)).toHaveLength(2)
+  } finally { await holder.release() }
 })

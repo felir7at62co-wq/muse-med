@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
+import { HarnessError, isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
@@ -102,6 +102,18 @@ const resultSchema = z.object({ review_id: z.string(), episode: z.string(), tota
 const FRAME_IMAGE_NOTE = '历史帧图的移除说明只记录此前展示，不代表本次图片缺失，也不否定原观察。'
   + '请按本次附带图片记录observe；需要再看已记录帧用revisit，待查看帧用next。'
 
+/** Model-facing note for an observe whose following batch could not get a media slot. */
+const NEXT_BATCH_LATER = '本批观察已记录；看视频的名额暂时都在用，下一批图片没有取出，稍后用next继续。'
+
+/**
+ * Call ownership for the review tool. `track` owns the whole call for cancellation and plugin removal; `capacity` holds
+ * one shared media slot only around work that runs FFmpeg, so reading and recording never wait for one.
+ */
+export interface ReviewRuntime {
+  track<T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+  capacity<T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T>
+}
+
 /**
  * Model-visible `image/offload` notice for frame images removed after the model saw them.
  * @param toolName - Registered complete-review tool name.
@@ -161,8 +173,7 @@ function content(serialized: string, note: string | undefined): ContentBlock[] {
  * @param imageRoute - Requires the current Session's image-capable route.
  * @param toolName - Complete-review registration name; a companion preserves legacy sampling and its guards.
  */
-export async function applyCompleteReview(ctx: Context, config: Config,
-  run: <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>) => Promise<T>,
+export async function applyCompleteReview(ctx: Context, config: Config, runtime: ReviewRuntime,
   imageRoute: (ctx: Context, exec: ToolExecution) => Promise<void>,
   toolName: 'video_inspect' | 'video_source_review' = 'video_inspect'): Promise<void> {
   const llm = ctx.get('llm')
@@ -304,7 +315,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       const session = exec.agent.session
       const batchFrames = batchLimits.get(session.id) ?? config.reviewBatchFrames
       sessions.set(session.id, session)
-      const result = await run(exec, async (signal): Promise<ReviewResult> => {
+      const result = await runtime.track(exec, async (signal): Promise<ReviewResult> => {
         const policy = ctx.sandboxPolicy.resolve({ session })
         const saved = reviewsOf(readReviews, session)
         const byId = args.review_id === undefined ? undefined : Object.values(saved).filter(review => review.id === args.review_id)
@@ -503,8 +514,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           saveReview(readReviews, session, review)
           const base = review
           const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
-          const frames = await scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg, config, policy, signal,
-            (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) })
+          const frames = await runtime.capacity(exec, signal, media => scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg,
+            config, policy, media, (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) }))
           if ((await ctx.fs.stat(target, signal))?.version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: source changed while scanning')
           review = { ...base, scan_complete: true, scanned_until: metadata.duration_seconds, frames }
           saveReview(readReviews, session, review)
@@ -647,27 +658,39 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         const updated = new Map<string, (typeof review.frames)[number]>()
         const shown: ReviewGridCell[] = []
         const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
-        for (const frame of next) {
-          const cached = reviewImage(frame)
-          if (cached !== undefined) { updated.set(frame.id, frame); shown.push({ frame, image: cached }); continue }
-          const output = await runMedia(ctx, [ffmpeg, '-nostdin', '-hide_banner', '-v', 'info', '-protocol_whitelist', 'file,pipe',
-            '-ss', String(frame.decode?.start_seconds ?? frame.time), '-copyts', '-i', source, '-map', '0:v:0', '-an', '-sn', '-dn', '-frames:v', '1',
-            '-vf', `${frame.decode === undefined ? '' : `select='eq(n,${frame.decode.frame_index})',`}scale=w='min(${config.frameMaxDimension},iw)':h='min(${config.frameMaxDimension},ih)':force_original_aspect_ratio=decrease,showinfo`,
-            '-c:v', config.frameFormat === 'png' ? 'png' : 'mjpeg',
-            ...config.frameFormat === 'jpeg' ? ['-q:v', String(config.frameJpegQuality)] : [],
-            '-f', 'image2pipe', 'pipe:1'], policy, signal,
-          { timeoutMs: config.commandTimeoutMs, maxBytes: config.maxFrameBytes, graceMs: config.graceMs })
-          const timestamp = /\bpts_time:([\d.e+-]+)/.exec(output.diagnostic)
-          const time = timestamp === null ? NaN : Number(timestamp[1])
-          if (!Number.isFinite(time) || time < 0 || time >= review.duration || !output.bytes.length) throw Error('Frame extraction did not return a source timestamp and image')
-          const image = await ctx.attachments.saveImage({ data: output.bytes, mediaType: config.frameFormat === 'png' ? 'image/png' : 'image/jpeg',
-            name: `video-${review.id}-${frame.id}.${config.frameFormat}` })
-          const extracted = { ...frame, image, decoded_time: time }
-          updated.set(frame.id, extracted)
-          shown.push({ frame: extracted, image })
-          review = { ...review, frames: review.frames.map(existing => existing.id === frame.id ? extracted : existing) }
-          saveReview(readReviews, session, review)
+        let current = review
+        const extract = async (media: AbortSignal): Promise<void> => {
+          for (const frame of next) {
+            const cached = reviewImage(frame)
+            if (cached !== undefined) { updated.set(frame.id, frame); shown.push({ frame, image: cached }); continue }
+            const output = await runMedia(ctx, [ffmpeg, '-nostdin', '-hide_banner', '-v', 'info', '-protocol_whitelist', 'file,pipe',
+              '-ss', String(frame.decode?.start_seconds ?? frame.time), '-copyts', '-i', source, '-map', '0:v:0', '-an', '-sn', '-dn', '-frames:v', '1',
+              '-vf', `${frame.decode === undefined ? '' : `select='eq(n,${frame.decode.frame_index})',`}scale=w='min(${config.frameMaxDimension},iw)':h='min(${config.frameMaxDimension},ih)':force_original_aspect_ratio=decrease,showinfo`,
+              '-c:v', config.frameFormat === 'png' ? 'png' : 'mjpeg',
+              ...config.frameFormat === 'jpeg' ? ['-q:v', String(config.frameJpegQuality)] : [],
+              '-f', 'image2pipe', 'pipe:1'], policy, media,
+            { timeoutMs: config.commandTimeoutMs, maxBytes: config.maxFrameBytes, graceMs: config.graceMs })
+            const timestamp = /\bpts_time:([\d.e+-]+)/.exec(output.diagnostic)
+            const time = timestamp === null ? NaN : Number(timestamp[1])
+            if (!Number.isFinite(time) || time < 0 || time >= current.duration || !output.bytes.length) throw Error('Frame extraction did not return a source timestamp and image')
+            const image = await ctx.attachments.saveImage({ data: output.bytes, mediaType: config.frameFormat === 'png' ? 'image/png' : 'image/jpeg',
+              name: `video-${current.id}-${frame.id}.${config.frameFormat}` })
+            const extracted = { ...frame, image, decoded_time: time }
+            updated.set(frame.id, extracted)
+            shown.push({ frame: extracted, image })
+            current = { ...current, frames: current.frames.map(existing => existing.id === frame.id ? extracted : existing) }
+            saveReview(readReviews, session, current)
+          }
         }
+        // Only frames without a cached image run FFmpeg, so only they wait for a slot.
+        try {
+          await (next.every(frame => reviewImage(frame) !== undefined) ? extract(signal) : runtime.capacity(exec, signal, extract))
+        } catch (error) {
+          // The observations of this call are saved; a busy pool only moves the next batch to a later next.
+          if (args.method !== 'observe' || !(error instanceof HarnessError) || error.code !== 'VIDEO_INSPECT_BUSY') throw error
+          return { ...await describe(current), notice: NEXT_BATCH_LATER }
+        }
+        review = current
         if ((await ctx.fs.stat(target, signal))?.version !== review.source_version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: source changed during extraction')
         const grids = args.contact_sheet === true ? await renderReviewGrids(ctx, config, review.id, shown, signal) : []
         const pages = new Map(grids.flatMap(grid => grid.frame_ids.map(id => [id, grid.image] as const)))

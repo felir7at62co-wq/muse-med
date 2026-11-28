@@ -370,28 +370,32 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     for (const owner of active.keys()) owner.abort(new Error('Video inspection disposed'))
     await Promise.all(active.values())
   }, 'video-inspect: cancel inspections')
-  const run = async <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  // A call is owned for cancellation and plugin removal as a whole; only its media work holds a slot.
+  const track = async <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     if (disposed) throw new Error('Video inspection is unavailable')
     const owner = new AbortController()
     const completion = Promise.withResolvers<void>()
     active.set(owner, completion.promise)
-    const signal = AbortSignal.any([owner.signal, exec.signal])
-    try {
-      const lease = await slots.acquire({ tool: exec.name, signal,
-        ...exec.agent === undefined ? {} : { sessionId: exec.agent.session.id } })
-      try {
-        signal.throwIfAborted()
-        return await withActivityReports(lease.beat, () => operation(AbortSignal.any([signal, lease.signal])))
-      } finally { lease.release() }
-    } finally { active.delete(owner); completion.resolve() }
+    try { return await operation(AbortSignal.any([owner.signal, exec.signal])) }
+    finally { active.delete(owner); completion.resolve() }
   }
+  const capacity = async <T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const lease = await slots.acquire({ tool: exec.name, signal,
+      ...exec.agent === undefined ? {} : { sessionId: exec.agent.session.id } })
+    try {
+      signal.throwIfAborted()
+      return await withActivityReports(lease.beat, () => work(AbortSignal.any([signal, lease.signal])))
+    } finally { lease.release() }
+  }
+  const run = <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+    track(exec, signal => capacity(exec, signal, operation))
   applyImageContactSheet(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   if (config.requireCompleteReview) {
-    await applyCompleteReview(ctx, config, run, imageRoute)
+    await applyCompleteReview(ctx, config, { track, capacity }, imageRoute)
     applyVideoOcr(ctx, config, { run })
     return
   }
-  if (config.sourceReviewCompanion) await applyCompleteReview(ctx, config, run, imageRoute, 'video_source_review')
+  if (config.sourceReviewCompanion) await applyCompleteReview(ctx, config, { track, capacity }, imageRoute, 'video_source_review')
   applyContactSheets(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   applyVideoOcr(ctx, config, { run })
   ctx.effect(() => ctx.tools.register(defineTool({
