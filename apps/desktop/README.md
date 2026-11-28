@@ -614,6 +614,8 @@ The shared settings storage distinguishes missing files, read failures, malforme
 
 Once installation eligibility is revoked, obsolete-file removal failures do not block switching. They are flushed to `update-cleanup.jsonl` in Electron’s logs directory with the time, operation, path and filesystem error; inability to write that log falls back to stderr. Later download failures are reported independently and are not attributed to an earlier cleanup warning. Structured filesystem errors distinguish insufficient space, denied writes and busy files; the error dialog retains the current error code and supplied file paths in its details. Errors without structured evidence keep the generic download-failure guidance.
 
+A packaged application also sweeps electron-updater’s download cache at startup. When the running version is not older than the staged target, or the optional update journal records an installer handoff from an older version, the pending target and every downloaded package at or below the running version are removed. The running version’s differential-download copies, installer logs and every entry whose name carries no version stay. A newer staged target and an unreadable cache are left untouched; removal failures are recorded in `update-cleanup.jsonl` and never delay startup.
+
 Updater adapter compatibility and platform version records are documented in [Electron updater compatibility](tests/updates/electron-updater/README.md).
 
 <a id="mandatory-update-policy"></a>

@@ -47,6 +47,7 @@ import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { desktopUpdateChannel } from './update-channel.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { cleanCompletedUpdateResidue, updaterCacheDirectory } from './updates/electron-updater/residue.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { UpgradeBackupNotice } from './upgrade-backup-notice.ts'
 import { serveWebDocument, authenticateWebHost, authenticatedWebHostRequest, forwardWebRequest } from './web-document.ts'
@@ -868,6 +869,24 @@ async function main(): Promise<void> {
   const packagedChannel = desktopUpdateChannel(manifest)
   const feedPolicy = typeof manifest === 'object' && manifest !== null && 'dshDesktopUpdateChannel' in manifest
     && manifest.dshDesktopUpdateChannel === 'latest' ? { legacyStableFeed: 'latest' as const } : {}
+  // A finished update leaves its downloaded installer in electron-updater's
+  // cache. Remove the completed target and older packages without delaying
+  // startup; the sweep records its own failures and never rejects.
+  if (app.isPackaged) {
+    const packagedName = typeof manifest === 'object' && manifest !== null && 'name' in manifest
+      && typeof manifest.name === 'string' && manifest.name !== '' ? manifest.name : app.name
+    try {
+      void cleanCompletedUpdateResidue({
+        cacheDirectory: updaterCacheDirectory(packagedName, process.platform, process.env, homedir()),
+        currentVersion: desktopProductVersion(app),
+        logDirectory: app.getPath('logs'),
+        ...journalDirectory === undefined ? {} : { journalDirectory },
+      }).catch((error: unknown) => { console.error('desktop update: residue sweep failed', error) })
+    } catch (error: unknown) {
+      // A cache path this process cannot even name must not stop startup.
+      console.error('desktop update: residue sweep could not start', error)
+    }
+  }
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), packagedChannel)
   const initialChannel = await channelSettings.load()
   channelState = { channel: initialChannel.kind === 'ready' ? initialChannel.channel : null,
