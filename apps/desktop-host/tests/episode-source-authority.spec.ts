@@ -230,3 +230,19 @@ it('revokes authority when the actual Agent scope is disposed', async () => {
   expect(authority.signal.aborted).toBe(true)
   expect(() => { authority.assertCurrent() }).toThrow()
 })
+
+it('names source review and approved publication when they keep a submission out of the workspace', async () => {
+  const h = await fixture(), review = await h.factory(h.agent.id, h.project, new AbortController().signal)
+  const probe = { owner: h.agent, describe: () => 'a paid video submission' }
+  await expect(h.ctx.generationWorkspaceAuthority.acquire(review.binding, new AbortController().signal, probe))
+    .rejects.toMatchObject({ name: 'GenerationWorkspaceBusy', holders: ['episode source review'] })
+  const expected = review.binding
+  review.release()
+  const publication = await h.factory(h.agent.id, h.project, new AbortController().signal, expected)
+  try {
+    await expect(h.ctx.generationWorkspaceAuthority.acquire(expected, new AbortController().signal, probe))
+      .rejects.toThrow('workspace Session is already held by approved episode rendering and publication')
+  } finally { publication.release() }
+  const free = await h.ctx.generationWorkspaceAuthority.acquire(expected, new AbortController().signal, probe)
+  free.release()
+})

@@ -1426,11 +1426,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         // A workspace another holder keeps is usually an automatic continuation that ends on
         // its own, so wait for it within a bound instead of failing the first attempt. Every
         // attempt releases what it took, so the next one starts from the same state.
+        const keyNames = packs.slice(0, 3).map(pack => pack.key.slice(0, 12)).join(', ')
+        const holder = `a paid video submission for key ${keyNames}${packs.length > 3 ? ` and ${String(packs.length - 3)} more` : ''}`
         const acquire = async (): Promise<{
           captured: NonNullable<Awaited<ReturnType<GenerationSessionBindings['capture']>>>
           enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
         }> => {
-          const captured = await generationSessionBindings.capture(agent, exec.signal)
+          const captured = await generationSessionBindings.capture(agent, exec.signal, holder)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           try {
             dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
@@ -1478,7 +1480,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               + '这不代表原任务已提交或未提交，请先用 jubian_storyboard reconcile_video 核对'
           throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
-            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
+            + '新任务请等上面列出的占用方结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
         }
         if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {

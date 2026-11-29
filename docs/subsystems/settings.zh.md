@@ -98,11 +98,16 @@ capture(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceI
 
 /**
  * Keep an unchanged membership until the caller releases it.
+ * A Session already leased with identical membership by a different owner shares that
+ * membership; each lease releases independently and a membership change revokes all of them.
  * @param identity - Previously captured durable membership.
  * @param signal - Owner cancellation releases the lease.
+ * @param holder - Owner and name of the work taking the lease.
  * @returns a lease whose assertions cover this authority's current durable state.
+ * @throws {GenerationWorkspaceBusy} When the same owner already holds this Session, or another
+ * owner holds it with different membership; the error names every live holder.
  */
-acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>
+acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal, holder: GenerationWorkspaceHolder): Promise<GenerationWorkspaceLease>
 ```
 
 Types: [SessionId](core.zh.md)

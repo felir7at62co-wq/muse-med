@@ -54,45 +54,45 @@ describe('native generation execution binding', () => {
   it('does not capture a Session before its first model request', async () => {
     const h = await fixture({ request: false })
     expect(h.agent.session.requestHeader()).toBeUndefined()
-    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
   })
 
   it('does not capture a Session removed from its workspace', async () => {
     const h = await fixture()
     await h.unit.putRecord('workspaces', 'original-workspace', { ...h.record, sessionIds: [] })
-    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
   })
 
   it('refuses incomplete owner compositions without holding model or directory resources', async () => {
     const h = await fixture()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     captured.lease.release()
     const partial = new Context()
     onTestFinished(() => partial.fiber.dispose())
-    await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
     partial.provide('generationWorkspaceAuthority', h.ctx.generationWorkspaceAuthority)
     partial.provide('workingDirectory', h.ctx.workingDirectory)
-    await expect(acquireGenerationSessionBinding(partial, h.agent, captured.binding, new AbortController().signal)).resolves.toBeUndefined()
-    await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(acquireGenerationSessionBinding(partial, h.agent, captured.binding, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
+    await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
     h.agent.model.select({ ...selection, model: 'after-refusal' })
     await h.ctx.workingDirectory.set(h.agent, h.root)
   })
 
   it('rejects a binding that names another native Session before acquiring its owners', async () => {
     const h = await fixture()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     captured.lease.release()
     await expect(acquireGenerationSessionBinding(h.ctx, h.agent,
-      { ...captured.binding, sessionId: SessionId('other-session') }, new AbortController().signal)).rejects.toThrow('does not name the live native Session')
+      { ...captured.binding, sessionId: SessionId('other-session') }, new AbortController().signal, () => 'test operation')).rejects.toThrow('does not name the live native Session')
     h.agent.model.select({ ...selection, model: 'after-refusal' })
   })
 
   it('holds an explicit request reasoning effort until release', async () => {
     const high = { ...selection, reasoningEffort: ReasoningEffortId('high') }
     const h = await fixture({ selection: high })
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     expect(captured.binding.model).toEqual(high)
     expect(() => { h.agent.model.select(selection) }).toThrow('guarded model')
@@ -112,7 +112,7 @@ describe('native generation execution binding', () => {
     await owner.plugin(AgentRegistry)
     const detach = owner.agents.enter(h.agent)
     onTestFinished(detach)
-    const captured = await captureGenerationSessionBinding(owner, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(owner, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     detach()
     expect(() => { captured.lease.assertCurrent() }).toThrow('generation Session owner changed')
@@ -122,7 +122,7 @@ describe('native generation execution binding', () => {
 
   it('rejects directory drift observed before the owner delivers cancellation', async () => {
     const h = await fixture()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     const other = join(h.root, 'other')
     await mkdir(other)
@@ -154,7 +154,7 @@ describe('native generation execution binding', () => {
         installed.resolve(undefined)
       }, label)
     })
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
       .finally(() => { effect.mockRestore() })
     if (captured === undefined) throw new Error('binding not captured')
     await installed.promise
@@ -169,7 +169,7 @@ describe('native generation execution binding', () => {
 
   it('holds the exact real Agent model, directory and original workspace identity', async () => {
     const h = await fixture()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     expect(captured).toBeDefined()
     if (captured === undefined) throw new Error('binding not captured')
     expect(captured.binding).toMatchObject({ sessionId: h.agent.id, workspaceId: 'original-workspace',
@@ -186,25 +186,25 @@ describe('native generation execution binding', () => {
 
   it('rejects a different membership epoch even after reattachment at the same path', async () => {
     const h = await fixture()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     captured.lease.release()
     await h.unit.putRecord('workspaces', 'original-workspace', { ...h.record, sessionIds: [] })
     await h.unit.putRecord('workspaces', 'original-workspace', h.record)
-    await expect(acquireGenerationSessionBinding(h.ctx, h.agent, captured.binding, new AbortController().signal)).rejects.toThrow('membership changed')
+    await expect(acquireGenerationSessionBinding(h.ctx, h.agent, captured.binding, new AbortController().signal, () => 'test operation')).rejects.toThrow('membership changed')
   })
 
   it('uses the submitted request model and does not overwrite a later user selection', async () => {
     const h = await fixture()
     h.agent.model.select({ ...selection, model: 'user-changed' })
-    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal)).rejects.toThrow('does not match')
+    await expect(captureGenerationSessionBinding(h.ctx, h.agent, new AbortController().signal, () => 'test operation')).rejects.toThrow('does not match')
     expect(h.agent.model.current()?.model).toBe('user-changed')
     await expect(h.unit.putRecord('workspaces', 'original-workspace', { ...h.record, title: 'after-refusal' })).resolves.toBeUndefined()
   })
 
   it('revokes the complete binding when the operation owner cancels', async () => {
     const h = await fixture(), owner = new AbortController()
-    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, owner.signal)
+    const captured = await captureGenerationSessionBinding(h.ctx, h.agent, owner.signal, () => 'test operation')
     if (captured === undefined) throw new Error('binding not captured')
     owner.abort(new Error('owner cancelled'))
     expect(captured.lease.signal.aborted).toBe(true)

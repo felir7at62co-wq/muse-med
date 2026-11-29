@@ -1935,10 +1935,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the original membership evidence when unambiguous.',
       },
       {
-        signature: 'acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>',
-        description: 'Keep an unchanged membership until the caller releases it.',
-        parameters: [{ name: 'identity', description: 'Previously captured durable membership.' }, { name: 'signal', description: 'Owner cancellation releases the lease.' }],
+        signature: 'acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal, holder: GenerationWorkspaceHolder): Promise<GenerationWorkspaceLease>',
+        description: 'Keep an unchanged membership until the caller releases it. A Session already leased with identical membership by a different owner shares that membership; each lease releases independently and a membership change revokes all of them.',
+        parameters: [{ name: 'identity', description: 'Previously captured durable membership.' }, { name: 'signal', description: 'Owner cancellation releases the lease.' }, { name: 'holder', description: 'Owner and name of the work taking the lease.' }],
         returns: 'a lease whose assertions cover this authority\'s current durable state.',
+        throws: ['{GenerationWorkspaceBusy} When the same owner already holds this Session, or another owner holds it with different membership; the error names every live holder.'],
       },
     ],
   },
@@ -8499,6 +8500,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenerateOptions',
     declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    onPayload?: (payload: unknown, route: {\n        provider: string;\n        model: string;\n    }, images?: readonly {\n        attachmentId: string;\n        variantId: string;\n        sha256: string;\n        bytes: number;\n        width: number;\n        height: number;\n        representation: \'base64\';\n    }[]) => unknown;\n    requireImageInput?: boolean;\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n    responseFormat?: {\n        readonly type: \'json_object\';\n    };\n}',
+  },
+  {
+    name: 'GenerationWorkspaceHolder',
+    declaration: 'export interface GenerationWorkspaceHolder {\n    readonly owner: object;\n    describe(): string;\n}',
   },
   {
     name: 'GenerationWorkspaceIdentity',

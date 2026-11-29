@@ -87,6 +87,8 @@ export class GenerationWatchRuntime {
 
   /**
    * Save the original intent before the normal paid tool path can send any PUT.
+   * Keys that earlier runs of this Session enrolled but provably never sent, and that have no ledger
+   * intent, can be regrouped into a new batch; a key any run fenced for sending stays with that run.
    * @param sessionId - Owning production session.
    * @param packs - Frozen previews and original idempotency keys.
    * @param groupOrigin - Optional original room assignment captured by the group Host.
@@ -132,10 +134,17 @@ export class GenerationWatchRuntime {
         this.dispatching.delete(id)
         return { id, initial: false }
       }
+      // Without any ledger intent, a key still owned by a completed no-send run of this Session can join this
+      // new grouping; the store admits only runs whose recorded dispatch never fenced a send.
+      let unrecorded: boolean | undefined
+      const mayAdopt = async () => predecessor === undefined && prior === undefined && (unrecorded ??= await this.noneRecorded(keys))
       let overlapping: GenerationWatchRun | undefined
       for (const active of await this.activeRuns()) {
         if (active.id !== id && active.id !== predecessor && active.packs.some(pack => keys.includes(pack.key))
-          && !await this.options.store.isRetired(active.id)) { overlapping = active; break }
+          && !await this.options.store.isRetired(active.id)
+          && !(active.sessionId === sessionId && await this.options.store.hasNoSend(active.id) && await mayAdopt())) {
+          overlapping = active; break
+        }
       }
       if (overlapping) {
         if (overlapping.sessionId !== sessionId) {
@@ -153,7 +162,12 @@ export class GenerationWatchRuntime {
         deadlineAt: createdAt + this.options.watchTimeoutMs, packs: packs.map(pack => ({ ...pack })) }
       let initial: boolean
       if (predecessor === undefined) {
-        initial = await this.options.store.claimAndCreate(candidate, this.controller.signal)
+        try { initial = await this.options.store.claimAndCreate(candidate, this.controller.signal) }
+        catch (error) {
+          // A conflicting key may belong to a run that never sent it; only then does the claim move it here.
+          if (!(error instanceof GenerationWatchOwnershipConflict) || !await mayAdopt()) throw error
+          initial = await this.options.store.adoptUnsent(candidate, this.controller.signal)
+        }
       } else {
         initial = await this.options.store.withRecoveryLease(predecessor, this.controller.signal, this.options.watchTimeoutMs,
           async () => await this.options.store.retryUnsent(predecessor, candidate, this.controller.signal))

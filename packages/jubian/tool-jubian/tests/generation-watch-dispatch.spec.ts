@@ -254,18 +254,18 @@ it('does not capture a native binding before its first model request or after me
   const f = await host()
   const fresh = await f.ctx.agentLoop.create(SessionId('not-yet-requested'), selection, { cwd: f.root })
   const signal = new AbortController().signal
-  expect(await captureGenerationSessionBinding(f.ctx, fresh, signal)).toBeUndefined()
+  expect(await captureGenerationSessionBinding(f.ctx, fresh, signal, () => 'test operation')).toBeUndefined()
   await f.workspace.detachSession(f.agent.id)
-  expect(await captureGenerationSessionBinding(f.ctx, f.agent, signal)).toBeUndefined()
+  expect(await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')).toBeUndefined()
 })
 
 it('does not acquire a binding for a different or unregistered native Session', async () => {
   const f = await host()
   const signal = new AbortController().signal
-  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal)
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
   if (!captured) throw new Error('Expected owned native binding')
   captured.lease.release()
-  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, { ...captured.binding, sessionId: SessionId('different-session') }, signal))
+  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, { ...captured.binding, sessionId: SessionId('different-session') }, signal, () => 'test operation'))
     .rejects.toThrow('does not name the live native Session')
   const session = Session.create(SessionId('unregistered-binding'), [], { ...f.agent.session.header, id: SessionId('unregistered-binding') })
   const model = await f.ctx.sessionProjections.register(modelSelectionProjectionDefinition)
@@ -273,7 +273,7 @@ it('does not acquire a binding for a different or unregistered native Session', 
   const agent = new ReactLoopAgent(f.ctx, session.id, selection, session,
     { modelSelection: model.readerFor(session), inbox: inbox.readerFor(session) }, 0, new AbortController().signal)
   onTestFinished(async () => { await agent.scope.dispose() })
-  await expect(acquireGenerationSessionBinding(f.ctx, agent, { ...captured.binding, sessionId: agent.id }, signal))
+  await expect(acquireGenerationSessionBinding(f.ctx, agent, { ...captured.binding, sessionId: agent.id }, signal, () => 'test operation'))
     .rejects.toThrow('does not name the live native Session')
 })
 
@@ -285,7 +285,7 @@ it('returns no binding when a capability unloads while workspace capture is in f
     await f.directoryFiber.dispose()
     return identity
   })
-  expect(await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal)).toBeUndefined()
+  expect(await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')).toBeUndefined()
 })
 
 it.each(['agent', 'session'] as const)('rechecks an advanced native %s owner before a side effect', async (owner) => {
@@ -300,7 +300,7 @@ it.each(['agent', 'session'] as const)('rechecks an advanced native %s owner bef
   const detachAgent = f.ctx.agents.enter(agent)
   onTestFinished(async () => { detachAgent(); detachSession(); await agent.scope.dispose() })
   await f.workspace.attachSession(id)
-  const captured = await captureGenerationSessionBinding(f.ctx, agent, new AbortController().signal)
+  const captured = await captureGenerationSessionBinding(f.ctx, agent, new AbortController().signal, () => 'test operation')
   if (!captured) throw new Error('Expected advanced native binding')
   try {
     if (owner === 'agent') detachAgent()
@@ -311,7 +311,7 @@ it.each(['agent', 'session'] as const)('rechecks an advanced native %s owner bef
 
 it('revokes the native lease synchronously when its announced Session directory changes', async () => {
   const f = await host()
-  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal)
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')
   if (!captured) throw new Error('Expected owned native binding')
   f.agent.session.append('working-directory/change', { cwd: join(f.root, 'moved') })
   expect(captured.lease.signal.aborted).toBe(true)
@@ -322,12 +322,12 @@ it('revokes the native lease synchronously when its announced Session directory 
 it('does not allow a subagent to inherit an ordinary Session generation binding', async () => {
   const f = await host()
   const signal = new AbortController().signal
-  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal)
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
   if (!captured) throw new Error('Expected owned native binding')
   captured.lease.release()
   const child = await f.ctx.agents.create({ sessionId: SessionId('generation-binding-child'),
     meta: { origin: 'subagent', parentSession: f.agent.id, cwd: f.root }, agentOptions: selection })
-  await expect(acquireGenerationSessionBinding(f.ctx, child.agent, { ...captured.binding, sessionId: child.agent.id }, signal))
+  await expect(acquireGenerationSessionBinding(f.ctx, child.agent, { ...captured.binding, sessionId: child.agent.id }, signal, () => 'test operation'))
     .rejects.toThrow('does not name the live native Session')
 })
 
@@ -357,12 +357,13 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
 it('releases the workspace reservation when an original model selection no longer matches', async () => {
   const f = await host()
   const signal = new AbortController().signal
-  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal)
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
   if (!captured) throw new Error('Expected owned native binding')
   captured.lease.release()
   f.agent.model.select({ provider: 'mock', model: 'changed' })
-  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, captured.binding, signal)).rejects.toThrow('guarded model selection does not match')
-  const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal)
+  await expect(acquireGenerationSessionBinding(f.ctx, f.agent, captured.binding, signal, () => 'test operation')).rejects.toThrow('guarded model selection does not match')
+  // The same Agent can hold the workspace again only if the failed acquisition released it.
+  const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal, { owner: f.agent, describe: () => 'probe' })
   workspace.assertCurrent()
   workspace.release()
 })

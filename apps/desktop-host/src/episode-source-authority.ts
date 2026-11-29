@@ -102,14 +102,17 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
     const agent = found.agent
     assertOwner(ctx, agent, sessionId)
     const revision = epoch.stateOf(agent.session).revision
+    // A saved binding is supplied only when an approved episode is rendered and published.
+    const holder = expected === undefined ? 'episode source review' : 'approved episode rendering and publication'
+    const describe = () => holder
     let lease: GenerationExecutionLease | undefined
     try {
       const captured = expected === undefined
-        ? await captureGenerationSessionBinding(ctx, agent, ownerSignal)
+        ? await captureGenerationSessionBinding(ctx, agent, ownerSignal, describe)
         : undefined
       const binding = expected ?? captured?.binding
       lease = expected === undefined ? captured?.lease
-        : await acquireGenerationSessionBinding(ctx, agent, expected, ownerSignal)
+        : await acquireGenerationSessionBinding(ctx, agent, expected, ownerSignal, describe)
       if (binding === undefined || lease === undefined) {
         throw new Error('SOURCE_QA_OWNER_UNAVAILABLE: native workspace, model or directory owner unavailable')
       }

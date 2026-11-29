@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as schema } from 'zod'
@@ -12,7 +13,9 @@ import type { KvUnit, KvUnitDescriptor, StorageBackend } from '@deepseek-ai/dsh-
 import { workspaceDomainState, workspaceRecord } from '@deepseek-ai/dsh-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { GenerationWorkspaceBusy, generationWorkspaceIdentitySchema } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
-import type { GenerationWorkspaceAuthority, GenerationWorkspaceIdentity, GenerationWorkspaceLease } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
+import type {
+  GenerationWorkspaceAuthority, GenerationWorkspaceHolder, GenerationWorkspaceIdentity, GenerationWorkspaceLease,
+} from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { acquireWorkspaceOwner, publishWorkspacePath } from './workspace-owner-lease.ts'
 import { assertWorkspaceMigrationHandoff } from './workspace-handoff.ts'
@@ -81,7 +84,11 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
   private unitClosing = false
   private failure: StorageError | undefined
   private tail: Promise<void> = Promise.resolve()
-  private readonly active = new Map<string, { identity: GenerationWorkspaceIdentity; lease: GenerationWorkspaceLease }>()
+  /** Live leases per Session: one membership, any number of distinct owners, each released independently. */
+  private readonly active = new Map<string, {
+    identity: GenerationWorkspaceIdentity
+    leases: Map<GenerationWorkspaceLease, GenerationWorkspaceHolder>
+  }>()
 
   /**
    * @param config - Explicit source backend identity and successor directory.
@@ -246,24 +253,32 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
     }), signal)
   }
 
-  acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease> {
+  acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal,
+    holder: GenerationWorkspaceHolder): Promise<GenerationWorkspaceLease> {
     return waitForOwner(this.enqueue(() => {
       signal.throwIfAborted()
       if (this.closing || this.unitClosing) throw new StorageError('closed', 'workspace successor is closing')
-      if (this.active.has(identity.sessionId)) throw new GenerationWorkspaceBusy()
+      const shared = this.active.get(identity.sessionId)
+      if (shared !== undefined && (!isDeepStrictEqual(shared.identity, identity)
+        || [...shared.leases.values()].some(current => current.owner === holder.owner))) {
+        throw new GenerationWorkspaceBusy([...shared.leases.values()].map(current => current.describe()))
+      }
       if (!matches(this.requireState(), identity)) throw new Error('original workspace membership changed')
+      const entry = shared ?? { identity, leases: new Map<GenerationWorkspaceLease, GenerationWorkspaceHolder>() }
       const controller = new AbortController()
       const release = () => {
         if (controller.signal.aborted) return
         signal.removeEventListener('abort', release)
-        if (this.active.get(identity.sessionId)?.lease === lease) this.active.delete(identity.sessionId)
+        entry.leases.delete(lease)
+        if (entry.leases.size === 0 && this.active.get(identity.sessionId) === entry) this.active.delete(identity.sessionId)
         controller.abort(new Error('workspace ownership lease released'))
       }
       const lease: GenerationWorkspaceLease = { signal: controller.signal, release, assertCurrent: () => {
         controller.signal.throwIfAborted()
         if (!matches(this.requireState(), identity)) { release(); throw new Error('original workspace membership changed') }
       } }
-      this.active.set(identity.sessionId, { identity, lease })
+      entry.leases.set(lease, holder)
+      this.active.set(identity.sessionId, entry)
       signal.addEventListener('abort', release, { once: true })
       return Promise.resolve(lease)
     }), signal)
@@ -295,7 +310,9 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
       const next = { ...nextState(this.requireState()), unitVersion: this.writeVersion }
       // User mutations retain their normal behavior. Revoke affected automatic
       // work before committing an ownership change, including forced archival.
-      for (const { identity, lease } of this.active.values()) if (!matches(next, identity)) lease.release()
+      for (const { identity, leases } of [...this.active.values()]) {
+        if (!matches(next, identity)) for (const lease of [...leases.keys()]) lease.release()
+      }
       try { await durableReplace(join(this.config.root, 'state.json'), encode(next)) }
       catch (error) {
         if (error instanceof StorageError && error.code === 'unknown-state') this.failure = error
@@ -329,7 +346,7 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
   }
   private async disposeUnit(): Promise<void> {
     this.unitClosing = true
-    for (const { lease } of this.active.values()) lease.release()
+    for (const { leases } of [...this.active.values()]) for (const lease of [...leases.keys()]) lease.release()
     await this.opening?.catch(() => undefined)
     await this.tail
     await this.owner?.release()

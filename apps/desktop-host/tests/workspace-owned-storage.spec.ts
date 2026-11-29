@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
+import { GenerationWorkspaceBusy } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import { OwnedWorkspaceStorage } from '../src/workspace-owned-storage.ts'
 
 const isolatedScan = vi.hoisted(() => ({ read: vi.fn<(timeoutMs: number) => Promise<{ platform: 'posix' | 'win32'; stdout: string; stderr: string }>>() }))
@@ -23,6 +24,8 @@ const ID = SessionId('session-original')
 const descriptor = { name: 'workspace', version: 2, hasGlobal: true, tables: ['workspaces'] }
 const record = { path: '/project', title: 'original', sessionIds: [ID], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
 const globalState = { initialized: true, workspaceIds: ['ws-original'], archivedSessionIds: [], pinnedSessionIds: [] }
+/** A lease holder with its own owner, as each distinct Agent object is. */
+const holder = (description = 'test holder', owner: object = {}) => ({ owner, describe: () => description })
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), 'muse-owned-workspace-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
@@ -289,7 +292,7 @@ describe('Desktop workspace successor ownership', () => {
     expect(await h.backend.capture(ID, new AbortController().signal)).toBeUndefined()
     await unit.putRecord('workspaces', 'ws-original', record)
     expect(await h.backend.capture(ID, new AbortController().signal)).not.toEqual(original)
-    await expect(h.backend.acquire(original!, new AbortController().signal)).rejects.toThrow('membership changed')
+    await expect(h.backend.acquire(original!, new AbortController().signal, holder())).rejects.toThrow('membership changed')
   })
 
   it('revokes only the affected continuation before a user ownership or archive change', async () => {
@@ -297,7 +300,7 @@ describe('Desktop workspace successor ownership', () => {
     const unit = await h.backend.kv.open(descriptor)
     const signal = new AbortController().signal
     const identity = await h.backend.capture(ID, signal)
-    const lease = await h.backend.acquire(identity!, signal)
+    const lease = await h.backend.acquire(identity!, signal, holder())
     await unit.putRecord('workspaces', 'ws-original', { ...record, title: 'renamed' })
     lease.assertCurrent()
     await unit.deleteRecord('workspaces', 'ws-original')
@@ -305,15 +308,54 @@ describe('Desktop workspace successor ownership', () => {
     expect(() => { lease.assertCurrent() }).toThrow()
     await unit.putRecord('workspaces', 'ws-original', record)
     const restored = await h.backend.capture(ID, signal)
-    const second = await h.backend.acquire(restored!, signal)
+    const second = await h.backend.acquire(restored!, signal, holder())
     await unit.putRecord('workspaces', 'ws-original', { ...record, sessionIds: [] })
     expect(second.signal.aborted).toBe(true)
     await unit.putRecord('workspaces', 'ws-original', record)
     const last = await h.backend.capture(ID, signal)
-    const third = await h.backend.acquire(last!, signal)
+    const third = await h.backend.acquire(last!, signal, holder())
     await unit.setGlobal({ ...globalState, archivedSessionIds: [ID] })
     expect(third.signal.aborted).toBe(true)
     expect(await h.backend.capture(ID, signal)).toBeUndefined()
+  })
+
+  it('shares one membership across distinct owners until the last release and names every holder it refuses', async () => {
+    const h = await harness()
+    const unit = await h.backend.kv.open(descriptor)
+    const signal = new AbortController().signal
+    const identity = (await h.backend.capture(ID, signal))!
+    const continuationOwner = {}, reloadedOwner = {}
+    const continuation = await h.backend.acquire(identity, signal, holder('the generation watch continuation for task 42', continuationOwner))
+    const submission = await h.backend.acquire(identity, signal, holder('a paid video submission', reloadedOwner))
+    continuation.assertCurrent()
+    submission.assertCurrent()
+
+    // The same owner already holds model and directory guards, so it cannot take a second lease.
+    const sameOwner: unknown = await h.backend.acquire(identity, signal, holder('episode source review', continuationOwner))
+      .catch((error: unknown) => error)
+    expect(sameOwner).toBeInstanceOf(GenerationWorkspaceBusy)
+    expect((sameOwner as GenerationWorkspaceBusy).holders).toEqual(['the generation watch continuation for task 42', 'a paid video submission'])
+    expect((sameOwner as Error).message).toContain('the generation watch continuation for task 42')
+
+    // A different membership for the same Session is incompatible with the live one.
+    const incompatible: unknown = await h.backend.acquire({ ...identity, workspacePath: '/elsewhere' }, signal, holder('stale reload'))
+      .catch((error: unknown) => error)
+    expect(incompatible).toBeInstanceOf(GenerationWorkspaceBusy)
+    expect((incompatible as Error).message).toContain('a paid video submission')
+
+    continuation.release()
+    expect(continuation.signal.aborted).toBe(true)
+    expect(() => { continuation.assertCurrent() }).toThrow('lease released')
+    submission.assertCurrent()
+    // The released owner may hold the Session again while the other lease still lives.
+    const again = await h.backend.acquire(identity, signal, holder('the generation watch continuation for task 42', continuationOwner))
+    await unit.putRecord('workspaces', 'ws-original', { ...record, sessionIds: [] })
+    expect(again.signal.aborted).toBe(true)
+    expect(submission.signal.aborted).toBe(true)
+    await unit.putRecord('workspaces', 'ws-original', record)
+    const restored = (await h.backend.capture(ID, signal))!
+    const last = await h.backend.acquire(restored, signal, holder('episode source review', continuationOwner))
+    last.release()
   })
 
   it('refuses incomplete or ambiguous migration inputs and does not adopt staging residue', async () => {
@@ -397,7 +439,7 @@ describe('Desktop workspace successor ownership', () => {
     const h = await harness()
     const first = await h.backend.kv.open(descriptor)
     const identity = await h.backend.capture(ID, new AbortController().signal)
-    const lease = await h.backend.acquire(identity!, new AbortController().signal)
+    const lease = await h.backend.acquire(identity!, new AbortController().signal, holder())
     await first.close()
     expect(lease.signal.aborted).toBe(true)
     const second = await h.backend.kv.open(descriptor)

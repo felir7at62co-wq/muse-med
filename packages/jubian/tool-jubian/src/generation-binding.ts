@@ -38,9 +38,33 @@ export type GenerationWorkspaceIdentity = z.infer<typeof generationWorkspaceIden
 /** Durable original native Session, workspace, directory and chat model choice. */
 export type GenerationSessionBinding = z.infer<typeof generationSessionBindingSchema>
 
-/** The workspace already holds a continuation for this Session. */
+/**
+ * One holder of a Session's workspace lease.
+ * Leases for one Session and identical membership are reference-counted across different
+ * owners; one owner holds at most one lease per Session, because its model and directory
+ * guards are exclusive.
+ */
+export interface GenerationWorkspaceHolder {
+  /** Execution owner whose model and directory guards the lease accompanies, normally the Agent. */
+  readonly owner: object
+  /**
+   * Name the work holding the lease, read when another holder is refused.
+   * @returns A short model- and user-facing description, such as `episode source review`.
+   */
+  describe(): string
+}
+
+/** Another holder keeps this Session's workspace lease; nothing was dispatched. */
 export class GenerationWorkspaceBusy extends Error {
-  constructor() { super('workspace Session already has an active continuation') }
+  /** Descriptions of the live holders that caused the refusal, in acquisition order. */
+  readonly holders: readonly string[]
+
+  /** @param holders - Descriptions of the live holders keeping the lease. */
+  constructor(holders: readonly string[]) {
+    super(`workspace Session is already held by ${holders.length === 0 ? 'another operation' : holders.join('; ')}`)
+    this.name = 'GenerationWorkspaceBusy'
+    this.holders = holders
+  }
 }
 
 /** Revocable access to an unchanged membership, held through continuation work. */
@@ -64,11 +88,16 @@ export interface GenerationWorkspaceAuthority {
   capture(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>
   /**
    * Keep an unchanged membership until the caller releases it.
+   * A Session already leased with identical membership by a different owner shares that
+   * membership; each lease releases independently and a membership change revokes all of them.
    * @param identity - Previously captured durable membership.
    * @param signal - Owner cancellation releases the lease.
+   * @param holder - Owner and name of the work taking the lease.
    * @returns a lease whose assertions cover this authority's current durable state.
+   * @throws {GenerationWorkspaceBusy} When the same owner already holds this Session, or another
+   * owner holds it with different membership; the error names every live holder.
    */
-  acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>
+  acquire(identity: GenerationWorkspaceIdentity, signal: AbortSignal, holder: GenerationWorkspaceHolder): Promise<GenerationWorkspaceLease>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -91,7 +120,8 @@ interface SharedGenerationBinding {
   binding: GenerationSessionBinding
   controller: AbortController
   acquisition: Promise<GenerationExecutionLease | undefined>
-  references: number
+  /** Description of each live reference, named when another workspace holder is refused. */
+  holders: Map<symbol, string>
 }
 
 /** Plugin-owned execution guards shared only by one live Agent and exact recorded binding. */
@@ -117,9 +147,11 @@ export class GenerationSessionBindings {
    * @param agent - Exact live ordinary Agent.
    * @param binding - Unchanged recorded workspace, model and directory identity.
    * @param signal - Lifetime of this reference, independent of other callers.
+   * @param holder - Name of the work this reference serves; a refused workspace holder sees every live name.
    * @returns A caller-owned reference, or undefined when an owner capability is absent.
    */
-  async acquire(agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal): Promise<GenerationExecutionLease | undefined> {
+  async acquire(agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal,
+    holder: string): Promise<GenerationExecutionLease | undefined> {
     signal.throwIfAborted()
     if (this.closed) throw new Error('generation execution owner unloaded')
     let shared = this.held.get(agent)
@@ -127,16 +159,18 @@ export class GenerationSessionBindings {
       throw new Error('generation execution binding differs from the held Session selection')
     }
     if (shared === undefined) {
-      const controller = new AbortController()
-      shared = { binding: structuredClone(binding), controller, references: 0,
-        acquisition: acquireGenerationSessionBinding(this.ctx, agent, binding, controller.signal) }
+      const controller = new AbortController(), holders = new Map<symbol, string>()
+      const describe = () => [...new Set(holders.values())].join('; ')
+      shared = { binding: structuredClone(binding), controller, holders,
+        acquisition: acquireGenerationSessionBinding(this.ctx, agent, binding, controller.signal, describe) }
       this.held.set(agent, shared)
       const acquisition = shared.acquisition
       this.acquisitions.add(acquisition)
       void acquisition.then(() => { this.acquisitions.delete(acquisition) }, () => { this.acquisitions.delete(acquisition) })
     }
     const current = shared
-    current.references++
+    const reference = Symbol('generation execution reference')
+    current.holders.set(reference, holder)
     const lifetime = new AbortController()
     let ownerSignal: AbortSignal | undefined
     const release = () => {
@@ -146,8 +180,8 @@ export class GenerationSessionBindings {
       ownerSignal?.removeEventListener('abort', release)
       lifetime.abort(signal.aborted ? signal.reason : ownerSignal?.reason
         ?? current.controller.signal.reason ?? new Error('generation execution reference released'))
-      current.references--
-      if (current.references === 0) {
+      current.holders.delete(reference)
+      if (current.holders.size === 0) {
         this.held.delete(agent)
         current.controller.abort(new Error('generation execution binding has no remaining references'))
       }
@@ -180,13 +214,14 @@ export class GenerationSessionBindings {
    * Capture and retain this Agent's exact submission selection.
    * @param agent - Ordinary Agent executing the native submission.
    * @param signal - Lifetime of this submission reference.
+   * @param holder - Name of the submission, shown to a holder this one refuses.
    * @returns Original binding and its reference, or undefined without owner capabilities.
    */
-  async capture(agent: Agent, signal: AbortSignal):
+  async capture(agent: Agent, signal: AbortSignal, holder: string):
   Promise<{ binding: GenerationSessionBinding; lease: GenerationExecutionLease } | undefined> {
     const binding = await captureGenerationBinding(this.ctx, agent, signal)
     if (binding === undefined) return undefined
-    const lease = await this.acquire(agent, binding, signal)
+    const lease = await this.acquire(agent, binding, signal, holder)
     return lease === undefined ? undefined : { binding, lease }
   }
 }
@@ -197,10 +232,12 @@ export class GenerationSessionBindings {
  * @param agent - Exact registered ordinary Agent to resume.
  * @param binding - Original submission evidence; never inferred from a new workspace.
  * @param signal - Lifetime of the submitting or resuming operation.
+ * @param describe - Names the work holding the lease when another holder is refused.
  * @returns the held execution context, or undefined when an owner capability is absent.
+ * @throws {GenerationWorkspaceBusy} When this Agent already holds the Session's workspace lease.
  */
 export async function acquireGenerationSessionBinding(
-  ctx: Context, agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal,
+  ctx: Context, agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal, describe: () => string,
 ): Promise<GenerationExecutionLease | undefined> {
   const authority = ctx.get('generationWorkspaceAuthority')
   const directory = ctx.get('workingDirectory')
@@ -212,7 +249,7 @@ export async function acquireGenerationSessionBinding(
     || registry.get(agent.session.id) !== agent || sessions.get(agent.session.id) !== agent.session) {
     throw new Error('generation binding does not name the live native Session')
   }
-  const workspace = await authority.acquire(binding, signal)
+  const workspace = await authority.acquire(binding, signal, { owner: agent, describe })
   let model: ReturnType<NonNullable<Agent['model']['guard']>> | undefined
   let working: Awaited<ReturnType<typeof directory.guard>> | undefined
   let active: AbortSignal | undefined
@@ -258,14 +295,15 @@ export async function acquireGenerationSessionBinding(
  * @param ctx - Native Host composition providing the owner services.
  * @param agent - Ordinary Agent executing the submission tool body.
  * @param signal - Submission lifetime.
+ * @param describe - Names the work holding the lease when another holder is refused.
  * @returns new binding and its held context, or undefined without all owner capabilities.
  */
 export async function captureGenerationSessionBinding(
-  ctx: Context, agent: Agent, signal: AbortSignal,
+  ctx: Context, agent: Agent, signal: AbortSignal, describe: () => string,
 ): Promise<{ binding: GenerationSessionBinding; lease: GenerationExecutionLease } | undefined> {
   const binding = await captureGenerationBinding(ctx, agent, signal)
   if (binding === undefined) return undefined
-  const lease = await acquireGenerationSessionBinding(ctx, agent, binding, signal)
+  const lease = await acquireGenerationSessionBinding(ctx, agent, binding, signal, describe)
   return lease === undefined ? undefined : { binding, lease }
 }
 

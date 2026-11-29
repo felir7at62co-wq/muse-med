@@ -28,9 +28,21 @@ const sourceKind = 'jubian-generation-watch'
 const continuationBusyCode = 'GENERATION_WATCH_CONTINUATION_BUSY'
 const isConversation = (request: { purpose?: string }): boolean => request.purpose === undefined
 
+/** Name a continuation for a refused workspace holder: its provider tasks, or its watch when none is known. */
+function continuationHolder(run: GenerationWatchRun): string {
+  const tasks = run.packs.flatMap(pack => pack.taskId === undefined ? [] : [String(pack.taskId)])
+  return tasks.length === 0 ? `the generation watch continuation of watch ${run.id.slice(0, 12)}`
+    : `the generation watch continuation for task ${tasks.join(', ')}`
+}
+
 /**
  * Guard pending and running automatic work at actual request and tool dispatch.
  * Each Session admits one pending delivery; a cancelled caller can be replaced before acquisition settles.
+ * The held binding is released when the Agent becomes idle, or at the start of a later step that claims
+ * none of its notices while none remain queued, running or awaiting a resume and no delivery is still
+ * before enqueueing its notice.
+ * No tool of that Agent runs at a step start, so later turns, such as those woken by subagent results, run as
+ * ordinary turns; a later notice acquires the binding again.
  * @param ctx - The real native Host with owned Workspace storage and Session controller.
  * @param projection - Durable notice receipt reader.
  * @param bindings - This plugin instance's shared native execution guards.
@@ -42,6 +54,14 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
   const pending = new Map<SessionId, { token: symbol; signal: AbortSignal }>()
   const notices = new Map<SessionId, { agent: Agent; ids: Set<string> }>()
   const inFlight = new Set<Promise<GenerationNoticeDelivery>>()
+  // Notices whose delivery holds a binding and has not returned; one not yet enqueued keeps the binding.
+  const delivering = new Map<SessionId, Set<string>>()
+  const enqueuing = (agent: Agent) => {
+    const ids = delivering.get(agent.session.id)
+    if (ids === undefined) return false
+    const state = projection.stateOf(agent.session).notices
+    return [...ids].some(id => state[id] === undefined)
+  }
   const lifetime = new AbortController()
   let closing = false
   const isClosing = () => closing || ctx.fiber.state === FiberState.UNLOADING || ctx.fiber.state === FiberState.DISPOSED
@@ -67,7 +87,13 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
   ctx.effect(function* () {
     yield () => { if (teardownError !== undefined) throw teardownError }
     yield ctx.on('agent/pre-step', async ({ agent, messages, modelSelection }, next) => {
-      const current = held.get(agent.session.id)
+      let current = held.get(agent.session.id)
+      if (current?.agent === agent && !isClosing() && !enqueuing(agent)
+        && !messages.some(message => message.source.kind === sourceKind)) {
+        forgetFinished(agent)
+        // Only a remaining notice still needs this binding; this step and later ones run as ordinary work.
+        if (!notices.has(agent.session.id)) { current.release(); current = undefined }
+      }
       if (current === undefined) {
         if (messages.some(message => message.source.kind === sourceKind)) {
           throw new Error('GENERATION_WATCH_BINDING_CHANGED: original native execution binding is not held')
@@ -198,7 +224,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       const token = Symbol()
       pending.set(sessionId, { token, signal })
       try {
-        const lease = await bindings.acquire(agent, binding, signal)
+        const lease = await bindings.acquire(agent, binding, signal, continuationHolder(run))
         if (lease === undefined) return 'pending'
         try {
           signal.throwIfAborted()
@@ -231,6 +257,9 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     if (owned === undefined) { owned = { agent, ids: new Set() }; notices.set(sessionId, owned) }
     owned.ids.add(notice.id)
     const bindingStillHeld = () => { assertOpen(); current.lease.assertCurrent(); return Promise.resolve(true) }
+    const inFlightNotices = delivering.get(sessionId) ?? new Set<string>()
+    inFlightNotices.add(notice.id)
+    delivering.set(sessionId, inFlightNotices)
     try {
       assertOpen()
       current.lease.assertCurrent()
@@ -239,7 +268,11 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     } catch (error) {
       current.release()
       throw error
-    } finally { if (!closing && agent.status === 'idle') forgetFinished(agent) }
+    } finally {
+      inFlightNotices.delete(notice.id)
+      if (inFlightNotices.size === 0 && delivering.get(sessionId) === inFlightNotices) delivering.delete(sessionId)
+      if (!closing && agent.status === 'idle') forgetFinished(agent)
+    }
   }
   return (sessionId, notice, signal, groupOrigin, groupReceiptId, run) => {
     const operation = deliver(sessionId, notice, AbortSignal.any([signal, lifetime.signal]), groupOrigin, groupReceiptId, run)

@@ -1066,6 +1066,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenerationWorkspaceIdentity: 'original generation membership fields are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceLease: 'generation owner lease lifetimes are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
+  GenerationWorkspaceHolder: 'generation lease holder owners and names are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   MuseMarketDefaults: 'Skill publication defaults are owned by packages/host/muse-market/README.md and src/types.ts',
   MuseMarketDefaultInput: 'Skill publication default changes are owned by packages/host/muse-market/README.md and src/types.ts',
   MuseMarketBindingRequest: 'Session Skill selection queries are owned by packages/host/muse-market/README.md and src/types.ts',

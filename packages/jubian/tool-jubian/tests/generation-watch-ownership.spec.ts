@@ -398,3 +398,62 @@ it('retains a checkpoint for review when another Host moves its keys between obs
     await rm(root, { recursive: true, force: true })
   }
 }, 20_000)
+
+it('lets a new grouping adopt keys of a completed no-send run while that run keeps its other keys and receipt', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-watch-adopt-unsent-'))
+  try {
+    const store = new GenerationWatchStore(root), episode = run(root, 'a', 'session', ['b', 'c'])
+    await store.create(episode)
+    await store.recordNoSend(episode.id)
+    // A cross-episode batch regroups one unsent key with a fresh one.
+    const regrouped = run(root, 'd', 'session', ['b', 'e'])
+    expect(await store.adoptUnsent(regrouped)).toBe(true)
+    const index = JSON.parse(await readFile(join(root, 'ownership.v2.json'), 'utf8')) as {
+      keys: Record<string, { runId: string }>
+      runs: Record<string, { adopted?: Record<string, string> }>
+    }
+    expect(index.keys['b'.repeat(64)]?.runId).toBe(regrouped.id)
+    expect(index.keys['c'.repeat(64)]?.runId).toBe(episode.id)
+    expect(index.runs[episode.id]?.adopted).toEqual({ ['b'.repeat(64)]: regrouped.id })
+    // The adopted key may be fenced only by its new run; the old run can neither send nor reclaim it.
+    await store.markDispatchStarted(regrouped.id, 'b'.repeat(64))
+    await expect(store.markDispatchStarted(episode.id, 'c'.repeat(64))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    await store.claimOwnership(episode)
+    await store.finishInitialDispatch(episode.id)
+    expect((JSON.parse(await readFile(join(root, 'ownership.v2.json'), 'utf8')) as typeof index).keys['b'.repeat(64)]?.runId)
+      .toBe(regrouped.id)
+    expect(await store.load(episode.id)).toEqual(episode)
+    // A key that was fenced for sending stays bound to its run: no later grouping can adopt it.
+    await expect(store.adoptUnsent(run(root, 'f', 'session', ['b']))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    // The remaining unsent key still moves, but never to another Session or preview.
+    await expect(store.adoptUnsent(run(root, 'f', 'other-session', ['c']))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    await expect(store.adoptUnsent({ ...run(root, 'f', 'session', ['c']), packs: [{ key: 'c'.repeat(64), previewPath: join(root, 'moved.json') }] }))
+      .rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await store.adoptUnsent(run(root, 'f', 'session', ['c']))).toBe(true)
+    // An explicit same-key retry of the original grouping no longer owns its keys.
+    await expect(store.retryUnsent(episode.id, { ...episode, id: '9'.repeat(64) })).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await new GenerationWatchStore(root).listAll()).toHaveLength(3)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it.each(['without-no-send-evidence', 'fenced'] as const)('refuses to adopt a key whose owner is %s', async (state) => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-watch-adopt-refused-'))
+  try {
+    const store = new GenerationWatchStore(root), episode = run(root, 'a', 'session', ['b', 'c'])
+    await store.create(episode)
+    if (state === 'fenced') {
+      await store.markDispatchStarted(episode.id, 'b'.repeat(64))
+      await expect(store.recordNoSend(episode.id)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    }
+    const paths = [join(root, 'ownership.v1.json'), join(root, 'ownership.v2.json')]
+    const before = await Promise.all(paths.map(path => readFile(path)))
+    // Neither the fenced key nor an unfenced key of a run that may still send can move.
+    for (const key of ['b', 'c']) {
+      const refusal: unknown = await store.adoptUnsent(run(root, 'd', 'session', [key, 'e'])).catch((error: unknown) => error)
+      expect(refusal).toBeInstanceOf(GenerationWatchOwnershipConflict)
+      expect((refusal as GenerationWatchOwnershipConflict).detail.owner).toEqual({ runId: episode.id, sessionId: 'session' })
+    }
+    expect(await Promise.all(paths.map(path => readFile(path)))).toEqual(before)
+    expect(await store.load('d'.repeat(64))).toBeUndefined()
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

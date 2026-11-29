@@ -613,3 +613,50 @@ it('retains the preflight failure when its no-send checkpoint also fails', async
   await expect(runtime.enroll(owner, f.packs)).rejects.toThrow('unsettled checkpoint')
   expect(await f.store.hasNoSend(id)).toBe(false)
 })
+
+it('regroups an unsent key into a new batch once and never adopts a key that was fenced for sending', async () => {
+  const f = await fixture(), polling = Promise.withResolvers<undefined>()
+  releases.push(() => { polling.resolve(undefined) })
+  const runtime = f.runtime({ withoutInitiator: async (action) => { await polling.promise; await action() } })
+  const episode = await runtime.enroll(owner, f.packs)
+  await runtime.executeDispatch(episode.id, async () => ({ status: 'rejected before sending' }))
+  expect(await f.store.hasNoSend(episode.id)).toBe(true)
+  // A cross-episode batch takes the unsent key with a fresh one instead of reporting an ownership conflict.
+  const batchPacks = [...f.packs, { key: secondKey, previewPath: join(f.root, 'second.preview.json') }]
+  const batch = await runtime.enroll(owner, batchPacks)
+  expect(batch).toMatchObject({ initial: true })
+  expect(batch.id).not.toBe(episode.id)
+  const sent: string[] = []
+  await runtime.executeDispatch(batch.id, async (beforeSend) => {
+    for (const pack of batchPacks) { await beforeSend(pack.key); sent.push(pack.key) }
+    return { status: 'submitted' }
+  })
+  expect(sent).toEqual([key, secondKey])
+  // Once fenced, the key stays with the batch that sent it: regrouping again is refused without a send.
+  const third = { key: 'c'.repeat(64), previewPath: join(f.root, 'third.preview.json') }
+  const again = vi.fn<Parameters<GenerationWatchRuntime['executeDispatch']>[1]>(async () => ({ status: 'unexpected' }))
+  await expect(runtime.enroll(owner, [f.packs[0]!, third]).then(async enrollment => runtime.executeDispatch(enrollment.id, again)))
+    .rejects.toThrow()
+  expect(again).not.toHaveBeenCalled()
+  expect((await f.store.listAll()).map(run => run.id).sort()).toEqual([episode.id, batch.id].sort())
+  const closed = runtime.close()
+  polling.resolve(undefined)
+  await closed
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it('keeps an unsent key with its run when the ledger already records an intent for it', async () => {
+  const f = await fixture(), polling = Promise.withResolvers<undefined>()
+  releases.push(() => { polling.resolve(undefined) })
+  const runtime = f.runtime({ withoutInitiator: async (action) => { await polling.promise; await action() } })
+  const episode = await runtime.enroll(owner, f.packs)
+  await runtime.executeDispatch(episode.id, async () => ({ status: 'rejected before sending' }))
+  // An intent recorded outside this watch may have been sent, so the key is not adoptable.
+  await f.ledger.begin({ idempotencyKey: key, scriptId: 1, method: 'storyboard_native_submit', requestSha256: 'f'.repeat(64) })
+  await expect(runtime.enroll(owner, [...f.packs, { key: secondKey, previewPath: join(f.root, 'second.preview.json') }]))
+    .rejects.toThrow()
+  expect((await f.store.listAll()).map(run => run.id)).toEqual([episode.id])
+  const closed = runtime.close()
+  polling.resolve(undefined)
+  await closed
+})

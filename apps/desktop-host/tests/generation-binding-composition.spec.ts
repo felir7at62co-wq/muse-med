@@ -49,7 +49,7 @@ it('uses the production workspace domain and original JSONL Session with exclusi
   const workspace = ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(agent.id))
   expect(workspace).toBeDefined()
   if (workspace === undefined) throw new Error('original workspace missing')
-  const captured = await captureGenerationSessionBinding(ctx, agent, new AbortController().signal)
+  const captured = await captureGenerationSessionBinding(ctx, agent, new AbortController().signal, () => 'test operation')
   expect(captured?.binding).toMatchObject({ sessionId: agent.id, workspaceId: workspace.id, workingDirectory: root,
     model: { provider: 'mock', model: 'original' } })
   if (captured === undefined) throw new Error('production binding missing')

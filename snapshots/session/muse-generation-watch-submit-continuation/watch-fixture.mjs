@@ -101,7 +101,9 @@ export async function apply(ctx) {
       assert.equal(noticeQueued, true)
       const identity = await ctx.generationWorkspaceAuthority.capture(exec.agent.session.id, exec.signal)
       assert.ok(identity)
-      await assert.rejects(ctx.generationWorkspaceAuthority.acquire(identity, exec.signal), /active continuation/u)
+      // The continuation holds this Agent's workspace lease; a second holder for the same Agent is refused by name.
+      await assert.rejects(ctx.generationWorkspaceAuthority.acquire(identity, exec.signal,
+        { owner: exec.agent, describe: () => 'snapshot probe' }), /held by the generation watch continuation/u)
       replayedUnderGuard = true
     }
     return next()

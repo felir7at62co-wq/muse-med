@@ -73,7 +73,7 @@ async function nativeFixture() {
       } },
     execute: async (_args, exec) => {
       if (exec.agent === undefined) throw new Error('native Agent missing')
-      const captured = await captureGenerationSessionBinding(ctx, exec.agent, exec.signal)
+      const captured = await captureGenerationSessionBinding(ctx, exec.agent, exec.signal, () => 'test operation')
       if (captured === undefined) throw new Error('native binding missing')
       try { captured.lease.assertCurrent(); binding = captured.binding; issued.set(_args, binding); return 'Original submission recorded.' }
       finally { captured.lease.release() }
@@ -111,7 +111,7 @@ it('leaves execution owners free when a partial composition cannot retain its ca
   partial.provide('generationWorkspaceAuthority', h.ctx.generationWorkspaceAuthority)
   partial.provide('workingDirectory', h.ctx.workingDirectory)
   const bindings = new GenerationSessionBindings(partial)
-  await expect(bindings.capture(h.agent, new AbortController().signal)).resolves.toBeUndefined()
+  await expect(bindings.capture(h.agent, new AbortController().signal, 'test reference')).resolves.toBeUndefined()
   h.agent.model.select({ provider: 'mock', model: 'after-unavailable-owner' })
   await expect(h.ctx.workingDirectory.set(h.agent, h.root)).resolves.toBe(h.root)
 })

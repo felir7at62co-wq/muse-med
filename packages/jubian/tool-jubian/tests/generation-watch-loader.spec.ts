@@ -529,14 +529,18 @@ it('keeps native submission available when a completion notice arrives during an
     await h.agent.whenIdle()
     detach()
   }
+  // The ordinary turn ended with the notice still queued, so the binding outlived that turn for the notice turn.
+  const turnEnds = h.agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+  expect(JSON.stringify(turnEnds)).not.toContain('GENERATION_WATCH_BINDING_CHANGED')
+  await waitForState(async () => { expect((await h.store.load(h.run.id))?.notice?.deliveredAt).toEqual(expect.any(Number)) })
 })
 
 it('cancels each execution reference independently and preserves model and directory guards until the last release', async () => {
   const h = await originalVideoFixture([])
   const bindings = new GenerationSessionBindings(h.host)
   const firstSignal = new AbortController()
-  const first = await bindings.acquire(h.agent, h.binding, firstSignal.signal)
-  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const first = await bindings.acquire(h.agent, h.binding, firstSignal.signal, 'test reference')
+  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   if (first === undefined || second === undefined) throw new Error('Expected both original execution references')
   try {
     firstSignal.abort(new Error('First operation cancelled'))
@@ -546,11 +550,12 @@ it('cancels each execution reference independently and preserves model and direc
     expect(() => { h.agent.model.select({ provider: 'mock', model: 'different' }) }).toThrow('guarded model')
     await expect(h.host.workingDirectory.set(h.agent, h.root)).rejects.toThrow('guarded directory')
     await expect(bindings.acquire(h.agent, { ...h.binding, model: { provider: 'mock', model: 'different' } },
-      new AbortController().signal)).rejects.toThrow('differs from the held Session selection')
-    await expect(h.host.generationWorkspaceAuthority.acquire(h.binding, new AbortController().signal))
-      .rejects.toThrow('active continuation')
+      new AbortController().signal, 'test reference')).rejects.toThrow('differs from the held Session selection')
+    // The Agent already holds the Session's workspace through these references; a second holder is named.
+    await expect(h.host.generationWorkspaceAuthority.acquire(h.binding, new AbortController().signal,
+      { owner: h.agent, describe: () => 'episode source review' })).rejects.toMatchObject({ holders: ['test reference'] })
   } finally { first.release(); second.release() }
-  const replacement = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const replacement = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   if (replacement === undefined) throw new Error('Expected the original execution guards to be available again')
   replacement.release()
 })
@@ -567,9 +572,9 @@ it('shares pending execution acquisition when one caller cancels before the owne
     return originalAcquire(...args)
   })
   const firstSignal = new AbortController()
-  const first = bindings.acquire(h.agent, h.binding, firstSignal.signal)
+  const first = bindings.acquire(h.agent, h.binding, firstSignal.signal, 'test reference')
   const firstOutcome = first.catch((error: unknown) => error)
-  const second = bindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const second = bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   const secondOutcome = second.catch((error: unknown) => error)
   try {
     await entered.promise
@@ -598,10 +603,10 @@ it('contains cancellation raised synchronously by the workspace owner during exe
     return originalAcquire(...args)
   })
   try {
-    await expect(bindings.acquire(h.agent, h.binding, caller.signal)).rejects.toMatchObject({
+    await expect(bindings.acquire(h.agent, h.binding, caller.signal, 'test reference')).rejects.toMatchObject({
       message: 'generation execution reference cancelled', cause: 'Workspace setup cancelled',
     })
-    const restored = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+    const restored = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
     if (restored === undefined) throw new Error('Expected cancellation to leave the workspace available')
     restored.release()
   } finally { acquiring.mockRestore() }
@@ -618,13 +623,13 @@ it('rejects a shared reference when ownership is revoked before its pending reta
     return workspaceLease
   })
   try {
-    const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+    const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
     if (first === undefined || workspaceLease === undefined) throw new Error('Expected the original workspace guard')
-    const pending = bindings.acquire(h.agent, h.binding, new AbortController().signal)
+    const pending = bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
     first.release()
     workspaceLease.release()
     await expect(pending).rejects.toThrow('workspace ownership lease released')
-    const restored = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+    const restored = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
     if (restored === undefined) throw new Error('Expected the revoked workspace guard to be released')
     restored.release()
   } finally { acquiring.mockRestore() }
@@ -633,8 +638,8 @@ it('rejects a shared reference when ownership is revoked before its pending reta
 it('revokes every shared execution reference when the original workspace membership is removed', async () => {
   const h = await originalVideoFixture([])
   const bindings = new GenerationSessionBindings(h.host)
-  const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
-  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
+  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   if (first === undefined || second === undefined) throw new Error('Expected the original execution references')
   const workspace = h.host.workspaceRegistry.get(h.binding.workspaceId)
   if (workspace === undefined) throw new Error('Expected the original workspace')
@@ -642,7 +647,7 @@ it('revokes every shared execution reference when the original workspace members
   expect(first.signal.aborted).toBe(true)
   expect(second.signal.aborted).toBe(true)
   expect(() => { second.assertCurrent() }).toThrow()
-  await expect(bindings.acquire(h.agent, h.binding, new AbortController().signal)).rejects.toThrow('membership changed')
+  await expect(bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')).rejects.toThrow('membership changed')
 })
 
 it('aborts shared references and drains pending execution setup before their plugin owner is disposed', async () => {
@@ -653,13 +658,13 @@ it('aborts shared references and drains pending execution setup before their plu
   } })
   await owner
   if (bindings === undefined) throw new Error('Expected the isolated execution owner')
-  const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
-  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const first = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
+  const second = await bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   if (first === undefined || second === undefined) throw new Error('Expected both isolated references')
   await owner.dispose()
   expect(first.signal.aborted).toBe(true)
   expect(second.signal.aborted).toBe(true)
-  await expect(bindings.acquire(h.agent, h.binding, new AbortController().signal)).rejects.toThrow('owner unloaded')
+  await expect(bindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')).rejects.toThrow('owner unloaded')
 
   let pendingBindings: GenerationSessionBindings | undefined
   const pendingOwner = h.host.plugin({ name: 'pending-generation-binding-owner', apply(scope: Context) {
@@ -675,7 +680,7 @@ it('aborts shared references and drains pending execution setup before their plu
     await continueAcquire.promise
     return originalAcquire(...args)
   })
-  const pending = pendingBindings.acquire(h.agent, h.binding, new AbortController().signal)
+  const pending = pendingBindings.acquire(h.agent, h.binding, new AbortController().signal, 'test reference')
   const outcome = pending.catch((error: unknown) => error)
   let disposed = false
   try {
@@ -906,7 +911,7 @@ it.each(['watch', 'workspace'] as const)('reconciles the exact single video key 
   const h = await originalVideoFixture([], undefined, true, 'submit_video', false, false, true)
   const failure = blocked === 'watch'
     ? vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockRejectedValueOnce(new GenerationWatchOwnershipConflict())
-    : vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+    : vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
   onTestFinished(() => { failure.mockRestore() })
   const replay = await executeToolFixture(h.host, { callId: ToolCallId('reconcile-blocked-submit'), name: 'jubian_storyboard',
     arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })
@@ -919,7 +924,7 @@ it.each(['watch', 'workspace'] as const)('reconciles the exact single video key 
 
 it.each(['submit_video', 'submit_video_batch'] as const)('keeps blocked %s requests without a replay path from sending', async (method) => {
   const h = await originalVideoFixture([], undefined, true)
-  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
   onTestFinished(() => { failure.mockRestore() })
   const { preview_path, idempotency_key } = h.originalRequest
   const args = method === 'submit_video'
@@ -935,7 +940,7 @@ it.each(['submit_video', 'submit_video_batch'] as const)('keeps blocked %s reque
 
 it('keeps the occupancy report when the read-only reconcile itself fails', async () => {
   const h = await originalVideoFixture([], undefined, true)
-  const busy = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+  const busy = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
   onTestFinished(() => { busy.mockRestore() })
   // A preview that is no longer readable makes the reconcile throw where it would otherwise answer.
   await rm(h.originalRequest.preview_path)
@@ -1244,8 +1249,8 @@ it('releases the workspace lease when the caller cancels during acquisition', as
   const authority = f.host.generationWorkspaceAuthority
   const acquire = authority.acquire.bind(authority)
   const controller = new AbortController()
-  const cancelling = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal) => {
-    const lease = await acquire(identity, signal)
+  const cancelling = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal, holder) => {
+    const lease = await acquire(identity, signal, holder)
     controller.abort(new Error('Host cancelled the continuation'))
     return lease
   })
@@ -1265,8 +1270,8 @@ it('releases one held binding when its in-flight continuation fails during Host 
   const acquire = authority.acquire.bind(authority)
   let acquired = false
   let disposal: Promise<void> | undefined
-  const watchingAuthority = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal) => {
-    const lease = await acquire(identity, signal)
+  const watchingAuthority = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal, holder) => {
+    const lease = await acquire(identity, signal, holder)
     acquired = true
     return lease
   })
@@ -1868,7 +1873,7 @@ it('withholds another authenticated original binding while a continuation is hel
 
 it('tells the caller that a busy workspace sent nothing and how to retry the same key', async () => {
   const h = await originalVideoFixture([], undefined, true)
-  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
   onTestFinished(() => { failure.mockRestore() })
   const result = await executeToolFixture(h.host, { callId: ToolCallId('busy-workspace-without-record'), name: 'jubian_storyboard',
     arguments: { method: 'submit_video', preview_path: h.originalRequest.preview_path, idempotency_key: 'busy-workspace-no-record', estimated_cost_cny: '1', estimate_basis: 'test budget' },
@@ -1886,11 +1891,11 @@ it('waits for a busy workspace and then reconciles its recorded intent', async (
   const authority = h.host.generationWorkspaceAuthority
   const real = authority.acquire.bind(authority)
   let calls = 0
-  const acquire = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal) => {
+  const acquire = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal, holder) => {
     calls += 1
     // The first attempt sees another holder; by the second the continuation has ended.
-    if (calls === 1) throw new GenerationWorkspaceBusy()
-    return await real(identity, signal)
+    if (calls === 1) throw new GenerationWorkspaceBusy(['the generation watch continuation for task 42'])
+    return await real(identity, signal, holder)
   })
   onTestFinished(() => { acquire.mockRestore() })
   const result = await executeToolFixture(h.host, { callId: ToolCallId('busy-workspace-then-free'), name: 'jubian_storyboard',
@@ -1899,4 +1904,80 @@ it('waits for a busy workspace and then reconciles its recorded intent', async (
   // The recorded intent is reconciled without a second send, which proves the retry acquired it.
   expect(calls).toBeGreaterThan(1)
   expect(result.value).toMatchObject({ replayed: true })
+})
+
+it('releases the continuation binding when its turn ends while a subagent result keeps the Agent running', async () => {
+  const h = await originalVideoFixture([textResponse('The verified pack is recorded.'), textResponse('The subagent result is merged.')])
+  const authority = h.host.generationWorkspaceAuthority
+  const realAcquire = authority.acquire.bind(authority)
+  const leases: { description: string; lease: GenerationWorkspaceLease }[] = []
+  const spy = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal, holder) => {
+    const lease = await realAcquire(identity, signal, holder)
+    leases.push({ description: holder.describe(), lease })
+    return lease
+  })
+  const marker = 'SUBAGENT_RESULT_AFTER_CONTINUATION'
+  const entered = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<undefined>()
+  let streams = 0
+  const detach = h.host.on('llm/stream', async function* (options, next) {
+    streams += 1
+    // A parallel subagent reports back during the continuation turn, so another turn follows it.
+    if (streams === 1) h.agent.followup(createUserMessage({ content: [{ type: 'text', text: marker }], source: { kind: 'user' } }))
+    if (JSON.stringify(options.messages).includes(marker)) { entered.resolve(undefined); await resume.promise }
+    yield* next()
+  })
+  onTestFinished(() => { detach(); spy.mockRestore(); resume.resolve(undefined) })
+  h.complete()
+  await entered.promise
+  try {
+    expect(h.agent.status).toBe('running')
+    const continuation = leases.find(entry => entry.description === 'the generation watch continuation for task 42')
+    if (continuation === undefined) throw new Error('Expected the continuation workspace lease')
+    // Every watch write and guarded dispatch asserts this lease, so none can follow its release.
+    expect(continuation.lease.signal.aborted).toBe(true)
+    expect(() => { continuation.lease.assertCurrent() }).toThrow('lease released')
+    // The same Agent's workspace and model are free for a submission or source review in this later turn.
+    const review = await authority.acquire(h.binding, new AbortController().signal,
+      { owner: h.agent, describe: () => 'episode source review' })
+    review.release()
+    if (h.agent.model.guard === undefined) throw new Error('Expected a guardable model')
+    h.agent.model.guard(selection, new AbortController().signal).release()
+  } finally { resume.resolve(undefined) }
+  await h.agent.whenIdle()
+  const events = h.agent.session.snapshotEvents()
+  expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'jubian-generation-watch')).toHaveLength(1)
+  expect(JSON.stringify(events.filter(event => event.type === 'turn/end'))).not.toContain('GENERATION_WATCH_BINDING_CHANGED')
+  await waitForState(async () => { expect((await h.store.load(h.run.id))?.notice?.deliveredAt).toEqual(expect.any(Number)) })
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
+})
+
+it('names the holder that keeps the workspace when a paid submission is refused, and sends nothing', async () => {
+  const h = await originalVideoFixture([], undefined, true)
+  const review = await h.host.generationWorkspaceAuthority.acquire(h.binding, new AbortController().signal,
+    { owner: h.agent, describe: () => 'episode source review' })
+  onTestFinished(() => { review.release() })
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('submit-during-source-review'), name: 'jubian_storyboard',
+    arguments: { ...h.originalRequest, idempotency_key: 'no-recorded-video' }, signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError, JSON.stringify(result.content)).toBe(true)
+  const text = JSON.stringify(result.content)
+  expect(text).toContain('workspace Session is already held by episode source review')
+  expect(text).toContain('没有产生费用')
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+  expect(await h.store.listAll()).toHaveLength(1)
+})
+
+it('admits a paid submission beside a compatible lease another Agent object holds for the same Session', async () => {
+  const h = await originalVideoFixture([], undefined, true)
+  // A lease left by the Session's previous Agent object shares the identical membership.
+  const previous = await h.host.generationWorkspaceAuthority.acquire(h.binding, new AbortController().signal,
+    { owner: {}, describe: () => 'the generation watch continuation for task 42' })
+  onTestFinished(() => { previous.release() })
+  const replay = await executeToolFixture(h.host, { callId: ToolCallId('submit-beside-previous-agent'), name: 'jubian_storyboard',
+    arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(replay.value).toMatchObject({ generation_watch_id: h.run.id, replayed: true })
+  expect(replay.value).not.toHaveProperty('lease_wait_ms')
+  // The original key was charged once and is never sent again.
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+  previous.assertCurrent()
 })
