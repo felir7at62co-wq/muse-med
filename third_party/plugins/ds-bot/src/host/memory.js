@@ -25,8 +25,8 @@
 // provider's prefix cache holds; a fresh part, or a checkpoint (which breaks the cache
 // anyway), freezes it anew.
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
-import { appendFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFile, mkdir, rename, truncate, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { HarnessError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -199,13 +199,33 @@ export function install(rt) {
 
   const writeStep = (path, text) => ({ action: 'write', path: relativePath(root, path), text })
   const removeStep = path => ({ action: 'remove', path: relativePath(root, path) })
+  // A tidy appends its retired rows and cuts them back on undo; both name the offset
+  // they expect so a replay of an interrupted change lands on the same bytes.
+  const appendStep = (path, text, offset) => ({ action: 'append', path: relativePath(root, path), text, offset })
+  const truncateStep = (path, offset) => ({ action: 'truncate', path: relativePath(root, path), offset })
 
   // The files of a change, in the order they are written.
   async function applySteps(steps) {
     for (const step of steps) {
       const path = inside(root, step.path)
-      if (step.action === 'remove') await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error })
-      else await writeText(path, step.text)
+      if (step.action === 'remove') {
+        await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error })
+      } else if (step.action === 'append') {
+        await mkdir(dirname(path), { recursive: true })
+        const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0
+        if (size < step.offset) throw new Error(`Cannot append to ${step.path} at offset ${step.offset}: file size is ${size}`)
+        if (size > step.offset) await truncate(path, step.offset)
+        await appendFile(path, step.text, 'utf8')
+      } else if (step.action === 'truncate') {
+        if (step.offset === 0) {
+          await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error })
+        } else {
+          const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0
+          if (size > step.offset) await truncate(path, step.offset)
+        }
+      } else {
+        await writeText(path, step.text)
+      }
     }
   }
 
@@ -499,6 +519,8 @@ export function install(rt) {
   }
   const capital = text => text[0].toUpperCase() + text.slice(1)
   const allEntries = files => files.flatMap(file => file.entries.map(entry => ({ ...entry, file })))
+  // Every entry of a scope, for the tidy's expiry scan.
+  const searchEntries = scope => allEntries(loadScope(scope))
   const actorOf = actor => ({ actor: actor.id, actorName: actor.name, ...(actor.auto ? { auto: true } : {}), ...(actor.session ? { session: actor.session } : {}) })
 
   // The latest change to a Bot's memory or a group's, by remember, forget, or the
@@ -682,6 +704,8 @@ export function install(rt) {
     const size = info?.context?.contextWindow
     if (typeof size === 'number' && size > 0) windows.set(bot.id, size - (info.defaultMaxTokens ?? 0))
   }
+  // What a Bot's model leaves room for, for the tidy's budget: undefined until asked.
+  const windowUsable = bot => windows.get(bot?.id)
   const windowTokens = (bot) => {
     const usable = windows.get(bot.id)
     return usable === undefined ? undefined : Math.floor(usable * WINDOW_SHARE)
@@ -1769,7 +1793,7 @@ export function install(rt) {
 
   const { memoryReviews } = installReview(rt, { root, reviewOn, mainLimit, TEAM, ownScope, groupScope, keeperOf, writesTeam, labelOf, fileName, today, writeText, settled, loadScope, addEntry, replaceEntry, removeEntry, entryProblem, secretEntry, botShot, languageNow })
 
-  const { tidyView, undoTidy, tidyNow } = installTidy(rt, { TEAM, ownScope, groupScope, keeperOf, scopeKey, dirOf, today, queued, recoverPending, writable, settled, loadScope, publish, writeStep, removeStep, writeText, botShot, languageNow, allEntries, entryProblem, USER, changedSince })
+  const { tidyView, undoTidy, tidyNow, tidyTick, forgetScope: forgetTidyScope } = installTidy(rt, { TEAM, ownScope, groupScope, keeperOf, scopeKey, dirOf, today, queued, recoverPending, writable, settled, loadScope, searchEntries, publish, writeStep, removeStep, appendStep, truncateStep, writeText, botShot, languageNow, allEntries, entryProblem, USER, changedSince, noteWindow, windowUsable })
 
   async function memoryTidyUndo(body) {
     const panel = panelOf(body)
