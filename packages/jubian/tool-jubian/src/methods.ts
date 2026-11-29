@@ -60,6 +60,7 @@ import { readSubtitleEraseQuote } from './subtitle-price.ts'
 import type { VoiceCoordinator } from './voice-coordination.ts'
 import type { SelectedVideoOption } from './native.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
+import { reconcileEpisodeDownloads, resolveEpisodeDownloadOptions, type EpisodeDownloadOptions } from './episode-downloads.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
@@ -106,6 +107,10 @@ export interface MethodArgs {
   asset_id?: number
   material_id?: number
   storyboard_id?: number
+  /** Remote episode ID (from `jubian_catalog episodes`), not the episode number. */
+  episode_id?: number
+  /** Local folder whose `jubian_media` download receipts an episode reconciliation reads. */
+  download_dir?: string
   task_id?: number
   asset_name?: string
   asset_type?: number
@@ -331,6 +336,8 @@ export interface MethodDeps {
   creationWorkspaceDir?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
+  /** Bounds for the read-only per-episode download reconciliation. */
+  episodeDownloads?: EpisodeDownloadOptions
   /** Shared project inventory bounds for complete free-storyboard creation readback. */
   projectInventoryLimits?: { pageSize: number; pageLimit: number }
   /** Foreground cancellation for provider reads and reservation. */
@@ -1126,6 +1133,10 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'sources':
       return { sources: await readVideoSources(client, { script_id: need(args.script_id),
         storyboard_id: need(args.storyboard_id) }, deps.videoSources ?? resolveVideoSourceOptions(), deps.signal) }
+    case 'episode_downloads':
+      return { episode_downloads: await reconcileEpisodeDownloads(client, { script_id: need(args.script_id),
+        episode_id: need(args.episode_id, 'episode_id'), download_dir: need(args.download_dir, 'download_dir') },
+      deps.videoSources ?? resolveVideoSourceOptions(), deps.episodeDownloads ?? resolveEpisodeDownloadOptions(), deps.signal) }
     case 'tasks': {
       const scriptId = need(args.script_id)
       const { num, size } = pageSelection(args)
