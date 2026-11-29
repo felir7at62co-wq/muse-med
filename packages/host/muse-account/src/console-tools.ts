@@ -45,7 +45,7 @@ export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'chat' | 'else
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
 /** DS Bot's card in the Bot's own chat: `ask` puts it up and refuses where nobody can answer. */
-interface OwnerAsk {
+export interface OwnerAsk {
   ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
   /** Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. */
   whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined

@@ -57,6 +57,32 @@ const committed = z.object({
   state: z.literal('done'), at: z.number(), ability: z.string().max(80), result: z.unknown(),
 })
 
+const handedIn = z.object({
+  version: z.literal(2), at: z.number(),
+  script: z.object({
+    id: z.number().int().positive(), version: z.number().int().positive(), created: z.boolean(), kind: z.string().max(20),
+    parent: z.object({ scriptId: z.number().int(), version: z.number().int(), inferred: z.boolean().optional() }).nullable(),
+    claimed: z.boolean().optional(),
+  }),
+})
+
+/** One script handed in to the library, as `POST /console/api/scripts` takes it (fields: `.artifacts/web-console/交稿口子字段-1129.md`). */
+export interface MuseScriptHandIn {
+  readonly title: string
+  readonly kind: 'transcribe' | 'swap' | 'adapt' | 'refine' | 'original'
+  readonly episodes: readonly { readonly order: number; readonly title?: string; readonly content: string }[]
+  readonly parent?: { readonly scriptId: number; readonly version: number }
+  readonly drama?: { readonly title?: string; readonly platform?: string; readonly workId?: string }
+  readonly bot?: string
+  readonly scriptId?: number
+  readonly status?: 'checking' | 'final'
+  readonly scope?: 'whole' | 'episodes'
+  readonly tags?: { readonly genre?: readonly string[]; readonly audience?: readonly string[]; readonly custom?: readonly string[] }
+}
+
+/** What the library stored. */
+export type MuseScriptHandedIn = z.infer<typeof handedIn>['script']
+
 /** What the console says this account may do. */
 export type MuseConsoleAbilities = z.infer<typeof abilitiesAnswer>
 /** One ability as the console describes it. */
@@ -178,12 +204,21 @@ export class MuseConsoleClient {
     return committed.parse(await this.call('commit', { token }))
   }
 
+  /**
+   * Hand one script in to the library: a new script, or a new version of `scriptId`. Nothing is deleted there.
+   * @param body - The script, its episodes and where it came from.
+   * @returns What the library stored, with the parent it recorded (`inferred` when the console found it from the drama).
+   */
+  async handIn(body: MuseScriptHandIn): Promise<MuseScriptHandedIn> {
+    return handedIn.parse(await this.call('scripts', { ...body }, '')).script
+  }
+
   /** Abort requests still running. */
   dispose(): void {
     this.stop.abort()
   }
 
-  private async call(path: string, body: Record<string, unknown> | undefined): Promise<unknown> {
+  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/'): Promise<unknown> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConsoleError('unavailable') }
@@ -192,7 +227,7 @@ export class MuseConsoleClient {
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.
-      const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/muse/${path}`, this.origin), {
+      const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/${prefix}${path}`, this.origin), {
         method: body === undefined ? 'GET' : 'POST', redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
         headers: { 'x-muse-account-token': token, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
         ...body === undefined ? {} : { body: JSON.stringify(body) },
@@ -202,7 +237,7 @@ export class MuseConsoleClient {
         await response.body?.cancel().catch(() => {})
         // A 400 the console marks `invalid` is bad parameters, not an answer it could not read: the two are told apart so a person
         // knows whether to change what they asked for or to update Muse.
-        const code = reason === 'invalid' ? 'invalid' : failure(response.status)
+        const code = reason === 'invalid' || response.status === 400 && /^(?:invalid|too_many)_/u.test(reason ?? '') ? 'invalid' : failure(response.status)
         throw new MuseConsoleError(code, reason)
       }
       if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
