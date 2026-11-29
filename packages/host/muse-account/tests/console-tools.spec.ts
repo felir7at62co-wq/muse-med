@@ -156,6 +156,19 @@ it('changes nothing when another account\'s schedule asks, and prepares nothing 
   }
 })
 
+it('a Bot asking is never the owner\'s own turn: it is put on the card, however the Bot was reached', async () => {
+  // A Bot's chat may be one that a chat app answers into, so DS Bot reports its own Bot as `chat` and another Bot's as
+  // `elsewhere`; whichever it is, nothing changes without the card.
+  for (const who of ['chat', 'elsewhere'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+    expect(outcome).toContain('refused')
+    expect(client.prepare).not.toHaveBeenCalled()
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
+})
+
 it('sends no change when the console refuses a stale version, and says to read it again', async () => {
   const { ctx, client } = await setup({ who: 'owner' })
   client.prepare.mockRejectedValueOnce(new MuseConsoleError('conflict'))

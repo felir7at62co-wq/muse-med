@@ -22,14 +22,24 @@ const fail=(code,status)=>Object.assign(Error(code),{status});
 // inside one quoted cell.
 const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
 
+/** The export's header row, as the records page writes it. */
+export const RECORDS_CSV_HEADER=['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',');
+
+/**
+ * One exported request as a CSV line, without its line break: no conversation content, only what the records page shows.
+ * @param {object} ctx Request context with `names`.
+ * @param {{started_at:number,account_id:string,model:string,provider:string,failed:boolean,outcome:string,http_status:number|null,input_tokens:number|null,cache_read_tokens:number|null,output_tokens:number|null,finished_at:number|null}} row Exported row.
+ * @returns {string} The line.
+ */
+export const recordsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(',');
+
 /**
  * Model requests as the records page exports them: one row per request, no conversation content.
  * @param {object} ctx Request context with `names`.
- * @param {{started_at:number,account_id:string,model:string,provider:string,failed:boolean,outcome:string,http_status:number|null,input_tokens:number|null,cache_read_tokens:number|null,output_tokens:number|null,finished_at:number|null}[]} rows Exported rows.
- * @returns {{lines:string[],count:number,exportedAt:number|null,priceVersion:string|null}} The CSV text and how many rows it holds.
+ * @param {object[]} rows Exported rows.
+ * @returns {{lines:string[],count:number}} The header and one line per row, and how many rows it holds.
  */
-export const recordsCsv=(ctx,rows)=>({lines:[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',')].concat(rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(','))),
- count:rows.length});
+export const recordsCsv=(ctx,rows)=>({lines:[RECORDS_CSV_HEADER].concat(rows.map(row=>recordsCsvLine(ctx,row))),count:rows.length});
 // A drama's claim with its claimant's name, so Muse can say who is doing it.
 export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
 
@@ -95,9 +105,11 @@ export const answers={
    canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
  },
  'records/csv'(ctx){
-  // The records export itself, for `records.save`: at most 10,000 rows, the same columns as the CSV button.
+  // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
+  // reach the file the page's CSV route streams rather than a model.
   const data=recordsData(ctx,ctx.params,{limit:10_000});
-  return {range:data.filters.range,...recordsCsv(ctx,data.rows),exportedAt:data.exportedAt,priceVersion:data.priceVersion};
+  return {range:data.filters.range,fileName:'muse-records.csv',rows:data.rows.length,columns:RECORDS_CSV_HEADER.split(',').length,
+   exportedAt:data.exportedAt,priceVersion:data.priceVersion};
  },
  script(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);

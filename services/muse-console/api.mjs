@@ -13,7 +13,8 @@ import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {handIn} from './scripts.mjs';
 import {taskForClaim} from './taskdata.mjs';
-import {answers,named} from './answers.mjs';
+import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
+import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 
 const VERSION=2;
@@ -67,12 +68,41 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    if(stored.claimed)taskForClaim(ctx,{scriptId:stored.id,title:String(body.title),account:ctx.me.id});
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
+  // The records export streams its rows as they are read, so a ten-thousand-row file is never one string in memory. A
+  // client that asked for JSON gets the export's facts instead; the rows belong in a file, not in a model's answer.
+  if(name==='records/csv'&&req.headers.accept!=='application/json'){await streamRecords(res,ctx,headers);return;}
   send(200,{version:VERSION,at:ctx.now,...await answers[name](ctx)});
  }catch(error){
   const status=error?.status;
   if(!res.headersSent)send([400,403,404,413].includes(status)?status:status===502?502:500,{error:[400,403,404,413].includes(status)?String(error.message):status===502?'gateway_unavailable':'unavailable'});
   if(![400,403,404,413].includes(status))console.error(JSON.stringify({level:'error',api:name,code:String(error?.message??'unknown').slice(0,80)}));
  }
+}
+
+/**
+ * Stream the records export as CSV, one line at a time, so memory holds a row and a buffer rather than the whole file.
+ * @param {import('node:http').ServerResponse} res Response.
+ * @param {object} ctx Request context.
+ * @param {object} headers Response headers for this route.
+ * @returns {Promise<void>} Completion after the last line is written.
+ */
+async function streamRecords(res,ctx,headers){
+ const data=recordsData(ctx,ctx.params,{limit:10_000});
+ res.writeHead(200,{...headers,'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="muse-records.csv"'});
+ res.write('\ufeff');
+ res.write(RECORDS_CSV_HEADER+'\n');
+ let buffered='',rows=0;
+ for(const row of data.rows){
+  buffered+=recordsCsvLine(ctx,row)+'\n';rows+=1;
+  // Flushing per row keeps the buffer small; a client that went away ends the stream.
+  if(buffered.length>=64*1024){
+   if(!res.write(buffered))await new Promise(resolve=>res.once('drain',resolve));
+   buffered='';
+  }
+ }
+ if(buffered!=='')res.write(buffered);
+ res.end();
+ console.log(JSON.stringify({level:'info',csv:'records',rows}));
 }
 
 const HAND_IN_MAX=8*1024*1024;
