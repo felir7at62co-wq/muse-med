@@ -26,6 +26,10 @@ export interface DramaImageRoute {
   readonly unitPrice: number | null
   /** The unit that price is quoted in, or null while the catalogue states none. */
   readonly unit: string | null
+  /** Whether this row's own price can pass the paid-call gate. */
+  readonly price_check?: 'priced' | 'needs_an_explicit_estimate' | 'unavailable'
+  /** Short reason for the verdict, readable without another catalogue call. */
+  readonly price_check_reason?: string
 }
 
 /** What the page knows about the payable rows. */

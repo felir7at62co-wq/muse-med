@@ -217,7 +217,7 @@ Both directions cross the browser/Host boundary through the generated `jubianTok
 
 ### The image-route Remote namespace
 
-The second namespace, `jubianImage`, exists for one read: `routes()` returns the account's `gpt-image-2` catalogue rows — `standardId`, `platformId`, unit price and unit — so **Settings → 短剧** can offer them by price instead of making somebody read a failure message. It is free, it is the same catalogue read the paid call makes over the same transport, and no method here writes anything or returns the token.
+The second namespace, `jubianImage`, exists for one read: `routes()` returns the account's `gpt-image-2` catalogue rows — `standardId`, `platformId`, unit price and unit — so **Settings → 短剧** can offer them by price instead of making somebody read a failure message. Each row also carries `price_check` (`priced`, `needs_an_explicit_estimate`, `unavailable`) with a `price_check_reason`, judged by the same rule the paid gate applies to a per-image price, so the list states which channels can pay without another call. It is free, it is the same catalogue read the paid call makes over the same transport, and no method here writes anything or returns the token.
 
 A catalogue it cannot read is reported as `jubian-image/catalogue-unreadable` carrying the transport's own message, and the page shows that message verbatim. Nothing is cached: every call reads the account, because a row's price and existence are account state rather than plugin state.
 

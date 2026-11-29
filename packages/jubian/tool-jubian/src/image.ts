@@ -17,13 +17,13 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { JubianError, type JubianClient } from '@deepseek-ai/dsh-jubian'
+import { centsOf, JubianError, type JubianClient } from '@deepseek-ai/dsh-jubian'
 import { MODEL_TASK_TYPES, imageCandidates, readModels, resolveImageModel } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageModelSelection } from '@deepseek-ai/dsh-jubian-api'
 // Type-only: resolves the `settings` service and its Context merge.
 import type {} from '@deepseek-ai/dsh-settings'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { ImageRouteRow } from './types.ts'
+import type { ImagePriceCheckStatus, ImageRouteRow } from './types.ts'
 import { dramaSection } from './budget-settings.ts'
 import './types.ts'
 
@@ -80,6 +80,49 @@ const FIXED_IMAGE_PRICE_UNITS = new Set(['张', '条', '元/张', '元/条'])
  */
 export function isFixedImagePriceUnit(unit: unknown): boolean {
   return typeof unit === 'string' && FIXED_IMAGE_PRICE_UNITS.has(unit.trim())
+}
+
+/** One row's price verdict with the reason a caller can act on. */
+export interface ImagePriceCheck {
+  /** Whether the row's own catalogue price can pass the paid-call gate. */
+  readonly status: ImagePriceCheckStatus
+  /** Short reason naming what the row states or what the caller still has to supply. */
+  readonly reason: string
+}
+
+const PRICE_CHECK_REASONS = {
+  priced: '目录列出按张单价，可直接预留。',
+  needs_an_explicit_estimate: '目录单价按用量计费，需按本次用量提供 estimated_cost_cny 与 estimate_basis。',
+  unavailable: '目录未给出可用的按张单价；提交前须提供 estimated_cost_cny 与 estimate_basis，不能按 0 计。',
+} as const
+
+/**
+ * Judge one catalogue row's price by the same rule the paid image gate applies.
+ *
+ * The gate reserves only a positive per-image CNY amount. A row quoting a usage
+ * rate, or no usable price, still needs the caller's explicit estimate; this
+ * verdict names which case applies without changing the gate.
+ * @param unitPrice - The row's stated price, if any.
+ * @param unit - The row's stated unit, if any.
+ * @returns The verdict and a short reason a Settings page or caller can show.
+ */
+export function imagePriceCheck(unitPrice: unknown, unit: unknown): ImagePriceCheck {
+  const cents = typeof unitPrice === 'number' && Number.isFinite(unitPrice)
+    ? centsOf(String(unitPrice)) : null
+  if (cents === null || !Number.isSafeInteger(cents) || cents < 1) {
+    return { status: 'unavailable', reason: PRICE_CHECK_REASONS.unavailable }
+  }
+  if (!isFixedImagePriceUnit(unit)) {
+    return { status: 'needs_an_explicit_estimate', reason: PRICE_CHECK_REASONS.needs_an_explicit_estimate }
+  }
+  return { status: 'priced', reason: PRICE_CHECK_REASONS.priced }
+}
+
+/** Attach one row's verdict to the fields the Remote namespace publishes. */
+function priceCheckFields(unitPrice: number | null, unit: string | null):
+Pick<ImageRouteRow, 'price_check' | 'price_check_reason'> {
+  const check = imagePriceCheck(unitPrice, unit)
+  return { price_check: check.status, price_check_reason: check.reason }
 }
 
 /**
@@ -190,11 +233,18 @@ export class JubianImageRoutes extends TypertRemoteService {
       const response = await this.client.request({
         method: 'GET', path: `/model/charge/getSelectList?taskType=${MODEL_TASK_TYPES.image}` })
       const models = readModels(response.data)
-      if (this.allowedStandardIds === undefined && this.allowedRoutes === undefined) return { candidates: imageCandidates(models) }
+      if (this.allowedStandardIds === undefined && this.allowedRoutes === undefined) {
+        return { candidates: imageCandidates(models).map(row => ({ ...row,
+          ...priceCheckFields(row.unitPrice, row.unit) })) }
+      }
       return { candidates: readModels(allowedImageCatalogue(models, this.allowedStandardIds, this.allowedRoutes))
-        .map(model => ({ standardId: Number(model.id), platformId: String(model.platformId), modelId: String(model.modelId),
-          modelName: String(model.modelName ?? model.modelId),
-          unitPrice: typeof model.unitPrice === 'number' ? model.unitPrice : null, unit: typeof model.unit === 'string' ? model.unit : null })) }
+        .map((model) => {
+          const unitPrice = typeof model.unitPrice === 'number' ? model.unitPrice : null
+          const unit = typeof model.unit === 'string' ? model.unit : null
+          return { standardId: Number(model.id), platformId: String(model.platformId), modelId: String(model.modelId),
+            modelName: String(model.modelName ?? model.modelId), unitPrice, unit,
+            ...priceCheckFields(unitPrice, unit) }
+        }) }
     } catch (error: unknown) {
       throw new RemoteError('jubian-image/catalogue-unreadable',
         error instanceof Error ? error.message : String(error), {}, { cause: error })

@@ -13,6 +13,9 @@
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
+/** Whether a live image row's own catalogue price can pass the paid-call gate. */
+export type ImagePriceCheckStatus = 'priced' | 'needs_an_explicit_estimate' | 'unavailable'
+
 /**
  * One `gpt-image-2` catalogue row as the `jubianImage` namespace carries it.
  *
@@ -32,6 +35,10 @@ export interface ImageRouteRow {
   readonly unitPrice: number | null
   /** The unit that price is quoted in, or null while the catalogue states none. */
   readonly unit: string | null
+  /** Whether this row's own price can pass the paid-call gate. */
+  readonly price_check: ImagePriceCheckStatus
+  /** Short reason for the verdict, readable without another catalogue call. */
+  readonly price_check_reason: string
 }
 
 /** Identity of the exact report bytes and active derivative or reopening. */

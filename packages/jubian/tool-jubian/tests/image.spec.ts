@@ -95,8 +95,10 @@ describe('the jubianImage Remote namespace', () => {
       return { data: CATALOGUE }
     })
     await expect(routes.routes()).resolves.toEqual({ candidates: [
-      { standardId: 66, platformId: 'KU_AI', unitPrice: 0.12, unit: '元/条' },
-      { standardId: 76, platformId: 'DUO_YUAN_TAN_SUO', unitPrice: 1.05, unit: '元/条' },
+      { standardId: 66, platformId: 'KU_AI', unitPrice: 0.12, unit: '元/条',
+        price_check: 'priced', price_check_reason: '目录列出按张单价，可直接预留。' },
+      { standardId: 76, platformId: 'DUO_YUAN_TAN_SUO', unitPrice: 1.05, unit: '元/条',
+        price_check: 'priced', price_check_reason: '目录列出按张单价，可直接预留。' },
     ] })
     // The account's own image catalogue, read once, exactly as the paid call reads it.
     expect(paths).toEqual(['/model/charge/getSelectList?taskType=2'])
@@ -108,6 +110,20 @@ describe('the jubianImage Remote namespace', () => {
     const result = await routes.routes()
     expect(result.candidates.map(row => row.standardId)).toEqual([66, 76, 86])
     expect(result.candidates[2]).toMatchObject({ modelId: 'gpt-image-2.5-sunburst-c' })
+  })
+
+  it('states which channels pass the paid-call gate and why', async () => {
+    const routes = await boot(async () => ({ data: [
+      { id: 66, modelId: 'gpt-image-2', platformId: 'KU_AI', unitPrice: 0.12, unit: '元/条' },
+      { id: 76, modelId: 'gpt-image-2', platformId: 'DUO_YUAN_TAN_SUO', unitPrice: 180, unit: '元/百万 tokens' },
+      { id: 86, modelId: 'gpt-image-2', platformId: 'FANG_ZHOU' },
+    ] }), [66, 76, 86])
+    const result = await routes.routes()
+    expect(result.candidates.map(row => [row.standardId, row.price_check, row.price_check_reason])).toEqual([
+      [66, 'priced', '目录列出按张单价，可直接预留。'],
+      [76, 'needs_an_explicit_estimate', '目录单价按用量计费，需按本次用量提供 estimated_cost_cny 与 estimate_basis。'],
+      [86, 'unavailable', '目录未给出可用的按张单价；提交前须提供 estimated_cost_cny 与 estimate_basis，不能按 0 计。'],
+    ])
   })
 
   it('reports an unreadable catalogue with the transport\'s own reason', async () => {

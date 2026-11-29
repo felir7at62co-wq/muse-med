@@ -217,7 +217,7 @@ inherited process environment (read-only, highest)
 
 ### 生图通道 Remote 命名空间
 
-第二个命名空间 `jubianImage` 只为一次读取而存在：`routes()` 返回账户目录里的 `gpt-image-2` 行——`standardId`、`platformId`、单价与单位——好让 **设置 → 短剧** 按价格把它们摆出来，而不是让人从一条报错里抄。它免费，读的是计费调用所读的同一份目录、走同一条传输，且这里没有任何方法会写入或回传令牌。
+第二个命名空间 `jubianImage` 只为一次读取而存在：`routes()` 返回账户目录里的 `gpt-image-2` 行——`standardId`、`platformId`、单价与单位——好让 **设置 → 短剧** 按价格把它们摆出来，而不是让人从一条报错里抄。每一行另带 `price_check`（`priced`、`needs_an_explicit_estimate`、`unavailable`）与 `price_check_reason`，判定与付费闸门的按张计价规则一致，所以列表本身就能说明哪些通道可以直接通过付费检查。它免费，读的是计费调用所读的同一份目录、走同一条传输，且这里没有任何方法会写入或回传令牌。
 
 读不动的目录报告为 `jubian-image/catalogue-unreadable`，消息就是传输层自己的原因，页面原样显示。这里不缓存：每次调用都重读账户，因为某一行的价格与是否存在属于账户状态，而不是插件状态。
 
