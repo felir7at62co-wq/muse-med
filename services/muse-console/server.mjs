@@ -33,6 +33,7 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag} from './actions.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
@@ -202,24 +203,32 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
 
- // 用户管理: everyone the organization copy knows, with their role, this month's quota and spend.
+ // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and spend.
  function accountsPage(res,ctx,params){
-  const owner=ctx.config.roles.owner,admins=new Set(ctx.config.roles.admins??[]),month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
-  const q=(params.get('q')??'').trim().slice(0,60),dept=params.get('dept')??'',state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all';
+  const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
+  const placement=placementOf(ctx);
+  const q=(params.get('q')??'').trim().slice(0,60),dept=(params.get('dept')??'').slice(0,100),group=(params.get('group')??'').slice(0,100);
+  const state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
   const people=ctx.names.members.map(member=>{
-   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id;
-   return {account:member.id,name,username:member.username,department:ctx.names.departmentOf(member.id),
-    role:member.id===owner?'owner':admins.has(member.id)?'admin':ctx.leads.has(member.id)?'lead':'member',
+   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
+   return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
     quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled};
-  }).sort((a,b)=>(a.role==='owner'?0:a.role==='admin'?1:a.role==='lead'?2:3)-(b.role==='owner'?0:b.role==='admin'?1:b.role==='lead'?2:3)||a.name.localeCompare(b.name,'zh-CN'));
+  }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
+   departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
    disabled:people.filter(person=>person.disabled).length,unset:people.filter(person=>!person.disabled&&person.kind==='unset').length};
-  const shown=people.filter(person=>(!q||person.name.includes(q)||person.username.includes(q))
-   &&(!dept||ctx.names.membersOf(dept).includes(person.account))
+  const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
+  const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
+   &&(!dept||person.department?.id===dept)&&(!group||person.group?.id===group)
    &&(state==='all'||state==='unset'&&!person.disabled&&person.kind==='unset'||state==='disabled'&&person.disabled));
-  const departments=ctx.names.departmentOptions.filter(([id])=>shown.some(person=>ctx.names.membersOf(id).includes(person.account)));
+  // The filters offer every department and group that has someone; the group list narrows to the chosen department.
+  const unique=list=>[...new Map(list.filter(Boolean).map(item=>[item.id,{id:item.id,name:item.name}])).values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+  const departments=unique(people.map(person=>person.department));
+  const groups=unique(people.filter(person=>!dept||person.department?.id===dept).map(person=>person.group));
+  // Bigger departments and groups first; the unplaced last.
+  const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
   const spent=[...month.spend.values()];
-  page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBody({base,people:shown,departments,q,dept,state,counts,
+  page(res,ctx,{active:'accounts',title:'账号',body:accountsBody({base,tree:bySize(tree(shown,person=>person.account,placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,q,dept,group,role,state,counts,
    monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null})});
  }
 

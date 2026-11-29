@@ -350,7 +350,10 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
   assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
   assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
-  assert.match(html,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+  // 用量 lists people under their 部门 and 组 (owner 11-29), so the department line under each name is on 生成记录.
+  assert.match(html,/<b>按部门<\/b>[^]*?<details class="pl"[^>]*><summary class="line">[^]*?<b>制作部<\/b>[^]*?<b>组长乙组<\/b>[^]*?<b>&lt;丙&gt;<\/b>/,'丙 sits under 制作部, in 组长乙\'s group');
+  const records=await (await app.get('own','/console/records?range=today')).text();
+  assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
  }finally{await app.close();}
 });
 
@@ -724,25 +727,31 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  }finally{await app.close();}
 });
 
-test('用户管理 lists everyone with their role and department for the owner and administrators, and only them',async()=>{
+test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上级 for the owner and administrators, and only them',async()=>{
  const app=await serve();
  try{
   const page=await (await app.get('own','/console/admin')).text();
   assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?账号<\/a>/,'the sidebar marks it');
-  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','员工'],['丁','员工']])
+  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','组员'],['丁','组员']])
    assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
   assert.equal((page.match(/class="row acc"/g)??[]).length,5);
-  assert.match(page,/制作部 \/ 一组/,'the department is under the name');
+  // 制作部 holds everyone, so it tells nobody apart: 部门 starts below it, and the long path is not repeated per person.
+  const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
+  assert.doesNotMatch(page,/制作部 \/ 一组/);
+  assert.match(page,/<div class="gh"><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<div class="gh"><b>未分组<\/b>/,'a department with nobody in a group names no group');
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);
-  const searched=await (await app.get('own','/console/admin?q=%E4%B8%99')).text();
-  assert.equal((searched.match(/class="row acc"/g)??[]).length,1);assert.match(searched,/&lt;丙&gt;/);
-  const group=await (await app.get('own','/console/admin?dept=d1')).text();
-  assert.equal((group.match(/class="row acc"/g)??[]).length,2,'one group only');
-  assert.doesNotMatch(group,/刘部长|丁<\/b>/);
+  const rows=async query=>((await (await app.get('own','/console/admin?'+query)).text()).match(/class="row acc"/g)??[]).length;
+  assert.equal(await rows('q=%E4%B8%99'),1);
+  assert.equal(await rows('dept=d1'),2,'one department only');
+  assert.equal(await rows('role=lead'),1);
+  assert.equal(await rows('role=member&dept=d2'),1,'filters work together');
+  assert.equal(await rows('group=lead%3Au2'),2);
   const unset=await (await app.get('own','/console/admin?state=unset')).text();
-  assert.match(unset,/没分额度/,unset.includes('没有这样的账号')?'':'');
+  assert.match(unset,/没分额度/);
  }finally{await app.close();}
 });
 

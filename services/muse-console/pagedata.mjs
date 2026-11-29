@@ -3,6 +3,7 @@
  * so a person's agent sees exactly what that person sees in the browser. Every function applies the viewer's scope
  * itself; callers never pass wider account lists. Amounts are fen.
  */
+import {placementOf,tree} from './placement.mjs';
 import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt} from './records.mjs';
 import {DAY,RANGES,rangeOf,spendRangeOf,filtersOf} from './views.mjs';
 import {canSee,manages,accountFilter} from './access.mjs';
@@ -48,7 +49,7 @@ function chatPeople(db,prices,range,accountIds){
  * The usage overview for owners, administrators and leads (a lead sees their members only).
  * @param {object} ctx Request context: records, prices, scope, names, now.
  * @param {URLSearchParams} params `range` today|7d|month|last, `kind` all|language|image|video.
- * @returns {object} Totals, daily series, people, departments and models: chat in tokens (input plus output), paid generation in fen.
+ * @returns {object} Totals, daily series, people, departments, `tree` (部门 → 组 with each level's sums and its people's accounts) and models: chat in tokens (input plus output), paid generation in fen.
  *  `scope` says whom the figures cover: `everyone` for the owner and full administrators, otherwise the lead and their members.
  */
 export function usageData(ctx,params){
@@ -75,7 +76,13 @@ export function usageData(ctx,params){
  const totals={tokens:chat.tokens,chatCalls:chat.requests,...mediaTotals,totalFen:(wanted('image')?mediaTotals.imageFen:0)+(wanted('video')?mediaTotals.videoFen:0)};
  const daily=mediaDaily(db,{...span,accountIds});
  const series=dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0}));
- return {range,ranges:USAGE_RANGES,kind,scope:{role:ctx.scope.role,everyone:ctx.scope.all},totals,series,people:rows,departments,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
+ // 部门 → 组 → 人 (owner 11-29): the people rows under their department and group, each level summed.
+ const zero=()=>({people:0,tokens:0,calls:0,totalFen:0,split:{image:0,video:0},unpriced:0});
+ const add=(sum,row)=>({people:sum.people+1,tokens:sum.tokens+row.tokens,calls:sum.calls+row.calls,totalFen:sum.totalFen+row.totalFen,
+  split:{image:sum.split.image+row.split.image,video:sum.split.video+row.split.video},unpriced:sum.unpriced+row.unpriced});
+ const order=kind==='language'?(a,b)=>b.total.tokens-a.total.tokens:(a,b)=>b.total.totalFen-a.total.totalFen||b.total.tokens-a.total.tokens;
+ const byPlace=tree(rows,row=>row.account,placementOf(ctx),{zero,add}).map(item=>({...item,groups:item.groups.sort(order).map(({items,...group})=>({...group,people:items.map(row=>row.account)}))})).sort(order);
+ return {range,ranges:USAGE_RANGES,kind,scope:{role:ctx.scope.role,everyone:ctx.scope.all},totals,series,people:rows,departments,tree:byPlace,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
 }
 
 /**
