@@ -115,6 +115,21 @@ test('a group\'s relay Session runs on the product preset where the host keeps s
   assert.deepEqual(open.created, [{ workspaceId: 'w1', agentPreset: 'standard' }])
 })
 
+// Muse: a Bot conversation on another preset would run without the product's prompt, tools and
+// skills, so a configured preset the host does not list, or lists as broken, starts nothing.
+test('a configured product preset the host cannot serve refuses the Bot conversation and starts no Session', async (t) => {
+  for (const presets of [[{ id: 'standard' }], [{ id: 'short-drama', broken: 'failed to load' }, { id: 'standard' }]]) {
+    const { rt, created, stop } = start({ presets, config: { agentPreset: 'short-drama' } })
+    t.after(stop)
+    await rt.load()
+    await assert.rejects(rt.createSession('Chief'), { message: 'The "short-drama" preset is not available, so no Bot conversation was started' })
+    assert.deepEqual(created, [])
+    // A group's relay Session never asks the model for work and still starts on standard.
+    await rt.createSession('Writers', { relay: true })
+    assert.deepEqual(created, [{ workspaceId: 'w1', agentPreset: 'standard' }])
+  }
+})
+
 test('a group round calls group_relay directly when the Session declares it', async (t) => {
   const { relay, stop } = start()
   t.after(stop)
