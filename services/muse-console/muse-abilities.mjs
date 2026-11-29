@@ -15,7 +15,7 @@
  * still decides who is an administrator and still limits writes.
  */
 import {manages} from './access.mjs';
-import {SourceError} from './sources.mjs';
+import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
@@ -24,6 +24,8 @@ import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
+import {transaction} from './state.mjs';
+import {cleanValues,tagsOf as scriptTagsOf,tagLog,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX} from './script-origins.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -60,6 +62,7 @@ export const ROUTES={
  '/project':{ability:'projects.detail'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters']},
  '/computers':{ability:'computers.list'},
+ '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/data':{ability:'data.boards'},
@@ -95,6 +98,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
  {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
+ {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.tags'},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
@@ -108,7 +112,6 @@ export const ROUTE_PATTERNS=Object.freeze([
 export const PLANNED_ABILITIES=Object.freeze([
  'computers.sign_out','connectors.delete','data.collect','data.settings',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
- 'scripts.hand_in',
 ]);
 
 /** HTTP status of each failure. */
@@ -135,7 +138,9 @@ function handedOver(){
  return ['submit','status','download'].map(name=>({name:'feedback.'+name,kind:'read',available:false,
   title:['提交','查回执','下载附件'][['submit','status','download'].indexOf(name)],
   summary:'意见箱里这一项由桌面现有的 muse_feedback_* 工具做。',
-  reason:'由桌面现有的 muse_feedback_* 工具提供，不另做。'}));
+  reason:'由桌面现有的 muse_feedback_* 工具提供，不另做。'})).concat({name:'scripts.hand_in',kind:'change',available:false,
+  title:'剧本：交稿',summary:'把写好的剧本交进剧本库（新剧本或已有剧本的新一版），带上出处。',
+  reason:'由桌面的 muse_script_hand_in 工具交：正文从工作区的文件读，本人在卡片上确认后才交。'});
 }
 
 /**
@@ -167,14 +172,11 @@ export function abilitiesFor(reach){
   }});
  add({name:'records.list',kind:'read',title:'生成记录',
   summary:'一条一条的模型请求：谁、什么模型、成没成、多少字、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
-   +'一页最多 200 条，`next` 是下一页的游标。',
-  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   +'一页最多 200 条，`next` 是下一页的游标。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
+  args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
    before:'上一页的 next',limit:'1–200，默认 50'},
-  run:async(ctx,args)=>{
-   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
-   return await answers.records({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
-  }});
+  run:async(ctx,args)=>await answers.records({...ctx,params:recordsQuery(ctx,args)})});
  if(!member)add(twinRead('quota',{name:'quota.view',title:'额度：总额',
   summary:'这个月的额度：每个组的月度金额、组长分了给谁用了多少、没进组的人自己的额度、快用完和已经停掉的、'
    +'部门默认额度、提醒和改动记录。管理员看全部，组长只看自己组。金额单位是分。',
@@ -268,13 +270,10 @@ export function abilitiesFor(reach){
  // the model. This answer carries the facts a card or a sentence needs, never the rows.
  add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',
   summary:'把生成记录导成 CSV 存进当前工作区：文件落在工作区里，模型只拿到文件名、行数和大小，不拿表格内容。'
-   +'筛选用和 records.list 一样的参数；一次最多一万行。',
-  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   +'筛选用和 records.list 一样的参数（含 kind）；一次最多一万行。',
+  args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路',model:'模型 id',status:'failed、completed、active、interrupted'},
-  run:async(ctx,args)=>{
-   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
-   return await answers['records/csv']({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
-  }});
+  run:async(ctx,args)=>await answers['records/csv']({...ctx,params:recordsQuery(ctx,args)})});
  add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',
   summary:'一个项目做出来的资产图：每张是谁出的、什么时候、哪个模型、花了多少分、第几集、提示词，以及资产、镜头、海报各几张。'
    +'名字要和资产页上的写法一字不差；只能看这个账号在资产页上打开得到的项目。图片只给编号，链接由网关签。金额单位是分。',
@@ -305,7 +304,7 @@ export function abilitiesFor(reach){
    const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(args.platform)?args.platform:'hongguo';
    const period=['day','week','month'].includes(args.period)?args.period:'day';
    const date=/^20\d{2}-\d{2}-\d{2}$/.test(args.date??'')?args.date:undefined,board=typeof args.board==='string'?args.board.slice(0,200):undefined;
-   const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date,board});
+   const answer=await sources.data.boards(dataViewer(ctx),{platform,period,date,board});
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
   }});
 
@@ -319,7 +318,7 @@ export function abilitiesFor(reach){
    const page=Number.isInteger(args.page)&&args.page>=1?args.page:1;
    const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
    const q=typeof args.q==='string'?args.q.slice(0,100):undefined;
-   const board=await sources.data.hits(ctx.viewer.session,{filter,q:q||undefined,page,limit});
+   const board=await sources.data.hits(dataViewer(ctx),{filter,q:q||undefined,page,limit});
    return {summary:board.summary,total:Number.isSafeInteger(board.total)?board.total:null,page,filter,items:board.items};
   }});
 
@@ -434,6 +433,51 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
     `开头：${first}${args.content.trim().length>60?'…':''}`,'定稿的剧本不能直接改，要改先撤回定稿。'].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
+
+add({name:'scripts.tags',kind:'change',title:'剧本：改标签',asker:'owner',card:true,
+ summary:'改一本剧本的题材、受众或自定义标签，谁能改剧本谁就能改，定稿了也能改（标签不是正文）。'
+  +'set 里写了哪一类就把那一类换成写的这些；人改过的那一类系统以后不再猜。每次改动记进标签记录，'
+  +'undo 填记录编号撤回一条（之后又改过就回 conflict），restore 填记录编号恢复到那时。现在的标签和记录用 scripts.read 看。',
+ args:{id:'剧本编号',set:'{genre?:[], audience?:[], custom?:[]}：题材、受众、标签，每类最多 12 个，每个最多 20 字、不带逗号',
+  undo:'要撤回的标签记录编号，和 set、restore 三选一',restore:'要恢复到的标签记录编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const id=found.script.id,title=found.script.title;
+  const chosen=['set','undo','restore'].filter(key=>args[key]!==undefined&&args[key]!==null);
+  if(chosen.length!==1)throw fail('invalid');
+  if(chosen[0]!=='set'){
+   const entry=Number(args[chosen[0]]);
+   const row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
+   if(row===undefined)throw fail('not_found');
+   if(chosen[0]==='undo'&&!row.canUndo)throw fail('conflict');
+   const kind=TAG_KIND_LABELS[row.kind]??row.kind,shown=values=>values.length?values.join('、'):'（空）';
+   const card=chosen[0]==='undo'
+    ?[`撤回剧本标签：${title}`,`${kind}：${shown(row.after)} → ${shown(row.before)}`,'撤回也记进标签记录。']
+    :[`恢复剧本标签：${title}`,`${kind}恢复成：${shown(row.after)}`,'恢复也记进标签记录。'];
+   return {do:'scripts.tags',id,entry,restore:chosen[0]==='restore',card:card.join('\n')};
+  }
+  const asked=typeof args.set==='object'&&!Array.isArray(args.set)?args.set:null;
+  const kinds=asked===null?[]:Object.keys(asked);
+  if(kinds.length===0||kinds.some(kind=>!TAG_KINDS.includes(kind)))throw fail('invalid');
+  const now=scriptTagsOf(ctx.state,id),set={},lines=[];
+  for(const kind of kinds){
+   // The page's own cleaning: the same values, the same refusals, so the card shows what will be stored.
+   let values;
+   try{values=cleanValues(asked[kind]);}catch{throw fail('invalid');}
+   if(values.length>TAG_MAX)throw fail('invalid');
+   const before=now[kind].map(item=>item.value);
+   set[kind]=values;
+   lines.push(`${TAG_KIND_LABELS[kind]}：${before.length?before.join('、'):'（空）'} → ${values.length?values.join('、'):'（空）'}`);
+  }
+  return {do:'scripts.tags',id,set,card:[`改剧本标签：${title}`,...lines,'人改过的这一类，系统以后不再猜；改动记进标签记录，能撤回。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry,restore:plan.restore})};
+  // Several kinds are one change, as the page's form saves them.
+  const done=transaction(ctx.state,()=>Object.fromEntries(Object.entries(plan.set).map(([kind,values])=>[kind,scriptActions.setScriptTags(ctx,{id:plan.id,kind,values})])));
+  return {tags:done};
+ }});
 
 // ---- 任务表 ----
 
@@ -639,6 +683,19 @@ function paramsOf(args){
   else if(typeof value==='boolean')query.set(key,value?'1':'0');
  }
  return query;
+}
+
+/**
+ * The records filters as the records page reads them: a person's name becomes their account id and a department's name
+ * its id. `records.list`, `records.save` and the export stream the desktop saves from all read their filters through
+ * this, so a file holds exactly the rows the ability counted and the page would export.
+ * @param {object} ctx Request context with `names`.
+ * @param {Record<string,unknown>} args The ability's arguments, or the export route's query as an object.
+ * @returns {URLSearchParams} The page's query.
+ */
+export function recordsQuery(ctx,args){
+ const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
+ return paramsOf({...args,person:undefined,account,department:departmentOf(ctx,args.department)});
 }
 
 const same=(value,wanted)=>String(value??'').toLocaleLowerCase()===wanted;

@@ -3875,6 +3875,26 @@ interface ToolOutputMap {
     failure_code?: "windows_only" | "ocr_runtime_unavailable" | "language_unavailable" | "ocr_engine_unavailable" | "frame_extraction_failed";
     next_action?: string;
     next_start_seconds?: number;
+  } | {
+    path: string;
+    source_version: string;
+    duration_seconds: number;
+    text_source: "ocr";
+    interval: {
+      start_seconds: number;
+      end_seconds: number;
+    };
+    scan_status: "preparing";
+    language_requested: "auto" | "zh-Hans-CN" | "zh-Hant-TW" | "en-US";
+    preparation: {
+      state: "queued" | "running";
+      ready_ranges: {
+        start_seconds: number;
+        end_seconds: number;
+      }[];
+      estimated_wait_seconds: number;
+    };
+    notice: string;
   };
   video_source_review: string;
   wait_agent: {

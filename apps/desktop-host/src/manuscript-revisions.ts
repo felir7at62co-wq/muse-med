@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -271,6 +271,10 @@ export class ManuscriptRevisions {
         }
         ledger = ledgerSchema.parse(JSON.parse(await readFile(file, { signal, encoding: 'utf8' })))
       } catch (error) {
+        if (error instanceof SyntaxError || error instanceof z.ZodError) {
+          throw new HarnessError(`返稿记录 ${file} 格式无效，文件未改写。请保留原文件，核实同一工作区的格式有效备份后再恢复。`,
+            'MANUSCRIPT_LEDGER_INVALID', { cause: error })
+        }
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
         ledger = { version: 1, baselines: [], reviews: {} }
       }

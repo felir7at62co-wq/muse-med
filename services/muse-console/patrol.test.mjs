@@ -122,6 +122,13 @@ test('service, memory, disk, oom, login and certificate rules',()=>{
  assert.equal(evaluate(inputs({overview:{...goodOverview(),services:[service('muse-minimal-accounts',{memoryMB:{process:9000}})]}})).tiles.find(t=>t.id==='gateway-memory').state,'warn');
 });
 
+test('the data station backend: red when the console cannot reach it, no tile without one',()=>{
+ assert.equal(tileOf(evaluate(inputs()),'data-station'),undefined);
+ assert.equal(tileOf(evaluate(inputs({dataStation:{ok:true}})),'data-station').state,'ok');
+ const down=evaluate(inputs({dataStation:{ok:false}}));
+ assert.equal(tileOf(down,'data-station').state,'bad');assert.ok(ids(down).includes('p-data-station'));
+});
+
 test('restart within 24 hours warns, also through the collector counter',()=>{
  const recent=goodOverview();recent.services[1]=service('muse-cloud',{since:'11-26 09:00'});
  assert.equal(tileOf(evaluate(inputs({overview:recent})),'services').state,'warn');

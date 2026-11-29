@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
 import {openRecords,summary,list,byAccount,byModel,byProvider,dailySeries,choices} from './records.mjs';
 import {createPrices} from './prices.mjs';
+import {generationsSchema,listJobs,jobTotals,jobChoices} from './generations.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[
  {provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4},
@@ -76,4 +77,32 @@ test('per-account spend, per-route health and filter choices',()=>{
   assert.equal(routes[1].averageMs,5000);
   assert.deepEqual(choices(db,{from:0,to:10_000}),{providers:['deepseek-official','yunying'],models:['gpt-6.1-sol','m1']});
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('listJobs pages image and video jobs by keyset, filters in SQL and counts estimates apart',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-jobs-'));
+ try{
+  const path=join(dir,'export.sqlite'),db=openExport(path);
+  generationsSchema(db);
+  const insert=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,cost_fen,cost_state,started_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  // Two jobs share a start time: the id breaks the tie, so no page repeats or skips one.
+  for(const [id,account,kind,model,status,fen,state,at] of [['a','u1','image','m-img','done',40,'exact',5000],['b','u1','image','m-img','failed',0,'exact',5000],['c','u2','image','m-img2','running',40,'estimated',4000],
+   ['d','u2','video','m-vid','done',null,'unpriced',3000],['e','u1','upscale','m-up','done',100,'estimated',2000],['f','u1','erase','m-er','queued',null,null,1000]])
+   insert.run(id,account,kind,'jubian',model,status,null,fen,state,at,at);
+  db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at','9000')").run();
+  const range={from:0,to:10_000,accountIds:null};
+  const first=listJobs(db,{...range,family:'image',limit:2}),second=listJobs(db,{...range,family:'image',limit:2,before:first.next});
+  assert.deepEqual(first.rows.map(row=>row.id),['b','a']);assert.deepEqual(second.rows.map(row=>row.id),['c']);assert.equal(second.next,null);
+  assert.deepEqual(listJobs(db,{...range,family:'video'}).rows.map(row=>row.id),['d','e','f'],'video holds upscale and erase');
+  assert.deepEqual(listJobs(db,{...range,family:'image',accountIds:['u2']}).rows.map(row=>row.id),['c']);
+  assert.deepEqual(listJobs(db,{...range,family:'image',accountIds:[]}).rows,[]);
+  assert.deepEqual(listJobs(db,{...range,family:'image',status:'failed'}).rows.map(row=>row.id),['b']);
+  assert.deepEqual(listJobs(db,{...range,family:'video',status:'active'}).rows.map(row=>row.id),['f']);
+  assert.deepEqual(listJobs(db,{...range,family:'image',model:'m-img2',provider:'jubian'}).rows.map(row=>row.id),['c']);
+  assert.deepEqual(listJobs(db,{...range,family:'image',from:4500,to:10_000}).rows.map(row=>row.id),['b','a']);
+  assert.deepEqual(jobTotals(db,{...range,family:'image',status:'failed'}),{jobs:3,people:2,failed:1,active:1,fen:80,unpriced:0,estimated:1},'totals ignore the status filter');
+  assert.deepEqual(jobTotals(db,{...range,family:'video'}),{jobs:3,people:2,failed:0,active:1,fen:100,unpriced:2,estimated:1});
+  assert.deepEqual(jobChoices(db,{...range,family:'video',model:'x'}),{providers:['jubian'],models:['m-er','m-up','m-vid']});
+  db.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

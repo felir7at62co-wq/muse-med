@@ -1,0 +1,9 @@
+OCR source: fixture.mp4
+Text source: ocr
+Scan status: complete
+Text status: candidate_text_detected
+Scanned interval: 00:00:00.000 - 00:00:01.000
+Language: zh-Hans-CN
+
+[00:00:00.000 - 00:00:01.000] [content_candidate] 字幕：门已经打开。 d9
+[00:00:00.000 - 00:00:01.000] [content_candidate] The door is open. d9

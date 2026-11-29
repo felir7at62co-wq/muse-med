@@ -273,6 +273,7 @@ export class HitStore {
 
   /**
    * 立即转写: moves a work to the front of the queue, creating a manual job when it has none and re-queuing a failed one.
+   * LEGACY, kept only for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in routes.ts.
    * @throws HitJobError 409 while a worker holds it or once it is published.
    */
   async rush(workId: string, requestedBy: string, input: { qualifiedAt: string | null; priority: number | null }): Promise<TranscriptionJob> {

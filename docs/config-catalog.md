@@ -3014,7 +3014,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:71`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:72`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3181,7 +3181,8 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /**
    * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card. They carry the console's role rule, not a wider one.
+   * person on a card; and `muse_script_hand_in`, which hands a finished script in to the script library after the person
+   * confirms it on a card. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
@@ -6322,7 +6323,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-video-inspect`
 
 - `inject`: `tools` · `fs` · `subprocess` · `attachments` · `sandboxPolicy`
-- `source`: [`packages/perception/tool-video-inspect/src/index.ts:41`](../packages/perception/tool-video-inspect/src/index.ts)
+- `source`: [`packages/perception/tool-video-inspect/src/index.ts:45`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-resolved media executables and inspection bounds. */
@@ -6400,6 +6401,31 @@ export interface Config {
   slotStaleMs: number
   /** How long a caller keeps its place in the queue after its wait ended, in milliseconds; zero keeps none. */
   slotTicketMs: number
+  /**
+   * Absolute Host directory keeping OCR preprocessing by content key, shared by every Session and every copy of the same
+   * bytes. Omitted disables preprocessing and `drama_prep`; `video_ocr` then decodes and recognizes in each call.
+   */
+  prepDirectory?: string
+  /** Most simultaneous background preparations; a separate CPU budget from the inspection slots. */
+  prepPoolSize: number
+  /** Estimated seconds of one episode's preparation, used for wait estimates until three have finished. */
+  prepAssumedSeconds: number
+  /** Longest a `video_ocr` call waits for its own range to be prepared before answering with what is ready. */
+  prepWaitMs: number
+  /** How many episodes past the one a caller last read `drama_prep` prepares in advance. */
+  prepLookaheadEpisodes: number
+  /** Free bytes the store's disk must keep; read-ahead pauses below it, while waiting callers are still served. */
+  prepMinFreeBytes: number
+  /**
+   * Largest total size of the store directory, in bytes; zero means no limit. A write that would pass it is not made:
+   * stored recognition text is never deleted to make room, the source's preparation and the read-ahead pause, and
+   * `video_ocr` recognizes the rest in the call.
+   */
+  prepMaxBytes: number
+  /** Largest single episode file `drama_prep` accepts, in bytes; zero accepts any size. */
+  prepDramaMaxBytes: number
+  /** Largest combined size of one `drama_prep` directory's episodes, in bytes; zero accepts any total. */
+  prepDramaTotalBytes: number
   /** Deadline of one probe or extraction command, in milliseconds. */
   commandTimeoutMs: number
   /** Process termination grace, in milliseconds. */

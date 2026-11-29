@@ -7,10 +7,17 @@ import type { FsVersion } from '@deepseek-ai/dsh-fs'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Config } from './index.ts'
 import * as Media from './media.ts'
+import { PREP_WAITING_PRIORITY } from './prep-scheduler.ts'
+import type { VideoPrep } from './prep.ts'
+import type { DramaReadAhead } from './drama-prep.ts'
 
-/** Shared ownership used by all video inspection operations. */
+/**
+ * Call ownership shared by every video tool. `track` owns a whole call for cancellation and plugin removal; `capacity`
+ * holds one shared media slot only around work that decodes or recognizes in this call.
+ */
 export interface OcrRuntime {
-  run<T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+  track<T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+  capacity<T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T>
 }
 
 type OcrLanguage = 'auto' | 'zh-Hans-CN' | 'zh-Hant-TW' | 'en-US'
@@ -60,11 +67,17 @@ export interface OcrSegment {
   evidence_frame_ids: string[]
 }
 
-interface BridgeFrame {
+/** One frame the recognizer answered. */
+export interface BridgeFrame {
+  /** Identity of the frame it was sent as. */
   id: string
+  /** Source time it was sent with and echoes back. */
   timestamp_seconds: number
+  /** Recognized image width. */
   image_width: number
+  /** Recognized image height. */
   image_height: number
+  /** Recognized lines. */
   lines: RawOcrLine[]
 }
 
@@ -81,10 +94,17 @@ interface BridgeFailure {
 
 type BridgeResult = BridgeSuccess | BridgeFailure
 
-interface ExtractedFrame {
+/** One decoded source frame waiting for recognition. */
+export interface ExtractedFrame {
+  /** Identity used to match the recognizer's answer to this frame. */
   id: string
+  /** Source presentation timestamp of the decoded frame. */
+  pts: number
+  /** Caller-visible sample time. */
   requested_seconds: number
+  /** Actual decoded source time, used to verify the recognizer's answer. */
   timestamp_seconds: number
+  /** Encoded JPEG bytes of the decoded frame. */
   bytes: Uint8Array
 }
 
@@ -133,10 +153,35 @@ export interface VideoOcrResult {
   merged_text_path: string
   language_requested: OcrLanguage
   language_used?: string
-  failure_code?: OcrEvidence['failure_code']
+  failure_code?: NonNullable<OcrEvidence['failure_code']>
   /** Recovery guidance when no planned frame could be extracted. */
   next_action?: string
   next_start_seconds?: number
+}
+
+/**
+ * Answer for a source whose OCR is still being prepared in the background. No OCR ran for this call and no evidence
+ * file was written; the ready intervals can be requested at once.
+ */
+export interface VideoOcrPreparing {
+  path: string
+  source_version: FsVersion
+  duration_seconds: number
+  text_source: 'ocr'
+  /** Interval this call would have scanned. */
+  interval: { start_seconds: number; end_seconds: number }
+  scan_status: 'preparing'
+  language_requested: OcrLanguage
+  preparation: {
+    /** Whether the source waits for a background run or is being prepared now. */
+    state: 'queued' | 'running'
+    /** Source intervals at the default spacing that a call can read now. */
+    ready_ranges: { start_seconds: number; end_seconds: number }[]
+    /** Whole seconds until the whole source is expected to be ready. */
+    estimated_wait_seconds: number
+  }
+  /** One sentence telling the model what is ready, how long the rest takes and what to do meanwhile. */
+  notice: string
 }
 
 const rangeSchema = { type: 'object', additionalProperties: false, properties: {
@@ -150,7 +195,7 @@ const segmentSchema = { type: 'object', additionalProperties: false, properties:
   evidence_frame_count: { type: 'integer', required: true },
 } } as const
 
-const outputSchema = { type: 'object', additionalProperties: false, properties: {
+const evidenceSchema = { type: 'object', additionalProperties: false, properties: {
   path: { type: 'string', required: true }, source_version: { type: 'string', required: true },
   duration_seconds: { type: 'number', required: true }, text_source: { type: 'string', const: 'ocr', required: true },
   interval: { ...rangeSchema, required: true },
@@ -176,6 +221,22 @@ const outputSchema = { type: 'object', additionalProperties: false, properties: 
   next_action: { type: 'string' },
   next_start_seconds: { type: 'number' },
 } } as const
+
+const preparingSchema = { type: 'object', additionalProperties: false, properties: {
+  path: { type: 'string', required: true }, source_version: { type: 'string', required: true },
+  duration_seconds: { type: 'number', required: true }, text_source: { type: 'string', const: 'ocr', required: true },
+  interval: { ...rangeSchema, required: true },
+  scan_status: { type: 'string', const: 'preparing', required: true },
+  language_requested: { type: 'string', enum: ['auto', 'zh-Hans-CN', 'zh-Hant-TW', 'en-US'], required: true },
+  preparation: { type: 'object', additionalProperties: false, required: true, properties: {
+    state: { type: 'string', enum: ['queued', 'running'], required: true },
+    ready_ranges: { type: 'array', items: rangeSchema, required: true },
+    estimated_wait_seconds: { type: 'integer', required: true },
+  } },
+  notice: { type: 'string', required: true },
+} } as const
+
+const outputSchema = { oneOf: [evidenceSchema, preparingSchema] } as const
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -392,7 +453,38 @@ export function ocrBridgeHostPath(moduleUrl = import.meta.url, engine: Config['o
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
 }
 
-class OcrTimestampOriginError extends Error {}
+/**
+ * The executable that runs the configured OCR bridge: the RapidOCR interpreter or Windows PowerShell.
+ * @param config - Validated OCR engine settings.
+ * @returns Configured executable name or path, before resolution.
+ */
+export function ocrBridgeExecutable(config: Config): string {
+  return config.ocrEngine === 'rapidocr' ? config.ocrPythonPath : config.powershellPath
+}
+
+/**
+ * Pair the recognizer's answers with the decoded frames they name. An answer for a frame that was not sent, a second
+ * answer for one frame, or one recognized at another source time is not evidence for that frame and is dropped.
+ * @param sent - Decoded frames sent to the recognizer.
+ * @param answers - The recognizer's answers.
+ * @returns Each answered frame with its answer, in answer order, and the sent frames left unanswered.
+ */
+export function matchRecognitions(sent: readonly ExtractedFrame[], answers: readonly BridgeFrame[]): {
+  matched: { frame: ExtractedFrame; answer: BridgeFrame }[]
+  unanswered: ExtractedFrame[]
+} {
+  const byId = new Map(sent.map(frame => [frame.id, frame])), matched: { frame: ExtractedFrame; answer: BridgeFrame }[] = []
+  for (const answer of answers) {
+    const frame = byId.get(answer.id)
+    if (frame === undefined || Math.abs(frame.timestamp_seconds - answer.timestamp_seconds) > 0.001) continue
+    matched.push({ frame, answer })
+    byId.delete(answer.id)
+  }
+  return { matched, unanswered: [...byId.values()] }
+}
+
+/** A source whose timeline does not start at zero; OCR evidence cannot share the review's time basis. */
+export class OcrTimestampOriginError extends Error {}
 
 function printedSeconds(text: unknown): number {
   const match = typeof text === 'string' ? /^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/iu.exec(text) : null
@@ -464,66 +556,132 @@ function verifyBatchTimestamps(diagnostic: string, sourceTimeBase: OcrTimeBase,
   return byPts
 }
 
-async function extractBatch(ctx: Context, config: Config, source: string, ffmpeg: string,
+/** One probed source frame and the time it is displayed from. */
+interface SourceFrame {
+  /** Source presentation timestamp in the stream's time base. */
+  pts: number
+  /** Display start in source seconds, at FFprobe's printed precision. */
+  time: number
+  /** Display duration from frame or packet metadata, when the source reports one. */
+  duration?: number
+}
+
+/** One requested sample time and the source frame displayed there. */
+interface SelectedSample {
+  /** Source frame displayed at the requested time. */
+  frame: SourceFrame
+  /** Caller-visible sample time. */
+  requested: number
+}
+
+/**
+ * Probe every source frame in one interval with the validated zero-origin clock.
+ * @param ctx - Same-world subprocess runtime.
+ * @param config - Validated OCR limits.
+ * @param source - Verified process-local video path.
+ * @param policy - Initiating Session's filesystem policy.
+ * @param signal - Cancels the probe.
+ * @param fromSeconds - Interval start; FFprobe seeks to the containing keyframe.
+ * @param toSeconds - Exclusive interval end.
+ * @returns Ordered source frames and the stream time base both sides were checked against.
+ */
+async function readSourceFrames(ctx: Context, config: Config, source: string,
+  policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal, fromSeconds: number, toSeconds: number,
+): Promise<{ frames: SourceFrame[]; timeBase: OcrTimeBase }> {
+  const ffprobe = await ctx.subprocess.resolveExecutable(config.ffprobePath, undefined, signal)
+  const probe = await Media.runMedia(ctx, [ffprobe, '-v', 'error', '-protocol_whitelist', 'file,pipe',
+    '-select_streams', 'v:0', '-read_intervals', `${fromSeconds}%${toSeconds}`,
+    '-show_entries', 'format=start_time:stream=start_time,time_base:frame=best_effort_timestamp,best_effort_timestamp_time,duration_time,pkt_duration_time', '-of', 'json', source],
+  policy, signal, { timeoutMs: config.ocrCommandTimeoutMs, graceMs: config.graceMs, maxBytes: config.maxOcrBatchImageBytes })
+  const parsed: unknown = JSON.parse(Buffer.from(probe.bytes).toString('utf8'))
+  if (!parsed || typeof parsed !== 'object' || !('frames' in parsed) || !Array.isArray(parsed.frames)
+    || !('streams' in parsed) || !Array.isArray(parsed.streams) || parsed.streams.length !== 1) {
+    throw Error('OCR frame probe did not return source timestamps')
+  }
+  const stream: unknown = parsed.streams[0]
+  const format: unknown = 'format' in parsed ? parsed.format : undefined
+  if (!stream || typeof stream !== 'object' || !('start_time' in stream) || Number(stream.start_time) !== 0
+    || !format || typeof format !== 'object' || !('start_time' in format) || Number(format.start_time) !== 0) {
+    throw new OcrTimestampOriginError('OCR暂不支持非零或未知起点的视频时间轴；请保留原片并使用零起点副本重新审看。')
+  }
+  const timeBase = ocrTimeBase('time_base' in stream ? stream.time_base : undefined)
+  const frames: SourceFrame[] = []
+  const seenPts = new Set<number>(), rawFrames: readonly unknown[] = parsed.frames
+  for (const row of rawFrames) {
+    if (!row || typeof row !== 'object' || !('best_effort_timestamp' in row) || !('best_effort_timestamp_time' in row)) {
+      throw Error('OCR frame probe omitted a source timestamp')
+    }
+    const pts = Number(row.best_effort_timestamp), time = printedSeconds(row.best_effort_timestamp_time)
+    const previous = frames.at(-1)
+    if (!Number.isSafeInteger(pts) || seenPts.has(pts) || !Number.isFinite(time) || time < 0
+      || (previous !== undefined && time <= previous.time)) {
+      throw Error('OCR source timestamps are invalid or unordered')
+    }
+    if (time !== fixedTimestamp(sourcePtsSeconds(pts, timeBase), 6)) {
+      throw Error('OCR source timestamp text does not match its PTS and time base')
+    }
+    const rawDuration = 'duration_time' in row ? row.duration_time : 'pkt_duration_time' in row ? row.pkt_duration_time : undefined
+    const duration = Number(rawDuration)
+    frames.push({ pts, time, ...(Number.isFinite(duration) && duration > 0 ? { duration } : {}) })
+    seenPts.add(pts)
+  }
+  return { frames, timeBase }
+}
+
+/**
+ * Map each sample time to the source frame displayed there.
+ * @param frames - Ordered source frames covering the samples and the frame after them.
+ * @param start - First sample time in source seconds.
+ * @param count - Number of samples.
+ * @param interval - Seconds between samples.
+ * @returns One selection per sample, or undefined when a sample has no displayed source frame.
+ */
+function selectSampleFrames(frames: readonly SourceFrame[], start: number, count: number, interval: number): SelectedSample[] | undefined {
+  const selected: SelectedSample[] = []
+  // Sample times increase, so one forward walk finds every containing frame.
+  let position = 0
+  for (let index = 0; index < count; index += 1) {
+    const requested = start + index * interval, requestedUs = Math.round(requested * 1_000_000)
+    while (position + 1 < frames.length && Math.round((frames[position + 1] as SourceFrame).time * 1_000_000) <= requestedUs) position += 1
+    const frame = frames[position], next = frames[position + 1]
+    const displayEnd = next?.time ?? (frame?.duration === undefined ? undefined : frame.time + frame.duration)
+    if (!frame || Math.round(frame.time * 1_000_000) > requestedUs || displayEnd === undefined
+      || Math.round(displayEnd * 1_000_000) <= requestedUs) return undefined
+    selected.push({ frame, requested })
+  }
+  return selected
+}
+
+/**
+ * Probe the frames around one batch of samples, select the frame displayed at each sample and decode those frames.
+ * @param ctx - Same-world subprocess runtime.
+ * @param config - Validated OCR limits.
+ * @param source - Verified process-local video path.
+ * @param ffmpeg - Resolved media executable.
+ * @param policy - Initiating Session's filesystem policy.
+ * @param signal - Cancels probing and decoding.
+ * @param start - First sample time in source seconds.
+ * @param count - Number of samples.
+ * @param interval - Seconds between samples.
+ * @param sourceDuration - Probed source duration bounding every probe window.
+ * @returns One encoded image per sample, in request order; a missing image ends the list.
+ */
+export async function extractOcrBatch(ctx: Context, config: Config, source: string, ffmpeg: string,
   policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal, start: number, count: number,
   interval: number, sourceDuration: number): Promise<ExtractedFrame[]> {
   // Probe the frames surrounding the sampling windows before selecting visible frames.
   const startUs = Math.round(start * 1_000_000), endUs = Math.round((start + count * interval) * 1_000_000)
-  const ffprobe = await ctx.subprocess.resolveExecutable(config.ffprobePath, undefined, signal)
   // One sampling window reaches past the last requested time at any frame rate above 1/interval; the loop below widens it otherwise.
   let probeEnd = Math.min(sourceDuration, start + count * interval)
   let probeStartUs = startUs
-  let sourceFrames: { pts: number; time: number; duration?: number }[] = []
-  let sourceTimeBase: OcrTimeBase
-  let selected: { frame: (typeof sourceFrames)[number]; requested: number }[] = []
+  let probed: { frames: SourceFrame[]; timeBase: OcrTimeBase }
+  let selected: SelectedSample[]
   for (;;) {
-    const probe = await Media.runMedia(ctx, [ffprobe, '-v', 'error', '-protocol_whitelist', 'file,pipe',
-      '-select_streams', 'v:0', '-read_intervals', `${probeStartUs / 1_000_000}%${probeEnd}`,
-      '-show_entries', 'format=start_time:stream=start_time,time_base:frame=best_effort_timestamp,best_effort_timestamp_time,duration_time,pkt_duration_time', '-of', 'json', source],
-    policy, signal, { timeoutMs: config.ocrCommandTimeoutMs, graceMs: config.graceMs, maxBytes: config.maxOcrBatchImageBytes })
-    const parsed: unknown = JSON.parse(Buffer.from(probe.bytes).toString('utf8'))
-    if (!parsed || typeof parsed !== 'object' || !('frames' in parsed) || !Array.isArray(parsed.frames)
-      || !('streams' in parsed) || !Array.isArray(parsed.streams) || parsed.streams.length !== 1) {
-      throw Error('OCR frame probe did not return source timestamps')
-    }
-    const stream: unknown = parsed.streams[0]
-    const format: unknown = 'format' in parsed ? parsed.format : undefined
-    if (!stream || typeof stream !== 'object' || !('start_time' in stream) || Number(stream.start_time) !== 0
-      || !format || typeof format !== 'object' || !('start_time' in format) || Number(format.start_time) !== 0) {
-      throw new OcrTimestampOriginError('OCR暂不支持非零或未知起点的视频时间轴；请保留原片并使用零起点副本重新审看。')
-    }
-    sourceTimeBase = ocrTimeBase('time_base' in stream ? stream.time_base : undefined)
-    sourceFrames = []
-    const seenPts = new Set<number>(), rawFrames: readonly unknown[] = parsed.frames
-    for (const row of rawFrames) {
-      if (!row || typeof row !== 'object' || !('best_effort_timestamp' in row) || !('best_effort_timestamp_time' in row)) {
-        throw Error('OCR frame probe omitted a source timestamp')
-      }
-      const pts = Number(row.best_effort_timestamp), time = printedSeconds(row.best_effort_timestamp_time)
-      const previous = sourceFrames.at(-1)
-      if (!Number.isSafeInteger(pts) || seenPts.has(pts) || !Number.isFinite(time) || time < 0
-        || (previous !== undefined && time <= previous.time)) {
-        throw Error('OCR source timestamps are invalid or unordered')
-      }
-      if (time !== fixedTimestamp(sourcePtsSeconds(pts, sourceTimeBase), 6)) {
-        throw Error('OCR source timestamp text does not match its PTS and time base')
-      }
-      const rawDuration = 'duration_time' in row ? row.duration_time : 'pkt_duration_time' in row ? row.pkt_duration_time : undefined
-      const duration = Number(rawDuration)
-      sourceFrames.push({ pts, time, ...(Number.isFinite(duration) && duration > 0 ? { duration } : {}) })
-      seenPts.add(pts)
-    }
+    probed = await readSourceFrames(ctx, config, source, policy, signal, probeStartUs / 1_000_000, probeEnd)
     const lastRequest = start + (count - 1) * interval
-    if ((sourceFrames.at(-1)?.time ?? -1) > lastRequest || probeEnd >= sourceDuration || probeStartUs !== startUs) {
-      const candidates = Array.from({ length: count }, (_, index) => {
-        const requestedUs = Math.round((start + index * interval) * 1_000_000)
-        const position = sourceFrames.findLastIndex(frame => Math.round(frame.time * 1_000_000) <= requestedUs)
-        const frame = sourceFrames[position], next = sourceFrames[position + 1]
-        const displayEnd = next?.time ?? (frame?.duration === undefined ? undefined : frame.time + frame.duration)
-        return !frame || displayEnd === undefined || Math.round(displayEnd * 1_000_000) <= requestedUs
-          ? undefined : { frame, requested: start + index * interval }
-      })
-      if (candidates.every(item => item !== undefined)) { selected = candidates; break }
+    if ((probed.frames.at(-1)?.time ?? -1) > lastRequest || probeEnd >= sourceDuration || probeStartUs !== startUs) {
+      const candidates = selectSampleFrames(probed.frames, start, count, interval)
+      if (candidates !== undefined) { selected = candidates; break }
       if (probeStartUs === 0) throw Error('OCR source has no frame covering a requested sample')
       probeStartUs = 0
       continue
@@ -540,25 +698,53 @@ async function extractBatch(ctx: Context, config: Config, source: string, ffmpeg
     '-f', 'image2pipe', 'pipe:1'], policy, signal, { timeoutMs: config.ocrCommandTimeoutMs,
     graceMs: config.graceMs, maxBytes: config.maxOcrBatchImageBytes, maxDiagnosticBytes: config.maxOcrDiagnosticBytes })
   const images = splitMjpeg(output.bytes)
-  const byPts = verifyBatchTimestamps(output.diagnostic, sourceTimeBase, unique, images)
-  const frames: ExtractedFrame[] = []
+  const byPts = verifyBatchTimestamps(output.diagnostic, probed.timeBase, unique, images)
+  const extracted: ExtractedFrame[] = []
   for (const item of selected) {
     const bytes = byPts.get(item.frame.pts)
     if (bytes === undefined) break
-    frames.push({ id: `frame-${randomUUID()}`, requested_seconds: item.requested, timestamp_seconds: item.frame.time, bytes })
+    extracted.push({ id: `frame-${randomUUID()}`, pts: item.frame.pts, requested_seconds: item.requested,
+      timestamp_seconds: item.frame.time, bytes })
   }
-  return frames
+  return extracted
+}
+
+/** One encoded image sent to the recognizer. */
+export interface BridgeInput {
+  /** Identity the recognizer echoes back on its answer. */
+  id: string
+  /** Source time reported to the recognizer and echoed back. */
+  timestamp_seconds: number
+  /** Encoded image bytes. */
+  bytes: Uint8Array
 }
 
 /** One OCR recognizer for a whole `video_ocr` call; RapidOCR stays loaded between batches. */
-interface BridgeRunner {
-  run(language: OcrLanguage, frames: ExtractedFrame[]): Promise<BridgeResult>
+export interface BridgeRunner {
+  /**
+   * Recognize one encoded batch.
+   * @param language - Requested recognition language.
+   * @param frames - Encoded frames in source order.
+   * @returns The bridge's validated result.
+   */
+  run(language: OcrLanguage, frames: BridgeInput[]): Promise<BridgeResult>
+  /** Close the recognizer and await its process. */
   close(): Promise<void>
 }
 
-function openBridge(ctx: Context, config: Config, policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal,
+/**
+ * Start the configured local recognizer for one operation.
+ * @param ctx - Host context owning subprocess, filesystem and sandbox services.
+ * @param config - Validated OCR engine and bridge limits.
+ * @param policy - Calling Session's execution policy.
+ * @param signal - Cancels the recognizer process.
+ * @param executable - Resolved interpreter or PowerShell executable.
+ * @param script - Resolved bridge script inside the execution world.
+ * @returns The recognizer, which stays loaded until closed.
+ */
+export function openBridge(ctx: Context, config: Config, policy: ReturnType<Context['sandboxPolicy']['resolve']>, signal: AbortSignal,
   executable: string, script: string): BridgeRunner {
-  const request = (language: OcrLanguage, frames: ExtractedFrame[]): string => {
+  const request = (language: OcrLanguage, frames: BridgeInput[]): string => {
     const stdin = JSON.stringify({ language, ...(config.ocrEngine === 'rapidocr' ? { cpu_threads: config.ocrCpuThreads } : {}),
       frames: frames.map(frame => ({ id: frame.id, timestamp_seconds: frame.timestamp_seconds,
         image_base64: Buffer.from(frame.bytes).toString('base64') })) })
@@ -595,7 +781,7 @@ function textStatus(scanStatus: ScanStatus, frames: RawOcrFrame[], segments: Ocr
 
 /** Text recognized in still images by the configured local engine. */
 export type StillOcrResult =
-  | { status: 'ok' | 'partial'; language_used?: string; lines: Map<string, string[]> }
+  | { status: 'ok' | 'partial'; language_used: string; lines: Map<string, string[]> }
   | { status: 'unavailable'; failure_code: NonNullable<OcrEvidence['failure_code']> }
 
 /**
@@ -615,13 +801,14 @@ export async function recognizeStillImages(ctx: Context, config: Config, policy:
   if (script === undefined) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
   let executable: string
   try {
-    executable = await ctx.subprocess.resolveExecutable(config.ocrEngine === 'rapidocr' ? config.ocrPythonPath : config.powershellPath, undefined, signal)
+    executable = await ctx.subprocess.resolveExecutable(ocrBridgeExecutable(config), undefined, signal)
   } catch {
     signal.throwIfAborted()
     return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
   }
   const lines = new Map<string, string[]>()
-  let languageUsed: string | undefined, failed = false
+  // A successful bridge answer always names the language it recognized, and only those answers record lines.
+  let languageUsed = '', failed = false
   const bridge = openBridge(ctx, config, policy, signal, executable, script)
   try {
     for (let offset = 0; offset < images.length; offset += config.ocrBatchFrames) {
@@ -648,23 +835,50 @@ export async function recognizeStillImages(ctx: Context, config: Config, policy:
   } finally {
     await bridge.close()
   }
-  if (lines.size === 0 && images.length > 0) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
-  return { status: failed || lines.size < images.length ? 'partial' : 'ok', lines,
-    ...languageUsed === undefined ? {} : { language_used: languageUsed } }
+  if (lines.size === 0) return { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' }
+  return { status: failed || lines.size < images.length ? 'partial' : 'ok', lines, language_used: languageUsed }
+}
+
+/** Recognized frames and failures of one call, from prepared recognitions or from live extraction. */
+interface OcrOutcome {
+  frames: RawOcrFrame[]
+  failed: number[]
+  languageUsed: string | undefined
+  failureCode: OcrEvidence['failure_code']
+}
+
+/**
+ * Model-facing sentence for a source whose OCR is not ready yet.
+ * @param progress - Ready intervals and estimated wait of the preparation.
+ * @returns Chinese guidance naming what is ready, the expected wait and what to do meanwhile.
+ */
+export function preparingNotice(progress: VideoOcrPreparing['preparation']): string {
+  const ready = progress.ready_ranges.length === 0 ? '还没有已好的区间'
+    : `已好的区间：${progress.ready_ranges.map(range => `${range.start_seconds}–${range.end_seconds} 秒`).join('、')}`
+  const wait = progress.estimated_wait_seconds < 90 ? `约 ${progress.estimated_wait_seconds} 秒`
+    : `约 ${Math.round(progress.estimated_wait_seconds / 60)} 分钟`
+  return `这个视频的字幕识别正在后台准备，已排到最前；${ready}；全部完成预计还要${wait}。`
+    + '已好的区间现在就能用 video_ocr 读取；其余部分先做别的集或别的步骤，过后再调用这一段。不要连续重试等待，也不要在 bash 里另跑 FFmpeg 或 OCR。'
 }
 
 /** Register local OCR without adding any cloud or ASR fallback path.
  * @param ctx - Host context owning tool, filesystem, subprocess and sandbox services.
  * @param config - Validated video inspection and OCR deployment limits.
- * @param runtime - Shared operation lifecycle and concurrency owner.
+ * @param runtime - Call ownership; only live extraction and recognition hold a media slot.
+ * @param prep - Preprocessing store of this registration; undefined when the deployment configures none.
+ * @param dramas - Drama read-ahead whose window a call moves forward; undefined without `drama_prep`.
  */
-export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime): void {
+export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime, prep: VideoPrep | undefined,
+  dramas: DramaReadAhead | undefined): void {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'video_ocr',
     description: 'Recognize visible text from bounded, timestamped samples of a local video with the configured offline OCR engine. '
       + 'Returns raw evidence JSON, merged text, source timestamps and explicit scan coverage. '
       + 'A partial or failed scan is indeterminate, never proof that the video has no subtitles. '
-      + 'Persistent text remains a content candidate; visual persistence does not identify watermarks or non-narrative text. This tool never invokes audio transcription.',
+      + 'Persistent text remains a content candidate; visual persistence does not identify watermarks or non-narrative text. This tool never invokes audio transcription.'
+      + (prep === undefined ? '' : ' Videos are prepared in the background. When this video is not ready yet, the result has scan_status=preparing '
+        + 'with the ready ranges and an estimated wait instead of evidence files: use the ready ranges or other work first and call again later; '
+        + 'never run FFmpeg or OCR in a shell instead.'),
     parameters: {
       file_path: { type: 'string', required: true, description: 'Local video path in the current Session filesystem.' },
       start_seconds: { type: 'number', description: 'Inclusive source range start; default 0.' },
@@ -678,13 +892,15 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
       schema: outputSchema,
       preserveBodyMeta: true,
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      presentationMeta: (_args, value) => ({ path: value.path, rawJsonPath: value.raw_json_path,
-        rawJsonSha256: value.raw_json_sha256, sourceVersion: value.source_version,
-        mergedTextPath: value.merged_text_path, scanStatus: value.scan_status, textStatus: value.text_status }),
+      presentationMeta: (_args, value) => value.scan_status === 'preparing'
+        ? { path: value.path, sourceVersion: value.source_version, scanStatus: value.scan_status }
+        : { path: value.path, rawJsonPath: value.raw_json_path,
+          rawJsonSha256: value.raw_json_sha256, sourceVersion: value.source_version,
+          mergedTextPath: value.merged_text_path, scanStatus: value.scan_status, textStatus: value.text_status },
     },
     presentCall: args => ({ card: 'generic', title: 'video_ocr', kind: 'read', locations: [{ path: args.file_path }] }),
     isConcurrencySafe: () => true,
-    execute: (args, exec) => runtime.run(exec, async (signal) => {
+    execute: (args, exec) => runtime.track(exec, async (signal): Promise<VideoOcrResult | VideoOcrPreparing> => {
       const policy = ctx.sandboxPolicy.resolve(exec.agent ? { session: exec.agent.session } : {})
       const target = await ctx.fs.resolve(args.file_path, { cwd: policy.workspaceRoot, signal })
       const info = await ctx.fs.stat(target, signal)
@@ -717,94 +933,33 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
       if (await ctx.fs.stat(rawTarget, signal) !== undefined || await ctx.fs.stat(textTarget, signal) !== undefined) {
         throw Error('OCR output paths must not already exist')
       }
-      const frames: RawOcrFrame[] = [], failed: number[] = []
-      let languageUsed: string | undefined, failureCode: OcrEvidence['failure_code']
-      if (config.ocrEngine === 'windows-native' && platform() !== 'win32') {
-        failed.push(...planned)
-        failureCode = 'windows_only'
-      } else {
-        const scriptHostPath = ocrBridgeHostPath(import.meta.url, config.ocrEngine)
-        const script = ctx.fs.processPathFromHostPath(scriptHostPath)
-        if (script === undefined) {
-          failed.push(...planned)
-          failureCode = 'ocr_runtime_unavailable'
-        } else {
-          let ffmpeg: string | undefined, executable: string | undefined
-          try {
-            ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
-            executable = await ctx.subprocess.resolveExecutable(config.ocrEngine === 'rapidocr' ? config.ocrPythonPath : config.powershellPath, undefined, signal)
-          } catch {
-            signal.throwIfAborted()
-            failureCode = 'ocr_runtime_unavailable'
+      const language = args.language ?? config.ocrLanguage
+      let outcome: OcrOutcome | undefined
+      dramas?.touch(target)
+      // Prepared recognitions exist only for the deployment's default language, on an engine that can run here.
+      if (prep !== undefined && language === config.ocrLanguage && (config.ocrEngine !== 'windows-native' || platform() === 'win32')) {
+        const prepSource = { target, info, metadata, policy }
+        const key = await prep.key(prepSource, signal)
+        const read = () => prep.cached(key, start, planned.length, interval)
+        let cached = await read()
+        if (cached === undefined && prep.covers(start, planned.length, interval, metadata.duration_seconds)) {
+          prep.request(key, prepSource, PREP_WAITING_PRIORITY)
+          const waited = await prep.await(key, read, signal)
+          if (waited.kind === 'timeout') {
+            const preparation = await prep.progress(key, metadata.duration_seconds)
+            return { path: target.displayPath, source_version: info.version, duration_seconds: metadata.duration_seconds,
+              text_source: 'ocr', interval: { start_seconds: start, end_seconds: boundedEnd }, scan_status: 'preparing',
+              language_requested: language, preparation, notice: preparingNotice(preparation) }
           }
-          if (!ffmpeg || !executable) failed.push(...planned)
-          else {
-            const language = args.language ?? config.ocrLanguage
-            const bridge = openBridge(ctx, config, policy, signal, executable, script)
-            // Frames of the next batch are extracted while the recognizer works on this batch; each is still read in batch order.
-            const prefetchStop = new AbortController(), prefetchSignal = AbortSignal.any([signal, prefetchStop.signal])
-            const extractAt = (offset: number) => extractBatch(ctx, config, source, ffmpeg, policy, prefetchSignal,
-              start + offset * interval, Math.min(config.ocrBatchFrames, planned.length - offset), interval, metadata.duration_seconds)
-              .then(extracted => ({ extracted }), (error: unknown) => ({ error }))
-            let ahead = extractAt(0)
-            let extractedAnyFrame = false
-            try {
-              for (let offset = 0; offset < planned.length; offset += config.ocrBatchFrames) {
-                const batchPlan = planned.slice(offset, offset + config.ocrBatchFrames)
-                const batch = await ahead
-                if (offset + config.ocrBatchFrames < planned.length) ahead = extractAt(offset + config.ocrBatchFrames)
-                if ('error' in batch) {
-                  signal.throwIfAborted()
-                  if (batch.error instanceof OcrTimestampOriginError) throw batch.error
-                  failed.push(...batchPlan)
-                  continue
-                }
-                const extracted = batch.extracted
-                const missing = batchPlan.slice(extracted.length)
-                failed.push(...missing)
-                if (extracted.length === 0) continue
-                extractedAnyFrame = true
-                let result: BridgeResult
-                try {
-                  result = await bridge.run(language, extracted)
-                }
-                catch {
-                  signal.throwIfAborted()
-                  failed.push(...extracted.map(frame => frame.requested_seconds))
-                  failureCode = 'ocr_runtime_unavailable'
-                  failed.push(...planned.slice(offset + batchPlan.length))
-                  break
-                }
-                if (!result.ok) {
-                  failed.push(...extracted.map(frame => frame.requested_seconds))
-                  if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
-                    failureCode = result.code
-                    failed.push(...planned.slice(offset + batchPlan.length))
-                    break
-                  } else failureCode = 'ocr_runtime_unavailable'
-                  continue
-                }
-                languageUsed = result.language_used
-                const byId = new Map(extracted.map(frame => [frame.id, frame]))
-                for (const frame of result.frames) {
-                  const extractedFrame = byId.get(frame.id)
-                  if (!extractedFrame || Math.abs(extractedFrame.timestamp_seconds - frame.timestamp_seconds) > 0.001) continue
-                  frames.push({ id: frame.id, requested_seconds: extractedFrame.requested_seconds,
-                    timestamp_seconds: frame.timestamp_seconds, image_width: frame.image_width, image_height: frame.image_height,
-                    lines: frame.lines })
-                  byId.delete(frame.id)
-                }
-                failed.push(...Array.from(byId.values(), frame => frame.requested_seconds))
-              }
-            } finally {
-              prefetchStop.abort()
-              await ahead
-              await bridge.close()
-            }
-            if (planned.length > 0 && !extractedAnyFrame && failureCode === undefined) failureCode = 'frame_extraction_failed'
-          }
+          if (waited.kind === 'cached') cached = waited.cached
         }
+        if (cached !== undefined) outcome = { frames: cached.frames, failed: [], languageUsed: cached.languageUsed, failureCode: undefined }
       }
+      // A request outside the default grid or language, or one whose preparation failed, decodes and recognizes in this call.
+      outcome ??= config.ocrEngine === 'windows-native' && platform() !== 'win32'
+        ? { frames: [], failed: [...planned], languageUsed: undefined, failureCode: 'windows_only' }
+        : await runtime.capacity(exec, signal, media => recognizeLive(media))
+      const { frames, failed, languageUsed, failureCode } = outcome
       frames.sort((left, right) => left.requested_seconds - right.requested_seconds)
       const truncated = boundedEnd < requestedEnd
       const scanStatus: ScanStatus = frames.length === 0 ? 'failed' : failed.length || truncated ? 'partial' : 'complete'
@@ -818,7 +973,7 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
         unscanned_ranges: truncated ? [{ start_seconds: boundedEnd, end_seconds: requestedEnd, reason: 'deployment_limit' }] : [],
         failed_timestamps_seconds: failed.sort((left, right) => left - right) }
       const evidence: OcrEvidence = { schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2', path: target.displayPath, source_version: info.version,
-        duration_seconds: metadata.duration_seconds, text_source: 'ocr', language_requested: args.language ?? config.ocrLanguage,
+        duration_seconds: metadata.duration_seconds, text_source: 'ocr', language_requested: language,
         ...languageUsed === undefined ? {} : { language_used: languageUsed }, interval: { start_seconds: start, end_seconds: boundedEnd },
         scan_status: scanStatus, text_status: status, coverage, frames, segments,
         ...failureCode === undefined ? {} : { failure_code: failureCode } }
@@ -843,6 +998,80 @@ export function applyVideoOcr(ctx: Context, config: Config, runtime: OcrRuntime)
         ...failureCode === undefined ? {} : { failure_code: failureCode },
         ...failureCode === 'frame_extraction_failed' ? { next_action: FRAME_EXTRACTION_NEXT_ACTION } : {},
         ...boundedEnd < requestedEnd ? { next_start_seconds: boundedEnd } : {} }
+
+      async function recognizeLive(media: AbortSignal): Promise<OcrOutcome> {
+        const frames: RawOcrFrame[] = [], failed: number[] = []
+        let languageUsed: string | undefined, failureCode: OcrEvidence['failure_code']
+        const script = ctx.fs.processPathFromHostPath(ocrBridgeHostPath(import.meta.url, config.ocrEngine))
+        if (script === undefined) return { frames, failed: [...planned], languageUsed, failureCode: 'ocr_runtime_unavailable' }
+        let ffmpeg: string, executable: string
+        try {
+          ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, media)
+          executable = await ctx.subprocess.resolveExecutable(ocrBridgeExecutable(config), undefined, media)
+        } catch {
+          media.throwIfAborted()
+          return { frames, failed: [...planned], languageUsed, failureCode: 'ocr_runtime_unavailable' }
+        }
+        const bridge = openBridge(ctx, config, policy, media, executable, script)
+        // Frames of the next batch are extracted while the recognizer works on this batch; each is still read in batch order.
+        const prefetchStop = new AbortController(), prefetchSignal = AbortSignal.any([media, prefetchStop.signal])
+        const extractAt = (offset: number) => extractOcrBatch(ctx, config, source, ffmpeg, policy, prefetchSignal,
+          start + offset * interval, Math.min(config.ocrBatchFrames, planned.length - offset), interval, metadata.duration_seconds)
+          .then(extracted => ({ extracted }), (error: unknown) => ({ error }))
+        let ahead = extractAt(0)
+        let extractedAnyFrame = false
+        try {
+          for (let offset = 0; offset < planned.length; offset += config.ocrBatchFrames) {
+            const batchPlan = planned.slice(offset, offset + config.ocrBatchFrames)
+            const batch = await ahead
+            if (offset + config.ocrBatchFrames < planned.length) ahead = extractAt(offset + config.ocrBatchFrames)
+            if ('error' in batch) {
+              media.throwIfAborted()
+              if (batch.error instanceof OcrTimestampOriginError) throw batch.error
+              failed.push(...batchPlan)
+              continue
+            }
+            const extracted = batch.extracted
+            const missing = batchPlan.slice(extracted.length)
+            failed.push(...missing)
+            if (extracted.length === 0) continue
+            extractedAnyFrame = true
+            let result: BridgeResult
+            try {
+              result = await bridge.run(language, extracted)
+            }
+            catch {
+              media.throwIfAborted()
+              failed.push(...extracted.map(frame => frame.requested_seconds))
+              failureCode = 'ocr_runtime_unavailable'
+              failed.push(...planned.slice(offset + batchPlan.length))
+              break
+            }
+            if (!result.ok) {
+              failed.push(...extracted.map(frame => frame.requested_seconds))
+              if (result.code === 'language_unavailable' || result.code === 'ocr_engine_unavailable') {
+                failureCode = result.code
+                failed.push(...planned.slice(offset + batchPlan.length))
+                break
+              } else failureCode = 'ocr_runtime_unavailable'
+              continue
+            }
+            languageUsed = result.language_used
+            const { matched, unanswered } = matchRecognitions(extracted, result.frames)
+            for (const { frame, answer } of matched) {
+              frames.push({ id: answer.id, requested_seconds: frame.requested_seconds, timestamp_seconds: answer.timestamp_seconds,
+                image_width: answer.image_width, image_height: answer.image_height, lines: answer.lines })
+            }
+            failed.push(...unanswered.map(frame => frame.requested_seconds))
+          }
+        } finally {
+          prefetchStop.abort()
+          await ahead
+          await bridge.close()
+        }
+        if (planned.length > 0 && !extractedAnyFrame && failureCode === undefined) failureCode = 'frame_extraction_failed'
+        return { frames, failed, languageUsed, failureCode }
+      }
     }),
   })), 'video-inspect: local OCR')
 }

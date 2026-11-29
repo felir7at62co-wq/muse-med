@@ -69,7 +69,9 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 用户提出下载请求后，`muse_feedback_download` 根据反馈收据编号和附件索引（0–2）保存一份已有附件。意见箱按现有权限核验读取资格。工作区策略允许时，工具以生成的文件名将最多 2 MiB 保存到调用会话当前的本地工作目录。工具保留已有文件，并返回相对于该目录的路径、字节数和媒体类型。下载的附件应作为不可信的证据处理。
 
-Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。聊天软件里发来的那一轮能看这个账号本来就看得见的，但什么都不改（`museSpend.whoAsked`）。改动的每一步都过这张卡：本人亲手打的字、Bot 发起的、定时任务发起的，都先问卡再执行。定时任务本来可以在主人账号上免卡，但定时任务的记录里还没有「谁建的」这个字段，聊天 Bot 建的那条会借同一个口子免卡，所以现在一律走卡——没人看着就点不了，等于不改；等字段到位再只放宽到主人本人经 Muse 建的。别的账号的定时任务直接拒绝，连预演都不做；借这台 Muse 的别人、群组里别人发起的、子代理开的会话什么都不看、什么都不改；只有本人能批准的那种，人不在就拒绝。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`invalid`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
+Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_change` 通过管理台的 Muse 接口（`adminConsolePath` + `/muse`）以 `X-Muse-Account-Token` 带上本机保存的账号登录。这两个工具本身不带权限：管理台问账号网关这是谁，再按它自己页面的角色规则决定，所以 Agent 看到的、能改的跟它的人在网页上完全一样。`do: "abilities"` 用白话列出这个账号在管理台能做的一切，做不了的写原因；别的名字就是其中一项能力，参数放 `args`。读的工具不改任何东西；改的工具先让管理台预演（卡片文字由管理台写），经 DS Bot 的 `museSpend.ask` 在本人卡片上问（任何权限模式都问），本人点了才用一次性口令执行那一份预演，中间被别人改过就拒绝，不覆盖。聊天软件里发来的那一轮能看这个账号本来就看得见的，但什么都不改（`museSpend.whoAsked`）。改动都过这张卡：本人亲手打的字、Bot 发起的、定时任务发起的，都先问卡再执行，只有一种例外：主人账号上，记录写明是本人在 Muse 里亲手建的定时任务（在自己的对话里说的、在设置里填的、或者由这样一条定时任务建的）没人看着，照预演直接做（`own-schedule`）。DS Bot 在每条定时任务建好或被改时记下是谁做的；Bot 或聊天软件建的、改过它内容的、记录里没写的，都走卡——没人看着就点不了，等于不改。别的账号的定时任务直接拒绝，连预演都不做；借这台 Muse 的别人、群组里别人发起的、子代理开的会话什么都不看、什么都不改；只有本人能批准的那种，人不在就拒绝。经这里做的意见改动带 `x-muse-via: muse` 交给网关，处理历史里记「经 Muse」，这个头不给任何权限。回包带管理台自己的失败码（`conflict`、`forbidden`、`not-found`、`invalid`、`rate-limited`、`sign-in-required`）和一句下一步，永远不会带登录令牌。
+
+同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签，只有本人说定稿才写 `final`。交之前经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数；聊天软件发来的、借这台 Muse 的别人、没人能点卡的地方都不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
 
 ### 账号授权的网页搜索
 
@@ -169,7 +171,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 | `excludedProviderIds` | `[]` | 从目录排除的精确账号提供方 ID，须符合网关的小写标识语法；不影响个人适配器。 |
 | `hiddenProviderIds` | `[]` | 保持注册且可解析、但从模型选择器和新选定的账号默认模型中隐藏的精确账号提供方 ID，`visibleModels` 指定的模型除外。已保存的默认模型、Session 或 Bot 若指向被隐藏提供方上的模型，仍保留该模型及其路线；客户端只列出模型 ID，所有账号路线统一以中性显示名 `Muse` 注册。ID 须符合网关的小写标识语法；不影响个人适配器。 |
 | `visibleModels` | `[]` | 隐藏的账号提供方中仍可选择的精确 `{ providerId, modelId }` 组合。已排除的提供方和模型仍被排除；不影响其他提供方和个人适配器。 |
-| `modelRefreshMs` | 60,000 | 模型目录刷新间隔毫秒数，可设为 10,000 至 3,600,000。 |
+| `modelRefreshMs` | 60,000 | 模型目录刷新间隔毫秒数，可设为 10,000 至 3,600,000。网关对目录请求回 401 后，同一份已保存登录不再发目录请求，直到重新登录换掉它。 |
 | `accountHome` | 当前 DSH 主目录 | 存放本产品账号会话文件的绝对目录。 |
 | `accountPinFile` | 未设置 | 可选，文件的绝对路径，内容为本主机唯一接受的账号 ID（16 位小写十六进制）。其他账号的密码登录和飞书登录以 `account-not-allowed` 拒绝；桌面连接建立前先向网关确认已保存登录的账号，属于其他账号的登录会被删除。文件缺失或格式不对时一律拒绝。每次登录和连接都重新读取该文件。 |
 | `requestTimeoutMs` | 15,000 | 账号网关请求的超时毫秒数，可设为 1,000 至 120,000。 |
@@ -226,7 +228,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
-| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动。 |
+| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，本人在卡片上确认后把写好的剧本交进剧本库。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |

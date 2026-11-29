@@ -10,7 +10,8 @@ import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmen
 export const KINDS=[{id:'language',label:'语言',color:'var(--k-language)'},{id:'image',label:'图片',color:'var(--k-image)'},{id:'video',label:'视频',color:'var(--k-video)'}];
 
 /** Classes these bodies add to the console stylesheet. */
-export const USAGE_CSS=`.stk{display:flex;flex-direction:column-reverse;gap:2px;width:72%;max-width:22px;border-radius:4px 4px 0 0;overflow:hidden}.stk i{display:block;width:100%}
+export const USAGE_CSS=`details.pl>summary{list-style:none;cursor:pointer}details.pl>summary::-webkit-details-marker{display:none}details.pl>summary:hover{background:var(--hover)}details.pl>summary .rline b::before{content:'▸';display:inline-block;width:14px;color:var(--ink2);transition:transform .15s}details.pl[open]>summary .rline b::before{transform:rotate(90deg)}details.pl.g{margin-left:14px}details.pl.g>.line{margin-left:14px}details.pl>summary .rline b{font-weight:600}details.pl.g>summary .rline b{font-weight:500}
+.stk{display:flex;flex-direction:column-reverse;gap:2px;width:72%;max-width:22px;border-radius:4px 4px 0 0;overflow:hidden}.stk i{display:block;width:100%}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}.leg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);white-space:nowrap}
 .kbar{display:flex;gap:2px;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.kbar i{display:block;height:100%}
 a.line,a.who{text-decoration:none;color:inherit}
@@ -77,15 +78,26 @@ const tokenBar=(tokens,lead)=>`<span class="kbar"><i style="background:${CHAT.co
  * @param {{base:string,range:string,ranges:object[],kind:string,totals:object,series:object[],people:object[],models:object[],mediaConnected:boolean,coverage:string|null,exportedAt:number|null,personHref:(id:string)=>string}} data Prepared figures: chat in tokens, paid generation in fen.
  * @returns {string} Page body.
  */
-export function usageBody({base,range,ranges,kind,totals,series,people,models,mediaConnected,coverage,exportedAt,personHref}){
+export function usageBody({base,range,ranges,kind,totals,series,people,tree=[],models,mediaConnected,coverage,exportedAt,personHref}){
  const link=changes=>base+'/usage?'+new URLSearchParams({range,kind,...changes});
  const showKinds=kind==='all'?KINDS.map(item=>item.id):[kind];
  const media=value=>mediaConnected?value:'还没接上';
  const stat=(item,value,sub)=>`<div class="stat"><span class="sl"><span class="sw" style="background:${item.color}"></span>${item.label}</span><span class="sv">${value}</span><span class="sl">${sub}</span></div>`;
  const byTokens=kind==='language',lead=byTokens?people[0]?.tokens||0:people[0]?.totalFen||0;
- const personLines=people.slice(0,30).map(item=>`<a class="line" href="${escape(personHref(item.account))}"><span class="av" style="background:${tint(item.account)}" aria-hidden="true">${escape(initial(item.name))}</span>
-<span class="rbody">${nameAndDepartment(item.name,item.department)}${byTokens?tokenBar(item.tokens,lead):splitBar(item.split,lead)}</span>
-<span class="rnum"><b>${byTokens?escape(tokenText(item.tokens)):atLeast(item.totalFen,item.unpriced)}</b><span>${byTokens?number(item.calls)+' 次':escape(tokenText(item.tokens))+' tokens'}</span></span></a>`);
+ const personLine=item=>`<a class="line" href="${escape(personHref(item.account))}"><span class="av" style="background:${tint(item.account)}" aria-hidden="true">${escape(initial(item.name))}</span>
+<span class="rbody"><span class="rline"><b>${escape(item.name)}</b></span>${byTokens?tokenBar(item.tokens,lead):splitBar(item.split,lead)}</span>
+<span class="rnum"><b>${byTokens?escape(tokenText(item.tokens)):atLeast(item.totalFen,item.unpriced)}</b><span>${byTokens?number(item.calls)+' 次':escape(tokenText(item.tokens))+' tokens'}</span></span></a>`;
+ // 部门 → 组 → 人: a department opens to its groups, a group lists its people; bars share one scale per level.
+ const byAccount=new Map(people.map(item=>[item.account,item]));
+ const levelLead=list=>Math.max(0,...list.map(item=>byTokens?item.total.tokens:item.total.totalFen));
+ const sumLine=(name,total,scale,sub)=>`<span class="rbody"><span class="rline"><b>${escape(name)}</b><span>${number(total.people)} 人${sub?' · '+sub:''}</span></span>${byTokens?tokenBar(total.tokens,scale):splitBar(total.split,scale)}</span>
+<span class="rnum"><b>${byTokens?escape(tokenText(total.tokens)):atLeast(total.totalFen,total.unpriced)}</b><span>${byTokens?number(total.calls)+' 次':escape(tokenText(total.tokens))+' tokens'}</span></span>`;
+ const deptScale=levelLead(tree);
+ const placeLines=tree.map(department=>{
+  const groupScale=levelLead(department.groups);
+  return `<details class="pl"${tree.length===1?' open':''}><summary class="line">${sumLine(department.name,department.total,deptScale,number(department.groups.length)+' 组')}</summary>
+${department.groups.map(group=>`<details class="pl g" open><summary class="line">${sumLine(group.name,group.total,groupScale,'')}</summary>${group.people.map(id=>byAccount.get(id)).filter(Boolean).map(personLine).join('')}</details>`).join('')}</details>`;
+ });
  const fenLead=Math.max(0,...models.map(item=>item.fen??0)),tokenLead=Math.max(0,...models.map(item=>item.tokens??0));
  const modelLines=models.slice(0,30).map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="line"><span class="leg" style="width:52px"><span class="sw" style="background:${k.color}"></span>${k.label}</span>
 <span class="rbody"><span class="rline"><b class="mono" style="color:var(--ink)">${escape(item.model)}</b><span>${escape(item.provider)}${item.unpriced?' · 未定价':''}</span></span><span class="kbar"><i style="background:${k.color};width:${chat?(tokenLead?(100*item.tokens/tokenLead).toFixed(1):0):(fenLead?(100*item.fen/fenLead).toFixed(1):0)}%"></i></span></span>
@@ -95,7 +107,7 @@ ${seg([{id:'all',label:'全部'},...KINDS].map(item=>({label:item.label,on:item.
 <div class="stats"><div class="stat"><span class="sl">生成花费</span><span class="sv big">${media(atLeast(totals.totalFen,totals.unpriced))}</span>${coverage?`<span class="sl">${escape(coverage)}</span>`:''}</div>
 ${stat(CHAT,escape(tokenText(totals.tokens.input+totals.tokens.output))+' <small class="sl">tokens</small>',number(totals.chatCalls)+' 次'+cacheShare(totals.tokens))}${stat(KINDS[1],media(fen(totals.imageFen)),mediaConnected?number(totals.images)+' 张':'')}${stat(KINDS[2],media(fen(totals.videoFen)),mediaConnected?number(totals.videos)+' 条':'')}</div>
 ${dayCharts(series,showKinds,{title:'每天'})}
-<div class="two-col"><div class="card"><div class="bh"><b>按人</b></div><div class="rows">${personLines.length?personLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
+<div class="two-col"><div class="card"><div class="bh"><b>按部门</b></div><div class="rows">${placeLines.length?placeLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
 <div class="card"><div class="bh"><b>按模型</b></div><div class="rows">${modelLines.length?modelLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div></div>
 <p class="note">${escape(time(exportedAt))}</p>`;
 }
@@ -170,7 +182,7 @@ ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row
  const noticeRows=notices.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.recipients.map(nameOf).join('、'))} · ${item.state==='pending'?'待发（飞书出口还没接）':item.state==='sent'?'已发':'没发出去'}</span></div>`);
  const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.actor?nameOf(item.actor):'系统')}</span></div>`);
  const stale=stopListAgeMs!==null&&stopListAgeMs>600_000,stopped=counts.stop+counts.unset;
- return `<div class="head"><h1>用量管理</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
+ return `<div class="head"><h1>额度</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本月生成花费 · 今天 ${fen(today.totalFen)}</span><span class="sv big">${(month.unpriced?'至少 ':'')+fen(month.totalFen)}</span></div>
 <div class="stat"><span class="sl">分给各组</span><span class="sv">${fen(poolsFen)}</span></div>
@@ -208,7 +220,7 @@ export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpr
 ${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>用量管理</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>`}
+ return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>`}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本组额度</span><span class="sv big">${poolFen===null?'没分':fen(poolFen)}</span></div><div class="stat"><span class="sl">已分</span><span class="sv">${fen(givenFen)}</span></div>
 <div class="stat"><span class="sl">${free<0?'超出':'未分'}</span><span class="sv${free<0?' bad':''}">${fen(Math.abs(free))}</span></div><div class="stat"><span class="sl">本月已用</span><span class="sv">${(unpriced?'至少 ':'')+fen(usedFen)}</span></div></div>

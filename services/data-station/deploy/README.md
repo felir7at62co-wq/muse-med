@@ -22,7 +22,7 @@
 
 用自有 Node 运行包内 `scripts/setup-novel-runtime.mjs --python /usr/bin/python3`，在应用私有 `.data/novel-runtime` 创建环境并安装固定的 Python 依赖；不修改系统 Python 包。核对 Linux CA 后再设置可选的 CA 文件，保持 TLS 验证。服务只监听 `127.0.0.1:19617`，不开放新公网端口。
 
-审查并安装 `muse-data-web.service`，先使用 `systemd-analyze verify` 检查目标系统支持的选项。它只启动、停止和重启数据站，限制为 2 GiB 内存、200% CPU，并给停止请求六十秒等待任务取消和数据库关闭。`ProtectHome` 阻止读取用户家目录，`ProtectSystem=strict` 只开放实际 `app/.data` 与私有临时目录；日志有独立标识及速率限制。
+审查并安装 `muse-data-web.service`，先使用 `systemd-analyze verify` 检查目标系统支持的选项。它只启动、停止和重启数据站，限制为 6 GiB 内存（与线上一致）、V8 堆 4.5 GiB（`--max-old-space-size=4608`，PGlite 的 WebAssembly 内存在堆外、同一进程里）、200% CPU，并给停止请求六十秒等待任务取消和数据库关闭。`ProtectHome` 阻止读取用户家目录，`ProtectSystem=strict` 只开放实际 `app/.data` 与私有临时目录；日志有独立标识及速率限制。
 
 ## 独立身份与路径
 

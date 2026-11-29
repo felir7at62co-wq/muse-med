@@ -1,6 +1,7 @@
 /** Record the shipped console tools against one deterministic console answer. */
 import assert from 'node:assert/strict'
 import { mountMuseConsoleTools } from '../../../packages/host/muse-account/src/console-tools.ts'
+import { mountMuseScriptHandIn } from '../../../packages/host/muse-account/src/script-hand-in.ts'
 
 /** Loader name for the console-tools recording fixture. */
 export const name = 'snapshot-bot-console-tools'
@@ -42,6 +43,7 @@ export function apply(ctx) {
     prepare: async (name) => ({ state: 'prepared', token: 'plan-1', ability: name, card, expiresInMs: 600_000 }),
     commit: async (token) => ({ state: 'done', at: 0, ability: 'scripts.claim', result: { token, claim: { account: 'u0', name: '主理人' } } }),
     recordsCsv: async () => ({ body: null }),
+    handIn: async () => ({ id: 1, version: 1, created: true, kind: 'refine', parent: null }),
     dispose: () => {},
   }
   // Who asked is DS Bot's answer; the driver below hands each call the message the Muse page would have.
@@ -54,6 +56,8 @@ export function apply(ctx) {
     },
   })
   mountMuseConsoleTools(ctx, client)
+  // The hand-in tool ships with the same option; the recording pins what the model is offered.
+  mountMuseScriptHandIn(ctx, client)
 
   const owner = () => ({
     agent: { id: 'a', session: { id: 'a', header: {},

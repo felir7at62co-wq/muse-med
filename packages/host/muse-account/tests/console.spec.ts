@@ -136,3 +136,21 @@ it('refuses a reply that simply is not JSON, without hanging', async () => {
   const { client } = await fixture(() => new Response('not json', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }))
   await expect(client.abilities()).rejects.toMatchObject({ code: 'invalid-response' })
 })
+
+it('hands a script in to the library at the scripts route, as JSON with the account token', async () => {
+  const stored = { version: 2, at: 3, script: { id: 41, version: 1, created: true, kind: 'refine', parent: { scriptId: 7, version: 2, inferred: false }, claimed: false } }
+  const { client, fetcher } = await fixture(() => json(stored, 201))
+  const body = { title: '剧名', kind: 'refine' as const, episodes: [{ order: 1, content: '第一集' }], parent: { scriptId: 7, version: 2 } }
+  await expect(client.handIn(body)).resolves.toEqual(stored.script)
+  const [url, init] = fetcher.mock.calls[0] ?? []
+  expect(urlOf(url)).toBe(`${origin}/console/api/scripts`)
+  expect(init?.method).toBe('POST')
+  expect(new Headers(init?.headers).get('x-muse-account-token')).toBe(token)
+  expect(new Headers(init?.headers).get('content-type')).toBe('application/json')
+  expect(JSON.parse(bodyOf(init))).toEqual(body)
+  // The library's field refusals are the person's to change; its 409s keep their own code.
+  const bad = await fixture(() => json({ error: 'invalid_episodes' }, 400))
+  await expect(bad.client.handIn(body)).rejects.toMatchObject({ code: 'invalid', reason: 'invalid_episodes' })
+  const locked = await fixture(() => json({ error: 'final_locked' }, 409))
+  await expect(locked.client.handIn(body)).rejects.toMatchObject({ code: 'conflict', reason: 'final_locked' })
+})

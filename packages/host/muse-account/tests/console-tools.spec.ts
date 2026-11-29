@@ -98,7 +98,7 @@ it('reads a shared ability from a chat app turn', async () => {
 })
 
 it('lets the person, this account and a chat app read; only someone else gets nothing', async () => {
-  for (const who of ['owner', 'account', 'chat'] as const) {
+  for (const who of ['owner', 'own-schedule', 'account', 'chat'] as const) {
     const { ctx } = await setup({ who })
     expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
   }
@@ -145,10 +145,10 @@ it('refuses a change from a chat app turn or someone else, before preparing anyt
   }
 })
 
-it('a schedule\'s change goes to the card, never ahead of it, because no schedule says who made it', async () => {
-  // The owner allowed their own schedule to change what a card would ask, but a schedule's source does not record who
-  // made it, and one a chat Bot made must never change the console unasked. Until it does, every schedule asks the card:
-  // where nobody answers, nothing changes; where the owner answers, the change is made.
+it('a schedule nobody recorded the person making goes to the card, never ahead of it', async () => {
+  // `account` is a schedule a Bot or a chat app made or changed, or one with no maker on record: one a chat Bot made must
+  // never change the console unasked, so it asks the card. Where nobody answers, nothing changes; where the owner
+  // answers, the change is made.
   const asking = await setup({ who: 'account', role: 'owner' })
   expect(text(await run(asking.ctx, 'muse_console_change', { do: 'feedback.handle' }))).toContain('done')
   expect(asking.ask).toHaveBeenCalledTimes(1)
@@ -159,9 +159,18 @@ it('a schedule\'s change goes to the card, never ahead of it, because no schedul
   expect(unanswered.client.commit).not.toHaveBeenCalled()
 })
 
+it('a schedule the owner made themselves in Muse changes without a card, and says what it did', async () => {
+  const { ctx, client, ask } = await setup({ who: 'own-schedule', role: 'owner' })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('done')
+  expect(outcome).toContain('主人本人在 Muse 里建的定时任务')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledWith('plan-1')
+})
+
 it('changes nothing when another account\'s schedule asks, and prepares nothing either', async () => {
-  for (const role of ['admin', 'lead', 'member'] as const) {
-    const { ctx, client, ask } = await setup({ who: 'account', role })
+  for (const [role, who] of (['admin', 'lead', 'member'] as const).flatMap(role => [[role, 'account'], [role, 'own-schedule']] as const)) {
+    const { ctx, client, ask } = await setup({ who, role })
     const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
     expect(outcome).toContain('refused')
     expect(outcome).toContain('只有主人账号的定时任务')
@@ -195,13 +204,16 @@ it('sends no change when the console refuses a stale version, and says to read i
 })
 
 it('refuses a change only the person may approve when the owner\'s schedule asks', async () => {
-  const { ctx, client } = await setup({ who: 'account', role: 'owner' })
-  client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',
-    card: '把额度调到 ¥2,000', expiresInMs: 600_000, ownerOnly: true } as never)
-  const outcome = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person' }))
-  expect(outcome).toContain('refused')
-  expect(outcome).toContain('审批卡')
-  expect(client.commit).not.toHaveBeenCalled()
+  for (const who of ['account', 'own-schedule'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',
+      card: '把额度调到 ¥2,000', expiresInMs: 600_000, ownerOnly: true } as never)
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person' }))
+    expect(outcome).toContain('refused')
+    expect(outcome).toContain('审批卡')
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
 })
 
 it('refuses a change where DS Bot cannot say who asked', async () => {

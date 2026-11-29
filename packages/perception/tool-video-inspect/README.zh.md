@@ -68,6 +68,12 @@ kind: "package-reference"
 {"file_path":"source/episode-01.mp4","start_seconds":0,"end_seconds":120,"frame_interval_seconds":0.5,"language":"zh-Hans-CN","raw_json_path":"transcript/raw/episode-01-ocr.json","merged_text_path":"transcript/raw/episode-01-ocr.txt"}
 ```
 
+配置了 `prepDirectory` 时，本注册还会在调用方之前准备好字幕识别，使用一个由全部 Session 共享的 Host 级存储。内容键按字节认定同一份内容，与路径无关：文件大小、头尾各 4 MiB 的 SHA-256、探测时长，以及一个处理版本——它把每个影响存储识别结果的部署取值、随包桥接脚本的解码 FFmpeg 构建一并散列。准备过程重放模型在默认间隔下会做的整片 `video_ocr` 调用：从 0 开始，按每次返回的 `next_start_seconds` 续扫；每个默认网格采样时刻存下现场抽取所选的源帧和该帧的识别结果。识别按源帧保存，因此改用其他采样间隔、范围或语言的调用仍在本次调用中解码和识别。全部采样都已存好的 `video_ocr` 调用返回与现场调用相同的帧、文字行、合并片段和文本，只是帧 ID 与产物路径新生成，且不占用看视频的名额。尚未存好的调用会让这一集插到后台工作之前，并最多等待 `prepWaitMs`；仍未就绪时返回 `scan_status=preparing`，附已好的区间、排队状态、预计等待和一句明说，而不是报错，也不写证据文件。只有整部片子都在默认网格覆盖之内时调用才请求预处理；其他范围、间隔或语言在调用中解码。预处理与看视频各用各的名额：`prepPoolSize`（默认 2）限制同时进行的预处理数，不占看视频的名额，等待中的调用所属那一集排在后台工作之前。`prepDirectory` 是没有默认值的绝对 Host 目录；不配置就不做预处理，也不注册 `drama_prep`。插件加载时创建这个目录，并写入再删除一个探针文件以证明可写；建不出来或写不进去时加载即报错，不拖到第一次写入。加载时不检查剩余空间：每次预取在可用空间低于 `prepMinFreeBytes`（10 GiB）时暂停。`prepMaxBytes`（默认 8 GiB，0 表示不限）限制这个目录的总大小。会让总量超限的写入直接不存：已存的识别结果一条不删，日志里说明，这一集的准备停在 `paused`，这次 `video_ocr` 调用当场识别其余采样；绝不为腾地方删除识别文字。两个短剧预设把它放在 `<DSH_HOME>/perception/video-prep`，`MUSE_VIDEO_PREP_DIR` 指向别处时以它为准；云端部署把这个变量设为 `/opt/muse/cloud/state/video-prep`，设为空则关闭预处理。目录、上限和其余取值全部来自部署配置。每条记录以内容摘要命名的目录原子替换，另一内容键或另一处理版本的记录读作不存在。`prepAssumedSeconds`（120）在三次运行完成前估算排队集的等待，之后取最近运行的中位数。卸载插件会中止并等待每次正在进行的预处理；每次解码或识别仍沿用普通命令截止时间与结束宽限。
+
+注册了完整审看时，同一存储还保存每个源的完整审看扫描，每次准备都先存扫描再做字幕识别。存下的扫描就是 `scan` 现场找到的候选帧表，用同样的 FFmpeg 处理和设置得出：每帧的编号、时间、原因和切点的解码位置，归在一个扫描处理版本下，版本哈希了扫描灵敏度设置（`reviewAnalysisFps`、`reviewChangeThreshold`、`reviewCheckpointSeconds`、`reviewChunkSeconds`、`sceneThreshold`、`scenePaddingSeconds`）。源已有扫描记录时，`scan` 返回与现场扫描相同的帧，不占媒体名额、不解码；候选数超过当前 `reviewMaxFrames` 或探测时长不同的记录按不存在处理。没有记录时，`scan` 把这个源排到后台工作之前，最多等 `prepWaitMs`；仍没好就返回一个空结果，说明里写预计等待时间，已保存的审看记录不变。后台扫描失败会记日志，由这次调用当场扫描并自己报告失败；存储没有空间时本次准备暂停，调用同样当场扫描。`scan` 也会像 `video_ocr` 一样推动该集所属剧的预取窗口。
+
+`drama_prep` 接收一个原片目录，按文件名中的集号自然排序准备各集：第 1 集先做，其余按顺序，最多比 `video_ocr` 已读到的最大集号多 `prepLookaheadEpisodes`（12）集。它只列这一层、不递归，文件规则与 `video_ocr` 相同，所以会话能读到的工作区之外目录同样可用。只有文件系统报告为普通文件的项才算：名字像剧集、但路径本身是软链接、FIFO、设备或 socket 的项列在 `skipped` 里并写明原因，绝不解码；列表之后还会不跟随链接地再查一次，因为路径可能已被换掉。`prepDramaMaxBytes`（4 GiB）与 `prepDramaTotalBytes`（64 GiB）分别限制单集和整个目录的体积；超过上限的一集记为跳过并写明原因，不让整个调用失败。目录里名字像视频的项全部被跳过时，返回 `episode_count: 0` 和逐条原因。对同一目录再调一次返回每集状态（`waiting`、`queued`、`running`、`ready`、`paused`、`failed`）、已达到的预取集号、预取是否因存储所在盘可用空间低于 `prepMinFreeBytes`（10 GiB）而暂停（`paused_for_disk`），以及是否因存储达到 `prepMaxBytes` 而暂停（`paused_for_capacity`，原因写明已存的识别保留、其余在调用时识别）；等待中的调用所属那一集照常准备。本工具不调用模型，也不发起任何付费请求。
+
 `scan_status` 区分 `complete`、`partial` 和 `failed`。只有该次调用的全部计划采样都处理成功时才可能返回 `text_status=no_text_detected`，但抽样 OCR 仍不能证明视频绝对没有字幕。`next_start_seconds`、未扫描范围和失败时间点会明确暴露覆盖缺口。计划采样的画面全部未能提取时，结果返回 `failure_code=frame_extraction_failed` 和 `next_action`，原始证据保留错误码，合并文本也会显示同样的排查办法。指定的 Windows 语言缺失、解码失败或超时保持 `indeterminate`；本工具没有 ASR 回退能力，也不能授权或计费云端请求。部署可配置语言、采样间隔边界、范围/帧数/批次限制、图片与 JSON 字节限制、超时和文字重复判定阈值。识别进程失败会停止后续批次，不重复启动不可用的引擎。运行时不会安装识别引擎、模型或语言包。包默认 `ocrEngine=windows-native` 使用 Windows 已安装的识别器；`ocrEngine=rapidocr` 使用 `ocrPythonPath` 和固定的 CPU 模型，可在 Windows、macOS、Linux 运行，线程由 `ocrCpuThreads` 配置（默认 2）。Muse 桌面端从内置解释器启用 RapidOCR；其中英文模型接受 `auto`、`zh-Hans-CN`、`en-US`，`zh-Hant-TW` 明确失败，不静默换引擎。运行环境或模型缺失也明确失败。只有另有明确覆盖本素材、用途和扣费的授权时，调用方才可沿现有 ASR 计费与收据流程继续；OCR 失败不会授权新的付费调用，也不能把 ASR 来源写成 OCR。
 
 `strategy=scene_dialogue` 在实际 FFmpeg 镜头切换的前后选帧；`transcript_path` 指向同一完整视频的 `audio_transcribe` JSON 时，也取发声片段中点。说话人编号用于区分识别任务中的声音，不能直接当作人物姓名。调用方必须使用相同完整视频的转写，时间范围校验本身不能确认这种关联。`sampling_plan.selected` 解释本次返回的观察点，`sampling_plan.deferred` 列出未查看的时间点。选中的发声观察点保留原始 ASR 的 `start`、`end`、可选 `speaker_id`、受限 `text` 预览及 `text_truncated`；选中时间重合的片段分别保留；待查看点只返回时间与原因，完整语音文本仍在原始 ASR JSON，帮助按发声时段核对画面，不推断人物姓名或声线一致性；后续通过 `timestamps_seconds` 分批复看，并在行动或人物归属不明处缩小区间。切镜检测可能漏掉渐变转场。
@@ -120,7 +126,7 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-video-inspect) 记录参数。完整观察结果分别提供跟进状态与证据覆盖；关闭结果停止建议下一批，保留实际缺口。结果追加精简元数据、清单路径、采样区间、适用时的下一区间，以及前置源时间码的真实图片块。结果明确写出“These are sampled frames, not continuous viewing. Audio has not been transcribed.” 通用持久工具卡展示调用及元数据。可选参数 `contact_sheet` 说明每格是一帧、计为已查看，单帧可用 `revisit` 获取；网格结果在每个 `VIDEO_FRAME_GRID` 标记后展示网格页，标记列出各格帧 ID。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-video-inspect) 记录参数。完整观察结果分别提供跟进状态与证据覆盖；关闭结果停止建议下一批，保留实际缺口。结果追加精简元数据、清单路径、采样区间、适用时的下一区间，以及前置源时间码的真实图片块。结果明确写出“These are sampled frames, not continuous viewing. Audio has not been transcribed.” 通用持久工具卡展示调用及元数据。配置了预处理时，源仍在准备中的 `scan` 不返回帧，只给一句写明预计等待时间的说明，让模型先做别的集、语音识别或字幕识别，过后再扫描，不连续重试，也不在 bash 里另跑 FFmpeg。可选参数 `contact_sheet` 说明每格是一帧、计为已查看，单帧可用 `revisit` 获取；网格结果在每个 `VIDEO_FRAME_GRID` 标记后展示网格页，标记列出各格帧 ID。
 
 #### Token 影响
 
@@ -134,7 +140,7 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 
 #### 模型看到什么
 
-模型只收到精简且带来源标记的摘要：源版本、请求与实际扫描区间、扫描和文字状态、覆盖计数与范围、数量受限的片段预览，以及完整原始 JSON 和合并 TXT 路径。完整词框和所有片段保留在文件中，不膨胀每次工具结果。本工具不会把 OCR 与 ASR 来源混合。
+模型只收到精简且带来源标记的摘要：源版本、请求与实际扫描区间、扫描和文字状态、覆盖计数与范围、数量受限的片段预览，以及完整原始 JSON 和合并 TXT 路径。完整词框和所有片段保留在文件中，不膨胀每次工具结果。本工具不会把 OCR 与 ASR 来源混合。配置预处理后，尚未准备好的区间返回 `scan_status=preparing`，附已好的区间、预计等待和一句说明，不给证据路径；工具说明要求模型先用已好的区间或做别的步骤、过后再调用，而不是重试或在 shell 里另跑 FFmpeg 或 OCR。
 
 #### Token 影响
 
@@ -142,7 +148,21 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 
 #### KV Cache 影响
 
-结果追加，不改写之前的消息。固定参数定义会改变可复用请求前缀；只有调用方主动读取证据文件时，其内容才进入上下文。
+结果追加，不改写之前的消息。固定参数定义会改变可复用请求前缀；只有调用方主动读取证据文件时，其内容才进入上下文。`preparing` 结果不含图片或证据路径，只增加一段有界文本，不增加图片输入。
+
+### `drama_prep` 工具
+
+#### 模型看到什么
+
+注册目录的状态：显示路径、已准备的集数、已达到的预取集号、是否因磁盘压力暂停预取、每集的文件名、从 1 开始的集号与状态，以及每个名字像视频却被跳过的文件及其原因。对同一目录再次调用返回同一份报告和当前状态。
+
+#### Token 影响
+
+参数定义增加固定请求开销。每次调用增加一份有界状态文档，篇幅随集数增长；图片、转写和 OCR 文本都不进入模型上下文，调用本身不发起模型请求、ASR 请求或付费工作。
+
+#### KV Cache 影响
+
+结果追加，不改写之前的消息。固定参数定义会改变可复用请求前缀；重复查询各自追加报告，不改动更早的消息。
 
 ### `image_contact_sheet` 工具
 
@@ -171,7 +191,8 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 - 证据恢复要求原模型路由及其支持图片的投影仍可用。助手带有其他供应商的私有回放状态，而此处不能重建适配器专属投影时，不签发凭据；此类供应商切换须使用新 Session。
 - 网格格子把画面缩到 `contactTileWidth`，字幕、小道具和面部可能无法辨认。无论格子是否清晰，拼入网格的帧都计为已展示；单帧仍可通过 `revisit` 获取。
 - `image_contact_sheet` 的缩略图和 OCR 可能漏掉或误识小字、标志和人脸；OCR 需要已配置的引擎（`windows-native` 只能在 Windows 运行），且工具不判断某个标志是否为现实品牌。存疑图片由模型用 `read_image` 确认。
-- 因路由请求图片预算而被移出的帧图（包括仍待观察的帧）使用 `dsh-compaction-image-offload` 的请求上限占位文字，而不是帧图移除说明；批次缩小使这种省略较少发生。
+- 路线请求图片预算挤掉的帧图（含仍待观察的一帧）会带上 `dsh-compaction-image-offload` 的请求上限占位说明，而不是帧移除提示；批次收缩让这类遗漏保持少见。
+- 预处理只保存文字：字幕识别结果和 `scan` 的候选帧表。不缓存 `next`、`revisit` 的任何图片，每次调用仍逐帧解码并交付图片，没有已存图片的帧在 `next` 时仍占媒体名额。容量上限绝不删除已存的识别文字：会让总量超过 `prepMaxBytes` 的源停在 `paused`，在需要它的那次调用里当场识别。`prepMinFreeBytes`（10 GiB）另在可用空间不足时暂停预取，等待中的调用照常服务。配置了不同 `prepDirectory` 的两个注册不共享记录。
 
 <a id="dev-note"></a>
 ### 开发备注

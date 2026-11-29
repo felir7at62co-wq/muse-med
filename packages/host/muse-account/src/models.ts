@@ -152,6 +152,8 @@ export class MuseModels {
   private descriptions: ReadonlyMap<string, string> = new Map()
   private registration: AdapterRegistrationHandle | undefined
   private revision: string | undefined
+  /** Saved login the gateway answered 401 for; its catalog is not requested again until another login replaces it. */
+  private rejectedRevision: string | undefined
   private signature: string | undefined
   private queue = Promise.resolve()
   private readonly stop = new AbortController()
@@ -331,6 +333,7 @@ export class MuseModels {
     const session = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (this.isStopped()) return
     if (!session) { this.clear(); return }
+    if (session.revision === this.rejectedRevision) { this.clear(); throw new MuseGatewayError('gateway-rejected') }
     if (this.revision !== session.revision) this.clear()
     if (this.isStopped()) return
     if ((await readMuseSession(this.options.sessionFile, this.options.baseUrl))?.revision !== session.revision) return
@@ -343,6 +346,7 @@ export class MuseModels {
       const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
       if (current?.revision !== session.revision) return
       this.clear()
+      this.rejectedRevision = session.revision
       throw new MuseGatewayError('gateway-rejected')
     }
     if (!response.ok) throw new MuseGatewayError('gateway-unavailable')

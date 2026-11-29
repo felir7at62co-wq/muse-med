@@ -141,6 +141,8 @@ const testIncludes = [
   'website/tests/**/*.spec.ts',
   // The edit card's own logic, which the Desktop Host serves as a built bundle.
   'integrations/muse-cut/test/**/*.test.mjs',
+  // The transcription worker's episode scope guard, which an SDK Session loads as a plugin.
+  'integrations/muse-hit-transcription/test/**/*.test.mjs',
 ]
 
 // The instrumented coverage gate sets this env; the exempt heavy suites then

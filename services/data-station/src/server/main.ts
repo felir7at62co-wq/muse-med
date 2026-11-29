@@ -1,11 +1,11 @@
-import { serve } from '@hono/node-server';
+import { createAdaptorServer, serve } from '@hono/node-server';
 import { PGlite } from '@electric-sql/pglite';
-import { mkdir, readFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp } from './app.ts';
 import { resolveConfig } from './config.ts';
 import { FeishuDirectory } from './departments.ts';
-import { createMuseAccountTokenIdentity, createMuseGatewayLookup, createMuseSessionIdentity, createTrustedProxyIdentity } from './identity.ts';
+import { createConsoleIdentity, createMuseAccountTokenIdentity, createMuseGatewayLookup, createMuseSessionIdentity, createTrustedProxyIdentity } from './identity.ts';
 import { collectHongguo } from './collectors/hongguo.ts';
 import { collectQimao } from './collectors/qimao.ts';
 import { collectFanqie } from './collectors/fanqie.ts';
@@ -38,24 +38,28 @@ import { managedDouyinSearch, DouyinIdentityStore, DtkAdminClient, legacyRotatio
 import { readDtkAdminCredentials } from './douyin-identities-credentials.ts';
 import { createTosObjectStore, DouyinDownloadManager, readTosCredentials } from './douyin-downloads.ts';
 import { LvpaopaoStore } from './lvpaopao/store.ts';
+import { DouyinSourceStore } from './douyin-source-store.ts';
 import { feishuSender, loadFeishuWebhook, LvpaopaoWatchdog } from './lvpaopao/watchdog.ts';
 
 const config = resolveConfig();
+// Console mode: people reach the station only through the Muse console's socket; the TCP port keeps the machine routes
+// and desktop Muse, which still sign in with their own tokens and the same member list as the website.
+const museSignIn = config.mode === 'server' && config.authentication !== 'trusted-proxy';
 const service = config.serviceTokenFile ? await loadServiceIdentity(config.serviceTokenFile) : undefined;
 const hitRules = await loadHitRules(config.hitRulesFile);
 const lvpaopaoService = config.lvpaopaoTokenFile ? await loadServiceIdentity(config.lvpaopaoTokenFile, 'lvpaopao-collector', 'MUSE_DATA_LVPAOPAO_TOKEN_FILE') : undefined;
 const lvpaopaoWebhook = config.lvpaopaoAlertWebhookFile ? await loadFeishuWebhook(config.lvpaopaoAlertWebhookFile) : undefined;
 // Feishu departments admit members beyond the private list and label everyone's department; the last good sync is kept on disk.
-const directory = config.mode === 'server' && config.authentication === 'muse-session' && config.feishuDirectory
+const directory = museSignIn && config.feishuDirectory
   ? new FeishuDirectory({ ...config.feishuDirectory, cacheFile: join(config.dataDirectory, 'feishu-directory.json') }) : undefined;
 await mkdir(config.dataDirectory, { recursive: true });
 await directory?.initialize();
-const identity = config.mode !== 'server' ? undefined : config.authentication === 'muse-session'
-  ? await createMuseSessionIdentity(config.identityFile!, { cacheMs: config.museSessionCacheMs, directory,
+const identity = config.mode !== 'server' ? undefined : config.authentication === 'console' ? async () => null
+  : config.authentication === 'muse-session' ? await createMuseSessionIdentity(config.identityFile!, { cacheMs: config.museSessionCacheMs, directory,
     lookup: createMuseGatewayLookup(config.museGateway, new URL(config.publicOrigin!).host, 5_000) })
   : await createTrustedProxyIdentity(config.identityFile!);
 // Desktop Muse signs in with the member's own Muse account token, checked by the same gateway and member list as the website.
-const accountIdentity = config.mode === 'server' && config.authentication === 'muse-session'
+const accountIdentity = museSignIn
   ? await createMuseAccountTokenIdentity(config.identityFile!, { cacheMs: config.museSessionCacheMs, directory,
     lookup: createMuseGatewayLookup(config.museGateway, new URL(config.publicOrigin!).host, 5_000, 'bearer') })
   : undefined;
@@ -178,9 +182,42 @@ try {
       console.error('[muse-data-web] Douyin downloads off (TOS 未配置):', error instanceof Error ? error.message.slice(0, 200) : 'Error');
     }
   }
-  const { app } = createApp({ repository, manager, discovery, metricRefresh, scripts, douyinSearch, douyinSearchAdmin: searchBudget, douyinIdentity: { store: identityStore, ...(dtkAdmin ? { admin: dtkAdmin } : {}), pauseMs: config.douyinIdentityPauseMs }, douyinDownloads, douyinDownloadsUnavailable, accountIdentity, directory, mode: config.mode, authentication: config.authentication, publicOrigin: config.publicOrigin, identity, novels: { library: novelLibrary, manager: novels }, hits: { store: hitStore, selector: hitSelector }, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) }, enabledPlatforms: DATA_PLATFORMS, port: config.port, staticRoot: config.staticRoot });
+  const shared = { repository, manager, discovery, metricRefresh, scripts, douyinSearch, douyinSearchAdmin: searchBudget,
+    douyinIdentity: { store: identityStore, ...(dtkAdmin ? { admin: dtkAdmin } : {}), pauseMs: config.douyinIdentityPauseMs },
+    douyinSources: new DouyinSourceStore(database), douyinDownloads, douyinDownloadsUnavailable, directory, mode: config.mode,
+    authentication: config.authentication, publicOrigin: config.publicOrigin, novels: { library: novelLibrary, manager: novels },
+    hits: { store: hitStore, selector: hitSelector }, enabledPlatforms: DATA_PLATFORMS, port: config.port };
+  const consoleMode = config.authentication === 'console';
+  const { app } = createApp({ ...shared, accountIdentity, identity, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
+    ...(consoleMode ? { surface: 'machine' as const } : { staticRoot: config.staticRoot }) });
+  // The console socket: member and administrator API only, the viewer named by the console's headers.
+  // People on the private list keep their station id over the socket (bookshelf, today's Douyin downloads).
+  const fromConsole = consoleMode ? await createConsoleIdentity(config.identityFile!) : undefined;
+  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
+  if (!consoleMode && process.env.MUSE_DATA_CONSOLE_SOCKET) console.log(`[muse-data-web] console socket not opened (authentication ${config.authentication})`);
+  let consoleServer: ReturnType<typeof createAdaptorServer> | undefined;
+  if (consoleApp && config.consoleSocket) {
+    const socketPath = config.consoleSocket;
+    // A socket left by a stopped process is replaced; any other file at that path stops the start.
+    const left = await lstat(socketPath).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (left && !left.isSocket()) throw new Error('MUSE_DATA_CONSOLE_SOCKET names a file that is not a socket');
+    if (left) await unlink(socketPath);
+    consoleServer = createAdaptorServer({ fetch: consoleApp.fetch });
+    await new Promise<void>((resolveListen, rejectListen) => {
+      consoleServer!.once('error', rejectListen);
+      consoleServer!.listen(socketPath, () => { consoleServer!.off('error', rejectListen); resolveListen(); });
+    });
+    // Opened before collection starts, so a socket that cannot open stops the start cleanly. The group comes from the
+    // socket's directory (set-group-ID, group muse-console); only that group may connect.
+    await chmod(socketPath, 0o660);
+    console.log(`[muse-data-web] console socket ${socketPath}`);
+    consoleServer.on('error', error => {
+      console.error('[muse-data-web] console socket failed:', 'code' in error ? error.code : error.name);
+      void stop().finally(() => { process.exitCode = 1; });
+    });
+  }
   const server = serve({ fetch: app.fetch, hostname: config.hostname, port: config.port }, () => {
-    console.log(`Muse 数据 Web · ${config.mode === 'server' ? '独立代理服务' : '本地预览'} http://${config.hostname}:${config.port}`);
+    console.log(`Muse 数据 Web · ${config.mode === 'server' ? '独立代理服务' : '本地预览'} http://${config.hostname}:${config.port}${consoleMode ? '（只给机器接口和桌面 Muse）' : ''}`);
     console.log(config.mode === 'server' ? '独立账号与独立数据存储；未接入现有 Muse 服务。' : '独立 PostgreSQL 开发库；未连接现有 Web、公司账号或 Muse 客户端。');
     novels.start();
     directory?.start();
@@ -207,6 +244,7 @@ try {
     await directory?.stop();
     await douyinDownloads?.stop();
     await manager.stop();
+    if (consoleServer) await new Promise<void>(resolve => consoleServer!.close(() => resolve()));
     await new Promise<void>(resolve => server.close(() => resolve()));
     await database.close();
     await releaseLock();

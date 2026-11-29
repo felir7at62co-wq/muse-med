@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { Context } from '@deepseek-ai/cordis'
-import Llm, { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Llm, { createUserMessage, HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
@@ -563,6 +563,20 @@ it('releases baselines while the ledger is over its size limit', async () => {
   expect(released.unmatched).toEqual([])
   expect(released.retained.count).toBe(0)
   expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines).toEqual([])
+})
+
+it('refuses an invalid ledger without rewriting it', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const invalid = '{"version":1,"baselines":['
+  await writeFile(ledgerPath, invalid)
+  const error: unknown = await f.revisions.refresh(f.root, f.agent.id, signal).catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(HarnessError)
+  expect((error as HarnessError).code).toBe('MANUSCRIPT_LEDGER_INVALID')
+  expect((error as Error).message).toContain(ledgerPath)
+  expect(await readFile(ledgerPath, 'utf8')).toBe(invalid)
 })
 
 it('names the ledger file when a release cannot shrink it under the limit', async () => {

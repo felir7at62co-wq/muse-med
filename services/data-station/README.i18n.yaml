@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write services/data-station/README.md
 /data-station:
-  en: 3f6ba9dd8eb3f203
-  zh: d087ed2c2a8586ba
+  en: 44073d0d9c93d61f
+  zh: c698dba93cf2baf0
 /data-station/how-it-runs-in-the-cloud:
-  en: 3f8a1f81b2ea0418
-  zh: d49418c531533410
+  en: 64e5f1e7a16dad33
+  zh: 09bc69f78f54581b
 /data-station/source:
   en: b2d97eb559490f17
   zh: 4633deb094d204f6

@@ -10,7 +10,7 @@
 
 优先复用本项目已有的原始转写，读取带时间码的完整结果和实际覆盖范围。需要新转写时沿已获授权的 `audio-transcribe`，视频转剧本使用 `purpose: "screenplay"`，保留原收据并按该技能查询、恢复；不因超时或排队重投已受理任务。原始 ASR 与人工校订分开保存，不将重写后的台词冒充识别原文。定说话人时读 `output_json` 各段的 `start`、`end`、`speaker_id` 和 `text`，不必读 `words`；分组变化处和三人以上的场面结合该段画面定人物，片中字卡和称呼是定名依据。`speaker_id` 只表示任务内分组，不是人物姓名；跨段、跨集不按相同编号合并身份。
 
-画面有烧录字幕时，每集用 `video_ocr` 读字幕；未加载时用 `tool_search` 搜 `video_ocr`。取样间隔用默认值；单次扫描有范围上限，结果带 `next_start_seconds` 时从该秒续扫，直到不再返回。`raw_json_path`、`merged_text_path` 传项目 `transcript/ocr/` 下的新文件完整路径，续扫各用新文件名，返回的路径记入来源记录。返回忙碌时先处理别的集再重试。`scan_status` 为 `partial` 或 `failed` 只说明未扫全，按 `coverage` 记下缺口，不证明没有字幕；`persistent_text_candidate` 多为台标、水印或招牌，不当台词。抽帧拼图上读出的字只是待核线索，不算字幕来源；`video_ocr` 实际返回失败前，不称没有 OCR 工具。
+主控把一部剧派给转写代理时先调一次 `drama_prep`，`directory` 填该剧原片目录：只列这一层里的普通视频文件，按文件名中的集号排序，第 1 集先做，其余最多比当前正在看的集提前 12 集，后台只跑本机 FFmpeg 与 OCR，不调模型、不花钱；同一目录再调只返回各集进度。`scan_status=preparing` 表示这一集还没准备好，结果带已好的区间和预计等待：先做语音和看帧，按已好的区间读字幕，其余过后再调用，不连续重试，也不在 bash 里另跑 FFmpeg 或 OCR。画面有烧录字幕时，每集用 `video_ocr` 读字幕；未加载时用 `tool_search` 搜 `video_ocr`。取样间隔用默认值；单次扫描有范围上限，结果带 `next_start_seconds` 时从该秒续扫，直到不再返回。`raw_json_path`、`merged_text_path` 传项目 `transcript/ocr/` 下的新文件完整路径，续扫各用新文件名，返回的路径记入来源记录。返回忙碌时先处理别的集再重试。`scan_status` 为 `partial` 或 `failed` 只说明未扫全，按 `coverage` 记下缺口，不证明没有字幕；`persistent_text_candidate` 多为台标、水印或招牌，不当台词。抽帧拼图上读出的字只是待核线索，不算字幕来源；`video_ocr` 实际返回失败前，不称没有 OCR 工具。
 
 写每集前按时间重叠把 OCR 字幕段对应到 ASR 段，一句 ASR 可对应几条连续字幕：人名、同音字、数字和地名以清晰字幕为准，时间和说话人分组看 ASR；字幕残缺时保留 ASR 并标疑。正片里只有字幕的对白按字幕补入并注明来源。已确认的插曲歌词和下集预告字幕留在核对单，见 `screenplay-format`。手机屏幕、招牌和字卡上的字是画面文字，不写成对白。对照和判断不了的冲突存入 `qa/` 下该集的核对材料。写完一集后，`transcript_coverage` 传 `ocr_paths` 会列出字幕与稿件不同的字（`on_screen_text_differs`，同列 ASR 原文）：同音不同字、照抄 ASR 的错词按清晰字幕改正；读音不同、只是繁简体或字形相近的（如干／千、狠／狼、胁／肋）多为 OCR 误读，保留正文。
 

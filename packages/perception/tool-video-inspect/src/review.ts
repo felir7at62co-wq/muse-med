@@ -9,9 +9,12 @@ import { HarnessError, isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
+import type { DramaReadAhead } from './drama-prep.ts'
+import { PREP_WAITING_PRIORITY } from './prep-scheduler.ts'
+import type { PrepSource, VideoPrep } from './prep.ts'
 import { frameLabels, installFrameImageState, offloadFrameImages } from './frame-images.ts'
 import { installReviewState, reviewsOf, saveReview, reviewImage, reviewAttachment, pendingReview, hasReviewUncertainty, reviewEvidenceJson,
-  characterChecksSchema, reviewFrameSchema, reviewImageSchema, VideoReviewId, type VideoReview } from './review-state.ts'
+  characterChecksSchema, reviewFrameSchema, reviewImageSchema, VideoReviewId, type ReviewFrame, type VideoReview } from './review-state.ts'
 import { renderReviewGrids, type ReviewGrid, type ReviewGridCell } from './review-grid.ts'
 import type { Config } from './index.ts'
 import { compareReviewDraft } from './review-compare.ts'
@@ -116,6 +119,44 @@ export interface ReviewRuntime {
    * by default it waits in the queue.
    */
   capacity<T>(exec: ToolExecution, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>, wait?: boolean): Promise<T>
+  /** Preprocessing store whose stored scans answer `scan` without a media slot; absent scans in every call. */
+  prep?: VideoPrep
+  /** Drama read-ahead whose window a scanned episode moves. */
+  dramas?: DramaReadAhead
+}
+
+/**
+ * Model-facing notice of a scan whose preparation is still running.
+ * @param seconds - Estimated seconds until the source is prepared.
+ * @returns One plain sentence telling the model what to do meanwhile.
+ */
+export function scanPreparingNotice(seconds: number): string {
+  const wait = seconds < 90 ? `约 ${seconds} 秒` : `约 ${Math.round(seconds / 60)} 分钟`
+  return `这一集的画面扫描正在后台准备，已排到最前，预计还要${wait}；本集还没有扫描记录。`
+    + '先做别的集、语音识别或字幕识别，过后再用 scan 继续这一集。不要连续重试等待，也不要在 bash 里另跑 FFmpeg。'
+}
+
+/** Outcome of reading one source's prepared scan: frames, nothing to use so the call scans, or still preparing. */
+type PreparedScan = { kind: 'frames'; frames: ReviewFrame[] } | { kind: 'live' } | { kind: 'preparing'; waitSeconds: number }
+
+/**
+ * Read a stored scan, or put the source ahead of background work and wait up to `prepWaitMs` for it.
+ * @param prep - Preprocessing store and pool.
+ * @param source - Resolved source, facts, probed metadata and policy.
+ * @param signal - Caller cancellation.
+ * @returns The stored frames, `live` when preparation cannot answer, or `preparing` with the estimated wait.
+ */
+async function preparedScan(prep: VideoPrep, source: PrepSource, signal: AbortSignal): Promise<PreparedScan> {
+  const key = await prep.key(source, signal), duration = source.metadata.duration_seconds
+  const read = () => prep.scanResult(key, duration)
+  const stored = await read()
+  if (stored === 'failed') return { kind: 'live' }
+  if (stored !== undefined) return { kind: 'frames', frames: stored }
+  prep.request(key, source, PREP_WAITING_PRIORITY)
+  const waited = await prep.await(key, read, signal)
+  if (waited.kind === 'cached') return waited.cached === 'failed' ? { kind: 'live' } : { kind: 'frames', frames: waited.cached }
+  if (waited.kind === 'settled') return { kind: 'live' }
+  return { kind: 'preparing', waitSeconds: (await prep.progress(key, duration)).estimated_wait_seconds }
 }
 
 /**
@@ -515,9 +556,17 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
           await imageRoute(ctx, { ...exec, signal })
           const base: NonNullable<typeof review> = { id: VideoReviewId(randomUUID()), path, episode: args.episode ?? path,
             source_version: info.version, duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] }
+          runtime.dramas?.touch(target)
+          let frames: ReviewFrame[] | undefined
+          if (runtime.prep !== undefined) {
+            const prepared = await preparedScan(runtime.prep, { target, info, metadata, policy }, signal)
+            // A scan still preparing leaves the saved review in place, as a busy slot does.
+            if (prepared.kind === 'preparing') return { ...await describe(base), notice: scanPreparingNotice(prepared.waitSeconds) }
+            if (prepared.kind === 'frames') frames = prepared.frames
+          }
           const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
           // The new review replaces the previous one only once a slot is held, so a busy or cancelled wait leaves it in place.
-          const frames = await runtime.capacity(exec, signal, (media) => {
+          frames ??= await runtime.capacity(exec, signal, (media) => {
             saveReview(readReviews, session, base)
             return scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg, config, policy, media,
               (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) })

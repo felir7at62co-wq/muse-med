@@ -13,10 +13,12 @@ import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {transaction} from './state.mjs';
 import {handIn} from './scripts.mjs';
+import {handInTags,systemGuess,guessAudience} from './script-origins.mjs';
 import {taskForClaim} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
+import {recordsQuery} from './muse-abilities.mjs';
 
 const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
@@ -64,6 +66,10 @@ export async function answerApi(req,res,{path,params,deps,headers}){
      const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
      // A new script holds its drama for whoever started it, and that person's group gets a task row.
      if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id});
+     // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
+     handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now});
+     const platform=ctx.state.prepare('SELECT COALESCE(o.drama_platform,s.platform) platform FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(made.id)?.platform;
+     systemGuess(ctx.state,{id:made.id,tags:{audience:guessAudience(platform)},now:ctx.now});
      return made;
     });
    }
@@ -76,6 +82,9 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    }
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
+  // The export takes what `records.save` takes: a person's full name and a department's name are read as the records
+  // page's own ids, so the file the desktop saves holds the rows the ability counted, never everyone this account sees.
+  if(name==='records/csv')ctx.params=recordsQuery(ctx,Object.fromEntries(params));
   // The records export streams its rows as they are read, so a ten-thousand-row file is never one string in memory. A
   // client that asked for JSON gets the export's facts instead; the rows belong in a file, not in a model's answer.
   if(name==='records/csv'&&req.headers.accept!=='application/json'){await streamRecords(res,ctx,headers);return;}

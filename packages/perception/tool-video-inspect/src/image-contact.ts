@@ -194,7 +194,7 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
         const recognized = await recognizeStillImages(ctx, config, policy, signal, ocrInputs, args.language ?? config.ocrLanguage)
         if (recognized.status === 'unavailable') ocr = { status: 'unavailable', failure_code: recognized.failure_code }
         else {
-          ocr = { status: recognized.status, ...recognized.language_used === undefined ? {} : { language_used: recognized.language_used } }
+          ocr = { status: recognized.status, language_used: recognized.language_used }
           for (const item of readable) {
             const lines = recognized.lines.get(String(item.index))
             if (lines === undefined) continue

@@ -48,6 +48,20 @@ test('episodes split at 「第N集」 lines in Arabic or Chinese numerals; fewer
  assert.deepEqual(splitEpisodes('第1集\n甲\n第2集\n乙\n第1集\n丙').repeated,[1]);
 });
 
+test('a line that is only 「N集」 is a heading too, as scripts that drop 第 after the first episodes write it, but prose is not',()=>{
+ // The shape of one imported script: 第1集 to 【第8集】, then 「09集」 to 「59集」 on lines of their own.
+ const text=['剧名','第1集1-1 餐厅 日 内','甲',...[2,3,4,5,6,7].flatMap(n=>[`第${n}集`,'台词']),'【第8集】','台词',
+  ...Array.from({length:51},(_,i)=>[`${String(i+9).padStart(2,'0')}集`,'台词']).flat()].join('\n');
+ const plan=planEpisodes([{episode:null,sha256:'a',text}]);
+ assert.deepEqual(plan.episodes.map(item=>item.number),Array.from({length:59},(_,i)=>i+1));
+ assert.equal(plan.episodes[8].content,'09集\n台词');
+ assert.equal(plan.episodes[7].content,'【第8集】\n台词','the eighth episode ends where 「09集」 starts');
+ assert.deepEqual(splitEpisodes('【1集】\n甲\n 二集\u3000\n乙').episodes.map(item=>item.number),[1,2]);
+ // Without 第 the number must stand alone: a line that goes on is prose, not a heading.
+ assert.equal(splitEpisodes('第1集\n10集的剧拍完了\n3集 开场\n第2集\n乙').episodes.length,2);
+ assert.deepEqual(planEpisodes([{episode:null,sha256:'b',text:'这部剧\n50集\n全剧完'}]),{split:false,episodes:[{number:1,content:'这部剧\n50集\n全剧完'}]});
+});
+
 test('script files become episodes only when no guess is needed',()=>{
  const file=(text,episode=null,sha256=text)=>({text,episode,sha256});
  const numbers=plan=>plan.episodes.map(episode=>episode.number);

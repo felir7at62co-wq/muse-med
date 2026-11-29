@@ -289,7 +289,6 @@ small, .small { font-size: 12px; }
 .work-observed { margin-top: 4px; color: var(--site-muted); font-size: 12px; white-space: nowrap; }
 .script-download { min-height: 32px; padding: 5px 11px; }
 .script-download.script-unavailable { border-color: var(--site-border); background: var(--site-subtle); color: var(--site-muted); opacity: 1; }
-.script-transcribe { min-height: 32px; padding: 5px 11px; white-space: nowrap; }
 .original-download-actions, .work-download-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .work-download-actions { flex-wrap: wrap; }
 .table-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--site-border); color: var(--site-muted); font-size: 12px; }
@@ -472,7 +471,6 @@ small, .small { font-size: 12px; }
 .hit-videos summary { display: inline-flex; align-items: center; gap: 4px; color: var(--site-accent); font-size: 13px; cursor: pointer; }
 .hit-videos > div { display: grid; gap: 2px; max-height: 220px; margin-top: 6px; overflow-y: auto; font-size: 12px; }
 .hit-videos a { display: inline-flex; align-items: center; gap: 3px; color: var(--site-accent); }
-.hit-rush { min-height: 30px; padding: 4px 10px; font-size: 12px; }
 .hit-review { display: -webkit-box; overflow: hidden; color: var(--data-warn); -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .hit-topic { display: grid; gap: 2px; max-width: 220px; font-size: 13px; white-space: normal; }
 .hit-topic a { color: inherit; }

@@ -18,8 +18,8 @@ import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody} from './html.mjs';
 import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
-import {recordsCsv} from './answers.mjs';
-import {openState,formSecret,recordChange} from './state.mjs';
+import {recordsCsv,jobsCsv} from './answers.mjs';
+import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
@@ -29,32 +29,56 @@ import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaSt
 import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
-import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
-import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
+import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
+import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
- createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow} from './actions.mjs';
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag} from './actions.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
+import {createDownloadSource} from './download.mjs';
 
-const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
+// The script page's reader: the episode list follows the text (no other page needs a script).
+const READER_EPISODES=400,READER_CHARS=3_000_000;
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url));
+// The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
+const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+ 'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
+const DOWNLOAD_TYPES={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.json':'application/json; charset=utf-8'};
+/**
+ * Resolve one file of the built download page inside its release directory.
+ * @param {string} root Absolute directory holding the built page.
+ * @param {string} requested Path below the page's own address.
+ * @returns {{path:string, type:string}|null} File to serve, or null for a malformed or escaping path.
+ */
+const downloadFile=(root,requested)=>{
+ const name=requested===''||requested==='/'?'index.html':requested.replace(/^\/+/,'');
+ if(!/^[A-Za-z0-9._/-]{1,200}$/.test(name)||name.split('/').some(segment=>segment==='..'||segment===''||segment.startsWith('.')))return null;
+ const type=DOWNLOAD_TYPES[name.slice(name.lastIndexOf('.'))];
+ if(!type)return null;
+ return {name,type,page:name==='index.html'};
+};
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,tasksSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema];
 
 /**
  * Who is asking and what they may see.
@@ -93,12 +117,16 @@ export function contextOf(viewer,deps){
 
 function navOf(ctx){
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
- const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
+ // Three blocks (owner 11-29): the work, people and money, and settings.
+ const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
-  [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin||ctx.scope.role==='lead'?[item('quota','/quota','用量管理')]:[]],
-  [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
-  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
-  [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),item('accounts','/admin','账号')]:[]],
+  [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks','/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
+   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
+  [...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),...member?[]:[item('quota','/quota','额度')],item('records','/records','生成记录')],
+  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
+  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+  [...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
+   ...admin?[item('server','/server','服务器状态')]:[],{...item('download','/download','下载 Muse'),newTab:true}],
  ];
 }
 
@@ -107,19 +135,42 @@ function navOf(ctx){
  * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number}} deps Configuration, stores and data sources.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource()}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download};
  const base=config.basePath;
- let overview={at:0,value:null};
+ // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
+ const alerts=createAlerts({connectors:sources.connectors??null,records,now});
+ const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
+ let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ const page=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ /** Serve the public download page, its files and the manifests the page reads. */
+ async function downloadPage(req,res,requested){
+  if(requested==='/download/data.json'){
+   const answer=await download.read();
+   send(res,200,JSON.stringify(answer),'application/json; charset=utf-8',{'x-robots-tag':'noindex, nofollow','cache-control':'no-store'});
+   return;
+  }
+  if(!config.downloadRoot){send(res,503,messagePage({title:'下载页还没装到这个版本里',text:'管理台这一版没有带上构建好的下载页。'}),'text/html; charset=utf-8',{'x-robots-tag':'noindex, nofollow'});return;}
+  const file=downloadFile(config.downloadRoot,requested.slice('/download'.length));
+  if(!file){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  let body;
+  try{body=readFileSync(config.downloadRoot+'/'+file.name);}
+  catch{send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  // Hashed build assets never change; the page itself and the unhashed images are revalidated.
+  const cache=file.page?'no-store':file.name.startsWith('assets/')?'public, max-age=31536000, immutable':'public, max-age=3600';
+  res.writeHead(200,{...DOWNLOAD_HEADERS,'content-type':file.type,'cache-control':cache});
+  res.end(req.method==='HEAD'?'':body);
+ }
  const personHref=id=>base+'/usage/person?id='+encodeURIComponent(id);
 
  async function serverPage(ctx){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   if(door&&ctx.now-overview.at>30_000)overview={at:ctx.now,value:await safeOverview(door)};
-  return evaluate({overview:door?overview.value:{error:'door_unavailable'},counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
+  // Whether the data station answers; its unit's own state comes from the door's service list.
+  if(sources.data&&ctx.now-station.at>30_000)station={at:ctx.now,value:await Promise.resolve().then(()=>sources.data.health()).then(()=>({ok:true}),()=>({ok:false}))};
+  return evaluate({overview:door?overview.value:{error:'door_unavailable'},dataStation:sources.data?station.value:null,counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
    routes:routeHealth(ctx),files:{stopList:fileAge(config.stopListFile,ctx.now),viewers:fileAge(config.viewersFile,ctx.now)},now:ctx.now});
  }
 
@@ -163,29 +214,37 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
 
- // 用户管理: everyone the organization copy knows, with their role, this month's quota and spend.
+ // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and spend.
  function accountsPage(res,ctx,params){
-  const owner=ctx.config.roles.owner,admins=new Set(ctx.config.roles.admins??[]),month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
-  const q=(params.get('q')??'').trim().slice(0,60),dept=params.get('dept')??'',state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all';
+  const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
+  const placement=placementOf(ctx);
+  const q=(params.get('q')??'').trim().slice(0,60),dept=(params.get('dept')??'').slice(0,100),group=(params.get('group')??'').slice(0,100);
+  const state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
   const people=ctx.names.members.map(member=>{
-   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id;
-   return {account:member.id,name,username:member.username,department:ctx.names.departmentOf(member.id),
-    role:member.id===owner?'owner':admins.has(member.id)?'admin':ctx.leads.has(member.id)?'lead':'member',
+   const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
+   return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
     quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled};
-  }).sort((a,b)=>(a.role==='owner'?0:a.role==='admin'?1:a.role==='lead'?2:3)-(b.role==='owner'?0:b.role==='admin'?1:b.role==='lead'?2:3)||a.name.localeCompare(b.name,'zh-CN'));
+  }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
+   departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
    disabled:people.filter(person=>person.disabled).length,unset:people.filter(person=>!person.disabled&&person.kind==='unset').length};
-  const shown=people.filter(person=>(!q||person.name.includes(q)||person.username.includes(q))
-   &&(!dept||ctx.names.membersOf(dept).includes(person.account))
+  const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
+  const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
+   &&(!dept||person.department?.id===dept)&&(!group||person.group?.id===group)
    &&(state==='all'||state==='unset'&&!person.disabled&&person.kind==='unset'||state==='disabled'&&person.disabled));
-  const departments=ctx.names.departmentOptions.filter(([id])=>shown.some(person=>ctx.names.membersOf(id).includes(person.account)));
+  // The filters offer every department and group that has someone; the group list narrows to the chosen department.
+  const unique=list=>[...new Map(list.filter(Boolean).map(item=>[item.id,{id:item.id,name:item.name}])).values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+  const departments=unique(people.map(person=>person.department));
+  const groups=unique(people.filter(person=>!dept||person.department?.id===dept).map(person=>person.group));
+  // Bigger departments and groups first; the unplaced last.
+  const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
   const spent=[...month.spend.values()];
-  page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBody({base,people:shown,departments,q,dept,state,counts,
+  page(res,ctx,{active:'accounts',title:'账号',body:accountsBody({base,tree:bySize(tree(shown,person=>person.account,placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,q,dept,group,role,state,counts,
    monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null})});
  }
 
  async function dataBoardPage(ctx,params){
-  const cookie=ctx.viewer.session,platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
+  const cookie=dataViewer(ctx),platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
   const period=['day','week','month'].includes(params.get('period'))?params.get('period'):'day';
   const wanted=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined,board=(params.get('board')??'').slice(0,200)||undefined;
   const answer=await sources.data.boards(cookie,{platform,period,date:wanted,board});
@@ -225,6 +284,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {...base,date:view.date,start:view.start,end:view.end,older,newer,rows,detail,updatedAt:last?.observedAt?Date.parse(last.observedAt):null,notice:null};
  }
 
+ // The data station is its own process: when it does not answer, the 数据榜 pages say so in the usual frame, with the
+ // sidebar, and every other page is unaffected. Returns whether the error was that.
+ function stationDown(res,ctx,error){
+  if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
+  send(res,503,layout({banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
+  return true;
+ }
+
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
  // leaves the pictures as empty frames and the page as it is.
  async function signed(ctx,refs,size){
@@ -237,16 +304,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
+ const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
- // ---- 用量管理 ----
+ // ---- 额度 ----
  function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
   const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
    :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
-  send(res,code,layout({active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
@@ -317,7 +384,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
-  send(res,code,layout({active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -372,17 +439,58 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const formValues=fields=>({...fields,episodes:fields.episodes===''||fields.episodes===undefined?null:Number(fields.episodes),script:fields.script?Number(fields.script):null,
   style:fields.style?Number(fields.style):null,rights:fields.rights?Number(fields.rights):null,sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
 
+ // The data station's figures for a script's drama, read with the viewer's sign-in at most once a day per script: its
+ // rank and heat, the platform page and 题材. A slow station does not hold the page: after 3 seconds the page is shown
+ // and the answer is written when it comes. True when the figures were written before the page.
+ const stationReads=new Map();
+ async function stationRefresh(ctx,id){
+  const due=sources.data?stationDue(state,id,Date.now()):null;
+  if(!due||!['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(due.platform))return false;
+  let read=stationReads.get(id);
+  if(!read){
+   read=(async()=>{
+    const {board}=await sources.data.boards(dataViewer(ctx),{platform:due.platform});
+    const found=board?await sources.data.work(dataViewer(ctx),{id:due.workId,board}):null;
+    applyStationWork(state,{id,work:found?.work??null,now:Date.now()});
+   })().catch(error=>{if(!['signin','forbidden'].includes(error?.code))console.warn(JSON.stringify({level:'warn',code:'station_work_failed',script:id,reason:String(error?.code??error?.message??'').slice(0,60)}));})
+    .finally(()=>stationReads.delete(id));
+   stationReads.set(id,read);
+  }
+  let timer;
+  const waited=await Promise.race([read.then(()=>true),new Promise(resolve=>{timer=setTimeout(resolve,3000,false);})]);
+  clearTimeout(timer);
+  return waited;
+ }
+
+ // The text a script page shows in one go: from `from` on, up to 400 episodes or 3 million characters; `next` is where
+ // the rest starts (null when the page holds the end).
+ function readerPart(id,version,from){
+  const episodes=[];let chars=0,at=from,shown=null;
+  for(;;){
+   const page=getEpisodes(state,id,version,at,20);
+   if(!page)return null;
+   shown=page.version;
+   for(const episode of page.episodes){
+    if(episodes.length>=READER_EPISODES||chars>=READER_CHARS)return {version:shown,episodes,next:episode.order};
+    episodes.push(episode);chars+=episode.content.length;
+   }
+   if(page.episodes.length<20)return {version:shown,episodes,next:null};
+   at=page.episodes.at(-1).order+1;
+  }
+ }
+
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
-  const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
-  const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
+  const part=readerPart(found.script.id,version,from)??{version:found.script.current_version,total:0,episodes:[],next:null};
+  const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
-  send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
+  send(res,code,layout({banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
-    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm})}));
+    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -429,6 +537,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
    redirect(res,base+'/scripts/'+id);return;
+  }
+  const tagPath=/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/.exec(path);
+  if(tagPath){
+   const id=Number(tagPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+   try{
+    if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
+    else{
+     // One form holds the three kinds; each kind whose box was sent is set, and only a changed one is logged.
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind));
+     if(!kinds.length)throw status('invalid_kind',400);
+     transaction(state,()=>{for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});});
+    }
+   }catch(error){
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。'}[error?.message];
+    if(!notice||![400,409].includes(error?.status))throw error;
+    const found=getScript(state,id);if(!found)throw status('not_found',404);
+    scriptPage(res,ctx,found,{notice,code:error.status});return;
+   }
+   redirect(res,base+'/scripts/'+id+'#tags');return;
   }
   const unfinal=/^\/scripts\/(\d{1,9})\/unfinal$/.exec(path);
   if(unfinal){
@@ -477,11 +604,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
-  if((path==='/data/settings'||path==='/data/collect')&&sources.data){
+  if((path==='/data/settings'||path==='/data/collect')&&sources.data)try{
    // The station checks the viewer's own role again; these forms are for the owner and full administrators.
-   if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(ctx.viewer.session,{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
-   await sources.data.collect(ctx.viewer.session,form.get('platform')??'',{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:form.get('platform')??''});redirect(res,base+'/data?view=settings&done=2');return;
-  }
+   if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(dataViewer(ctx),{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
+   await sources.data.collect(dataViewer(ctx),form.get('platform')??'',{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:form.get('platform')??''});redirect(res,base+'/data?view=settings&done=2');return;
+  }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
   if(path==='/feedback/update'&&sources.feedback){
    const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
    await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
@@ -498,14 +625,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
+   if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
+   const path=url.pathname.slice(base.length)||'/';
+   // The installer download page is public: the installers themselves are public, and links travel through Feishu.
+   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
-   const ctx=contextOf(viewer,deps),path=url.pathname.slice(base.length)||'/',params=url.searchParams;
+   const ctx=contextOf(viewer,deps),params=url.searchParams;
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    const csrf=formToken(secret,viewer.session);
+   await alerts.warm(viewer);
    if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
@@ -519,12 +651,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
      const data=recordsData(ctx,params,{limit:10_000});
-     const csv=recordsCsv(ctx,data.rows);
-     send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
+     const jobs=data.filters.kind!=='language',csv=jobs?jobsCsv(ctx,data.rows):recordsCsv(ctx,data.rows);
+     send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
     const data=recordsData(ctx,params,{limit:100}),filters=data.filters;
     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-     for(const key of ['range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+     for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
     page(res,ctx,{active:'records',title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
      exportedAt:data.exportedAt,priceVersion:data.priceVersion,query})});return;
@@ -578,11 +710,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
-   if(path==='/data'&&sources.data){
+   if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
     if(view==='reserve'){
      const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
-     const board=await sources.data.hits(ctx.viewer.session,{filter}),every=filter==='all'?board:await sources.data.hits(ctx.viewer.session,{filter:'all',limit:1});
+     const board=await sources.data.hits(dataViewer(ctx),{filter}),every=filter==='all'?board:await sources.data.hits(dataViewer(ctx),{filter:'all',limit:1});
      const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
      page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
     }
@@ -591,7 +723,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
      const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
      // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
-     const answer=await sources.data.themes(ctx.viewer.session,{platform,windowDays:win===7?8:31});
+     const answer=await sources.data.themes(dataViewer(ctx),{platform,windowDays:win===7?8:31});
      const board=answer?{...answer,themes:answer.themes.map(topic=>{
       const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
       return {...topic,works,ours:works.filter(work=>work.script?.state==='final').length};
@@ -601,11 +733,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);
-     const [settings,collectors]=await Promise.all([sources.data.settings(ctx.viewer.session),sources.data.collectors(ctx.viewer.session)]);
+     const [settings,collectors]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx))]);
      page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,notice:params.get('done')==='1'?'已保存':params.get('done')==='2'?'已开始采集，过一会儿刷新':null})});return;
     }
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
-   }
+   }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/skills'&&sources.market){
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
@@ -615,13 +747,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
     const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-    const claimed=params.get('claimed')==='me';
-    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库'})});return;
+    const claimed=params.get('claimed')==='me',filters=libraryFilters(params);
+    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state)})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
-    const found=getScript(state,Number(scriptPath[1]));
+    let found=getScript(state,Number(scriptPath[1]));
     if(!found)throw status('not_found',404);
     const version=/^\d{1,6}$/.test(params.get('version')??'')?Number(params.get('version')):null;
     if(scriptPath[2]==='download'){
@@ -630,6 +762,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,text,'text/markdown; charset=utf-8',{'content-disposition':`attachment; filename="script-${found.script.id}.md"; filename*=UTF-8''${encodeURIComponent(found.script.title)}.md`});return;
     }
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
+    if(await stationRefresh(ctx,found.script.id))found=getScript(state,found.script.id);
     scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
@@ -653,7 +786,9 @@ async function main(){
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
   ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
-  ...config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
+  // The station's socket when configured; the site's /data with the viewer's cookie otherwise (rollback).
+  ...config.dataSocket?{data:createDataSource({socketPath:config.dataSocket,cookieName:config.cookieName})}
+   :config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
@@ -679,6 +814,8 @@ async function main(){
   }
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
+  // Origins and 受众 of scripts the sync added, from their own rows and platform.
+  try{backfillOrigins(state,Date.now());guessAll(state,Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

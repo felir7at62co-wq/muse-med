@@ -6,13 +6,13 @@
 
 Muse 通过三种方式使用数据站：
 
-- 桌面 Muse 以已登录账号通过成员接口读取榜单、储备看板并发起立即转写（[`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)）。
+- 桌面 Muse 以已登录账号通过成员接口读取榜单和储备看板（[`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)）。
 - [爆款转写工人](../../integrations/muse-hit-transcription/README.zh.md)和 [`tool-hit-queue`](../../packages/drama/tool-hit-queue/README.zh.md) 工具用数据站服务令牌，通过 `/api/service/hits` 领取和回报转写任务。
 - 数据站把储备任务变化推送到云端 Muse 的 `/api/muse/station-events` 路由，唤醒负责转写的 Bot（[`station-events.js`](../../third_party/plugins/ds-bot/src/host/station-events.js)）。
 
 ## 云端运行
 
-云端以 systemd 服务 `muse-data-web` 运行数据站，使用独立用户 `muse-data-web`。服务用数据站自有的 Node 24.21.0（`/srv/muse-data-web/runtime/node`）运行 `/srv/muse-data-web/app/dist-server/main.js`，工作目录为 `/srv/muse-data-web/app`，只监听 `127.0.0.1:19617`，设置读自 `/srv/muse-data-web/access/server.env`，模板为 [`deploy/server.env.example`](deploy/server.env.example)。Muse 网站的 nginx 把 `/data/` 转发给它（[location 模板](deploy/nginx-data-location.muse-session.conf.example)）。状态是 `app/.data/live` 中的 PGlite 数据库，只允许一个写进程；身份、令牌、TOS 密钥和储备推送密钥是 `/srv/muse-data-web/access` 中的私有文件。定时器 `muse-data-feishu-links.timer` 每 10 分钟运行 [`deploy/export-muse-feishu-links.py`](deploy/export-muse-feishu-links.py)，导出数据站据以放行成员的 Muse 账号与飞书的对应关系。
+云端以 systemd 服务 `muse-data-web` 运行数据站，使用独立用户 `muse-data-web`。服务用数据站自有的 Node 24.21.0（`/srv/muse-data-web/runtime/node`）运行 `/srv/muse-data-web/app/dist-server/main.js`，工作目录为 `/srv/muse-data-web/app`，只监听 `127.0.0.1:19617`，设置读自 `/srv/muse-data-web/access/server.env`，模板为 [`deploy/server.env.example`](deploy/server.env.example)。Muse 网站的 nginx 把 `/data/` 转发给它（[location 模板](deploy/nginx-data-location.muse-session.conf.example)）。只给管理台模式（`MUSE_DATA_AUTHENTICATION=console`）下，人只能经 Muse 管理台通过 Unix socket `MUSE_DATA_CONSOLE_SOCKET` 用数据站，TCP 端口只留 `/api/service/*`、`/api/muse-client/*` 和 `/api/health`（[只给管理台模式](docs/server-identity.md#console-mode-only-the-muse-console)，[drop-in 示例](deploy/console-mode.conf.example)）。单元把服务内存限在 6 GiB，V8 堆限在 4.5 GiB，其余留给 PGlite 的 WebAssembly 内存。状态是 `app/.data/live` 中的 PGlite 数据库，只允许一个写进程；身份、令牌、TOS 密钥和储备推送密钥是 `/srv/muse-data-web/access` 中的私有文件。定时器 `muse-data-feishu-links.timer` 每 10 分钟运行 [`deploy/export-muse-feishu-links.py`](deploy/export-muse-feishu-links.py)，导出数据站据以放行成员的 Muse 账号与飞书的对应关系。
 
 ## 来源
 

@@ -2,7 +2,7 @@
  * A `.docx`, `.txt` or `.md` is read by its leading bytes: a zip is read as a docx without extra dependencies (the central directory
  * names `word/document.xml`, stored or deflated; its paragraphs become lines), anything else as UTF-8 text, or GB18030 (which covers
  * GBK) when it is not UTF-8. Other formats (old `.doc`, `.pdf`) are refused with a fixed reason. Episodes start at a line that begins
- * with 「第N集」 (Arabic or Chinese numerals).
+ * with 「第N集」, or at a line that is nothing but 「N集」 (Arabic or Chinese numerals).
  */
 import {inflateRawSync} from 'node:zlib';
 
@@ -103,9 +103,13 @@ export function episodeNumber(text){
  return total+current||null;
 }
 
-const HEADING=/^[ \t　#*【\[]*第\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*集/;
+// An episode heading: a line that begins with 「第N集」, or a line that is only 「N集」 (「09集」, 「【10集】」), as some scripts write every
+// episode after the first few. Without 第 the number must stand alone on its line, so prose such as 「50集的剧」 is never a heading.
+const HEADING=/^[ \t　#*【\[]*(?:第\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*集|([0-9]{1,4}|[零〇一二两三四五六七八九十百千]{1,8})\s*集\s*[】\]]?[ \t　]*$)/;
+/** The episode number a heading line names, or null when the line is not a heading. */
+const headingNumber=line=>{const match=HEADING.exec(line);return match?episodeNumber(match[1]??match[2]):null;};
 
-/** Split a script into episodes at lines that begin with 「第N集」.
+/** Split a script into episodes at heading lines (「第N集…」, or a line that is only 「N集」).
  * @param {string} text Whole script.
  * @returns {{split:boolean,episodes:Array<{number:number,content:string}>,repeated:number[]}} With fewer than two headings, one episode
  *  holding everything and `split: false`. Text before the first heading joins the first episode. `repeated` lists the numbers whose
@@ -113,7 +117,7 @@ const HEADING=/^[ \t　#*【\[]*第\s*([0-9]{1,4}|[零〇一二两三四五六�
  */
 export function splitEpisodes(text){
  const lines=text.split('\n'),starts=[];
- for(let index=0;index<lines.length;index++){const match=HEADING.exec(lines[index]);const number=match?episodeNumber(match[1]):null;if(number)starts.push({index,number});}
+ for(let index=0;index<lines.length;index++){const number=headingNumber(lines[index]);if(number)starts.push({index,number});}
  if(starts.length<2)return {split:false,episodes:[{number:1,content:text.trim()}],repeated:[]};
  const episodes=[],repeated=[];
  const lead=lines.slice(0,starts[0].index).join('\n').trim();
@@ -145,7 +149,7 @@ const HEADING_WITH_TEXT=/^[ \t　#*【\[]*第\s*(?:[0-9]{1,4}|[零〇一二两�
  */
 function planScript(text,{fromOne=true}={}){
  const lines=text.split('\n'),starts=[];
- for(let index=0;index<lines.length;index++){const match=HEADING.exec(lines[index]);const number=match?episodeNumber(match[1]):null;if(number)starts.push({index,number});}
+ for(let index=0;index<lines.length;index++){const number=headingNumber(lines[index]);if(number)starts.push({index,number});}
  if(starts.length<2)return {split:false,episodes:[{number:1,content:text.trim()}]};
  let body=starts;
  const restart=starts.findIndex((start,position)=>position>0&&start.number<=starts[position-1].number);
@@ -203,8 +207,7 @@ export function planEpisodes(files){
  if(single.length===1&&!(Number.isSafeInteger(single[0].file.episode)&&single[0].file.episode>0))return {split:false,episodes:single[0].split.episodes};
  const byNumber=new Map();
  for(const {file,split} of single){
-  const heading=HEADING.exec(split.episodes[0].content.split('\n').find(line=>HEADING.test(line))??'');
-  const named=heading?episodeNumber(heading[1]):null,given=Number.isSafeInteger(file.episode)&&file.episode>0?file.episode:null;
+  const named=headingNumber(split.episodes[0].content.split('\n').find(line=>HEADING.test(line))??''),given=Number.isSafeInteger(file.episode)&&file.episode>0?file.episode:null;
   if(given&&named&&given!==named)return {skipped:`剧壳标的第 ${given} 集文件里写的是第 ${named} 集`};
   const number=given??named;
   if(!number)return {skipped:`有 ${single.length} 份剧本文件，其中有的分不出是第几集`};

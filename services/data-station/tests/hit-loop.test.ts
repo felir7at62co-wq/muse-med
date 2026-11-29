@@ -178,8 +178,9 @@ describe('选材复核', () => {
     expect(board.summary.rejected).toBe(1);
     expect((await store.events(wid(1))).at(-1)).toMatchObject({ to: 'rejected', note: '校园青春为主，整体受众偏年轻' });
 
-    // A member overrides the rejection: manual lane, so the next worker is not asked to review again.
-    const rushed = await (await app.request(`${origin}/api/hits/${encodeURIComponent(wid(1))}/rush`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}' })).json();
+    // A member overrides the rejection (older desktop Muse's 立即转写): manual lane, so the next worker is not asked to review again.
+    expect((await app.request(`${origin}/api/hits/${encodeURIComponent(wid(1))}/rush`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}' })).status).toBe(404);
+    const rushed = await store.rush(wid(1), '成员甲（用户甲组）', { qualifiedAt: null, priority: null });
     expect(rushed).toMatchObject({ state: 'queued', lane: 'manual', attempts: 0, requestedBy: '成员甲（用户甲组）' });
     const again = await (await app.request(`${origin}/api/service/hits/claim`, { method: 'POST', headers, body: JSON.stringify({ workerId: 'w3' }) })).json();
     expect(again.review.required).toBe(false);
@@ -387,13 +388,14 @@ describe('service API and 储备看板', () => {
     expect((await call(`/api/scripts/${result.script.id}/download`, { headers: member })).status).toBe(200);
   });
 
-  it('lets a member move a work to the front with 立即转写, from the page origin only', async () => {
+  it('keeps 立即转写 only for older desktop Muse: pages get 404, the desktop route moves the work to the front', async () => {
     expect((await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: member, json: {} })).status).toBe(403);
-    const rushed = await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: { ...member, origin }, json: {} });
+    expect((await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(404);
+    const rushed = await call(`/api/muse-client/data/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: { 'X-Muse-Account-Token': 'a'.repeat(32) }, json: {} });
     expect(await rushed.json()).toMatchObject({ workId: wid(2), lane: 'manual', state: 'queued', requestedBy: '成员甲' });
     const queue = await (await call('/api/service/hits/candidates', { headers: service })).json();
     expect(queue.queued.map((job: TranscriptionJob) => job.workId)).toEqual([wid(2), wid(1)]);
-    expect((await call('/api/hits/hongguo:1/rush', { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(404);
+    expect((await call('/api/muse-client/data/hits/hongguo:1/rush', { method: 'POST', headers: { 'X-Muse-Account-Token': 'a'.repeat(32) }, json: {} })).status).toBe(404);
     expect((await call('/api/admin/hits/run', { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(403);
     expect((await call('/api/admin/hits/run', { method: 'POST', headers: { 'test-user': 'admin', origin }, json: {} })).status).toBe(202);
   });

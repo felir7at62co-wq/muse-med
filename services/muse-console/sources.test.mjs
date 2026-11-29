@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError,dataViewer} from './sources.mjs';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {feedbackBody,skillsBody} from './pages/sources.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
@@ -58,6 +62,7 @@ test('transport failures become 502 errors without leaking text',async()=>{
  await assert.rejects(bad.list('tok'),{code:'bad_response'});
 });
 
+const V=session=>({session,account:'a1',name:'甲',role:'member'});
 function station(extra={}){
  return fake(({url,init})=>{
   if(init.headers.cookie==='c=bad')return json({error:'x'},403);
@@ -71,18 +76,18 @@ test('data source caches 10 minutes only for viewers the station accepted, never
  let clock=0;const {fetch,calls}=station();
  const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>clock});
  const query={platform:'hongguo',period:'week',date:'2026-11-26'};
- const first=await source.boards('good',query);
+ const first=await source.boards(V('good'),query);
  assert.equal(first.board,'热榜');assert.equal(calls.length,2);
  assert.equal(calls[1].url.search,'?platform=hongguo&board=%E7%83%AD%E6%A6%9C&period=week&date=2026-11-26');
- await source.boards('good',query);assert.equal(calls.length,2);
- await source.boards('other',query);assert.equal(calls.length,3,'unknown viewer is verified by the station first, then served');
- await source.boards('other',query);assert.equal(calls.length,3);
- clock=600_001;await source.boards('good',query);assert.equal(calls.length,5,'expired');
- await assert.rejects(source.boards('bad',query),{code:'forbidden'});
+ await source.boards(V('good'),query);assert.equal(calls.length,2);
+ await source.boards(V('other'),query);assert.equal(calls.length,3,'unknown viewer is verified by the station first, then served');
+ await source.boards(V('other'),query);assert.equal(calls.length,3);
+ clock=600_001;await source.boards(V('good'),query);assert.equal(calls.length,5,'expired');
+ await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
  const before=calls.length;
- await assert.rejects(source.boards('bad',query),{code:'forbidden'});
+ await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
  assert.equal(calls.length,before+1,'refusal not cached');
- await assert.rejects(source.boards('good',{platform:'nope'}),{code:'invalid'});
+ await assert.rejects(source.boards(V('good'),{platform:'nope'}),{code:'invalid'});
 });
 
 test('the data board\'s other reads and the two administrator writes ask the station the right way',async()=>{
@@ -90,44 +95,85 @@ test('the data board\'s other reads and the two administrator writes ask the sta
   '/api/boards/themes':{themes:[],days:[]},'/api/collectors':[{platform:'hongguo'}],'/api/admin/settings':{intervalHours:6},'/api/collectors/hongguo/run':{started:true}};
  const {fetch,calls}=fake(({url})=>{const body=answers[url.pathname];return body?json(body,url.pathname.endsWith('/run')?202:200):json({error:'x'},404);});
  const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
- assert.deepEqual((await source.days('v',{platform:'hongguo',board:'热榜'})).map(day=>day.date),['2026-11-28'],'a malformed day is dropped');
- assert.deepEqual(await source.day('v',{platform:'hongguo',board:'热榜',date:'2026-11-28'}),{items:[]});
- assert.equal((await source.work('v',{id:'hongguo:1',board:'热榜'})).work.id,'hongguo:1');
- assert.equal(await source.work('v',{id:'hongguo:2',board:'热榜'}),null,'unknown work is null');
- assert.deepEqual(await source.themes('v',{platform:'qimao',windowDays:31}),{themes:[],days:[]});
+ assert.deepEqual((await source.days(V('v'),{platform:'hongguo',board:'热榜'})).map(day=>day.date),['2026-11-28'],'a malformed day is dropped');
+ assert.deepEqual(await source.day(V('v'),{platform:'hongguo',board:'热榜',date:'2026-11-28'}),{items:[]});
+ assert.equal((await source.work(V('v'),{id:'hongguo:1',board:'热榜'})).work.id,'hongguo:1');
+ assert.equal(await source.work(V('v'),{id:'hongguo:2',board:'热榜'}),null,'unknown work is null');
+ assert.deepEqual(await source.themes(V('v'),{platform:'qimao',windowDays:31}),{themes:[],days:[]});
  assert.equal(calls.at(-1).url.search,'?platform=qimao&windowDays=31');
- await assert.rejects(source.themes('v',{platform:'qimao',windowDays:91}),{code:'invalid'});
- assert.equal((await source.collectors('v')).length,1);assert.equal((await source.settings('v')).intervalHours,6);
- await source.saveSettings('v',{intervalHours:2},{origin:'https://muse.test'});
+ await assert.rejects(source.themes(V('v'),{platform:'qimao',windowDays:91}),{code:'invalid'});
+ assert.equal((await source.collectors(V('v'))).length,1);assert.equal((await source.settings(V('v'))).intervalHours,6);
+ await source.saveSettings(V('v'),{intervalHours:2},{origin:'https://muse.test'});
  assert.equal(calls.at(-1).init.method,'PUT');assert.equal(calls.at(-1).init.headers.origin,'https://muse.test');assert.equal(calls.at(-1).init.body,'{"intervalHours":2}');
- assert.deepEqual(await source.collect('v','hongguo',{origin:'https://muse.test'}),{started:true},'202 is accepted');
+ assert.deepEqual(await source.collect(V('v'),'hongguo',{origin:'https://muse.test'}),{started:true},'202 is accepted');
  for(const origin of ['',undefined]){
-  await assert.rejects(source.saveSettings('v',{intervalHours:2},{origin}),{code:'invalid'},'an empty Origin is refused, as for feedback');
-  await assert.rejects(source.collect('v','hongguo',{origin}),{code:'invalid'});
+  await assert.rejects(source.saveSettings(V('v'),{intervalHours:2},{origin}),{code:'invalid'},'an empty Origin is refused, as for feedback');
+  await assert.rejects(source.collect(V('v'),'hongguo',{origin}),{code:'invalid'});
  }
- await assert.rejects(source.saveSettings('v',{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
+ await assert.rejects(source.saveSettings(V('v'),{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
 });
 
 test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
  const flip={refuse:false};
  const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));
  const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>0});
- await source.boards('t',{platform:'fanqie'});const n=calls.length;
- flip.refuse=true;await assert.rejects(source.boards('t',{platform:'qimao'}),{code:'signin'});
- flip.refuse=false;await source.boards('t',{platform:'fanqie'});assert.equal(calls.length,n+2,'access was dropped, so the cached answer needed re-verifying');
+ await source.boards(V('t'),{platform:'fanqie'});const n=calls.length;
+ flip.refuse=true;await assert.rejects(source.boards(V('t'),{platform:'qimao'}),{code:'signin'});
+ flip.refuse=false;await source.boards(V('t'),{platform:'fanqie'});assert.equal(calls.length,n+2,'access was dropped, so the cached answer needed re-verifying');
  const missing=createDataSource({origin:'http://s',cookieName:'c',...station({missing:true})});
- assert.equal((await missing.boards('t',{platform:'qimao'})).view,null);
+ assert.equal((await missing.boards(V('t'),{platform:'qimao'})).view,null);
  const {fetch:f2}=fake(()=>json({boards:[],defaultBoard:null}));
- assert.deepEqual(await createDataSource({origin:'http://s',cookieName:'c',fetch:f2}).boards('t',{platform:'qimao'}),{platform:'qimao',board:null,boards:[],view:null});
+ assert.deepEqual(await createDataSource({origin:'http://s',cookieName:'c',fetch:f2}).boards(V('t'),{platform:'qimao'}),{platform:'qimao',board:null,boards:[],view:null});
 });
 
 test('hits reads the reserve board with the viewer cookie',async()=>{
  const {fetch,calls}=station();
  const source=createDataSource({origin:'http://s',cookieName:'c',fetch,headers:{'x-key':'k'}});
- assert.deepEqual(await source.hits('t',{filter:'active'}),{summary:{},items:[]});
+ assert.deepEqual(await source.hits(V('t'),{filter:'active'}),{summary:{},items:[]});
  assert.equal(calls[0].url.search,'?filter=active&page=1&limit=200');
  assert.equal(calls[0].init.headers.cookie,'c=t');assert.equal(calls[0].init.headers['x-key'],'k');
- await assert.rejects(source.hits('t',{filter:'x'}),{code:'invalid'});
+ await assert.rejects(source.hits(V('t'),{filter:'x'}),{code:'invalid'});
+});
+
+test('on the station socket the console names the viewer and role, sends no cookie and no Origin, and a stopped station is unreachable',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ds-')),path=join(dir,'s.sock'),seen=[];
+ const server=createServer((req,res)=>{let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
+  seen.push({method:req.method,url:req.url,headers:req.headers,body});
+  const reply=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  if(!['owner','admin'].includes(req.headers['x-muse-console-role'])&&req.url.startsWith('/api/admin'))return reply({error:'x'},403);
+  if(req.url==='/api/health')return reply({app:'muse-data-web',auth:'console'});
+  if(req.url.startsWith('/api/boards?'))return reply({boards:['热榜'],defaultBoard:null});
+  if(req.url==='/api/collectors')return reply(['x'.repeat(2000)]);
+  reply({intervalHours:3});
+ });});
+ await new Promise(done=>server.listen(path,done));
+ try{
+  const source=createDataSource({socketPath:path,cookieName:'c'});
+  assert.equal(source.socket,true);
+  const ctx={viewer:{session:'secret-session',account:{id:'acc_1',name:'甲组成员'}},me:{id:'acc_1',name:'组长 乙'},scope:{role:'lead'}};
+  const viewer=dataViewer(ctx);
+  assert.deepEqual(viewer,{session:'secret-session',account:'acc_1',name:'组长 乙',username:'甲组成员',role:'lead'});
+  assert.deepEqual(await source.boards(viewer,{platform:'hongguo'}),{platform:'hongguo',board:null,boards:['热榜'],view:null});
+  const first=seen[0];
+  assert.equal(first.headers['x-muse-console-account'],'acc_1');assert.equal(decodeURIComponent(first.headers['x-muse-console-name']),'组长 乙');
+  assert.equal(first.headers['x-muse-console-role'],'lead');assert.equal(decodeURIComponent(first.headers['x-muse-console-username']),'甲组成员','the Muse username, so the station keeps an old list id');assert.equal(first.headers.cookie,undefined,'no cookie on the socket');
+  await source.boards(viewer,{platform:'hongguo'});assert.equal(seen.length,1,'cached for a viewer the station accepted');
+  await source.boards({...viewer,account:'acc_2'},{platform:'hongguo'});assert.equal(seen.length,2,'another account is asked for once');
+  await assert.rejects(source.settings(viewer),{code:'forbidden'});
+  const owner={...viewer,role:'owner'};
+  assert.deepEqual(await source.saveSettings(owner,{intervalHours:3},{origin:'https://muse.test'}),{intervalHours:3});
+  assert.equal(seen.at(-1).method,'PUT');assert.equal(seen.at(-1).headers.origin,undefined,'no Origin on the socket');assert.equal(seen.at(-1).body,'{"intervalHours":3}');
+  assert.equal(seen.at(-1).headers['x-muse-console-role'],'owner');
+  assert.deepEqual(await source.health(),{app:'muse-data-web',auth:'console'});
+  for(const bad of [{...viewer,role:'staff'},{...viewer,account:'a b'},null])await assert.rejects(source.boards(bad,{platform:'qimao'}),{code:'signin'});
+  const small=createDataSource({socketPath:path,cookieName:'c',fetch:(await import('./sources.mjs')).socketFetch(path,{maxBytes:100})});
+  await assert.rejects(small.collectors(owner),{code:'bad_response'},'an answer over the limit is not read');
+ }finally{await new Promise(done=>server.close(done));}
+ try{
+  const gone=createDataSource({socketPath:path,cookieName:'c'});
+  await assert.rejects(gone.boards(dataViewer({viewer:{session:'s'},me:{id:'a',name:''},scope:{role:'member'}}),{platform:'hongguo'}),{code:'unreachable'});
+  await assert.rejects(gone.health(),{code:'unreachable'});
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('market catalog is public and cached; pending is admin-only',async()=>{

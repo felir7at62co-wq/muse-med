@@ -232,6 +232,58 @@ export async function createMuseSessionIdentity(identityFile: string, options: M
   };
 }
 
+/** Account id the Muse console resolved for the viewer, sent only on the console socket. */
+export const CONSOLE_ACCOUNT_HEADER = 'X-Muse-Console-Account';
+/** The viewer's display name, percent-encoded UTF-8, sent only on the console socket. */
+export const CONSOLE_NAME_HEADER = 'X-Muse-Console-Name';
+/** The viewer's Muse username (the gateway's `username`), percent-encoded UTF-8, sent only on the console socket. */
+export const CONSOLE_USERNAME_HEADER = 'X-Muse-Console-Username';
+/** The viewer's console role (`owner`, `admin`, `lead` or `member`), sent only on the console socket. */
+export const CONSOLE_ROLE_HEADER = 'X-Muse-Console-Role';
+const consoleAccount = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const consoleRole = z.enum(['owner', 'admin', 'lead', 'member']);
+
+function decodedHeader(request: Request, name: string): string | null {
+  try { return decodeURIComponent(request.headers.get(name) ?? ''); }
+  catch (error) { return null; } // A malformed percent-encoding is a malformed request, not a value.
+}
+
+/**
+ * Reads the viewer the Muse console names on its private socket. Only the console-socket listener calls this; no other
+ * listener reads these headers, so a request arriving any other way gets no identity from them.
+ * The console's owner and full administrators are station administrators; leads and members are members.
+ * The station id stays the one this person already had, so their bookshelf and today's Douyin downloads carry over:
+ * a Muse username on the private list keeps that list's id (the id Muse sign-in gave them); everyone else is
+ * `muse-<accountId>`, the id Feishu-admitted Muse accounts already have.
+ * @param request A request received on the console socket.
+ * @param listed Station ids by Muse username, from the private identity file; empty when there is none.
+ * @returns The account, or null when a header is missing or malformed.
+ */
+export function consoleIdentity(request: Request, listed: ReadonlyMap<string, string> = new Map()): UserIdentity | null {
+  const account = consoleAccount.safeParse(request.headers.get(CONSOLE_ACCOUNT_HEADER));
+  const role = consoleRole.safeParse(request.headers.get(CONSOLE_ROLE_HEADER));
+  if (!account.success || !role.success) return null;
+  let name = decodedHeader(request, CONSOLE_NAME_HEADER);
+  const username = decodedHeader(request, CONSOLE_USERNAME_HEADER);
+  if (name === null || username === null) return null;
+  if (name === '') name = account.data;
+  if (!plainText(200).safeParse(name).success || (username !== '' && !museUsername.safeParse(username).success)) return null;
+  const id = (username !== '' ? listed.get(username) : undefined) ?? `muse-${account.data}`;
+  return { id, name, role: role.data === 'owner' || role.data === 'admin' ? 'admin' : 'member',
+    console: { account: account.data, role: role.data } };
+}
+
+/**
+ * Loads the private identity file once and returns the console-socket identity with its username-to-id map.
+ * @param identityFile The same private account file the Muse website sign-in uses (Muse usernames).
+ * @returns The provider for the console socket.
+ */
+export async function createConsoleIdentity(identityFile: string): Promise<(request: Request) => UserIdentity | null> {
+  const parsed = await readIdentityFile(identityFile, identitySchema(museUsername));
+  const listed: ReadonlyMap<string, string> = new Map(parsed.users.map(user => [user.username, user.id]));
+  return request => consoleIdentity(request, listed);
+}
+
 /** Header desktop Muse sends its account session token in; the public Nginx entry clears `Authorization`. */
 export const MUSE_ACCOUNT_TOKEN_HEADER = 'X-Muse-Account-Token';
 

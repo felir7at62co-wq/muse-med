@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -21,6 +21,7 @@ import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
+import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask} from './tasks.mjs';
 
@@ -34,7 +35,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[]}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -58,7 +59,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
-  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
+  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
  const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
@@ -67,7 +68,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -75,13 +76,57 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  return {dir,config,state,org,records,get,post,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
+ const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
+  {id:'i2',account:'u4',project:'丁的剧',prompt:'丁的图',fen:50,ago:2500},
+  {id:'v1',account:'u3',kind:'video',model:'seedance-2.0',project:'<图>',episode:3,prompt:'推镜',fen:600,ago:2000},
+  {id:'v2',account:'u3',kind:'upscale',model:'real-esrgan',status:'failed',prompt:'提画质',fen:0,ago:1500},
+  {id:'v3',account:'u2',kind:'video',model:'seedance-2.0',prompt:'组长的片',fen:700,ago:1000}];
+ const app=await serve({jobs});
+ try{
+  const page=async(who,path)=>(await app.get(who,'/console/records'+path)).text();
+  const language=await page('own','?range=today');
+  assert.match(language,/aria-label="种类"/);assert.match(language,/=cmd/);assert.doesNotMatch(language,/class="row rec job"/,'language is unchanged');
+  const images=await page('own','?kind=image&range=today');
+  assert.match(images,/<a href="[^"]*kind=image[^"]*" aria-current="page">图片<\/a>/);
+  assert.match(images,/gpt-image-2\.6/);assert.match(images,/&lt;图&gt;/);assert.match(images,/第 3 集 · 镜头/);assert.match(images,/&lt;script&gt;x&lt;\/script&gt; 近景/);assert.doesNotMatch(images,/<script>x/);
+  assert.doesNotMatch(images,/seedance|real-esrgan/,'videos are not in the image list');
+  assert.match(images,/¥20\.00/,'the ¥20 image of the base fixture is listed');
+  const videos=await page('own','?kind=video&range=today');
+  assert.match(videos,/seedance-2\.0/);assert.match(videos,/画质提升/);assert.match(videos,/¥7\.00/);assert.doesNotMatch(videos,/gpt-image/);assert.match(videos,/class="pill p-bad"/);
+  // A member sees only their own jobs.
+  const mine=await page('c','?kind=image&range=today');
+  assert.match(mine,/&lt;图&gt;/);assert.doesNotMatch(mine,/丁的剧|丁的图/);
+  assert.doesNotMatch(await page('c','?kind=video&range=today'),/组长的片/);
+  assert.match(await page('d','?kind=image&range=today'),/丁的剧/);
+  // Filters combine: person, status, model and the person who may not be seen.
+  const failed=await page('own','?kind=video&range=today&status=failed');
+  assert.match(failed,/提画质/);assert.doesNotMatch(failed,/推镜/);
+  const one=await page('own','?kind=video&range=today&account=u2');
+  assert.match(one,/组长的片/);assert.doesNotMatch(one,/推镜/);
+  assert.match(await page('own','?kind=image&range=today&department=d2'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&department=d2'),/&lt;图&gt;/);
+  assert.doesNotMatch(await page('c','?kind=image&range=today&account=u4'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&model=nothing'),/class="row rec job"/);
+  // The switch keeps range and person, drops what belongs to one kind.
+  const switched=await page('own','?kind=image&range=7d&account=u3&model=gpt-image-2.6');
+  assert.match(switched,/href="[^"]*kind=video[^"]*"/);assert.doesNotMatch(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/model=/);
+  assert.match(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/range=7d/);
+  // The export follows the tab and never carries prompts.
+  const csv=await (await app.get('own','/console/records.csv?kind=video&range=today')).text();
+  assert.match(csv,/^时间,人,部门,项目,集,种类,模型/);assert.equal(csv.trim().split('\n').length,4);assert.doesNotMatch(csv,/推镜/);assert.match(csv,/画质提升/);
+  const own=await (await app.get('c','/console/records.csv?kind=image&range=today')).text();
+  assert.equal(own.trim().split('\n').length,3,'header and the member\'s two images');
+ }finally{await app.close();}
+});
+
 test('members see only their own usage and records, and none of the management pages',async()=>{
  const app=await serve();
  try{
   assert.equal((await app.get(null,'/console/usage')).status,401);
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
   const own=await (await app.get('c','/console/usage/person')).text();
-  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/用量管理/);assert.match(own,/我的用量/);
+  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
@@ -93,6 +138,36 @@ test('members see only their own usage and records, and none of the management p
  }finally{await app.close();}
 });
 
+test('Muse\'s records export holds what the page\'s CSV button saves, for every role and filter',async()=>{
+ const app=await serve();
+ try{
+  // The page's CSV with the cookie, and the stream records.save reads with the same person's Muse token.
+  const lines=async response=>{assert.equal(response.status,200);return (await response.text()).replace(/^\ufeff/,'').trim().split('\n');};
+  const page=(who,query)=>app.get(who,'/console/records.csv?range=today'+query).then(lines);
+  const muse=(who,query)=>app.get(null,'/console/api/records/csv?range=today'+query,{headers:{'x-muse-account-token':who}});
+  const cases=[['',''],['&account=u4','&person=丁'],['&account=u3','&person=<丙>'],['&account=u3','&person=c'],['&department=d1','&department=制作部 / 一组'],['&department=d2','&department=d2']];
+  for(const who of Object.keys(accounts)){
+   for(const [byId,byName] of cases){
+    const want=await page(who,byId);
+    assert.deepEqual(await lines(await muse(who,byName)),want,`${who} ${byName}`);
+    assert.deepEqual(await lines(await muse(who,byId)),want,`${who} ${byId}`);
+   }
+  }
+  // The filters narrow: a member's export of someone else is the header alone, and an administrator's of one person
+  // holds that person's rows only.
+  assert.equal((await lines(await muse('c','&person=丁'))).length,1);
+  const one=await lines(await muse('own','&person=丁'));
+  assert.equal(one.length,2);assert.match(one[1],/丁/);
+  assert.ok((await lines(await muse('own',''))).length>2);
+  // A name that fits nobody is refused before anything streams, as the ability refuses it; a part of one name fits it.
+  assert.equal((await muse('own','&person=没有这个人')).status,404);
+  assert.deepEqual(await lines(await muse('own','&person=组长')),await page('own','&account=u2'));
+  // The facts records.save answers count the same rows the file holds.
+  const facts=await (await app.get(null,'/console/api/muse/abilities/records.save?range=today&person='+encodeURIComponent('丁'),{headers:{'x-muse-account-token':'own'}})).json();
+  assert.equal(facts.result.rows,one.length-1);
+ }finally{await app.close();}
+});
+
 test('a lead sees the members of assigned departments; administrators see everyone and manage quotas',async()=>{
  const app=await serve();
  try{
@@ -101,7 +176,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
   assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
-  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
+  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
   assert.match(quota,/各组本月额度/);assert.match(quota,/不在组里的人/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
  }finally{await app.close();}
@@ -300,9 +375,15 @@ test('the data station is only read through the site itself or loopback, since r
   const env={MUSE_CONSOLE_PORT:'19460',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19389',MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_STATE_DB:'/x/s',
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
+  assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
   for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
+  assert.equal(loadConfig(env).dataSocket,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:'/run/muse-data/station.sock',MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataSocket,'/run/muse-data/station.sock','the socket and the fallback origin may both be set');
+  for(const bad of ['run/station.sock','/run/'+'x'.repeat(100)])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:bad}),/MUSE_CONSOLE_DATA_SOCKET/);
   assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -316,7 +397,10 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
   assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
   assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
-  assert.match(html,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+  // 用量 lists people under their 部门 and 组 (owner 11-29), so the department line under each name is on 生成记录.
+  assert.match(html,/<b>按部门<\/b>[^]*?<details class="pl"[^>]*><summary class="line">[^]*?<b>制作部<\/b>[^]*?<b>组长乙组<\/b>[^]*?<b>&lt;丙&gt;<\/b>/,'丙 sits under 制作部, in 组长乙\'s group');
+  const records=await (await app.get('own','/console/records?range=today')).text();
+  assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
  }finally{await app.close();}
 });
 
@@ -335,7 +419,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.doesNotMatch(await page('d',here+'?edit=1'),/<textarea/,'the edit form is only for people who may change it');
   assert.doesNotMatch(await page('c','/console/scripts/'+bots.id),/改这一集/,'a transcription by a Bot is changed by administrators');
   const form=await page('c',here+'?edit=2');
-  assert.match(form,/<details class="ep" id="e2" open>/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
+  assert.match(form,/<section class="ep" id="e2" data-ep="2"><h2>[^]*?<\/h2><form class="edit"/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
   // A long episode needs more than the 16 KB other forms get.
   const long='改过的第二集。'.repeat(500);
   assert.equal((await app.post('d',here+'/episodes/2',{content:long,version:'1'})).status,403);
@@ -544,7 +628,7 @@ test('two levels: administrators give a group its amount, the lead shares it out
  const app=await serve();
  try{
   // u2 (组长乙) leads 一组: u2 and u3.
-  assert.match(await (await app.get('lead','/console/usage/person')).text(),/用量管理/,'a lead has the quota page');
+  assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度</,'a lead has the quota page');
   assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
@@ -615,13 +699,13 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
  const ranks={'2026-11-26':[3,1],'2026-11-27':[2,null],'2026-11-28':[1,2]};
  const viewOf=date=>dayView(date,[['hongguo:1','<盛夏芬德拉>'],['hongguo:2','新剧']].map(([id,title],index)=>({position:ranks[date][index],daysOnBoard:1,averageRank:null,bestRank:null,lastDate:date,work:work(id,title,ranks[date][index],{rankChange:index===0?1:null})})).filter(item=>item.position!==null));
  const data={
-  boards:async(cookie,{platform,period,date,board})=>{seen.push(cookie);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
+  boards:async(viewer,{platform,period,date,board})=>{seen.push(viewer.session);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
   days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
   day:async(cookie,{date})=>viewOf(date),
   work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
   hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
-  saveSettings:async(cookie,settings,context)=>{seen.push(['save',cookie,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
+  saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
  };
  const app=await serve({data});
  try{
@@ -654,7 +738,28 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
   assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
-  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+ }finally{await app.close();}
+});
+
+test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const down=async()=>{throw new SourceError('unreachable');};
+ const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down};
+ const app=await serve({data});
+ try{
+  for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
+   const answer=await app.get('c',path);
+   assert.equal(answer.status,503,path);
+   const page=await answer.text();
+   assert.match(page,/数据站后台在重启，稍后刷新/,path);assert.match(page,/href="\/console\/data"[^>]*aria-current="page"/,'the sidebar is there and marks 数据榜');
+  }
+  assert.equal((await app.get('own','/console/data?view=settings')).status,503);
+  assert.equal((await app.get('c','/console/data?view=settings')).status,403,'administrators only, station or not');
+  assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,503);
+  assert.equal((await app.post('c','/console/data/collect',{platform:'hongguo'})).status,403);
+  assert.equal((await app.get('c','/console/usage/person')).status,200,'the rest of the console is unaffected');
+  assert.equal((await app.get('c','/console/scripts')).status,200);
  }finally{await app.close();}
 });
 
@@ -664,7 +769,7 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  const themes=[topic('revenge','复仇',900,0.2,'2026-11-22',[{id:'hongguo:1',title:'<盛夏芬德拉>',rank:1},{id:'hongguo:2',title:'好一个乖乖女',rank:3}]),
   topic('rebirth','重生',800,-0.1,'2026-11-22',[{id:'hongguo:3',title:'重生八零',rank:2}]),
   topic('urban','现代都市',700,null,null,[{id:'hongguo:4',title:'都市',rank:4}])];
- const data={themes:async(cookie,query)=>{asked.push([cookie,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
+ const data={themes:async(viewer,query)=>{asked.push([viewer.session,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
   metric:{key:'heat',label:'热度'},themes,works:40,untagged:6,updatedAt:'2026-11-29T10:00:00Z',generatedAt:'2026-11-29T10:05:00Z'};}};
  const app=await serve({data});
  try{
@@ -690,25 +795,31 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  }finally{await app.close();}
 });
 
-test('用户管理 lists everyone with their role and department for the owner and administrators, and only them',async()=>{
+test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上级 for the owner and administrators, and only them',async()=>{
  const app=await serve();
  try{
   const page=await (await app.get('own','/console/admin')).text();
   assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?账号<\/a>/,'the sidebar marks it');
-  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','员工'],['丁','员工']])
+  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','组员'],['丁','组员']])
    assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
   assert.equal((page.match(/class="row acc"/g)??[]).length,5);
-  assert.match(page,/制作部 \/ 一组/,'the department is under the name');
+  // 制作部 holds everyone, so it tells nobody apart: 部门 starts below it, and the long path is not repeated per person.
+  const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
+  assert.doesNotMatch(page,/制作部 \/ 一组/);
+  assert.match(page,/<div class="gh"><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<div class="gh"><b>未分组<\/b>/,'a department with nobody in a group names no group');
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);
-  const searched=await (await app.get('own','/console/admin?q=%E4%B8%99')).text();
-  assert.equal((searched.match(/class="row acc"/g)??[]).length,1);assert.match(searched,/&lt;丙&gt;/);
-  const group=await (await app.get('own','/console/admin?dept=d1')).text();
-  assert.equal((group.match(/class="row acc"/g)??[]).length,2,'one group only');
-  assert.doesNotMatch(group,/刘部长|丁<\/b>/);
+  const rows=async query=>((await (await app.get('own','/console/admin?'+query)).text()).match(/class="row acc"/g)??[]).length;
+  assert.equal(await rows('q=%E4%B8%99'),1);
+  assert.equal(await rows('dept=d1'),2,'one department only');
+  assert.equal(await rows('role=lead'),1);
+  assert.equal(await rows('role=member&dept=d2'),1,'filters work together');
+  assert.equal(await rows('group=lead%3Au2'),2);
   const unset=await (await app.get('own','/console/admin?state=unset')).text();
-  assert.match(unset,/没分额度/,unset.includes('没有这样的账号')?'':'');
+  assert.match(unset,/没分额度/);
  }finally{await app.close();}
 });
 
@@ -970,4 +1081,125 @@ test('the asset library shows 人物参考 read-only, one collection at a time, 
   assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
   assert.equal((await down.get('c','/console/assets')).status,200);
  }finally{await down.close();}
+});
+
+test('tags on the web: whoever may change the script sets all three kinds in one form, and the record undoes; others only read',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:签',meta:{title:'标签剧',platform:'lvpaopao',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  backfillOrigins(app.state,1);guessAll(app.state,1);
+  assert.match(await (await app.get('d','/console/scripts/1')).text(),/下沉熟龄<\/span><span class="sys">系统/,'受众 guessed from the platform');
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠',values_audience:'',values_custom:''})).status,403,'nobody holds it yet');
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠、萌宝',values_audience:'下沉熟龄',values_custom:'加急'})).status,303);
+  assert.equal((await app.post('d','/console/scripts/1/tags',{values_custom:'别人的'})).status,403);
+  const bad=await app.post('c','/console/scripts/1/tags',{values_genre:'太长'.repeat(11),values_custom:'加急'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/最多 20 个字/);
+  const page=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(page,/甜宠[^]*?萌宝/);assert.doesNotMatch(page,/太长太长/,'a refused form changes no kind');
+  const entry=Number(/name="entry" value="(\d+)"><button class="btn ghost sm" type="submit">撤回/.exec(page)[1]);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,409,'an undone change is not undone twice');
+  assert.match(await (await app.get('c','/console/scripts?tag=甜宠')).text(),/<option value="甜宠" selected>/);
+ }finally{await app.close();}
+});
+
+test('the download page is public, runs only its own scripts and stays out of search',async()=>{
+ const outer=mkdtempSync(join(tmpdir(),'muse-download-page-')),root=join(outer,'build');
+ mkdirSync(root);
+ writeFileSync(join(root,'index.html'),'<!doctype html><html><body><div id="root"></div></body></html>');
+ mkdirSync(join(root,'assets'));
+ writeFileSync(join(root,'assets','app-1234.js'),'console.log(1)');
+ const entry={schemaVersion:1,target:'win-x64',version:'1.3.3',releasedAt:'2026-11-25T10:03:26.746Z',name:'muse-med-1.3.3-win-x64.exe',
+  size:695243081,sha256:'a'.repeat(64),url:'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'};
+ const download={read:async()=>({releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'})};
+ const app=await serve({downloadRoot:root,download});
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,200,'the page opens without signing in');
+  assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
+  assert.doesNotMatch(page.headers.get('content-security-policy'),/unsafe-eval|https:/);
+  assert.match(page.headers.get('x-robots-tag'),/noindex/);
+  assert.match(await page.text(),/id="root"/);
+  const data=await app.get(null,'/console/download/data.json');
+  assert.equal(data.status,200);
+  assert.match(data.headers.get('x-robots-tag'),/noindex/);
+  assert.equal((await data.json()).releases['win-x64'].version,'1.3.3');
+  const asset=await app.get(null,'/console/download/assets/app-1234.js');
+  assert.equal(asset.status,200);
+  assert.match(asset.headers.get('content-type'),/javascript/);
+  assert.equal((await app.get(null,'/console/download/assets/missing.js')).status,404);
+  writeFileSync(join(root,'..','secret.txt'),'outside');
+  for(const escape of ['/console/download/../secret.txt','/console/download/%2e%2e/secret.txt','/console/download/assets/..%2f..%2fsecret.js','/console/download/.env.json','/console/download/assets/app-1234.exe'])
+   assert.notEqual((await app.get(null,escape)).status,200,escape+' stays inside the built page');
+  assert.equal(asset.headers.get('cache-control'),'public, max-age=31536000, immutable');
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.equal((await app.get(null,'/console/download/data.json',{method:'POST'})).status,405);
+ }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
+});
+
+test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
+ const app=await serve();
+ try{
+  for(const who of Object.keys(accounts)){
+   const html=await (await app.get(who,'/console/records')).text();
+   const links=[...html.matchAll(/<a href="\/console\/download"([^>]*)>/g)];
+   assert.equal(links.length,1,who);
+   assert.match(links[0][1],/target="_blank" rel="noopener"/,who);
+   assert.match(html,/<a href="\/console\/download"[^>]*>.*?下载 Muse<\/a>/,who);
+  }
+  // Only that entry leaves the window: the console's own pages open where they are.
+  assert.equal([...(await (await app.get('own','/console/records')).text()).matchAll(/target="_blank"/g)].length,1);
+ }finally{await app.close();}
+});
+
+test('without a built page the download address says so instead of failing, and other pages still need sign-in',async()=>{
+ const app=await serve();
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,503);
+  assert.match(await page.text(),/下载页还没装到这个版本里/);
+  assert.equal((await app.get(null,'/console/usage')).status,401,'only the download page is public');
+ }finally{await app.close();}
+});
+
+test('a script page reads as three columns: the whole text in one go, the episode list beside it, and the reader script from the console',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:长剧',meta:{title:'长剧',status:'checking',kind:'transcribe'},episodes:Array.from({length:25},(_,index)=>({order:index+1,title:`第${index+1}集`,content:'正文'+(index+1)})),submittedAt:1,source:'folder'});
+  const response=await app.get('c','/console/scripts/1');
+  const page=await response.text();
+  assert.equal((page.match(/<section class="ep"/g)??[]).length,25,'more than one old page of 20 episodes, without 更多');
+  assert.equal((page.match(/<a href="#e\d+" data-ep="\d+">/g)??[]).length,25);
+  assert.doesNotMatch(page,/>更多</);
+  assert.match(page,/<div class="reader"><details class="fold rinfo" open>[^]*?<details class="fold rnav" open>[^]*?<div class="rtext">/,'info, episodes, text, left to right');
+  assert.match(response.headers.get('content-security-policy'),/script-src 'self';/);
+  const script=await app.get('c','/console/assets/reader.js');
+  assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/text\/javascript/);
+  assert.match(await script.text(),/prefers-reduced-motion/);
+ }finally{await app.close();}
+});
+
+test('every page carries the top line when the viewer\'s connector expired, and only then',async()=>{
+ const connectors={list:async session=>session==='c'?[{id:'nexus',state:'expired'}]:[{id:'nexus',state:'ready'}],calls:async()=>({rows:[]})};
+ const app=await serve({connectors});
+ try{
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/<main class="main"><div class="alert" role="alert">[^]*?消耗连接器过期了/);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/class="alert"/);
+ }finally{await app.close();}
+});
+
+test('the sidebar has three blocks, the work, people and money, and settings, and no two items share an icon',async()=>{
+ const connectors={list:async()=>[],calls:async()=>({rows:[]})};
+ const app=await serve({connectors,computers:{list:async()=>[]}});
+ try{
+  const html=await (await app.get('own','/console/usage')).text();
+  const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
+  const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
+  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱'],['账号','用量','额度','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
+  assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
+  const member=await (await app.get('c','/console/usage/person')).text();
+  assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
+ }finally{await app.close();}
 });

@@ -1,0 +1,50 @@
+- id: llm-deepseek
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: skill-filesystem
+  config:
+    includeDefaultRoots: false
+    customSkillDirs: []
+    watch: false
+- id: subprocess
+  disabled: true
+- insert:
+    - id: llm-replay
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash
+                contextWindow: 1000000
+                defaultMaxTokens: 256000
+                reasoningEfforts: [off, low, high, max]
+                defaultReasoningEffort: max
+                inputModalities: [text, image]
+    - id: snapshot-video-prep
+      name: './prep-fixture.mjs'
+    - id: tool-video-inspect
+      name: '@deepseek-ai/dsh-tool-video-inspect'
+      config:
+        ocrEngine: rapidocr
+        ocrPythonPath: ocr-fixture-python
+        ocrBatchFrames: 2
+        ocrMaxFrames: 2
+        prepDirectory: !!js process.env.DSH_HOME + '/perception/video-prep'
+        prepWaitMs: 2000
+- id: sandbox
+  name: '@deepseek-ai/dsh-sandbox-local'
+  config:
+    runnerCommand:
+      - bash
+      - -c
+      - while [ "$1" != "--" ]; do shift; done; shift; exec "$@"
+      - passthrough-runner
+    runnerFailureSignatures:
+      - 'passthrough-runner: profile rejected'

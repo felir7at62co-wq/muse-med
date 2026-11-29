@@ -54,4 +54,4 @@
 
 ## 本地验证
 
-在仓库根目录执行 `python3 -B -m unittest discover -s integrations/muse-hit-transcription -p 'test_*.py'`。测试用本机数据站和可控的执行步骤覆盖租约丢失、重启、媒体校验、部分下载保留和发布响应丢失。在持续运行前，先用 `--check-runtime` 和限定剧目的试跑验证实际 Linux 媒体环境。
+在仓库根目录执行 `python3 -B -m unittest discover -s integrations/muse-hit-transcription -p 'test_*.py'`。测试用本机数据站和可控的执行步骤覆盖租约丢失、重启、媒体校验、部分下载保留和发布响应丢失。`pnpm exec vitest run integrations/muse-hit-transcription` 用真实目录、软链接和收据文件测试每集的范围守卫（[episode-scope.mjs](episode-scope.mjs)），仓库的 vitest 套件也会运行它。守卫只允许每集会话对本集原片所在的那一个目录调用 `drama_prep`，按物理目录比较：相对写法、末尾斜杠或解析到该目录的软链接都算该目录；别的目录、子目录、指向别处的软链接、多余参数或缺少目录都会被拒绝。在持续运行前，先用 `--check-runtime` 和限定剧目的试跑验证实际 Linux 媒体环境。

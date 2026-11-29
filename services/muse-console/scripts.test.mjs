@@ -151,8 +151,9 @@ test('pages escape values and show warnings',()=>{
   assert.ok(!/<script/i.test(html));
   const one=getScript(db,1),page=getEpisodes(db,1,null,0,20);
   const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes});
-  assert.ok(!detail.includes('<i>')&&!/<script/i.test(detail));assert.ok(detail.includes('&lt;u&gt;'));
-  assert.match(detail,/<details class="ep" id="e1"><summary[^>]*>[\s\S]*<\/summary><div class="text">&lt;script&gt;x<\/div><\/details>/,'an episode opens in place with its full text');
+  assert.ok(!detail.includes('<i>'));assert.deepEqual(detail.match(/<script[^>]*>/gi),['<script src="/console/assets/reader.js" defer>'],'no inline script; only the reader, loaded from the console');assert.ok(detail.includes('&lt;u&gt;'));
+  assert.match(detail,/<section class="ep" id="e1" data-ep="1"><h2>[\s\S]*?<\/h2><div class="text">&lt;script&gt;x<\/div><\/section>/,'the text reads straight down, one section per episode');
+  assert.match(detail,/<nav class="rlist" aria-label="集数"><span class="ind" hidden><\/span><a href="#e1" data-ep="1">/,'the list beside it links to each episode');
   assert.ok(html.includes('&lt;u&gt;'),'the list names who handed the script in');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

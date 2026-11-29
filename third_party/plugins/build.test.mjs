@@ -261,7 +261,8 @@ test('builds opaque Codex picker surfaces without inheriting workspace module lo
     assert.equal(JSON.parse(metadata.stdout).compatibilityOverlay.opaqueModelMenus, true)
     assert.equal(JSON.parse(metadata.stdout).compatibilityOverlay.viewportAnchoredModelMenus, true)
     assert.match(client.stdout, /\.codexModelSelectSubmenu\{position:static;/)
-    assert.match(client.stdout, /useAnchoredPosition/)
+    assert.doesNotMatch(client.stdout, /useAnchoredPosition\(/)
+    assert.match(client.stdout, /positionAnchor: anchorName/)
     assert.match(client.stdout, /modelBack/)
     assert.equal(readFileSync(retainedStylesPath, 'utf8'), retainedStyles)
   } finally {

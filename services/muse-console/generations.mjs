@@ -245,3 +245,64 @@ export function mediaDaily(db,{from,to,accountIds=null}){
  }
  return result;
 }
+
+/** Job kinds of each records tab: video also holds the upscale and subtitle-erase jobs, which are video work. */
+export const JOB_FAMILIES={image:['image'],video:['video','upscale','erase']};
+/** Job states behind the records page's status filter. */
+export const JOB_STATUSES={failed:['failed'],completed:['done'],active:['queued','running'],interrupted:['canceled','uncertain']};
+const MAX_JOBS=200;
+
+function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''}){
+ const clauses=['started_at>=?','started_at<?'],params=[from,to];
+ const kinds=JOB_FAMILIES[family]??JOB_FAMILIES.image;
+ clauses.push(`kind IN (${kinds.map(()=>'?').join(',')})`);params.push(...kinds);
+ if(accountIds){clauses.push(`account_id IN (${accountIds.map(()=>'?').join(',')})`);params.push(...accountIds);}
+ if(provider){clauses.push('provider=?');params.push(provider);}
+ if(model){clauses.push('model=?');params.push(model);}
+ if(JOB_STATUSES[status]){clauses.push(`status IN (${JOB_STATUSES[status].map(()=>'?').join(',')})`);params.push(...JOB_STATUSES[status]);}
+ return {sql:clauses.join(' AND '),params};
+}
+
+/**
+ * One page of image or video jobs of several people, newest first, for the records page. One SQL query; at most 200 rows.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,limit?:number}} filters `accountIds` null means everyone; an empty list matches nobody.
+ * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with their own columns (no prompt head, attempts or output links) and the cursor of the next page.
+ */
+export function listJobs(db,filters){
+ if(!generationsConnected(db)||(filters.accountIds&&!filters.accountIds.length))return {rows:[],next:null};
+ const limit=Math.min(Math.max(filters.limit??100,1),MAX_JOBS),{sql,params}=jobWhere(filters);
+ let cursor='';
+ if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
+ const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
+ const rows=found.slice(0,limit),last=rows.at(-1);
+ return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null};
+}
+
+/**
+ * Totals of the same jobs: how many, how many people, what they cost and how many failed or are still running.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {Parameters<typeof listJobs>[1]} filters As `listJobs`; the status filter is left out so the totals show every state.
+ * @returns {{jobs:number,people:number,failed:number,active:number,fen:number,unpriced:number,estimated:number}} `unpriced` counts jobs without a price, `estimated` priced jobs still on the gateway's quote.
+ */
+export function jobTotals(db,filters){
+ const empty={jobs:0,people:0,failed:0,active:0,fen:0,unpriced:0,estimated:0};
+ if(!generationsConnected(db)||(filters.accountIds&&!filters.accountIds.length))return empty;
+ const {sql,params}=jobWhere({...filters,status:''});
+ const row=db.prepare(`SELECT count(*) jobs,count(DISTINCT account_id) people,sum(status='failed') failed,sum(status IN ('queued','running')) active,sum(coalesce(cost_fen,0)) fen,
+   sum(cost_fen IS NULL OR cost_state='unpriced') unpriced,sum(cost_fen IS NOT NULL AND coalesce(cost_state,'')<>'exact' AND cost_state<>'unpriced') estimated FROM generations WHERE ${sql}`).get(...params);
+ return {jobs:Number(row.jobs),people:Number(row.people),failed:Number(row.failed??0),active:Number(row.active??0),fen:Number(row.fen??0),unpriced:Number(row.unpriced??0),estimated:Number(row.estimated??0)};
+}
+
+/**
+ * Providers and models the filters of the jobs page can offer: those seen in the range for these people and tab.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {Parameters<typeof listJobs>[1]} filters As `listJobs`; provider, model and status are ignored.
+ * @returns {{providers:string[],models:string[]}} Sorted, at most 200 each.
+ */
+export function jobChoices(db,filters){
+ if(!generationsConnected(db)||(filters.accountIds&&!filters.accountIds.length))return {providers:[],models:[]};
+ const {sql,params}=jobWhere({...filters,provider:'',model:'',status:''});
+ const pick=column=>db.prepare(`SELECT DISTINCT ${column} v FROM generations WHERE ${sql} ORDER BY 1 LIMIT 200`).all(...params).map(row=>row.v);
+ return {providers:pick('provider'),models:pick('model')};
+}

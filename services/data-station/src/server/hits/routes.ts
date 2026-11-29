@@ -1,6 +1,6 @@
 /**
  * HTTP routes of the daily hit-transcription loop.
- * `/api/hits/*` serve signed-in members (储备看板, 立即转写); `/api/service/*` serve the transcription worker with the
+ * `/api/hits/*` serve signed-in members (储备看板; 立即转写 only for older desktop Muse); `/api/service/*` serve the transcription worker with the
  * service token only. The global middleware in app.ts authenticates both families.
  */
 import type { Context, Hono } from 'hono';
@@ -21,6 +21,13 @@ export interface HitRouteOptions {
   scripts?: ScriptLibrary;
   identity: (request: Request) => Promise<UserIdentity | null>;
   service?: ServiceIdentity;
+  /**
+   * LEGACY, kept only for desktop Muse released before the console merge (its `dataRush` tool): whether this request
+   * is a desktop request (`/api/muse-client/data/hits/:workId/rush`) that may still use 立即转写. Every other caller —
+   * web pages, the console socket — gets 404. Absent turns 立即转写 off everywhere. Owner 11-27 removed 立即转写; remove
+   * this route, `HitStore.rush` and the desktop route entry once no released desktop Muse has `dataRush`.
+   */
+  legacyDesktopRush?: (request: Request) => boolean;
 }
 
 const lease = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -118,6 +125,7 @@ export function registerHitRoutes(app: Hono, options: HitRouteOptions): void {
     catch (error) { return failure(error, c); }
   });
   app.post('/api/hits/:workId/rush', async c => {
+    if (!options.legacyDesktopRush?.(c.req.raw)) return c.json({ error: '接口不存在' }, 404);
     const user = await options.identity(c.req.raw);
     if (!user) return c.json({ error: '请先登录' }, 401);
     try {

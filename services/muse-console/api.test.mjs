@@ -108,6 +108,16 @@ test('the same question answered through the JSON twin and through Muse\'s abili
    assert.deepEqual(right.rows.map(row=>row.id),left.rows.map(row=>row.id),'records ids');
    assert.deepEqual(right.rows.map(row=>row.name),left.rows.map(row=>row.name),'records names');
   }
+  // records of one kind (图片, 视频): the generation jobs, the same through both doors, paged by the same cursor, the viewer's own only.
+  {
+   const [left,right]=await same('tok-c','records','records.list','?kind=video&range=30d&limit=5',()=>({key:'rows'}));
+   assert.equal(left.kind,'video');assert.equal(left.rows.length,5);assert.ok(left.next);
+   assert.deepEqual(right.next,left.next,'job records next');
+   assert.deepEqual(right.rows.map(row=>row.id),left.rows.map(row=>row.id),'job records ids');
+   assert.ok(left.rows.every(row=>row.account==='u3'&&row.kind==='video'&&row.fen===100&&row.costState==='estimated'),'own video jobs with their price');
+   const more=await (await app.api('tok-c','records?kind=video&range=30d&limit=5&before='+left.next)).json();
+   assert.ok(more.rows.every(row=>!left.rows.some(seen=>seen.id===row.id)),'the next page repeats nothing');
+  }
   // people and systems: administrators only, and the same answer either way.
   {
    const [left,right]=await same('tok-own','people','people.list','',()=>({key:'members'}));

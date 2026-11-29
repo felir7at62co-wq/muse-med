@@ -26,10 +26,21 @@ import type { MaterialChannelIds } from './material-channel.ts'
 
 function invalid(detail?: string): never { throw new JubianError('CONTRACT_CHANGED', detail) }
 
-/** Native subject videos require at least one image identity, including when audio is present. */
+/**
+ * Refuse a card with no image identity, naming both ways to give it one.
+ *
+ * The provider accepts any bound image as the subject, not only a character
+ * sheet, so a refusal that points only at character materials sends the caller
+ * looking for something the card does not need.
+ * @param count - Bound non-audio materials on the card.
+ * @throws {JubianError} `INVALID_ARGUMENT` naming both ways to bind a subject.
+ */
 function requireVideoSubjects(count: number): void {
   if (count === 0) throw new JubianError('INVALID_ARGUMENT',
-    '缺少视频主体素材：当前主体视频模式至少需要一张已绑定的图片主体。本次调用尚未进入账本，尚未发出远端付费请求。')
+    '缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。'
+    + '两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；'
+    + '②在提示词里加上角色素材标记并绑定对应角色图。'
+    + '本次调用尚未进入账本，尚未发出远端付费请求。')
 }
 
 /** Provider statuses that mean a task finished successfully. */

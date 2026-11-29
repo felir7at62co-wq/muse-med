@@ -99,6 +99,8 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .row{display:grid;gap:16px;align-items:center;padding:8px 16px;min-height:58px;border-top:.5px solid var(--line)}
 .row.th{min-height:38px;font-size:12px;color:var(--ink2);border-top:0}
 .rec{grid-template-columns:76px minmax(150px,1fr) minmax(210px,1.6fr) minmax(180px,1.2fr) 70px 84px;min-width:940px}
+.rec.job{grid-template-columns:76px minmax(150px,1fr) minmax(150px,1fr) minmax(230px,1.7fr) 96px 84px}
+.est{font-size:11px;font-weight:400;color:var(--ink2);margin-left:3px}
 .svc{grid-template-columns:16px minmax(180px,1.4fr) minmax(200px,1.4fr) 90px minmax(160px,1fr);min-width:760px}
 .rt{grid-template-columns:16px minmax(180px,1.4fr) 110px 90px 90px 100px;min-width:640px}
 .tm{font-variant-numeric:tabular-nums;color:var(--ink2)}
@@ -158,11 +160,13 @@ export const ICONS={
  tasks:'<rect x="2.5" y="2.5" width="3" height="11" rx="1"></rect><rect x="6.5" y="2.5" width="3" height="7" rx="1"></rect><rect x="10.5" y="2.5" width="3" height="9" rx="1"></rect>',
  spend:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
  services:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
- accounts:'<circle cx="8" cy="5.5" r="2.6"></circle><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"></path>',
- usage:'<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"></path><path d="M8 11.5l2.6-3.4"></path>',
+ accounts:'<circle cx="6.2" cy="5.6" r="2.3"></circle><path d="M2 13.2c.5-2.3 2.1-3.6 4.2-3.6s3.7 1.3 4.2 3.6"></path><circle cx="11.4" cy="6.2" r="1.8"></circle><path d="M11.3 9.8c1.6.1 2.6 1.2 3 3"></path>',
+ usage:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
  feedback:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"></path>',
  download:'<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"></path>',
- quota:'<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"></path><path d="M8 11.5l2.6-3.4"></path>',
+ quota:'<circle cx="8" cy="8" r="5.5"></circle><path d="M8 2.5V8h5.5"></path>',
+ mine:'<path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"></path>',
+ connectors:'<path d="M6.5 9.5l3-3"></path><path d="M7 4.6l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8.1"></path><path d="M9 11.4l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 7.9"></path>',
  projects:'<path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path>',
  scripts:'<path d="M4 2.5h6l2.5 2.5v8.5H4z"></path><path d="M6 7.5h4.5M6 10h4.5"></path>',
  data:'<path d="M2.5 13.5 6 9l3 2.5 4.5-6"></path><path d="M10.5 5.5h3v3"></path>',
@@ -174,18 +178,18 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules; `logo` is the address of the Muse spider image.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image.
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png'}){
- const link=item=>`<a href="${escape(item.href)}"${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner=''}){
+ const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style></head>
 <body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
 <div class="nav">${groups}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
-<main class="main">${body}</main></div></body></html>`;
+<main class="main">${banner}${body}</main></div></body></html>`;
 }
 
 /**
@@ -201,36 +205,68 @@ export function messagePage({title,text,href,label}){
 export const seg=(items,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(item=>`<a href="${escape(item.href)}"${item.on?' aria-current="page"':''}>${item.label}</a>`).join('')}</div>`;
 const outcome=row=>row.failed?['bad','失败'+(row.http_status?' '+row.http_status:'')]:row.outcome==='active'?['run','进行中']:row.outcome==='interrupted'?['off','中断']:['ok','成功'];
 
+const KIND_TABS=[{id:'language',label:'语言',color:'var(--k-language)'},{id:'image',label:'图片',color:'var(--k-image)'},{id:'video',label:'视频',color:'var(--k-video)'}];
+const JOB_STATE={queued:['run','排队'],running:['run','进行中'],done:['ok','成功'],failed:['bad','失败'],canceled:['off','取消'],uncertain:['warn','结果不明']};
+const JOB_NOTE={upscale:'画质提升',erase:'字幕擦除'};
+const PURPOSE={asset:'资产',shot:'镜头',poster:'海报'};
+const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+
 /**
- * The generation-record page: totals for the chosen range, filters and one row per model request.
+ * The generation-record page: a 语言 · 图片 · 视频 switch, totals for the chosen range, filters and one row per model
+ * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
  * @param {object} data Prepared query results, filter state and link builders.
  * @returns {string} Page body.
  */
 export function recordsBody({base,range,ranges,totals,filters,options,rows,next,nameOf,departmentOf,exportedAt,priceVersion,query}){
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
+ const kind=filters.kind??'language',jobs=kind!=='language',tab=KIND_TABS.find(item=>item.id===kind)??KIND_TABS[0];
  const link=changes=>base+'/records?'+query({before:null,...changes});
- // Chat is not charged (owner 11-28): the records show tokens, not money.
- const tokens=totals.tokens??{input:0,output:0,cacheRead:0};
- const lines=rows.map(row=>{
-  const [state,label]=outcome(row),name=nameOf(row.account_id);
-  const hit=row.input_tokens?Math.round(100*Number(row.cache_read_tokens??0)/Number(row.input_tokens))+'%':'—';
-  return `<div class="row rec"><span class="tm">${clock(row.started_at)}</span>
-<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,departmentOf(row.account_id))}</span>
+ const who=row=>{const name=nameOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,departmentOf(row.account_id))}</span>`;};
+ let head,columns,lines;
+ if(jobs){
+  // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced.
+  const spend=`<span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${tab.color}"></span>${escape(tab.label)} · 花费${totals.unpriced?' · '+number(totals.unpriced)+' 条未定价':totals.estimated?' · 含 '+number(totals.estimated)+' 条估价':''}`;
+  head=`<div class="stat"><span class="sl">${spend}</span><span class="sv big">${totals.fen||!totals.unpriced?escape(yuanOf(totals.fen)):'—'}</span></div>
+<a class="stat" href="${escape(link({status:''}))}"><span class="sl">任务 · ${number(totals.people)} 人</span><span class="sv">${number(totals.jobs)}</span></a>
+<a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
+<a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a>`;
+  columns='<div class="row rec job th"><span>时间</span><span>人</span><span>项目</span><span>模型</span><span style="text-align:right">花费</span><span></span></div>';
+  lines=rows.map(row=>{
+   const [state,label]=JOB_STATE[row.status]??['off',row.status],priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
+   const place=[row.episode?'第 '+number(row.episode)+' 集':'',PURPOSE[row.purpose]??''].filter(Boolean).join(' · ');
+   return `<div class="row rec job"><span class="two"><b class="tm" style="font-weight:400">${clock(row.started_at)}</b><span>${escape(day(row.started_at))}</span></span>
+${who(row)}
+<span class="two"><b>${row.project?escape(row.project):'<span class="note" style="font-weight:400">没归项目</span>'}</b><span>${escape(place)||'&nbsp;'}</span></span>
+<span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b>${JOB_NOTE[row.kind]?chip('teal',JOB_NOTE[row.kind]):''}</span><span title="${escape(row.prompt_preview??'')}">${escape(row.prompt_preview||'—')}</span></span>
+<span class="num${priced?'':' off'}">${priced?escape(yuanOf(row.cost_fen))+(row.cost_state==='exact'?'':'<span class="est">估</span>'):'—'}</span>
+${pill(state,label)}</div>`;
+  });
+ }else{
+  // Chat is not charged (owner 11-28): the records show tokens, not money.
+  const tokens=totals.tokens??{input:0,output:0,cacheRead:0};
+  head=`<div class="stat"><span class="sl"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:${tab.color}"></span>Tokens · 输入 ${escape(tokenText(tokens.input))} · 输出 ${escape(tokenText(tokens.output))}</span><span class="sv big">${escape(tokenText(tokens.input+tokens.output))}</span></div>
+<a class="stat" href="${escape(link({status:''}))}"><span class="sl">调用 · ${number(totals.people)} 人</span><span class="sv">${number(totals.requests)}</span></a>
+<a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
+<a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a>`;
+  columns='<div class="row rec th"><span>时间</span><span>人</span><span>模型</span><span>用量</span><span style="text-align:right">耗时</span><span></span></div>';
+  lines=rows.map(row=>{
+   const [state,label]=outcome(row);
+   const hit=row.input_tokens?Math.round(100*Number(row.cache_read_tokens??0)/Number(row.input_tokens))+'%':'—';
+   return `<div class="row rec"><span class="tm">${clock(row.started_at)}</span>
+${who(row)}
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b></span><span${row.failed?' class="err"':''}>${row.failed?escape(label):escape(time(row.started_at))}</span></span>
 <span class="two"><b class="mono" style="color:var(--ink)">输入 ${number(row.input_tokens)} · 输出 ${number(row.output_tokens)}</b><span>缓存命中 ${hit}</span></span>
 <span class="num off">${seconds(row.finished_at?row.finished_at-row.started_at:null)}</span>
 ${pill(state,label)}</div>`;
- });
- return `<div class="head"><h1>生成记录</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
+  });
+ }
+ return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
-<div class="stats"><div class="stat"><span class="sl">Tokens · 输入 ${escape(tokenText(tokens.input))} · 输出 ${escape(tokenText(tokens.output))}</span><span class="sv big">${escape(tokenText(tokens.input+tokens.output))}</span></div>
-<a class="stat" href="${escape(link({status:''}))}"><span class="sl">调用 · ${number(totals.people)} 人</span><span class="sv">${number(totals.requests)}</span></a>
-<a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
-<a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a></div>
+<div class="stats">${head}</div>
 <div class="bar">${seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态')}
-<form method="get" action="${escape(base+'/records')}"><input type="hidden" name="range" value="${escape(range)}"><input type="hidden" name="status" value="${escape(filters.status)}">
+<form method="get" action="${escape(base+'/records')}"><input type="hidden" name="kind" value="${escape(kind)}"><input type="hidden" name="range" value="${escape(range)}"><input type="hidden" name="status" value="${escape(filters.status)}">
 ${select('department','部门',options.departments,filters.department)}${select('account','人',options.accounts,filters.account)}${select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)}${select('model','模型',options.models.map(value=>[value,value]),filters.model)}<button class="btn" type="submit">筛选</button></form></div>
-<div class="card"><div class="tw"><div class="row rec th"><span>时间</span><span>人</span><span>模型</span><span>用量</span><span style="text-align:right">耗时</span><span></span></div>
+<div class="card"><div class="tw">${columns}
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div>
 ${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
 <p class="note">${escape(time(exportedAt))}</p>`;

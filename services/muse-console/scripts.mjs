@@ -359,6 +359,8 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,account,submi
 
 const SORTS=['heat','finished','chars'];
 /** Kinds made from another script; until 定稿 they read 改编中. */
+/** The spend filter's ranges of the original drama's accumulated spend, in fen: from (inclusive) to (exclusive). */
+export const SPEND_RANGES={lt1w:[0,1_000_000],'1w-10w':[1_000_000,10_000_000],'10w-100w':[10_000_000,100_000_000],gt100w:[100_000_000,Number.MAX_SAFE_INTEGER]};
 export const MADE_FROM_KINDS=['swap','adapt','refine'];
 /**
  * The state a script is shown and filtered by: 定稿, else 改编中 for a script made from another, else its own status.
@@ -533,7 +535,28 @@ export function assignClaim(db,{id,to,now}){
  return {changed:true,claim:{account:to,at:now}};
 }
 
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived}={}){
+/**
+ * The library filters of a page or API query: 做法 `kind`, `platform`, `group`, `tag` and `spend`; unknown values are dropped.
+ * @param {URLSearchParams} params Query.
+ * @returns {{kind?:string,platform?:string,group?:string,tag?:string,spend?:string}} Filters for `listScripts`.
+ */
+export function libraryFilters(params){
+ const text=name=>{const value=(params.get(name)??'').trim();return value&&value.length<=100&&!/[\x00-\x1f\x7f]/.test(value)?value:undefined;};
+ return {kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
+  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined};
+}
+
+/**
+ * The script library list. `status` keeps states of `stateOf`; `mine` the scripts an account made or saved a version of;
+ * `claimed` the dramas an account holds; `archived: 'only'` just archived dramas; `q` matches title, work id or the
+ * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
+ * scripts made in that group; `tag` the scripts carrying that tag value in any kind; `spend` a key of `SPEND_RANGES`;
+ * `heat` maps work id or title to a rank; `cursor` is the `next` of the previous page.
+ * @param {DatabaseSync} db Database with `scriptsSchema` (and `originsSchema` when `tag` is given).
+ * @param {object} [options] Filters, sort and page.
+ * @returns {{rows:object[],next:string|null}} One page of rows.
+ */
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
@@ -545,7 +568,14 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  const clauses=[],params=[];
  const states=new Set([status].flat().filter(Boolean));
  if(mine){clauses.push('(id IN (SELECT script_id FROM script_origin WHERE made_by_account=?) OR id IN (SELECT script_id FROM script_versions WHERE account=?))');params.push(mine,mine);}
- if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
+ if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\' OR id IN (SELECT script_id FROM script_origin WHERE drama_title LIKE ? ESCAPE '\\'))");params.push(like,like,like);}
+ // 做法, 平台, 组, 标签 and the original drama's spend (owner 11-28: the library filters by each of them).
+ if(SCRIPT_KINDS.includes(kind)){clauses.push('kind=?');params.push(kind);}
+ if(platform){clauses.push('COALESCE(platform,(SELECT drama_platform FROM script_origin WHERE script_id=scripts.id))=?');params.push(String(platform));}
+ if(group){clauses.push('id IN (SELECT script_id FROM script_origin WHERE group_name=?)');params.push(String(group));}
+ if(tag){clauses.push('id IN (SELECT script_id FROM script_tags WHERE value=?)');params.push(String(tag));}
+ const range=SPEND_RANGES[spend];
+ if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
  const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
   .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
   .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null)

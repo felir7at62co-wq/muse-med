@@ -210,7 +210,7 @@
       "files": {
         "lib/client.js": {
           "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
-          "sha256": "72d8ff8253c356e9160a9a4f4f812d96337889a59d06c7eb6e5b044808f97992"
+          "sha256": "ba13eebadc15e1a3bb095b165ec216486b408ec5f351b56d4a28fb4236f9afb5"
         },
         "lib/index.d.ts": {
           "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",

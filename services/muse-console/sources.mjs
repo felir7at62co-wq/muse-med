@@ -2,11 +2,13 @@
  * Read adapters for the feedback box, the data station, the skills market and the computers of an account.
  *
  * Every call goes to an origin the configuration allows (loopback, or the site itself for the data station) and carries the viewer's OWN session cookie, so each
- * service decides what this viewer may see; the console holds no credential. Cookies and response bodies are never
+ * service decides what this viewer may see; the console holds no credential. The one exception is the data station on its
+ * private Unix socket: there the console names the viewer and role it already resolved, and sends no cookie. Cookies and response bodies are never
  * logged or put into errors. Every failure becomes a `SourceError` (`status` 502 for transport and server faults);
  * `code` and `upstream` say what happened so the page can word it.
  */
 import {createHash} from 'node:crypto';
+import http from 'node:http';
 
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
@@ -120,91 +122,144 @@ function remember(map,key,value,now,max){
 }
 
 /**
+ * A `fetch` over one Unix socket with what `jsonCaller` uses: method, headers, a string body and `signal`; the answer
+ * has `status`, `text()` and `json()`. An answer larger than `maxBytes` resolves with a `text()` and `json()` that throw.
+ * @param {string} socketPath Socket path.
+ * @param {{maxBytes?:number}} [options] Largest answer read, default 32 MiB.
+ * @returns {(url:string,init?:{method?:string,headers?:Record<string,string>,body?:string,signal?:AbortSignal})=>Promise<{status:number,text:()=>Promise<string>,json:()=>Promise<unknown>}>} Fetch-like caller; the URL's host is ignored.
+ */
+export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
+ return (url,{method='GET',headers={},body,signal}={})=>new Promise((resolve,reject)=>{
+  const target=new URL(url);
+  const sent=http.request({socketPath,path:target.pathname+target.search,method,headers:{...headers,host:'localhost'},signal},response=>{
+   const chunks=[];let size=0,settled=false;
+   const answer=over=>{if(settled)return;settled=true;const text=over?null:Buffer.concat(chunks).toString('utf8');
+    resolve({status:response.statusCode??0,text:async()=>{if(text===null)throw Error('answer_too_large');return text;},json:async()=>{if(text===null)throw Error('answer_too_large');return JSON.parse(text);}});};
+   response.on('data',chunk=>{size+=chunk.length;if(size>maxBytes){answer(true);sent.destroy();return;}chunks.push(chunk);});
+   response.on('end',()=>answer(false));
+   response.on('error',error=>{if(!settled)reject(error);});
+  });
+  sent.on('error',reject);
+  if(body!==undefined)sent.end(body);else sent.end();
+ });
+}
+
+const CONSOLE_ROLES=['owner','admin','lead','member'];
+/**
+ * The viewer of one console request as the data source needs it.
+ * @param {{viewer:{session:string,account?:{name?:string}},me:{id:string,name:string},scope:{role:string}}} ctx Request context.
+ * @returns {{session:string,account:string,name:string,username:string,role:string}} Session value (origin mode) and the account, display name, Muse username and console role (socket mode).
+ */
+export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name:ctx.me.name,username:ctx.viewer.account?.name??'',role:ctx.scope.role});
+
+/**
  * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/boards/themes`, `/api/hits/board`).
  *
+ * Two ways to reach it. With `socketPath` (preferred) it is the station's private Unix socket: every call names the
+ * viewer the console resolved (`X-Muse-Console-Account`, `-Name` and `-Username` percent-encoded, `-Role` owner|admin|lead|member) and
+ * sends no cookie and no `Origin`; the station trusts these headers only on that socket. Otherwise it is `origin`
+ * (the site's `/data`, or loopback) with the viewer's own session cookie, and the station checks the sign-in itself.
+ *
  * Successful answers are cached `ttlMs` by query. A cached answer is served only to a viewer the station itself accepted
- * within `ttlMs` (remembered by a hash of the cookie); anyone else, and anyone whose last request was refused, goes to the
- * station. Refusals and errors are never cached.
- * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Loopback station origin, cookie name, test seams and optional fixed headers the station's proxy mode needs (e.g. its private key header, supplied by the integrator).
- * @returns {{boards:(cookie:string,query:{platform:string,period?:string,date?:string,board?:string})=>Promise<{platform:string,board:string|null,boards:string[],view:object|null}>,days:(cookie:string,query:{platform:string,board:string})=>Promise<{date:string,observedAt:string}[]>,day:(cookie:string,query:{platform:string,board:string,date:string})=>Promise<object|null>,work:(cookie:string,query:{id:string,board:string})=>Promise<object|null>,themes:(cookie:string,query:{platform:string,board?:string,windowDays:number})=>Promise<object|null>,hits:(cookie:string,query?:{filter?:string,q?:string,page?:number,limit?:number})=>Promise<object>,collectors:(cookie:string)=>Promise<object[]>,settings:(cookie:string)=>Promise<{intervalHours:number}>,saveSettings:(cookie:string,settings:{intervalHours:number},context:{origin:string})=>Promise<object>,collect:(cookie:string,platform:string,context:{origin:string})=>Promise<object>}} Data source.
+ * within `ttlMs` (remembered by a hash of the cookie, or of the account on the socket); anyone else, and anyone whose last
+ * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
+ * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
+ * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
+ * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
-export function createDataSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
- const call=jsonCaller({origin,fetch:request,timeoutMs,headers}),answers=new Map(),viewers=new Map();
- async function read(cookie,path){
-  const value=cookieHeader(cookieName,cookie),viewer=sha(cookie),hit=answers.get(path);
-  if(hit&&hit.expires>now()&&(viewers.get(viewer)?.expires??0)>now())return hit.value;
+export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
+ const socket=!!socketPath;
+ const call=jsonCaller({origin:socket?'http://localhost':origin,fetch:request??(socket?socketFetch(socketPath):globalThis.fetch),timeoutMs,headers}),answers=new Map(),viewers=new Map();
+ // Who asks: the console's own resolution on the socket, the viewer's cookie otherwise.
+ const who=viewer=>{
+  if(!socket)return {cookie:cookieHeader(cookieName,viewer?.session)};
+  if(!viewer||!/^[A-Za-z0-9_-]{1,64}$/.test(viewer.account??'')||!CONSOLE_ROLES.includes(viewer.role))throw new SourceError('signin');
+  // The Muse username lets the station keep the id a person on its old private list already had.
+  return {'x-muse-console-account':viewer.account,'x-muse-console-name':encodeURIComponent(String(viewer.name??'').slice(0,200)),
+   'x-muse-console-username':encodeURIComponent(String(viewer.username??'').slice(0,64)),'x-muse-console-role':viewer.role};
+ };
+ const writeHeaders=(viewer,publicOrigin)=>socket?who(viewer):{...who(viewer),origin:publicOrigin};
+ async function read(viewer,path){
+  const value=who(viewer),key=sha(socket?'account:'+viewer.account:viewer.session),hit=answers.get(path);
+  if(hit&&hit.expires>now()&&(viewers.get(key)?.expires??0)>now())return hit.value;
   let body;
-  try{body=await call('GET',path,{cookie:value});}
-  catch(error){if(error.code==='signin'||error.code==='forbidden')viewers.delete(viewer);throw error;}
-  remember(viewers,viewer,{expires:now()+ttlMs},now,500);
+  try{body=await call('GET',path,{headers:value});}
+  catch(error){if(error.code==='signin'||error.code==='forbidden')viewers.delete(key);throw error;}
+  remember(viewers,key,{expires:now()+ttlMs},now,500);
   remember(answers,path,{expires:now()+ttlMs,value:body},now,200);
   return body;
  }
  return {
+  socket,
+  /**
+   * Whether the station answers at all, without a viewer (`/api/health`); the server page shows it.
+   * @returns {Promise<object>} The station's health answer; throws `SourceError` when it does not answer.
+   */
+  health:()=>call('GET','/api/health'),
   /**
    * One board's day, week or month list. Without `board` the platform's default board is used.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{platform:string,period?:'day'|'week'|'month',date?:string,board?:string}} query Platform hongguo|lvpaopao|douyin|fanqie|qimao, period (default day), Beijing date YYYY-MM-DD (default latest collected).
    * @returns {Promise<{platform:string,board:string|null,boards:string[],view:object|null}>} Board names plus the period view (`items[{position,daysOnBoard,averageRank,bestRank,lastDate,work}]`), or `view:null` when the platform has no board or no collection yet (station 404).
    */
-  async boards(cookie,{platform,period='day',date,board}){
+  async boards(viewer,{platform,period='day',date,board}){
    if(!PLATFORMS.includes(platform)||!PERIODS.includes(period)||date!==undefined&&!/^20\d{2}-\d{2}-\d{2}$/.test(date)||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
-   const directory=await read(cookie,'/api/boards?'+new URLSearchParams({platform}));
+   const directory=await read(viewer,'/api/boards?'+new URLSearchParams({platform}));
    if(!record(directory)||!Array.isArray(directory.boards))throw new SourceError('bad_response',200);
    const chosen=board??directory.defaultBoard??null;
    if(!chosen)return {platform,board:null,boards:directory.boards,view:null};
    const query=new URLSearchParams({platform,board:chosen,period});if(date)query.set('date',date);
    let view;
-   try{view=await read(cookie,'/api/boards/period?'+query);}
+   try{view=await read(viewer,'/api/boards/period?'+query);}
    catch(error){if(error.code==='not_found')return {platform,board:chosen,boards:directory.boards,view:null};throw error;}
    if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);
    return {platform,board:chosen,boards:directory.boards,view};
   },
   /**
    * The collected Beijing days of one board, newest first.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{platform:string,board:string}} query Platform and board.
    * @returns {Promise<{date:string,observedAt:string}[]>} Days.
    */
-  async days(cookie,{platform,board}){
+  async days(viewer,{platform,board}){
    if(!PLATFORMS.includes(platform)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
-   const body=await read(cookie,'/api/boards/days?'+new URLSearchParams({platform,board}));
+   const body=await read(viewer,'/api/boards/days?'+new URLSearchParams({platform,board}));
    if(!record(body)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
    return body.days.filter(day=>record(day)&&/^20\d{2}-\d{2}-\d{2}$/.test(day.date));
   },
   /**
    * One collected day of one board, or null when that day has no collection.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{platform:string,board:string,date:string}} query Platform, board and Beijing date.
    * @returns {Promise<object|null>} The day view (`items[{position,work}]`).
    */
-  async day(cookie,{platform,board,date}){
+  async day(viewer,{platform,board,date}){
    if(!PLATFORMS.includes(platform)||typeof board!=='string'||!board.trim()||board.length>200||!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw new SourceError('invalid');
-   try{const view=await read(cookie,'/api/boards/period?'+new URLSearchParams({platform,board,period:'day',date}));if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);return view;}
+   try{const view=await read(viewer,'/api/boards/period?'+new URLSearchParams({platform,board,period:'day',date}));if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);return view;}
    catch(error){if(error.code==='not_found')return null;throw error;}
   },
   /**
    * One work with its observations on one board, or null when the station does not know it there.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{id:string,board:string}} query Station work id and board.
    * @returns {Promise<{work:object,observations:{observedAt:string,rank:number|null}[]}|null>} Work and history, oldest first.
    */
-  async work(cookie,{id,board}){
+  async work(viewer,{id,board}){
    if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
-   try{const body=await read(cookie,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
+   try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
    catch(error){if(error.code==='not_found')return null;throw error;}
   },
   /**
    * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{platform:string,board?:string,windowDays:number}} query Platform, board (default the platform's preferred one) and the window's calendar days, 1–90.
    * @returns {Promise<object|null>} Station `ThemeBoard`, or null when that board has no collection (station 404).
    */
-  async themes(cookie,{platform,board,windowDays}){
+  async themes(viewer,{platform,board,windowDays}){
    if(!PLATFORMS.includes(platform)||!Number.isInteger(windowDays)||windowDays<1||windowDays>90||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
    const search=new URLSearchParams({platform,windowDays:String(windowDays)});if(board)search.set('board',board);
    try{
-    const body=await read(cookie,'/api/boards/themes?'+search);
+    const body=await read(viewer,'/api/boards/themes?'+search);
     if(!record(body)||!Array.isArray(body.themes)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
     return body;
    }
@@ -212,57 +267,57 @@ export function createDataSource({origin,cookieName,fetch:request=globalThis.fet
   },
   /**
    * Each platform's collector state (administrators only; the station refuses others with 403).
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @returns {Promise<object[]>} Collector states.
    */
-  async collectors(cookie){
-   const body=await call('GET','/api/collectors',{cookie:cookieHeader(cookieName,cookie)});
+  async collectors(viewer){
+   const body=await call('GET','/api/collectors',{headers:who(viewer)});
    if(!Array.isArray(body))throw new SourceError('bad_response',200);
    return body.filter(record);
   },
   /**
    * The collection interval (administrators only).
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @returns {Promise<{intervalHours:number}>} Settings.
    */
-  async settings(cookie){
-   const body=await call('GET','/api/admin/settings',{cookie:cookieHeader(cookieName,cookie)});
+  async settings(viewer){
+   const body=await call('GET','/api/admin/settings',{headers:who(viewer)});
    if(!record(body)||!Number.isFinite(body.intervalHours))throw new SourceError('bad_response',200);
    return body;
   },
   /**
    * Change the collection interval (administrators only); sent with the site's own origin for the station's write check.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{intervalHours:number}} settings Whole hours, 1–168.
-   * @param {{origin:string}} context The site's public origin.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
    * @returns {Promise<object>} Saved settings.
    */
-  async saveSettings(cookie,{intervalHours},{origin:publicOrigin}){
+  async saveSettings(viewer,{intervalHours},{origin:publicOrigin}){
    if(!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>168||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
    answers.clear();
-   return call('PUT','/api/admin/settings',{cookie:cookieHeader(cookieName,cookie),body:{intervalHours},headers:{origin:publicOrigin}});
+   return call('PUT','/api/admin/settings',{body:{intervalHours},headers:writeHeaders(viewer,publicOrigin)});
   },
   /**
    * Start one platform's collection now (administrators only).
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {string} platform Platform.
-   * @param {{origin:string}} context The site's public origin.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
    * @returns {Promise<object>} The station's answer.
    */
-  async collect(cookie,platform,{origin:publicOrigin}){
+  async collect(viewer,platform,{origin:publicOrigin}){
    if(!PLATFORMS.includes(platform)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
-   return call('POST','/api/collectors/'+platform+'/run',{cookie:cookieHeader(cookieName,cookie),body:{},headers:{origin:publicOrigin},accept:[200,202]});
+   return call('POST','/api/collectors/'+platform+'/run',{body:{},headers:writeHeaders(viewer,publicOrigin),accept:[200,202]});
   },
   /**
    * The reserve board: summary counts (剧本储备, 今日新增, 排队, 转写中, …), `total` items for the filter and one page of them with their transcription job and script.
-   * @param {string} cookie Viewer's session cookie value.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{filter?:string,q?:string,page?:number,limit?:number}} [query] filter all|script|active|queued|failed|rejected, limit 1–200 (default 200 here).
    * @returns {Promise<object>} Station `HitBoard`.
    */
-  async hits(cookie,{filter='all',q,page=1,limit=200}={}){
+  async hits(viewer,{filter='all',q,page=1,limit=200}={}){
    if(!['all','script','active','queued','failed','rejected'].includes(filter)||!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>200||q!==undefined&&(typeof q!=='string'||q.length>100))throw new SourceError('invalid');
    const query=new URLSearchParams({filter,page:String(page),limit:String(limit)});if(q)query.set('q',q);
-   const body=await read(cookie,'/api/hits/board?'+query);
+   const body=await read(viewer,'/api/hits/board?'+query);
    if(!record(body)||!record(body.summary)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
    return body;
   },

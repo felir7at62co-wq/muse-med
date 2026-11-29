@@ -73,6 +73,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
+  // LEGACY: 立即转写 for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in hits/routes.ts.
   { method: 'POST', path: /^\/api\/hits\/[^/]+\/rush$/ },
 ];
 /** Routes of the 绿泡泡 Mac collector, authenticated by its own token. */
@@ -93,6 +94,17 @@ function csvCell(value: string | number | null): string {
   const safe = /^\s*[=+@\-\t\r]/.test(string) ? `'${string}` : string;
   return `"${safe.replaceAll('"', '""')}"`;
 }
+
+/**
+ * Which requests one listener answers.
+ * - `web`: everything, pages included (local preview, and the `trusted-proxy` and `muse-session` sign-ins).
+ * - `console`: the member and administrator API for the Muse console on its private Unix socket. `identity` reads the
+ *   console's viewer headers; no pages, no Host check (no browser reaches the socket), and writes need no `Origin`
+ *   because the console checks its own form tokens.
+ * - `machine`: only `/api/service/*`, `/api/muse-client/*` and `/api/health`, for the workers, the 绿泡泡 collector and
+ *   desktop Muse on the loopback TCP port while the console socket serves people.
+ */
+export type AppSurface = 'web' | 'console' | 'machine';
 
 /** Creates a loopback API with either a local preview identity or an explicit trusted-proxy account provider. */
 export function createApp(options: {
@@ -122,7 +134,9 @@ export function createApp(options: {
   identity?: (request: Request) => Promise<IdentityResult>;
   mode?: 'local-preview' | 'server';
   /** Server-mode sign-in source reported by health; Muse sign-in also redirects anonymous page loads to Muse. */
-  authentication?: 'trusted-proxy' | 'muse-session';
+  authentication?: 'trusted-proxy' | 'muse-session' | 'console';
+  /** Which requests this listener answers; default `web`. `console` and `machine` require server mode and serve no pages. */
+  surface?: AppSurface;
   publicOrigin?: string;
   /** Daily hit-transcription loop: selection, jobs and the 储备看板. */
   hits?: Pick<HitRouteOptions, 'store' | 'selector'>;
@@ -140,6 +154,8 @@ export function createApp(options: {
   if (mode === 'server' && (!options.identity || !options.publicOrigin)) throw new Error('Server mode requires a trusted identity provider and public origin');
   if (mode === 'local-preview' && options.publicOrigin !== undefined) throw new Error('Public origin requires explicit server mode');
   const publicOrigin = mode === 'server' ? publicDataOrigin(options.publicOrigin!) : undefined;
+  const surface = options.surface ?? 'web';
+  if (surface !== 'web' && (mode !== 'server' || options.staticRoot !== undefined)) throw new Error('Console and machine listeners require server mode and serve no pages');
   const port = options.port ?? 4317;
   const covers = options.covers ?? new CoverCache();
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
@@ -175,7 +191,7 @@ export function createApp(options: {
   app.use('*', async (c, next) => {
     const url = new URL(c.req.url);
     const host = c.req.header('host') ?? url.host;
-    if (!allowedHosts.has(host.toLowerCase()) || !allowedHosts.has(url.host.toLowerCase())) {
+    if (surface !== 'console' && (!allowedHosts.has(host.toLowerCase()) || !allowedHosts.has(url.host.toLowerCase()))) {
       return c.json({ error: mode === 'server' ? '数据站仅接受本机代理连接' : '本地预览仅允许通过 localhost 访问' }, 403);
     }
     for (const [name, value] of Object.entries(securityHeaders)) c.header(name, value);
@@ -232,6 +248,9 @@ export function createApp(options: {
     }
     const api = c.req.path.startsWith('/api/');
     const health = c.req.path === '/api/health' && ['GET', 'HEAD'].includes(c.req.method);
+    // The machine listener reaches member routes only as a desktop request this process is serving.
+    const desktop = desktopMembers.has(c.req.header(DESKTOP_MEMBER_HEADER) ?? '');
+    if ((surface === 'machine' && !health && !desktop) || (surface === 'console' && !api)) return c.json({ error: '接口不存在' }, 404);
     let authenticatedApi = false;
     if (!health && (mode === 'server' || api)) {
       if (!await identity(c.req.raw)) {
@@ -253,8 +272,7 @@ export function createApp(options: {
     }
     const origin = c.req.header('origin');
     const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method);
-    const desktop = desktopMembers.has(c.req.header(DESKTOP_MEMBER_HEADER) ?? '');
-    if ((isWrite && !origin && !desktop) || (origin && origin !== (publicOrigin ?? url.origin))) return c.json({ error: mode === 'server' ? '请从数据站页面发起操作' : '请从本地预览页面发起操作' }, 403);
+    if ((isWrite && !origin && !desktop && surface !== 'console') || (origin && origin !== (publicOrigin ?? url.origin))) return c.json({ error: mode === 'server' ? '请从数据站页面发起操作' : '请从本地预览页面发起操作' }, 403);
     const upload = isScriptUpload(c.req.method, c.req.path);
     if (['POST', 'PUT', 'PATCH'].includes(c.req.method) && !upload && c.req.header('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
       return c.json({ error: '请求需要 application/json' }, 415);
@@ -447,7 +465,9 @@ export function createApp(options: {
     return c.body('\ufeff' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n');
   });
   if (options.scripts) registerScriptRoutes(app, { library: options.scripts, identity, getWork: id => options.repository.getWork(id) });
-  if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, ...(options.service ? { service: options.service } : {}) });
+  // 立即转写 is reachable only as a desktop request this process is serving, never from a page or the console socket.
+  const legacyDesktopRush = (request: Request): boolean => surface !== 'console' && desktopMembers.has(request.headers.get(DESKTOP_MEMBER_HEADER) ?? '');
+  if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, legacyDesktopRush, ...(options.service ? { service: options.service } : {}) });
   if (options.novels) registerNovelRoutes(app, { ...options.novels, identity, getWork: id => options.repository.getWork(id) });
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
@@ -480,7 +500,7 @@ export function createApp(options: {
     });
     app.use('*', serveStatic({ root: options.staticRoot }));
     app.get('*', async c => c.html(await page(c.req.raw)));
-  } else {
+  } else if (surface === 'web') {
     app.get('/', c => c.text('Muse 数据 Web API 已启动，请先构建前端。'));
   }
   return { app, waitForCollections: () => manager.waitForIdle() };

@@ -18,6 +18,7 @@ import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {exportGenerations} from './generations.mjs';
 import {handIn} from './scripts.mjs';
+import {systemGuess,tagsOf,tagLog} from './script-origins.mjs';
 import {answers} from './answers.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
@@ -411,6 +412,59 @@ test('a script change is planned from the drama and performed through the action
   await assert.rejects(()=>script.get('scripts.save').plan(claimer,{id,order:1,content:'定稿后再改',version:saved.version}),error=>error.code==='conflict');
   await assert.rejects(()=>script.get('scripts.unfinal').plan(claimer,{id}),error=>error.code==='forbidden');
  } finally{fixture.close();}
+});
+
+test('scripts.tags changes a script\'s tags through the page\'s own rule, logs each change and keeps the system off',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'标签剧'});
+  const ability=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).get('scripts.tags');
+  assert.equal(ability.kind,'change');
+  const claimer=fixture.contextOfViewer('u3'),outsider=fixture.contextOfViewer('u4');
+  const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  await script.get('scripts.claim').commit(claimer,await script.get('scripts.claim').plan(claimer,{id}));
+  // The system guessed an audience; whoever may change the script may change it, someone outside may not.
+  systemGuess(state,{id,tags:{audience:['下沉熟龄']},now:1});
+  await assert.rejects(()=>ability.plan(outsider,{id,set:{genre:['甜宠']}}),error=>error.code==='forbidden');
+  const plan=await ability.plan(claimer,{id,set:{audience:['全年龄'],genre:['甜宠','萌宝']}});
+  assert.match(plan.card,/改剧本标签：标签剧/);
+  assert.match(plan.card,/受众：下沉熟龄 → 全年龄/);
+  assert.match(plan.card,/题材：（空） → 甜宠、萌宝/);
+  // Nothing changes before the card is answered.
+  assert.deepEqual(tagsOf(state,id).audience.map(item=>item.value),['下沉熟龄']);
+  await ability.commit(claimer,plan);
+  const now=tagsOf(state,id);
+  assert.deepEqual([now.audience.map(item=>item.value),now.genre.map(item=>item.value)],[['全年龄'],['甜宠','萌宝']]);
+  assert.ok(now.audience.every(item=>item.by==='u3'),'recorded as the person');
+  // The system no longer overwrites a kind a person set.
+  systemGuess(state,{id,tags:{audience:['下沉熟龄'],genre:['都市']},now:2});
+  assert.deepEqual(tagsOf(state,id).audience.map(item=>item.value),['全年龄']);
+  assert.deepEqual(tagsOf(state,id).genre.map(item=>item.value),['甜宠','萌宝']);
+  // Each change is in the log; the newest one can be undone, and an undone one is refused a second time.
+  const log=tagLog(state,id);
+  const genre=log.find(row=>row.kind==='genre'&&row.actor==='u3');
+  assert.ok(genre.canUndo);
+  const undo=await ability.plan(claimer,{id,undo:genre.id});
+  assert.match(undo.card,/撤回剧本标签：标签剧/);
+  await ability.commit(claimer,undo);
+  assert.deepEqual(tagsOf(state,id).genre,[]);
+  await assert.rejects(()=>ability.plan(claimer,{id,undo:genre.id}),error=>error.code==='conflict');
+  const restore=await ability.plan(claimer,{id,restore:genre.id});
+  await ability.commit(claimer,restore);
+  assert.deepEqual(tagsOf(state,id).genre.map(item=>item.value),['甜宠','萌宝']);
+  // The page's refusals: a comma, too long a value, too many values, an unknown kind, or two actions at once.
+  for(const args of [{set:{genre:['甜宠,萌宝']}},{set:{genre:['长'.repeat(21)]}},{set:{genre:Array.from({length:13},(_,n)=>'题材'+n)}},
+   {set:{style:['x']}},{set:{}},{set:{genre:['x']},undo:genre.id},{}])
+   await assert.rejects(()=>ability.plan(claimer,{id,...args}),error=>error.code==='invalid',JSON.stringify(args));
+  await assert.rejects(()=>ability.plan(claimer,{id,undo:999999}),error=>error.code==='not_found');
+ } finally{fixture.close();}
+});
+
+test('the hand-in is offered by the desktop tool, with the reason saying so',()=>{
+ const item=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).get('scripts.hand_in');
+ assert.equal(item.available,false);
+ assert.match(item.reason,/muse_script_hand_in/);
 });
 
 test('a person finds the drama to claim by name, and a lead hands it on',async()=>{

@@ -54,7 +54,8 @@
     "src/connector-tools.ts",
     "src/shell-upload.ts",
     "src/console.ts",
-    "src/console-tools.ts"
+    "src/console-tools.ts",
+    "src/script-hand-in.ts"
   ],
   "references": [
     {

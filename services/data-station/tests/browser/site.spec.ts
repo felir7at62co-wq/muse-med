@@ -105,7 +105,6 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
       return json(pool);
     }
     if (url.pathname === '/api/hits/board') return json({ items: [] });
-    if (/^\/api\/hits\/[^/]+\/rush$/.test(url.pathname)) return json({ workId: decodeURIComponent(url.pathname.split('/')[3]!), state: 'queued', lane: 'manual', rushAt: at });
     if (url.pathname === '/api/admin/lvpaopao') return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"绿泡泡采集尚未配置"}' });
     if (url.pathname === '/api/admin/metric-refresh') return json(['hongguo', 'fanqie', 'qimao'].map(platform => ({ platform, state: 'success', due: 12, refreshed: 40,
       lastRunRefreshed: 20, lastRunFailed: 0, lastAttemptAt: at, lastSuccessAt: at, nextRunAt: at, message: '本轮读取 20 部作品详情：更新指标 20 部；仍待刷新 12 部' })));
@@ -311,7 +310,7 @@ test('searches all collected works in the selected platform and restores its con
   await expect(page.getByTestId('work-title')).toHaveText('红果验收作品2');
   await expect(page.getByTestId('work-detail')).toContainText('最后已知观测');
   await expect(page.getByTestId('detail-transcribe')).toContainText('未转写');
-  await expect(page.getByTestId('detail-transcribe').getByTestId('work-transcribe')).toBeEnabled();
+  await expect(page.getByTestId('detail-transcribe').getByRole('button')).toHaveCount(0);
   expect(requests.some(value => value.includes(`/api/works/${encodeURIComponent(works.find(work => work.title === '红果验收作品2')!.id)}`) && !value.includes('board='))).toBe(true);
   await page.keyboard.press('Escape');
   await page.getByTestId('global-search').fill('');
@@ -329,11 +328,7 @@ test('opens a concrete board and keeps its directory while searching across acti
   expect(new URL(requests.find(url => url.startsWith('GET /api/boards/period?'))!.slice(4), page.url()).searchParams.get('board')).toBe('红果综合榜');
   await boardChip(page, '红果新作榜').click();
   await expect(page.getByTestId('work-row')).toContainText('红果验收作品2');
-  const transcribe = page.getByTestId('work-row').getByTestId('work-transcribe');
-  await expect(transcribe).toHaveText('转写');
-  await transcribe.click();
-  await expect(transcribe).toHaveText('已排队');
-  expect(requests.some(entry => /^POST \/api\/hits\/hongguo(%3A|:)[^/]+\/rush$/.test(entry))).toBe(true);
+  await expect(page.getByTestId('work-row').getByRole('button', { name: /^转写/ })).toHaveCount(0);
   await page.getByTestId('global-search').fill('没有的作品');
   await expect(page.getByText('没有找到匹配的作品', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: '榜单筛选' }).getByRole('button')).toHaveCount(3);

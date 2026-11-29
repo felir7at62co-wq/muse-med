@@ -425,6 +425,21 @@ it.each(['extra JPEG', 'extra timestamp', 'wrong pts', 'missing pts', 'unsafe pt
 )
 
 
+it('keeps scanning later batches when one batch decoded no frame', async () => {
+  const h = await setup({ ocrFrameIntervalSeconds: 1, ocrBatchFrames: 1 })
+  const run = mockWindowsOcr(), recognize = run.getMockImplementation()!
+  run.mockImplementation(async (...args) => {
+    const output = await recognize(...args)
+    if (!args[1].includes('mjpeg') || args[1][args[1].indexOf('-ss') + 1] !== '0') return output
+    // Only the empty batch loses its frames; its probe already proved the source clock.
+    return { ...output, bytes: Buffer.alloc(0), diagnostic: output.diagnostic.replace(/^.*pts_time:.*(?:\r?\n|$)/gmu, '') }
+  })
+  expect((await h.ocr({ end_seconds: 2 })).value).toMatchObject({ scan_status: 'partial', coverage: {
+    planned_frame_count: 2, processed_frame_count: 1, failed_frame_count: 1, failed_timestamps_seconds: [0],
+  } })
+  expect(run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toHaveLength(1)
+}, 30_000)
+
 it.each(['wrong timestamp', 'coarsened timestamp', 'nontext timestamp', 'missing time base', 'invalid time base', 'unsafe pts', 'negative pts', 'overflow ticks',
   'invalid frame list', 'empty frames'] as const)(
   'rejects ffprobe %s before decoding or recognizing a batch', async (variant) => {
@@ -794,6 +809,23 @@ it('bounds complete bridge JSON before spawning a recognizer', async () => {
   expect((await h.ocr({ end_seconds: 4 })).value, JSON.stringify(diagnostics)).toMatchObject({ scan_status: 'failed',
     failure_code: 'ocr_runtime_unavailable', coverage: { planned_frame_count: 8, processed_frame_count: 0, failed_frame_count: 8 } })
   expect(run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toHaveLength(0)
+})
+
+it('keeps a window whose frames decoded but whose recognition request could not be built', async () => {
+  // One two-frame batch's request exceeds the bridge input limit, so no recognizer answers it.
+  const h = await setup({ ocrFrameIntervalSeconds: 0.5, ocrBatchFrames: 8, maxOcrBridgeInputBytes: 1024 })
+  const run = mockWindowsOcr()
+  expect((await h.ocr({ end_seconds: 4 })).value).toMatchObject({ scan_status: 'failed', text_status: 'indeterminate',
+    failure_code: 'ocr_runtime_unavailable', coverage: { planned_frame_count: 8, processed_frame_count: 0, failed_frame_count: 8 } })
+  expect(run.mock.calls.some(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toBe(false)
+}, 30_000)
+
+it('reports an unavailable recognizer when its interpreter cannot start in this call', async () => {
+  const h = await setup({ powershellPath: join(tmpdir(), 'dsh-missing-powershell', 'powershell.exe') })
+  const run = mockWindowsOcr()
+  expect((await h.ocr({ end_seconds: 1 })).value).toMatchObject({ scan_status: 'failed',
+    failure_code: 'ocr_runtime_unavailable', coverage: { planned_frame_count: 2, processed_frame_count: 0, failed_frame_count: 2 } })
+  expect(run.mock.calls.some(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toBe(false)
 })
 
 async function setup(options: Partial<VideoInspect.Config> = {}) {
@@ -1507,6 +1539,8 @@ it('tells a caller to call again when no slot frees within slotWaitMs, and stops
     + 'and none was freed within 1.5 seconds. Call the tool again; the frames you are currently viewing remain in your context.')
   const timers = vi.spyOn(globalThis, 'setTimeout')
   const controller = new AbortController()
+  // OCR reads and probes its source before it waits; only its frame decoding and recognition need a slot.
+  mockWindowsOcr()
   const cancelled = h.ocr({ end_seconds: 1 }, controller.signal)
   await vi.waitFor(() => { expect(timers.mock.calls.some(call => call[1] === 1500)).toBe(true) })
   controller.abort(new Error('Stop waiting'))
@@ -1529,6 +1563,7 @@ it('skips a cancelled waiter after handoff and leaves the slot available for the
   const first = h.call({})
   await entered.promise
   const controller = new AbortController()
+  mockWindowsOcr()
   const timers = vi.spyOn(globalThis, 'setTimeout')
   const immediate = globalThis.clearTimeout
   let readsAtCancellation: number | undefined
