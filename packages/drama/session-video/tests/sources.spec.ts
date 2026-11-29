@@ -28,6 +28,14 @@ describe('recorded video inventory', () => {
     expect(user.sources).toHaveLength(3)
   })
 
+  // Feedback ee66f37b: a reference right after Chinese punctuation was not listed.
+  it('lists a reference after CJK or ASCII punctuation, stops the path at punctuation, and ignores @ inside words, paths and addresses', () => {
+    const text = '看这个：@clip.mp4。再看「@"shots/take two.mov"」，（@third.webm）还有,@fourth.mp4; 和@ fifth.mp4 '
+      + 'mail me at user@example.com, see docs/@inner.mp4 or a@b.mp4 @sixth.mp4，然后'
+    const state = foldVideoSources(empty(), { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text }] } }, bounds)
+    expect(state.sources.map(source => source.path)).toEqual(['clip.mp4', 'shots/take two.mov', 'third.webm', 'fourth.mp4', 'sixth.mp4'])
+  })
+
   it('accepts only successful Jubian child results belonging to the recorded task', () => {
     const call = foldVideoSources(empty(), { seq: 1, type: 'tool/call', data: { callId: 'call', name: 'jubian_video', arguments: '{"method":"subtasks","task_id":7}' } }, bounds)
     const rows = [

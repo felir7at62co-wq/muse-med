@@ -6,6 +6,11 @@ import { MEDIA_ALLOWED_ORIGINS } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 import { productionFacts, productionRequest, productionSchema, resolveVideoProduction, videoProduction, videoBindingSchema } from './production.ts'
 
+/** `@path` and `@"quoted path"` references in user text, after a boundary that is not part of a word, path or address. */
+const FILE_REFERENCE = /(?<![\p{L}\p{N}_.\-/\\@~])@(?:"([^"\r\n]+)"|([^\s，。；：、！？（）【】「」『』《》〈〉“”‘’]+))/gu
+/** ASCII punctuation that ends a sentence or a parenthesis after an unquoted path. */
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/u
+
 const attachmentSchema = z.object({ attachmentId: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   name: z.string(), bytes: z.number().int().nonnegative() })
 const candidateSchema = z.object({ key: z.string(), label: z.string(), origin: z.enum(['workspace', 'presented', 'attachment', 'generated']),
@@ -141,10 +146,13 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
             } catch (_error) { /* Invalid selection text grants no inspection scope. */ }
           }
         }
-        // Desktop file chips serialize with the shared @path / @"quoted path" grammar.
-        for (const match of item.text.matchAll(/(?:^|\s)@(?:"([^"\r\n]+)"|([^\s]+))/gu)) {
-          const path = match[1] ?? match[2]
-          if (path !== undefined && !/^[a-z]+:\/\//i.test(path)) local(path, 'workspace')
+        // Desktop file chips serialize with the shared @path / @"quoted path" grammar. A reference may follow
+        // whitespace or punctuation, CJK and full-width punctuation included (`看这个：@clip.mp4。`); an `@` inside a
+        // word, a path or an email address is not one. An unquoted path ends at CJK punctuation and drops trailing
+        // ASCII punctuation, which closes the sentence rather than naming the file.
+        for (const match of item.text.matchAll(FILE_REFERENCE)) {
+          const path = match[1] ?? match[2]?.replace(TRAILING_PUNCTUATION, '')
+          if (path !== undefined && path !== '' && !/^[a-z]+:\/\//i.test(path)) local(path, 'workspace')
         }
       }
     }
