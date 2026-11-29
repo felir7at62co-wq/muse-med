@@ -117,6 +117,14 @@ describe('jubian watcher', () => {
     await expect(pending).resolves.toEqual({ value: 'submitted', waitedMs: 4000 })
     expect(attempts).toBe(3)
 
+    // Time spent inside an attempt is dispatch time, not time spent waiting on the workspace.
+    const immediate = withLeaseWait(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      return 'submitted'
+    }, { leaseWaitMs: 60000, leasePollMs: 2000 }, new AbortController().signal, () => false)
+    await vi.advanceTimersByTimeAsync(1500)
+    await expect(immediate).resolves.toEqual({ value: 'submitted', waitedMs: 0 })
+
     // Anything that is not a busy workspace fails on the first attempt without waiting.
     let other = 0
     await expect(withLeaseWait(async () => { other += 1; throw new Error('unrelated') },

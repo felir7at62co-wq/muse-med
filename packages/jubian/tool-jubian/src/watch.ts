@@ -84,23 +84,27 @@ export function resolveLeaseWait(config: { leaseWaitMs?: number; leasePollMs?: n
  * @param config - The bounded wait and poll interval.
  * @param signal - Caller cancellation.
  * @param isBusy - Whether a failure means another holder keeps the workspace.
- * @returns The attempt's result and how many milliseconds it waited before succeeding.
+ * @returns The attempt's result and how many milliseconds it spent waiting on a busy workspace.
  */
 export async function withLeaseWait<T>(attempt: () => Promise<T>, config: LeaseWaitConfig, signal: AbortSignal,
   isBusy: (error: unknown) => boolean): Promise<{ value: T; waitedMs: number }> {
-  const started = Date.now()
+  let waitedMs = 0
   for (;;) {
+    const started = Date.now()
     try {
-      return { value: await attempt(), waitedMs: Date.now() - started }
+      return { value: await attempt(), waitedMs }
     } catch (error) {
-      const waited = Date.now() - started
       signal.throwIfAborted()
-      if (!isBusy(error) || config.leaseWaitMs === 0 || waited + config.leasePollMs > config.leaseWaitMs) throw error
+      if (!isBusy(error)) throw error
+      waitedMs += Date.now() - started
+      if (config.leaseWaitMs === 0 || waitedMs + config.leasePollMs > config.leaseWaitMs) throw error
+      const polledAt = Date.now()
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, config.leasePollMs)
         const cancel = () => { clearTimeout(timer); reject(signal.reason as Error) }
         signal.addEventListener('abort', cancel, { once: true })
       })
+      waitedMs += Date.now() - polledAt
     }
   }
 }
