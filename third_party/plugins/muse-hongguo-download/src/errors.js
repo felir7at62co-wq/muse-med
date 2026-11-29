@@ -9,6 +9,7 @@ export class DownloadError extends Error {
     this.responseBytes = details.responseBytes;
     this.cleanupPendingPath = details.cleanupPendingPath;
     this.sourceFailures = details.sourceFailures;
+    this.retryAfterMs = details.retryAfterMs;
   }
 }
 
