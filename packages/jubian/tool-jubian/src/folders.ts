@@ -109,6 +109,7 @@ function requireLibrary(scope: number, categoryType: number): void {
  * @param client - Jubian transport.
  * @param ledger - Write-path ledger.
  * @param args - `folder_name`, `asset_scope_type`, `root_category_type`, optional `parent_id` and key.
+ * @param deps - Optional naming choices and the deployment's asset-name ceiling.
  * @returns The created folder's identifier once the tree shows it, or the existing sibling.
  * @throws {JubianError} `INVALID_ARGUMENT` for a missing or unusable argument.
  */
