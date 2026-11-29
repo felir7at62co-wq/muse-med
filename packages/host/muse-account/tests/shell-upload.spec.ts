@@ -32,7 +32,7 @@ const drama = (extra: Partial<MuseShellDramaInfo> = {}): MuseShellDramaInfo =>
   ({ id: 88, title: '雨夜', episodes: 2, can_manage: true, group: '王龙组', status: null, ...extra })
 const REQUEST = /^[A-Za-z0-9_-]{16,64}$/u
 
-async function fixture(options: { noSpend?: boolean } = {}) {
+async function fixture(options: { noSpend?: boolean; partConcurrency?: number } = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-shell-upload-'))); dirs.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -71,7 +71,7 @@ async function fixture(options: { noSpend?: boolean } = {}) {
   })
   const sleep = vi.fn(async () => {})
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseShellUploadTool(scope, client, { partConcurrency: 3, putTimeoutMs: 10_000, fetcher, sleep })
+    mountMuseShellUploadTool(scope, client, { partConcurrency: options.partConcurrency ?? 3, putTimeoutMs: 10_000, fetcher, sleep })
   } })
   await fiber.await()
   const agent = await (await mountAgentLoopTestHarness(ctx)).create(SessionId(`shell-upload-${randomUUID()}`), {}, { cwd })
@@ -128,6 +128,10 @@ it('names a file\'s kind and episode from its path, and says why one is not sent
   refused('雨夜2026.11.28.mp4', '集数')
   refused('雨夜20261128.mp4', '集数')
   refused('雨夜2026年11月28日.mp4', '集数')
+  // And the episode written beside a date is read, whichever way the date is written.
+  expect(classifyShellFile('2026年11月28日_03.mp4')).toEqual({ kind: 'final', episode: 3 })
+  expect(classifyShellFile('雨夜-2026.11.28-07.mp4')).toEqual({ kind: 'final', episode: 7 })
+  expect(classifyShellFile('雨夜_08_2026.mp4')).toEqual({ kind: 'final', episode: 8 })
   // A frame rate is not an episode either, however it is written.
   refused('雨夜-60fps.mp4', '集数')
   refused('雨夜60 fps.mp4', '集数')
@@ -300,7 +304,7 @@ it('a file 剧壳 already holds by name and md5 in that drama is not sent again'
 
 it('moves the folder\'s record to the drama named even when 剧壳 already holds every file', async () => {
   const f = await fixture()
-  const folder = await dramaFolder(f.cwd)
+  await dramaFolder(f.cwd)
   // Sent first into 88, so the record names it.
   await f.call({ folder: '成片/雨夜', drama_id: '88' })
   expect((await f.record('成片/雨夜')).dramaId).toBe('88')
@@ -319,7 +323,29 @@ it('moves the folder\'s record to the drama named even when 剧壳 already holds
   f.client.shellDrama.mockResolvedValue(drama({ id: 99, title: '雨夜', group: '王龙组', writable: true }))
   expect(await f.call({ folder: '成片/雨夜' })).toMatchObject({ state: 'ok', drama: { id: '99' } })
   expect(f.client.shellDrama).toHaveBeenLastCalledWith('99')
-  expect(folder).toBeDefined()
+})
+
+it('a dry run against a drama that already holds every file leaves the record where it was, and says where it would move', async () => {
+  const f = await fixture()
+  await dramaFolder(f.cwd)
+  await f.call({ folder: '成片/雨夜', drama_id: '88' })
+  const before = await readFile(join(f.cwd, '成片', '雨夜', '.剧壳上传.json'), 'utf8')
+  f.client.shellDrama.mockResolvedValue(drama({ id: 99, title: '雨夜', group: '王龙组', writable: true }))
+  f.client.shellFiles.mockResolvedValue([
+    file(1, '第1集.mp4', { md5: md5('video-1') }), file(2, '02.mp4', { md5: md5(Buffer.alloc(5 * MIB + 10, 1)) }),
+    file(3, '雨夜剧本.docx', { resource_type: 'script', md5: md5('script') }), file(4, '主角-林夏.png', { resource_type: 'lead', md5: md5('lead') })])
+  const plan = await f.call({ folder: '成片/雨夜', drama_id: '99', dry_run: true })
+  expect(plan).toMatchObject({ state: 'plan', drama: { id: '99' }, send: [], alreadyInShell: 4 })
+  expect(plan.notes).toEqual(['这个文件夹的文件剧壳里都有了，没有要传的。', '去掉 dry_run 再调一次，上传记录会改指第 99 号剧，不弹卡片，也不传文件。'])
+  // Byte for byte: a dry run writes nothing, so the folder's next call still goes to 88.
+  expect(await readFile(join(f.cwd, '成片', '雨夜', '.剧壳上传.json'), 'utf8')).toBe(before)
+  // Against the drama the record already names there is nothing to move, and the plan says only that.
+  f.client.shellDrama.mockResolvedValue(drama({ writable: true }))
+  f.client.shellFiles.mockResolvedValue([...f.shell])
+  expect(await f.call({ folder: '成片/雨夜', dry_run: true })).toMatchObject({ state: 'plan', drama: { id: '88' }, send: [],
+    notes: ['这个文件夹的文件剧壳里都有了，没有要传的。'] })
+  expect(await readFile(join(f.cwd, '成片', '雨夜', '.剧壳上传.json'), 'utf8')).toBe(before)
+  expect(f.spend.ask).toHaveBeenCalledTimes(1)
 })
 
 it('registers only what was read while the owner decided: a file changed in between is not registered as the new one', async () => {
@@ -340,6 +366,25 @@ it('registers only what was read while the owner decided: a file changed in betw
   expect((await f.call({ folder: '成片/雨夜' })).uploaded).toEqual([expect.objectContaining({ name: '雨夜剧本.docx' })])
 })
 
+it('a file rewritten to other bytes of the same size while the card waits is not registered under the md5 the card showed', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  // 剧壳 lists the subtitle with this content, so the plan hashes it before the card; then it is rewritten, same length.
+  const before = '1\n00:00:01,000 --> 00:00:02,000\n他的\n', after = '1\n00:00:01,000 --> 00:00:02,000\n他地\n'
+  expect(Buffer.byteLength(before)).toBe(Buffer.byteLength(after))
+  await writeFile(join(folder, '第1集.srt'), before)
+  f.client.shellDrama.mockResolvedValue(drama({ writable: true }))
+  f.client.shellFiles.mockResolvedValue([file(7, '第1集.srt', { resource_type: 'subtitle', md5: md5('an older subtitle') })])
+  f.spend.ask.mockImplementationOnce(async () => {
+    await writeFile(join(folder, '第1集.srt'), after)
+    return { go: true }
+  })
+  const done = await f.call({ folder: '成片/雨夜', drama_id: '88' })
+  expect(done).toMatchObject({ state: 'partial', failed: [{ name: '第1集.srt' }] })
+  expect(f.client.shellRegister.mock.calls.map(([, body]) => body.file_name)).not.toContain('第1集.srt')
+  expect(Object.keys((await f.record('成片/雨夜')).files)).not.toContain('第1集.srt')
+})
+
 it('writes into a drama it created even though 剧壳 reports can_manage false and no group for it', async () => {
   const f = await fixture()
   await dramaFolder(f.cwd)
@@ -352,6 +397,20 @@ it('writes into a drama it created even though 剧壳 reports can_manage false a
   expect(done).toMatchObject({ state: 'ok', drama: { id: '88', title: '雨夜' } })
   expect((done.uploaded as Array<{ name: string }>).map(item => item.name)).toEqual(['第1集.mp4', '02.mp4', '雨夜剧本.docx', join('海报', '主角-林夏.png')])
   expect(f.client.shellPresign).toHaveBeenCalled()
+  expect(f.spend.ask).toHaveBeenCalledTimes(1)
+})
+
+it('an existing drama the gateway reports writable takes files although 剧壳 says can_manage false, and one it does not is refused', async () => {
+  const f = await fixture()
+  await dramaFolder(f.cwd)
+  // A drama this person created through the gateway: 剧壳 still answers can_manage false for it.
+  f.client.shellDrama.mockResolvedValue(drama({ id: 2014, can_manage: false, writable: true }))
+  const done = await f.call({ folder: '成片/雨夜', drama_id: '2014' })
+  expect(done).toMatchObject({ state: 'ok', drama: { id: '2014' } })
+  expect((done.uploaded as Array<{ name: string }>).map(item => item.name)).toEqual(['第1集.mp4', '02.mp4', '雨夜剧本.docx', join('海报', '主角-林夏.png')])
+  // The same 剧壳 answer without the gateway's word is a drama of another group: refused before the card.
+  f.client.shellDrama.mockResolvedValue(drama({ id: 2015, title: '晴天', can_manage: false, group: '别组' }))
+  expect(await f.call({ folder: '成片/雨夜', drama_id: '2015' })).toMatchObject({ state: 'error', code: 'forbidden' })
   expect(f.spend.ask).toHaveBeenCalledTimes(1)
 })
 
@@ -469,6 +528,36 @@ it('waits out the rate limit, aborts a failed multipart upload once, and refuses
   expect(refused).toMatchObject({ state: 'partial', failed: [{ name: '02.mp4' }] })
   expect(f.client.shellMultipartAbort).toHaveBeenCalledTimes(2)
   for (const folder of ['..', '.', '/etc', '不存在']) expect(await f.call({ folder }), folder).toMatchObject({ state: 'error', code: 'invalid-input' })
+})
+
+it('a large file that shrinks or grows while its parts go out is aborted, not completed', async () => {
+  // One part at a time, so the file changes between two known reads.
+  const f = await fixture({ partConcurrency: 1 })
+  const folder = await dramaFolder(f.cwd)
+  const big = join(folder, '02.mp4')
+  const putTo = (input: Parameters<typeof fetch>[0]) => typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  // Cut short while the first part is on its way: the second part reads fewer bytes than the plan counted.
+  f.fetcher.mockImplementation(async (input) => {
+    if (putTo(input).endsWith('/part/1')) await writeFile(big, Buffer.alloc(5 * MIB + 4, 1))
+    return new Response(null, { status: 200, headers: { etag: '"e"' } })
+  })
+  const shrunk = await f.call({ folder: '成片/雨夜', drama_id: '88' })
+  expect(shrunk).toMatchObject({ state: 'partial', failed: [{ name: '02.mp4' }] })
+  expect((shrunk.failed as Array<{ reason: string }>)[0]?.reason).toContain('文件在上传途中被改过')
+  expect(f.client.shellMultipartComplete).not.toHaveBeenCalled()
+  expect(f.client.shellMultipartAbort).toHaveBeenCalledTimes(1)
+  // Grown while the last part is on its way: every read was full, but the file is no longer the one that was hashed.
+  await writeFile(big, Buffer.alloc(5 * MIB + 10, 1))
+  f.fetcher.mockImplementation(async (input) => {
+    if (putTo(input).endsWith('/part/2')) await writeFile(big, 'and more', { flag: 'a' })
+    return new Response(null, { status: 200, headers: { etag: '"e"' } })
+  })
+  const grown = await f.call({ folder: '成片/雨夜', drama_id: '88' })
+  expect(grown).toMatchObject({ state: 'partial', failed: [{ name: '02.mp4' }] })
+  expect((grown.failed as Array<{ reason: string }>)[0]?.reason).toContain('文件在上传途中被改过')
+  expect(f.client.shellMultipartComplete).not.toHaveBeenCalled()
+  expect(f.client.shellMultipartAbort).toHaveBeenCalledTimes(2)
+  expect(Object.keys((await f.record('成片/雨夜')).files)).not.toContain('02.mp4')
 })
 
 it('a record it cannot read, a folder already uploading, and both a drama id and new_drama stop the call', async () => {

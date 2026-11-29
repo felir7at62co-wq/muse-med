@@ -695,6 +695,11 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           target.notes.push(`剧名以剧壳里的为准：《${target.drama.title}》；title 只在新建时用。`)
         const plan = await planFiles(target, record, items, signal)
         const view = planView(target, plan, skipped, me.name)
+        // A dry run writes nothing, the folder's record included: it only says where the record would move.
+        if (args.dry_run === true && target.kind === 'existing' && plan.send.length === 0) {
+          return { state: 'plan', ...view, notes: ['这个文件夹的文件剧壳里都有了，没有要传的。',
+            ...target.rebind ? [`去掉 dry_run 再调一次，上传记录会改指第 ${target.id} 号剧，不弹卡片，也不传文件。`] : []] }
+        }
         // Nothing to send: the folder's record still moves to this drama, so the next call does not fall back to an older one.
         if (target.kind === 'existing' && plan.send.length === 0) {
           const notes = ['这个文件夹的文件剧壳里都有了。']
