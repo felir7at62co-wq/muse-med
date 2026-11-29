@@ -236,3 +236,14 @@ test('an absent keyword body is unavailable rather than an empty HTML or zero-ma
   const c = client(async () => new Response(null, { headers: { 'content-type': 'application/json' } }));
   try { await assert.rejects(() => c.search({ query: '二嫁' }), unavailable); } finally { c.dispose(); }
 });
+
+
+test('an unusable keyword answer stays an explicit failure and names the tools that find a seriesId by title', async () => {
+  let calls = 0;
+  const c = client(async () => { calls++; return response({ blocked: true }); });
+  try {
+    await assert.rejects(() => c.search({ query: '二嫁' }), error => unavailable(error)
+      && /has no searchList/u.test(error.message) && /hongguo_rankings or hongguo_collections/u.test(error.message));
+    assert.equal(calls, 1);
+  } finally { c.dispose(); }
+});

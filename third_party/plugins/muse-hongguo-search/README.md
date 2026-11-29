@@ -6,7 +6,7 @@
 
 ## 能做什么
 
-- `hongguo_search`：读取官网 `/api/search/result` 的关键词搜索首屏，当前最多 10 条；可以发现不在热播榜里的剧，可能包含语义推荐
+- `hongguo_search`：读取官网 `/api/search/result` 的关键词搜索首屏，当前最多 10 条；可以发现不在热播榜里的剧，可能包含语义推荐。接口返回空壳、验证页或无法解码的内容时明确报 `HONGGUO_SEARCH_UNAVAILABLE`，不当作零结果；错误写明原因，并提示改用 `hongguo_rankings` 或 `hongguo_collections` 在榜单里按剧名找 seriesId，再用 `hongguo_detail` 或 `hongguo_download`，或稍后重试
 - `hongguo_detail`：按字符串 `seriesId` 查询剧名、简介、演员、集数、收藏、点赞、热度和评分
 - `hongguo_rankings`：读取综合、真人、AI、漫剧四个热播榜，默认遍历每榜全部 5 页，而不是只读首页
 - `hongguo_collections`：在上述榜单覆盖范围内筛选收藏数，默认阈值 1,000,000；保留原文、来源、时间、跨榜冲突和待核实条目
