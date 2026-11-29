@@ -182,6 +182,12 @@ it('joins by copying, codes again when a copy fails, escapes quotes in the list,
   expect((await stat(target)).isFile()).toBe(true)
 })
 
+it('writes a Windows path with forward slashes and keeps a backslash that is part of a POSIX name', () => {
+  expect(concatInstruction('C:\\short\\shot_001.mp4')).toBe("file 'C:/short/shot_001.mp4'")
+  // A backslash is not a separator outside Windows; rewriting it would name a file the project never had.
+  expect(concatInstruction('/p/a\\b.mp4')).toBe("file '/p/a\\b.mp4'")
+})
+
 it('refuses a shot video whose name holds a line break, rather than let the list gain an instruction of its own', async () => {
   expect(concatInstruction('/p/video/01/shot_001.mp4')).toBe("file '/p/video/01/shot_001.mp4'")
   for (const path of ['/p/a\nb.mp4', '/p/a\rb.mp4', '/p/a\0b.mp4', "/p/ok.mp4\nfile '/etc/hosts'"]) {

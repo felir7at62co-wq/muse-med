@@ -229,14 +229,17 @@ export function spawnFfmpeg(ffmpeg: string, limits: RunBounds): RunFfmpeg {
  * One instruction of the concat list ffmpeg reads with `-safe 0`.
  *
  * The list has one instruction per line, so a path holding CR, LF or NUL cannot be written as one and is refused: a folder name with a
- * newline in it would add a `file '…'` instruction of its own, and the join would read a file the card never named.
+ * newline in it would add a `file '…'` instruction of its own, and the join would read a file the card never named. A Windows path is
+ * written with forward slashes; elsewhere a backslash is a character of the name and is kept, since ffmpeg would otherwise look for a
+ * file the join never named.
  * @param path - A path of a shot video.
  * @returns The instruction, `file '…'`.
  * @throws When the path holds CR, LF or NUL.
  */
 export function concatInstruction(path: string): string {
   if (/[\r\n\0]/u.test(path)) throw new Error('剪辑的来源文件名里有换行或 NUL，没法拼成一条视频')
-  return `file '${path.replaceAll('\\', '/').replaceAll("'", String.raw`'\''`)}'`
+  const portable = /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(path) ? path.replaceAll('\\', '/') : path
+  return `file '${portable.replaceAll("'", String.raw`'\''`)}'`
 }
 
 /**
