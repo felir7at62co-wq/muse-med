@@ -46,6 +46,15 @@ function coefficientOf(row: Record<string, unknown>, videoStandardId: number | n
 }
 
 /**
+ * Why one selected live row states no reservation this call can use.
+ *
+ * Each reason keeps the budget refusal actionable: the caller learns whether the
+ * catalogue published no price, published it in a unit the gate cannot reserve,
+ * or published a per-minute price whose coefficient could not be read.
+ */
+export type UpscaleQuoteReason = 'price_missing' | 'unit_unsupported' | 'coefficient_unreadable'
+
+/**
  * Read the selected live row's CNY reservation for one upscale.
  *
  * `元/条` reserves the price once. `元/分钟(1系数)` reserves the price times the
@@ -54,12 +63,12 @@ function coefficientOf(row: Record<string, unknown>, videoStandardId: number | n
  * @param catalogue - The same taskType 20 response used to resolve the request's selectors.
  * @param selected - Exact model, platform and standards selected from that response.
  * @param duration - Source video duration in seconds.
- * @returns A quote rounded up to cents, or no amount when pricing is absent, its unit is unsupported or
+ * @returns A quote rounded up to cents, or the reason pricing is absent, its unit is unsupported or
  *   its coefficient is unreadable. An absent quote leaves the existing operator-approved estimate policy to the budget checker.
  * @throws {JubianError} CONTRACT_CHANGED for a missing row, an invalid or unsafe price, or an unusable duration for a per-minute price.
  */
 export function readUpscaleQuote(catalogue: unknown, selected: PostProcessModel, duration: number):
-{ amount?: string; unit?: string } {
+{ amount?: string; unit?: string; reason?: UpscaleQuoteReason } {
   if (!Array.isArray(catalogue)) invalid()
   const row = catalogue.find((value: unknown): value is Record<string, unknown> => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -69,12 +78,12 @@ export function readUpscaleQuote(catalogue: unknown, selected: PostProcessModel,
   })
   if (row === undefined) invalid()
   const price = row.unitPrice
-  if (price === undefined || price === null) return {}
+  if (price === undefined || price === null) return { reason: 'price_missing' }
   if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) invalid()
   if (row.unit === '元/条') return { amount: amountOf(price, 1n), unit: 'CNY' }
-  if (row.unit !== '元/分钟(1系数)') return {}
+  if (row.unit !== '元/分钟(1系数)') return { reason: 'unit_unsupported' }
   const coefficient = coefficientOf(row, selected.videoStandardId, price)
-  if (coefficient === undefined) return {}
+  if (coefficient === undefined) return { reason: 'coefficient_unreadable' }
   if (!Number.isFinite(duration) || duration <= 0) {
     throw new JubianError('CONTRACT_CHANGED', 'Invalid source duration for a per-minute upscale price')
   }

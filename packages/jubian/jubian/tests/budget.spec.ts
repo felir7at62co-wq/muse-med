@@ -307,6 +307,15 @@ describe('checkBudget', () => {
     expect(decision.reason).toContain('没有报价')
   })
 
+  it('reports the caller-authored reason a paid call could not quote itself', async () => {
+    const { ledger, authorizationPath } = await fixture(AUTHORIZED)
+    const decision = await checkBudget({ ledger, method: 'video_upscale', scriptId: 2708,
+      quote: { reason: 'coefficient_unreadable' }, authorizationPath })
+    expect(decision.status).toBe('refused')
+    expect(decision.reason).toContain('报价缺失原因：coefficient_unreadable')
+    expect(decision.reason).toContain('不把未知费用当作零')
+  })
+
   it.each(['accepted', 'unknown', 'none'] as const)('refuses an unquoted paid record with outcome %s', async (settle) => {
     const { ledger, authorizationPath } = await fixture(AUTHORIZED)
     await record(ledger, { key: 'a', scriptId: 2708, settle })

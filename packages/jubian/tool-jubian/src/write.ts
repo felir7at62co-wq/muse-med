@@ -320,6 +320,8 @@ export async function writeUnderLedger(
   quote?: () => {
     amount?: string
     unit?: string
+    /** Why this call has no amount, reported with a no-quote budget refusal. */
+    reason?: string
     scriptId?: number
     standardId?: number
     observedAt?: string
