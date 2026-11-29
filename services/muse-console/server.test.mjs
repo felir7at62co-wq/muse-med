@@ -8,7 +8,8 @@ import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
 import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
-import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
+import {claimDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag} from './actions.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openState,formSecret,changes} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -810,5 +811,24 @@ test('the data board links 「我们」 to the library for everyone, and never c
   assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
   await app.get('d','/console/data?view=topics');
   assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed by a viewer\'s page');
+ }finally{await app.close();}
+});
+
+test('actions refuse what the pages refuse, with a status, whoever calls them (the forms and Muse share them)',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:x',meta:{title:'x剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const ctx=who=>contextOf({state:'signed-in',account:{id:who,name:who},session:who},{config:app.config,state:app.state,org:app.org,records:()=>app.records,now:()=>Date.now()});
+  assert.throws(()=>editScriptEpisode(ctx('u3'),{id:1,order:1,content:'y',version:1}),{status:403},'an unclaimed script is claimed first');
+  assert.equal(claimDrama(ctx('u3'),{id:1}).changed,true);
+  assert.equal(editScriptEpisode(ctx('u3'),{id:1,order:1,content:'y',version:1}).version,2);
+  assert.throws(()=>releaseDrama(ctx('u4'),{id:1}),{status:403},'another group\'s member does not release it');
+  assert.throws(()=>shelveDrama(ctx('u3'),{id:1,archive:true}),{status:403});
+  assert.throws(()=>withdrawFinal(ctx('u3'),{id:1}),{status:403});
+  assert.throws(()=>createTaskRow(ctx('u3'),{fields:{title:'x'}}),{status:403},'members add no rows');
+  assert.throws(()=>changeTag(ctx('u3'),{action:'new',set:'style',name:'n',color:'blue'}),{status:403});
+  createTaskRow(ctx('u2'),{fields:{title:'组长加的',group:'u4'}});
+  assert.equal(app.state.prepare("SELECT group_lead FROM tasks WHERE title='组长加的'").get().group_lead,'u2','a lead\'s row is their own group\'s');
+  assert.throws(()=>editScriptEpisode(ctx('u3'),{id:99,order:1,content:'y',version:1}),{status:404});
  }finally{await app.close();}
 });

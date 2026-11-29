@@ -32,15 +32,17 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow} from './actions.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,editEpisode,finalizeScript,archiveDrama,restoreDrama,archiveStale,unfinalizeScript,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
-import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
-import {taskForClaim,projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
+import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
+import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -79,23 +81,7 @@ export function contextOf(viewer,deps){
  */
 // Whether the viewer may write to a script another account claimed: the owner, an administrator, the claimant's own
  // lead and the script's maker always may; everyone else is told who is doing it.
- // Who may hand a script's claim to someone else: the owner, full administrators, and a lead for their own members.
- function mayAssignClaims(ctx){return manages(ctx.scope)||ctx.leads.has(ctx.me.id);}
- function claimAssignees(ctx){
-  if(!mayAssignClaims(ctx))return [];
-  const everyone=manages(ctx.scope)?ctx.names.members.filter(member=>!member.disabled).map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
-  return [...new Set(everyone)].map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
- }
 
- // Owner 11-29: a script is changed by whoever holds its drama, their lead, administrators and the owner; nobody else,
- // and an unclaimed script is claimed first.
- function canEditScript(ctx,found){
-  if(manages(ctx.scope))return true;
-  const claim=found.script.claim;
-  return !!claim&&(claim.account===ctx.me.id||!!ctx.leads.get(ctx.me.id)?.has(claim.account));
- }
- // Archiving and restoring: leads, administrators and the owner.
- const mayShelve=ctx=>manages(ctx.scope)||ctx.leads.has(ctx.me.id);
  // The claim as the page shows it: who, their department, and whether it is the viewer's own department's work.
  function claimShown(ctx,claim){
   if(!claim)return null;
@@ -343,66 +329,41 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return fields;
  }
  async function tasksPost(req,res,ctx,path){
-  const place=groupsOf(ctx),rights=rightsOf(ctx,place);
+  // Rights and changes are actions.mjs's; this turns a form into an action and its refusals into the page again.
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const back=tasksBack(form.get('back')),actor=ctx.me.id,now=ctx.now;
-  // A row's script is read through the script library; a viewer that gate keeps out cannot set one either.
-  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)};
+  const back=tasksBack(form.get('back'));
   const done=(anchor='')=>redirect(res,back+anchor);
   if(path==='/tasks/new'){
-   if(!rights.create)throw status('forbidden',403);
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
-   if(!rights.allGroups)fields.group=actor;
-   try{const made=createTask(state,{actor,fields,now,checks});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
+   try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
    catch(error){if(error?.status!==400)throw error;tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
    return;
   }
-  if(path==='/tasks/undo'||path==='/tasks/restore'){
-   if(path==='/tasks/undo'){
-    const batches=String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50);
-    if(!batches.length)throw status('invalid',400);
-    // Every row of every batch must be one the viewer may undo.
-    for(const row of state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))if(!rights.undoes({task:row.task,set:row.set}))throw status('forbidden',403);
-    undoBatches(state,{batches,actor,now});done();return;
-   }
-   const batch=Number(form.get('batch'));if(!Number.isSafeInteger(batch))throw status('invalid',400);
-   if(form.get('set')){if(!rights.tags||!Object.hasOwn(TAG_SETS,form.get('set')))throw status('forbidden',403);restoreSet(state,{set:form.get('set'),batch,actor,now});done();return;}
-   const task=getTask(state,Number(form.get('task')));if(!task||!rights.undoes({task:task.id,set:null}))throw status('forbidden',403);
-   restoreTask(state,{task:task.id,batch,actor,now});done();return;
+  if(path==='/tasks/undo'){
+   undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});done();return;
+  }
+  if(path==='/tasks/restore'){
+   restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});done();return;
   }
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
   if(tag){
-   if(!rights.tags)throw status('forbidden',403);
-   try{
-    if(tag[1])addTag(state,{set:form.get('set')??'',name:form.get('name')??'',color:form.get('color')??'',actor,now});
-    else{const id=Number(tag[2]);({rename:()=>renameTag(state,{id,name:form.get('name')??'',actor,now}),color:()=>colorTag(state,{id,color:form.get('color')??'',actor,now}),
-     move:()=>moveTag(state,{id,to:Number(form.get('to')),actor,now}),drop:()=>dropTag(state,{id,to:form.get('to')||null,actor,now})})[tag[3]]();}
-   }catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
+   try{changeTag(ctx,{action:tag[1]?'new':tag[3],id:tag[2]?Number(tag[2]):undefined,set:form.get('set'),name:form.get('name'),color:form.get('color'),to:form.get('to')});}
+   catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
    done();return;
   }
   const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
   if(!row)throw status('not_found',404);
-  const task=getTask(state,Number(row[1]));
-  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw status(task?'forbidden':'not_found',task?403:404);
-  if(row[2]==='delete'){deleteTask(state,{id:task.id,actor,now});done();return;}
-  if(row[2]==='again'){
-   if(!rights.create)throw status('forbidden',403);
-   const made=createTask(state,{actor,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:actor,style:form.get('style')??''},now,checks,from:task.id});
-   done('#t'+made.id);return;
-  }
-  const fields=taskFields(form);
-  if(!rights.allGroups)fields.group=task.group;
-  try{
-   // A tag named in a 「新建标签」 box is added first and chosen.
-   for(const set of Object.keys(TAG_SETS)){const name=(form.get('new_'+set)??'').trim();if(name&&rights.tags){const color=TAG_COLORS.includes(form.get('new_'+set+'_color'))?form.get('new_'+set+'_color'):'blue';fields[set]=String(addTag(state,{set,name,color,actor,now}).id);}}
-   saveTask(state,{id:task.id,version:Number(form.get('version')),actor,changes:fields,now,checks});
-   done('#t'+task.id);
-  }catch(error){
+  if(row[2]==='delete'){deleteTaskRow(ctx,{id:Number(row[1])});done();return;}
+  if(row[2]==='again'){const made=againTaskRow(ctx,{id:Number(row[1]),style:form.get('style')??''});done('#t'+made.id);return;}
+  const fields=taskFields(form),id=Number(row[1]);
+  const newTags=Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
+  try{saveTaskRow(ctx,{id,version:Number(form.get('version')),fields,newTags});done('#t'+id);}
+  catch(error){
    if(error?.status===409&&error.message==='version_changed'){
-    const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(task.id)?.actor;
-    tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:getTask(state,task.id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
+    const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
+    tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
    }
-   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:{...task,...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
+   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
    throw error;
   }
  }
@@ -420,7 +381,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
-    mayWithdraw:found.script.status==='final'&&(manages(ctx.scope)||ctx.scope.role==='lead'),confirm})}));
+    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -429,18 +390,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!found)throw status('not_found',404);
   if(!canEditScript(ctx,found))throw status('forbidden',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:match[2]?MAX_EDIT_FORM_BYTES:undefined});
-  const here=base+'/scripts/'+found.script.id,subject=String(found.script.id);
+  const here=base+'/scripts/'+found.script.id;
   if(match[3]){
    // 定稿 asks once more (owner 11-28): the first post shows the question, a second one with `confirm` sets it.
    if(form.get('confirm')!=='1'){scriptPage(res,ctx,found,{version:Number(form.get('version'))||found.script.current_version,confirm:'final'});return;}
-   try{if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now,version:Number(form.get('version')),force:canEditScript(ctx,found)}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});}
+   try{finalize(ctx,{id:found.script.id,version:Number(form.get('version'))});}
    catch(error){if(error?.message!=='version_changed')throw error;scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这份剧本在你看的时候有了新版本，没有定稿。请先看一下新版本，再点定稿。',code:409});return;}
    redirect(res,here);return;
   }
   const order=Number(match[2]),from=/^\d{1,5}$/.test(form.get('from')??'')?Number(form.get('from')):0,content=form.get('content')??'';
   try{
-   const saved=editEpisode(state,{id:found.script.id,order,content,baseVersion:Number(form.get('version')),account:ctx.me.id,name:ctx.me.name,now:ctx.now,force:canEditScript(ctx,found)});
-   if(saved.created)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,after:{episode:order,version:saved.version}});
+   editScriptEpisode(ctx,{id:found.script.id,order,content,version:Number(form.get('version'))});
    redirect(res,here+(from?'?from='+from:'')+'#e'+order);
   }catch(error){
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
@@ -457,37 +417,23 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
   if(claimPath){
-   const found=getScript(state,Number(claimPath[1]));
-   if(!found)throw status('not_found',404);
-   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-   const here=base+'/scripts/'+found.script.id,claim=found.script.claim;
+   const id=Number(claimPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
    try{
-    const subject=String(found.script.id);
-    if(claimPath[2]==='claim'){const made=claimScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now});if(made.changed){recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,after:{claim:ctx.me.id}});taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:ctx.me.id});}}
-    else if(claimPath[2]==='archive'||claimPath[2]==='restore'){
-     if(!mayShelve(ctx))throw status('forbidden',403);
-     const done=claimPath[2]==='archive'?archiveDrama(state,{id:found.script.id,actor:ctx.me.id,now:ctx.now}):restoreDrama(state,{id:found.script.id,now:ctx.now});
-     if(done.changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,after:{archived:claimPath[2]==='archive'}});
-    }
-    else if(claimPath[2]==='release'){if(!claim)throw status('not_found',404);if(claim.account!==ctx.me.id&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw status('forbidden',403);releaseClaim(state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:claim.account!==ctx.me.id});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{claim:claim.account},after:{claim:null}});}
-    else{if(!mayAssignClaims(ctx))throw status('forbidden',403);const to=form.get('to')||null;if(to&&![...new Set(manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])])].includes(to))throw status('forbidden',403);
-     if(assignClaim(state,{id:found.script.id,to,now:ctx.now}).changed&&to)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:to});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{claim:claim?.account??null},after:{claim:to}});}
+    ({claim:()=>claimDrama(ctx,{id}),release:()=>releaseDrama(ctx,{id}),assign:()=>assignDrama(ctx,{id,to:form.get('to')||null}),
+     archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
    }catch(error){
-    if(error?.message==='claimed_by_other'){scriptPage(res,ctx,getScript(state,found.script.id),{notice:`这份剧本 ${ctx.names.nameOf(error.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,code:409});return;}
-    if(error?.message==='archived'){scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',code:409});return;}
-    if(error?.message==='claimed'){scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这部剧有人在做，不能归档。',code:409});return;}
-    throw error;
+    const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。'}[error?.message];
+    if(error?.status!==409||!notice)throw error;
+    scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
-   redirect(res,here);return;
+   redirect(res,base+'/scripts/'+id);return;
   }
   const unfinal=/^\/scripts\/(\d{1,9})\/unfinal$/.exec(path);
   if(unfinal){
-   if(!(manages(ctx.scope)||ctx.scope.role==='lead'))throw status('forbidden',403);
-   const found=getScript(state,Number(unfinal[1]));
-   if(!found)throw status('not_found',404);
+   if(!mayWithdrawFinal(ctx))throw status('forbidden',403);
    await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-   if(unfinalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{status:'final'},after:{status:'checking'}});
-   redirect(res,base+'/scripts/'+found.script.id);return;
+   withdrawFinal(ctx,{id:Number(unfinal[1])});
+   redirect(res,base+'/scripts/'+Number(unfinal[1]));return;
   }
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
