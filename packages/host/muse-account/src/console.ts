@@ -57,6 +57,16 @@ const committed = z.object({
   state: z.literal('done'), at: z.number(), ability: z.string().max(80), result: z.unknown(),
 })
 
+// A transcription release row as the console keeps it: the caller's fields, plus the console's own sequence, account and
+// receive time. Unknown fields pass through, so a row reads back as it was appended.
+const releaseRow = z.looseObject({
+  id: z.string().min(1).max(64), action: z.enum(['grant', 'revoke', 'unreleased']), scope: z.enum(['transcribe', 'publish']),
+  seq: z.number().int().optional(), account: z.string().max(64).optional(), receivedAt: z.string().max(40).optional(),
+})
+const releasePage = z.object({ rows: z.array(releaseRow).max(2000), next: z.number().int().nullable() })
+const releaseAppended = z.object({ row: releaseRow })
+/** One transcription release row (`/console/api/releases`). */
+export type MuseReleaseRow = z.infer<typeof releaseRow>
 const handedIn = z.object({
   version: z.literal(2), at: z.number(),
   script: z.object({
@@ -211,6 +221,25 @@ export class MuseConsoleClient {
    */
   async handIn(body: MuseScriptHandIn): Promise<MuseScriptHandedIn> {
     return handedIn.parse(await this.call('scripts', { ...body }, '')).script
+  }
+
+  /**
+   * Append one transcription release row to the console's append-only record. The same id with the same fields answers the
+   * row already kept, so a retry is safe; the same id with other fields is refused as `conflict`.
+   * @param row - The row as DS Bot's releases write it.
+   * @returns The row as the console kept it, with its sequence, account and receive time.
+   */
+  async appendRelease(row: Record<string, unknown>): Promise<MuseReleaseRow> {
+    return releaseAppended.parse(await this.call('releases', row, '')).row
+  }
+
+  /**
+   * One page of this account's transcription release rows, oldest first.
+   * @param since - The `next` of the page before; omitted, the first page.
+   * @returns The rows and the `since` of the next page, or null after the last.
+   */
+  async releases(since?: number): Promise<{ rows: MuseReleaseRow[]; next: number | null }> {
+    return releasePage.parse(await this.call(`releases${since === undefined ? '' : `?since=${since}`}`, undefined, ''))
   }
 
   /** Abort requests still running. */

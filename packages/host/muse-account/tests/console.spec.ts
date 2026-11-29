@@ -154,3 +154,25 @@ it('hands a script in to the library at the scripts route, as JSON with the acco
   const locked = await fixture(() => json({ error: 'final_locked' }, 409))
   await expect(locked.client.handIn(body)).rejects.toMatchObject({ code: 'conflict', reason: 'final_locked' })
 })
+
+it('appends a release row at the releases route and reads every page of this account\'s rows', async () => {
+  const row = { id: 'r-1a2b3c4d', at: '2026-11-30T10:00:00+08:00', action: 'grant', scope: 'transcribe', episodes: [[1, 12]], by: { kind: 'bot', name: '主编1' } }
+  const { client, fetcher } = await fixture((url, init) => {
+    if (init?.method === 'POST') return json({ row: { ...JSON.parse(bodyOf(init)) as object, seq: 7, account: 'u1', receivedAt: '2026-11-30T02:00:01Z' } }, 201)
+    return url.includes('since=7') ? json({ rows: [{ ...row, id: 'x-2', action: 'revoke', seq: 8 }], next: null }) : json({ rows: [{ ...row, seq: 7 }], next: 7 })
+  })
+  await expect(client.appendRelease(row)).resolves.toMatchObject({ id: 'r-1a2b3c4d', seq: 7, account: 'u1', episodes: [[1, 12]] })
+  const [url, init] = fetcher.mock.calls[0] ?? []
+  expect(urlOf(url)).toBe(`${origin}/console/api/releases`)
+  expect(JSON.parse(bodyOf(init))).toEqual(row)
+  expect((await client.releases()).next).toBe(7)
+  expect((await client.releases(7)).rows.map(found => found.id)).toEqual(['x-2'])
+  expect(urlOf(fetcher.mock.calls.at(-1)?.[0])).toBe(`${origin}/console/api/releases?since=7`)
+})
+
+it('reads an id already kept with other fields as a conflict, and an answer without a row as invalid', async () => {
+  const taken = await fixture(() => json({ error: 'id_taken' }, 409))
+  await expect(taken.client.appendRelease({ id: 'r-1', action: 'grant', scope: 'transcribe' })).rejects.toMatchObject({ code: 'conflict' })
+  const empty = await fixture(() => json({ rows: 'none' }))
+  await expect(empty.client.releases()).rejects.toThrow()
+})

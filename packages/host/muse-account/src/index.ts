@@ -30,6 +30,7 @@ import { MuseDataStationClient } from './data-station.ts'
 import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
+import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseScriptHandIn } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
@@ -589,6 +590,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     mountMuseConsoleTools(ctx, console_)
     mountMuseScriptHandIn(ctx, console_)
+    mountMuseReleaseStore(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
