@@ -38,6 +38,7 @@
     "third_party/plugins/dsh-skill-mcp-panel/**",
     "third_party/plugins/dshmarket/**",
     "third_party/plugins/muse-hongguo-search/**",
+    "third_party/plugins/muse-hongguo-download/upstream/**", // The pinned open engine keeps its upstream bytes.
     "packages/experimental/claude-code-mods/examples/*/{hooks,tests,types}/**", // Claude Code's published example mods and their tests keep the upstream style; see the headers.
     "native/**", // The imported landlock-run subtree has its own gates; see native/README.md.
     "**/*.js",
