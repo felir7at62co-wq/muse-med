@@ -606,10 +606,10 @@ it('keeps a field a person added to a baseline out of the review record', async 
   await writeFile(join(f.root, 'baseline.md'), returned)
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
   const stored = JSON.parse(await readFile(ledgerPath, 'utf8')) as {
-    reviews: Record<string, { baseline: object }>
+    reviews: Record<string, { baseline: object } | undefined>
     baselines: [{ archived_at?: string }]
   }
-  expect(Object.keys(stored.reviews[f.agent.id].baseline).toSorted()).toEqual(['path', 'sha256', 'text'])
+  expect(Object.keys(stored.reviews[f.agent.id]?.baseline ?? {}).toSorted()).toEqual(['path', 'sha256', 'text'])
   expect(stored.baselines[0].archived_at).toBe('2026-11-01')
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
 })
