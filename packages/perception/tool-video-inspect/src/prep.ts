@@ -9,8 +9,10 @@ import { runMedia, type VideoMetadata } from './media.ts'
 import { ocrBridgeHostPath, type RawOcrFrame } from './ocr.ts'
 import { PREP_EDGE_BYTES, contentKey, ocrProcessingVersion, type PrepKey } from './prep-key.ts'
 import { batchSamples, defaultBatches, prepareOcr, sampleKey, stored } from './prep-ocr.ts'
+import { prepareScan, storedScanFrames } from './prep-scan.ts'
 import { PrepScheduler, type PrepState } from './prep-scheduler.ts'
-import { PrepStore, type PrepEntry } from './prep-store.ts'
+import { PrepStore, type PrepEntry, type PrepWriteResult } from './prep-store.ts'
+import type { ReviewFrame } from './review-state.ts'
 
 /** One source file whose preprocessing is read or prepared. */
 export interface PrepSource {
@@ -32,9 +34,9 @@ export interface CachedOcr {
   languageUsed: string | undefined
 }
 
-/** Outcome of waiting for a request's frames. */
-export type PrepWait =
-  | { kind: 'cached'; cached: CachedOcr }
+/** Outcome of waiting for a request's prepared result. */
+export type PrepWait<T> =
+  | { kind: 'cached'; cached: T }
   | { kind: 'settled' }
   | { kind: 'timeout' }
 
@@ -66,12 +68,14 @@ export async function prepProcessingVersion(config: Config): Promise<string> {
 /**
  * Owns the preprocessing store and its background pool for one plugin instance. Every content key is prepared at most
  * once at a time: a second request joins the running or queued run, and a waiting caller's key goes ahead of
- * background work.
+ * background work. With a scan processing version, a run first stores the complete-review scan and then the OCR.
  */
 export class VideoPrep {
   private readonly store: PrepStore
   private readonly scheduler: PrepScheduler
   private readonly keys = new Map<string, PrepKey>()
+  /** Keys whose last background scan failed; a waiting `scan` call scans in the call instead of waiting again. */
+  private readonly failedScans = new Set<PrepKey>()
   private readonly listeners = new Set<() => void>()
   private ffmpegVersion: Promise<string> | undefined
 
@@ -80,9 +84,10 @@ export class VideoPrep {
    * @param config - Validated deployment settings.
    * @param directory - Absolute Host directory of the store.
    * @param processing - OCR processing version every stored entry must carry.
+   * @param scanProcessing - Scan processing version of stored scans; undefined prepares no scan.
    */
   constructor(private readonly ctx: Context, private readonly config: Config, private readonly directory: string,
-    private readonly processing: string) {
+    private readonly processing: string, private readonly scanProcessing?: string) {
     this.store = new PrepStore(directory, processing, (message) => { ctx.logger.warn(message) },
       { maxBytes: config.prepMaxBytes, lockWaitMs: config.commandTimeoutMs })
     this.scheduler = new PrepScheduler({ poolSize: config.prepPoolSize, assumedSeconds: config.prepAssumedSeconds,
@@ -166,8 +171,31 @@ export class VideoPrep {
   }
 
   /**
-   * Ask for one source's OCR preparation, joining an existing run or lifting a queued one. A run that finds the store
-   * at its capacity pauses with an operator warning and keeps what is stored.
+   * Read one source's stored complete-review scan without starting any process.
+   * @param key - Content key of the source.
+   * @param durationSeconds - Probed duration of the source being scanned.
+   * @returns Fresh unexposed frames in the order a live scan returns them, or undefined when no scan answers this read.
+   */
+  async cachedScan(key: PrepKey, durationSeconds: number): Promise<ReviewFrame[] | undefined> {
+    if (this.scanProcessing === undefined) return undefined
+    const entry = await this.store.readScan(key, this.scanProcessing)
+    return entry === undefined ? undefined : storedScanFrames(entry, durationSeconds, this.config.reviewMaxFrames)
+  }
+
+  /**
+   * Read one source's stored scan, or learn that its last background scan failed.
+   * @param key - Content key of the source.
+   * @param durationSeconds - Probed duration of the source being scanned.
+   * @returns The frames, `failed` when the call should scan itself, or undefined while nothing is stored yet.
+   */
+  async scanResult(key: PrepKey, durationSeconds: number): Promise<ReviewFrame[] | 'failed' | undefined> {
+    return this.failedScans.has(key) ? 'failed' : await this.cachedScan(key, durationSeconds)
+  }
+
+  /**
+   * Ask for one source's preparation, joining an existing run or lifting a queued one. With a scan processing version
+   * the run stores the complete-review scan first; a scan that fails is logged and left to the call. A run that finds
+   * the store at its capacity pauses with an operator warning and keeps what is stored.
    * @param key - Content key of the source.
    * @param source - Resolved source, facts and probed metadata.
    * @param priority - Queue order; {@link PREP_WAITING_PRIORITY} for a caller that waits.
@@ -175,6 +203,7 @@ export class VideoPrep {
   request(key: PrepKey, source: PrepSource, priority: number): void {
     const label = source.target.displayPath
     this.scheduler.request({ key, priority, label, run: async (signal) => {
+      if (await this.prepareScanOf(key, source, label, signal) === 'paused') return 'paused'
       const outcome = await prepareOcr({ ctx: this.ctx, config: this.config, store: this.store, key, target: source.target,
         size: source.info.size as number, metadata: source.metadata, policy: source.policy,
         progress: () => { this.changed() } }, signal)
@@ -194,13 +223,13 @@ export class VideoPrep {
   state(key: PrepKey): PrepState | undefined { return this.scheduler.state(key) }
 
   /**
-   * Wait up to `prepWaitMs` for one request's frames, returning as soon as they are prepared.
+   * Wait up to `prepWaitMs` for one request's prepared result, returning as soon as it is stored.
    * @param key - Content key of the source.
-   * @param read - Reads the request's frames from the store.
+   * @param read - Reads the request's result from the store.
    * @param signal - Caller cancellation, which is rethrown.
-   * @returns The cached frames, `settled` when the run ended without them, or `timeout`.
+   * @returns The stored result, `settled` when the run ended without it, or `timeout`.
    */
-  async await(key: PrepKey, read: () => Promise<CachedOcr | undefined>, signal: AbortSignal): Promise<PrepWait> {
+  async await<T>(key: PrepKey, read: () => Promise<T | undefined>, signal: AbortSignal): Promise<PrepWait<T>> {
     const deadline = Date.now() + this.config.prepWaitMs
     for (;;) {
       const cached = await read()
@@ -251,6 +280,31 @@ export class VideoPrep {
   }
 
   private changed(): void { for (const wake of [...this.listeners]) wake() }
+
+  /** Store the complete-review scan of one source unless it is stored already; `paused` when the store has no room. */
+  private async prepareScanOf(key: PrepKey, source: PrepSource, label: string, signal: AbortSignal): Promise<'paused' | undefined> {
+    if (this.scanProcessing === undefined || await this.store.readScan(key, this.scanProcessing) !== undefined) return undefined
+    let written: PrepWriteResult
+    try {
+      written = await prepareScan({ ctx: this.ctx, config: this.config, store: this.store, key, processing: this.scanProcessing,
+        target: source.target, durationSeconds: source.metadata.duration_seconds, policy: source.policy }, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      // The call that needs the scan runs it itself and reports the failure; the OCR of this source is still prepared.
+      this.failedScans.add(key)
+      this.changed()
+      this.ctx.logger.warn(`video preprocessing scan of ${label} failed and is left to the call: ${errorText(error)}`)
+      return undefined
+    }
+    if (!written.stored) {
+      this.ctx.logger.warn(`video preprocessing of ${label} paused: ${this.directory} reached prepMaxBytes `
+        + `(${this.config.prepMaxBytes} bytes); stored results are kept and video_inspect scans in the call`)
+      return 'paused'
+    }
+    this.failedScans.delete(key)
+    this.changed()
+    return undefined
+  }
 
   /** A request's sample times, batch by batch as the live extraction computes them. */
   private requestSamples(start: number, count: number, interval: number): number[] {

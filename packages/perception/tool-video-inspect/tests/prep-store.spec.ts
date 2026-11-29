@@ -5,8 +5,8 @@ import * as Fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
-import { PrepStore, type PrepEntry } from '../src/prep-store.ts'
+import { PREP_FORMAT_VERSION, PREP_SCAN_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
+import { PrepStore, type PrepEntry, type PrepScanEntry } from '../src/prep-store.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -167,4 +167,29 @@ it('creates the store directory before reporting the free space on its disk', as
   const h = await store()
   expect(await h.store.freeBytes()).toBeGreaterThan(0)
   expect((await stat(h.directory)).isDirectory()).toBe(true)
+})
+
+const scanEntry: PrepScanEntry = { format: PREP_SCAN_FORMAT_VERSION, key, processing: 'scan-v1', duration_seconds: 2,
+  frames: [{ id: 'F00001', time: 0, reasons: ['opening'] }, { id: 'F00002', time: 1, reasons: ['cut'],
+    decode: { start_seconds: 0, frame_index: 10 } }] }
+
+it('keeps a scan beside the OCR entry and reads a scan of another scan version as absent', async () => {
+  const { directory, warn, store: prep } = await store()
+  await prep.prepare()
+  expect(await prep.write(entry)).toEqual({ stored: true })
+  expect(await prep.writeScan(scanEntry)).toEqual({ stored: true })
+  expect((await readdir(join(directory, key))).sort()).toEqual(['ocr.json', 'scan.json'])
+  expect(await prep.readScan(key, 'scan-v1')).toEqual(scanEntry)
+  expect(await prep.read(key)).toEqual(entry)
+  expect(await prep.readScan(key, 'scan-v2')).toBeUndefined()
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('another scan processing version'))
+  expect(await prep.readScan(PrepKey('b'.repeat(64)), 'scan-v1')).toBeUndefined()
+})
+
+it('does not store a scan that would pass the capacity and keeps the stored one', async () => {
+  const { store: prep } = await store(1)
+  await prep.prepare()
+  expect(await prep.writeScan(scanEntry)).toMatchObject({ stored: false })
+  expect(await prep.readScan(key, 'scan-v1')).toBeUndefined()
+  expect(await prep.hasRoom()).toBe(false)
 })

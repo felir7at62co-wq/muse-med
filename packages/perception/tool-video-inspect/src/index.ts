@@ -22,6 +22,7 @@ import { applyImageContactSheet } from './image-contact.ts'
 import { applyVideoOcr } from './ocr.ts'
 import { applyCompleteReview } from './review.ts'
 import { VideoPrep, prepProcessingVersion } from './prep.ts'
+import { scanProcessingVersion } from './prep-key.ts'
 import { DramaReadAhead, applyDramaPrep } from './drama-prep.ts'
 
 export { resolveTrustedVideoEvidence, TRUSTED_VIDEO_INSPECTION_RECEIPT, type TrustedVideoInspectionReceipt } from './evidence.ts'
@@ -395,7 +396,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.prepDirectory !== undefined && !isAbsolute(config.prepDirectory)) throw new Error('prepDirectory must be an absolute Host directory')
   const evidence = config.trustedEvidence ? installVideoEvidence(ctx) : undefined
   const prep = config.prepDirectory === undefined ? undefined
-    : new VideoPrep(ctx, config, config.prepDirectory, await prepProcessingVersion(config))
+    : new VideoPrep(ctx, config, config.prepDirectory, await prepProcessingVersion(config),
+      config.requireCompleteReview ? scanProcessingVersion(config) : undefined)
   await prep?.prepare()
   const dramas = prep !== undefined && config.requireCompleteReview ? new DramaReadAhead(ctx, config, prep) : undefined
   let disposed = false
@@ -436,7 +438,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     track(exec, signal => capacity(exec, signal, operation))
   applyImageContactSheet(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   if (config.requireCompleteReview) {
-    await applyCompleteReview(ctx, config, { track, capacity }, imageRoute)
+    await applyCompleteReview(ctx, config, { track, capacity, ...prep === undefined ? {} : { prep },
+      ...dramas === undefined ? {} : { dramas } }, imageRoute)
     applyVideoOcr(ctx, config, { track, capacity }, prep, dramas)
     if (dramas !== undefined) applyDramaPrep(ctx, config, { track }, dramas)
     return

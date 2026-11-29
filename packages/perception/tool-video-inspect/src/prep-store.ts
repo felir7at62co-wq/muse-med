@@ -1,10 +1,10 @@
-/** Host-level preprocessing store: one content-keyed entry of OCR text results shared by every Session. */
+/** Host-level preprocessing store: per content key, the OCR text results and the complete-review scan, shared by every Session. */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { PREP_FORMAT_VERSION, type PrepKey } from './prep-key.ts'
+import { PREP_FORMAT_VERSION, PREP_SCAN_FORMAT_VERSION, type PrepKey } from './prep-key.ts'
 
 const boxSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 const lineSchema = z.object({ text: z.string(), bounding_box: boxSchema,
@@ -15,6 +15,17 @@ const entrySchema = z.object({ format: z.literal(PREP_FORMAT_VERSION), key: z.st
   size: z.number().int().nonnegative(), duration_seconds: z.number().positive(), language_requested: z.string(),
   language_used: z.string().exactOptional(), samples: z.record(z.string(), z.number().int().nonnegative()),
   recognitions: z.record(z.string(), recognitionSchema) })
+
+const scanFrameSchema = z.object({ id: z.string(), time: z.number(), reasons: z.array(z.string()),
+  decode: z.object({ start_seconds: z.number().nonnegative(), frame_index: z.number().int().nonnegative() }).exactOptional() })
+const scanEntrySchema = z.object({ format: z.literal(PREP_SCAN_FORMAT_VERSION), key: z.string(), processing: z.string(),
+  duration_seconds: z.number().positive(), frames: z.array(scanFrameSchema) })
+
+/**
+ * One content key's complete-review scan: every candidate frame the whole-video scan found, in time order, with the
+ * decode position of each cut frame. Observations and images are never stored here.
+ */
+export type PrepScanEntry = z.infer<typeof scanEntrySchema>
 
 /** Recognition of one source frame, addressed by its presentation timestamp. */
 export type StoredRecognition = z.infer<typeof recognitionSchema>
@@ -57,6 +68,8 @@ export class PrepStore {
 
   private entryPath(key: PrepKey): string { return join(this.directory, key, 'ocr.json') }
 
+  private scanPath(key: PrepKey): string { return join(this.directory, key, 'scan.json') }
+
   /**
    * Create the directory and prove that it accepts a new file, so an unusable directory fails before any work.
    * @throws The filesystem error when the directory cannot be created or written.
@@ -74,17 +87,41 @@ export class PrepStore {
    * @returns The entry, or undefined when it is absent, unreadable or from another processing version.
    */
   async read(key: PrepKey): Promise<PrepEntry | undefined> {
-    let text: string
-    try { text = await readFile(this.entryPath(key), 'utf8') } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    }
+    const text = await readText(this.entryPath(key))
+    if (text === undefined) return undefined
     const entry = entrySchema.safeParse(parseJson(text))
     if (!entry.success || entry.data.key !== key || entry.data.processing !== this.processing) {
       this.warn(`video preprocessing entry ${key} was ignored: it is unreadable or belongs to another processing version`)
       return undefined
     }
     return entry.data
+  }
+
+  /**
+   * Read one key's stored scan.
+   * @param key - Content key of the source.
+   * @param processing - Scan processing version the entry must carry.
+   * @returns The scan, or undefined when it is absent, unreadable or from another scan processing version.
+   */
+  async readScan(key: PrepKey, processing: string): Promise<PrepScanEntry | undefined> {
+    const text = await readText(this.scanPath(key))
+    if (text === undefined) return undefined
+    const entry = scanEntrySchema.safeParse(parseJson(text))
+    if (!entry.success || entry.data.key !== key || entry.data.processing !== processing) {
+      this.warn(`video preprocessing scan ${key} was ignored: it is unreadable or belongs to another scan processing version`)
+      return undefined
+    }
+    return entry.data
+  }
+
+  /**
+   * Replace one key's stored scan atomically when the directory has room for it, under the same capacity rule as
+   * {@link write}.
+   * @param entry - Complete scan; its key names the directory it is written to.
+   * @returns Whether the scan was stored, or the directory's size when it had no room.
+   */
+  async writeScan(entry: PrepScanEntry): Promise<PrepWriteResult> {
+    return await this.put(this.scanPath(entry.key as PrepKey), JSON.stringify(entry) + '\n')
   }
 
   /**
@@ -95,9 +132,13 @@ export class PrepStore {
    * @returns Whether the entry was stored, or the directory's size when it had no room.
    */
   async write(entry: PrepEntry): Promise<PrepWriteResult> {
-    const text = JSON.stringify(entry) + '\n'
+    return await this.put(this.entryPath(entry.key as PrepKey), JSON.stringify(entry) + '\n')
+  }
+
+  /** Replace one stored file atomically when the directory has room for its text. */
+  private async put(path: string, text: string): Promise<PrepWriteResult> {
     const replace = async (): Promise<void> => {
-      await writeFileAtomic(this.entryPath(entry.key as PrepKey), text, { mode: 0o600, dirMode: 0o700 })
+      await writeFileAtomic(path, text, { mode: 0o600, dirMode: 0o700 })
     }
     if (this.limits.maxBytes <= 0) {
       await replace()
@@ -164,6 +205,14 @@ async function directoryBytes(path: string): Promise<number> {
 async function fileBytes(path: string): Promise<number> {
   try { return (await stat(path)).size } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+    throw error
+  }
+}
+
+/** Text of one stored file; a file that does not exist reads as undefined. */
+async function readText(path: string): Promise<string | undefined> {
+  try { return await readFile(path, 'utf8') } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   }
 }

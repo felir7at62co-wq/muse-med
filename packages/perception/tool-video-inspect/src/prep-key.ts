@@ -50,6 +50,42 @@ export function ocrProcessingVersion(inputs: OcrVersionInputs): string {
     inputs.ocrFrameJpegQuality])).digest('hex')
 }
 
+/** Stored scan layout version; raising it makes every earlier stored scan unusable. */
+export const PREP_SCAN_FORMAT_VERSION = 1
+
+/** Complete-review scan algorithm whose candidate list a stored scan holds. */
+export const PREP_SCAN_ALGORITHM = 'review-scan-cuts-appearance-v1'
+
+/**
+ * Deployment values whose change alters which candidates a complete-review scan finds. Deadlines and byte limits only
+ * decide whether a scan fails, and `reviewMaxFrames` is checked again when a stored scan is read, so they are absent.
+ */
+export interface ScanVersionInputs {
+  /** Thumbnail rate of the appearance pass. */
+  reviewAnalysisFps: number
+  /** Cumulative thumbnail difference that records an appearance candidate. */
+  reviewChangeThreshold: number
+  /** Longest gap between appearance candidates. */
+  reviewCheckpointSeconds: number
+  /** Length of one scanned interval. */
+  reviewChunkSeconds: number
+  /** FFmpeg scene score that records a cut. */
+  sceneThreshold: number
+  /** Offset of the frames recorded on each side of a cut. */
+  scenePaddingSeconds: number
+}
+
+/**
+ * Hash every input of a stored scan into one version string.
+ * @param inputs - Scan sensitivity of the deployment.
+ * @returns Stable SHA-256 hex digest of the ordered inputs and the stored-layout and algorithm versions.
+ */
+export function scanProcessingVersion(inputs: ScanVersionInputs): string {
+  return createHash('sha256').update(JSON.stringify([PREP_SCAN_FORMAT_VERSION, PREP_SCAN_ALGORITHM, inputs.reviewAnalysisFps,
+    inputs.reviewChangeThreshold, inputs.reviewCheckpointSeconds, inputs.reviewChunkSeconds, inputs.sceneThreshold,
+    inputs.scenePaddingSeconds])).digest('hex')
+}
+
 /** Facts that identify one source's content. */
 export interface PrepContentFacts {
   /** Source file size in bytes. */
