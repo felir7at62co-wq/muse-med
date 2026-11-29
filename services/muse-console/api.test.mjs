@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {claimScript} from './scripts.mjs';
+import {releaseClaim,assignClaim,claimScript} from './scripts.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -134,13 +134,11 @@ test('generation copy keeps the purpose and episode tags and refuses a table mis
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('script answers follow the script departments',async()=>{
- const app=await serve({scriptsDepartments:['d1']});
+test('the script library answers everyone signed in (owner 11-29)',async()=>{
+ const app=await serve();
  try{
-  assert.equal((await app.api('tok-c','scripts')).status,200);
-  assert.equal((await app.api('tok-d','scripts')).status,403);
-  assert.equal((await app.api('tok-d','script?id=1')).status,403);
-  assert.equal((await app.api('tok-own','scripts')).status,200);
+  for(const token of ['tok-c','tok-d','tok-own'])assert.equal((await app.api(token,'scripts')).status,200,token);
+  assert.equal((await app.api('tok-d','script?id=1')).status,404,'past the door an unknown script is not found');
  }finally{await app.close();}
 });
 
@@ -182,7 +180,7 @@ test('Muse hands in scripts with where they came from; parents are taken from th
  try{
   assert.equal((await post(null,{})).status,401);
   assert.equal((await post('tok-c',{},{origin:'https://evil.test'})).status,403);
-  assert.equal((await post('tok-d',{title:'x',kind:'original',episodes})).status,403,'only people who may read the library hand in');
+  assert.equal((await post('tok-d',{title:'丁的新剧',kind:'original',episodes})).status,201,'everyone may start a script');
   assert.equal((await post('tok-c','not json')).status,400);
   assert.equal((await post('tok-c',{title:'x',kind:'shell',episodes})).status,400,'剧壳导入 comes only from the import folder');
   assert.equal((await post('tok-c',{title:'x',kind:'refine',episodes:[]})).status,400);
@@ -197,7 +195,10 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
   const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
   assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
-  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'x',kind:'refine',episodes})).status,403,'only the maker or an administrator adds versions');
+  assert.equal(base.claimed,true,'starting a drama holds it for its starter');
+  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the claimant\'s lead adds versions');
+  const theirs=await post('tok-d',{scriptId:refine.script.id,title:'x',kind:'refine',episodes});
+  assert.equal(theirs.status,409);assert.equal((await theirs.json()).error,'claimed_by_other','someone else is told who holds it');
   assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
   assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
   const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
@@ -207,12 +208,18 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   const done=await (await post('tok-c',{title:'定稿的剧',kind:'original',status:'final',episodes})).json();
   const locked=await post('tok-c',{scriptId:done.script.id,title:'定稿的剧',kind:'original',episodes:[{order:1,content:'再改'}]});
   assert.equal(locked.status,409);assert.deepEqual(await locked.json(),{error:'final_locked'});
-  claimScript(app.state,{id:original.script.id,account:'u4',now:1});
+  assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
   const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
   assert.equal(taken.status,409);
   assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
   const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
   assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
+  // An unclaimed script is claimed first; the task table of the starter's group got a row for each drama started.
+  releaseClaim(app.state,{id:original.script.id,account:'u4',now:2});
+  const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});
+  assert.equal(unclaimed.status,409);assert.deepEqual(await unclaimed.json(),{error:'claim_first'});
+  const rows=app.state.prepare('SELECT title,group_lead FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead]);
+  assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉'&&group==='u2'),'丙\'s drama is a row in 组长乙\'s group: '+JSON.stringify(rows));
  }finally{await app.close();}
 });
 

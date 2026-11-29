@@ -223,21 +223,15 @@ test('the stop sentence names the direct manager first and the tick reports acco
  }finally{await app.close();}
 });
 
-test('with script departments set, scripts are for those departments and their sub-departments plus the owner and administrators',async()=>{
- const app=await serve({scriptsDepartments:['d1']});
+test('the script library is open to everyone signed in, and its sidebar entry with it (owner 11-29)',async()=>{
+ const app=await serve();
  try{
-  assert.equal((await app.get('c','/console/scripts')).status,200);
-  assert.equal((await app.get('c','/console/scripts/1')).status,404,'past the gate an unknown script is not found');
-  assert.equal((await app.get('d','/console/scripts')).status,403);
-  assert.equal((await app.get('d','/console/scripts/1')).status,403);
-  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/剧本库/);
-  assert.match(await (await app.get('c','/console/usage/person')).text(),/剧本库/);
-  for(const who of ['own','adm'])assert.equal((await app.get(who,'/console/scripts')).status,200,who);
+  for(const who of ['c','d','lead','own','adm']){
+   assert.equal((await app.get(who,'/console/scripts')).status,200,who);
+   assert.match(await (await app.get(who,'/console/usage/person')).text(),/剧本库/,who);
+  }
+  assert.equal((await app.get('d','/console/scripts/1')).status,404,'an unknown script is not found');
  }finally{await app.close();}
- for(const [departments,who,code] of [[['一组'],'c',200],[['制作部'],'d',200],[['制作部 / 一组'],'c',403]]){
-  const other=await serve({scriptsDepartments:departments});
-  try{assert.equal((await other.get(who,'/console/scripts')).status,code,departments[0]);}finally{await other.close();}
- }
 });
 
 test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
@@ -738,7 +732,25 @@ test('我的剧本: one person claims a script, the library says who is doing it
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
   assert.equal((await app.post('own','/console/scripts/1/episodes/1',{version:'1',content:'主人补的一集'})).status,303,'the owner writes over a claim');
-  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,403,'a lead who does not see the script is refused');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,303,'the claimant\'s lead writes');
+  assert.match(await (await app.get('lead','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt; <span class="note">一组<\/span>/,'the claim names the claimant\'s department');
+  // The claimant's group got a task row for the drama; claiming again adds none.
+  const rows=app.state.prepare('SELECT title,group_lead,script_id FROM tasks WHERE deleted_at IS NULL').all().map(row=>[row.title,row.group_lead,row.script_id]);
+  assert.deepEqual(rows,[['<盛夏芬德拉>','u2',1]]);
+  // Without a claim, only administrators and the owner change it; the rest claim first.
+  assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303);
+  const free=await (await app.get('c','/console/scripts/1')).text();
+  assert.doesNotMatch(free,/改这一集/);assert.match(free,/要改，先点「我来做」/);
+  assert.equal((await app.post('c','/console/scripts/1/episodes/1',{version:'3',content:'没认领就改'})).status,403);
+  // A lead archives a free drama; it leaves the list but a search finds it, and a lead restores it.
+  assert.equal((await app.post('c','/console/scripts/1/archive',{})).status,403,'a member does not archive');
+  assert.equal((await app.post('lead','/console/scripts/1/archive',{})).status,303);
+  assert.doesNotMatch(await (await app.get('c','/console/scripts')).text(),/盛夏芬德拉/,'archived leaves the list');
+  assert.match(await (await app.get('c','/console/scripts?q=%E7%9B%9B%E5%A4%8F')).text(),/已归档/,'a search still finds it');
+  assert.match(await (await app.get('c','/console/scripts?status=archived')).text(),/盛夏芬德拉/);
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,409,'restored before anyone takes it');
+  assert.equal((await app.post('lead','/console/scripts/1/restore',{})).status,303);
+  assert.match(await (await app.get('c','/console/scripts')).text(),/盛夏芬德拉/);
  }finally{await app.close();}
 });
 
@@ -761,34 +773,26 @@ test('a lead shares out only their group: never the owner or an administrator, a
  }finally{await app.close();}
 });
 
-test('the task table offers no script titles to a viewer the script department keeps out',async()=>{
- const app=await serve({scriptsDepartments:['d2']});
+test('the task table offers the library\'s titles to every lead, the library being open to everyone',async()=>{
+ const app=await serve();
  try{
-  const lead=await app.get('lead','/console/tasks?new=1');
-  assert.equal(lead.status,200);
-  assert.doesNotMatch(await lead.text(),/name="script"/,'a lead outside the script department gets no script picker');
-  const admin=await app.get('adm','/console/tasks?new=1');
-  assert.match(await admin.text(),/name="script"/,'an administrator may read the library and picks from it');
-  assert.equal((await app.post('lead','/console/tasks/new',{title:'一组的新剧',group:'u2',script:'1'})).status,403,'and cannot attach one it may not read');
+  addVersion(app.state,{scriptKey:'folder:剧',meta:{title:'一组的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.match(await (await app.get('lead','/console/tasks?new=1')).text(),/name="script"/);
+  assert.equal((await app.post('lead','/console/tasks/new',{title:'一组的新剧',group:'u2',script:'1'})).status,303);
  }finally{await app.close();}
 });
 
-test('a project shown outside the script library\'s departments keeps its stage but not its script',async()=>{
+test('a project page shows its script to everyone who opens the project',async()=>{
  const jobs=[{id:'k1',account:'u4',project:'丁的剧',purpose:'asset',prompt:'海报',fen:40,outputs:[{ref:'go_'+'7'.padStart(24,'0')+'_0',kind:'image'}],ago:5000}];
- const app=await serve({jobs,scriptsDepartments:['d1']});
+ const app=await serve({jobs});
  try{
   addVersion(app.state,{scriptKey:'folder:丁',meta:{title:'丁的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  const outside=await (await app.get('d','/console/projects')).text();
-  assert.ok(outside.includes('丁的剧'),'丁 opens the project of their own department');
-  assert.doesNotMatch(outside,/剧本 v1/,'but not the script library\'s version and episodes');
-  const page=await (await app.get('d','/console/project?p='+encodeURIComponent('丁的剧'))).text();
-  assert.match(page,/剧本只对剧本库的部门开放/);assert.doesNotMatch(page,/\/console\/scripts\/\d/);
-  const inside=await (await app.get('own','/console/project?p='+encodeURIComponent('丁的剧'))).text();
-  assert.match(inside,/\/console\/scripts\/\d/,'the owner sees the script');
+  assert.match(await (await app.get('d','/console/projects')).text(),/剧本 v1/);
+  assert.match(await (await app.get('d','/console/project?p='+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/);
  }finally{await app.close();}
 });
 
-test('the data board shows 「我们」 to everyone but links scripts only inside the library\'s departments, and never changes the shared answer',async()=>{
+test('the data board links 「我们」 to the library for everyone, and never changes the shared answer',async()=>{
  const shared={platform:'hongguo',board:'热播榜',origin:'live',windowDays:8,days:['2026-11-28'],metric:{key:'heat',label:'热度'},works:2,untagged:0,updatedAt:'2026-11-28T10:00:00Z',generatedAt:'x',
   themes:[{id:'revenge',label:'复仇',group:'plot',count:1,heat:9,change:null,since:null,series:[{date:'2026-11-28',count:1,heat:9}],works:[{id:'hongguo:1',title:'盛夏',rank:1}]}]};
  const frozen=JSON.stringify(shared);
@@ -796,13 +800,12 @@ test('the data board shows 「我们」 to everyone but links scripts only insid
  const data={themes:async()=>shared,
   boards:async()=>({platform:'hongguo',board:'热播榜',boards:['热播榜'],view:{date:'2026-11-28',start:'2026-11-28',end:'2026-11-28',days:[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],previous:null,items:[{position:1,work}]}}),
   days:async()=>[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],day:async()=>null};
- const app=await serve({data,scriptsDepartments:['d1']});
+ const app=await serve({data});
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const inside=await (await app.get('c','/console/data')).text(),outside=await (await app.get('d','/console/data')).text();
   assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
-  assert.match(outside,/<span class="sd have"><i><\/i>有剧本<\/span>/,'「我们」 is for everyone (owner 11-29)');
-  assert.doesNotMatch(outside,/href="\/console\/scripts\//,'but the link stays with the library\'s departments');
+  assert.match(outside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'the library is open to everyone (owner 11-29)');
   const topicInside=await (await app.get('c','/console/data?view=topics')).text();
   assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
   await app.get('d','/console/data?view=topics');

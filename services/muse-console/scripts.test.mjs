@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -405,13 +405,39 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  // Handing it on and taking it away, for the whole drama.
  assert.deepEqual(assignClaim(db,{id:copy,to:'u4',now:29}),{changed:true,claim:{account:'u4',at:29}});
  assert.equal(claimOfScript(db,swap.id).account,'u4');
- assert.throws(()=>releaseClaim(db,{id,account:'u2'}),{message:'claimed_by_other'});
- assert.deepEqual(releaseClaim(db,{id,account:'u2',force:true}).claim,{account:'u4',at:29},'a lead takes it back');
+ assert.throws(()=>releaseClaim(db,{id,account:'u2',now:31}),{message:'claimed_by_other'});
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29},'a lead takes it back');
  assert.equal(claimOfScript(db,swap.id),null);
- assert.deepEqual(releaseClaim(db,{id,account:'u2'}),{changed:false,claim:null});
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31}),{changed:false,claim:null});
  // 我的剧本: every script of the dramas I claimed, transcriptions included.
  claimScript(db,{id,account:'u5',now:30});
  assert.deepEqual(listScripts(db,{claimed:'u5'}).rows.map(row=>row.id).sort(),[id,copy,swap.id].sort());
  assert.deepEqual(listScripts(db,{claimed:'u3'}).rows,[],'someone who claimed nothing gets nothing');
  assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'),'the list says who is on each script');
+});
+
+test('a drama nobody holds is archived after 30 days, counted again from a release or a restore, and stays searchable',()=>{
+ const {db}=store(),day=86_400_000,eps=[{order:1,title:'一',content:'a'}];
+ const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'冷门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'});
+ const hot=addVersion(db,{scriptKey:'k2',meta:{title:'热门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'}).id;
+ claimScript(db,{id:hot,account:'u3',now:day});
+ assert.equal(archiveStale(db,{now:29*day}),0,'not yet');
+ assert.equal(archiveStale(db,{now:30*day}),1,'30 days after it entered the library');
+ assert.deepEqual(archiveOfScript(db,id),{at:30*day,by:'system'});assert.equal(archiveOfScript(db,hot),null,'a held drama is never archived');
+ assert.deepEqual(listScripts(db,{}).rows.map(row=>row.id),[hot],'archived leaves the list');
+ assert.deepEqual(listScripts(db,{q:'冷门'}).rows.map(row=>[row.id,row.archived]),[[id,true]],'a search still finds it, marked');
+ assert.deepEqual(listScripts(db,{archived:'only'}).rows.map(row=>row.id),[id]);
+ assert.throws(()=>claimScript(db,{id,account:'u4',now:31*day}),{status:409,message:'archived'},'restored first');
+ assert.deepEqual(restoreDrama(db,{id,now:40*day}),{changed:true});
+ assert.equal(archiveStale(db,{now:69*day}),0,'a restore starts its 30 days again');
+ assert.equal(archiveStale(db,{now:70*day}),1);
+ restoreDrama(db,{id,now:70*day});
+ // A release starts the 30 days again too; a held drama cannot be archived by hand.
+ releaseClaim(db,{id:hot,account:'u3',now:50*day});
+ assert.equal(archiveStale(db,{now:79*day}),0);assert.equal(archiveStale(db,{now:80*day}),1,'30 days after it was given up');
+ claimScript(db,{id,account:'u4',now:81*day});
+ assert.throws(()=>archiveDrama(db,{id,actor:'u2',now:81*day}),{status:409,message:'claimed'});
+ releaseClaim(db,{id,account:'u4',now:82*day});
+ assert.deepEqual(archiveDrama(db,{id,actor:'u2',now:82*day}),{changed:true},'a lead archives a free drama by hand');
+ assert.deepEqual(archiveOfScript(db,id),{at:82*day,by:'u2'});
 });

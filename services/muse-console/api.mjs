@@ -12,6 +12,7 @@
 import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {handIn} from './scripts.mjs';
+import {taskForClaim} from './taskdata.mjs';
 import {answers,named} from './answers.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 
@@ -50,18 +51,20 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    send(answer.status,answer.value);return;
   }
   if(posting){
-   // Muse hands in a script: only people who may read the library, JSON only, at most 8 MB.
-   if(!ctx.readsScripts)throw Object.assign(Error('forbidden'),{status:403});
+   // Muse hands in a script: JSON only, at most 8 MB.
    if(!/^application\/json\b/i.test(req.headers['content-type']??''))throw Object.assign(Error('json_required'),{status:400});
    const body=await readJson(req,HAND_IN_MAX);
    let stored;
-   try{stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now});}
+   try{stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});}
    catch(error){
-    // Someone else's drama or a final script: say which, and who is doing it, so Muse can tell the person.
+    // Someone else's drama, a script nobody claimed, an archived drama or a final script: say which, and who is doing
+    // it, so Muse can tell the person.
     if(error?.message==='claimed_by_other'){send(409,{error:'claimed_by_other',claim:named(ctx,error.claim)});return;}
-    if(error?.message==='final_locked'){send(409,{error:'final_locked'});return;}
+    if(['final_locked','claim_first','archived'].includes(error?.message)){send(409,{error:error.message});return;}
     throw error;
    }
+   // A new script holds its drama for whoever started it, and that person's group gets a task row.
+   if(stored.claimed)taskForClaim(ctx,{scriptId:stored.id,title:String(body.title),account:ctx.me.id});
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
   send(200,{version:VERSION,at:ctx.now,...await answers[name](ctx)});

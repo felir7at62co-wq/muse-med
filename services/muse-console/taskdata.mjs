@@ -11,8 +11,8 @@
  */
 import {manages,canSee,sharesDepartment} from './access.mjs';
 import {listProjects} from './projects.mjs';
-import {stateOf} from './scripts.mjs';
-import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask} from './tasks.mjs';
+import {stateOf,claimKeyOf} from './scripts.mjs';
+import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask} from './tasks.mjs';
 
 /**
  * The groups and the viewer's place in them.
@@ -45,6 +45,35 @@ export function rightsOf(ctx,place){
 }
 
 /**
+ * The group a person works in: the group they lead, else the first group listing them.
+ * @param {object} ctx Request context.
+ * @param {string} account Person.
+ * @returns {string|null} The group's lead, or null when the person is in no group.
+ */
+export function groupOfPerson(ctx,account){
+ const {members}=groupsOf(ctx);
+ if(members.has(account))return account;
+ return [...members].find(([,set])=>set.has(account))?.[0]??null;
+}
+
+/**
+ * When someone takes a drama (claims it, is given it, or starts a script of it), the task table gets a row for it in
+ * their group (owner 11-29), unless a live row already works on a script of that drama.
+ * @param {object} ctx Request context; its viewer is recorded as the row's maker.
+ * @param {{scriptId:number,title:string,account:string}} input A script of the drama, its title and who holds it now.
+ * @returns {{id:number}|null} The new row, or null when one was already there.
+ */
+export function taskForClaim(ctx,{scriptId,title,account}){
+ const key=claimKeyOf(ctx.state,scriptId);
+ if(allTasks(ctx.state).some(task=>task.script&&claimKeyOf(ctx.state,task.script)===key))return null;
+ const {groups}=groupsOf(ctx),group=groupOfPerson(ctx,account);
+ const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>groups.has(id)};
+ // The claim is already made; a row the table refuses (a title it cannot take) is logged and leaves the claim as it is.
+ try{return createTask(ctx.state,{actor:ctx.me.id,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
+ catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}
+}
+
+/**
  * Who opens which project (owner 11-28): a project belongs to the department of whoever made its first record, and
  * everyone in that department, sub-departments included, opens it; the owner and full administrators open all; a lead
  * opens the projects their members started; someone the task table puts on a drama (编辑, 生成, 资产师) opens that one
@@ -68,7 +97,7 @@ export function projectOpener(ctx){
 export function factsReader(ctx){
  const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
- const scripts=ctx.readsScripts?new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}])):new Map();
+ const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,
