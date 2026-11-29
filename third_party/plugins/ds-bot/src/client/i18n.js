@@ -1549,6 +1549,8 @@ const ZH = {
   'The model service refused the request': '模型服务拒绝了请求',
   'The model service failed': '模型服务出错',
   'The model took too long to answer': '模型响应超时',
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse 的登录已过期，或者还没登录。重新登录 Muse 后再试。",
+  "Sign in to Muse again": "重新登录 Muse",
   "The model returned an empty answer": "模型返回了空回复",
   "The model stopped partway through its answer": "模型的回复中途断了",
   "The model service sent an answer that could not be read": "模型服务的回复读不懂",

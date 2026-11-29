@@ -1440,6 +1440,8 @@ export const FR = {
   "The model service refused the request": "Le service de modèles a refusé la requête",
   "The model service failed": "Le service de modèles a rencontré une erreur",
   "The model took too long to answer": "Le modèle a mis trop de temps à répondre",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Votre connexion à Muse a expiré, ou vous n’êtes pas connecté. Reconnectez-vous à Muse, puis réessayez.",
+  "Sign in to Muse again": "Se reconnecter à Muse",
   "The model returned an empty answer": "Le modèle a renvoyé une réponse vide",
   "The model stopped partway through its answer": "Le modèle s’est arrêté au milieu de sa réponse",
   "The model service sent an answer that could not be read": "Le service de modèles a envoyé une réponse illisible",

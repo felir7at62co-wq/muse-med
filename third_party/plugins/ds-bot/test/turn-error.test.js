@@ -153,6 +153,31 @@ test('a missing key offers the key first, the sign-in and another model, but no 
   assert.deepEqual(side.calls, [['signIn'], ['showDetails', 'chief-part']])
 })
 
+test('on a Muse account route a missing credential asks for the Muse sign-in again, never for a key', () => {
+  const muse = { ref: 'muse-cloud-jubian/flash', provider: 'muse-cloud-jubian', providerName: 'Muse', name: 'Flash' }
+  const side = cell({ code: 'MISSING_CREDENTIAL', model: muse.ref, catalog: [...models, muse], blocked: { code: 'MISSING_CREDENTIAL', provider: muse.provider, at: 1 } })
+  side.actions.canOpenAccount = () => true
+  side.actions.openSettings = section => side.calls.push(['openSettings', section])
+  const tree = side.render()
+  assert.equal(textOf(walk(tree, node => node.props?.className === 'bt-fail-text')[0]), 'Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.')
+  const list = side.buttons(tree)
+  assert.deepEqual(labels(list), ['Sign in to Muse again'])
+  assert.equal(list[0].primary, true)
+  list[0].node.props.onClick()
+  assert.deepEqual(side.calls, [['openSettings', 'account']])
+  assert.deepEqual(Array.from(fixesFor('MISSING_CREDENTIAL', { canSignIn: true, muse: true })), ['muse-sign-in'])
+})
+
+test('on a route the user set up a missing credential still asks for that route\'s key, even with Muse sign-in available', () => {
+  const side = cell({ code: 'MISSING_CREDENTIAL', model: models[1].ref, blocked: { code: 'MISSING_CREDENTIAL', provider: 'router', at: 1 } })
+  side.actions.canOpenAccount = () => true
+  side.actions.openSettings = section => side.calls.push(['openSettings', section])
+  const tree = side.render()
+  assert.equal(textOf(walk(tree, node => node.props?.className === 'bt-fail-text')[0]), "Chief's model has no API key yet.")
+  assert.deepEqual(labels(side.buttons(tree)), ['Enter API key', 'Sign in with a DeepSeek account', 'Pick another model'])
+  assert.equal(side.calls.length, 0)
+})
+
 test('Enter API key opens the key card for the failing provider, with the DeepSeek link', () => {
   const side = cell({ code: 'MISSING_CREDENTIAL', blocked: { code: 'MISSING_CREDENTIAL', provider: 'deepseek-official', at: 1 } })
   side.buttons(side.render())[0].node.props.onClick()

@@ -1570,6 +1570,8 @@ var JA = {
   "The model service refused the request": "モデルサービスがリクエストを拒否しました",
   "The model service failed": "モデルサービスでエラーが発生しました",
   "The model took too long to answer": "モデルの応答がタイムアウトしました",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse のサインインの有効期限が切れたか、まだサインインしていません。Muse にサインインし直してから、もう一度お試しください。",
+  "Sign in to Muse again": "Muse にサインインし直す",
   "The model returned an empty answer": "モデルが空の応答を返しました",
   "The model stopped partway through its answer": "モデルの応答が途中で止まりました",
   "The model service sent an answer that could not be read": "モデルサービスの応答を読み取れませんでした",
@@ -4498,6 +4500,8 @@ var KO = {
   "The model service refused the request": "모델 서비스가 요청을 거부했습니다",
   "The model service failed": "모델 서비스 오류",
   "The model took too long to answer": "모델 응답 시간이 초과되었습니다",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse 로그인이 만료되었거나 아직 로그인하지 않았습니다. Muse에 다시 로그인한 뒤 다시 시도하세요.",
+  "Sign in to Muse again": "Muse에 다시 로그인",
   "The model returned an empty answer": "모델이 빈 응답을 보냈습니다",
   "The model stopped partway through its answer": "모델 응답이 중간에 끊겼습니다",
   "The model service sent an answer that could not be read": "모델 서비스의 응답을 읽을 수 없습니다",
@@ -7432,6 +7436,8 @@ var ES = {
   "The model service refused the request": "El servicio de modelos rechazó la solicitud",
   "The model service failed": "El servicio de modelos falló",
   "The model took too long to answer": "El modelo tardó demasiado en responder",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Tu sesión de Muse caducó o no has iniciado sesión. Vuelve a iniciar sesión en Muse e inténtalo de nuevo.",
+  "Sign in to Muse again": "Volver a iniciar sesión en Muse",
   "The model returned an empty answer": "El modelo devolvió una respuesta vacía",
   "The model stopped partway through its answer": "El modelo se detuvo a mitad de la respuesta",
   "The model service sent an answer that could not be read": "El servicio de modelos envió una respuesta ilegible",
@@ -10330,6 +10336,8 @@ var FR = {
   "The model service refused the request": "Le service de modèles a refusé la requête",
   "The model service failed": "Le service de modèles a rencontré une erreur",
   "The model took too long to answer": "Le modèle a mis trop de temps à répondre",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Votre connexion à Muse a expiré, ou vous n’êtes pas connecté. Reconnectez-vous à Muse, puis réessayez.",
+  "Sign in to Muse again": "Se reconnecter à Muse",
   "The model returned an empty answer": "Le modèle a renvoyé une réponse vide",
   "The model stopped partway through its answer": "Le modèle s’est arrêté au milieu de sa réponse",
   "The model service sent an answer that could not be read": "Le service de modèles a envoyé une réponse illisible",
@@ -13258,6 +13266,8 @@ var DE = {
   "The model service refused the request": "Der Modelldienst hat die Anfrage abgelehnt",
   "The model service failed": "Fehler beim Modelldienst",
   "The model took too long to answer": "Zeitüberschreitung bei der Modellantwort",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Deine Muse-Anmeldung ist abgelaufen oder du bist nicht angemeldet. Melde dich erneut bei Muse an und versuche es dann noch einmal.",
+  "Sign in to Muse again": "Erneut bei Muse anmelden",
   "The model returned an empty answer": "Das Modell hat eine leere Antwort geliefert",
   "The model stopped partway through its answer": "Das Modell hat mitten in der Antwort aufgehört",
   "The model service sent an answer that could not be read": "Der Modelldienst hat eine unlesbare Antwort gesendet",
@@ -16264,6 +16274,8 @@ var ZH = {
   "The model service refused the request": "模型服务拒绝了请求",
   "The model service failed": "模型服务出错",
   "The model took too long to answer": "模型响应超时",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse 的登录已过期，或者还没登录。重新登录 Muse 后再试。",
+  "Sign in to Muse again": "重新登录 Muse",
   "The model returned an empty answer": "模型返回了空回复",
   "The model stopped partway through its answer": "模型的回复中途断了",
   "The model service sent an answer that could not be read": "模型服务的回复读不懂",
@@ -57680,10 +57692,10 @@ var SIGNED_OUT = /* @__PURE__ */ new Set(["ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_S
 var KEY_CODES = /* @__PURE__ */ new Set(["MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "AUTH"]);
 var CREDENTIAL_CODES = /* @__PURE__ */ new Set([...KEY_CODES, ...SIGNED_OUT]);
 var PAUSED_CODES = /* @__PURE__ */ new Set(["TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT"]);
-function failureText2(code, { name, provider, status }) {
+function failureText2(code, { name, provider, status, muse = false }) {
   switch (code) {
     case "MISSING_CREDENTIAL":
-      return t("{name}'s model has no API key yet.", { name });
+      return muse ? t("Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.") : t("{name}'s model has no API key yet.", { name });
     case "INVALID_CREDENTIAL":
       return t("This API key is not in the right format.");
     case "AUTH":
@@ -57721,7 +57733,8 @@ function failureText2(code, { name, provider, status }) {
       return knownFailure(code) ?? t("This turn failed.");
   }
 }
-function fixesFor(code, { canSignIn, official, topUp, onAccount = false }) {
+function fixesFor(code, { canSignIn, official, topUp, onAccount = false, muse = false }) {
+  if (muse && code === "MISSING_CREDENTIAL") return ["muse-sign-in"];
   if (onAccount && KEY_CODES.has(code)) return [];
   if (SIGNED_OUT.has(code)) return canSignIn ? ["sign-in-again"] : ["model"];
   switch (code) {
@@ -57757,6 +57770,7 @@ var FIX_LABELS = {
   "sign-in": (signedIn) => signedIn ? t("Use the DeepSeek account") : t("Sign in with a DeepSeek account"),
   "use-account": () => t("Use a DeepSeek account instead"),
   "sign-in-again": () => t("Sign in again"),
+  "muse-sign-in": () => t("Sign in to Muse again"),
   "new-part": () => t("Start a new part"),
   model: () => t("Pick another model"),
   "top-up": () => t("Top up ↗")
@@ -57833,7 +57847,8 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const [joining, setJoining] = (0, import_react86.useState)(null);
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : void 0;
   const provider = blocked?.provider ?? host?.provider ?? providerOf2(bot, roster);
-  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status });
+  const muse = isManagedRoute(provider);
+  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse });
   const facts = failureFacts(data, blocked);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
   const moveToAccount = () => {
@@ -57898,11 +57913,13 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
     "sign-in": viaAccount,
     "use-account": viaAccount,
     "sign-in-again": () => actions.signIn(),
+    // The same Muse sign-in as the sidebar and the model menu: the Muse account settings page.
+    "muse-sign-in": actions.canOpenAccount?.() && actions.openSettings ? () => actions.openSettings("account") : void 0,
     "new-part": typeof actions.newPart === "function" ? startNewPart : void 0,
     model: actions.showDetails ? () => actions.showDetails(sessionId) : void 0,
     "model-settings": manageModels(actions)
   };
-  const fixes = fixesFor(data.code, { canSignIn, official, topUp: topUp !== void 0, onAccount: provider === ACCOUNT }).filter((fix) => fix === "top-up" || runs[fix] !== void 0);
+  const fixes = fixesFor(data.code, { canSignIn, official, topUp: topUp !== void 0, onAccount: provider === ACCOUNT, muse }).filter((fix) => fix === "top-up" || runs[fix] !== void 0);
   const asked = isHiddenTurn(roster, sessionId, data.turn);
   const retrying = !asked && typeof actions.resume === "function" && retryShown(data.code, blocked);
   const retryFirst = retrying && (fixes.length === 0 || CREDENTIAL_CODES.has(data.code));

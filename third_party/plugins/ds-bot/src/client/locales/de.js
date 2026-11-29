@@ -1466,6 +1466,8 @@ export const DE = {
   'The model service refused the request': 'Der Modelldienst hat die Anfrage abgelehnt',
   'The model service failed': 'Fehler beim Modelldienst',
   'The model took too long to answer': 'Zeitüberschreitung bei der Modellantwort',
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Deine Muse-Anmeldung ist abgelaufen oder du bist nicht angemeldet. Melde dich erneut bei Muse an und versuche es dann noch einmal.",
+  "Sign in to Muse again": "Erneut bei Muse anmelden",
   "The model returned an empty answer": "Das Modell hat eine leere Antwort geliefert",
   "The model stopped partway through its answer": "Das Modell hat mitten in der Antwort aufgehört",
   "The model service sent an answer that could not be read": "Der Modelldienst hat eine unlesbare Antwort gesendet",

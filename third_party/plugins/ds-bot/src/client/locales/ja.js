@@ -1440,6 +1440,8 @@ export const JA = {
   "The model service refused the request": "モデルサービスがリクエストを拒否しました",
   "The model service failed": "モデルサービスでエラーが発生しました",
   "The model took too long to answer": "モデルの応答がタイムアウトしました",
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse のサインインの有効期限が切れたか、まだサインインしていません。Muse にサインインし直してから、もう一度お試しください。",
+  "Sign in to Muse again": "Muse にサインインし直す",
   "The model returned an empty answer": "モデルが空の応答を返しました",
   "The model stopped partway through its answer": "モデルの応答が途中で止まりました",
   "The model service sent an answer that could not be read": "モデルサービスの応答を読み取れませんでした",

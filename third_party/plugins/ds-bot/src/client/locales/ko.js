@@ -1466,6 +1466,8 @@ export const KO = {
   'The model service refused the request': '모델 서비스가 요청을 거부했습니다',
   'The model service failed': '모델 서비스 오류',
   'The model took too long to answer': '모델 응답 시간이 초과되었습니다',
+  "Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.": "Muse 로그인이 만료되었거나 아직 로그인하지 않았습니다. Muse에 다시 로그인한 뒤 다시 시도하세요.",
+  "Sign in to Muse again": "Muse에 다시 로그인",
   "The model returned an empty answer": "모델이 빈 응답을 보냈습니다",
   "The model stopped partway through its answer": "모델 응답이 중간에 끊겼습니다",
   "The model service sent an answer that could not be read": "모델 서비스의 응답을 읽을 수 없습니다",
