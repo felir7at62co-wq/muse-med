@@ -85,17 +85,15 @@ function logEntry(entry,ctx){
  * @param {{base:string,csrf:string,tree:object[],departments:{id:string,name:string}[],groups:{id:string,name:string}[],q:string,dept:string,group:string,role:string,state:string,counts:object,monthFen:number,unpriced:number,notice:string|null,picked:Set<string>,done:object|null,targets:{id:string,name:string}[],people:{id:string,name:string}[],log:object[],nameOf:(id:string)=>string}} data `tree` from `placement.tree` over the shown people (`account`, `name`, `username`, `role`, `jobTitle`, `manager`, `quotaFen`, `usedFen`, `kind`, `disabled`, `fixed` for the owner, whom nobody changes); the departments and groups to filter by; filters and totals; the people ticked; the batch just made (`done`, from `peopleLog`); the groups people can move to, everyone who can be a 上级, and the record.
  * @returns {string} Page body.
  */
-export function accountsBody({base,csrf,tree,departments,groups,q,dept,group,role,state,counts,monthFen,unpriced,notice,picked,done,targets,people,log,nameOf}){
- const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
- const keep=Object.entries({q,dept,group,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
+export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,monthFen,unpriced,notice,picked,done,targets,people,log,nameOf}){
+ const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,person,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
+ const keep=Object.entries({q,dept,group,person,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
  const leadName=g=>g.lead?g.items.find(person=>person.account===g.lead)?.name??null:null;
  const groupBox=(department,g)=>`<input class="ck" type="checkbox" name="all" value="${escape((department.id??'')+'|'+(g.id??''))}" aria-label="全选 ${escape(g.name)}">`;
  // A whole group or department is ticked only where someone in it can be changed (the owner cannot).
  const open=items=>items.some(person=>!person.fixed);
  const sections=tree.map(department=>`<div class="card dep" data-key="d:${escape(department.id??'')}">${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<div class="dh"><b>${escape(department.name)}</b>${count(department.total)}</div>
 <div class="tw">${HEAD}${department.groups.map(g=>(g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">`:`<div class="gb" data-key="g:${escape(g.id??'')}">${open(g.items)?groupBox(department,g):''}<div class="gh"><b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</div>`)+g.items.map(person=>personRow(person,picked)).join('')+'</div>').join('')}</div></div>`).join('');
- const select=(name,label,options,current)=>`<select name="${name}" aria-label="${label}"><option value="">${label}</option>${options.map(item=>`<option value="${escape(item.id)}"${item.id===current?' selected':''}>${escape(item.name)}</option>`).join('')}</select>`;
- const keepFilter=Object.entries({role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
  const choose=(name,placeholder,options)=>`<select name="${name}" aria-label="${placeholder}"><option value="" selected disabled>${placeholder}</option>${options.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select>`;
  const bar=`<div class="pickbar" role="group" aria-label="改选中的人"><span class="pc" aria-live="polite"></span><span class="sep"></span>
 <span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}<button class="btn sm dark" type="submit" name="op" value="group">移过去</button></span><span class="sep"></span>
@@ -110,7 +108,7 @@ ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
 <div class="stats s5" data-live-part="stats" data-live="org,quota" data-live-every="5"><div class="stat"><span class="sl">账号</span><span class="sv big">${number(counts.people)}</span></div><div class="stat"><span class="sl">部门</span><span class="sv">${number(counts.departments)}</span></div><div class="stat"><span class="sl">组长</span><span class="sv">${number(counts.leads)}</span></div><div class="stat"><span class="sl">停用</span><span class="sv${counts.disabled?' bad':''}">${number(counts.disabled)}</span></div><div class="stat"><span class="sl">没分额度</span><span class="sv${counts.unset?' warn':''}">${number(counts.unset)}</span></div></div>
 <div class="bar">${seg([['all','全部'],...ROLE_ORDER.map(id=>[id,ROLE_LABELS[id]])].map(([id,label])=>({label,on:role===id,href:href({role:id})})),'角色')}
 ${seg(chips,'状态')}
-<form class="flt" method="get" action="${escape(base+'/admin')}">${keepFilter}${select('dept','部门',departments,dept)}${select('group','组',groups,group)}<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜姓名、登录名或职位"><button class="btn sm" type="submit">筛选</button>${dept||group||q?`<a class="btn ghost sm" href="${escape(href({dept:null,group:null,q:null}))}">清除</a>`:''}</form></div>
+${filterHtml}</div>
 <form class="accf" method="post" action="${escape(base+'/admin/people')}">${hidden('csrf',csrf)}${keep}<div class="lvc" data-live-part="tree" data-live="org,quota,generations" data-live-every="8">${sections||'<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有这样的账号</span></div></div>'}</div>${bar}</form>
 ${record}`;
 }

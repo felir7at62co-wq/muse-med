@@ -1257,3 +1257,13 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
  }finally{await app.close();}
 });
+
+test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be picked out too',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin?person=u3')).text();
+  assert.equal((page.match(/class="row acc"/g)??[]).length,1);assert.match(page,/&lt;丙&gt;/);
+  assert.match(page,/<form class="fl" method="get" action="\/console\/admin">[^]*?<select name="dept"[^]*?<input type="search" name="q"/,'the shared bar, with the page\'s own search inside it');
+  assert.equal((await (await app.get('own','/console/admin?dept=d1&person=u4')).text()).match(/class="row acc"/g)?.length??0,2,'a person outside the chosen 部门 is dropped as stale');
+ }finally{await app.close();}
+});

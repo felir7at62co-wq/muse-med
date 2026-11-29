@@ -15,7 +15,7 @@ import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
-import {layout,messagePage,recordsBody} from './html.mjs';
+import {layout,messagePage,recordsBody,escape} from './html.mjs';
 import {directory} from './views.mjs';
 import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
@@ -254,7 +254,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function accountsView(ctx,params){
   const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
   const placement=placementOf(ctx);
-  const q=(params.get('q')??'').trim().slice(0,60),dept=(params.get('dept')??'').slice(0,100),group=(params.get('group')??'').slice(0,100);
+  // 部门, 组 and 人 come from the console's shared filter, like every page that lists people.
+  const filter=filterOf(ctx,params),q=(params.get('q')??'').trim().slice(0,60);
   const state=ACCOUNT_STATES.includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
   const people=ctx.names.members.map(member=>{
    const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
@@ -269,22 +270,22 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,people.filter(loose[id]).length]))};
   const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
   const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
-   &&(!dept||person.department?.id===dept)&&(!group||person.group?.id===group)&&(state==='all'||loose[state](person)));
-  return {month,placement,people,shown,counts,filters:{q,dept,group,role,state}};
+   &&filter.covers(person.account)&&(state==='all'||loose[state](person)));
+  return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
  }
  const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');
  function accountsBodyOf(ctx,params,{notice=null,picked=null}={}){
   const view=accountsView(ctx,params),{people,month}=view;
-  // The filters offer every department and group that has someone; the group list narrows to the chosen department.
-  const unique=list=>[...new Map(list.filter(Boolean).map(item=>[item.id,{id:item.id,name:item.name}])).values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
-  const departments=unique(people.map(person=>person.department));
-  const groups=unique(people.filter(person=>!view.filters.dept||person.department?.id===view.filters.dept).map(person=>person.group));
+  const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
+  const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
+   keep:[['role',role==='all'?'':role],['state',shownState==='all'?'':shownState]],
+   extras:`<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜姓名、登录名或职位">`});
   // Bigger departments and groups first; the unplaced last.
   const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
   const spent=[...month.spend.values()],place=groupsOf(ctx);
   const batch=/^\d{1,9}$/.test(params.get('batch')??'')?peopleLog(state,{batch:Number(params.get('batch'))})[0]??null:null;
   const pick=picked??new Set((params.get('pick')??'').split(',').filter(Boolean).slice(0,200));
-  return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,...view.filters,counts:view.counts,
+  return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
    monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice,picked:pick,done:batch,
    targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
    log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
