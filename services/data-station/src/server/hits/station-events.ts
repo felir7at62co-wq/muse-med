@@ -29,7 +29,7 @@ export interface StationEventOptions {
   secret: string;
   /** Longest wait before ordinary changes go out together. */
   batchMs: number;
-  /** How often the outbox is checked; 立即转写 and failures go out on the next check. */
+  /** How often the outbox is checked; failures go out on the next check. */
   pollMs: number;
   /** Deadline of one delivery request. */
   requestTimeoutMs?: number;
@@ -42,12 +42,12 @@ const BATCH_LIMIT = 200;
 const CURSOR = 'main-bot';
 
 /**
- * Whether a change needs the Bot at once: a member's 立即转写 or a job that failed or needs attention.
+ * Whether a change needs the Bot at once: a job that failed or needs attention.
  * @param event Change to classify.
  * @returns True when the change must not wait for the batch window.
  */
-export function urgent(event: Pick<StationEvent, 'to' | 'note'>): boolean {
-  return event.note === '立即转写' || event.to === 'failed' || event.to === 'needs-attention';
+export function urgent(event: Pick<StationEvent, 'to'>): boolean {
+  return event.to === 'failed' || event.to === 'needs-attention';
 }
 
 /**

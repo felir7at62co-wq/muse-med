@@ -13,7 +13,8 @@ WorkingDirectory=/srv/muse-data-web/app
 EnvironmentFile=/srv/muse-data-web/access/server.env
 Environment=PATH=/srv/muse-data-web/runtime:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStartPre=/usr/bin/test -d /srv/muse-data-web/app/.data/live
-ExecStart=/srv/muse-data-web/runtime/node /srv/muse-data-web/app/dist-server/main.js
+# The V8 heap stays below MemoryMax: PGlite's WebAssembly memory lives in the same process, outside the heap.
+ExecStart=/srv/muse-data-web/runtime/node --max-old-space-size=4608 /srv/muse-data-web/app/dist-server/main.js
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=60s
@@ -25,7 +26,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/srv/muse-data-web/app/.data
-MemoryMax=2G
+MemoryMax=6G
 CPUQuota=200%
 StandardOutput=journal
 StandardError=journal

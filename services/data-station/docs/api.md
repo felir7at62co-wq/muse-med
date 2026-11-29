@@ -114,7 +114,7 @@
 
 ### Muse 桌面端
 
-桌面端 Muse 用成员自己的账号令牌（`X-Muse-Account-Token`）读同样的搜索，规则与网页接口相同：`GET /api/muse-client/douyin/status` 和 `GET /api/muse-client/douyin/search?type=&q=&cursor=`。这些路由只在 Muse 登录方式（`muse-session`）下注册，拒绝带 `Origin` 的浏览器请求，计入同一份成员每分钟次数和整站额度。
+桌面端 Muse 用成员自己的账号令牌（`X-Muse-Account-Token`）读同样的搜索，规则与网页接口相同：`GET /api/muse-client/douyin/status` 和 `GET /api/muse-client/douyin/search?type=&q=&cursor=`。这些路由只在 Muse 登录方式（`muse-session`，或 `console` 时的 TCP 端口）下注册，拒绝带 `Origin` 的浏览器请求，计入同一份成员每分钟次数和整站额度。
 
 ## 抖音账号管理
 

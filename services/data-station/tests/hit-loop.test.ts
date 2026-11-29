@@ -56,16 +56,15 @@ describe('transcription job table', () => {
   });
   afterEach(async () => { await database.close(); });
 
-  it('orders claims: 立即转写 first, then new works oldest-qualified first, then backlog by 收藏', async () => {
+  it('orders claims: new works oldest-qualified first, then backlog by 收藏', async () => {
     await store.enqueue(wid(1), { lane: 'backlog', qualifiedAt: new Date(T0 - 5 * HOUR).toISOString(), priority: 200_000 });
     await store.enqueue(wid(2), { lane: 'backlog', qualifiedAt: new Date(T0 - 4 * HOUR).toISOString(), priority: 900_000 });
     await store.enqueue(wid(3), { lane: 'new', qualifiedAt: new Date(T0 - 1 * HOUR).toISOString(), priority: 110_000 });
     await store.enqueue(wid(4), { lane: 'new', qualifiedAt: new Date(T0 - 2 * HOUR).toISOString(), priority: 120_000 });
     expect(await store.enqueue(wid(4), { lane: 'backlog', qualifiedAt: new Date(T0).toISOString(), priority: 1 })).toBe(false);
-    await store.rush(wid(1), '成员甲', { qualifiedAt: null, priority: null });
-    expect((await store.queue()).map(job => job.workId)).toEqual([wid(1), wid(4), wid(3), wid(2)]);
+    expect((await store.queue()).map(job => job.workId)).toEqual([wid(4), wid(3), wid(2), wid(1)]);
     const first = await store.claim({ workerId: 'w1' });
-    expect(first?.job).toMatchObject({ workId: wid(1), state: 'downloading', attempts: 1, workerId: 'w1' });
+    expect(first?.job).toMatchObject({ workId: wid(4), state: 'downloading', attempts: 1, workerId: 'w1' });
   });
 
   it('claims idempotently per worker and never gives one drama to two workers', async () => {
@@ -109,11 +108,10 @@ describe('transcription job table', () => {
     claim = (await store.claim({ workerId: 'w' }))!;
     expect((await store.fail(wid(1), claim.lease, { reason: '下载超时' })).state).toBe('failed');
     await expect(store.claim({ workerId: 'w', workId: wid(1) })).rejects.toMatchObject({ status: 409 });
-    const rushed = await store.rush(wid(1), '成员乙', { qualifiedAt: null, priority: null });
-    expect(rushed).toMatchObject({ state: 'queued', attempts: 0, requestedBy: '成员乙' });
+    expect((await store.events(wid(1))).map(event => event.to)).toEqual(['queued', 'downloading', 'queued', 'downloading', 'failed']);
+    await store.enqueue(wid(2), { lane: 'new', qualifiedAt: new Date(T0).toISOString(), priority: 1 });
     claim = (await store.claim({ workerId: 'w' }))!;
-    expect((await store.fail(wid(1), claim.lease, { reason: '检查两次未通过', needsAttention: true })).state).toBe('needs-attention');
-    expect((await store.events(wid(1))).map(event => event.to)).toEqual(['queued', 'downloading', 'queued', 'downloading', 'failed', 'queued', 'downloading', 'needs-attention']);
+    expect((await store.fail(wid(2), claim.lease, { reason: '检查两次未通过', needsAttention: true })).state).toBe('needs-attention');
   });
 
   it('accepts video archives only inside this drama’s download-video folder and builds public URLs itself', async () => {
@@ -177,12 +175,6 @@ describe('选材复核', () => {
     expect(board.items.map(item => item.work.id)).toEqual([wid(1)]);
     expect(board.summary.rejected).toBe(1);
     expect((await store.events(wid(1))).at(-1)).toMatchObject({ to: 'rejected', note: '校园青春为主，整体受众偏年轻' });
-
-    // A member overrides the rejection: manual lane, so the next worker is not asked to review again.
-    const rushed = await (await app.request(`${origin}/api/hits/${encodeURIComponent(wid(1))}/rush`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}' })).json();
-    expect(rushed).toMatchObject({ state: 'queued', lane: 'manual', attempts: 0, requestedBy: '成员甲（用户甲组）' });
-    const again = await (await app.request(`${origin}/api/service/hits/claim`, { method: 'POST', headers, body: JSON.stringify({ workerId: 'w3' }) })).json();
-    expect(again.review.required).toBe(false);
   });
 
   it('skips the review for a job a previous worker already accepted, and when review is off', async () => {
@@ -320,7 +312,7 @@ describe('service API and 储备看板', () => {
   });
   afterEach(async () => { await selector.waitForIdle(); await database.close(); await rm(root, { recursive: true, force: true }); });
 
-  it('serves desktop Muse the 数据 reads and 立即转写 through the member routes, as the account its token names', async () => {
+  it('serves desktop Muse the 数据 reads through the member routes, as the account its token names', async () => {
     const desktop = (path: string, init: RequestInit & { json?: unknown } = {}, token = 'a'.repeat(32)) =>
       call(path, { ...init, headers: { 'X-Muse-Account-Token': token, ...init.headers as Record<string, string> } });
     expect((await desktop('/api/muse-client/data/hits/board?filter=all', {}, 'z'.repeat(32))).status).toBe(401);
@@ -330,14 +322,13 @@ describe('service API and 储备看板', () => {
     expect(board.items.map(item => item.work.id)).toEqual([wid(1)]);
     expect((await desktop('/api/muse-client/data/boards?platform=hongguo')).status).toBe(200);
     expect((await desktop(`/api/muse-client/data/works/${encodeURIComponent(wid(1))}`)).status).toBe(200);
-    const rushed = await desktop(`/api/muse-client/data/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', json: {} });
-    expect(await rushed.json()).toMatchObject({ workId: wid(2), lane: 'manual', state: 'queued', requestedBy: '成员甲' });
+    expect((await desktop(`/api/muse-client/data/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', json: {} })).status).toBe(404);
     expect((await desktop(`/api/muse-client/data/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', body: '{}' })).status).toBe(415);
     expect((await desktop('/api/muse-client/data/admin/hits/run', { method: 'POST', json: {} })).status).toBe(404);
     expect((await desktop('/api/muse-client/data/service/hits/candidates')).status).toBe(404);
     expect((await desktop('/api/muse-client/data/hits/board', { method: 'POST', json: {} })).status).toBe(404);
     // A ticket header from outside names nobody, on the desktop path and on member routes alike.
-    expect((await call(`/api/hits/${encodeURIComponent(wid(1))}/rush`, { method: 'POST', json: {}, headers: { 'x-muse-data-desktop-member': 'guess', origin } })).status).toBe(401);
+    expect((await call('/api/hits/board?filter=all', { headers: { 'x-muse-data-desktop-member': 'guess' } })).status).toBe(401);
   });
 
   it('accepts only the service token on service routes, and never the token on member routes', async () => {
@@ -387,13 +378,10 @@ describe('service API and 储备看板', () => {
     expect((await call(`/api/scripts/${result.script.id}/download`, { headers: member })).status).toBe(200);
   });
 
-  it('lets a member move a work to the front with 立即转写, from the page origin only', async () => {
-    expect((await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: member, json: {} })).status).toBe(403);
-    const rushed = await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: { ...member, origin }, json: {} });
-    expect(await rushed.json()).toMatchObject({ workId: wid(2), lane: 'manual', state: 'queued', requestedBy: '成员甲' });
+  it('has no 立即转写 (owner 11-27): the queue is the selector\'s, and administrators still start a selection run', async () => {
+    expect((await call(`/api/hits/${encodeURIComponent(wid(2))}/rush`, { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(404);
     const queue = await (await call('/api/service/hits/candidates', { headers: service })).json();
-    expect(queue.queued.map((job: TranscriptionJob) => job.workId)).toEqual([wid(2), wid(1)]);
-    expect((await call('/api/hits/hongguo:1/rush', { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(404);
+    expect(queue.queued.map((job: TranscriptionJob) => job.workId)).toEqual([wid(1)]);
     expect((await call('/api/admin/hits/run', { method: 'POST', headers: { ...member, origin }, json: {} })).status).toBe(403);
     expect((await call('/api/admin/hits/run', { method: 'POST', headers: { 'test-user': 'admin', origin }, json: {} })).status).toBe(202);
   });

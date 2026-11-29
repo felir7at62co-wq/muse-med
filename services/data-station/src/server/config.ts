@@ -8,7 +8,9 @@ import { dtkOrigin } from './douyin-search.ts';
 export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot = process.cwd()): {
   hostname: string; port: number; dataDirectory: string; seedDemo: boolean; staticRoot: string; autoCollect: boolean; intervalMs: number;
   collectionRetryMs: number;
-  authentication: 'trusted-proxy' | 'muse-session'; museGateway: string; museSessionCacheMs: number;
+  authentication: 'trusted-proxy' | 'muse-session' | 'console'; museGateway: string; museSessionCacheMs: number;
+  /** Unix socket the Muse console reaches the station on; set only with `console` authentication. */
+  consoleSocket?: string;
   mode: 'local-preview' | 'server'; publicOrigin?: string; identityFile?: string;
   fanqieDetailCacheHours: number; fanqieRequestIntervalMs: number; fanqieDetailBudget: number;
   fanqieLatestCategoriesPerCycle: number;
@@ -53,7 +55,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_AUTO_COLLECT: z.enum(['0', '1']).default('1'),
     MUSE_DATA_INTERVAL_HOURS: z.coerce.number().finite().min(1).max(168).default(6),
     MUSE_DATA_COLLECTION_RETRY_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
-    MUSE_DATA_AUTHENTICATION: z.enum(['trusted-proxy', 'muse-session']).default('trusted-proxy'),
+    MUSE_DATA_AUTHENTICATION: z.enum(['trusted-proxy', 'muse-session', 'console']).default('trusted-proxy'),
+    MUSE_DATA_CONSOLE_SOCKET: z.string().optional(),
     MUSE_DATA_MUSE_GATEWAY: z.string().default('http://127.0.0.1:19389'),
     MUSE_DATA_MUSE_SESSION_CACHE_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
     MUSE_DATA_FANQIE_DETAIL_CACHE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
@@ -130,6 +133,12 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   if (server && (!config.MUSE_DATA_PUBLIC_ORIGIN || !config.MUSE_DATA_IDENTITY_FILE)) throw new Error('Server mode requires MUSE_DATA_PUBLIC_ORIGIN and MUSE_DATA_IDENTITY_FILE');
   if (!server && (config.MUSE_DATA_PUBLIC_ORIGIN !== undefined || config.MUSE_DATA_IDENTITY_FILE !== undefined)) throw new Error('Proxy identity settings require explicit server mode');
   if (!server && config.MUSE_DATA_AUTHENTICATION !== 'trusted-proxy') throw new Error('Muse sign-in requires explicit server mode');
+  // The socket path is read only in console mode, so switching MUSE_DATA_AUTHENTICATION back is a one-line rollback.
+  const consoleMode = config.MUSE_DATA_AUTHENTICATION === 'console';
+  if (consoleMode && !config.MUSE_DATA_CONSOLE_SOCKET) throw new Error('Console authentication requires MUSE_DATA_CONSOLE_SOCKET');
+  const consoleSocket = consoleMode ? config.MUSE_DATA_CONSOLE_SOCKET! : undefined;
+  if (consoleSocket !== undefined && (!isAbsolute(consoleSocket) || resolve(consoleSocket) !== consoleSocket || Buffer.byteLength(consoleSocket) > 100
+    || consoleSocket.split(sep).some(part => part === '.muse' || part === '.dsh'))) throw new Error('MUSE_DATA_CONSOLE_SOCKET must be an absolute path of at most 100 bytes');
   const publicOrigin = server ? publicDataOrigin(config.MUSE_DATA_PUBLIC_ORIGIN!) : undefined;
   const identityFile = server ? privateIdentityFilePath(config.MUSE_DATA_IDENTITY_FILE!) : undefined;
   const root = realpathSync(projectRoot);
@@ -185,7 +194,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     ...(config.MUSE_DATA_DTK_ADMIN_FILE === undefined ? {} : { dtkAdminFile: config.MUSE_DATA_DTK_ADMIN_FILE }) };
   return { hostname: config.MUSE_DATA_HOST, port: config.MUSE_DATA_PORT, dataDirectory: directory, seedDemo: config.MUSE_DATA_SEED_DEMO === '1', staticRoot: resolve(root, 'dist'), autoCollect: config.MUSE_DATA_AUTO_COLLECT === '1', intervalMs: config.MUSE_DATA_INTERVAL_HOURS * 3_600_000,
     collectionRetryMs: config.MUSE_DATA_COLLECTION_RETRY_MINUTES * 60_000,
-    authentication: config.MUSE_DATA_AUTHENTICATION, museGateway: museGatewayOrigin(config.MUSE_DATA_MUSE_GATEWAY),
+    authentication: config.MUSE_DATA_AUTHENTICATION, ...(consoleSocket ? { consoleSocket } : {}), museGateway: museGatewayOrigin(config.MUSE_DATA_MUSE_GATEWAY),
     museSessionCacheMs: config.MUSE_DATA_MUSE_SESSION_CACHE_SECONDS * 1_000,
     mode: config.MUSE_DATA_MODE, publicOrigin, identityFile,
     fanqieDetailCacheHours: config.MUSE_DATA_FANQIE_DETAIL_CACHE_HOURS, fanqieRequestIntervalMs: config.MUSE_DATA_FANQIE_REQUEST_INTERVAL_MS, fanqieDetailBudget: config.MUSE_DATA_FANQIE_DETAIL_BUDGET,

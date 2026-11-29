@@ -45,6 +45,12 @@ describe('储备 push to the cloud main Bot', () => {
     status = 202;
   });
   afterEach(async () => { await database.close(); });
+  /** A job queued, claimed and failed for good; its last change goes out at once. */
+  const stuck = async (n: number) => {
+    await store.enqueue(wid(n), { lane: 'new', qualifiedAt: new Date(now).toISOString(), priority: 1 });
+    const { lease } = (await store.claim({ workerId: 'w', workId: wid(n) }))!;
+    await store.fail(wid(n), lease, { reason: '下载失败', needsAttention: true });
+  };
 
   it('starts after the newest event, so history from before the Bot was connected is not replayed', async () => {
     await store.enqueue(wid(1), { lane: 'new', qualifiedAt: new Date(T0).toISOString(), priority: 1 });
@@ -55,14 +61,14 @@ describe('储备 push to the cloud main Bot', () => {
     expect(deliveries).toEqual([]);
   });
 
-  it('holds ordinary changes for the batch window and sends 立即转写 at once, signed and titled', async () => {
+  it('holds ordinary changes for the batch window and sends a job that needs attention at once, signed and titled', async () => {
     const push = sender();
     await push.initialize();
     await store.enqueue(wid(1), { lane: 'new', qualifiedAt: new Date(T0).toISOString(), priority: 1 });
     expect(await push.flush()).toBe(0);
     now = T0 + MINUTE;
-    await store.rush(wid(2), '成员甲', { qualifiedAt: null, priority: null });
-    expect(await push.flush()).toBe(2);
+    await stuck(2);
+    expect(await push.flush()).toBe(4);
     const [delivery] = deliveries;
     expect(delivery?.url).toBe('http://bot.test/api/muse/station-events');
     const timestamp = delivery!.headers.get('x-muse-station-timestamp')!;
@@ -70,9 +76,11 @@ describe('储备 push to the cloud main Bot', () => {
     const sent = JSON.parse(delivery!.body) as { deliveryId: string; events: StationEvent[] };
     expect(sent.events.map(event => [event.workId, event.title, event.to, event.actor, event.note])).toEqual([
       [wid(1), '种田逆袭记1', 'queued', 'selection', '新上榜作品入选'],
-      [wid(2), '种田逆袭记2', 'queued', '成员甲', '立即转写'],
+      [wid(2), '种田逆袭记2', 'queued', 'selection', '新上榜作品入选'],
+      [wid(2), '种田逆袭记2', 'downloading', 'w', '第 1 次领取'],
+      [wid(2), '种田逆袭记2', 'needs-attention', 'w', '下载失败'],
     ]);
-    expect(sent.deliveryId).toBe(`${sent.events[0]!.id}-${sent.events[1]!.id}`);
+    expect(sent.deliveryId).toBe(`${sent.events[0]!.id}-${sent.events[3]!.id}`);
     expect(await push.flush(true)).toBe(0);
   });
 
@@ -103,13 +111,13 @@ describe('储备 push to the cloud main Bot', () => {
   it('keeps the cursor when the Bot refuses or is unreachable, and sends the same changes again', async () => {
     const push = sender();
     await push.initialize();
-    await store.rush(wid(1), '成员甲', { qualifiedAt: null, priority: null });
+    await stuck(1);
     status = 503;
     expect(await push.flush()).toBe(0);
     status = 0;
     expect(await push.flush()).toBe(0);
     status = 202;
-    expect(await push.flush()).toBe(1);
+    expect(await push.flush()).toBe(3);
     expect(new Set(deliveries.map(delivery => (JSON.parse(delivery.body) as { deliveryId: string }).deliveryId)).size).toBe(1);
   });
 
@@ -117,23 +125,22 @@ describe('储备 push to the cloud main Bot', () => {
     const push = new StationEventSender(database, { url: new URL('http://bot.test/x'), secret: SECRET, batchMs: MINUTE, pollMs: 5,
       fetcher: async (input, init) => { deliveries.push({ url: String(input), headers: new Headers(init?.headers), body: String(init?.body) }); return new Response(null, { status: 200 }); } });
     await push.initialize();
-    await store.rush(wid(1), '成员甲', { qualifiedAt: null, priority: null });
+    await stuck(1);
     push.start();
     push.start();
     await expect.poll(() => deliveries.length, { timeout: 2_000 }).toBe(1);
     await push.stop();
     push.start();
-    await store.rush(wid(2), '成员甲', { qualifiedAt: null, priority: null });
+    await stuck(2);
     await new Promise(done => setTimeout(done, 50));
     expect(deliveries).toHaveLength(1);
   });
 
-  it('treats 立即转写 and failures as urgent', () => {
-    expect(urgent({ to: 'queued', note: '立即转写' })).toBe(true);
-    expect(urgent({ to: 'needs-attention', note: '下载失败' })).toBe(true);
-    expect(urgent({ to: 'failed', note: null })).toBe(true);
-    expect(urgent({ to: 'queued', note: '新上榜作品入选' })).toBe(false);
-    expect(urgent({ to: 'published', note: '剧本 s1' })).toBe(false);
+  it('treats failures as urgent, and nothing else', () => {
+    expect(urgent({ to: 'needs-attention' })).toBe(true);
+    expect(urgent({ to: 'failed' })).toBe(true);
+    expect(urgent({ to: 'queued' })).toBe(false);
+    expect(urgent({ to: 'published' })).toBe(false);
   });
 });
 

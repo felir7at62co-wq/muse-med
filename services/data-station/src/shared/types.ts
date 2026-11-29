@@ -85,6 +85,8 @@ export interface UserIdentity {
   muse?: { username: string; admin: boolean };
   /** Feishu department, when the station knows it. */
   department?: string;
+  /** The Muse console's account id and role, when the console named this viewer on its private socket. */
+  console?: { account: string; role: 'owner' | 'admin' | 'lead' | 'member' };
 }
 
 export interface Observation {

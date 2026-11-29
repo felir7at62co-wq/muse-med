@@ -50,14 +50,12 @@ test('renders pipeline stages, episode progress, IP labels, video links and 立�
       filter: filter as HitBoard['filter'], selection: { state: 'success', lastAttemptAt: null, lastSuccessAt: '2026-11-15T01:00:00.000Z', nextRunAt: null, evaluated: 9, detailsRead: 3, detailsFailed: 0, enqueued: 2, message: '评估 9 部下沉候选，入选 4 部' },
       generatedAt: '2026-11-15T03:00:00.000Z' };
   };
-  let rushed = '';
   const queries: string[] = [];
   await page.route('**/api/hits/board?*', route => {
     const params = new URL(route.request().url()).searchParams;
     queries.push(params.get('q') ?? '');
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(board(params.get('filter') ?? 'all', params.get('q'))) });
   });
-  await page.route('**/api/hits/*/rush', async route => { rushed = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!); await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ...items[1]!.job, rushAt: '2026-11-15T04:00:00.000Z', lane: 'manual' }) }); });
   await page.goto('/');
   await page.getByTestId('view-navigation').getByRole('button', { name: '储备看板', exact: true }).click();
   await expect(page.getByTestId('hit-summary')).toContainText('2.5 小时');
@@ -73,14 +71,12 @@ test('renders pipeline stages, episode progress, IP labels, video links and 立�
   await expect(rows.nth(3)).toContainText('程序检查两次未通过');
   await expect(rows.nth(4)).toContainText('复核淘汰');
   await expect(rows.nth(4).getByTestId('hit-review')).toHaveText('复核理由：校园青春恋爱为主，整体受众偏年轻');
-  await expect(rows.nth(4).getByRole('button', { name: /立即转写/ })).toBeVisible();
+  await expect(page.getByTestId('hit-board').getByRole('button', { name: /转写/ })).toHaveCount(0);
   await expect(page.getByTestId('hit-summary')).toContainText('复核淘汰 1');
   await expect(rows.nth(0).getByTestId('hit-topic')).toContainText('1.32亿 播放');
   await expect(rows.nth(3).getByTestId('hit-topic')).toContainText('没有同名话题');
   await expect(rows.nth(3).getByRole('link', { name: '去抖音找' })).toHaveAttribute('href', /douyin\.com\/search\//);
   await expect(page.getByTestId('hit-board')).toContainText('抖音同名话题播放超过 5000万');
-  await rows.nth(1).getByRole('button', { name: /立即转写/ }).click();
-  await expect.poll(() => rushed).toBe('hongguo:7600000000000000002');
   await page.getByRole('button', { name: '复核淘汰', exact: true }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('测试剧5');

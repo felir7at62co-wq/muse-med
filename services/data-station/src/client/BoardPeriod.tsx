@@ -7,7 +7,7 @@ import { buildTopicFacets } from '../shared/topic-facets';
 import { request } from './api';
 import type { CatalogDisplayCache } from './catalog-display-cache';
 import { dateText, Empty, Loading, RankChange, WorkLink } from './components';
-import { ScriptOrTranscribe } from './Transcribe';
+import { ScriptDownload } from './ScriptDownload';
 import { OriginalDownload } from './OriginalDownload';
 import { platformMetricColumns } from './platform-metrics';
 import { TopicFilters } from './TopicFilters';
@@ -267,7 +267,7 @@ export function BoardPeriodPanel({ platform, board, format = '', boards, chips, 
                 {!daily && <><td className="rank-cell">{item.daysOnBoard}</td><td className="rank-cell">{averageText(item.averageRank)}</td><td className="rank-cell">{item.bestRank === null ? '名次未知' : item.bestRank}</td></>}
                 {metricColumns.map(column => <td className="metric-cell" key={column.key}><strong>{column.read(item.work)}</strong>{!daily && <small>{monthDay(item.lastDate)}数据</small>}</td>)}
                 {daily && <td className="change-cell"><RankChange change={item.work.rankChange} /></td>}
-                <td className="script-cell"><ScriptOrTranscribe work={item.work} pending={restored} notify={notify} onChanged={onChanged} /></td>
+                <td className="script-cell"><ScriptDownload script={item.work.script} pending={restored} notify={notify} onChanged={onChanged} /></td>
                 {(platform === 'fanqie' || platform === 'qimao') && <td className="script-cell"><OriginalDownload work={item.work} pending={restored} notify={notify} /></td>}
               </tr>)}</tbody></table></div>}
       <div className="table-footer"><span><span className="tiny-dot" />{daily ? '真实采集 · 当天最后一次采集' : '本站按日榜计算，非平台官方 · 指标取作品在本期最后上榜日的数据'}</span><div className="pagination"><span>{rows.length} 部作品</span><button className="icon-button" aria-label="上一页" disabled={shownPage <= 1} onClick={() => setPage(shownPage - 1)}><ChevronLeft size={15} /></button><span className="page-number">{shownPage}</span><button className="icon-button" aria-label="下一页" disabled={shownPage >= pageCount} onClick={() => setPage(shownPage + 1)}><ChevronRight size={15} /></button></div></div>

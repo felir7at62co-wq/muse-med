@@ -22,14 +22,25 @@ An authenticated API response includes `X-Muse-Data-Authenticated: 1`, including
 
 Startup reads the identity file with `O_NOFOLLOW`, validates file permissions and size, bounds UTF-8 JSON reads, checks for concurrent changes, and uses a Map for account lookup so prototype-like usernames have no inherited permissions. Proxy key comparison checks the hexadecimal length before constant-time byte comparison. Identity errors do not include file contents. Identity validation happens before claiming a database lock; later initialization failures close the newly opened database and release that process's lock before exiting.
 
+## Console mode (only the Muse console)
+
+With `MUSE_DATA_AUTHENTICATION=console` the station serves people only through the Muse console (`services/muse-console`), which signs them in. It still needs server mode, `MUSE_DATA_PUBLIC_ORIGIN` and `MUSE_DATA_IDENTITY_FILE` (desktop Muse below uses that list), and also `MUSE_DATA_CONSOLE_SOCKET`, an absolute Unix socket path of at most 100 bytes such as `/run/muse-data/station.sock`. The process then has two listeners:
+
+| Listener | Answers | Trust |
+| --- | --- | --- |
+| Unix socket `MUSE_DATA_CONSOLE_SOCKET`, mode 0660 | The member and administrator API (`/api/boards*`, `/api/works*`, `/api/hits/board`, `/api/collectors`, `/api/admin/*`, …). No pages, no `/api/service/*`, no `/api/muse-client/*`. | The console's headers `X-Muse-Console-Account` (account id), `X-Muse-Console-Name` (percent-encoded UTF-8) and `X-Muse-Console-Role` (`owner`, `admin`, `lead` or `member`). Owner and administrators are station administrators, leads and members are members; the id is `muse-<accountId>`. No Host or Origin check: only the console's group can connect, and the console checks its own form tokens. |
+| TCP `MUSE_DATA_HOST:MUSE_DATA_PORT` | `/api/service/*` (transcription worker, Douyin downloads, 绿泡泡 collector, each with its own token), `/api/muse-client/*` (desktop Muse with `X-Muse-Account-Token`, checked as in Muse sign-in) and `/api/health`. Every other path answers 404. | The tokens only. The console headers are never read here, so they give nothing on this port. |
+
+The socket's group comes from its directory: systemd creates `/run/muse-data` (`RuntimeDirectory=muse-data`), sets its group to `muse-console` with the set-group-ID bit, and the station sets the socket to 0660 after it opens it (example drop-in: `deploy/console-mode.conf.example`). A socket file left by a stopped process is replaced at start; any other file at that path stops the start. The socket opens before collection starts. `MUSE_DATA_CONSOLE_SOCKET` is read only in console mode, so switching `MUSE_DATA_AUTHENTICATION` back to `muse-session` (and restoring the `/data/` location in nginx) is the whole rollback; the website sign-in, the access list and the proxy key stay in place for it.
+
 Run `pnpm exec vitest run tests/server-identity.test.ts tests/server.test.ts tests/scripts.test.ts tests/novel-config.test.ts` for private-file, configuration, request-authentication, role, CSRF, static-path and startup-cleanup checks together with the existing local preview and bookshelf cases. These tests use isolated temporary files and databases; they do not read production credentials or contact existing Muse services.
 
 ## 按飞书部门放行（2026-11-15）
 
-使用 Muse 飞书登录（`MUSE_DATA_AUTHENTICATION=muse-session`）时，数据站还可以按飞书部门放行，并在名字旁显示部门：
+使用 Muse 飞书登录（`MUSE_DATA_AUTHENTICATION=muse-session`，或 `console` 时给桌面 Muse）时，数据站还可以按飞书部门放行，并在名字旁显示部门：
 
 - **谁能进**：`identities.json` 名单里的账号照旧（角色以名单为准）；不在名单里的 Muse 账号，只要对应的飞书成员在 `MUSE_DATA_ACCESS_DEPARTMENTS` 列出的部门或其下级部门里，就以成员身份进入，ID 为 `muse-<accountId>`，名字取飞书姓名。其他账号仍是 403。网页登录和桌面 Muse（`X-Muse-Account-Token`）用同一套判断。
-- **显示部门**：每个进入的人都带上飞书部门（优先显示放行部门里的那个），页面右上角显示，下载记录、立即转写的请求人记为「姓名（部门）」。
+- **显示部门**：每个进入的人都带上飞书部门（优先显示放行部门里的那个），页面右上角显示，下载记录的请求人记为「姓名（部门）」。
 - **部门数据**：数据站用 Muse 飞书登录应用（与 Muse 登录同一个应用，open_id 才对得上）读取整棵部门树和各部门成员，默认每 60 分钟一次（`MUSE_DATA_FEISHU_SYNC_MINUTES`，5–1440）。成功的结果存到数据目录 `feishu-directory.json`；同步失败继续用上次结果，重启后也先用它。管理员可查看 `GET /api/admin/directory`。
 - **账号对应**：Muse 账号文件同时存着密码散列，数据站不能读。由 root 定时任务 `export-muse-feishu-links.py` 每 10 分钟导出一份只含用户名、账号 ID、停用标记和飞书 appId/open_id 的文件（root:muse-data-web 640），数据站每 5 分钟重读一次；第一次用飞书登录 Muse 的新成员约 15 分钟内能进数据站。只保留与登录应用同一 appId 的 open_id，停用账号不放行。
 

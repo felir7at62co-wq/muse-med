@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Film, LoaderCircle, RefreshCw, Search, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Film, LoaderCircle, RefreshCw, Search } from 'lucide-react';
 import { JOB_STATE_LABELS, type DouyinTopicCheck, type HitBoard as HitBoardData, type HitBoardFilter, type HitBoardItem, type TranscriptionJob } from '../shared/hits';
 import { request } from './api';
 import { compact, dateText, Empty, Loading } from './components';
@@ -72,7 +72,6 @@ export function HitBoard({ version, notify, onChanged, openDetail }: { version: 
   const [board, setBoard] = useState<HitBoardData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [rushing, setRushing] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   // An IME (pinyin) composition is not a query yet; searching it would start a slow board read per keystroke.
   const [composing, setComposing] = useState(false);
@@ -98,12 +97,6 @@ export function HitBoard({ version, notify, onChanged, openDetail }: { version: 
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && !loadingRef.current) setTick(value => value + 1); }, 30_000);
     return () => clearInterval(timer);
   }, []);
-  const rush = async (item: HitBoardItem) => {
-    setRushing(item.work.id);
-    try { await request(`/api/hits/${encodeURIComponent(item.work.id)}/rush`, { method: 'POST', body: '{}' }); notify(`「${item.work.title ?? item.work.sourceId}」已排到队首`); setTick(value => value + 1); }
-    catch (reason) { notify(reason instanceof Error ? reason.message : '操作失败', true); }
-    finally { setRushing(null); }
-  };
   const setTopic = async (item: HitBoardItem) => {
     const input = window.prompt(`「${item.work.title ?? item.work.sourceId}」的抖音话题编号（话题页地址 douyin.com/hashtag/ 后面的数字）`);
     const hashtagId = input?.trim().match(/(\d{6,32})/)?.[1];
@@ -132,10 +125,9 @@ export function HitBoard({ version, notify, onChanged, openDetail }: { version: 
     {error && board && <div className="facet-error" role="alert">看板更新暂未完成：{error}<button onClick={() => setTick(value => value + 1)}>重试</button></div>}
     {!board ? (error ? <Empty title="看板暂时无法读取" description={error} action={<button className="button button-soft" onClick={() => setTick(value => value + 1)}>重试</button>} /> : <Loading />)
       : !board.items.length ? (query ? <Empty title={`没有找到「${query}」`} description="换个剧名或红果编号试试。" /> : <Empty title={filter === 'script' ? '还没有剧本' : '这个筛选下没有作品'} description="符合条件的红果剧会自动进入排队，转写完成后可在这里下载剧本。" />)
-      : <div className="table-scroll" aria-busy={loading}><table className="work-table hit-table"><thead><tr><th>作品</th><th className="metric-cell">收藏</th><th>抖音话题</th><th>进度</th><th>入选</th><th className="script-cell">剧本</th><th>原片</th><th /></tr></thead><tbody>
+      : <div className="table-scroll" aria-busy={loading}><table className="work-table hit-table"><thead><tr><th>作品</th><th className="metric-cell">收藏</th><th>抖音话题</th><th>进度</th><th>入选</th><th className="script-cell">剧本</th><th>原片</th></tr></thead><tbody>
         {board.items.map(item => {
           const { work, job, evaluation } = item;
-          const canRush = !job || ['queued', 'failed', 'needs-attention', 'rejected'].includes(job.state);
           return <tr key={work.id} data-testid="hit-row">
             <td><button className="work-link hit-work" onClick={() => openDetail(work.id)}><span className="work-copy"><strong>{work.title ?? `来源 ID：${work.sourceId}`}</strong>
               <span className="hit-badges">{job && <small className="hit-lane">{laneLabels[job.lane]}</small>}{evaluation?.ip.level === 'suspected' && <small className="hit-ip" title={evaluation.ip.reasons.join('；')}>疑似 IP · 《{evaluation.ip.fanqieTitle}》</small>}{evaluation?.ip.level === 'confirmed' && <small className="hit-ip" title={evaluation.ip.reasons.join('；')}>番茄 IP</small>}{evaluation?.sink.directions.slice(0, 2).map(direction => <small key={direction}>{direction}</small>)}</span>
@@ -146,7 +138,6 @@ export function HitBoard({ version, notify, onChanged, openDetail }: { version: 
             <td><span className="small">{dateText(job?.qualifiedAt ?? evaluation?.evaluatedAt, true)}</span>{job?.publishedAt && <div className="work-observed">出稿 {dateText(job.publishedAt, true)}</div>}</td>
             <td className="script-cell"><ScriptDownload script={item.script} notify={notify} onChanged={onChanged} /></td>
             <td><Videos job={job} /></td>
-            <td>{canRush && <button className="button button-outline hit-rush" disabled={rushing !== null || Boolean(job?.rushAt && job.state === 'queued')} onClick={() => void rush(item)} aria-label={`立即转写${work.title ?? work.sourceId}`}><Zap size={13} />{job?.rushAt && job.state === 'queued' ? '已在队首' : rushing === work.id ? '提交中…' : '立即转写'}</button>}</td>
           </tr>;
         })}</tbody></table></div>}
     {board && <div className="table-footer"><span>数据来自转写工人写回的进度；原片存放在公开的 TOS 目录。</span><div className="pagination"><span>{board.total} 部</span><button className="icon-button" aria-label="上一页" disabled={page <= 1 || loading} onClick={() => setPage(value => value - 1)}><ChevronLeft size={15} /></button><span className="page-number">{page}</span><button className="icon-button" aria-label="下一页" disabled={page * PAGE_SIZE >= board.total || loading} onClick={() => setPage(value => value + 1)}><ChevronRight size={15} /></button></div></div>}

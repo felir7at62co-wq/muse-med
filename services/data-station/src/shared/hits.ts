@@ -19,8 +19,9 @@ export const JOB_STATE_LABELS: Record<TranscriptionJobState, string> = {
 };
 
 /**
- * Queue lane of a job: `manual` was requested with 立即转写, `new` qualified within the new-work window of its first
- * observation, `backlog` is an older qualifying work. Claims take manual, then new, then backlog.
+ * Queue lane of a job: `manual` was requested with 立即转写 before that was removed (owner 11-27; no new manual jobs are
+ * made), `new` qualified within the new-work window of its first observation, `backlog` is an older qualifying work.
+ * Claims take manual, then new, then backlog.
  */
 export type JobLane = 'manual' | 'new' | 'backlog';
 
