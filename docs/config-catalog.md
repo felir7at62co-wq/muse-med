@@ -1199,7 +1199,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-drama-settings`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/drama/drama-settings/src/index.ts:25`](../packages/drama/drama-settings/src/index.ts)
+- `source`: [`packages/drama/drama-settings/src/index.ts:24`](../packages/drama/drama-settings/src/index.ts)
 
 ```ts config-catalog
 /** Resolved composition options and live settings for short-drama work. */
@@ -3179,6 +3179,11 @@ export interface Config {
   readonly adminConsolePath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
+  /**
+   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
+   * person on a card. They carry the console's role rule, not a wider one.
+   */
+  readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -5772,6 +5777,12 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   /** Maximum pages in complete audio inventory/reference scans; integer 1..100, default 100. */
   audioReferencePageLimit?: number
   /**
+   * Refuse a provider response body larger than this many bytes; integer 1..33554432, default 2097152.
+   * A complete inventory read on a large project can exceed the default, and the scan fails rather than
+   * returning a partial one; raise it there instead of lowering the page size until the scan covers the project.
+   */
+  maxResponseBytes?: number
+  /**
    * Separator between the segments of a composed asset name; defaults to `｜`.
    * Applies only to names this row composes from an `episode` argument — a caller
    * that passes no episode keeps its own `asset_name` and `task_name` verbatim.
@@ -5792,8 +5803,10 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
 
 /** The composition fields the paid image route reads. */
 export interface ImageRouteConfig {
-  /** Exact image catalogue rows this deployment exposes and permits. Undefined leaves the catalogue unrestricted. */
+  /** Exact image catalogue rows this deployment exposes and permits. With both policy fields absent, tools keep the full catalogue. */
   imageAllowedStandardIds?: number[]
+  /** Additional model and platform pairs with a per-image price and a supported landscape or portrait specification. */
+  imageAllowedRoutes?: ImageRouteIdentity[]
   /**
    * Which `platformId` of the `taskType=2` catalogue `image_generate` buys from,
    * such as `KU_AI`. The account catalogue can list one model id once per
@@ -5858,6 +5871,14 @@ export interface PromptRiskReviewConfig {
   contextChars?: number
   /** Maximum findings returned across all addressed cards; defaults to 100, range 1..1000. */
   maxMatches?: number
+}
+
+/** Exact model and platform identifiers from the provider's image catalogue. */
+export interface ImageRouteIdentity {
+  /** Model identifier shared by one or more platforms. */
+  modelId: string
+  /** Platform identifier used to keep same-name channels distinct. */
+  platformId: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-jubian -->
