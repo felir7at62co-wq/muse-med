@@ -65,14 +65,6 @@ function dataOrigin(env){
  return loopbackOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN');
 }
 
-function departmentList(env,name){
- const value=env[name]?.trim();
- if(!value)return null;
- const items=value.split(',').map(item=>item.trim()).filter(Boolean);
- if(!items.length||items.length>20||items.some(item=>item.length>128||/[\x00-\x1f\x7f]/.test(item)))fail(name+' must list 1-20 Feishu department ids or names, separated by commas');
- return Object.freeze(items);
-}
-
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -117,6 +109,8 @@ function services(path){
  * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
  */
 export function loadConfig(env=process.env){
+ // The script library is open to everyone signed in (owner 11-29); a department list left in an env file is not read.
+ if(env.MUSE_CONSOLE_SCRIPTS_DEPARTMENTS?.trim())console.warn(JSON.stringify({level:'warn',code:'retired_variable',name:'MUSE_CONSOLE_SCRIPTS_DEPARTMENTS'}));
  const basePath=(env.MUSE_CONSOLE_BASE_PATH??'/console').trim();
  if(!/^\/[a-z0-9-]{1,40}$/.test(basePath))fail('MUSE_CONSOLE_BASE_PATH must look like /console');
  const cookieName=(env.MUSE_CONSOLE_COOKIE_NAME??'__Host-muse').trim();
@@ -141,7 +135,6 @@ export function loadConfig(env=process.env){
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
-  scriptsDepartments:departmentList(env,'MUSE_CONSOLE_SCRIPTS_DEPARTMENTS'),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),

@@ -154,6 +154,14 @@ async function episodeReviews(paths: EpisodePaths,
   return reviews
 }
 
+/** Identify the reviewed shot on a source-review failure without replacing its reason or code. */
+function sourceQaFailure(label: string, video: string, error: unknown): Error {
+  const reason = error instanceof Error ? error.message : String(error)
+  const failure: Error & { code?: string } = new Error(`${label}，所选视频 ${video}：${reason}`, { cause: error })
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') failure.code = error.code
+  return failure
+}
+
 /**
  * Verify evidence independently of the caller's shot manifest. Legacy previews may
  * work without reviews; delivery requires approval for each distinct audio source.
@@ -245,9 +253,11 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         contentFiles.set(path, sha256)
       }
       await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label, capture, staged)
-      sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
-        originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,
-        ...(sourceQaVerifier === undefined ? {} : { verifier: sourceQaVerifier }), ...(staged === undefined ? {} : { staged }) })
+      try {
+        sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
+          originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,
+          ...(sourceQaVerifier === undefined ? {} : { verifier: sourceQaVerifier }), ...(staged === undefined ? {} : { staged }) })
+      } catch (error) { throw sourceQaFailure(label, row.video, error) }
       sourceQa = { ...sourceQa, files: [...sourceQa.files,
         ...[...contentFiles].map(([path, sha256]) => ({ path, sha256 })),
         { path: resolve(paths.project, 'reviews', `ep${paths.episode}-p${String(row.package).padStart(2, '0')}.json`), sha256: approved.sha256 },

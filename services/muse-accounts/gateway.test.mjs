@@ -44,6 +44,19 @@ test('native model RPC uses admin-only global settings and redacted credentials 
  const legacy=await fetch(base+'/admin/models',{headers:{cookie:admin}});assert.equal(legacy.status,200);assert.match(await legacy.text(),/设置/);
  assert.equal((await fetch(base+'/admin/models',{method:'POST',headers:{cookie:admin,origin},body:'revision=0'})).status,409);
 });
+test('a signed-out desktop model call is marked as an ended sign-in, not a supplier fault',async t=>{
+ const {createAccountServer}=await import('./gateway.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'muse-desktop-gate-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=await openStore(join(dir,'accounts'));await store.create('alice','pw');
+ const origin='https://muse.test',server=createAccountServer({store,runtime:{ensure:async()=>{throw Error('No tenant needed');}},publicOrigin:origin});const base=await listen(server);t.after(()=>new Promise(r=>server.close(r)));
+ const call=token=>fetch(base+'/api/desktop-models/studio/chat/completions',{method:'POST',headers:{origin,authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({model:'studio',messages:[]})});
+ const signedOut=await call('0'.repeat(43));assert.equal(signedOut.status,401);assert.equal(signedOut.headers.get('x-muse-auth'),'session');await signedOut.text();
+ const login=await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'alice',password:'pw'}),redirect:'manual'});
+ const cookie=login.headers.get('set-cookie').split(';')[0],token=cookie.split('=').slice(1).join('=');
+ // Signing out ends the sign-in the same way expiry does; the call must still name it.
+ await fetch(base+'/logout',{method:'POST',headers:{origin,cookie},redirect:'manual'});
+ const ended=await call(token);assert.equal(ended.status,401);assert.equal(ended.headers.get('x-muse-auth'),'session');await ended.text();
+});
 test('gateway CLI starts through a release directory symlink',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-cli-'));let child;
  try{

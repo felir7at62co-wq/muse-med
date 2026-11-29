@@ -93,12 +93,15 @@ function isMatchingGoalRound(execution: GoalToolExecution, goal: GoalView): bool
 
 /**
  * Require authority originating in a human message accepted by a runtime root.
+ * A refusal names the two recoveries a model can act on: creation needs a turn
+ * the user started, and an existing goal is read before it is changed.
  * @param ctx - Context carrying the live agent graph.
  * @param execution - Authenticated current tool execution.
  */
 export function requireDirectHuman(ctx: Context, execution: GoalToolExecution): void {
   if (hasDirectHumanInput(ctx, execution)) return
-  reject('this goal operation requires a direct human turn on a top-level agent')
+  reject('a goal can only be created in a turn the user started directly; '
+    + 'an existing goal is read with get_goal before update_goal')
 }
 
 /**
@@ -113,5 +116,6 @@ export function completionAuthority(ctx: Context, execution: GoalToolExecution):
   if (goal !== undefined && isMatchingGoalRound(execution, goal)) {
     return { kind: 'goal-round', goal }
   }
-  return reject('complete and blocked require a direct human turn or the current goal round')
+  return reject('complete and blocked require a direct human turn or the current goal round; '
+    + 'ask the user to confirm completion when neither applies')
 }

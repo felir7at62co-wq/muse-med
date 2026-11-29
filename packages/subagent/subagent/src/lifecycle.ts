@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { foldConsumedWork } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { limitSubagentDiagnostic } from './diagnostic.ts'
 import type { SubagentResult, SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
 
 /**
@@ -104,6 +105,23 @@ export function epochStopReason(events: readonly SessionEvent[]): SubagentResult
     default:
       return 'error'
   }
+}
+
+/**
+ * The child's own failure message for an epoch that ended in `error`.
+ *
+ * Only the recorded message is taken. A cause chain, request id, or protocol
+ * payload can restate provider text the seam does not publish to a parent, and
+ * the message itself is bounded like every other diagnostic.
+ * @param events - this epoch's own event suffix.
+ * @returns the bounded failure message, or undefined when no error ended the epoch.
+ */
+export function epochFailureDetail(events: readonly SessionEvent[]): string | undefined {
+  const { end } = foldConsumedWork(events)
+  const reason = end?.data.reason
+  if (reason?.kind !== 'error') return undefined
+  const message = reason.error.message.trim()
+  return message === '' ? undefined : limitSubagentDiagnostic(message)
 }
 
 /** Render any listener-thrown value without letting coercion escape containment. */

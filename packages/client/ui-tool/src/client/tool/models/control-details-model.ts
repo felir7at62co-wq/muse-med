@@ -190,9 +190,14 @@ export function controlDetails(
       }, t, [], arg(args, 'message'))
       return text === `message delivered to agent ${target}` ? receipt(target, { label: t('detail.receipt.delivered'), tone: 'success' }, t, [], arg(args, 'message')) : null
     }
-    case 'interrupt_agent':
+    case 'interrupt_agent': {
       if (detailRecord(json) && typeof json.previousStatus === 'string') return receipt(target, { label: t('detail.receipt.interrupt'), tone: 'warning' }, t, [{ label: t('detail.field.previousStatus'), value: detailBadge(json.previousStatus, t).label }])
-      return text === `interrupt requested for agent ${target}` ? receipt(target, { label: t('detail.receipt.interrupt'), tone: 'warning' }, t) : null
+      // The receipt gained the wait_agent instruction; historical records keep the shorter line.
+      const interruption = `interrupt requested for agent ${target}`
+      return text === interruption || text.startsWith(`${interruption}; `)
+        ? receipt(target, { label: t('detail.receipt.interrupt'), tone: 'warning' }, t)
+        : null
+    }
     case 'wait_agent': {
       if (!detailRecord(json) || typeof json.timedOut !== 'boolean') return null
       if (detailRecord(json.noProgress) && typeof json.noProgress.message === 'string') return detailList([{ title: t('detail.wait.noProgress'), description: json.noProgress.message, fields: [] }], t('detail.wait.noProgress'), t)

@@ -8,7 +8,7 @@ import { BotMark, RoomAvatar } from './mark.js'
 import { ESCAPE_PRIORITY, useEscape } from './overlay-hooks.js'
 import { stepMenuFocus, useViewport, viewBottom } from './motion.js'
 import { t } from './i18n.js'
-import { answersQuestion } from './confirm-guard.js'
+import { answersQuestion, heldKeys } from './confirm-guard.js'
 
 const SECTION_COLORS = ['blue', 'orange', 'green', 'violet', 'rose']
 
@@ -46,6 +46,8 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
   const [confirmation, setConfirmation] = useState(null)
   const confirming = confirmation === menu && !leaving
   const askedAt = useRef(0)
+  const keys = useRef(null)
+  keys.current ??= heldKeys()
   const tick = useViewport()
   useLayoutEffect(() => {
     const box = ref.current?.getBoundingClientRect()
@@ -84,7 +86,7 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
         ? [confirming ? t('Delete {name}?', { name: bot.name }) : t('Delete'), TrashIcon,
             confirming
               ? (event) => {
-                  if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return undefined
+                  if (!answersQuestion(askedAt.current, Date.now(), event?.detail, keys.current.held())) return undefined
                   actions.closeMenu()
                   return actions.deleteBot(bot.id)
                 }
@@ -99,7 +101,7 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
       // `stay` keeps the menu open: the item asks its question in place.
       group.map(([label, Icon, run, danger, checked, stay, itemKey]) => h('button', {
         key: itemKey ?? label, type: 'button', role: 'menuitem', disabled: leaving, className: danger ? 'bt-danger' : undefined,
-        onKeyDown: itemKey === 'delete-bot' ? (event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault() } : undefined,
+        ...(itemKey === 'delete-bot' ? { onKeyDown: keys.current.onKeyDown, onKeyUp: keys.current.onKeyUp } : {}),
         onClick: (event) => { if (!stay) actions.closeMenu(); void Promise.resolve(run(event)).catch(error => actions.reportError(error, 'menu')) },
       }, h(Icon), h('span', { className: 'bt-menu-label' }, label), checked ? h('span', { className: 'bt-menu-check' }, h(CheckIcon)) : null)))))
 }

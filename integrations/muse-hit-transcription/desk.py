@@ -5,7 +5,8 @@ what a Bot cannot: it holds the station claim and its lease heartbeat, gets the 
 checksum-verified local download, or the worker's downloader under the worker account), places it in a cloud Muse
 workspace as `原片/NNNN.mp4` and points the assigned Bot's working folder there, reports the mechanical check of each
 episode as advice, and on request publishes the combined screenplay to the station and deletes the videos, or hands
-the drama back as 待处理.
+the drama back as 待处理. A drama it holds that makes no progress for `stallSeconds` it hands back as 待处理 itself,
+keeping the work done (`Desk.judge`).
 
 It serves one JSON request per line on a Unix socket (`socketPath`, group `socketGroup`); `desk_mcp.py` exposes the
 operations to cloud Muse as MCP tools. State lives in `<stateRoot>/<series>/desk.json` beside the runner's
@@ -29,7 +30,7 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from agent_runner import MuseCloud, Production, check_episode  # noqa: E402
+from agent_runner import ASR_PENDING, MuseCloud, Production, check_episode  # noqa: E402
 from common import WorkError, digest, download_retry_generation, read, save, series_id  # noqa: E402
 from native import download_error  # noqa: E402
 from station import ACTIVE, Lease, Station, StationError  # noqa: E402
@@ -45,6 +46,22 @@ FRESH_PART_BOT = ("你的对话太长了，我把你换到了一个新的对话�
 #: DS Bot capabilities a Bot needs to work a drama from the desk: these tools and the transcription skill.
 BOT_CAPABILITIES = ("transcription-desk", "drama-transcribing")
 USAGE_FIELDS = ("input", "cacheRead", "cacheWrite", "output", "calls")
+#: Station reason for a drama the desk handed back after `stallSeconds` without progress. Members see it on the
+#: 储备看板 and the main Bot receives it with the job event; it stays within the 400 characters the desk stores, so the
+#: station records it whole and a lost reply can be reconciled against it. Speech receipts are only read live by
+#: `inspect`, so a receipt that looks pending may be stale.
+STALL_REASON = ("stalled：这部剧超过设定时长没有任何进展，工作台已自动退回为待处理。已做的分集、原片、语音识别回执和原会话都保留；"
+                "回执里的状态只在本集里用 inspect 查原回执时才会更新，可能已经完成，先查再决定，不要重新提交。")
+#: `stallSeconds` when the desk configuration leaves it out, and the range `load_config` accepts.
+DEFAULT_STALL_SECONDS = 3 * 3600
+STALL_SECONDS = (3600, 86400)
+#: Told to the Bot working a drama whose workspace already holds speech receipts: inside the episode session only the
+#: episode's own receipt can be read, and only with `inspect`.
+RECEIPTS_NOTE = ("工作区里已有语音识别回执（transcript/jobs/）：每一集在自己的会话里用 inspect 查本集的原回执取结果，"
+                 "回执状态可能已经过时；不要重新提交 start（会再计费），也不要改 transcript/jobs/、.recognition-admitted.json "
+                 "或这部剧的原会话记录。")
+#: Workspace folders whose writes show a Bot or its sub-agents working on the drama.
+DELIVERY = ("episodes", "qa", "final", "transcript/raw", "transcript/jobs", ".muse/video-observations")
 
 
 def usage_delta(now, then):
@@ -95,6 +112,47 @@ def compactions(lines):
         if event.get("type") == "compaction/end":
             found.append(event.get("time"))
     return found
+
+
+def newest_write(paths):
+    """Epoch seconds of the newest modification at or under `paths`, without following symbolic links; 0 when none."""
+    newest, pending = 0.0, [Path(path) for path in paths]
+    while pending:
+        path = pending.pop()
+        try:
+            info = path.lstat()
+        except OSError:
+            # Absent, removed while scanning, or unreadable: nothing there shows progress.
+            continue
+        newest = max(newest, info.st_mtime)
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                children = list(path.iterdir())
+            except OSError:
+                # An unreadable folder shows only its own modification time.
+                continue
+            pending.extend(children)
+    return newest
+
+
+def speech_pending(workspace):
+    """How many of the workspace's `transcript/jobs` receipts record a pending speech task, or 0.
+
+    A receipt's status changes only when its task is queried, so a pending status is a stale hint to query the original
+    receipt, not proof that recognition is still running.
+    """
+    found = 0
+    for path in Path(workspace).glob("transcript/jobs/*.json") if workspace else []:
+        try:
+            status = json.loads(path.read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError, AttributeError):
+            # An unreadable receipt proves nothing either way.
+            continue
+        if status in ASR_PENDING:
+            found += 1
+    return found
+
+
 HOLDING = ("preparing", "ready", "stopping")
 PREPARATION_JOIN_SECONDS = 30
 MAX_REQUEST = 16 * 1024
@@ -130,6 +188,10 @@ class Desk:
         self.leases, self.threads, self.preparations = {}, {}, {}
         self.lock = threading.RLock()
         self.closing = False
+        # Quiet time counts from the desk's start at the earliest, and for a ready drama from the first pass that read
+        # cloud Muse after one that could not (`judge`).
+        self.desk_started = self.muse_read_since = time.time()
+        self.muse_readable = True
 
     # --- state ---
 
@@ -219,7 +281,8 @@ class Desk:
             retry_generation = download_retry_generation(job, (desk or {}).get("retryGeneration"))
             desk = {"seriesId": key, "title": work.get("title") or key, "episodes": work.get("episodes"), "bot": name,
                     "botId": bot["id"], "state": "preparing", "claimedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "work": work, "review": claim.get("review") or {}, "model": bot.get("model"), "usageAtClaim": self.bot_usage(bot["id"])}
+                    "work": work, "review": claim.get("review") or {}, "model": bot.get("model"), "usageAtClaim": self.bot_usage(bot["id"]),
+                    "lastProgressAt": time.time()}
             if retry_generation is not None:
                 desk["retryGeneration"] = retry_generation
             self.save(key, desk)
@@ -277,7 +340,8 @@ class Desk:
                     return
                 self.muse.bot("update-bot", {"id": desk["botId"], "workDir": str(workspace)})
                 lease.update(state="transcribing", episode=0, totalEpisodes=len(media), message=f"{desk['bot']} 转写中")
-                desk.update(state="ready", workspace=str(workspace), episodes=len(media), readyAt=time.strftime("%Y-%m-%d %H:%M:%S"))
+                desk.update(state="ready", workspace=str(workspace), episodes=len(media), readyAt=time.strftime("%Y-%m-%d %H:%M:%S"),
+                            lastProgressAt=time.time())
                 desk.pop("error", None)
                 self.save(key, desk)
             self.log(event="ready", series=key, workspace=str(workspace), bot=desk["bot"])
@@ -298,10 +362,23 @@ class Desk:
                "state": desk.get("state"), "episodes": desk.get("episodes"), "workspace": desk.get("workspace")}
         if desk.get("error"):
             row["error"] = desk["error"]
+        stall = desk.get("stall")
+        if stall:
+            row.update(stall=stall, reason=desk.get("reason"))
+            pending = speech_pending(desk.get("workspace"))
+            if pending:
+                row["speechPending"] = pending
         if desk.get("state") == "preparing":
             row["note"] = "正在准备原片（新剧下载可能要几小时）；state 变成 ready 后再派单。"
+        elif desk.get("state") == "stopping" and stall:
+            row["note"] = (f"这部剧 {stall['quietMinutes']} 分钟没有任何进展，工作台正在把它退回储备看板：确认原片准备已停止后释放租约，"
+                           "工作区、已做的集和语音识别回执都保留。")
         elif desk.get("state") == "stopping":
             row["note"] = "正在确认原片准备已停止，仍保留任务；用原退回原因再次调用 drama_release 核对。"
+        elif desk.get("state") == "released" and stall:
+            row["note"] = (f"这部剧 {stall['quietMinutes']} 分钟没有任何进展，工作台已把它退回储备看板（待处理）；已做的分集、原片、"
+                           "语音识别回执和原会话都保留。在数据站点「立即转写」后可以重新领取：接手后接着原会话续做，"
+                           "每一集在自己的会话里用 inspect 查本集原回执（状态可能已经过时），不要重新提交，也不要改这些记录。")
         return row
 
     def status(self, args):
@@ -335,6 +412,9 @@ class Desk:
                      publishable=done == total, firstDone=min((desk.get("doneAt") or {}).values(), default=None),
                      lastDone=max((desk.get("doneAt") or {}).values(), default=None), nudges=(desk.get("watch") or {}).get("nudges", 0),
                      usage=self.usage(desk, done), quality=quality_by_phase(desk))
+        receipts = len(list((workspace / "transcript" / "jobs").glob("*.json")))
+        if receipts:
+            reply.update(receipts=receipts, note=RECEIPTS_NOTE)
         if lease and not lease.fault:
             try:
                 lease.update(state="transcribing", episode=leading, totalEpisodes=total, message=f"{desk['bot']} 转写中，已完成 {done}/{total} 集")
@@ -463,7 +543,8 @@ class Desk:
             else:
                 raise WorkError("PREPARATION_STOP_UNCONFIRMED", "重启前未记录执行器停止确认，需人工核查")
             reason = desk["reason"]
-            self.release_station(key, value, f"BOT_RELEASED:{release_id}", reason)
+            stage = ("STALLED" if desk.get("stall") else "BOT_RELEASED") + f":{release_id}"
+            self.release_station(key, value, stage, reason)
             save(self.root / key / "station-outcome.json", {"workId": key, "state": "needs-attention"})
             result = self.finish(key, "released", reason=reason)
             receipt.unlink(missing_ok=True)
@@ -538,8 +619,9 @@ class Desk:
     # --- watch ---
 
     def watch_once(self):
-        """One pass over the dramas Bots are working on: record when each episode first passes the check, and nudge
-        a Bot whose last turn an interruption ended (after two idle passes, with a doubling wait between nudges)."""
+        """One pass over the dramas on the desk: record when each episode first passes the check, nudge a Bot whose
+        last turn an interruption ended (after two idle passes, with a doubling wait between nudges), hand back a drama
+        that has made no progress for `stallSeconds` (`judge`), and repeat a hand-back the station has not confirmed."""
         try:
             bots = {bot["id"]: bot for bot in self.muse.bot("state", {}).get("bots", [])}
             sessions = self.muse.sessions()
@@ -547,20 +629,32 @@ class Desk:
             busy_folders = {item.get("cwd") for item in sessions if item.get("running")}
             started = self.muse.started_at()
         except WorkError as error:
+            # No Bot is judged without its sessions; a preparation is judged from the worker's files.
             self.log(event="watch-skipped", code=error.code)
-            return
+            self.muse_readable, bots = False, None
+        else:
+            if not self.muse_readable:
+                self.muse_readable, self.muse_read_since = True, time.time()
         for desk in self.dramas():
-            if desk.get("state") != "ready":
+            key, state = desk["seriesId"], desk.get("state")
+            if state == "stopping" and desk.get("stall"):
+                self.hand_back(key)
                 continue
-            key, now = desk["seriesId"], time.time()
+            if state == "preparing":
+                self.judge(key, self.preparation_progress(desk), self.desk_started)
+                continue
+            if state != "ready" or bots is None:
+                continue
+            now = time.time()
             workspace, total = Path(desk["workspace"]), desk["episodes"]
             bot = bots.get(desk.get("botId")) or {}
             session = bot.get("sessionId")
+            lines = self.muse.log_lines(session) if session else []
             parts = desk.setdefault("parts", [])
             if session and (not parts or parts[-1]["session"] != session):
                 parts.append({"session": session, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "compactions": []})
             if session:
-                parts[-1]["compactions"] = compactions(self.muse.log_lines(session))
+                parts[-1]["compactions"] = compactions(lines)
             phase = {"part": len(parts), "compactions": len(parts[-1]["compactions"]) if parts else 0}
             done_at = desk.setdefault("doneAt", {})
             measured = desk.setdefault("measures", {})
@@ -581,7 +675,6 @@ class Desk:
             if done == total or not session or session in running:
                 watch["idle"] = 0
             else:
-                lines = self.muse.log_lines(session)
                 kind, detail = self.muse.last_turn(session)
                 tokens = context_tokens(lines)
                 if (kind == "completed" and tokens >= self.cfg.get("partTokenLimit", 300_000)
@@ -623,6 +716,75 @@ class Desk:
                 if current and current.get("state") == "ready":
                     current.update(doneAt=done_at, measures=measured, parts=parts, watch=watch, done=done)
                     self.save(key, current)
+            working = session in running or str(workspace) in busy_folders
+            self.judge(key, max(now if working else 0, last_event_ms(lines) / 1000, newest_write(workspace / name for name in DELIVERY)),
+                       max(self.muse_read_since, started))
+
+    def preparation_progress(self, desk):
+        """The newest sign (epoch seconds) that the drama's preparation moved: a write in the worker's folder for the
+        series, in the desk's media record of it or in the workspace's 原片, or now while a live preparation waits out
+        a download retry."""
+        key = desk["seriesId"]
+        thread = self.threads.get(key)
+        if thread is not None and thread.is_alive() and (self.download_progress(key) or {}).get("stage") == "waiting_retry":
+            return time.time()
+        root = self.production.worker_cfg.get("stateRoot")
+        return newest_write([self.root / key / "state.json", self.production.workspace_for(key, desk["title"]) / "原片"] +
+                            ([Path(root) / key] if root else []))
+
+    def judge(self, key, evidence, since):
+        """Keep the drama's newest sign of progress (`evidence`, epoch seconds, counted no later than now) on its record,
+        and hand the drama back once there has been none for `stallSeconds`, counted from `since` at the earliest."""
+        now = time.time()
+        with self.lock:
+            desk = self.load(key)
+            if desk is None or desk.get("state") not in ("preparing", "ready"):
+                return
+            last = max(desk.get("lastProgressAt") or now, min(evidence, now))
+            if last != desk.get("lastProgressAt"):
+                desk["lastProgressAt"] = last
+                self.save(key, desk)
+        quiet = now - max(last, since)
+        if quiet >= self.cfg["stallSeconds"]:
+            self.stall(key, quiet)
+
+    def stall(self, key, quiet):
+        """Hand back a drama this desk holds under its own confirmed lease. The record goes to `stopping` with
+        `STALL_REASON` and a release identity before the station is asked, so a later pass or a restart finishes the
+        same release; nothing in the workspace is removed."""
+        lease = self.leases.get(key)
+        if lease is None:
+            return
+        try:
+            lease.check()
+        except WorkError:
+            # The station has not confirmed this lease lately; only a lease the desk still holds is handed back.
+            return
+        with self.lock:
+            desk = self.load(key)
+            if desk is None or desk.get("state") not in ("preparing", "ready") or self.leases.get(key) is not lease:
+                return
+            stall = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "from": desk["state"], "quietMinutes": int(quiet // 60)}
+            desk.update(state="stopping", reason=STALL_REASON, releaseId=uuid4().hex[:24], stall=stall)
+            self.save(key, desk)
+        pending = speech_pending(desk.get("workspace"))
+        self.log(event="stalled", series=key, bot=desk.get("bot"), state=stall["from"], quietMinutes=stall["quietMinutes"],
+                 **({"pendingReceipts": pending} if pending else {}))
+        self.hand_back(key)
+
+    def hand_back(self, key):
+        """Release a stalled drama under its recorded identity; an unconfirmed attempt stays `stopping` with its error."""
+        desk = self.load(key)
+        try:
+            self.release({"work_id": key, "reason": desk["reason"]})
+        except (WorkError, OSError, ValueError) as error:
+            code = getattr(error, "code", None) or type(error).__name__
+            with self.lock:
+                current = self.load(key)
+                if current and current.get("state") == "stopping":
+                    current["error"] = {"code": code, "message": str(error)[:400], "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                    self.save(key, current)
+            self.log(event="stall-release-pending", series=key, code=code)
 
     def watch(self, stop):
         while not stop.wait(self.cfg.get("watchSeconds", 300)):
@@ -722,11 +884,30 @@ def serve(cfg):
             desk.log(event="stopped")
 
 
+def load_config(path):
+    """Read the desk configuration and resolve `stallSeconds` before any drama is claimed again; a value outside
+    `STALL_SECONDS` raises `INVALID_CONFIG` naming the accepted range."""
+    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict):
+        raise WorkError("INVALID_CONFIG", f"工作台配置 {path} 需要是一个 JSON 对象")
+    stall = cfg.setdefault("stallSeconds", DEFAULT_STALL_SECONDS)
+    low, high = STALL_SECONDS
+    if type(stall) is not int or not low <= stall <= high:
+        raise WorkError("INVALID_CONFIG", f"stallSeconds 要写 {low} 到 {high} 之间的整数秒，现在是 {stall!r}；"
+                        f"不写时默认 {DEFAULT_STALL_SECONDS}（{DEFAULT_STALL_SECONDS // 3600} 小时）。"
+                        "一部剧连续这么久没有任何进展，工作台就把它退回储备看板。改好工作台配置后再启动工作台。")
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     args = parser.parse_args()
-    serve(json.loads(args.config.read_text(encoding="utf-8")))
+    try:
+        cfg = load_config(args.config)
+    except WorkError as error:
+        raise SystemExit(f"{error.code}: {error}") from None
+    serve(cfg)
 
 
 if __name__ == "__main__":

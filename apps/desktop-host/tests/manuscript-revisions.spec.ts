@@ -428,9 +428,9 @@ it('releases through the published tool schema, counting only the baselines a de
   await f.ctx.plugin(RevisionPlugin, f.config)
   await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
   const schema = JSON.stringify(f.ctx.tools.schemas(f.agent).find(tool => tool.name === 'manuscript_revision'))
-  for (const name of ['release', 'current_session_only']) expect(schema).toContain(name)
+  for (const name of ['release', 'all_sessions']) expect(schema).toContain(name)
   const result = await executeModelToolFixture(f.ctx, { signal, callId: ToolCallId('release-baseline'),
-    name: 'manuscript_revision', arguments: { action: 'release', source_paths: ['baseline.md'], current_session_only: true },
+    name: 'manuscript_revision', arguments: { action: 'release', source_paths: ['baseline.md'], all_sessions: true },
     agent: f.agent })
   expect(result.isError).toBe(false)
   const body = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
@@ -470,6 +470,145 @@ it.skipIf(process.platform === 'win32')('releases a deleted episode through a di
     await limited.request({ action: 'release', source_paths: ['episode/第1集.md'] }, aliased, signal)))
   expect(released.state).toBe('released')
   expect(released.removed).toEqual([{ path: stored, session: aliased.id }])
+})
+
+it('releases only this Session’s baselines and names whose baselines it released', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await f.revisions.delivered(f.root, other.id, ['returned.md'], signal)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    sessions: z.array(z.string()), retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['baseline.md', 'returned.md'] }, f.agent, signal)))
+  expect(released.removed).toEqual([{ path: await realpath(join(f.root, 'baseline.md')), session: f.agent.id }])
+  expect(released.sessions).toEqual([f.agent.id])
+  expect(released.retained.count).toBe(1)
+  const explicit = z.object({ removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    sessions: z.array(z.string()) }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['returned.md'], all_sessions: true }, f.agent, signal)))
+  expect(explicit.removed).toEqual([{ path: await realpath(join(f.root, 'returned.md')), session: other.id }])
+  expect(explicit.sessions).toEqual([other.id])
+})
+
+it('lists requested paths that released nothing, including another Session’s baseline', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await f.revisions.delivered(f.root, other.id, ['returned.md'], signal)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    unmatched: z.array(z.string()), notice: z.string() }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['baseline.md', 'returned.md', 'missing.md', 'baseline.md'] },
+      f.agent, signal)))
+  expect(released.removed).toEqual([{ path: await realpath(join(f.root, 'baseline.md')), session: f.agent.id }])
+  expect(released.unmatched).toEqual(['returned.md', 'missing.md'])
+  expect(released.notice).toContain('all_sessions')
+  await expect(f.revisions.request({ action: 'release', source_paths: ['missing.md'] }, f.agent, signal))
+    .rejects.toThrow(/MANUSCRIPT_RELEASE_MISSING: .*missing\.md/u)
+})
+
+it('keeps the other baselines when one delivered file cannot be read as a manuscript', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'broken.docx'), new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]))
+  await writeFile(join(f.root, 'binary.md'), new Uint8Array([0xe7, 0xac, 0xac, 0xff, 0xfe]))
+  const outcome = await f.revisions.delivered(f.root, f.agent.id,
+    ['baseline.md', 'broken.docx', 'binary.md', 'returned.md'], signal)
+  expect(outcome.saved).toEqual([await realpath(join(f.root, 'baseline.md')), await realpath(join(f.root, 'returned.md'))])
+  expect(outcome.skipped.map(entry => entry.path)).toEqual(['broken.docx', 'binary.md'])
+  expect(outcome.skipped[0]?.message).toMatch(/^MANUSCRIPT_INVALID_DOCX:/u)
+  expect(outcome.skipped[1]?.message).toMatch(/^MANUSCRIPT_INVALID_TEXT:/u)
+  const ledger = z.object({ baselines: z.array(z.object({ path: z.string() })) }).parse(
+    JSON.parse(await readFile(join(f.root, '.muse', 'manuscript-revisions', 'ledger.json'), 'utf8')))
+  expect(ledger.baselines.map(entry => entry.path).toSorted()).toEqual(outcome.saved.toSorted())
+})
+
+it('reports one unreadable returned baseline once instead of on every turn', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await writeFile(join(f.root, 'baseline.md'), new Uint8Array([0xe7, 0xac, 0xac, 0xff, 0xfe]))
+  const modelSelection = f.agent.model.current()
+  if (modelSelection === undefined) throw new Error('Manuscript fixture did not configure its model selection')
+  const step = async (turn: number) => {
+    const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续。' }] })
+    const result = await agentEvents(f.ctx, f.agent).waterfall('agent/pre-step', {
+      messages: [message], turn, step: 1, signal, modelSelection,
+    }, async () => ({ kind: 'enter' as const, messages: [message] }))
+    if (result.kind !== 'enter') throw Error('Expected admitted step')
+    return result
+  }
+  const first = await step(1)
+  expect(JSON.stringify(first.messages.at(-1))).toContain('返稿差异未能读取：MANUSCRIPT_INVALID_TEXT')
+  expect(JSON.stringify(first.messages.at(-1))).not.toContain('上文已有')
+  const repeated = await step(2)
+  expect(JSON.stringify(repeated.messages)).not.toContain('返稿差异未能读取')
+  await writeFile(join(f.root, 'baseline.md'), returned)
+  const restored = await step(3)
+  expect(JSON.stringify(restored.messages.at(-1))).toContain('甲：证据就在这里，别再骗我。')
+})
+
+it('releases baselines while the ledger is over its size limit', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const canonical = await realpath(f.root)
+  const entry = (name: string) => ({ path: join(canonical, name), sha256: 'a'.repeat(64), text: '填充'.repeat(700), session: f.agent.id })
+  await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines: [entry('ep1.md'), entry('ep2.md')], reviews: {} }))
+  const limited = new ManuscriptRevisions(Config({ maxLedgerBytes: 4096 }))
+  await expect(limited.refresh(f.root, f.agent.id, signal)).rejects.toThrow(/MANUSCRIPT_LEDGER_SIZE: .*ledger\.json/u)
+  const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
+    unmatched: z.array(z.string()), retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    await limited.request({ action: 'release', source_paths: ['ep1.md', 'ep2.md'] }, f.agent, signal)))
+  expect(released.removed).toHaveLength(2)
+  expect(released.unmatched).toEqual([])
+  expect(released.retained.count).toBe(0)
+  expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines).toEqual([])
+})
+
+it('names the ledger file when a release cannot shrink it under the limit', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const ledgerPath = join(directory, 'ledger.json')
+  const baselines = [{ path: join(await realpath(f.root), 'ep1.md'), sha256: 'b'.repeat(64), text: '保留稿', session: f.agent.id }]
+  await writeFile(ledgerPath, JSON.stringify({ version: 1, baselines, reviews: {}, archive: 'x'.repeat(4096) }))
+  const limited = new ManuscriptRevisions(Config({ maxLedgerBytes: 4096 }))
+  const error: unknown = await limited.request({ action: 'release', source_paths: ['ep1.md'] }, f.agent, signal)
+    .catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  expect((error as Error).message).toContain('MANUSCRIPT_LEDGER_SIZE')
+  expect((error as Error).message).toContain(ledgerPath)
+  expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines)
+    .toEqual(baselines)
+})
+
+it('keeps a field a person added to a baseline out of the review record', async () => {
+  const f = await fixture()
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  const ledgerPath = join(f.root, '.muse', 'manuscript-revisions', 'ledger.json')
+  const saved = JSON.parse(await readFile(ledgerPath, 'utf8'))
+  saved.baselines[0].archived_at = '2026-11-01'
+  await writeFile(ledgerPath, JSON.stringify(saved))
+  await writeFile(join(f.root, 'baseline.md'), returned)
+  expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
+  const stored = JSON.parse(await readFile(ledgerPath, 'utf8'))
+  expect(Object.keys(stored.reviews[f.agent.id].baseline).toSorted()).toEqual(['path', 'sha256', 'text'])
+  expect(stored.baselines[0].archived_at).toBe('2026-11-01')
+  expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
+})
+
+it('says when another Session’s baselines hold the delivery limit', async () => {
+  const f = await fixture()
+  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
+  await limited.delivered(f.root, other.id, ['returned.md'], signal)
+  const error: unknown = await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+    .catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  const message = (error as Error).message
+  expect(message).toContain('MANUSCRIPT_DOCUMENT_LIMIT')
+  expect(message).toContain('其中 1 条属于其他会话')
+  expect(message).toContain('all_sessions')
 })
 
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {

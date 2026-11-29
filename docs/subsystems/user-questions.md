@@ -209,7 +209,7 @@ After a Host restart, the Remote layer resumes the root agent when the Session r
 
 ## Errors
 
-`UserQuestionError` extends `HarnessError`, so `ctx.tools.execute()` preserves `{ name, code }` for model-facing tool failures such as `EMPTY_QUESTIONS`, `BAD_INTENT`, `NO_PROVIDER`, `ASK_ABORTED`, or UI-side cancellation.
+`UserQuestionError` extends `HarnessError`, so `ctx.tools.execute()` preserves `{ name, code }` for model-facing tool failures such as `EMPTY_QUESTIONS`, `BAD_INTENT`, `NO_PROVIDER`, `ASK_ABORTED`, or UI-side cancellation. `NO_PROVIDER` means no connected client is showing this session, so a card has no answerer; its message tells the model to ask in its reply instead, or to use `ask_user` in a Bot conversation.
 
 ```ts type-equiv
 /** Stable error taxonomy for user-questions failures. */

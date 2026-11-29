@@ -207,16 +207,16 @@ async function projectFile(project: string, path: unknown, staged?: SourceQaStag
 }
 
 async function artifact(project: string, ref: unknown, label: string, staged?: SourceQaStagedAccess): Promise<Captured> {
-  if (!object(ref) || !digest(ref.sha256)) fail(`${label}缺少文件摘要。`)
+  if (!object(ref) || !digest(ref.sha256)) fail(`${label}缺少文件摘要。需要 path 与 sha256 两个字段。`)
   // Inspection tools retain their exact report paths under the owning Session workspace.
   // The independent Host verifier must authorize these paths before adoption.
   const requested = resolve(project, text(ref.path, `${label}文件路径`))
   const path = staged === undefined ? await realpath(requested) : staged.logical(requested)
   if (staged === undefined && !(await stat(path)).isFile()) fail(`${label}不是实际工具文件。`)
   const bytes = staged === undefined ? await readFile(path) : await staged.read(path)
-  if (hash(bytes) !== ref.sha256) fail(`${label}文件已变化。`)
+  if (hash(bytes) !== ref.sha256) fail(`${label}文件已变化。当前字节的 sha256 与记录不符。`)
   const value: unknown = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''))
-  if (!object(value)) fail(`${label}文件不是工具记录。`)
+  if (!object(value)) fail(`${label}文件不是工具记录。需要 JSON 对象。`)
   return { path, sha256: ref.sha256, value }
 }
 
@@ -228,28 +228,28 @@ function inspectOcr(ocr: ObjectValue): { duration: number; start: number; end: n
     || interval.start_seconds < 0 || !positive(interval.end_seconds) || interval.end_seconds <= interval.start_seconds
     || interval.end_seconds > ocr.duration_seconds || (ocr.scan_status !== 'complete' && ocr.scan_status !== 'partial')
     || !object(coverage) || !positive(coverage.frame_interval_seconds)
-    || coverage.frame_interval_seconds > 0.5) fail('OCR来源或完整扫描状态不符，须用当前版本重新扫描，源画面复验要求至少每0.5秒扫描。')
+    || coverage.frame_interval_seconds > 0.5) fail('OCR来源或完整扫描状态不符：需要 schema_version=1、evidence_algorithm=decoded-pts-spatial-v2、text_source=ocr、path、正数 duration_seconds、source_version、interval 和非零 coverage.frame_interval_seconds。须用当前版本重新扫描，源画面复验要求至少每0.5秒扫描。')
   const frames = rows(ocr.frames, 'OCR原帧')
   const start = interval.start_seconds, end = interval.end_seconds
   if (!frames.length || start + (frames.length - 1) * coverage.frame_interval_seconds >= end
     || start + frames.length * coverage.frame_interval_seconds < end
     || coverage.planned_frame_count !== frames.length || coverage.processed_frame_count !== frames.length
     || coverage.failed_frame_count !== 0 || !Array.isArray(coverage.failed_timestamps_seconds)
-    || coverage.failed_timestamps_seconds.length !== 0) fail('OCR仍有漏扫或失败时段。')
+    || coverage.failed_timestamps_seconds.length !== 0) fail('OCR仍有漏扫或失败时段。frames 数量须等于 planned_frame_count 与 processed_frame_count，failed_frame_count 与 failed_timestamps_seconds 须为空。')
   const unscanned = rows(coverage.unscanned_ranges, 'OCR未扫描范围')
   const remaining = unscanned[0]
   if (ocr.scan_status === 'complete' ? unscanned.length !== 0
     : unscanned.length !== 1 || remaining === undefined || !sameTime(remaining.start_seconds, end)
       || !positive(remaining.end_seconds) || remaining.end_seconds <= end
       || remaining.end_seconds > ocr.duration_seconds
-      || remaining.reason !== 'deployment_limit') fail('OCR仍有漏扫或失败时段。')
+      || remaining.reason !== 'deployment_limit') fail('OCR仍有漏扫或失败时段。unscanned_ranges 须与 scan_status 一致，未扫描范围只能紧接 interval.end_seconds 并标明 deployment_limit。')
   let scannedEnd = start
   for (const range of rows(coverage.scanned_ranges, 'OCR扫描范围')) {
     if (!sameTime(range.start_seconds, scannedEnd) || !positive(range.end_seconds) || range.end_seconds <= scannedEnd
-      || range.end_seconds > end + 0.001) fail('OCR扫描范围有缺口。')
+      || range.end_seconds > end + 0.001) fail('OCR扫描范围有缺口。scanned_ranges 须从区间起点连续覆盖到终点。')
     scannedEnd = range.end_seconds
   }
-  if (!sameTime(scannedEnd, end)) fail('OCR没有覆盖本段源片。')
+  if (!sameTime(scannedEnd, end)) fail('OCR没有覆盖本段源片。scanned_ranges 的末段终点须等于 interval.end_seconds。')
   const ids = new Set<string>()
   let previous = -1
   for (const [index, frame] of frames.entries()) {
@@ -259,7 +259,7 @@ function inspectOcr(ocr: ObjectValue): { duration: number; start: number; end: n
       || typeof frame.requested_seconds !== 'number' || !Number.isFinite(frame.requested_seconds)
       || frame.requested_seconds <= previous || frame.requested_seconds >= end
       || !sameTime(frame.requested_seconds, start + index * coverage.frame_interval_seconds)
-      || !positive(frame.image_width) || !positive(frame.image_height)) fail('OCR原帧身份或时间无效。')
+      || !positive(frame.image_width) || !positive(frame.image_height)) fail('OCR原帧身份或时间无效。frames 需要唯一 id、按 frame_interval_seconds 连续且落在本段内的 requested_seconds，以及正数 image_width 与 image_height。')
     rows(frame.lines, 'OCR文字行')
     previous = frame.requested_seconds
     ids.add(id)
@@ -269,18 +269,18 @@ function inspectOcr(ocr: ObjectValue): { duration: number; start: number; end: n
 
 function inspectReport(report: ObjectValue, ocr: ObjectValue, duration: number): void {
   if (typeof report.path !== 'string' || report.source_version !== ocr.source_version || report.scan_complete !== true
-    || !sameTime(report.duration, duration) || !sameTime(report.scanned_until, duration)) fail('审看报告没有覆盖当前完整源片。')
+    || !sameTime(report.duration, duration) || !sameTime(report.scanned_until, duration)) fail('审看报告没有覆盖当前完整源片。path、source_version、scan_complete、duration 与 scanned_until 须与本次源片一致。')
   const frames = rows(report.frames, '审看帧')
   if (!frames.length || frames.some(frame => frame.exposed !== true || !object(frame.image)
     || !object(frame.observation) || typeof frame.time !== 'number' || !Number.isFinite(frame.time)
     || frame.time < 0 || frame.time >= duration || typeof frame.decoded_time !== 'number' || !Number.isFinite(frame.decoded_time)
-    || frame.decoded_time < 0 || frame.decoded_time >= duration)) fail('审看帧未全部实际展示、记录观察和有效的实际解码时码。')
+    || frame.decoded_time < 0 || frame.decoded_time >= duration)) fail('审看帧未全部实际展示、记录观察和有效的实际解码时码。每帧需要 exposed=true、image、observation，以及位于源片内的 time 与 decoded_time。')
 }
 
 function observedFrames(evidence: Evidence, ids: unknown): ObjectValue[] {
-  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) fail('文字判定缺少明确的已观察帧。')
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) fail('文字判定缺少明确的已观察帧。observation_frame_ids 须为非空且不重复的审看帧 ID。')
   const frames = rows(evidence.inspection.frames, '审看帧')
-  return ids.map(id => frames.find(frame => frame.id === id) ?? fail('文字判定引用了其他审看的帧。'))
+  return ids.map(id => frames.find(frame => frame.id === id) ?? fail('文字判定引用了其他审看的帧。observation_frame_ids 须来自本次 inspection.frames。'))
 }
 
 function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue[]): void {
@@ -289,50 +289,51 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
   const approved = new Set<number>()
   for (const decision of decisions) {
     const index = decision.segment_index
-    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || approved.has(index)) fail('非对白文字判定的时段编号无效或重复。')
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || approved.has(index)) fail('非对白文字判定的时段编号无效或重复。segment_index 须为不重复的非负整数。')
     const segment = segments[index]
     if (segment === undefined || segment.text !== decision.text || typeof segment.start_seconds !== 'number'
       || typeof segment.end_seconds !== 'number' || !sameTime(decision.start_seconds, segment.start_seconds)
       || !sameTime(decision.end_seconds, segment.end_seconds)
-      || (decision.kind !== 'non_dialogue_text' && decision.kind !== 'disclosure_watermark')) fail('非对白文字判定没有精确对应OCR时段。')
+      || (decision.kind !== 'non_dialogue_text' && decision.kind !== 'disclosure_watermark')) fail('非对白文字判定没有精确对应OCR时段。segment_index 指向的时段须有相同的 text、start_seconds 与 end_seconds。')
     text(decision.reason, '非对白文字判定理由')
     const observations = observedFrames(evidence, decision.observation_frame_ids)
     if (!observations.some(frame => (frame.decoded_time as number) >= (segment.start_seconds as number)
-      && (frame.decoded_time as number) < (segment.end_seconds as number))) fail('非对白文字时段没有对应的已观察画面。')
+      && (frame.decoded_time as number) < (segment.end_seconds as number))) fail('非对白文字时段没有对应的已观察画面。observation_frame_ids 里须有 decoded_time 落在本时段内的审看帧。')
     approved.add(index)
   }
   for (const [index, segment] of segments.entries()) {
-    if (typeof segment.text !== 'string' || !Array.isArray(segment.evidence_frame_ids)) fail('OCR文字时段记录无效。')
+    if (typeof segment.text !== 'string' || !Array.isArray(segment.evidence_frame_ids)) fail('OCR文字时段记录无效。segments 需要字符串 text 与 evidence_frame_ids 数组。')
     if (segment.text.trim() && !approved.has(index)) fail(`所选源片仍有待判断文字「${segment.text}」，不能声明无残字。`)
   }
   for (const frame of frames) {
     for (const line of rows(frame.lines, 'OCR文字行')) {
-      if (typeof line.text !== 'string') fail('OCR文字行记录无效。')
+      if (typeof line.text !== 'string') fail('OCR文字行记录无效。lines 需要字符串 text。')
       if (normalizeOcrText(line.text) && !segments.some((segment, index) => approved.has(index)
         && typeof segment.text === 'string' && normalizeOcrText(segment.text) === normalizeOcrText(line.text as string)
         && Array.isArray(segment.evidence_frame_ids) && segment.evidence_frame_ids.includes(frame.id))) {
-        fail('所选源片有未经逐时段判定的OCR文字行。')
+        fail('所选源片有未经逐时段判定的OCR文字行。每个非空行都须由对应时段的 text_decisions 覆盖。')
       }
     }
   }
   const hasText = frames.some(frame => rows(frame.lines, 'OCR文字行').some(line => typeof line.text === 'string' && normalizeOcrText(line.text)))
   const expectedStatus = hasText ? 'candidate_text_detected' : evidence.ocr.scan_status === 'partial' ? 'indeterminate' : 'no_text_detected'
-  if (evidence.ocr.text_status !== expectedStatus) fail('OCR文字结论和实际文字行不符。')
+  if (evidence.ocr.text_status !== expectedStatus) fail(`OCR文字结论和实际文字行不符。text_status 须为 ${expectedStatus}。`)
 }
 
 async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess): Promise<Evidence> {
-  if (!object(value) || value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。')
+  if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
+  if (value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。media_sha256 与本次所选视频的摘要不符。')
   const media = await projectFile(project, value.media_path, staged)
-  if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。')
-  if (await (staged === undefined ? fileSha256(media) : staged.hash(media)) !== expectedSha256) fail('复验源片已变化。')
-  if (!object(value.inspection)) fail('审看身份缺失。')
+  if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。media_path 不是本次所选视频。')
+  if (await (staged === undefined ? fileSha256(media) : staged.hash(media)) !== expectedSha256) fail('复验源片已变化。media_sha256 与当前文件字节不符。')
+  if (!object(value.inspection)) fail('审看身份缺失。需要 inspection.path、sha256、session_id 与 review_id。')
   const [ocr, inspection] = await Promise.all([artifact(project, value.ocr, 'OCR', staged), artifact(project, value.inspection, '审看报告', staged)])
   for (const record of [ocr.value, inspection.value]) {
     const recordedMedia = text(record.path, '工具记录中的源片路径')
     if (!isAbsolute(recordedMedia)
       || fileKey(staged === undefined ? await realpath(recordedMedia) : staged.logical(recordedMedia)) !== fileKey(media)) {
-      fail('OCR或审看报告属于另一份源片。')
+      fail('OCR或审看报告属于另一份源片。记录中的 path 与本次 media_path 不一致。')
     }
   }
   const { duration, start, end } = inspectOcr(ocr.value)
@@ -340,7 +341,7 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
   const binding: SourceQaEvidenceBinding = { mediaPath: media, mediaSha256: expectedSha256,
     ocrPath: ocr.path, ocrSha256: ocr.sha256, inspectionPath: inspection.path, inspectionSha256: inspection.sha256,
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID') }
-  if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。')
+  if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。inspection.review_id 与报告内的 id 不一致。')
   await verifier(binding)
   const files = [{ path: media, sha256: expectedSha256 }, { path: ocr.path, sha256: ocr.sha256 },
     { path: inspection.path, sha256: inspection.sha256 }]
@@ -350,9 +351,9 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
 
 async function evidenceSet(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess): Promise<readonly [Evidence, ...Evidence[]]> {
-  if (!object(value)) fail('复验没有绑定本次实际源片。')
+  if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
   const refs: readonly unknown[] = Array.isArray(value.ocr) ? value.ocr : [value.ocr]
-  if (!refs.length) fail('复验缺少OCR文件。')
+  if (!refs.length) fail('复验缺少OCR文件。ocr 须为单个文件引用或非空引用数组。')
   const first = await evidence(project, { ...value, ocr: refs[0] }, expectedMedia, expectedSha256, verifier, staged)
   const parts: [Evidence, ...Evidence[]] = [first]
   for (let index = 1; index < refs.length; index++) {
@@ -361,14 +362,14 @@ async function evidenceSet(project: string, value: unknown, expectedMedia: strin
   let end = 0
   for (const part of parts) {
     if (part.start !== end || part.duration !== first.duration
-      || part.ocr.source_version !== first.ocr.source_version) fail('OCR分段没有按顺序覆盖同一源片。')
+      || part.ocr.source_version !== first.ocr.source_version) fail('OCR分段没有按顺序覆盖同一源片。每段 interval 须首尾相接，duration_seconds 与 source_version 须一致。')
     end = part.end
   }
-  if (end !== first.duration) fail('OCR没有覆盖完整源片。')
+  if (end !== first.duration) fail('OCR没有覆盖完整源片。末段 interval.end_seconds 须等于源片 duration_seconds。')
   const decisions = value.text_decisions === undefined ? [] : rows(value.text_decisions, '非对白文字判定')
   for (const decision of decisions) {
     const index = decision.ocr_index ?? (parts.length === 1 ? 0 : undefined)
-    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= parts.length) fail('文字判定缺少有效OCR分段编号。')
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= parts.length) fail('文字判定缺少有效OCR分段编号。分段复验须给 ocr_index，且小于分段数。')
   }
   for (const [index, part] of parts.entries()) {
     verifyTextDecisions(part, decisions.filter(decision => (decision.ocr_index ?? 0) === index))
@@ -393,25 +394,25 @@ export async function verifySourceQa(input: {
   verifier?: SourceQaVerifier
   staged?: SourceQaStagedAccess
 }): Promise<SourceQaVerification> {
-  if (input.staged !== undefined && input.staged.project !== input.project) fail('暂存证据属于另一项目。')
+  if (input.staged !== undefined && input.staged.project !== input.project) fail('暂存证据属于另一项目。staged.project 与本次 project 不一致。')
   const qa = input.review.source_qa
-  if (!object(qa) || qa.version !== 1 || !object(qa.selected)) fail('缺少当前源片的source_qa记录。先对实际源片运行video_ocr完整扫描（间隔0.5秒），再优先用video_source_review，或已启用完整模式的video_inspect执行scan→next实际查看图片→observe。按渲染工具README记录工具返回的真实路径、摘要和身份后重验。')
+  if (!object(qa) || qa.version !== 1 || !object(qa.selected)) fail('缺少当前源片的source_qa记录。需要 version=1 的 selected 声明。先对实际源片运行video_ocr完整扫描（间隔0.5秒），再优先用video_source_review，或已启用完整模式的video_inspect执行scan→next实际查看图片→observe。按渲染工具README记录工具返回的真实路径、摘要和身份后重验。')
   if (input.verifier === undefined) fail('缺少真实OCR执行和审看记录核验，请在Muse正常drama_render入口，沿video_source_review或已启用完整模式的video_inspect补齐真实审看后重验。')
   const selectedParts = await evidenceSet(input.project, qa.selected, input.videoPath, input.videoSha256, input.verifier, input.staged)
   const [selected] = selectedParts
   const files = selectedParts.flatMap(part => part.files)
   let originalParts: readonly [Evidence, ...Evidence[]] | undefined
   if (input.review.subtitle_cleanup === 'clean') {
-    if (input.originalSha256 === input.videoSha256) fail('清理片与原片字节相同，须核对实际去字幕结果。')
+    if (input.originalSha256 === input.videoSha256) fail('清理片与原片字节相同。originalSha256 与 videoSha256 一致，须核对实际去字幕结果。')
     originalParts = await evidenceSet(input.project, qa.original, input.originalPath, input.originalSha256, input.verifier, input.staged)
     const [original] = originalParts
-    if (!sameTime(original.duration, selected.duration)) fail('清理片与原片时长不一致，不能沿用原声。')
+    if (!sameTime(original.duration, selected.duration)) fail('清理片与原片时长不一致。original 与 selected 的 duration_seconds 不同，不能沿用原声。')
     const intervals = rows(qa.affected_intervals, '处理时段')
-    if (!intervals.length) fail('清理片缺少实际处理时段。')
+    if (!intervals.length) fail('清理片缺少实际处理时段。affected_intervals 须列出本次去字幕的实际区间。')
     for (const interval of intervals) {
       if (typeof interval.start_seconds !== 'number' || !Number.isFinite(interval.start_seconds) || interval.start_seconds < 0
         || !positive(interval.end_seconds) || interval.end_seconds <= interval.start_seconds
-        || interval.end_seconds > selected.duration + 0.001) fail('处理时段超出当前源片。')
+        || interval.end_seconds > selected.duration + 0.001) fail('处理时段超出当前源片。start_seconds 须为有限非负数，end_seconds 须大于起点且不超过 duration_seconds。')
       for (const source of [original, selected]) {
         if (!rows(source.inspection.frames, '审看帧').some(frame => (frame.decoded_time as number) >= (interval.start_seconds as number)
           && (frame.decoded_time as number) < (interval.end_seconds as number))) {

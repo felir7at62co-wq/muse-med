@@ -85,6 +85,29 @@ test('data source caches 10 minutes only for viewers the station accepted, never
  await assert.rejects(source.boards('good',{platform:'nope'}),{code:'invalid'});
 });
 
+test('the data board\'s other reads and the two administrator writes ask the station the right way',async()=>{
+ const answers={'/api/boards/days':{days:[{date:'2026-11-28',observedAt:'x'},{date:'bad'}]},'/api/boards/period':{items:[]},'/api/works/hongguo%3A1':{work:{id:'hongguo:1'},observations:[]},
+  '/api/boards/themes':{themes:[],days:[]},'/api/collectors':[{platform:'hongguo'}],'/api/admin/settings':{intervalHours:6},'/api/collectors/hongguo/run':{started:true}};
+ const {fetch,calls}=fake(({url})=>{const body=answers[url.pathname];return body?json(body,url.pathname.endsWith('/run')?202:200):json({error:'x'},404);});
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ assert.deepEqual((await source.days('v',{platform:'hongguo',board:'热榜'})).map(day=>day.date),['2026-11-28'],'a malformed day is dropped');
+ assert.deepEqual(await source.day('v',{platform:'hongguo',board:'热榜',date:'2026-11-28'}),{items:[]});
+ assert.equal((await source.work('v',{id:'hongguo:1',board:'热榜'})).work.id,'hongguo:1');
+ assert.equal(await source.work('v',{id:'hongguo:2',board:'热榜'}),null,'unknown work is null');
+ assert.deepEqual(await source.themes('v',{platform:'qimao',windowDays:31}),{themes:[],days:[]});
+ assert.equal(calls.at(-1).url.search,'?platform=qimao&windowDays=31');
+ await assert.rejects(source.themes('v',{platform:'qimao',windowDays:91}),{code:'invalid'});
+ assert.equal((await source.collectors('v')).length,1);assert.equal((await source.settings('v')).intervalHours,6);
+ await source.saveSettings('v',{intervalHours:2},{origin:'https://muse.test'});
+ assert.equal(calls.at(-1).init.method,'PUT');assert.equal(calls.at(-1).init.headers.origin,'https://muse.test');assert.equal(calls.at(-1).init.body,'{"intervalHours":2}');
+ assert.deepEqual(await source.collect('v','hongguo',{origin:'https://muse.test'}),{started:true},'202 is accepted');
+ for(const origin of ['',undefined]){
+  await assert.rejects(source.saveSettings('v',{intervalHours:2},{origin}),{code:'invalid'},'an empty Origin is refused, as for feedback');
+  await assert.rejects(source.collect('v','hongguo',{origin}),{code:'invalid'});
+ }
+ await assert.rejects(source.saveSettings('v',{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
+});
+
 test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
  const flip={refuse:false};
  const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));

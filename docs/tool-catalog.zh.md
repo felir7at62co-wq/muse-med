@@ -4348,7 +4348,7 @@ subagent_oar 工具在为外部提供方配置的别名之间选择。本目录�
 
 ### `interrupt_agent`
 
-请求 subagent 停止当前工作。此调用不等待其停止即返回。之后可以用 send_message 继续本地 subagent 的对话。外部执行会永久停止，无法接收后续消息。它启动的 subagent 会继续运行。
+请求 subagent 停止当前工作。此调用在请求停止后即返回，不会等它真正停下：只有 wait_agent 报告变化时停止才算结算，因此下一步应调用 wait_agent。之后可以用 send_message 继续本地 subagent 的对话。外部执行会永久停止，无法接收后续消息。它启动的 subagent 会继续运行。
 
 ```json
 {

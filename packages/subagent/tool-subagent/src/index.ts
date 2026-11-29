@@ -77,6 +77,16 @@ export interface Config extends PresetSelectionConfig {
    * the current Host subagent depth setting (default `1`) at each delegation.
    */
   maxDepth?: number | 'provider-managed'
+  /**
+   * Registered tool names every child must not see, whatever composition it
+   * inherits. Each dispatch hides them in the child's own scope before its
+   * first request and records the list in the child descriptor, so a cold
+   * resume restores the same surface. Requires an in-process provider; a name
+   * that no registered tool provides fails that delegation instead of
+   * silently doing nothing. The tool layer only removes tools: prohibitions
+   * stated in free text still belong in the delegated task prompt.
+   */
+  denyTools?: string[] | undefined
 }
 
 export const Config: z<Config> = z.object({
@@ -99,6 +109,7 @@ export const Config: z<Config> = z.object({
   agentPreset: z.string().min(1),
   allowedAgentPresets: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
   maxDepth: z.union([z.natural().max(Number.MAX_SAFE_INTEGER), z.const('provider-managed' as const)]),
+  denyTools: (z.array(z.string().min(1)).min(1) as z<string[] | undefined>).default(undefined),
 })
 
 /**
@@ -159,6 +170,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // Direct apply() bypasses Schemastery's numeric constraints. A direct-apply
   // omission stays capless (the schema default only runs through the loader).
   if (config.maxDepth !== 'provider-managed') assertSubagentMaxDepth(config.maxDepth)
+  const denyTools = config.denyTools
+  if (denyTools !== undefined && (denyTools.length === 0 || denyTools.some(name => name.length === 0))) {
+    throw new Error('tool-subagent: denyTools must name at least one non-empty tool')
+  }
   const toolName = config.toolName ?? 'subagent'
 
   const modelSelectionEnabled = config.modelSelection === true
@@ -175,6 +190,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (config.agentOptions !== undefined && !subagentProvider.capabilities.agentOptions) {
       throw new Error(
         `tool-subagent: provider "${subagentProvider.name}" does not support child agentOptions`,
+      )
+    }
+    if (denyTools !== undefined && subagentProvider.prepareContinuable === undefined) {
+      throw new Error(
+        `tool-subagent: provider "${subagentProvider.name}" runs the child outside this process; `
+        + 'denyTools requires an in-process provider (spawn or fork)',
       )
     }
     if (modelSelectionEnabled && !subagentProvider.capabilities.agentOptions) {
@@ -321,6 +342,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           ...agentPreset === undefined ? {} : { agentPreset },
           ...requestedChildAgentOptions !== undefined ? { agentOptions: requestedChildAgentOptions } : {},
           ...maxDepth !== undefined ? { maxDepth } : {},
+          ...denyTools === undefined ? {} : { toolFilter: { deny: denyTools } },
         }
 
         const started = await ctx.subagents.startActivation({

@@ -130,7 +130,7 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 #### 模型看到的内容
 
-生成的 [`get_goal`、`create_goal` 和 `update_goal` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-goal)。成功结果是紧凑 JSON。修订更新追加 `goal/change`，等待追加 `goal/wait`，均不会将模型上下文加入队列。结果中的 `activation` 是实时观察值，绝不会成为回放权限依据。
+生成的 [`get_goal`、`create_goal` 和 `update_goal` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-goal)。成功结果是紧凑 JSON。修订更新追加 `goal/change`，等待追加 `goal/wait`，均不会将模型上下文加入队列。结果中的 `activation` 是实时观察值，绝不会成为回放权限依据。被拒绝的变更会说明恢复方式：`create_goal` 需要用户直接发起的轮次，已有 goal 先用 `get_goal` 读取再调用 `update_goal`；`complete` 或 `blocked` 在既没有人类轮次也不处于当前 goal 轮次时被拒绝，会提示请用户确认完成。
 
 #### Token 影响
 

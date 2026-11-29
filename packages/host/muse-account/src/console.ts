@@ -12,7 +12,7 @@ import { readMuseSession } from './session.ts'
 
 /** Fixed failures; response bodies and the account token are never retained. */
 export type MuseConsoleFailure =
-  | 'sign-in-required' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'invalid-response' | 'timeout' | 'unavailable'
+  | 'sign-in-required' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'invalid' | 'invalid-response' | 'timeout' | 'unavailable'
 
 /** Coded console failure; `reason` is the console's own sentence where it gave one. */
 export class MuseConsoleError extends Error {
@@ -44,6 +44,8 @@ const ability = z.object({
 })
 const abilitiesAnswer = z.object({
   version: z.literal(2), at: z.number(),
+  // Every amount in an ability's answer is in fen; the console states it once, here.
+  moneyUnit: z.literal('fen').optional(),
   me: z.object({ id: z.string().max(64), name: text, role: z.enum(['owner', 'admin', 'lead', 'member']) }),
   abilities: z.array(ability).max(200),
 })
@@ -157,7 +159,10 @@ export class MuseConsoleClient {
       if (!response.ok) {
         const reason = await reasonOf(response, token)
         await response.body?.cancel().catch(() => {})
-        throw new MuseConsoleError(failure(response.status) === 'unavailable' && reason === 'invalid' ? 'invalid-response' : failure(response.status), reason)
+        // A 400 the console marks `invalid` is bad parameters, not an answer it could not read: the two are told apart so a person
+        // knows whether to change what they asked for or to update Muse.
+        const code = reason === 'invalid' ? 'invalid' : failure(response.status)
+        throw new MuseConsoleError(code, reason)
       }
       if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
         await response.body?.cancel()

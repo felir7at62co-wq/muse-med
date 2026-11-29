@@ -8,7 +8,7 @@ import {DAY,RANGES,rangeOf,spendRangeOf,filtersOf} from './views.mjs';
 import {canSee,manages,accountFilter} from './access.mjs';
 import {monthQuotas} from './cycle.mjs';
 import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations} from './generations.mjs';
-import {recentNotices,groupQuotas} from './quota.mjs';
+import {SYSTEM_ACTOR,recentNotices,groupQuotas} from './quota.mjs';
 import {groupsOf} from './taskdata.mjs';
 import {changes} from './state.mjs';
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
@@ -130,7 +130,8 @@ export function recordsData(ctx,params,{limit}){
  * @returns {object} Page data.
  */
 export function quotaData(ctx){
- if(manages(ctx.scope))return adminQuotaData(ctx);
+ // An administrator who also leads a group shares that group's amount out as its lead does (owner 11-29).
+ if(manages(ctx.scope)){const data=adminQuotaData(ctx);return groupsOf(ctx).members.has(ctx.me.id)?{...data,ownGroup:leadQuotaData(ctx)}:data;}
  if(ctx.scope.role==='lead')return leadQuotaData(ctx);
  throw fail('administrator_required',403);
 }
@@ -171,7 +172,7 @@ function adminQuotaData(ctx){
   departments:[...assigned.filter(item=>item.lead===lead).map(item=>({id:item.department,name:departmentName.get(item.department)??item.department,source:'department'})),
    ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
  const month=[...spend.values()];
- const history=changes(ctx.state,{kinds:['quota','quota-group','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor,text:changeText(item,ctx.names,departmentName)}));
+ const history=changes(ctx.state,{kinds:['quota','quota-group','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor===SYSTEM_ACTOR?null:item.actor,text:changeText(item,ctx.names,departmentName)}));
  return {view:'admin',month:{totalFen:month.reduce((sum,item)=>sum+item.totalFen,0),unpriced:month.reduce((sum,item)=>sum+item.unpriced,0)},
   poolsFen:groups.reduce((sum,group)=>sum+(group.poolFen??0),0),groups,others,
   counts:{near:everyone.filter(row=>row.kind==='near').length,stop:everyone.filter(row=>row.kind==='stop').length,unset:everyone.filter(row=>row.kind==='unset').length},
@@ -195,6 +196,7 @@ function leadQuotaData(ctx){
 
 function changeText(item,names,departmentName){
  const amount=value=>value?.fen===undefined||value?.fen===null?'不限':'¥'+(value.fen/100).toLocaleString('en-US');
+ if(item.kind==='quota'&&item.actor===SYSTEM_ACTOR&&item.before?.group&&!item.after)return `${names.nameOf(item.subject)} 换了组，${names.nameOf(item.before.group)}组分的 ${amount(item.before)} 退回原组`;
  if(item.kind==='quota')return `${names.nameOf(item.subject)} 的本月生成额度：${amount(item.before)} → ${amount(item.after)}${item.after?.group?'（'+names.nameOf(item.after.group)+'组）':''}`;
  if(item.kind==='quota-group')return `${names.nameOf(item.subject)}组的本月额度：${amount(item.before)} → ${amount(item.after)}`;
  if(item.kind==='quota-department')return `部门「${departmentName.get(item.subject)??item.subject}」每人额度：${amount(item.before)} → ${amount(item.after)}`;

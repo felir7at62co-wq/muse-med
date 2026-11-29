@@ -203,8 +203,8 @@ interface ToolArgsMap {
     revised_path?: string;
     /** snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。 */
     source_paths?: string[];
-    /** release可选：只释放本会话交付的基线，其他会话的基线保留。 */
-    current_session_only?: boolean;
+    /** release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。 */
+    all_sessions?: boolean;
     /** 完整候选正文，按交付顺序；delivery是实际待交付文件；measure与source_paths覆盖相同范围。 */
     candidate_paths?: string[];
     /** 仅measure：本轮明确对照的增长百分比上限。参考区间不是修字配额，不为凑数字删必要情节或添复述；以用户篇幅要求和实际统计口径为准。未提供则标明未设置，不推断目标。 */

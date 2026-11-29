@@ -7,7 +7,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { assertNever, deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolNotFoundError, ToolOutputError } from './contracts.ts'
+import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolNotFoundError, ToolOutputError, similarToolNames } from './contracts.ts'
 import { APPROVAL_CANCELLED, APPROVAL_ERROR_NAME, APPROVAL_REJECTED, APPROVAL_UNAVAILABLE, type ApprovalErrorCode } from './error-codes.ts'
 import { validateJsonSchemaValue } from './json-schema.ts'
 import type { ToolsService } from './index.ts'
@@ -82,6 +82,19 @@ export class ToolExecutionPipeline {
   ): ToolDefinition | undefined {
     const tool = this.get(name, scope, toolSet)
     return tool !== undefined && this.source.reject?.(name, nested) === undefined ? tool : undefined
+  }
+
+  /**
+   * Build the failure for a name that resolved to no definition, naming the
+   * calling agent's own visible tools that resemble it.
+   * @param name - the unknown tool name.
+   * @param scope - the calling agent whose visibility supplies suggestions.
+   * @param toolSet - the step admission that fixed visibility, when one exists.
+   * @returns the routable failure, with similar names when any are visible.
+   */
+  private unknownTool(name: string, scope: ScopeKey | undefined, toolSet: ResolvedToolSet | undefined): ToolNotFoundError {
+    const visible = this.tools.definitions(scope, toolSet).map(tool => tool.name)
+    return new ToolNotFoundError(name, undefined, similarToolNames(name, visible))
   }
 
   /** Original tool-body projections retained until the corresponding final result settles. */
@@ -282,7 +295,7 @@ export class ToolExecutionPipeline {
     exec.signal = signal
     try {
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-      if (!tool) throw new ToolNotFoundError(exec.name)
+      if (!tool) throw this.unknownTool(exec.name, exec.agent, exec.toolSet)
       state.bodyInvoked = true
       const body = this.bodyMetadata.get(exec)
       if (body !== undefined) { body.calls += 1; delete body.meta }
@@ -540,7 +553,7 @@ export class ToolExecutionPipeline {
         throw new TypeError('tools/post-execute cannot replace the value of a failed result')
       }
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-      if (tool === undefined) throw new ToolNotFoundError(exec.name)
+      if (tool === undefined) throw this.unknownTool(exec.name, exec.agent, exec.toolSet)
       const replaced = this.createSuccessResult(exec, tool, decision.value)
       return this.markCanonical(exec, {
         ...replaced,
@@ -609,7 +622,7 @@ export class ToolExecutionPipeline {
       })
     }
     const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-    if (tool === undefined) throw new ToolNotFoundError(exec.name)
+    if (tool === undefined) throw this.unknownTool(exec.name, exec.agent, exec.toolSet)
     const normalized = this.createSuccessResult(exec, tool, result.value)
     return this.markCanonical(exec, {
       ...normalized,

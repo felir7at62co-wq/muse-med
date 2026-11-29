@@ -524,6 +524,9 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     expect(Object.keys(props)).toEqual(['agent'])
     expect(schemas[0]!.description).toContain('stop its current work')
     expect(schemas[0]!.description).toContain('send_message')
+    // The stop is only requested here; the description must not read as settled.
+    expect(schemas[0]!.description).toContain('not after the subagent stops')
+    expect(schemas[0]!.description).toContain('call wait_agent next')
   })
 
   it('interrupts a running direct child with the parent cause, parking its queue', async () => {
@@ -553,7 +556,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     const result = await callTool(ctx, 'interrupt_agent', { agent: started.name }, parent)
 
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('interrupt requested for agent agent-1')
+    expect(text(result)).toBe('interrupt requested for agent agent-1; the stop is not settled yet. Call wait_agent next.')
     expect(cancelSpy).toHaveBeenCalledExactlyOnceWith({ kind: 'parent' }, { keepInbox: true })
     releaseFirst.resolve(undefined)
     await child.whenIdle()
@@ -680,7 +683,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
 
     const settled = await callTool(ctx, 'interrupt_agent', { agent: started.childId }, parent)
     expect(settled.isError).toBe(false)
-    expect(text(settled)).toBe(`interrupt requested for agent ${started.childId}`)
+    expect(text(settled)).toBe(`interrupt requested for agent ${started.childId}; the stop is not settled yet. Call wait_agent next.`)
     const unknown = await callTool(ctx, 'interrupt_agent', { agent: 'no-such-agent' }, parent)
     expect(unknown.isError).toBe(false)
     // No cold resume: the settled target never rematerialized.

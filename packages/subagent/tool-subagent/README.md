@@ -52,6 +52,7 @@ Load the subagent service, an in-process or remote backend, and this tool; then 
 | `agentPreset` | — | Default independent child preset id; requires in-process spawn |
 | `allowedAgentPresets` | — | Non-empty preset-id allowlist exposed as the model's optional `agent_preset` enum; must include `agentPreset` when both are set |
 | `maxDepth` | Host setting (`1`) | Absolute delegation-depth cap (`0` forbids delegation); `'provider-managed'` sends no cap to an out-of-process provider |
+| `denyTools` | — | Non-empty registered tool names every child cannot see; applied to the child's own scope and recorded in its descriptor. Requires an in-process provider |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-subagent) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -62,6 +63,8 @@ The optional `name` argument names the child, unique among the caller's children
 For every backend, the runtime automatically delivers the completion notice if the calling Agent is still online when the child finishes. The notice includes the final answer unless the child sent that Agent a message just before finishing. Local Spawn and Fork children can also send messages, accept more work through `send_message` while active, or resume after settling. Codex, Claude Code, ACP, and DSH SDK backends do not accept follow-up messages.
 
 `maxDepth` caps recursion (`0` forbids delegation); omission reads the current Host `subagent.maxDepth` setting, initially `1`, at each delegation. A numeric depth requires a provider with the `depthLimit` capability; `'provider-managed'` leaves the budget to an out-of-process provider. The tool stays visible at the cap; each attempted start checks the calling agent's current depth and rejects with an errored result.
+
+Set `denyTools` to remove registered tools from every child, whatever composition it inherits. Each dispatch hides the names in the child's own scope before its first request and records the list in the child descriptor, so a cold resume restores the same surface. The option requires an in-process provider, and a name that no registered tool provides fails that delegation instead of silently doing nothing. The tool layer only removes the tools themselves: a prohibition stated in free text still belongs in the delegated task prompt.
 
 <a id="selecting-a-child-preset"></a>
 ### Selecting a child preset

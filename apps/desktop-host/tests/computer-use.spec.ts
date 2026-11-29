@@ -583,13 +583,13 @@ it('physical Escape cancels an in-flight action, hides the frame and refuses aut
   await started.promise
   input.state = { available: true, epoch: 1, escapeEpoch: 1, idleMs: 0 }
   for (const listener of input.listeners) listener()
-  expect(JSON.stringify(await run)).toContain('COMPUTER_USE_ENDED')
+  expect(JSON.stringify(await run)).toContain('COMPUTER_USE_ESCAPED')
   expect(canceled).toBe(true)
   expect(input.states.at(-1)).toBe('idle')
   input.state.idleMs = 10_000
   const retry = await executeModelToolFixture(ctx, { name: computerTool('list_windows'), arguments: {}, agent,
     callId: ToolCallId('escape-retry'), signal: new AbortController().signal })
-  expect(JSON.stringify(retry)).toContain('COMPUTER_USE_ENDED')
+  expect(JSON.stringify(retry)).toContain('COMPUTER_USE_ESCAPED')
   expect(input.states.at(-1)).toBe('idle')
 })
 

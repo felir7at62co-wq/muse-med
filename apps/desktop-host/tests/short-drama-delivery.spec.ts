@@ -486,6 +486,17 @@ it('rejects handwritten FFmpeg outputs in formal export locations but leaves sou
   await expect(validateShortDramaDelivery([generic], signal, undefined, verifiedContent)).resolves.toBeUndefined()
 })
 
+it('names the formal delivery locations when an assembled file cannot be delivered', async () => {
+  const f = await fixture(), scratch = join(f.project, 'exports', 'manual.mp4')
+  await writeFile(scratch, 'agent-ffmpeg-output')
+  const failure = await validateShortDramaDelivery([scratch], signal, undefined, verifiedContent)
+    .catch((error: unknown) => error)
+  if (!(failure instanceof Error)) throw new Error('Expected the delivery check to refuse the scratch file')
+  for (const term of ['short_drama_delivery_unstaged', 'exports/', 'export/', 'final/', '01_可交付视频/', '00-交付上传/', 'stage_delivery']) {
+    expect(failure.message).toContain(term)
+  }
+})
+
 it('scopes registered native outputs without applying episode rules to arbitrary videos elsewhere', async () => {
   const f = await fixture(), output = join(f.root, 'current-native-output.mp4')
   await writeFile(output, 'native-output')

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
@@ -16,19 +16,35 @@ const runnerPrivatePnpmDestination = /^\$\{\{ runner\.temp \}\}\/setup-pnpm-\$\{
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
 
 describe('CI workflow', () => {
-  it.each([['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers'],
-    ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking']])(
-    'checks browser poll cancellation after the Host build in %s', (file, jobName, command) => {
-      const job = workflowJob(loadWorkflow(`.github/workflows/${file}`), jobName)
-      if (!Array.isArray(job.steps)) throw new TypeError('Update cancellation checks require workflow steps')
-      const steps = job.steps.filter(isRecord)
-      const check = steps.findIndex(step => step.name === 'Verify browser poll cancellation during update')
-      const build = steps.findIndex(step => step.run === command)
-      expect(build).toBeGreaterThanOrEqual(0)
-      expect(check).toBeGreaterThan(build)
-      expect(steps[check]).not.toHaveProperty('continue-on-error')
-      expect(steps[check]?.run).toBe('node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test third_party/plugins/ds-bot/test/browser-channel.test.js third_party/plugins/ds-bot/test/update-drain.test.js')
-    })
+  const botTest = (name: string): string => `third_party/plugins/ds-bot/test/${name}.test.js`
+  const botTests = (...names: string[]): string =>
+    `node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test ${names.map(botTest).join(' ')}`
+  const botInstall = 'npm ci --prefix third_party/plugins/ds-bot --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund'
+  it.each([
+    ['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers',
+      "Verify browser poll cancellation during update and the Bot panel's file and terminal tabs",
+      botTests('browser-channel', 'file-tabs', 'work-file', 'terminal-tabs'), { DSH_HARNESS: '${{ github.workspace }}' }, botInstall],
+    ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking',
+      'Verify browser poll cancellation during update', botTests('browser-channel'), undefined, undefined],
+  ])('checks browser poll cancellation after the Host build in %s', (file, jobName, command, name, run, env, install) => {
+    const job = workflowJob(loadWorkflow(`.github/workflows/${file}`), jobName)
+    if (!Array.isArray(job.steps)) throw new TypeError('Update cancellation checks require workflow steps')
+    const steps = job.steps.filter(isRecord)
+    const check = steps.findIndex(step => step.name === name)
+    const build = steps.findIndex(step => step.run === command)
+    expect(build).toBeGreaterThanOrEqual(0)
+    expect(check).toBeGreaterThan(build)
+    expect(steps[check]).not.toHaveProperty('continue-on-error')
+    expect(steps[check]?.run).toBe(run)
+    expect(steps[check]?.env).toEqual(env)
+    // The Bot runtime's own dependencies install after the gates and before the tests that load it.
+    const installed = steps.findIndex(step => step.run === botInstall)
+    if (install === undefined) expect(installed).toBe(-1)
+    else {
+      expect(installed).toBeGreaterThan(build)
+      expect(installed).toBeLessThan(check)
+    }
+  })
 
   it.each([
     ['ci.yml', 'node-24-lint', 'ubuntu-24.04', 'dsh-ubuntu-24-04-16core'],
@@ -125,22 +141,15 @@ describe('CI workflow', () => {
     expect(steps.indexOf(steps.find(step => step.name === 'Check 剧壳 import') ?? {})).toBeGreaterThan(gatewayInstall)
   })
 
-  it('names only test files that exist in every Muse packaging node --test step', () => {
-    const build = workflowJob(loadWorkflow('.github/workflows/muse-desktop.yml'), 'build')
-    if (!Array.isArray(build.steps)) throw new TypeError('Muse packaging must define steps')
-    // FIXME: these two Bot tests were removed on 2026-11-19 while the step still names them; the Bot line restores or drops them.
-    const knownMissing = new Set(['third_party/plugins/ds-bot/test/muse-host.test.js', 'third_party/plugins/ds-bot/test/muse-host-adoption.test.js'])
-    const named: string[] = []
-    for (const step of build.steps.filter(isRecord)) {
-      for (const line of String(step.run ?? '').split('\n')) {
-        const words = line.trim().split(/\s+/u)
-        const test = words.indexOf('--test')
-        if (words[0] !== 'node' || test < 0) continue
-        named.push(...words.slice(test + 1).filter(word => word.length > 0 && !word.startsWith('-')))
-      }
-    }
-    expect(named).toContain('services/muse-accounts/shell-import.test.mjs')
-    expect(named.filter(path => !knownMissing.has(path) && !existsSync(resolve(root, path)))).toEqual([])
+  // node's test runner runs nothing for a named path that matches no file, and the step passes.
+  it('names only test files that exist in every workflow node --test step', () => {
+    const named = workflowTestPaths()
+    // The reader finds commands on their own line, in folded scalars, after `docker run` and under a working directory.
+    expect(named.map(entry => entry.path)).toEqual(expect.arrayContaining([
+      'services/muse-accounts/shell-import.test.mjs', 'third_party/plugins/ds-bot/test/browser-channel.test.js',
+      'third_party/plugins/muse-hongguo-download/tests/tasks.test.js', 'native/system/test/flock.test.js',
+    ]))
+    expect(named.filter(entry => !entry.found).map(entry => `${entry.workflow} ${entry.path}`)).toEqual([])
   })
 
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {
@@ -2047,6 +2056,54 @@ function workflowEvent(workflow: Record<string, unknown>, event: string): Record
     throw new TypeError(`workflow must define the ${event} event`)
   }
   return workflow.on[event]
+}
+
+// Options after `--test` that take the next word as their value when written without `=`.
+const NODE_VALUE_OPTIONS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file',
+  '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern', '--test-shard', '--test-concurrency', '--test-timeout'])
+
+/**
+ * Read the paths every workflow's `node --test` commands name, resolved from the step's working
+ * directory. A word holding a shell or workflow expression (`$`) cannot be resolved and is left
+ * out; a glob counts as found when it matches a file.
+ * @returns each named path, relative to the repository, with its workflow file and whether it exists.
+ */
+function workflowTestPaths(): { readonly workflow: string; readonly path: string; readonly found: boolean }[] {
+  const directory = (value: unknown): string | undefined => {
+    const run = isRecord(value) && isRecord(value.run) ? value.run['working-directory'] : undefined
+    return typeof run === 'string' ? run : undefined
+  }
+  const named: { workflow: string; path: string; found: boolean }[] = []
+  for (const file of readdirSync(resolve(root, '.github/workflows')).filter(name => /\.ya?ml$/u.test(name)).sort()) {
+    const workflow = loadWorkflow(`.github/workflows/${file}`)
+    for (const job of Object.values(isRecord(workflow.jobs) ? workflow.jobs : {})) {
+      if (!isRecord(job) || !Array.isArray(job.steps)) continue
+      for (const step of job.steps.filter(isRecord)) {
+        const stepDirectory = typeof step['working-directory'] === 'string' ? step['working-directory'] : undefined
+        const cwd = resolve(root, stepDirectory ?? directory(job.defaults) ?? directory(workflow.defaults) ?? '.')
+        // A line a shell continues (`\` in bash, a backtick in PowerShell) is one command with the next.
+        for (const line of String(step.run ?? '').replace(/[\\`]\r?\n/gu, ' ').split('\n')) {
+          const words = line.trim().split(/\s+/u)
+          for (let at = words.indexOf('node'); at >= 0; at = words.indexOf('node', at + 1)) {
+            let word = at + 1
+            while (word < words.length && words[word] !== '--test' && !/^(\|\||&&|\||;)$/u.test(words[word] ?? '')) word += 1
+            if (words[word] !== '--test') continue
+            for (word += 1; word < words.length && !/^(\|\||&&|\||;|\d*>|<)/u.test(words[word] ?? ''); word += 1) {
+              const value = (words[word] ?? '').replace(/^(['"])(.*)\1$/u, '$2')
+              if (value.startsWith('-')) {
+                if (NODE_VALUE_OPTIONS.has(value)) word += 1
+                continue
+              }
+              if (value === '' || value.includes('$')) continue
+              const found = /[*?[]/u.test(value) ? globSync(value, { cwd }).length > 0 : existsSync(resolve(cwd, value))
+              named.push({ workflow: file, path: relative(root, resolve(cwd, value)).split('\\').join('/'), found })
+            }
+          }
+        }
+      }
+    }
+  }
+  return named
 }
 
 function workflowJob(workflow: Record<string, unknown>, job: string): Record<string, unknown> {

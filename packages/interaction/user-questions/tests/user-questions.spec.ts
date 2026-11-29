@@ -62,7 +62,13 @@ describe('UserQuestionService', () => {
     await ctx.plugin(UserQuestionService)
 
     await expect(ctx.userQuestions.ask({ questions: [{ id: 'confirm', question: 'Proceed?' }] }))
-      .rejects.toMatchObject({ name: 'UserQuestionError', code: 'NO_PROVIDER' })
+      .rejects.toMatchObject({
+        name: 'UserQuestionError',
+        code: 'NO_PROVIDER',
+        // The model must learn why the card cannot be answered and what to do instead.
+        message: 'no connected client is showing this session, so a question card cannot be answered; '
+          + 'ask the question in your reply instead, or in a Bot conversation use ask_user',
+      })
   })
 
   it('registers providers with HMR-safe disposal', async () => {

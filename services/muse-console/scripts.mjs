@@ -253,6 +253,8 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // Who is working on a drama: one person at a time for every script of it (owner 11-29: 一个本就是一个本), keyed by
  // `claimKeyOf`. Claims an earlier build kept on each script row move to their drama once.
  db.exec('CREATE TABLE IF NOT EXISTS script_claims(drama TEXT PRIMARY KEY,account TEXT NOT NULL,claimed_at INTEGER NOT NULL)');
+ // A drama nobody holds: when it was last given up (its 30 days count from then) and whether it is archived.
+ db.exec('CREATE TABLE IF NOT EXISTS script_dramas(drama TEXT PRIMARY KEY,free_since INTEGER,archived_at INTEGER,archived_by TEXT)');
  if(have.has('claim_account')){
   const move=db.prepare('INSERT OR IGNORE INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)');
   for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all())move.run(claimKeyOf(db,row.id),row.claim_account,row.claim_at??0);
@@ -417,6 +419,67 @@ const refuseOthers=(claim,account,force)=>{if(claim&&claim.account!==account&&!f
  */
 export function assertClaimedByMe(db,id,account,{force=false}={}){return refuseOthers(claimOfScript(db,id),account,force);}
 const scriptExists=(db,id)=>{if(!db.prepare('SELECT 1 FROM scripts WHERE id=?').get(id))throw Object.assign(Error('script_not_found'),{status:404});};
+/** Days a drama nobody claims stays in the library's list before it is archived (owner 11-29). */
+export const ARCHIVE_DAYS=30;
+const dramaRow=(db,key)=>key?db.prepare('SELECT free_since,archived_at,archived_by FROM script_dramas WHERE drama=?').get(key)??null:null;
+const markFree=(db,key,now)=>db.prepare('INSERT INTO script_dramas(drama,free_since) VALUES(?,?) ON CONFLICT(drama) DO UPDATE SET free_since=excluded.free_since').run(key,now);
+const archivedFail=()=>Object.assign(Error('archived'),{status:409});
+/**
+ * Whether a script's drama is archived.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @returns {{at:number,by:string}|null} When and by whom (`system` for the 30-day rule), or null.
+ */
+export function archiveOfScript(db,id){const row=dramaRow(db,claimKeyOf(db,id));return row?.archived_at?{at:row.archived_at,by:row.archived_by}:null;}
+/**
+ * Archive a drama nobody holds: it leaves the library's list but stays searchable. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,actor:string,now:number}} input Any script of the drama, who archives it and the time.
+ * @returns {{changed:boolean}} Whether it was not archived before.
+ */
+export function archiveDrama(db,{id,actor,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id),claim=claimAt(db,key);
+ if(claim)throw claimFail('claimed',claim);
+ if(dramaRow(db,key)?.archived_at)return {changed:false};
+ db.prepare('INSERT INTO script_dramas(drama,archived_at,archived_by) VALUES(?,?,?) ON CONFLICT(drama) DO UPDATE SET archived_at=excluded.archived_at,archived_by=excluded.archived_by').run(key,now,actor);
+ return {changed:true};
+}
+/**
+ * Bring an archived drama back; its 30 days start again. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,now:number}} input Any script of the drama and the time.
+ * @returns {{changed:boolean}} Whether it was archived.
+ */
+export function restoreDrama(db,{id,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id);
+ if(!dramaRow(db,key)?.archived_at)return {changed:false};
+ db.prepare('UPDATE script_dramas SET archived_at=NULL,archived_by=NULL,free_since=? WHERE drama=?').run(now,key);
+ return {changed:true};
+}
+/**
+ * Archive every drama nobody has held for `days`: counted from its first script entering the library, or from the
+ * last time it was given up or restored, whichever is later.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{now:number,days?:number}} input The time and the days (default `ARCHIVE_DAYS`).
+ * @returns {number} How many dramas were archived.
+ */
+export function archiveStale(db,{now,days=ARCHIVE_DAYS}){
+ const chain=new Map(db.prepare('SELECT id,parent_id,drama_key,created_at FROM scripts').all().map(row=>[row.id,row]));
+ const entered=new Map();
+ for(const row of chain.values()){const key=rootKey(id=>chain.get(id),row.id);entered.set(key,Math.min(entered.get(key)??Infinity,row.created_at));}
+ const held=new Set(db.prepare('SELECT drama FROM script_claims').all().map(row=>row.drama));
+ const states=new Map(db.prepare('SELECT drama,free_since,archived_at FROM script_dramas').all().map(row=>[row.drama,row]));
+ const archive=db.prepare("INSERT INTO script_dramas(drama,archived_at,archived_by) VALUES(?,?,'system') ON CONFLICT(drama) DO UPDATE SET archived_at=excluded.archived_at,archived_by=excluded.archived_by");
+ let count=0;
+ for(const [key,at] of entered){
+  const state=states.get(key);
+  if(held.has(key)||state?.archived_at||now-Math.max(at,state?.free_since??0)<days*86_400_000)continue;
+  archive.run(key,now);count++;
+ }
+ return count;
+}
 /**
  * Claim a script's drama for the person who will work on it; one person at a time.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
@@ -427,21 +490,24 @@ export function claimScript(db,{id,account,now}){
  scriptExists(db,id);
  const key=claimKeyOf(db,id),claim=refuseOthers(claimAt(db,key),account,false);
  if(claim)return {changed:false,claim};
+ // An archived drama is restored by a lead, an administrator or the owner before anyone takes it.
+ if(dramaRow(db,key)?.archived_at)throw archivedFail();
  db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);
  return {changed:true,claim:{account,at:now}};
 }
 /**
  * Give a drama up, or take it away from the person who had it.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{id:number,account:string,force?:boolean}} input Any script of the drama and who is releasing; `force` releases someone else's claim.
+ * @param {{id:number,account:string,now:number,force?:boolean}} input Any script of the drama, who is releasing and the time (its 30 days start again); `force` releases someone else's claim.
  * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim before, null when there was none.
  */
-export function releaseClaim(db,{id,account,force=false}){
+export function releaseClaim(db,{id,account,now,force=false}){
  scriptExists(db,id);
  const key=claimKeyOf(db,id),claim=claimAt(db,key);
  if(!claim)return {changed:false,claim:null};
  refuseOthers(claim,account,force);
  db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);
+ markFree(db,key,now);
  return {changed:true,claim};
 }
 /**
@@ -453,25 +519,30 @@ export function releaseClaim(db,{id,account,force=false}){
 export function assignClaim(db,{id,to,now}){
  scriptExists(db,id);
  const key=claimKeyOf(db,id),claim=claimAt(db,key);
- if(to===null){if(!claim)return {changed:false,claim:null};db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);return {changed:true,claim:null};}
+ if(to===null){if(!claim)return {changed:false,claim:null};db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);markFree(db,key,now);return {changed:true,claim:null};}
+ if(!claim&&dramaRow(db,key)?.archived_at)throw archivedFail();
  if(claim?.account===to)return {changed:false,claim};
  db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?) ON CONFLICT(drama) DO UPDATE SET account=excluded.account,claimed_at=excluded.claimed_at').run(key,to,now);
  return {changed:true,claim:{account:to,at:now}};
 }
 
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
  const claims=new Map(db.prepare('SELECT drama,account,claimed_at FROM script_claims').all().map(row=>[row.drama,{account:row.account,at:row.claimed_at}]));
  const claimOfRow=id=>claims.get(rootKey(key=>chain.get(key),id))??null;
+ // Archived dramas leave the list; a search finds them, and `archived: 'only'` lists just them.
+ const shelved=new Set(db.prepare('SELECT drama FROM script_dramas WHERE archived_at IS NOT NULL').all().map(row=>row.drama));
+ const archivedRow=id=>shelved.has(rootKey(key=>chain.get(key),id));
  const clauses=[],params=[];
  const states=new Set([status].flat().filter(Boolean));
  if(mine){clauses.push('(id IN (SELECT script_id FROM script_origin WHERE made_by_account=?) OR id IN (SELECT script_id FROM script_versions WHERE account=?))');params.push(mine,mine);}
  if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\')");params.push(like,like);}
  const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
-  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
-  .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null));
+  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null)
+   &&(archived==='only'?row.archived:!row.archived||!!q||all));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>(b.kind==='shell')-(a.kind==='shell')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
@@ -510,7 +581,7 @@ export function getScript(db,id){
   ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
  const {origin:originRecord,lineage}=originRecordOf(db,script.id);
- return {script:{...script,state:stateOf(script),claim:claimOfScript(db,script.id),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
+ return {script:{...script,state:stateOf(script),claim:claimOfScript(db,script.id),archived:archiveOfScript(db,script.id),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
 }
 
 /**
@@ -608,7 +679,7 @@ const handInFail=code=>Object.assign(Error(code),{status:400});
  * @param {{body:object,account:string,accountName:string,group:string|null,canEditAny:boolean,now:number}} input Parsed JSON body and the caller.
  * @returns {{id:number,version:number,created:boolean,kind:string,parent:{scriptId:number,version:number,inferred:boolean}|null}} What was stored.
  */
-export function handIn(db,{body,account,accountName,group,canEditAny,now}){
+export function handIn(db,{body,account,accountName,group,canEditAny,now,members=new Set()}){
  if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
  // A hand-in is a draft unless it says otherwise: 定稿 is a person's confirmed act (owner 11-29), and a final script takes no more versions.
  const {title,kind,status='checking',scope='whole',drama,parent,bot,episodes,scriptId}=body;
@@ -629,9 +700,10 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
   target=db.prepare('SELECT s.id,s.script_key,s.kind,s.status,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
   if(target.status==='final')throw Object.assign(Error('final_locked'),{status:409});
-  const claim=assertClaimedByMe(db,target.id,account,{force:!!canEditAny});
-  // Its maker, or whoever claimed its drama, hands in its versions.
-  if(!canEditAny&&target.made_by_account!==account&&claim?.account!==account)throw Object.assign(Error('not_your_script'),{status:403});
+  // Owner 11-29: its claimant, the claimant's lead, administrators and the owner write; an unclaimed script is claimed first.
+  const claim=claimOfScript(db,target.id);
+  if(!canEditAny&&!claim)throw Object.assign(Error('claim_first'),{status:409});
+  if(!canEditAny&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);
  }
  let from=null;
  if(parent!==undefined&&parent!==null){
@@ -644,7 +716,9 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
  }
  // A new script joins the drama of the script it is made from, else the drama of its own title; nobody else starts
  // work on a drama someone claimed.
- if(!target)refuseOthers(from?claimOfScript(db,from.scriptId):claimAt(db,dramaKey(title)?'drama:'+dramaKey(title):null),account,!!canEditAny);
+ const dramaOfNew=target?null:from?claimKeyOf(db,from.scriptId):dramaKey(title)?'drama:'+dramaKey(title):null;
+ if(!target)refuseOthers(claimAt(db,dramaOfNew),account,!!canEditAny||members.has(claimAt(db,dramaOfNew)?.account));
+ if(!target&&!canEditAny&&dramaRow(db,dramaOfNew)?.archived_at)throw archivedFail();
  const scriptKey=target?.script_key??'muse:'+randomUUID();
  const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,submittedAt:now,source:'muse',sourceRef:bot??null});
  // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
@@ -653,7 +727,11 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now}){
  // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
  setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
   made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
- return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from};
+ // Whoever starts a script holds its drama when nobody does (owner 11-29: one person works on a drama). A transcription
+ // only brings a drama into the library for people to choose, so it holds nothing.
+ let claimed=false;
+ if(!target&&kind!=='transcribe'){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);claimed=true;}}
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed};
 }
 
 /** Longest episode text that can be edited on the web, in characters. */

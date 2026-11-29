@@ -4,7 +4,7 @@
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
 // plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { CUT_TOOL, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
 
 export { CUT_TOOL }
@@ -76,7 +76,15 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
           pending.delete(cut.episode)
           const answer = await post('api/muse-cut/save', sessionBody({ cut: wireCut(next), base: known.get(cut.episode) }))
           if (answer.conflict === true) { pending.delete(cut.episode); takeNewer(cut.episode, answer) } else if (answer.error !== undefined) note(t('The cut could not be saved: {reason}', { reason: answer.error }))
-          else if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+          else {
+            if (typeof answer.revision === 'number') known.set(cut.episode, answer.revision)
+            // A segment whose video the host could not measure is still saved; the card says which one, and why, instead of failing.
+            const unmeasured = Array.isArray(answer.unmeasured) ? answer.unmeasured : []
+            if (unmeasured.length > 0) {
+              const [first] = unmeasured
+              note(t('The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}', { name: pathOfVideo(first?.src ?? ''), reason: first?.reason ?? '' }))
+            }
+          }
         }
       } finally { saving.delete(cut.episode) }
     })()
@@ -106,6 +114,11 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
         exports[cut.episode] = answer.needsDraftsRoot === true
           ? { status: 'failed', kind, message: t('Choose the 剪映 draft folder first: ask Muse to set it') }
           : exportState(kind, answer, failed)
+        show()
+      }).catch((error) => {
+        // A request that never came back is a failed export too: the card must stop saying it is exporting and say why, or the button
+        // stays grey until the page is reloaded.
+        exports[cut.episode] = exportFailure(kind, error, failed)
         show()
       })
     },

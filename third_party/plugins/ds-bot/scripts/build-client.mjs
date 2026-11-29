@@ -42,6 +42,10 @@ export async function bundleClient() {
     treeShaking: false,
     // Readable for debugging in the browser: no minification, and Chinese text stays text.
     charset: 'utf8',
+    // Ignore a tsconfig.json above the plugin: its `strict`/`alwaysStrict` makes esbuild
+    // emit a top-level "use strict" into the CJS wrapper, so the same sources would build
+    // a different client.js depending on where the checkout sits.
+    tsconfigRaw: '{}',
     write: false,
     logLevel: 'silent',
   })
@@ -74,6 +78,10 @@ export async function bundleOffice() {
     platform: 'node',
     target: 'es2022',
     preserveSymlinks: true,
+    // Ignore a tsconfig.json above the plugin: its `strict`/`alwaysStrict` makes esbuild
+    // emit its own "use strict" directives, so the same sources would build a different
+    // office.js depending on where the checkout sits.
+    tsconfigRaw: '{}',
     charset: 'utf8',
     write: false,
     logLevel: 'silent',

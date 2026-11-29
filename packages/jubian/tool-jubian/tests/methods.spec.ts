@@ -2005,7 +2005,8 @@ describe('jubian_storyboard', () => {
     onTestFinished(() => { read.mockRestore() })
     expect(await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
       storyboards: [{ idempotency_key: 'unread-ledger', body: createBody }] })).toMatchObject({
-      returned: 0, errors: 1, results: [{ status: 'error', outcome: 'reconcile_required', error: 'Storyboard creation failed' }],
+      returned: 0, errors: 1, results: [{ status: 'error', outcome: 'unknown', record_id: null, response_sha256: null,
+        ledger_error: 'ledger service disconnected', error: 'Storyboard creation failed' }],
     })
     expect(calls).toEqual([])
   })
@@ -2042,9 +2043,37 @@ describe('jubian_storyboard', () => {
       storyboards: [{ idempotency_key: 'file-create', body_path: bodyPath },
         { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] })
     expect(result).toMatchObject({ total: 2, returned: 1, errors: 1,
-      results: [expect.objectContaining({ status: 'returned' }), expect.objectContaining({ status: 'error', outcome: 'reconcile_required' })] })
+      results: [expect.objectContaining({ status: 'returned' }),
+        expect.objectContaining({ status: 'error', outcome: 'not_sent', record_id: null })] })
     expect(calls).toHaveLength(1)
     expect(calls[0]?.body).toMatchObject({ ...createBody, isGenerate: 0 })
+  })
+
+  it('reports each failed batch item from its ledger intent', async () => {
+    const card = { ...createBody, storyboardName: 'EP09-P2', sortOrder: 1 }
+    const created = { id: 77, scriptId: 2708, episodeId: 9, storyboardName: card.storyboardName, sortOrder: 1,
+      modelConfig: JSON.stringify(card.modelConfig) }
+    const { client, calls } = stubClient(({ method, path }) => {
+      if (method === 'POST') return new Response(JSON.stringify({ code: 401, msg: 'provider detail text' }), { status: 200 })
+      if (path.includes('/list?')) return { rows: [created], total: 1 }
+      return { ...created, isGenerate: 1, storyboardMaterialList: [] }
+    })
+    const begin = vi.spyOn(ledger, 'beginChecked').mockRejectedValueOnce(new Error('Ledger unavailable'))
+    onTestFinished(() => { begin.mockRestore() })
+    const result = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'never-sent', body: createBody }, { idempotency_key: 'timed-out', body: card }] },
+    { storyboardBatch: { concurrency: 1, maxItems: 10 } })
+    const [unsent, submitted] = result.results as Record<string, unknown>[]
+    expect(unsent).toMatchObject({ index: 0, idempotency_key: 'never-sent', status: 'error',
+      outcome: 'not_sent', record_id: null, response_sha256: null, error: 'Ledger unavailable' })
+    const record = await ledger.find('timed-out')
+    expect(record).toMatchObject({ outcome: 'unknown' })
+    expect(String(record?.response_sha256)).toMatch(/^sha256:/u)
+    expect(submitted).toMatchObject({ index: 1, idempotency_key: 'timed-out', status: 'error',
+      outcome: 'unknown', record_id: record?.record_id, response_sha256: record?.response_sha256 })
+    expect(result).toMatchObject({ total: 2, returned: 0, errors: 2 })
+    expect(JSON.stringify(result.results)).not.toContain('provider detail text')
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })
 
   it.each(['{', 'null', '[]'])('refuses unreadable creation body files %s', async (contents) => {
@@ -2177,6 +2206,31 @@ describe('jubian_storyboard', () => {
     const result = await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953 })
     expect(calls[0]!.path.endsWith('/aigc/storyboard/916953')).toBe(true)
     expect((result.storyboard as { content_duration_ms: number }).content_duration_ms).toBe(7000)
+  })
+
+  it('reports an absent card instead of a contract refusal', async () => {
+    const { client, calls } = stubClient(() => null)
+    const absent = await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953 })
+    expect(absent).toMatchObject({ storyboard: null, storyboard_id: 916953, status: 'absent' })
+    expect(String(absent.next)).toContain('list')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe('GET')
+    expect(calls[0]?.path).toContain('/aigc/storyboard/916953')
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('refuses a card from another project and keeps the requested one readable', async () => {
+    const { client, calls } = stubClient(() => STORYBOARD)
+    expect(await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 2709 }))
+      .toMatchObject({ storyboard: null, storyboard_id: 916953, status: 'project_mismatch',
+        script_id: 2709, actual_script_id: 2708 })
+    expect(calls).toHaveLength(1)
+    await expect(storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 0 }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(calls).toHaveLength(1)
+    expect(await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953, script_id: 2708 }))
+      .toMatchObject({ storyboard: { storyboard_id: 916953, script_id: 2708 } })
+    expect(calls).toHaveLength(2)
   })
 
   it('creates from a frozen JSON body file', async () => {

@@ -101,7 +101,7 @@ export function assertAsyncChildOutcome(logs: readonly ManagedChildLog[], outcom
     expect(end.data.reason.kind).toBe('max-tokens')
   } else {
     expect(result.data.message.isError).toBe(true)
-    expect(textOf(result.data.message.content)).toBe('Error: unknown tool "write"')
+    expect(textOf(result.data.message.content)).toBe('Error: unknown tool "write"; visible tools with similar names: todo_write')
     expect(end.data.reason.kind).toBe('completed')
   }
 }

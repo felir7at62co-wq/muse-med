@@ -2,7 +2,8 @@
 import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { normalizedPrompt, resolveVideoModel, stableJson, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
+import { audioMarkerName, isAudioMaterial, markerLabel, normalizedPrompt, promptMarkerOccurrences, promptMarkers,
+  resolveVideoModel, stableJson, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
 import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
@@ -119,13 +120,198 @@ function view(board: Row): Row {
 }
 function markers(value: unknown): { name: string; key: string }[] {
   if (typeof value !== 'string') return []
-  const seen = new Set<string>()
-  return [...normalizedPrompt(value).matchAll(/@\[[^\]]+\]\([^()\s]+\)/g)]
-    .map(([marker]) => {
-      const separator = marker.indexOf('](')
-      return { name: marker.slice(2, separator), key: marker.slice(separator + 2, -1) }
-    })
-    .filter(marker => !seen.has(marker.key) && Boolean(seen.add(marker.key)))
+  return promptMarkers(normalizedPrompt(value))
+}
+
+/** Project material rows requested by the advisory review's single read. */
+const MARKER_REVIEW_PAGE_SIZE = 1000
+/** Unreadable references one card's review lists. */
+const MARKER_REVIEW_ENTRY_LIMIT = 20
+/** Unreadable references all cards of one review list together. */
+const MARKER_REVIEW_TOTAL_LIMIT = 40
+
+/** Why one prompt marker could not be confirmed against this project's materials. */
+export type UnreadableReferenceReason = 'unresolved' | 'other_project' | 'type_mismatch'
+
+/** One prompt marker the advisory review could not confirm. */
+export interface UnreadableReference {
+  /** The material key, bounded for tool output. */
+  key: string
+  /** The marker display name, bounded for tool output. */
+  name: string
+  /** The slot the marker occupies: audio by its name or project asset, image otherwise. */
+  slot: 'image' | 'audio'
+  reason: UnreadableReferenceReason
+}
+
+/** One card's advisory marker review; nothing here blocks a save. */
+export interface SubjectMarkerReviewCard {
+  storyboard_id: number
+  status: 'ok' | 'image_marker_missing' | 'unreadable_references' | 'image_marker_missing_and_unreadable_references'
+  image_markers: number
+  audio_markers: number
+  unreadable_references: UnreadableReference[]
+  /** Entries the bounded list left out; they still count toward the status. */
+  omitted_unreadable_references: number
+}
+
+/** The read-only `@[display](key)` review attached to an edit preview or save. */
+export interface SubjectMarkerReview {
+  status: 'ok' | 'needs_attention' | 'unavailable'
+  cards: SubjectMarkerReviewCard[]
+  /** One sentence for the caller, or an empty string when nothing needs attention. */
+  next: string
+}
+
+/** One saved card material the review can link a prompt key to. */
+interface SavedMarkerMaterial {
+  /** The prompt key the saved row binds. */
+  key: string
+  /** The trusted identity a project row must carry, when the saved row states one. */
+  identity: string | null
+  /** Whether the saved row is an uploaded audio reference. */
+  audio: boolean
+}
+
+/** One card's saved prompt and the materials it already binds. */
+interface MarkerReviewCard { storyboard_id: number; prompt: string; savedMaterials: SavedMarkerMaterial[] }
+
+/** One project material row reduced to what a prompt key can be checked against. */
+interface ReviewMaterial { scriptId: number | null; audio: boolean }
+
+/** Identity strings one provider row exposes for a prompt key. */
+function reviewIdentities(row: Row): string[] {
+  return ['materialKey', 'hsAssetId'].flatMap((field) => {
+    const text = reviewText(row[field])
+    return text ? [text] : []
+  })
+}
+
+/** Read one provider identity as bounded text, or null when it is absent. */
+function reviewText(value: unknown): string | null {
+  const text = typeof value === 'string' ? value.trim()
+    : typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : ''
+  return text ? text : null
+}
+
+/** Read one page of used project materials and state whether it is the whole inventory. */
+async function projectMaterialRows(client: JubianClient, scriptId: number): Promise<{ rows: Row[]; complete: boolean }> {
+  const { data } = await client.request({ method: 'GET',
+    path: `/aigc/material/list?scriptId=${scriptId}&isUsed=1&pageNum=1&pageSize=${MARKER_REVIEW_PAGE_SIZE}` })
+  const envelope = Array.isArray(data) ? { rows: data } : object(data)
+  const rows = envelope.rows ?? envelope.list
+  if (!Array.isArray(rows)) fail('Unreadable project material list')
+  const parsed = rows.map(object)
+  const total = envelope.total
+  if (total !== undefined && total !== null
+    && (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0)) fail('Invalid project material total')
+  return { rows: parsed, complete: typeof total === 'number' ? parsed.length >= total : parsed.length < MARKER_REVIEW_PAGE_SIZE }
+}
+
+/** Index the used project materials by every identity a prompt key may name. */
+function reviewMaterialIndex(rows: Row[]): Map<string, ReviewMaterial[]> {
+  const index = new Map<string, ReviewMaterial[]>()
+  for (const row of rows) {
+    const script = row.scriptId
+    const scriptId = typeof script === 'number' && Number.isSafeInteger(script) ? script
+      : typeof script === 'string' && /^[0-9]+$/.test(script.trim()) ? Number(script.trim()) : null
+    const entry = { scriptId, audio: isAudioMaterial(row) }
+    for (const identity of reviewIdentities(row)) {
+      index.set(identity, [...(index.get(identity) ?? []), entry])
+    }
+  }
+  return index
+}
+
+/** Resolve one card's markers against the index and the materials its own rows bind. */
+function reviewCard(card: MarkerReviewCard, index: Map<string, ReviewMaterial[]>, scriptId: number,
+  complete: boolean, entries: UnreadableReference[]): { imageMarkers: number; audioMarkers: number } {
+  const prompt = normalizedPrompt(card.prompt)
+  const savedByKey = new Map(card.savedMaterials.map(material => [material.key, material]))
+  const savedAudioKeys = new Set(card.savedMaterials.filter(material => material.audio).map(material => material.key))
+  const audioNames = new Map<string, string>()
+  for (const occurrence of promptMarkerOccurrences(prompt)) {
+    const audio = audioMarkerName(occurrence.name) || savedAudioKeys.has(occurrence.key)
+      || (index.get(occurrence.key) ?? []).some(material => material.audio)
+    if (!audio || audioNames.has(occurrence.key)) continue
+    audioNames.set(occurrence.key, occurrence.name)
+  }
+  let imageMarkers = 0
+  for (const marker of promptMarkers(prompt)) {
+    const saved = savedByKey.get(marker.key)
+    const slot: 'image' | 'audio' = audioNames.has(marker.key) || saved?.audio === true ? 'audio' : 'image'
+    if (slot === 'image') imageMarkers += 1
+    // A saved row proves which project identity the key names; a new key can
+    // still be checked when the provider lists it under the key itself.
+    const candidates = [saved?.identity ?? marker.key, marker.key]
+      .flatMap(identity => index.get(identity) ?? [])
+    const own = candidates.filter(material => material.scriptId === null || material.scriptId === scriptId)
+    const foreign = candidates.filter(material => material.scriptId !== null && material.scriptId !== scriptId)
+    const name = slot === 'audio' ? audioNames.get(marker.key) ?? marker.name : marker.name
+    const entry = (reason: UnreadableReferenceReason): void => {
+      entries.push({ key: markerLabel(marker.key), name: markerLabel(name), slot, reason })
+    }
+    if (own.length > 0) {
+      if (own.some(material => material.audio !== (slot === 'audio'))) entry('type_mismatch')
+    } else if (foreign.length > 0) entry('other_project')
+    // Uploaded audio files need no project material row, so a saved audio key is bound.
+    else if (slot === 'audio' && saved?.audio === true) continue
+    else if (complete) entry('unresolved')
+  }
+  return { imageMarkers, audioMarkers: audioNames.size }
+}
+
+/**
+ * Compare every prompt marker with one read of this project's used materials.
+ *
+ * The review is advisory: a failed read, an unknown key or a type conflict is
+ * reported and never stops the edit. Keys, names and reasons are bounded, and
+ * no material URL is copied into the result.
+ * @param client - Transport for the single project material read.
+ * @param scriptId - The project every card belongs to.
+ * @param cards - Each saved prompt and the materials its own rows bind.
+ * @returns Per-card counts, unreadable references and one summary sentence.
+ */
+async function subjectMarkerReview(client: JubianClient, scriptId: number,
+  cards: MarkerReviewCard[]): Promise<SubjectMarkerReview> {
+  let page: { rows: Row[]; complete: boolean }
+  try { page = await projectMaterialRows(client, scriptId) }
+  catch (error) {
+    if (!(error instanceof JubianError)) throw error
+    return { status: 'unavailable', cards: [],
+      next: '项目素材核对读取失败；本次保存不受影响，但提示词引用未核对。' }
+  }
+  const index = reviewMaterialIndex(page.rows)
+  const reviewed: SubjectMarkerReviewCard[] = []
+  let remaining = MARKER_REVIEW_TOTAL_LIMIT
+  for (const card of cards) {
+    const entries: UnreadableReference[] = []
+    const { imageMarkers, audioMarkers } = reviewCard(card, index, scriptId, page.complete, entries)
+    const shown = entries.slice(0, Math.min(MARKER_REVIEW_ENTRY_LIMIT, Math.max(remaining, 0)))
+    remaining -= shown.length
+    const omitted = entries.length - shown.length
+    const unreadable = entries.length > 0
+    const missing = imageMarkers === 0
+    reviewed.push({ storyboard_id: card.storyboard_id,
+      status: missing
+        ? (unreadable ? 'image_marker_missing_and_unreadable_references' : 'image_marker_missing')
+        : (unreadable ? 'unreadable_references' : 'ok'),
+      image_markers: imageMarkers, audio_markers: audioMarkers,
+      unreadable_references: shown, omitted_unreadable_references: omitted })
+  }
+  const missingCards = reviewed.filter(card => card.image_markers === 0).length
+  const unreadableTotal = reviewed.reduce((sum, card) => sum + card.unreadable_references.length
+    + card.omitted_unreadable_references, 0)
+  const sentences: string[] = []
+  if (missingCards > 0) {
+    sentences.push(`${missingCards} 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响`)
+  }
+  if (unreadableTotal > 0) {
+    sentences.push(`${unreadableTotal} 个引用未通过项目素材核对（unresolved/other_project/type_mismatch 见 unreadable_references）`)
+  }
+  return { status: sentences.length > 0 ? 'needs_attention' : 'ok', cards: reviewed,
+    next: sentences.length > 0 ? sentences.join('；') + '。仅提示，不阻断本次保存。'
+      : (page.complete ? '' : '项目素材列表超过一页，未出现的 key 可能只是未读到；本次保存不受影响。') }
 }
 async function readBoard(client: JubianClient, scriptId: number, storyboardId: number): Promise<Row> {
   const board = object((await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId}` })).data)
@@ -182,20 +368,37 @@ function targetOf(board: Row, next: Row): Target {
     expected_hash: stableSha256(comparable(next)), request_hash: bodyHash(next), before: view(board), after: view(next),
     selection_status: needsReselect ? 'needs_reselect' : 'unchanged', prompt_keys: promptKeys, selected_keys: selectedKeys }
 }
-async function build(client: JubianClient, scriptId: number, edits: Edit[]): Promise<Plan> {
+/** Link each saved card material to the prompt key it binds. */
+function savedMarkerMaterials(board: Row): SavedMarkerMaterial[] {
+  return materialsOf(board).map(object).flatMap((material) => {
+    const key = reviewText(material.materialKey)
+    if (key === null) return []
+    const identity = ['assetId', 'hsAssetId'].map(field => reviewText(material[field]))
+      .find(value => value !== null) ?? null
+    return [{ key, identity, audio: isAudioMaterial(material) }]
+  })
+}
+async function build(client: JubianClient, scriptId: number, edits: Edit[]):
+Promise<{ plan: Plan; review: SubjectMarkerReview }> {
   const catalogue = edits.some(edit => MODEL_KEYS.some(key => edit.changes[key] !== undefined))
     ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
   const episodes = edits.some(edit => edit.changes.episode_id !== undefined) ? await episodeIds(client, scriptId) : new Set<number>()
   const targets: Target[] = []
+  const reviewCards: MarkerReviewCard[] = []
   for (const edit of edits) {
     if (edit.changes.episode_id !== undefined && !episodes.has(Number(edit.changes.episode_id))) {
       invalid(`episode_id ${JSON.stringify(edit.changes.episode_id)} is absent from this project's episode catalogue`)
     }
     const board = await readBoard(client, scriptId, edit.storyboard_id)
-    targets.push(targetOf(board, patched(board, edit.changes, catalogue)))
+    const target = targetOf(board, patched(board, edit.changes, catalogue))
+    targets.push(target)
+    reviewCards.push({ storyboard_id: edit.storyboard_id,
+      prompt: typeof target.after.prompt === 'string' ? target.after.prompt : '',
+      savedMaterials: savedMarkerMaterials(board) })
   }
   const plan = { version: 1, operation: 'storyboard_edit', script_id: scriptId, edits, targets } as const
-  return { ...plan, fingerprint: stableSha256(plan) }
+  return { plan: { ...plan, fingerprint: stableSha256(plan) },
+    review: await subjectMarkerReview(client, scriptId, reviewCards) }
 }
 function destination(root: string, key: string): string { return join(root, 'video_tasks', `${key}.storyboard-edit.prepared.json`) }
 function parsePlan(value: unknown, limits: ImageBatchOptions): Plan {
@@ -257,7 +460,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
       next: '没有重复保存。unknown 先 get 对账；needs_reselect 先 select_assets；原计划不会继续发送。' }
   }
   const live = await build(client, scriptId, plan.edits)
-  if (live.fingerprint !== key) fail('Stale storyboard, episode catalogue or model selectors; preview again')
+  if (live.plan.fingerprint !== key) fail('Stale storyboard, episode catalogue or model selectors; preview again')
   const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_save', scriptId, requestSha256: `sha256:${key}` })
   if (claim.replayed) return apply(client, ledger, args, limits)
   const items: Row[] = plan.targets.map(target => ({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false }))
@@ -299,8 +502,9 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
   await Promise.all(Array.from({ length: Math.min(limits.concurrency, items.length) }, () => worker()))
   const verified = items.every(item => item.verified_readback === true)
   return { status: !verified ? 'partial' : items.some(item => item.status === 'needs_reselect') ? 'needs_reselect' : 'applied',
-    replayed: false, paid_requests: 0, items,
-    next: '卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。' }
+    replayed: false, paid_requests: 0, items, subject_marker_review: live.review,
+    next: '卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。'
+      + live.review.next }
 }
 
 /**
@@ -321,15 +525,16 @@ export async function storyboardEditMethod(client: JubianClient, ledger: JubianL
     : need(args.edits, 'edits'), limits)
   const scriptId = positiveInteger(need(args.script_id, 'script_id'))
   const binding = await validateProjectBinding(need(args.project_dir, 'project_dir'), scriptId)
-  const plan = await build(client, scriptId, edits)
+  const { plan, review: markerReview } = await build(client, scriptId, edits)
   const path = destination(binding.project_root, plan.fingerprint)
   await atomicWriteJson(path, plan)
   return { ...plan, status: plan.targets.some(target => target.selection_status === 'needs_reselect') ? 'needs_reselect' : 'ready',
-    preview_path: path, paid_requests: 0,
+    preview_path: path, paid_requests: 0, subject_marker_review: markerReview,
     ...promptRiskReview(plan.targets.map(target => ({ storyboard_id: target.storyboard_id,
       card_name: typeof target.after.name === 'string' ? target.after.name : null,
       prompt: typeof target.after.prompt === 'string' ? target.after.prompt : '' })), review),
     next: STORYBOARD_WRITE_REMINDER
       + '默认写入本分集已有视频卡。自主检查后，edit_apply 使用本 preview_path 和 idempotency_key=fingerprint。'
-      + '预览未改远端；needs_reselect 保存后必须重新 select_assets。' }
+      + '预览未改远端；needs_reselect 保存后必须重新 select_assets。'
+      + markerReview.next }
 }

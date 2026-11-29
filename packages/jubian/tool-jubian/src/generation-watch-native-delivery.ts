@@ -190,7 +190,10 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     if (current === undefined) {
       const acquiring = pending.get(sessionId)
       if (acquiring !== undefined && !acquiring.signal.aborted) {
-        throw new HarnessError('Native Session already has an active continuation', continuationBusyCode)
+        // Another claimant already holds this Session; its own completion releases it.
+        throw new HarnessError('This Session is still finishing an automatic continuation, so the generation request was not sent and nothing was charged. '
+          + 'Retry this same request with the same idempotency key once that continuation ends (reconcile with jubian_storyboard reconcile_video if a previous attempt was already recorded).',
+        continuationBusyCode)
       }
       const token = Symbol()
       pending.set(sessionId, { token, signal })

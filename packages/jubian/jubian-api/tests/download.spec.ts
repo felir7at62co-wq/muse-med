@@ -28,6 +28,13 @@ function transport(body: Uint8Array, init: { status?: number; seen?: RequestInit
   }
 }
 
+/** Await one download rejection as the typed failure it must be. */
+async function failure(download: Promise<unknown>): Promise<JubianError> {
+  const error = await download.then(() => undefined, (reason: unknown) => reason)
+  if (!(error instanceof JubianError)) throw new Error('expected a JubianError')
+  return error
+}
+
 describe('downloadMedia', () => {
   it('downloads from an allowed origin without any credential', async () => {
     const seen: RequestInit[] = []
@@ -79,6 +86,49 @@ describe('downloadMedia', () => {
     const failing = (async () => { throw new Error('socket hang up') }) as typeof fetch
     await expect(downloadMedia(`${CDN}/a.png`, { kind: 'image', fetch: failing }))
       .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  })
+
+  it('names the HTTP status and the expired-URL recovery without repeating the body', async () => {
+    const providerBody = 'provider body that must never be repeated'
+    const error = await failure(downloadMedia(`${CDN}/v.mp4`, {
+      kind: 'video', fetch: async () => new Response(providerBody, { status: 403 }),
+    }))
+    expect(error.code).toBe('NETWORK_ERROR')
+    expect(error.message).toContain('HTTP 403')
+    expect(error.message).toContain('video_url')
+    expect(error.message).not.toContain(providerBody)
+    expect((await failure(downloadMedia(`${CDN}/a.png`, {
+      kind: 'image', fetch: transport(PNG, { status: 404 }),
+    }))).message).toContain('fresh image result URL')
+  })
+
+  it('names the byte limit a body crossed', async () => {
+    const error = await failure(downloadMedia(`${CDN}/a.png`, {
+      kind: 'image', fetch: transport(PNG), maxBytes: 8,
+    }))
+    expect(error.code).toBe('CONTRACT_CHANGED')
+    expect(error.message).toContain('8-byte image limit')
+  })
+
+  it('names a body whose content contradicts or misses the requested kind', async () => {
+    expect((await failure(downloadMedia(`${CDN}/v.mp4`, {
+      kind: 'video', fetch: transport(PNG),
+    }))).message).toContain('image/png, not the requested video')
+    expect((await failure(downloadMedia(`${CDN}/a.png`, {
+      kind: 'image', fetch: transport(Uint8Array.from([1, 2, 3, 4])),
+    }))).message).toContain('not a supported image or video')
+  })
+
+  it('names a body that broke or never arrived', async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error('truncated stream')) },
+    })
+    expect((await failure(downloadMedia(`${CDN}/a.png`, {
+      kind: 'image', fetch: async () => new Response(broken),
+    }))).message).toContain('media stream failed before the body ended')
+    expect((await failure(downloadMedia(`${CDN}/a.png`, {
+      kind: 'image', fetch: async () => new Response(null),
+    }))).message).toContain('no readable body')
   })
 
   it.each(['https://', `${CDN}/a.png#fragment`, `https://user:password@${new URL(CDN).host}/a.png`,

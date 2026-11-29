@@ -20,7 +20,7 @@ import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
 import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
-import {scopeOf,manages,setLeadDepartment,inDepartments} from './access.mjs';
+import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
@@ -32,15 +32,17 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow} from './actions.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,claimScript,releaseClaim,assignClaim,editEpisode,finalizeScript,unfinalizeScript,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
-import {tasksSchema,TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet,logEntries,todayOf,refreshStages} from './tasks.mjs';
-import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
+import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
+import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -64,8 +66,9 @@ export function contextOf(viewer,deps){
  const names=directory(copy),leads=currentLeads({org:deps.org,state:deps.state});
  const scope=scopeOf(viewer.account.id,{roles:deps.config.roles,leads});
  const listed=copy.members.find(member=>member.id===viewer.account.id);
- // With MUSE_CONSOLE_SCRIPTS_DEPARTMENTS set, scripts are for those departments plus the owner and full administrators.
- const departments=deps.config.scriptsDepartments,readsScripts=scope.all||!departments||inDepartments(copy,viewer.account.id,departments);
+ // The script library is open to everyone signed in (owner 11-29). `readsScripts` stays on the context for the JSON
+ // answers and Muse abilities that still read it.
+ const readsScripts=true;
  return {...deps,viewer,names,leads,scope,readsScripts,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
 }
 
@@ -78,29 +81,21 @@ export function contextOf(viewer,deps){
  */
 // Whether the viewer may write to a script another account claimed: the owner, an administrator, the claimant's own
  // lead and the script's maker always may; everyone else is told who is doing it.
- function mayOverrideClaim(ctx,found){const claim=found.script.claim;return !claim||claim.account===ctx.me.id||manages(ctx.scope)||!!ctx.leads.get(ctx.me.id)?.has(claim.account);}
- // Who may hand a script's claim to someone else: the owner, full administrators, and a lead for their own members.
- function mayAssignClaims(ctx){return manages(ctx.scope)||ctx.leads.has(ctx.me.id);}
- function claimAssignees(ctx){
-  if(!mayAssignClaims(ctx))return [];
-  const everyone=manages(ctx.scope)?ctx.names.members.filter(member=>!member.disabled).map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
-  return [...new Set(everyone)].map(id=>[id,ctx.names.nameOf(id)]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
- }
 
- function canEditScript(ctx,found){
- if(manages(ctx.scope))return true;
- if(found.script.claim?.account===ctx.me.id)return true;
- const maker=found.originRecord?.made_by_account??null;
- if(maker===ctx.me.id||found.versions.some(version=>version.account===ctx.me.id))return true;
- return ctx.scope.role==='lead'&&maker!==null&&!!ctx.scope.sees?.has(maker);
-}
+ // The claim as the page shows it: who, their department, and whether it is the viewer's own department's work.
+ function claimShown(ctx,claim){
+  if(!claim)return null;
+  const members=ctx.org.current()?.members??[],holder=members.find(member=>member.id===claim.account),me=members.find(member=>member.id===ctx.me.id);
+  const path=(holder?.departmentPaths??[]).find(item=>item.length>1);
+  return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group:path?.at(-1)?.name??null,ours:claim.account!==ctx.me.id&&sharesDepartment(me,holder)};
+ }
 
 function navOf(ctx){
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
  const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
  return [
   [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin||ctx.scope.role==='lead'?[item('quota','/quota','用量管理')]:[]],
-  [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)&&ctx.readsScripts?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
+  [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
   [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),item('accounts','/admin','账号')]:[]],
  ];
@@ -248,12 +243,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
   const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
-   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice});
+   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
+    +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
   send(res,code,layout({active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
-  if(ctx.scope.role!=='lead'||manages(ctx.scope))throw status('forbidden',403);
+  // Any group's lead, an administrator who leads one included; the owner leads no group.
+  if(!groupsOf(ctx).members.has(ctx.me.id))throw status('forbidden',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const lead=ctx.me.id,group=groupsOf(ctx).members.get(lead)??new Set([lead]);
   const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));
@@ -313,11 +310,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const tagCounts=new Map();
   for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
   // Script titles are part of the script library: a viewer the department gate keeps out of it gets none here.
-  const scripts=ctx.readsScripts?state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title})):[];
+  const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
-   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:ctx.readsScripts},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
+   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
@@ -332,67 +329,41 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return fields;
  }
  async function tasksPost(req,res,ctx,path){
-  const place=groupsOf(ctx),rights=rightsOf(ctx,place);
+  // Rights and changes are actions.mjs's; this turns a form into an action and its refusals into the page again.
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const back=tasksBack(form.get('back')),actor=ctx.me.id,now=ctx.now;
-  // A row's script is read through the script library; a viewer that gate keeps out cannot set one either.
-  if(!ctx.readsScripts&&(form.get('script')??'')!=='')throw status('forbidden',403);
-  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)};
+  const back=tasksBack(form.get('back'));
   const done=(anchor='')=>redirect(res,back+anchor);
   if(path==='/tasks/new'){
-   if(!rights.create)throw status('forbidden',403);
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
-   if(!rights.allGroups)fields.group=actor;
-   try{const made=createTask(state,{actor,fields,now,checks});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
+   try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
    catch(error){if(error?.status!==400)throw error;tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
    return;
   }
-  if(path==='/tasks/undo'||path==='/tasks/restore'){
-   if(path==='/tasks/undo'){
-    const batches=String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50);
-    if(!batches.length)throw status('invalid',400);
-    // Every row of every batch must be one the viewer may undo.
-    for(const row of state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))if(!rights.undoes({task:row.task,set:row.set}))throw status('forbidden',403);
-    undoBatches(state,{batches,actor,now});done();return;
-   }
-   const batch=Number(form.get('batch'));if(!Number.isSafeInteger(batch))throw status('invalid',400);
-   if(form.get('set')){if(!rights.tags||!Object.hasOwn(TAG_SETS,form.get('set')))throw status('forbidden',403);restoreSet(state,{set:form.get('set'),batch,actor,now});done();return;}
-   const task=getTask(state,Number(form.get('task')));if(!task||!rights.undoes({task:task.id,set:null}))throw status('forbidden',403);
-   restoreTask(state,{task:task.id,batch,actor,now});done();return;
+  if(path==='/tasks/undo'){
+   undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});done();return;
+  }
+  if(path==='/tasks/restore'){
+   restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});done();return;
   }
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
   if(tag){
-   if(!rights.tags)throw status('forbidden',403);
-   try{
-    if(tag[1])addTag(state,{set:form.get('set')??'',name:form.get('name')??'',color:form.get('color')??'',actor,now});
-    else{const id=Number(tag[2]);({rename:()=>renameTag(state,{id,name:form.get('name')??'',actor,now}),color:()=>colorTag(state,{id,color:form.get('color')??'',actor,now}),
-     move:()=>moveTag(state,{id,to:Number(form.get('to')),actor,now}),drop:()=>dropTag(state,{id,to:form.get('to')||null,actor,now})})[tag[3]]();}
-   }catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
+   try{changeTag(ctx,{action:tag[1]?'new':tag[3],id:tag[2]?Number(tag[2]):undefined,set:form.get('set'),name:form.get('name'),color:form.get('color'),to:form.get('to')});}
+   catch(error){if(![400,409].includes(error?.status))throw error;tasksPage(res,ctx,backParams(back),{notice:error.message==='tag_exists'?'这一套里已经有同名的标签了。':'标签名 1–20 个字，颜色从八种里选。',code:error.status});return;}
    done();return;
   }
   const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
   if(!row)throw status('not_found',404);
-  const task=getTask(state,Number(row[1]));
-  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw status(task?'forbidden':'not_found',task?403:404);
-  if(row[2]==='delete'){deleteTask(state,{id:task.id,actor,now});done();return;}
-  if(row[2]==='again'){
-   if(!rights.create)throw status('forbidden',403);
-   const made=createTask(state,{actor,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:actor,style:form.get('style')??''},now,checks,from:task.id});
-   done('#t'+made.id);return;
-  }
-  const fields=taskFields(form);
-  if(!rights.allGroups)fields.group=task.group;
-  try{
-   // A tag named in a 「新建标签」 box is added first and chosen.
-   for(const set of Object.keys(TAG_SETS)){const name=(form.get('new_'+set)??'').trim();if(name&&rights.tags){const color=TAG_COLORS.includes(form.get('new_'+set+'_color'))?form.get('new_'+set+'_color'):'blue';fields[set]=String(addTag(state,{set,name,color,actor,now}).id);}}
-   saveTask(state,{id:task.id,version:Number(form.get('version')),actor,changes:fields,now,checks});
-   done('#t'+task.id);
-  }catch(error){
+  if(row[2]==='delete'){deleteTaskRow(ctx,{id:Number(row[1])});done();return;}
+  if(row[2]==='again'){const made=againTaskRow(ctx,{id:Number(row[1]),style:form.get('style')??''});done('#t'+made.id);return;}
+  const fields=taskFields(form),id=Number(row[1]);
+  const newTags=Object.fromEntries(Object.keys(TAG_SETS).map(set=>[set,{name:form.get('new_'+set)??'',color:form.get('new_'+set+'_color')??''}]));
+  try{saveTaskRow(ctx,{id,version:Number(form.get('version')),fields,newTags});done('#t'+id);}
+  catch(error){
    if(error?.status===409&&error.message==='version_changed'){
-    const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(task.id)?.actor;
-    tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:getTask(state,task.id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
+    const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
+    tasksPage(res,ctx,backParams(back),{form:{id,values:getTask(state,id)},notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，下面是现在的样子，你这次改的没有存，请再改一次。`,code:409});return;
    }
-   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id:task.id,values:{...task,...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
+   if([400,409].includes(error?.status)){tasksPage(res,ctx,backParams(back),{form:{id,values:{...getTask(state,id),...formValues(fields)}},notice:error.message==='tag_exists'?'新标签跟已有的重名了。':'有一项填得不对：交付日不能早于开工，集数 0–10000，名字最多 200 字。',code:error.status});return;}
    throw error;
   }
  }
@@ -404,34 +375,32 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
   const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
   const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
-  const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id;
+  const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
   send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
-    claim:claim?{...claim,name:ctx.names.nameOf(claim.account),mine}:null,mayClaim:ctx.readsScripts&&!claim,mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
-    mayWithdraw:found.script.status==='final'&&(manages(ctx.scope)||ctx.scope.role==='lead'),confirm})}));
+    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
+    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
  async function scriptPost(req,res,ctx,match){
-  if(!ctx.readsScripts)throw status('forbidden',403);
   const found=getScript(state,Number(match[1]));
   if(!found)throw status('not_found',404);
   if(!canEditScript(ctx,found))throw status('forbidden',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:match[2]?MAX_EDIT_FORM_BYTES:undefined});
-  const here=base+'/scripts/'+found.script.id,subject=String(found.script.id);
+  const here=base+'/scripts/'+found.script.id;
   if(match[3]){
    // 定稿 asks once more (owner 11-28): the first post shows the question, a second one with `confirm` sets it.
    if(form.get('confirm')!=='1'){scriptPage(res,ctx,found,{version:Number(form.get('version'))||found.script.current_version,confirm:'final'});return;}
-   try{if(finalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now,version:Number(form.get('version')),force:mayOverrideClaim(ctx,found)}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,before:{status:found.script.status},after:{status:'final'}});}
+   try{finalize(ctx,{id:found.script.id,version:Number(form.get('version'))});}
    catch(error){if(error?.message!=='version_changed')throw error;scriptPage(res,ctx,getScript(state,found.script.id),{notice:'这份剧本在你看的时候有了新版本，没有定稿。请先看一下新版本，再点定稿。',code:409});return;}
    redirect(res,here);return;
   }
   const order=Number(match[2]),from=/^\d{1,5}$/.test(form.get('from')??'')?Number(form.get('from')):0,content=form.get('content')??'';
   try{
-   const saved=editEpisode(state,{id:found.script.id,order,content,baseVersion:Number(form.get('version')),account:ctx.me.id,name:ctx.me.name,now:ctx.now,force:mayOverrideClaim(ctx,found)});
-   if(saved.created)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject,after:{episode:order,version:saved.version}});
+   editScriptEpisode(ctx,{id:found.script.id,order,content,version:Number(form.get('version'))});
    redirect(res,here+(from?'?from='+from:'')+'#e'+order);
   }catch(error){
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
@@ -446,33 +415,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  async function handlePost(req,res,ctx,path){
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
-  const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign)$/.exec(path);
+  const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
   if(claimPath){
-   if(!ctx.readsScripts)throw status('forbidden',403);
-   const found=getScript(state,Number(claimPath[1]));
-   if(!found)throw status('not_found',404);
-   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-   const here=base+'/scripts/'+found.script.id,claim=found.script.claim;
+   const id=Number(claimPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
    try{
-    if(claimPath[2]==='claim'){const made=claimScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now});if(made.changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),after:{claim:ctx.me.id}});}
-    else if(claimPath[2]==='release'){if(!claim)throw status('not_found',404);if(claim.account!==ctx.me.id&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw status('forbidden',403);releaseClaim(state,{id:found.script.id,account:ctx.me.id,force:claim.account!==ctx.me.id});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{claim:claim.account},after:{claim:null}});}
-    else{if(!mayAssignClaims(ctx))throw status('forbidden',403);const to=form.get('to')||null;if(to&&![...new Set(manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])])].includes(to))throw status('forbidden',403);
-     assignClaim(state,{id:found.script.id,to,now:ctx.now});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{claim:claim?.account??null},after:{claim:to}});}
+    ({claim:()=>claimDrama(ctx,{id}),release:()=>releaseDrama(ctx,{id}),assign:()=>assignDrama(ctx,{id,to:form.get('to')||null}),
+     archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
    }catch(error){
-    if(error?.message==='claimed_by_other'){scriptPage(res,ctx,getScript(state,found.script.id),{notice:`这份剧本 ${ctx.names.nameOf(error.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,code:409});return;}
-    throw error;
+    const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。'}[error?.message];
+    if(error?.status!==409||!notice)throw error;
+    scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
-   redirect(res,here);return;
+   redirect(res,base+'/scripts/'+id);return;
   }
   const unfinal=/^\/scripts\/(\d{1,9})\/unfinal$/.exec(path);
   if(unfinal){
-   if(!ctx.readsScripts)throw status('forbidden',403);
-   if(!(manages(ctx.scope)||ctx.scope.role==='lead'))throw status('forbidden',403);
-   const found=getScript(state,Number(unfinal[1]));
-   if(!found)throw status('not_found',404);
+   if(!mayWithdrawFinal(ctx))throw status('forbidden',403);
    await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-   if(unfinalizeScript(state,{id:found.script.id,account:ctx.me.id,now:ctx.now}).changed)recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(found.script.id),before:{status:'final'},after:{status:'checking'}});
-   redirect(res,base+'/scripts/'+found.script.id);return;
+   withdrawFinal(ctx,{id:Number(unfinal[1])});
+   redirect(res,base+'/scripts/'+Number(unfinal[1]));return;
   }
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
@@ -575,11 +536,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/tasks'){tasksPage(res,ctx,params);return;}
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
     page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/project'||path==='/assets'&&params.has('p')){
-    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state});
+    const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const project=found;
     if(!project)throw status('not_found',404);
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
@@ -593,7 +555,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
    }
    if(path==='/assets'){
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state});
+    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
     const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
     const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
     picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;
@@ -614,18 +576,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
      const board=await sources.data.hits(ctx.viewer.session,{filter}),every=filter==='all'?board:await sources.data.hits(ctx.viewer.session,{filter:'all',limit:1});
      const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
-     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,readsScripts:ctx.readsScripts,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
+     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
     }
     if(view==='topics'){
      const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
      const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
      const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
-     const board=await sources.data.themes(ctx.viewer.session,{platform,windowDays:win===7?8:31});
-     if(board)for(const topic of board.themes){
+     // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
+     const answer=await sources.data.themes(ctx.viewer.session,{platform,windowDays:win===7?8:31});
+     const board=answer?{...answer,themes:answer.themes.map(topic=>{
       const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
-      topic.works=works;topic.ours=works.filter(work=>work.script?.state==='final').length;
-     }
-     page(res,ctx,{active:'data',title:'数据榜 · 题材',body:topicsBody({base,admin,readsScripts:ctx.readsScripts,platform,win,sort,open,board,
+      return {...topic,works,ours:works.filter(work=>work.script?.state==='final').length};
+     })}:null;
+     page(res,ctx,{active:'data',title:'数据榜 · 题材',body:topicsBody({base,admin,platform,win,sort,open,board,
       notice:board?null:'这个平台还没有榜单记录'})});return;
     }
     if(view==='settings'){
@@ -633,21 +596,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const [settings,collectors]=await Promise.all([sources.data.settings(ctx.viewer.session),sources.data.collectors(ctx.viewer.session)]);
      page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,notice:params.get('done')==='1'?'已保存':params.get('done')==='2'?'已开始采集，过一会儿刷新':null})});return;
     }
-    page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,readsScripts:ctx.readsScripts,...await dataBoardPage(ctx,params)})});return;
+    page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
    }
    if(path==='/skills'&&sources.market){
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
     page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
    }
-   if((path==='/scripts'||path.startsWith('/scripts/'))&&!ctx.readsScripts)throw status('forbidden',403);
    if(path==='/scripts'){
     // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
-    const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking'}[params.get('status')]??'';
+    const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
     const claimed=params.get('claimed')==='me';
-    const listing=listScripts(state,{status:filter&&filter!=='mine'?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,title:claimed?'我的剧本':'剧本库'})});return;
+    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库'})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
@@ -706,6 +668,8 @@ async function main(){
    if(!lib)continue;
    try{syncFolders({state,library:lib,addVersion,shell});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}
   }
+  // Dramas nobody has held for 30 days leave the list (owner 11-29).
+  try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

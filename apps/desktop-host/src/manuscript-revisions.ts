@@ -11,7 +11,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { diffManuscript, validateManuscriptCandidate, type ManuscriptDiff } from './manuscript-diff.ts'
-import { isManuscript, readManuscript, type ManuscriptDocument } from './manuscript-document.ts'
+import { isManuscript, ManuscriptReadError, readManuscript, type ManuscriptDocument } from './manuscript-document.ts'
 import { ManuscriptVersions, snapshotManuscripts } from './manuscript-versions.ts'
 import { ManuscriptNotes } from './manuscript-notes.ts'
 import { scanManuscriptRepetitions } from './manuscript-repeat-scan.ts'
@@ -192,8 +192,8 @@ const argumentsSchema = z.strictObject({
   candidate_paths: z.array(z.string().min(1)).min(1).optional(),
   max_growth_percent: z.number().min(0).optional(),
   change_id: z.string().optional(), authorization_quote: z.string().optional(),
-  /** Release only baselines this session owns; other sessions keep theirs. */
-  current_session_only: z.boolean().optional(),
+  /** Release baselines delivered by other Sessions too; this Session's own go by default. */
+  all_sessions: z.boolean().optional(),
   documents: materialDocumentsSchema.optional(),
   transcript_sources: transcriptSourcesSchema.optional(), characters: transcriptCharactersSchema.optional(),
   characters_path: z.string().min(1).refine(path => path.trim().length > 0).optional(),
@@ -245,7 +245,18 @@ function renderReview(review: Review, config: Config): string {
 export class ManuscriptRevisions {
   constructor(private readonly config: Config) {}
 
-  private async transact<T>(cwd: string, signal: AbortSignal, run: (ledger: Ledger) => T | Promise<T>): Promise<T> {
+  /**
+   * Read, mutate, and atomically rewrite the workspace ledger under its lock.
+   * An operation that only removes entries may read a ledger already over `maxLedgerBytes`; every
+   * other operation refuses it, and no operation writes a result that stays over the limit.
+   * @param cwd - Session workspace.
+   * @param signal - Operation cancellation.
+   * @param run - Mutation applied to the parsed ledger; its result reaches the caller after the write.
+   * @param policy - `shrinkable` admits an oversized read because the caller can only make the ledger smaller.
+   * @returns The mutation's result, after the ledger file is written.
+   */
+  private async transact<T>(cwd: string, signal: AbortSignal, run: (ledger: Ledger) => T | Promise<T>,
+    policy?: 'shrinkable'): Promise<T> {
     const directory = join(await realpath(cwd), '.muse', 'manuscript-revisions')
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const file = join(directory, 'ledger.json')
@@ -253,7 +264,11 @@ export class ManuscriptRevisions {
       signal.throwIfAborted()
       let ledger: Ledger
       try {
-        if ((await stat(file)).size > this.config.maxLedgerBytes) throw Error('MANUSCRIPT_LEDGER_SIZE: 保留记录过大。')
+        const size = (await stat(file)).size
+        if (size > this.config.maxLedgerBytes && policy !== 'shrinkable') {
+          throw Error(`MANUSCRIPT_LEDGER_SIZE: 保留记录 ${size} 字节，超过上限 ${this.config.maxLedgerBytes} 字节；`
+            + `${file} 未改写。先释放不再需要的交付基线（manuscript_revision release），仍超限时需人工清理该文件。`)
+        }
         ledger = ledgerSchema.parse(JSON.parse(await readFile(file, { signal, encoding: 'utf8' })))
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
@@ -262,7 +277,11 @@ export class ManuscriptRevisions {
       const before = JSON.stringify(ledger)
       const result = await run(ledger)
       const after = JSON.stringify(ledger)
-      if (Buffer.byteLength(after) > this.config.maxLedgerBytes) throw Error('MANUSCRIPT_LEDGER_SIZE: 保留记录过大，未清理已有保护。')
+      const afterBytes = Buffer.byteLength(after)
+      if (afterBytes > this.config.maxLedgerBytes) {
+        throw Error(`MANUSCRIPT_LEDGER_SIZE: 本次改动后 ${afterBytes} 字节，仍超过上限 ${this.config.maxLedgerBytes} 字节；`
+          + `${file} 未改写，需人工清理该文件（release 只能移除交付基线）。`)
+      }
       signal.throwIfAborted()
       if (before !== after) await writeFileAtomic(file, `${after}\n`, { mode: 0o600, dirMode: 0o700 })
       return result
@@ -278,8 +297,8 @@ export class ManuscriptRevisions {
 
   /**
    * Snapshot successfully presented documents for later comparisons.
-   * A file over the configured size or type limits is skipped with its reason, so one
-   * oversized episode no longer costs the rest of the batch its baselines.
+   * A file this reader cannot turn into manuscript text is skipped with its reason, so one corrupt
+   * episode no longer costs the rest of the batch its baselines.
    * @param cwd - Canonical workspace.
    * @param session - Initiating session identity.
    * @param paths - Final manuscript paths, in delivery order.
@@ -292,7 +311,7 @@ export class ManuscriptRevisions {
     for (const path of paths.filter(isManuscript)) {
       try { documents.push(await readManuscript(path, cwd, this.config, signal)) }
       catch (error) {
-        if (error instanceof Error && /^MANUSCRIPT_(?:SIZE|FILE):/u.test(error.message)) {
+        if (error instanceof ManuscriptReadError) {
           skipped.push({ path, message: error.message })
           continue
         }
@@ -304,10 +323,14 @@ export class ManuscriptRevisions {
       const known = new Set(ledger.baselines.filter(entry => entry.session === session).map(entry => entry.path))
       const additions = new Set(documents.map(document => document.path).filter(path => !known.has(path)))
       if (additions.size > 0 && ledger.baselines.length + additions.size > this.config.maxDocuments) {
-        const listed = ledger.baselines.slice(0, 10)
+        const own = ledger.baselines.filter(entry => entry.session === session)
+        const foreign = ledger.baselines.length - own.length
+        const listed = (own.length ? own : ledger.baselines).slice(0, 10)
           .map(entry => `${entry.path}（${entry.session.slice(0, 8)}）`).join('、')
         throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 已保留 ${ledger.baselines.length} 条交付基线，本次新增 ${additions.size} 条，上限 ${this.config.maxDocuments}。`
-          + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。未丢弃任何基线。`)
+          + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。`
+          + (foreign ? `其中 ${foreign} 条属于其他会话，release 默认不动它们；确需释放须显式设 all_sessions: true。` : '')
+          + '未丢弃任何基线。')
       }
       for (const document of documents) this.remember(ledger, document, session)
     })
@@ -333,7 +356,9 @@ export class ManuscriptRevisions {
         }
       }
       for (const saved of ledger.baselines.filter(entry => entry.session === session)) {
-        const { session: _owner, ...baseline } = saved
+        // Carry only the three documented fields: a field a person added to a baseline entry stays in
+        // that table, because reviews reject unknown keys on the next read.
+        const baseline: ManuscriptDocument = { path: saved.path, text: saved.text, sha256: saved.sha256 }
         let revised: ManuscriptDocument
         try { revised = await readManuscript(baseline.path, cwd, this.config, signal) }
         catch (error) {
@@ -428,28 +453,41 @@ export class ManuscriptRevisions {
     if (args.action === 'release') {
       if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')
       const base = await realpath(cwd).catch(_error => cwd)
-      const targets = new Set<string>()
+      const requested: { given: string; canonical: string }[] = []
       for (const path of args.source_paths) {
         const absolute = resolve(base, path)
         // Baselines store the delivered file's real path; resolve the directory so a deleted
         // episode still matches, but never follow a symlink leaf onto another file's baseline.
-        targets.add(join(await realpath(dirname(absolute)).catch(_error => dirname(absolute)), basename(absolute)))
+        requested.push({ given: path,
+          canonical: join(await realpath(dirname(absolute)).catch(_error => dirname(absolute)), basename(absolute)) })
       }
+      const targets = new Set(requested.map(entry => entry.canonical))
       return JSON.stringify(await this.transact(cwd, signal, (ledger) => {
         const removed: { path: string; session: string }[] = [], kept: Ledger['baselines'] = []
+        const foreign = new Set<string>()
         for (const entry of ledger.baselines) {
-          const targeted = targets.has(entry.path) && (args.current_session_only !== true || entry.session === agent.id)
-          if (targeted) removed.push({ path: entry.path, session: entry.session })
-          else kept.push(entry)
+          if (targets.has(entry.path) && (args.all_sessions === true || entry.session === agent.id)) {
+            removed.push({ path: entry.path, session: entry.session })
+            continue
+          }
+          if (targets.has(entry.path)) foreign.add(entry.session)
+          kept.push(entry)
         }
+        // A batch that hits some paths must say which ones it did not, or the caller reads a partial
+        // release as a complete one.
+        const released = new Set(removed.map(entry => entry.path))
+        const unmatched = [...new Set(requested.filter(entry => !released.has(entry.canonical)).map(entry => entry.given))]
         if (!removed.length) {
-          throw Error('MANUSCRIPT_RELEASE_MISSING: 这些路径没有对应的交付基线；路径必须与交付时完全一致，'
-            + '限定当前会话时还须确实由本会话交付。')
+          throw Error(`MANUSCRIPT_RELEASE_MISSING: 这些路径没有本会话交付的基线：${unmatched.slice(0, 10).join('、')}`
+            + `${unmatched.length > 10 ? ' 等' : ''}；路径必须与交付时完全一致，`
+            + (foreign.size ? '同名的其他会话基线默认保留，确需一起释放时显式设 all_sessions: true。' : '本会话确实交付过该文稿才有基线。'))
         }
         ledger.baselines = kept
-        return { state: 'released', removed, retained: { count: kept.length, max: this.config.maxDocuments },
-          notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。' }
-      }))
+        const sessions = [...new Set(removed.map(entry => entry.session))]
+        return { state: 'released', removed, sessions, unmatched, retained: { count: kept.length, max: this.config.maxDocuments },
+          notice: '只移除交付基线，不删除任何文稿文件；被释放的文稿再次交付时会重新建立基线。'
+            + (foreign.size ? '其他会话交付的同名基线仍保留；确需释放时显式设 all_sessions: true。' : '') }
+      }, 'shrinkable'))
     }
     return this.transact(cwd, signal, async (ledger) => {
       if (args.action === 'compare') {
@@ -547,6 +585,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
   })
   const videoReadFailures = new WeakMap<Agent, string>()
+  /** The last returned-draft read failure already shown, so a still-broken file is not announced every turn. */
+  const revisionReadFailures = new WeakMap<Agent, string>()
   const guidanceNotices = new WeakMap<Agent, string>()
   ctx.tools.register(defineTool({
     name: 'manuscript_revision',
@@ -590,7 +630,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       baseline_path: { type: 'string', description: '实际上一稿路径；同路径返稿已有交付快照时可省略。' },
       revised_path: { type: 'string', description: '用户最新返稿的真实本地路径。' },
       source_paths: { type: 'array', items: { type: 'string' }, description: 'snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。' },
-      current_session_only: { type: 'boolean', description: 'release可选：只释放本会话交付的基线，其他会话的基线保留。' },
+      all_sessions: { type: 'boolean', description: 'release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。' },
       candidate_paths: { type: 'array', items: { type: 'string' }, description: '完整候选正文，按交付顺序；delivery是实际待交付文件；measure与source_paths覆盖相同范围。' },
       max_growth_percent: { type: 'number', description: '仅measure：本轮明确对照的增长百分比上限。参考区间不是修字配额，不为凑数字删必要情节或添复述；以用户篇幅要求和实际统计口径为准。未提供则标明未设置，不推断目标。' },
     },
@@ -672,15 +712,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         `保留批注未能完整读取：${error instanceof Error ? error.message : String(error)}。不能声称已核对批注；可用 notes 明确本轮原稿，或如实说明尚未核实。`, '文稿批注读取未完成')] }
     }
     let refreshed: ManuscriptRevisionNotice | undefined
-    try { refreshed = await revisions.refresh(cwd, agent.id, signal) }
-    catch (error) {
+    let repeatedReadFailure = false
+    try {
+      refreshed = await revisions.refresh(cwd, agent.id, signal)
+      revisionReadFailures.delete(agent)
+    } catch (error) {
       signal.throwIfAborted()
-      refreshed = { text: `返稿差异未能读取：${error instanceof Error ? error.message : String(error)}。以用户最新稿为准；本提示不阻止继续处理。` }
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/。$/u, '')
+      const failure = `返稿差异未能读取：${reason}。以用户最新稿为准；本提示不阻止继续处理。`
+      // A file that stays unreadable produces the same failure every turn; say it once.
+      repeatedReadFailure = revisionReadFailures.get(agent) === failure
+      if (!repeatedReadFailure) refreshed = { text: failure }
+      revisionReadFailures.set(agent, failure)
     }
     const text = refreshed?.reference !== undefined && inContext(refreshed.text) ? refreshed.reference : refreshed?.text
     const refinement = messages.some(message => message.source.kind === 'user' && message.content.some(block => block.type === 'text'
       && /精修|润色|改稿|改过|用户修改|refin(?:e|ement)|polish/iu.test(block.text)))
-    const notice = text ?? (refinement ? '本轮涉及文稿精修。若用户自行改过或重新上传文稿，先用 manuscript_revision.compare 关联实际上一稿与最新返稿，查看并保留用户增删改；不要从旧稿恢复。没有基线应说明无法逐处识别，向用户索取上一稿或以最新返稿为准，不声称已完成对比。' : undefined)
+    const notice = repeatedReadFailure ? undefined
+      : text ?? (refinement ? '本轮涉及文稿精修。若用户自行改过或重新上传文稿，先用 manuscript_revision.compare 关联实际上一稿与最新返稿，查看并保留用户增删改；不要从旧稿恢复。没有基线应说明无法逐处识别，向用户索取上一稿或以最新返稿为准，不声称已完成对比。' : undefined)
     return notice === undefined ? entered : { ...entered, messages: [...entered.messages, context(notice)] }
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {

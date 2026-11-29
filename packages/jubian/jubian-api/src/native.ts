@@ -692,10 +692,83 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
     verifiedByKey.get(String(material.materialKey)) as Record<string, unknown>), prompt, config }
 }
 
+/** One distinct `@[display](key)` prompt placeholder. */
+export interface PromptMarker {
+  /** The display name between the brackets, as the prompt wrote it. */
+  name: string
+  /** The material key inside the parentheses. */
+  key: string
+}
+
+/**
+ * Read every prompt placeholder in the order it appears, including repeated keys.
+ * @param prompt - A saved or proposed prompt.
+ * @returns One entry per occurrence, so a later display name can still be classified.
+ */
+export function promptMarkerOccurrences(prompt: string): PromptMarker[] {
+  return [...prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/g)]
+    .map(match => ({ name: String(match[1]), key: String(match[2]) }))
+}
+
+/**
+ * Read every distinct prompt placeholder in first-seen order.
+ * @param prompt - A saved or proposed prompt.
+ * @returns One entry per key, carrying the first display name the prompt gives it.
+ */
+export function promptMarkers(prompt: string): PromptMarker[] {
+  const seen = new Set<string>()
+  const markers: PromptMarker[] = []
+  for (const marker of promptMarkerOccurrences(prompt)) {
+    if (seen.has(marker.key)) continue
+    seen.add(marker.key)
+    markers.push(marker)
+  }
+  return markers
+}
+
+/** Display-name prefixes that mark an uploaded audio reference rather than an image subject. */
+const AUDIO_MARKER_NAME = /^(?:音频|声线|声音|voice)/iu
+
+/**
+ * Whether a marker display name reads as an uploaded audio reference.
+ * @param name - The marker display name, such as `音频1` or `陆沉舟声线`.
+ * @returns True when the trimmed name starts with 音频, 声线, 声音 or voice, ignoring case.
+ */
+export function audioMarkerName(name: string): boolean {
+  return AUDIO_MARKER_NAME.test(name.trim())
+}
+
+/**
+ * Whether one material row names an audio asset.
+ * @param row - A `/aigc/material/list` row or a saved storyboard material.
+ * @returns True for `materialType: 'audio'` or numeric `assetType` 4.
+ */
+export function isAudioMaterial(row: Record<string, unknown>): boolean {
+  return row.materialType === 'audio' || Number(row.assetType) === 4
+}
+
+/** Maximum characters of one prompt marker label copied into tool output. */
+export const MARKER_LABEL_MAX_CHARS = 40
+
+/**
+ * Bound one prompt marker label for a model-visible report.
+ *
+ * The prompt is model-authored, but a display name can still be a copy of a
+ * provider URL or carry control characters. Those are replaced rather than
+ * echoed, and a long label is cut after {@link MARKER_LABEL_MAX_CHARS}.
+ * @param value - A marker display name or key.
+ * @returns A single-line label; URL-like or blank values become a placeholder.
+ */
+export function markerLabel(value: string): string {
+  const text = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!text) return '<blank>'
+  if (text.includes('://')) return '<url-like>'
+  return text.length > MARKER_LABEL_MAX_CHARS ? `${text.slice(0, MARKER_LABEL_MAX_CHARS)}…` : text
+}
+
 /** Read the prompt's ordered `@[name](key)` placeholder keys. */
 function promptKeys(prompt: string): string[] {
-  return [...prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/g)]
-    .map(match => match[0].slice(match[0].lastIndexOf('(') + 1, -1))
+  return promptMarkers(prompt).map(marker => marker.key)
 }
 
 /** Everything one preview is built from. */

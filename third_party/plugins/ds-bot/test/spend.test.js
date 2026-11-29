@@ -146,7 +146,8 @@ test('the other plugins reach the rule through one service that only ever asks a
   const museSpend = provided.museSpend
   assert.ok(museSpend)
   assert.equal(Object.isFrozen(museSpend), true)
-  assert.deepEqual(Object.keys(museSpend), ['confirm', 'ask', 'preview'])
+  // whoAsked answers which turn asked; muse-account's console tools read it from this service.
+  assert.deepEqual(Object.keys(museSpend), ['confirm', 'ask', 'preview', 'whoAsked'])
   const answer = await museSpend.confirm({ exec: exec('b'), kind: 'other', tool: 'paid_image', fen: 500_000, reason: 'r', nothing: 'n' })
   assert.deepEqual(answer, { go: true, asked: true })
   assert.equal(questions.length, 1)

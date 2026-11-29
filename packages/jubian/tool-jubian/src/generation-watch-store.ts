@@ -1,6 +1,6 @@
 /** Private Host records for observing a submitted batch across process restarts. */
 import { mkdir, readFile, readdir } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
@@ -93,9 +93,54 @@ function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: Gener
     && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
 }
 
+/** Checkpoint that already owns a requested generation key. */
+export interface GenerationWatchConflictOwner {
+  /** Identifier of the recorded run. */
+  runId: string
+  /** Session that submitted the recorded run. */
+  sessionId: string
+}
+
+/** What a refused ownership claim names for read-only recovery. */
+export interface GenerationWatchConflictDetail {
+  /** Exact original keys whose recorded owner differs from the requested owner. */
+  keys: readonly string[]
+  /** Recorded owner of those keys, when a readable record names one. */
+  owner?: GenerationWatchConflictOwner
+  /** Checkpoint file, relative to the watch root, that could not be read. */
+  file?: string
+}
+
+/** The read-only route that reconciles an original key without another paid request. */
+const RECONCILE_ROUTE = 'Reconcile with jubian_storyboard reconcile_video, passing the project directory and each original key; '
+  + 'no paid generation request was sent.'
+
+function conflictMessage(detail: GenerationWatchConflictDetail): string {
+  const shown = detail.keys.slice(0, 3)
+  const parts = ['Generation watch ownership is ambiguous; the original records were retained for review.']
+  if (shown.length > 0) {
+    parts.push(`Conflicting keys: ${shown.join(', ')}${detail.keys.length > shown.length ? ` and ${detail.keys.length - shown.length} more` : ''}.`)
+  }
+  if (detail.owner !== undefined) parts.push(`Recorded owner: session ${detail.owner.sessionId}, run ${detail.owner.runId}.`)
+  if (detail.file !== undefined) parts.push(`Unreadable stored watch: ${detail.file}.`)
+  parts.push(RECONCILE_ROUTE)
+  return parts.join(' ')
+}
+
 /** Conflicting historical identities cannot be assigned to an automatic continuation. */
 export class GenerationWatchOwnershipConflict extends Error {
-  constructor() { super('Generation watch ownership is ambiguous; retain the original records for review') }
+  /** Exact keys, recorded owner and unreadable file this refusal is based on. */
+  readonly detail: GenerationWatchConflictDetail
+
+  /**
+   * @param detail - What a readable record names for read-only recovery; omitted when it named nothing.
+   * @param options - The read failure that made the stored record unusable, when there was one.
+   */
+  constructor(detail: GenerationWatchConflictDetail = { keys: [] }, options?: ErrorOptions) {
+    super(conflictMessage(detail), options)
+    this.name = 'GenerationWatchOwnershipConflict'
+    this.detail = detail
+  }
 }
 
 /** Media evidence returned by the verified provider operation. */
@@ -144,17 +189,18 @@ export class GenerationWatchStore {
    * Load a checkpoint without changing its state.
    * @param id - SHA-256 run identifier.
    * @returns The validated checkpoint, or undefined when the file is absent.
+   * @throws {GenerationWatchOwnershipConflict} When the stored checkpoint cannot be read or names another run.
    */
   async load(id: string): Promise<GenerationWatchRun | undefined> {
     const path = this.path(id)
-    try {
-      const run = runSchema.parse(JSON.parse(await readFile(path, 'utf8')))
-      if (run.id !== id) throw new Error('Generation watch checkpoint has a different run identifier')
-      return run
-    } catch (error) {
+    let stored: GenerationWatchRun
+    try { stored = runSchema.parse(JSON.parse(await readFile(path, 'utf8'))) }
+    catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
+      throw new GenerationWatchOwnershipConflict({ keys: [], file: this.checkpointFile(id) }, { cause: error })
     }
+    if (stored.id !== id) throw new Error('Generation watch checkpoint has a different run identifier')
+    return stored
   }
 
   /**
@@ -235,28 +281,44 @@ export class GenerationWatchStore {
     const unreadable: string[] = []
     const history = await this.listAll((id) => { unreadable.push(id) })
     for (const id of unreadable) {
-      if (index.runs[id] === undefined) throw new GenerationWatchOwnershipConflict()
+      if (index.runs[id] === undefined) {
+        throw new GenerationWatchOwnershipConflict({ keys: this.keysOwnedBy(index, id), file: this.checkpointFile(id) })
+      }
     }
     for (const run of history) {
       const known = index.runs[run.id]
       if (known !== undefined) {
-        if (!sameIndexedInputs(known, run)) throw new GenerationWatchOwnershipConflict()
+        if (!sameIndexedInputs(known, run)) {
+          throw new GenerationWatchOwnershipConflict({ keys: run.packs.map(pack => pack.key),
+            owner: { runId: run.id, sessionId: run.sessionId } })
+        }
         continue
       }
       for (const pack of run.packs) {
         const owner = index.keys[pack.key]
         if (owner !== undefined && (owner.runId !== run.id || owner.sessionId !== run.sessionId
-          || owner.previewPath !== pack.previewPath)) throw new GenerationWatchOwnershipConflict()
+          || owner.previewPath !== pack.previewPath)) {
+          throw new GenerationWatchOwnershipConflict({ keys: [pack.key],
+            owner: { runId: owner.runId, sessionId: owner.sessionId } })
+        }
         index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
       }
       index.runs[run.id] = indexedRun(run, true)
     }
     // A v1 key without its readable original record cannot be migrated by inference.
-    for (const owner of Object.values(index.keys)) {
-      if (index.runs[owner.runId] === undefined) throw new GenerationWatchOwnershipConflict()
+    for (const [key, owner] of Object.entries(index.keys)) {
+      if (index.runs[owner.runId] === undefined) {
+        throw new GenerationWatchOwnershipConflict({ keys: [key],
+          owner: { runId: owner.runId, sessionId: owner.sessionId } })
+      }
     }
     this.validateIndex(index)
     return index
+  }
+
+  /** Keys the loaded index already assigns to one run. */
+  private keysOwnedBy(index: OwnershipIndex, id: string): string[] {
+    return Object.entries(index.keys).filter(([, owner]) => owner.runId === id).map(([key]) => key)
   }
 
   private validateIndex(index: OwnershipIndex): void {
@@ -322,13 +384,15 @@ export class GenerationWatchStore {
           || prior.previewPath !== pack.previewPath)
           && !(predecessor !== undefined && prior.runId === predecessor
             && prior.sessionId === candidate.sessionId && prior.previewPath === pack.previewPath)) {
-          throw new GenerationWatchOwnershipConflict()
+          throw new GenerationWatchOwnershipConflict({ keys: [pack.key],
+            owner: { runId: prior.runId, sessionId: prior.sessionId } })
         }
       }
       const existing = await this.load(candidate.id)
       if (create && known !== undefined && existing === undefined && !allowReserved) {
         // An interrupted index/checkpoint publication is not a new dispatch permission.
-        throw new GenerationWatchOwnershipConflict()
+        throw new GenerationWatchOwnershipConflict({ keys: candidate.packs.map(pack => pack.key),
+          owner: { runId: candidate.id, sessionId: known.sessionId } })
       }
       if (previous !== undefined) previous.successor = candidate.id
       index.runs[candidate.id] ??= indexedRun(candidate)
@@ -537,6 +601,9 @@ export class GenerationWatchStore {
   }
 
   private path(id: string): string { return join(this.root, `${runId.parse(id)}.json`) }
+
+  /** Name one checkpoint inside the watch root, never by the host path that holds it. */
+  private checkpointFile(id: string): string { return relative(this.root, this.path(id)).split(sep).join('/') }
 
   private async write(path: string, run: GenerationWatchRun): Promise<void> {
     await writeFileAtomic(path, `${JSON.stringify(run)}\n`, { mode: 0o600, dirMode: 0o700 })

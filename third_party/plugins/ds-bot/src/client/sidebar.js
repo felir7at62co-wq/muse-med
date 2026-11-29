@@ -12,7 +12,7 @@ import { reducedMotion } from './activity-row.js'
 import { Shimmer, workPhrase } from './cells.js'
 import { SPRING_GLIDE, SPRING_POP, SPRING_SHAPE, SPRING_TAP, stepMenuFocus, useLinger, useViewport, viewBottom } from './motion.js'
 import { hostText, t } from './i18n.js'
-import { clientErrors, keptStartReport, keepStartReport, startFailureReport } from './diagnostics.js'
+import { clientErrors, keptStartReport, keepStartReport, startFailureReport, startReportStorage } from './diagnostics.js'
 import { showsDshRow } from './dsh-offer.js'
 import { quietly } from './diagnostics.js'
 import { frameLayout, dragColumn, RAIL_MIN_WINDOW, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
@@ -377,47 +377,57 @@ const bootHint = () => {
   return last === undefined ? t('The Bot team could not start.') : t('The Bot team could not start: {error}', { error: last })
 }
 
-// Muse: the press freezes one report and keeps sending it, so a press after an unclear
-// outcome repeats the same request instead of the inbox refusing a second text under the
-// same id. What the inbox says about a press that did not come back is the user's to check.
-const START_LOG_FAILURE = {
-  'sign-in-required': 'Not sent: sign in to Muse first, then try again.',
-  'account-changed': 'Not sent: the Muse account changed. Sign in again, then try again.',
-  unconfirmed: 'The inbox did not confirm it. Check the suggestion box before trying again.',
-  rejected: 'The administrator’s inbox refused it.',
-  'rate-limited': 'Not sent: too many reports just now. Try again later.',
-  unavailable: 'Not sent: the inbox could not be reached.',
-  'invalid-input': 'Not sent: the report was not accepted.',
-  'request-conflict': 'Not sent: the inbox already has a report under this id. Check the suggestion box.',
+// Muse: one failed start sends one report. Its first press freezes the whole request (the
+// text, the id it goes under and the conversation the inbox files it under), and every later
+// press sends that request again, so a press after an unclear outcome repeats it instead of
+// the inbox refusing a second body under the same id. What the inbox says about a press that
+// did not come back is the user's to check.
+function startLogFailure(code) {
+  switch (code) {
+    case 'sign-in-required': return t('Not sent: sign in to Muse first, then try again.')
+    case 'account-changed': return t('Not sent: the Muse account changed. Sign in again, then try again.')
+    case 'unconfirmed': return t('The inbox did not confirm it. Check the suggestion box before trying again.')
+    case 'rejected': return t('The administrator’s inbox refused it.')
+    case 'rate-limited': return t('Not sent: too many reports just now. Try again later.')
+    case 'unavailable': return t('Not sent: the inbox could not be reached.')
+    case 'invalid-input': return t('Not sent: the report was not accepted.')
+    case 'request-conflict': return t('Not sent: the inbox already has a report under this id. Check the suggestion box.')
+    default: return t('Not sent: {error}', { error: code })
+  }
 }
 
 function BootFailed({ actions }) {
   const [sending, setSending] = useState('idle')
   const [problem, setProblem] = useState('')
-  const storage = typeof window === 'undefined' ? undefined : window.localStorage
+  const storage = startReportStorage()
   // The inbox answers to the sign-in: the account plugin is there but nobody signed in, so
   // the button says what it needs instead of failing with the plugin's own code.
   const signedOut = actions.museSignedIn?.() === false
   const canSend = actions.canSendStartLog?.() === true
-  // A report an earlier mount of this hint already sent stays sent across layouts and reloads.
-  const kept = keptStartReport(storage)
-  const [sent, setSent] = useState(kept?.sent === true)
-  const requestId = useRef(kept?.requestId ?? `ds-bot-start-${Date.now().toString(36)}`)
+  // What this failure already sent stays sent wherever the hint shows, and after a reload.
+  const [sentHere, setSent] = useState(false)
+  const sent = sentHere || keptStartReport(storage)?.sent === true
   const send = () => {
+    const sessionId = actions.startLogSession?.()
+    const report = keptStartReport(storage) ?? (typeof sessionId === 'string'
+      ? keepStartReport(storage, { requestId: `ds-bot-start-${Date.now().toString(36)}`, text: startFailureReport(bootHint()), sessionId })
+      : null)
+    if (report === null) {
+      setProblem(startLogFailure('unavailable'))
+      return
+    }
     setSending('sending')
     setProblem('')
-    const frozen = keptStartReport(storage)
-    const report = frozen === null || frozen.requestId !== requestId.current ? keepStartReport(storage, requestId.current, startFailureReport(bootHint())) : frozen
-    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: requestId.current })).then(
+    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: report.requestId, sessionId: report.sessionId })).then(
       () => {
-        keepStartReport(storage, requestId.current, report.text, true)
+        keepStartReport(storage, { ...report, sent: true })
         setSending('idle')
         setSent(true)
       },
       (error) => {
         const code = String(error?.code ?? '').replace(/^muse-feedback\//, '')
         setSending('idle')
-        setProblem(code === '' ? (error?.message ?? String(error)) : (START_LOG_FAILURE[code] ?? t('Not sent: {error}', { error: code })))
+        setProblem(code === '' ? (error?.message ?? String(error)) : startLogFailure(code))
       },
     )
   }

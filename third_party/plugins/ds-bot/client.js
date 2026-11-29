@@ -2049,7 +2049,8 @@ var JA = {
   "The video was not exported: {reason}": "動画を書き出せませんでした：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "先に剪映の下書きフォルダーを設定してください：Muse に設定を依頼してください",
-  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}"
+  "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "セグメント（{name}）の動画を読み取れなかったため、カードは変更を検出できません：{reason}"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -4710,7 +4711,8 @@ var KO = {
   "The video was not exported: {reason}": "영상을 내보내지 못했습니다: {reason}",
   "The 剪映 draft was not made: {reason}": "剪映 초안을 만들지 못했습니다: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "먼저 剪映 초안 폴더를 설정하세요: Muse에게 설정을 요청하세요",
-  "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}"
+  "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "세그먼트({name})의 영상을 읽지 못해 카드가 변경 여부를 알 수 없습니다: {reason}"
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -7372,7 +7374,8 @@ var ES = {
   "The video was not exported: {reason}": "El vídeo no se exportó: {reason}",
   "The 剪映 draft was not made: {reason}": "El borrador de 剪映 no se creó: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Primero configura la carpeta de borradores de 剪映: pídeselo a Muse",
-  "The file could not be opened: {reason}": "No se pudo abrir el archivo: {reason}"
+  "The file could not be opened: {reason}": "No se pudo abrir el archivo: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "No se pudo leer el vídeo del segmento ({name}), así que la tarjeta no puede saber cuándo cambia: {reason}"
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -9993,7 +9996,8 @@ var FR = {
   "The video was not exported: {reason}": "La vidéo n'a pas été exportée : {reason}",
   "The 剪映 draft was not made: {reason}": "Le brouillon 剪映 n'a pas été créé : {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Choisissez d'abord le dossier des brouillons 剪映 : demandez à Muse de le définir",
-  "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}"
+  "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "La vidéo du segment ({name}) n'a pas pu être lue, la carte ne peut donc pas savoir quand elle change : {reason}"
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -12654,7 +12658,8 @@ var DE = {
   "The video was not exported: {reason}": "Das Video wurde nicht exportiert: {reason}",
   "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Wähle zuerst den 剪映-Entwurfsordner: bitte Muse, ihn einzustellen",
-  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}"
+  "The file could not be opened: {reason}": "Die Datei konnte nicht geöffnet werden: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "Das Video des Segments ({name}) konnte nicht gelesen werden, die Karte kann Änderungen daran nicht erkennen: {reason}"
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
@@ -15209,7 +15214,8 @@ var ZH = {
   "The video was not exported: {reason}": "导出失败：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
-  "The file could not be opened: {reason}": "没能打开文件：{reason}"
+  "The file could not be opened: {reason}": "没能打开文件：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "有一段（{name}）的视频读不出来，卡片没法知道它什么时候变过：{reason}"
 };
 var HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "连不上邮件服务器 $1，请检查服务器地址。"],
@@ -15581,22 +15587,50 @@ var clearClientErrors = () => {
 var clientErrors = () => entries.map((entry) => entry.count > 1 ? { ...entry, text: `${entry.text} (×${entry.count})` } : { ...entry });
 var START_REPORT_MAX = 4e3;
 var START_REPORT_KEY = "ds-bot:start-report";
+var windowStorage = (name) => {
+  try {
+    return typeof window === "undefined" ? void 0 : window[name];
+  } catch {
+    return void 0;
+  }
+};
+var startReportStorage = () => windowStorage("sessionStorage");
 function keptStartReport(storage) {
   try {
     const saved = JSON.parse(storage?.getItem(START_REPORT_KEY) ?? "null");
-    if (saved === null || typeof saved !== "object" || typeof saved.text !== "string" || typeof saved.requestId !== "string") return null;
-    return { requestId: saved.requestId, text: saved.text, sent: saved.sent === true };
+    if (saved === null || typeof saved !== "object" || typeof saved.text !== "string" || typeof saved.requestId !== "string" || typeof saved.sessionId !== "string") return null;
+    return { requestId: saved.requestId, text: saved.text, sessionId: saved.sessionId, sent: saved.sent === true };
   } catch {
     return null;
   }
 }
-function keepStartReport(storage, requestId, text, sent = false) {
-  const kept = { requestId, text, sent };
+function keepStartReport(storage, { requestId, text, sessionId, sent = false }) {
+  const kept = { requestId, text, sessionId, sent };
   try {
     storage?.setItem(START_REPORT_KEY, JSON.stringify(kept));
   } catch {
   }
   return kept;
+}
+function forgetStartReport(storage) {
+  try {
+    storage?.removeItem(START_REPORT_KEY);
+  } catch {
+  }
+}
+var forgetLocalStartReport = () => forgetStartReport(windowStorage("localStorage"));
+function startFailures(storage) {
+  let failing = true;
+  return {
+    failed: () => {
+      failing = true;
+    },
+    answered: () => {
+      if (!failing) return;
+      failing = false;
+      forgetStartReport(storage);
+    }
+  };
 }
 function startFailureReport(reason) {
   const facts = clientFacts();
@@ -16016,12 +16050,166 @@ function countCards(state, sessionId, callIds, delta) {
   return { ...state, [sessionId]: own2 };
 }
 
+// src/client/side-model.js
+var SIDE_SOURCE = "ds-bot-side";
+var SIDE_TOKEN = "/side ";
+var GROUP_REFUSAL = "Side chat is only available in a Bot's private chat.";
+var ATTACHMENT_REFUSAL = "/side does not take attachments.";
+var EMPTY_REFUSAL = "Write a question after /side.";
+var LOADING_REFUSAL = "DS Bot is still loading this chat.";
+function sideSurface(roster, sessionId) {
+  if (!roster?.ready) return "unknown";
+  if (roster.roomsById?.[sessionId]) return "group";
+  if (roster.byId?.[sessionId]) return "bot";
+  return "other";
+}
+function sideChatsOf(roster, botId) {
+  const chats = roster?.sideChats?.[botId];
+  return Array.isArray(chats) ? chats : [];
+}
+function parseSideLine(line) {
+  const trimmed2 = String(line ?? "").trim();
+  if (!trimmed2.startsWith("/")) return null;
+  const gap = trimmed2.search(/\s/);
+  const token = gap === -1 ? trimmed2 : trimmed2.slice(0, gap);
+  if (token !== "/side") return null;
+  const args = gap === -1 ? "" : trimmed2.slice(gap + 1);
+  return { args, bare: args.trim() === "" };
+}
+function sideQueryMatches(query) {
+  const head = String(query ?? "").trim().toLowerCase().split(/\s/, 1)[0] ?? "";
+  return head === "" || "side".startsWith(head);
+}
+function matchSideSpace(roster, sessionId, token) {
+  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
+  return { claim: true };
+}
+function matchSideClaim(roster, sessionId, token) {
+  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
+  return true;
+}
+function liveRoster(roster) {
+  if (typeof roster?.getSnapshot === "function" && typeof roster?.subscribe === "function") return roster;
+  return void 0;
+}
+function readRoster(roster) {
+  const live = liveRoster(roster);
+  return live ? live.getSnapshot() : roster;
+}
+function abortError(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  return new Error("slash adjudication aborted");
+}
+function whenRosterReady(roster, signal) {
+  const current2 = readRoster(roster);
+  if (current2?.ready) return Promise.resolve(current2);
+  const live = liveRoster(roster);
+  if (!live) return Promise.reject(new Error(t(LOADING_REFUSAL)));
+  return new Promise((resolve2, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    let gate = true;
+    let off = () => {
+    };
+    const stop = () => {
+      off();
+      off = () => {
+      };
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const finish = () => {
+      const next = live.getSnapshot();
+      if (!next?.ready) return;
+      stop();
+      resolve2(next);
+    };
+    const onAbort = () => {
+      stop();
+      reject(abortError(signal));
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    off = live.subscribe(() => {
+      if (!gate) finish();
+    });
+    gate = false;
+    finish();
+  });
+}
+async function matchSideEnter(roster, sessionId, line, envelope2, signal) {
+  const parsed = parseSideLine(line);
+  if (!parsed) return void 0;
+  const snap = readRoster(roster)?.ready ? readRoster(roster) : await whenRosterReady(roster, signal);
+  const surface = sideSurface(snap, sessionId);
+  if (surface === "other") return void 0;
+  if (surface === "group") throw new Error(t(GROUP_REFUSAL));
+  if (surface !== "bot") throw new Error(t(LOADING_REFUSAL));
+  if ((envelope2?.attachments ?? 0) > 0) throw new Error(t(ATTACHMENT_REFUSAL));
+  if (parsed.bare) throw new Error(t(EMPTY_REFUSAL));
+  return { claim: true };
+}
+async function submitSide({ call: call2, roster, sessionId, args, attachments, open }) {
+  const text = String(args ?? "").trim();
+  if (sideSurface(roster, sessionId) === "group") throw new Error(t(GROUP_REFUSAL));
+  if (Array.isArray(attachments) && attachments.length > 0) throw new Error(t(ATTACHMENT_REFUSAL));
+  if (text === "") throw new Error(t(EMPTY_REFUSAL));
+  const value = await call2("side-ask", { sessionId, recent: true, text });
+  open?.(value?.chatId);
+  return { kind: "success" };
+}
+var panelHasStrip = (canBrowse, tabCount, sideCount, hasTask = false, workspaceCount = 0) => canBrowse === true && tabCount > 0 || sideCount > 0 || hasTask === true || workspaceCount > 0;
+function stripMenuKeys({ canBrowse, canSide = true, canTerminal, canFiles }) {
+  const keys = [];
+  if (canBrowse === true) keys.push("new-tab");
+  if (canSide === true) keys.push("side");
+  const tail = [];
+  if (canTerminal === true) tail.push("terminal");
+  if (canFiles === true) tail.push("files");
+  if (keys.length > 0 && tail.length > 0) keys.push("sep");
+  return [...keys, ...tail];
+}
+function drawerTabs({ bot: bot2, room: room3, canBrowse }) {
+  if (bot2 !== true && room3 !== true) return [];
+  const keys = ["details"];
+  if (bot2 === true && canBrowse === true) keys.push("browser");
+  return keys;
+}
+function drawerTools({ bot: bot2, canTerminal, computer }) {
+  if (bot2 !== true) return [];
+  const keys = ["side"];
+  if (canTerminal === true) keys.push("terminal");
+  keys.push("files");
+  if (computer === true) keys.push("computer");
+  return keys;
+}
+var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", computer: "Computer" };
+var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("file:")) ? tab : "details";
+var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
+var tabOwnerOf = (roster, id) => roster?.byId?.[id]?.id ?? roster?.roomsById?.[id]?.id ?? id;
+var fileOfTab = (tab) => typeof tab === "string" && tab.startsWith("file:") ? tab.slice("file:".length) : null;
+var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : fileOfTab(tab) !== null ? "files" : drawerTabOf(tab);
+function terminalCards(listed, tabs, terminalOf, elsewhere = []) {
+  const tabOf = new Map(tabs.map((tab) => [terminalOf(tab), tab.key]));
+  const known = new Set(listed.map((info) => info.id));
+  const infoOf = new Map(elsewhere.map((info) => [info.id, info]));
+  const card = (info, tab) => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === "agent", tab });
+  return [
+    ...listed.map((info) => card(info, tabOf.get(info.id) ?? null)),
+    ...tabs.filter((tab) => !known.has(terminalOf(tab))).map((tab) => {
+      const info = infoOf.get(terminalOf(tab));
+      return info === void 0 ? { id: terminalOf(tab) ?? null, title: "", cwd: "", state: "starting", agent: false, tab: tab.key } : card(info, tab.key);
+    })
+  ];
+}
+
 // src/client/team-actions.js
 function teamActions({ call: call2, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }) {
   const memoryOf = (id) => roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id };
   let pastes = 0;
   let openedFiles = 0;
-  const fileOwnerOf = (id) => roster.getSnapshot().byId?.[id]?.id ?? id;
+  const ownerOf2 = (id) => tabOwnerOf(roster.getSnapshot(), id);
+  const showsTab = (state, owner, tab) => typeof state.details === "string" && ownerOf2(state.details) === owner && state.tab === tab;
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } });
   const yieldTo = (state, view) => state.panelYield === true || panelFolded?.(view) === true;
   const openSideChat = (sessionId, chatId) => {
@@ -16075,8 +16263,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
         if (!state.details || state.details === id) return state;
         const snap = roster.getSnapshot();
         const view = state.view === "browser" && snap.byId[id] === void 0 ? "details" : state.view === "side" && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some((chat) => chat?.id === state.side) ? "details" : state.view;
-        const owner = (key) => snap.byId?.[key] ?? snap.roomsById?.[key];
-        const same = owner(id) !== void 0 && owner(id) === owner(state.details);
+        const same = tabOwnerOf(snap, id) === tabOwnerOf(snap, state.details);
         return { ...state, details: id, view, renaming: false, tab: same ? state.tab : null };
       });
     },
@@ -16085,31 +16272,36 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     },
     // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
     // it; closing the tab in view goes back to its list.
-    // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.
-    // `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
-    // and an existing terminal it shows. Closing the tab in view goes back to the terminal list.
+    // Muse: a terminal opens as a tab of the Bot whose panel follows `id`, and the panel goes to
+    // it. `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
+    // and an existing terminal it shows; a terminal stays in the part it started in when the chat
+    // goes on in a new one. Closing the tab in view goes back to the terminal list.
     openTerminalTab: (id, tab) => {
       ui.set((state) => {
-        const open = state.terminalTabs?.[id] ?? [];
-        const terminalTabs = open.some((entry) => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [id]: [...open, tab] };
+        const owner = ownerOf2(id);
+        const open = state.terminalTabs?.[owner] ?? [];
+        const terminalTabs = open.some((entry) => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [owner]: [...open, tab] };
         return { ...state, terminalTabs, details: id, view: "details", renaming: false, tab: `terminal:${tab.key}`, panelYield: yieldTo(state, "details") };
       });
     },
     closeTerminalTab: (id, key) => {
       ui.set((state) => {
-        const open = state.terminalTabs?.[id] ?? [];
+        const owner = ownerOf2(id);
+        const open = state.terminalTabs?.[owner] ?? [];
         if (!open.some((entry) => entry.key === key)) return state;
-        const terminalTabs = { ...state.terminalTabs, [id]: open.filter((entry) => entry.key !== key) };
-        return state.details === id && state.tab === `terminal:${key}` ? { ...state, terminalTabs, tab: "terminal" } : { ...state, terminalTabs };
+        const terminalTabs = { ...state.terminalTabs, [owner]: open.filter((entry) => entry.key !== key) };
+        return showsTab(state, owner, `terminal:${key}`) ? { ...state, terminalTabs, tab: "terminal" } : { ...state, terminalTabs };
       });
     },
+    // The tabs `id`'s Bot or group holds.
+    terminalTabsOf: (id) => ui.getSnapshot().terminalTabs?.[ownerOf2(id)] ?? [],
     // Muse: a file of the working folder opens as a tab of the Bot whose panel follows `id`, and
     // the panel goes to it; the same file of the same folder again goes to its open tab. `file`
     // is `{ path, root }`: its path in the working folder and that folder's real path, as the
     // file tree read them. Closing the tab in view goes back to the file tree.
     openFileTab: (id, file) => {
       ui.set((state) => {
-        const owner = fileOwnerOf(id);
+        const owner = ownerOf2(id);
         const open = state.fileTabs?.[owner] ?? [];
         const found = open.find((entry) => entry.root === file.root && entry.path === file.path);
         const tab = found ?? { key: `bot-file:${openedFiles += 1}`, path: file.path, root: file.root };
@@ -16119,11 +16311,11 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     },
     closeFileTab: (id, key) => {
       ui.set((state) => {
-        const owner = fileOwnerOf(id);
+        const owner = ownerOf2(id);
         const open = state.fileTabs?.[owner] ?? [];
         if (!open.some((entry) => entry.key === key)) return state;
         const tabs = { ...state.fileTabs, [owner]: open.filter((entry) => entry.key !== key) };
-        return state.details === id && state.tab === `file:${key}` ? { ...state, fileTabs: tabs, tab: "files" } : { ...state, fileTabs: tabs };
+        return showsTab(state, owner, `file:${key}`) ? { ...state, fileTabs: tabs, tab: "files" } : { ...state, fileTabs: tabs };
       });
     },
     // Muse: the tab the open drawer shows, kept apart from `tab` so recording it does not remount the drawer.
@@ -21345,153 +21537,6 @@ function insertComposerNewline(event, inputActions) {
   return true;
 }
 
-// src/client/side-model.js
-var SIDE_SOURCE = "ds-bot-side";
-var SIDE_TOKEN = "/side ";
-var GROUP_REFUSAL = "Side chat is only available in a Bot's private chat.";
-var ATTACHMENT_REFUSAL = "/side does not take attachments.";
-var EMPTY_REFUSAL = "Write a question after /side.";
-var LOADING_REFUSAL = "DS Bot is still loading this chat.";
-function sideSurface(roster, sessionId) {
-  if (!roster?.ready) return "unknown";
-  if (roster.roomsById?.[sessionId]) return "group";
-  if (roster.byId?.[sessionId]) return "bot";
-  return "other";
-}
-function sideChatsOf(roster, botId) {
-  const chats = roster?.sideChats?.[botId];
-  return Array.isArray(chats) ? chats : [];
-}
-function parseSideLine(line) {
-  const trimmed2 = String(line ?? "").trim();
-  if (!trimmed2.startsWith("/")) return null;
-  const gap = trimmed2.search(/\s/);
-  const token = gap === -1 ? trimmed2 : trimmed2.slice(0, gap);
-  if (token !== "/side") return null;
-  const args = gap === -1 ? "" : trimmed2.slice(gap + 1);
-  return { args, bare: args.trim() === "" };
-}
-function sideQueryMatches(query) {
-  const head = String(query ?? "").trim().toLowerCase().split(/\s/, 1)[0] ?? "";
-  return head === "" || "side".startsWith(head);
-}
-function matchSideSpace(roster, sessionId, token) {
-  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
-  return { claim: true };
-}
-function matchSideClaim(roster, sessionId, token) {
-  if (token !== "/side" || sideSurface(roster, sessionId) !== "bot") return void 0;
-  return true;
-}
-function liveRoster(roster) {
-  if (typeof roster?.getSnapshot === "function" && typeof roster?.subscribe === "function") return roster;
-  return void 0;
-}
-function readRoster(roster) {
-  const live = liveRoster(roster);
-  return live ? live.getSnapshot() : roster;
-}
-function abortError(signal) {
-  if (signal?.reason instanceof Error) return signal.reason;
-  return new Error("slash adjudication aborted");
-}
-function whenRosterReady(roster, signal) {
-  const current2 = readRoster(roster);
-  if (current2?.ready) return Promise.resolve(current2);
-  const live = liveRoster(roster);
-  if (!live) return Promise.reject(new Error(t(LOADING_REFUSAL)));
-  return new Promise((resolve2, reject) => {
-    if (signal?.aborted) {
-      reject(abortError(signal));
-      return;
-    }
-    let gate = true;
-    let off = () => {
-    };
-    const stop = () => {
-      off();
-      off = () => {
-      };
-      signal?.removeEventListener("abort", onAbort);
-    };
-    const finish = () => {
-      const next = live.getSnapshot();
-      if (!next?.ready) return;
-      stop();
-      resolve2(next);
-    };
-    const onAbort = () => {
-      stop();
-      reject(abortError(signal));
-    };
-    if (signal) signal.addEventListener("abort", onAbort, { once: true });
-    off = live.subscribe(() => {
-      if (!gate) finish();
-    });
-    gate = false;
-    finish();
-  });
-}
-async function matchSideEnter(roster, sessionId, line, envelope2, signal) {
-  const parsed = parseSideLine(line);
-  if (!parsed) return void 0;
-  const snap = readRoster(roster)?.ready ? readRoster(roster) : await whenRosterReady(roster, signal);
-  const surface = sideSurface(snap, sessionId);
-  if (surface === "other") return void 0;
-  if (surface === "group") throw new Error(t(GROUP_REFUSAL));
-  if (surface !== "bot") throw new Error(t(LOADING_REFUSAL));
-  if ((envelope2?.attachments ?? 0) > 0) throw new Error(t(ATTACHMENT_REFUSAL));
-  if (parsed.bare) throw new Error(t(EMPTY_REFUSAL));
-  return { claim: true };
-}
-async function submitSide({ call: call2, roster, sessionId, args, attachments, open }) {
-  const text = String(args ?? "").trim();
-  if (sideSurface(roster, sessionId) === "group") throw new Error(t(GROUP_REFUSAL));
-  if (Array.isArray(attachments) && attachments.length > 0) throw new Error(t(ATTACHMENT_REFUSAL));
-  if (text === "") throw new Error(t(EMPTY_REFUSAL));
-  const value = await call2("side-ask", { sessionId, recent: true, text });
-  open?.(value?.chatId);
-  return { kind: "success" };
-}
-var panelHasStrip = (canBrowse, tabCount, sideCount, hasTask = false, workspaceCount = 0) => canBrowse === true && tabCount > 0 || sideCount > 0 || hasTask === true || workspaceCount > 0;
-function stripMenuKeys({ canBrowse, canSide = true, canTerminal, canFiles }) {
-  const keys = [];
-  if (canBrowse === true) keys.push("new-tab");
-  if (canSide === true) keys.push("side");
-  const tail = [];
-  if (canTerminal === true) tail.push("terminal");
-  if (canFiles === true) tail.push("files");
-  if (keys.length > 0 && tail.length > 0) keys.push("sep");
-  return [...keys, ...tail];
-}
-function drawerTabs({ bot: bot2, room: room3, canBrowse }) {
-  if (bot2 !== true && room3 !== true) return [];
-  const keys = ["details"];
-  if (bot2 === true && canBrowse === true) keys.push("browser");
-  return keys;
-}
-function drawerTools({ bot: bot2, canTerminal, computer }) {
-  if (bot2 !== true) return [];
-  const keys = ["side"];
-  if (canTerminal === true) keys.push("terminal");
-  keys.push("files");
-  if (computer === true) keys.push("computer");
-  return keys;
-}
-var DRAWER_TAB_LABELS = { details: "Details", browser: "Browser", side: "Side chat", terminal: "Terminal", files: "Files", computer: "Computer" };
-var drawerTabOf = (tab) => typeof tab === "string" && (Object.hasOwn(DRAWER_TAB_LABELS, tab) || tab.startsWith("terminal:") || tab.startsWith("file:")) ? tab : "details";
-var terminalOfTab = (tab) => typeof tab === "string" && tab.startsWith("terminal:") ? tab.slice("terminal:".length) : null;
-var fileOfTab = (tab) => typeof tab === "string" && tab.startsWith("file:") ? tab.slice("file:".length) : null;
-var listTabOf = (tab) => terminalOfTab(tab) !== null ? "terminal" : fileOfTab(tab) !== null ? "files" : drawerTabOf(tab);
-function terminalCards(listed, tabs, terminalOf) {
-  const tabOf = new Map(tabs.map((tab) => [terminalOf(tab), tab.key]));
-  const known = new Set(listed.map((info) => info.id));
-  return [
-    ...listed.map((info) => ({ id: info.id, title: info.title, cwd: info.cwd, state: info.state, agent: info.control === "agent", tab: tabOf.get(info.id) ?? null })),
-    ...tabs.filter((tab) => !known.has(terminalOf(tab))).map((tab) => ({ id: terminalOf(tab) ?? null, title: "", cwd: "", state: "starting", agent: false, tab: tab.key }))
-  ];
-}
-
 // src/client/side-chat.js
 var import_react10 = require("react");
 function SideEntry({ chatId, entry, actions }) {
@@ -21916,20 +21961,31 @@ var FILE_VIEW_CSS = `
 // src/client/terminal-cards.js
 var import_react12 = require("react");
 var NO_TERMINALS = [];
-function useTerminals(session, actions) {
-  const [listed, setListed] = (0, import_react12.useState)(NO_TERMINALS);
+var NO_ROWS = {};
+var terminalSessionKey = (sessions) => [...new Set(sessions.filter(Boolean))].join("\n");
+function useTerminalsIn(sessionKey, actions) {
+  const [listed, setListed] = (0, import_react12.useState)(NO_ROWS);
   (0, import_react12.useEffect)(() => {
-    setListed(NO_TERMINALS);
-    if (!session || !actions.watchTerminals) return void 0;
-    return actions.watchTerminals(session, setListed);
-  }, [session]);
-  return listed;
+    const watch = actions.watchTerminals;
+    if (!watch || sessionKey === "") return void 0;
+    let live = true;
+    setListed(NO_ROWS);
+    const stops = sessionKey.split("\n").map((id) => watch(id, (entries2) => {
+      if (live) setListed((previous) => ({ ...previous, [id]: entries2 }));
+    }));
+    return () => {
+      live = false;
+      for (const stop of stops) stop();
+    };
+  }, [sessionKey]);
+  return sessionKey === "" ? NO_ROWS : listed;
 }
 var shortFolder = (cwd) => String(cwd ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 var stateText = (state) => state === "exited" ? t("Exited") : state === "failed" ? t("Unavailable") : state === "starting" ? t("Starting…") : "";
 function TerminalCards({ sessionId, part, tabs, actions }) {
-  const listed = useTerminals(part, actions);
-  const cards = terminalCards(listed, tabs, actions.terminalOf);
+  const listed = useTerminalsIn(terminalSessionKey([part, ...tabs.map((tab) => tab.session)]), actions);
+  const elsewhere = Object.entries(listed).filter(([id]) => id !== part).flatMap(([, entries2]) => entries2);
+  const cards = terminalCards(listed[part] ?? NO_TERMINALS, tabs, actions.terminalOf, elsewhere);
   const open = (card) => card.tab !== null ? actions.showDetails(sessionId, `terminal:${card.tab}`) : actions.openTerminal(sessionId, part, card.id);
   if (cards.length === 0) {
     return (0, import_react12.createElement)(
@@ -22107,7 +22163,7 @@ function menuItemFor(key, actions, subject) {
 var sideTitle = (chat) => chat?.entries?.[0]?.question?.trim() || t("Side chat");
 function PanelStrip({ bot: bot2, group, subject, view, tab, terminals, files, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages((map) => map);
-  const listed = useTerminals(bot2 && terminals.length > 0 ? currentPart(bot2) : null, actions);
+  const listed = Object.values(useTerminalsIn(bot2 ? terminalSessionKey(terminals.map((entry) => entry.session)) : "", actions)).flat();
   const wrap2 = (0, import_react13.useRef)(null);
   const ind = (0, import_react13.useRef)(null);
   const spot = (0, import_react13.useRef)(null);
@@ -39289,7 +39345,7 @@ ${LESS_EFFECTS} .bt-thoughts-thought[data-leaving]{display:none}
 var import_react50 = require("react");
 var NO_SUBSCRIBE = () => () => {
 };
-var NO_ROWS = {};
+var NO_ROWS2 = {};
 var NO_TABS = [];
 var COMMAND_KINDS = /* @__PURE__ */ new Set(["bash", "pwsh"]);
 var TICK_MS = 3e4;
@@ -39309,7 +39365,7 @@ function groupBackgroundSources(room3, bots) {
     ...room3.members.filter((id) => room3.memberSessions?.[id]).map((id) => ({ sessionId: room3.memberSessions[id], bot: bots[id] }))
   ];
 }
-function backgroundView({ sources, rows: rows2 = NO_ROWS, terminals = NO_ROWS, turns = NO_ROWS, now }) {
+function backgroundView({ sources, rows: rows2 = NO_ROWS2, terminals = NO_ROWS2, turns = NO_ROWS2, now }) {
   const tasks = [];
   const commands = [];
   const services = [];
@@ -39400,21 +39456,9 @@ function backgroundSchedules(tasks, { botId, room: room3, bots }) {
   }));
 }
 function useBackgroundTerminals(sessionKey, tabs, actions) {
-  const [listed, setListed] = (0, import_react50.useState)(NO_ROWS);
-  (0, import_react50.useEffect)(() => {
-    if (!actions.watchTerminals || sessionKey === "") return void 0;
-    let live = true;
-    setListed(NO_ROWS);
-    const stops = sessionKey.split("\n").map((id) => actions.watchTerminals(id, (entries2) => {
-      if (live) setListed((previous) => ({ ...previous, [id]: entries2 }));
-    }));
-    return () => {
-      live = false;
-      for (const stop of stops) stop();
-    };
-  }, [actions, sessionKey]);
+  const listed = useTerminalsIn(sessionKey, actions);
   return (0, import_react50.useMemo)(
-    () => actions.terminalOf && sessionKey !== "" ? Object.fromEntries(sessionKey.split("\n").map((id) => [id, terminalCards(listed[id] ?? NO_TABS, tabs.filter((tab) => tab.session === id), actions.terminalOf)])) : NO_ROWS,
+    () => actions.terminalOf && sessionKey !== "" ? Object.fromEntries(sessionKey.split("\n").map((id) => [id, terminalCards(listed[id] ?? NO_TABS, tabs.filter((tab) => tab.session === id), actions.terminalOf)])) : NO_ROWS2,
     [actions, listed, tabs, sessionKey]
   );
 }
@@ -39429,7 +39473,7 @@ function BackgroundAvatar({ avatar, children, sources, botId, room: room3, bots,
     };
   }, [jobs, sessionKey]);
   const subscribe = (0, import_react50.useMemo)(() => jobs ? (listener) => jobs.state.subscribe(listener) : NO_SUBSCRIBE, [jobs]);
-  const rows2 = (0, import_react50.useSyncExternalStore)(subscribe, () => jobs?.state.getSnapshot().rows ?? NO_ROWS);
+  const rows2 = (0, import_react50.useSyncExternalStore)(subscribe, () => jobs?.state.getSnapshot().rows ?? NO_ROWS2);
   const terminals = useBackgroundTerminals(sessionKey, tabs, actions);
   const now = useNow2();
   const view = backgroundView({ sources, rows: rows2, terminals, turns, now });
@@ -41283,40 +41327,55 @@ var bootHint = () => {
   const last = clientErrors().at(-1)?.text;
   return last === void 0 ? t("The Bot team could not start.") : t("The Bot team could not start: {error}", { error: last });
 };
-var START_LOG_FAILURE = {
-  "sign-in-required": "Not sent: sign in to Muse first, then try again.",
-  "account-changed": "Not sent: the Muse account changed. Sign in again, then try again.",
-  unconfirmed: "The inbox did not confirm it. Check the suggestion box before trying again.",
-  rejected: "The administrator’s inbox refused it.",
-  "rate-limited": "Not sent: too many reports just now. Try again later.",
-  unavailable: "Not sent: the inbox could not be reached.",
-  "invalid-input": "Not sent: the report was not accepted.",
-  "request-conflict": "Not sent: the inbox already has a report under this id. Check the suggestion box."
-};
+function startLogFailure(code) {
+  switch (code) {
+    case "sign-in-required":
+      return t("Not sent: sign in to Muse first, then try again.");
+    case "account-changed":
+      return t("Not sent: the Muse account changed. Sign in again, then try again.");
+    case "unconfirmed":
+      return t("The inbox did not confirm it. Check the suggestion box before trying again.");
+    case "rejected":
+      return t("The administrator’s inbox refused it.");
+    case "rate-limited":
+      return t("Not sent: too many reports just now. Try again later.");
+    case "unavailable":
+      return t("Not sent: the inbox could not be reached.");
+    case "invalid-input":
+      return t("Not sent: the report was not accepted.");
+    case "request-conflict":
+      return t("Not sent: the inbox already has a report under this id. Check the suggestion box.");
+    default:
+      return t("Not sent: {error}", { error: code });
+  }
+}
 function BootFailed({ actions }) {
   const [sending, setSending] = (0, import_react56.useState)("idle");
   const [problem, setProblem] = (0, import_react56.useState)("");
-  const storage = typeof window === "undefined" ? void 0 : window.localStorage;
+  const storage = startReportStorage();
   const signedOut = actions.museSignedIn?.() === false;
   const canSend = actions.canSendStartLog?.() === true;
-  const kept = keptStartReport(storage);
-  const [sent, setSent] = (0, import_react56.useState)(kept?.sent === true);
-  const requestId = (0, import_react56.useRef)(kept?.requestId ?? `ds-bot-start-${Date.now().toString(36)}`);
+  const [sentHere, setSent] = (0, import_react56.useState)(false);
+  const sent = sentHere || keptStartReport(storage)?.sent === true;
   const send = () => {
+    const sessionId = actions.startLogSession?.();
+    const report = keptStartReport(storage) ?? (typeof sessionId === "string" ? keepStartReport(storage, { requestId: `ds-bot-start-${Date.now().toString(36)}`, text: startFailureReport(bootHint()), sessionId }) : null);
+    if (report === null) {
+      setProblem(startLogFailure("unavailable"));
+      return;
+    }
     setSending("sending");
     setProblem("");
-    const frozen = keptStartReport(storage);
-    const report = frozen === null || frozen.requestId !== requestId.current ? keepStartReport(storage, requestId.current, startFailureReport(bootHint())) : frozen;
-    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: requestId.current })).then(
+    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: report.requestId, sessionId: report.sessionId })).then(
       () => {
-        keepStartReport(storage, requestId.current, report.text, true);
+        keepStartReport(storage, { ...report, sent: true });
         setSending("idle");
         setSent(true);
       },
       (error) => {
         const code = String(error?.code ?? "").replace(/^muse-feedback\//, "");
         setSending("idle");
-        setProblem(code === "" ? error?.message ?? String(error) : START_LOG_FAILURE[code] ?? t("Not sent: {error}", { error: code }));
+        setProblem(code === "" ? error?.message ?? String(error) : startLogFailure(code));
       }
     );
   };
@@ -42924,7 +42983,20 @@ function CreateBot({ roster, actions, start, brief = "", onBack, canGoBack, onCr
 
 // src/client/confirm-guard.js
 var CONFIRM_DELAY_MS = 350;
-var answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
+var answersQuestion = (askedAt, now, clicks = 1, held = false) => !(clicks === 0 && held) && clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
+function heldKeys() {
+  let held = false;
+  return {
+    onKeyDown: (event) => {
+      held = event.repeat === true;
+      if (held && event.key === "Enter") event.preventDefault();
+    },
+    onKeyUp: () => {
+      held = false;
+    },
+    held: () => held
+  };
+}
 
 // src/client/kept-private.js
 var import_react60 = require("react");
@@ -42932,6 +43004,8 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
   const kept = roster.privateArchives ?? [];
   const [confirming, setConfirming] = (0, import_react60.useState)(null);
   const askedAt = (0, import_react60.useRef)(0);
+  const keys = (0, import_react60.useRef)(null);
+  keys.current ??= heldKeys();
   (0, import_react60.useEffect)(() => {
     if (confirming === null) return void 0;
     const timer = setTimeout(() => setConfirming(null), 4e3);
@@ -42944,7 +43018,7 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
       setConfirming(entry.id);
       return;
     }
-    if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return;
+    if (!answersQuestion(askedAt.current, Date.now(), event?.detail, keys.current.held())) return;
     setConfirming(null);
     void run2(actions.releasePrivate(entry.id));
   };
@@ -42955,7 +43029,13 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
       key: entry.id,
       label: entry.name,
       hint: confirming === entry.id ? t("Click again to remove. Other Bots can then read its folder, memory and chats.") : entry.workDir
-    }, (0, import_react60.createElement)("button", { type: "button", className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`, onClick: (event) => release(entry, event) }, t("Remove protection"))))
+    }, (0, import_react60.createElement)("button", {
+      type: "button",
+      className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`,
+      onKeyDown: keys.current.onKeyDown,
+      onKeyUp: keys.current.onKeyUp,
+      onClick: (event) => release(entry, event)
+    }, t("Remove protection"))))
   );
 }
 
@@ -55717,6 +55797,9 @@ function regenerateText(request, packages = []) {
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
+function exportFailure(kind, error, failed = (message) => message) {
+  return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };
+}
 function exportState(kind, answer, failed = (message) => message) {
   if (answer.error !== void 0) return { status: "failed", kind, message: failed(answer.error) };
   const path2 = kind === "video" ? answer.output : answer.path;
@@ -55782,7 +55865,14 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
             pending.delete(cut.episode);
             takeNewer(cut.episode, answer);
           } else if (answer.error !== void 0) note(t("The cut could not be saved: {reason}", { reason: answer.error }));
-          else if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+          else {
+            if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
+            const unmeasured = Array.isArray(answer.unmeasured) ? answer.unmeasured : [];
+            if (unmeasured.length > 0) {
+              const [first] = unmeasured;
+              note(t("The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}", { name: pathOfVideo(first?.src ?? ""), reason: first?.reason ?? "" }));
+            }
+          }
         }
       } finally {
         saving.delete(cut.episode);
@@ -55819,6 +55909,9 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
         }
         if (typeof answer.revision === "number") known.set(cut.episode, answer.revision);
         exports[cut.episode] = answer.needsDraftsRoot === true ? { status: "failed", kind, message: t("Choose the 剪映 draft folder first: ask Muse to set it") } : exportState(kind, answer, failed);
+        show2();
+      }).catch((error) => {
+        exports[cut.episode] = exportFailure(kind, error, failed);
         show2();
       });
     },
@@ -58105,6 +58198,8 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   const [confirmation, setConfirmation] = (0, import_react94.useState)(null);
   const confirming = confirmation === menu && !leaving;
   const askedAt = (0, import_react94.useRef)(0);
+  const keys = (0, import_react94.useRef)(null);
+  keys.current ??= heldKeys();
   const tick = useViewport();
   (0, import_react94.useLayoutEffect)(() => {
     const box = ref.current?.getBoundingClientRect();
@@ -58140,7 +58235,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         confirming ? t("Delete {name}?", { name: bot.name }) : t("Delete"),
         TrashIcon,
         confirming ? (event) => {
-          if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return void 0;
+          if (!answersQuestion(askedAt.current, Date.now(), event?.detail, keys.current.held())) return void 0;
           actions.closeMenu();
           return actions.deleteBot(bot.id);
         } : () => {
@@ -58168,9 +58263,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         role: "menuitem",
         disabled: leaving,
         className: danger ? "bt-danger" : void 0,
-        onKeyDown: itemKey === "delete-bot" ? (event) => {
-          if (event.key === "Enter" && event.repeat) event.preventDefault();
-        } : void 0,
+        ...itemKey === "delete-bot" ? { onKeyDown: keys.current.onKeyDown, onKeyUp: keys.current.onKeyUp } : {},
         onClick: (event) => {
           if (!stay) actions.closeMenu();
           void Promise.resolve(run2(event)).catch((error) => actions.reportError(error, "menu"));
@@ -58492,6 +58585,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     return () => clearTimeout(timer);
   }, [ui.details, ui.view, ui.renaming, ui.tab, shown === null]);
   const pane = shown ?? kept;
+  const tabOwner = pane ? tabOwnerOf(roster, pane.id) : void 0;
   const shellHeld = useSettingsShellHeld ? useSettingsShellHeld((value) => value) : false;
   const [settings, settingsLeaving] = useLinger(shellHeld ? null : ui.settings, DIALOG_EXIT_MS2);
   const memoryOwner = (id) => {
@@ -58509,7 +58603,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     null,
     (0, import_react96.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
-    pane ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(BotPanel, { pane, terminals: ui.terminalTabs?.[pane.id], files: ui.fileTabs?.[roster.byId[pane.id]?.id], roomy: /^(terminal|file):/.test(String(ui.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
+    pane ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(BotPanel, { pane, terminals: ui.terminalTabs?.[tabOwner], files: ui.fileTabs?.[tabOwner], roomy: /^(terminal|file):/.test(String(ui.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
     ui.newChat ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(NewChat, { key: `${ui.newChat}:${ui.newChatSection ?? ""}`, mode: ui.newChat, sectionId: ui.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui.palette ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(CommandPalette, { key: ui.palette.token, start: ui.palette.query, token: ui.palette.token, roster, actions, useSessions }), document.body) : null,
     ui.groupSearch && roster.roomsById[ui.groupSearch.roomId] ? (0, import_react_dom18.createPortal)((0, import_react96.createElement)(GroupSearch, { key: ui.groupSearch.token, room: roster.roomsById[ui.groupSearch.roomId], roster, token: ui.groupSearch.token, actions }), document.body) : null,
@@ -61085,10 +61179,12 @@ function apply(ctx) {
   let retryPoll = () => {
   };
   ctx.effect(() => {
+    forgetLocalStartReport();
     let stopped = false;
     let running = false;
     let timer;
     let misses = 0;
+    const start = startFailures(startReportStorage());
     let unchanged = 0;
     const loop = async () => {
       clearTimeout(timer);
@@ -61098,12 +61194,16 @@ function apply(ctx) {
         unchanged = await pull() ? 0 : unchanged + 1;
         misses = 0;
         ui.set((state) => state.bootFailed ? { ...state, bootFailed: false } : state);
+        start.answered();
       } catch (error) {
         if (!stopped) {
           console.warn("[ds-bot] state", error);
           if (error?.code === "HTTP_404") {
             misses += 1;
-            if (misses >= 10 && !roster.getSnapshot().ready) ui.set((state) => state.bootFailed ? state : { ...state, bootFailed: true });
+            if (misses >= 10 && !roster.getSnapshot().ready) {
+              start.failed();
+              ui.set((state) => state.bootFailed ? state : { ...state, bootFailed: true });
+            }
           }
         }
       } finally {
@@ -61587,10 +61687,10 @@ function apply(ctx) {
   actions.museAccountDetails = () => museAccount ? museAccount.details({ period: "today", limit: 1 }) : Promise.resolve(null);
   const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code });
   actions.canSendStartLog = () => typeof museAccount?.feedback === "function" && mainView() !== void 0;
+  actions.startLogSession = () => mainView();
   actions.museSignedIn = () => museAccount === null ? void 0 : (ui.getSnapshot().museUser ?? "") !== "";
-  actions.sendStartLog = async ({ report, requestId }) => {
-    const sessionId = mainView();
-    if (museAccount === null || sessionId === void 0) throw codedFailure("unavailable");
+  actions.sendStartLog = async ({ report, requestId, sessionId }) => {
+    if (museAccount === null || typeof sessionId !== "string") throw codedFailure("unavailable");
     const result = await museAccount.feedback({
       sessionId,
       target: { kind: "session" },
@@ -61887,13 +61987,13 @@ function apply(ctx) {
   actions.watchTerminals = (session, listener) => terminals()?.watch(session, listener) ?? (() => {
   });
   actions.openTerminal = (id, session, terminalId) => {
-    const open = ui.getSnapshot().terminalTabs?.[id] ?? [];
+    const open = actions.terminalTabsOf(id);
     const shown = terminalId === void 0 ? void 0 : open.find((tab) => actions.terminalOf(tab) === terminalId);
     if (shown !== void 0) return actions.showDetails(id, `terminal:${shown.key}`);
     actions.openTerminalTab(id, { key: `bot-terminal:${crypto.randomUUID()}`, session, ...terminalId === void 0 ? {} : { terminalId } });
   };
   actions.endTerminal = (id, session, { tab = null, terminalId } = {}) => {
-    const entry = (ui.getSnapshot().terminalTabs?.[id] ?? []).find((open) => open.key === tab);
+    const entry = actions.terminalTabsOf(id).find((open) => open.key === tab);
     if (entry !== void 0) {
       terminals()?.close(entry.session, entry.key, entry.key, entry.terminalId);
       actions.closeTerminalTab(id, entry.key);

@@ -12,12 +12,16 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
 import {createPrices} from './prices.mjs';
+import {openExport} from './export.mjs';
+import {openRecords} from './records.mjs';
+import {exportGenerations} from './generations.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
-import {abilitiesFor,shown,STATUS,ROUTES,PLANNED_ABILITIES} from './muse-abilities.mjs';
+import {abilitiesFor,shown,failureOf,STATUS,ROUTES,PLANNED_ABILITIES} from './muse-abilities.mjs';
 import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -226,7 +230,7 @@ test('every console route has an entry: an ability, or a stated reason Muse cann
 });
 
 test('a route that names an ability names one the table has, or one still planned',async()=>{
- const known=new Set([...abilitiesFor({manage:true,readsScripts:true}).keys(),...PLANNED_ABILITIES]);
+ const known=new Set([...allAbilities().keys(),...PLANNED_ABILITIES]);
  const unknown=[];
  for(const [route,entry] of Object.entries(ROUTES)){
   if(entry.never!==undefined)continue;
@@ -238,18 +242,95 @@ test('a route that names an ability names one the table has, or one still planne
 });
 
 test('a planned ability that is built is dropped from the planned list',async()=>{
- const offered=new Set(abilitiesFor({manage:true,readsScripts:true}).keys());
+ const offered=new Set(allAbilities().keys());
  const built=PLANNED_ABILITIES.filter(name=>offered.has(name));
  assert.deepEqual(built,[],`这些能力已经做出来了，从 PLANNED_ABILITIES 里删掉：${built.join(', ')}`);
 });
 
-// Every page, form and JSON route server.mjs and api.mjs answer, from their own source text.
+// One export database holding 15 image jobs of u3 at 100 fen each, with the state and organization stores the console
+// reads, so a read ability is measured against the page's own numbers.
+async function readFixture(){
+ const dir=mkdtempSync(join(tmpdir(),'muse-abilities-read-'));
+ const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=new DatabaseSync(join(dir,'gateway.sqlite'));
+ source.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,
+  project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,
+  outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+ const at=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,'
+  +'prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at)'
+  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let index=0;index<15;index++)add.run('g'+index,'u3','image','jubian','m','done','proj-a','提示','提示',null,100,'estimated',null,'[]',null,null,
+  at-index*1000,at-index*1000+500,at-index*1000+500);
+ exportGenerations(source,target,{retentionMs:120*86_400_000,now:at});source.close();
+ // Model requests come from their own export; fifteen for u3, so a records read has rows to page.
+ const request=target.prepare('INSERT INTO requests(id,account_id,provider,model,entry,started_at,finished_at,outcome,usage_state,'
+  +'http_status,input_tokens,output_tokens,total_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens)'
+  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let index=0;index<15;index++)request.run('r'+index,'u3','deepseek','chat','main',at-index*1000,at-index*1000+500,'completed','ok',200,100,50,150,0,0,0);
+ target.close();
+ const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const store=createOrganizationStore({path:join(dir,'org.json')});
+ store.update({administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
+  {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
+  {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]}]},at);
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
+  quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
+ // The context the console builds for one viewer, as answerMuse hands it to an ability.
+ const contextOfViewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s1'},
+  {config,prices,gateway:null,records:()=>records,state,org:store,secret:null,sources:{},now:Date.now});
+ return {contextOfViewer,close(){records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+}
+
+test('what a member and an owner may read is decided once, by the console',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const named=async token=>(await app.call(token,'muse/abilities')).value;
+  const member=(await named('tok-c')).abilities.map(item=>item.name);
+  assert.ok(member.includes('usage.person')&&member.includes('records.list')&&member.includes('tasks.list'));
+  assert.ok(!member.includes('usage.overview')&&!member.includes('quota.view'));
+  assert.ok(!member.includes('people.list')&&!member.includes('server.status'));
+  const owner=(await named('tok-own')).abilities.map(item=>item.name);
+  assert.ok(owner.includes('people.list')&&owner.includes('server.status'));
+  assert.equal((await named('tok-own')).moneyUnit,'fen');
+ } finally{await app.close();stub.server.close();}
+});
+
+test('a read answers with the page\'s own numbers, and a person is found by name',async()=>{
+ const fixture=await readFixture();
+ try{
+  const ctx=fixture.contextOfViewer('u2'),list=abilitiesFor({manage:false,readsScripts:false,role:'lead',sources:{}});
+  assert.equal(ctx.scope.role,'lead');
+  assert.ok(list.has('usage.overview')&&list.has('quota.view')&&!list.has('people.list'));
+  const person=await list.get('usage.person').run(ctx,{person:'丙'});
+  assert.equal(person.person.id,'u3');
+  assert.equal(person.totals.imageFen,1500);
+  const records=await list.get('records.list').run(ctx,{person:'丙',range:'30d'});
+  assert.equal(records.rows.length,15);
+  assert.ok(records.rows.every(row=>row.account==='u3'&&row.name==='丙'));
+  await assert.rejects(()=>list.get('usage.person').run(ctx,{person:'没有这个人'}),error=>error.code==='not_found');
+ } finally{fixture.close();}
+});
+
+test('a read of someone this viewer may not see is forbidden, not unexplained',async()=>{
+ const fixture=await readFixture();
+ try{
+  const ctx=fixture.contextOfViewer('u3'),list=abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{}});
+  const failure=await list.get('usage.person').run(ctx,{person:'组长'}).then(()=>null,error=>error);
+  assert.notEqual(failure,null);
+  assert.equal(failureOf(failure).error,'forbidden');
+ } finally{fixture.close();}
+});
+
+// Every ability the shipped console offers: all three sources connected, an owner's reach.
+const allAbilities=()=>abilitiesFor({manage:true,readsScripts:true,role:'owner',
+ sources:{connectors:{},computers:{},data:{}}});// Every page, form and JSON route server.mjs and answers.mjs answer, from their own source text.
 function consoleRoutes(){
  const read=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8');
  const routes=new Set();
  for(const match of read('server.mjs').matchAll(/path==='([^']+)'/gu))routes.add(match[1]);
  // The JSON answers are written as `name(ctx)`, `'name'(ctx)` or `name:ctx=>…` at one space of indent.
- const answers=read('api.mjs').split('const answers={')[1]?.split('\n};')[0]??'';
+ const answers=read('answers.mjs').split('export const answers={')[1]?.split('\n};')[0]??'';
  for(const line of answers.split('\n')){
   const match=/^ (?:'([a-z-]+(?:\/[a-z-]+)*)'|(?:async )?([a-z]+)(?:\(|:))/u.exec(line);
   if(match&&match[1]!=='async')routes.add('/api/'+(match[1]??match[2]));

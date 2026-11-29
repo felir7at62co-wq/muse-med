@@ -5,12 +5,13 @@
  * `x-muse-account-token`; the console asks the gateway who that is, applies the pages' own role rule, and this package
  * never puts the token in a result. What this package adds is only who is asking: DS Bot tells it, for each turn, whether
  * the message was typed by the person in this Muse, or came from this account's own Bots and schedules, or from a chat app
- * (`museSpend.whoAsked`). Reading another person's figures, and every change, need the person themself; shared material
- * and this account's own additions also accept the account.
+ * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything. A change is the
+ * person's own typing, or this account's own Bots and schedules, which perform what a card would have asked because nobody
+ * is watching. Someone else using this Muse reads and changes nothing.
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
- * where nobody can answer, so a chat-app turn or a schedule cannot change anything.
+ * where nobody can answer, so a chat-app turn or a schedule cannot change anything by that route.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -36,6 +37,7 @@ interface OwnerAsk {
 
 const FAILURES: Record<MuseConsoleFailure, string> = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
+  invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
   forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
   'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
   conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
@@ -71,7 +73,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     description: '读网页管理台里这个账号能看的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
       + 'do 填 "abilities" 先列出这个账号能做的一切：剧本库、任务表、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态；做不了的写明原因。'
       + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
-      + '别人的用量和记录、人员、额度、全部意见这些管理范围的数据，只答本人在 Muse 里亲手打的字；聊天软件里发来的、借这台 Muse 的别人、别的 Bot 都拿不到。',
+      + '金额一律是分，100 分 = 1 元。'
+      + '聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；借这台 Muse 的别人什么都拿不到。',
     parameters: {
       do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
       args: { type: 'object', additionalProperties: true, description: '这一项要的参数；不知道要什么就先问 abilities。' },

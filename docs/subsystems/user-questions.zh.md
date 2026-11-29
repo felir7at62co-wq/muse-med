@@ -209,7 +209,7 @@ Host 重启后，Session 重开时 Remote 层会恢复根 agent。之后的迟�
 
 ## 错误
 
-`UserQuestionError` 继承 `HarnessError`，因此 `ctx.tools.execute()` 会保留 `{ name, code }`，用于面向模型的工具失败，如 `EMPTY_QUESTIONS`、`BAD_INTENT`、`NO_PROVIDER`、`ASK_ABORTED` 或 UI 侧取消。
+`UserQuestionError` 继承 `HarnessError`，因此 `ctx.tools.execute()` 会保留 `{ name, code }`，用于面向模型的工具失败，如 `EMPTY_QUESTIONS`、`BAD_INTENT`、`NO_PROVIDER`、`ASK_ABORTED` 或 UI 侧取消。`NO_PROVIDER` 表示没有已连接的客户端正在展示该会话，卡片因此无人作答；其消息告诉模型改为在回复中提问，或在 Bot 会话中使用 `ask_user`。
 
 ```ts type-equiv
 /** Stable error taxonomy for user-questions failures. */

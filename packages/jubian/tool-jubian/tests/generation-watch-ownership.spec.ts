@@ -302,8 +302,11 @@ it('public lifecycle: refuses another Session enrollment of an existing active k
     await store.create(original)
     const paths = [join(root, original.id + '.json'), join(root, 'ownership.v1.json'), join(root, 'ownership.v2.json')]
     const before = await Promise.all(paths.map(path => readFile(path)))
-    await expect(runtime.enroll(SessionId('other-session'), original.packs))
-      .rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    const refusal: unknown = await runtime.enroll(SessionId('other-session'), original.packs).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(GenerationWatchOwnershipConflict)
+    if (!(refusal instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected an ownership conflict')
+    expect(refusal.message).toContain(original.packs[0]!.key)
+    expect(refusal.message).toContain('original-session')
     expect(await Promise.all(paths.map(path => readFile(path)))).toEqual(before)
     expect(await store.listAll()).toEqual([original])
     expect(fetch).not.toHaveBeenCalled()

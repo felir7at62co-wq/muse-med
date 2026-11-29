@@ -16,8 +16,7 @@ import { DetailsDrawer } from './details-drawer.js'
 import { SideChatView } from './side-chat.js'
 import { drawerTabOf, fileOfTab, listTabOf, panelHasStrip, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
 import { FileStripTab } from './file-view.js'
-import { useTerminals } from './terminal-cards.js'
-import { currentPart } from './text.js'
+import { terminalSessionKey, useTerminalsIn } from './terminal-cards.js'
 import { ChatsIcon, DotsIcon, SideIcon, TerminalIcon } from './icons.js'
 import { t } from './i18n.js'
 import { rectsOverlap } from './browser-overlap.js'
@@ -141,8 +140,8 @@ const sideTitle = chat => chat?.entries?.[0]?.question?.trim() || t('Side chat')
 // group and stands where the Bot's own tab does.
 function PanelStrip({ bot, group, subject, view, tab, terminals, files, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages(map => map)
-  // A terminal tab is named as the Host names its terminal.
-  const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions)
+  // A terminal tab is named as the Host names its terminal, in the part the tab runs in.
+  const listed = Object.values(useTerminalsIn(bot ? terminalSessionKey(terminals.map(entry => entry.session)) : '', actions)).flat()
   const wrap = useRef(null)
   const ind = useRef(null)
   const spot = useRef(null)

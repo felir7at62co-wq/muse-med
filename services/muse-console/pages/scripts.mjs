@@ -36,7 +36,7 @@ const yuanText=value=>'¥'+Number(value).toLocaleString('zh-CN',{maximumFraction
 const WARN='<path d="M8 2.2 14.3 13H1.7zM8 6.5v3.2M8 11.4h.01"></path>';
 // How a version came in; the cloud library copy is the usual way and gets no word.
 const SOURCES={workshop:'剧本工坊',web:'网页',muse:'Muse'};
-const FILTERS=[['','全部'],['mine','我的'],['final','定稿'],['transcribing','转写中'],['adapting','改编中'],['checking','待查']];
+const FILTERS=[['','全部'],['mine','我的'],['final','定稿'],['transcribing','转写中'],['adapting','改编中'],['checking','待查'],['archived','已归档']];
 // The episodes a version changed: 第 3 集, 第 35–40 集, 第 1、5 集, or how many when they are scattered.
 function changedText(orders){
  if(!orders?.length)return '';
@@ -54,19 +54,22 @@ function originFacts(origin,title){
  return names+spend+(origin.episodesSplit===false?'<span>'+chip('gray','未分集')+'</span>':'')+'<span>剧壳导入</span>';
 }
 
+// Who holds a drama, in a list row: 「我们组在做」 for the viewer's own department, else the department and the person.
+const claimChip=claim=>!claim?'':claim.mine?chip('green','我在做'):claim.ours?chip('green','我们组在做 · '+claim.name):chip('blue',(claim.group?claim.group+' · ':'')+claim.name+' 在做');
+
 /**
  * The script library list.
  * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
  * @returns {string} Page body.
  */
-export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,title='剧本库'}){
+export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库'}){
  const link=changes=>base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null,...changes});
  const lines=rows.map(row=>{
   const [state,label]=STATUS[row.state??row.status]??['off',row.status];
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${platformChip(row.platform)}${row.claim?chip('green','在做的 '+nameOf(row.claim.account)):''}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${platformChip(row.platform)}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
@@ -92,7 +95,7 @@ ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">�
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it and a line saying why it was not saved.
  * @returns {string} Page body.
  */
-export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null}){
+export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,archived=null,mayArchive=false,mayRestore=false}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
  const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
@@ -117,14 +120,16 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
  const confirmBox=confirm==='final'?`<div class="card confirm"><b>定成定稿 v${number(script.current_version)}？</b><span class="note">定稿以后谁都不能直接改；要改，先由组长、管理员或主人撤回定稿。</span><form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="confirm" value="1"><button class="btn sm dark" type="submit">确认定稿</button></form><a class="btn ghost sm" href="${escape(here)}">算了</a></div>`:'';
  // Who is working on it: one person at a time; a lead, administrator or the owner may hand it to someone else.
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
- const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:'<span class="note">还没人认领</span>'}
+ const claimCard=`<div class="card claim"><div class="claimline"><b>做这份：</b>${claim?`${escape(claim.name)}${claim.mine?'（你）':''}${claim.group?` <span class="note">${escape(claim.group)}</span>`:''}${claim.ours?' '+chip('green','我们组在做'):''} <span class="note">${escape(claim.at?time(claim.at)+' 认领':'')}</span>`:archived?'<span class="note">已归档，没人在做</span>':'<span class="note">还没人认领；要改，先点「我来做」</span>'}
 ${mayClaim?`<form method="post" action="${escape(here+'/claim')}">${hidden}<button class="btn sm dark" type="submit">我来做</button></form>`:''}
+${mayArchive?`<form method="post" action="${escape(here+'/archive')}">${hidden}<button class="btn ghost sm" type="submit">归档</button></form>`:''}
+${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<button class="btn sm dark" type="submit">恢复</button></form>`:''}
 ${claim&&mayRelease?`<form method="post" action="${escape(here+'/release')}">${hidden}<button class="btn ghost sm" type="submit">${claim.mine?'放弃':'收回'}</button></form>`:''}
 ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<select name="to" aria-label="改给谁"><option value="">— 谁都还没有 —</option>${assignees.map(([id,name])=>`<option value="${escape(id)}"${claim?.account===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn ghost sm" type="submit">改给</button></form>`:''}</div></div>`;
  const all=script.episodes_total||script.episodes;
  const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
  const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${archived?chip('gray','已归档'):''}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 ${withdraw}${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${locked&&canEdit?'<p class="note">已定稿，不能再改。要改，先撤回定稿（组长、管理员和主人能撤回）。</p>':''}${kept}${facts}

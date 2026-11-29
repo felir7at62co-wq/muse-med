@@ -897,14 +897,14 @@ describe('prepare_video', () => {
   })
 
   it.each([
-    { field: 'sortOrder', value: 0, diagnostic: 'Audio reference is missing sortOrder' },
-    { field: 'sortOrder', value: 2, diagnostic: 'Audio reference sortOrder must match its consecutive group position and prompt key order' },
-    { field: 'materialUrl', value: 'not-a-url', diagnostic: 'Audio reference materialUrl is invalid' },
+    { field: 'sortOrder', value: 0, diagnostic: 'Audio reference materialKey="voice" fileName="voice.wav": sortOrder must be a positive integer' },
+    { field: 'sortOrder', value: 2, diagnostic: 'Audio reference materialKey="voice" fileName="voice.wav": sortOrder 2 must match its consecutive group position 1 and prompt key order' },
+    { field: 'materialUrl', value: 'not-a-url', diagnostic: 'Audio reference materialKey="voice" fileName="voice.wav": materialUrl is not a URL' },
     { field: 'materialUrl', value: 'https://secret:private-token@example.test/voice.wav',
-      diagnostic: 'Audio reference must use a credential-free HTTPS materialUrl' },
-    { field: 'audioDuration', value: 16, diagnostic: 'Reference audio duration must be greater than 0 and at most 15 seconds' },
+      diagnostic: 'Audio reference materialKey="voice" fileName="voice.wav": materialUrl must be a credential-free HTTPS URL' },
+    { field: 'audioDuration', value: 16, diagnostic: 'Audio reference materialKey="voice" fileName="voice.wav": audioDuration must be greater than 0 and at most 15 seconds' },
   ])('reports the local audio $field constraint without a preview or paid request', async ({ field, value, diagnostic }) => {
-    const audio = { materialType: 'audio', materialKey: 'voice', sortOrder: 1,
+    const audio = { materialType: 'audio', materialKey: 'voice', fileName: 'voice.wav', sortOrder: 1,
       materialUrl: 'https://media.example/voice.wav', [field]: value }
     const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
       modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 声线@[陆沉舟](voice)` }),

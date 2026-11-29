@@ -14,6 +14,13 @@ const ffmpeg = process.env.MUSE_FFMPEG_EXECUTABLE || process.env.FFMPEG_PATH || 
 const ffprobe = process.env.FFPROBE_PATH || (isAbsolute(ffmpeg)
   ? join(dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe') : 'ffprobe')
 const available = spawnSync(ffmpeg, ['-version'], { windowsHide: true, stdio: 'ignore', timeout: 10_000 }).status === 0
+// Burning subtitles needs an FFmpeg built with libass. Muse ships one: both desktop builds compile
+// FFmpeg 9.0.2 with --enable-libass, and CI runs that build. A host build may leave libass out, and
+// then there is no `ass` filter to ask for options at all, so ask the filter rather than the version.
+const assFilter = available ? spawnSync(ffmpeg, ['-hide_banner', '-h', 'filter=ass'], {
+  windowsHide: true, encoding: 'utf8', timeout: 10_000,
+}) : undefined
+const burnsSubtitles = assFilter?.status === 0 && `${assFilter.stdout}${assFilter.stderr}`.includes('fontsdir')
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
 const testBudgetMs = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 60_000
@@ -111,7 +118,7 @@ it('reports its own child deadline through the media channel and reaps the child
   expect(() => process.kill(pid, 0)).toThrow()
 }, testBudgetMs)
 
-it.skipIf(!available)('keeps decoded ending frames beside the audio when concat color properties change', async ({ task, signal }) => {
+it.skipIf(!burnsSubtitles)('keeps decoded ending frames beside the audio when concat color properties change', async ({ task, signal }) => {
   const runner = createRunner(task.timeout - cleanupReserveMs, signal)
   const project = await mkdtemp(join(tmpdir(), 'dsh-ending-concat-'))
   cleanups.push(async () => { await runner.dispose(); await rm(project, { recursive: true, force: true }) })

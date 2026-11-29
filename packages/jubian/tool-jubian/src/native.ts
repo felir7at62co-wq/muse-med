@@ -37,7 +37,7 @@ import {
   referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature,
 } from '@deepseek-ai/dsh-jubian-api'
 import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview,
-  SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
+  PendingAudioMarker, SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
 import { acceptedWriteResponse, bodyHash, checkedWriteBudget, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
 import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
@@ -888,6 +888,14 @@ async function selectionStage<T>(stage: string, recovery: string, run: () => Pro
   }
 }
 
+/** One sentence naming every prompt audio marker this selection left unbound. */
+function pendingAudioGuidance(markers: PendingAudioMarker[]): string {
+  if (markers.length === 0) return ''
+  return '提示词中的音频标记 '
+    + markers.map(marker => `"${marker.name}"(${marker.key})`).join('、')
+    + ' 尚未绑定音频素材；先 audio_preview → audio_apply，再 prepare_video。'
+}
+
 /**
  * Select the storyboard's subject assets and save them with generation disabled.
  * @param client - Jubian transport.
@@ -924,8 +932,10 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
       scriptId: plan.scriptId, storyboardId: plan.storyboardId, before: plan.before, after: plan.after,
       verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
+      ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
       next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
-        + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '') }
+        + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '')
+        + pendingAudioGuidance(plan.pendingAudioMarkers) }
   }
   const beforeRecords = await selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
     () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))
@@ -961,6 +971,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   return { ...result, operation: plan.operation, scriptId, storyboardId,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
+    ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
     status: newRelated.length > 0 ? 'billing_safety_violation' : 'applied',
     applied: true, paid_requests: 0,
     next: newRelated.length > 0
@@ -968,7 +979,10 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
         + '不要再调用 prepare_video/submit_video。'
       : modelReadback?.status === 'differs_from_session'
         ? '素材已保存并回读一致（isGenerate=0，未收费）。' + modelMismatch
-        : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。' }
+          + pendingAudioGuidance(plan.pendingAudioMarkers)
+        : plan.pendingAudioMarkers.length > 0
+          ? '选择已保存并回读一致（isGenerate=0，未收费）。' + pendingAudioGuidance(plan.pendingAudioMarkers)
+          : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。' }
 }
 
 /**

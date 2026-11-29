@@ -1920,6 +1920,7 @@ export const FR = {
   "The 剪映 draft was not made: {reason}": "Le brouillon 剪映 n'a pas été créé : {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "Choisissez d'abord le dossier des brouillons 剪映 : demandez à Muse de le définir",
   "The file could not be opened: {reason}": "Impossible d'ouvrir le fichier : {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "La vidéo du segment ({name}) n'a pas pu être lue, la carte ne peut donc pas savoir quand elle change : {reason}",
 }
 
 export const HOST_ERRORS_FR = [

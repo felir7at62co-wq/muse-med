@@ -148,7 +148,7 @@ async function downloadVideo(row: VideoSubtask) {
 }
 ```
 
-该调用会拒绝 `MEDIA_ALLOWED_ORIGINS` 之外的 URL、超过对应类型上限的响应、重定向，以及自身头字节与所请求 `kind` 不符的响应体。字节会交回给你；写文件是你的步骤。
+该调用会拒绝 `MEDIA_ALLOWED_ORIGINS` 之外的 URL、超过对应类型上限的响应、重定向，以及自身头字节与所请求 `kind` 不符的响应体。每种拒绝都在 `JubianError` 的 detail 里说明原因：非 2xx 响应带有 HTTP 状态码，并提示重新读取任务以取得新的 `video_url`；体积、内容类型或数据流中断则指出所限字节数或实际媒体类型。提供方响应正文从不写入该 detail。字节会交回给你；写文件是你的步骤。
 
 -----
 
@@ -204,7 +204,7 @@ async function downloadVideo(row: VideoSubtask) {
 
 原生视频任务对账比较明确的集 ID 和集号，不把缺失值转成零。`nativeEpisodeScope()` 校验 camelCase 与 snake_case 别名；`matchesNativeEpisode()` 排除能够证明属于其他集的任务，并拒绝矛盾证据。字段缺失不能证明任务属于其他集。这些失败使用 `VIDEO_TASK_EVIDENCE_INVALID`；主体、模型、提示词和音频匹配仍为必要条件。
 
-上传的音频参考使用 `materialType=audio`、`materialUrl`、`materialKey` 和音频组独立的 `sortOrder`；无需图片父资产或确认出演。原生准备按提示词标记首次出现的顺序交错排列图片和音频，校验各类型连续的组内 `sortOrder`，并将保存字段纳入指纹。主体选源保留已有音频。视频认领要求子结果的有序 `audioMaterials[].audioUrl` 与提交参考一致；证据缺失或变化时只允许对账，不再次付费提交。`readReferenceAudio()` 测量完整 16 位 PCM WAV 字节，拒绝超过 15 秒的参考。保存的远端 `audioDuration` 存在时会校验，同一音频组所有已知时长之和不得超过15秒。通常每个角色截取实际讲话的两秒区间，背景声不改变时长预算；未知时长仍未核，须测量后才能声称总时长符合限制。
+上传的音频参考使用 `materialType=audio`、`materialUrl`、`materialKey` 和音频组独立的 `sortOrder`；无需图片父资产或确认出演。原生准备按提示词标记首次出现的顺序交错排列图片和音频，校验各类型连续的组内 `sortOrder`，并将保存字段纳入指纹。主体选源保留已有音频。视频认领要求子结果的有序 `audioMaterials[].audioUrl` 与提交参考一致；证据缺失或变化时只允许对账，不再次付费提交。`readReferenceAudio()` 测量完整 16 位 PCM WAV 字节，拒绝超过 15 秒的参考。保存的远端 `audioDuration` 存在时会校验，同一音频组所有已知时长之和不得超过15秒。通常每个角色截取实际讲话的两秒区间，背景声不改变时长预算；未知时长仍未核，须测量后才能声称总时长符合限制。被拒绝的参考以 `materialKey` 与文件名指明，包括保存的 `sortOrder` 或累计时长违反组规则的参考，且不回显 URL。
 
 `VIDEO_TASK_TYPES` 把 `1` 映射为 `generate`、`10` 映射为 `erase_subtitle`、`20` 映射为 `upscale`；`versions` 携带结果历史。`subtitle_erased` 要求存在当前 URL，且最新类型 10 结果成功并有显式输出 URL，或存在成功的类型 10 历史条目且其 URL 等于当前 URL。只有阶段 10 不足以成立，该标记也不代表字幕视觉审核通过。`upscaled` 要求转高清次数为正或最新阶段为 20，不能仅凭 URL 变化判断。
 
@@ -261,7 +261,7 @@ async function downloadVideo(row: VideoSubtask) {
 - **分镜请求体从不从零拼装**——读取与免费保存保留非空宽高比/分辨率标签与 `genNum=1`。非法的已存时长保留在 `model_config` 中，附带修复说明，`content_duration_ms` 为 null；计费生成仍要求可安全表示为毫秒的正整数时长。传统 `withGenerationEnabled()` 路径保留 9:16/720p 与 4–14 秒内容时长，要求保存时长等于内容加一秒，并校验精确模型的时长能力。它不解析目录选择器；其他比例/分辨率返回可操作的 `INVALID_ARGUMENT`，指引调用方保留已存设置并使用原生准备流程。已存储的 `isGenerate=1` 不能证明生成已发生。
 - **没有任何传输行为会被重试或续跑**——除媒体下载外，本包不自己发起任何请求，因此每一次重试、超时与轮询决定都属于调用方。
 
-项目读取通过 `project_settings` 返回已保存的视频配置，包括解码后的 `globalConfig`，不代选模型、不合并独立配置。分集行将提供方的显示集号保留为 `episode_count`，它独立于 `episode_id` 和分页顺序；缺失或不可读的集号保持 null。素材选源按 key 首次出现的顺序处理，允许提示词重复引用同一资产及媒体用途；回读比较身份、名称、URL、类型、顺序与提示词，不比较服务端附加元数据。选定 key 的任意一次引用使用 `音频` 标记名称时，图片选源在 PUT 前拒绝；重复引用不能把图片 key 改成音频 key。媒体下载也接受 HTTPS 域名 `101.aigc.jubianai.net`，沿用大小、文件头与重定向检查。
+项目读取通过 `project_settings` 返回已保存的视频配置，包括解码后的 `globalConfig`，不代选模型、不合并独立配置。分集行将提供方的显示集号保留为 `episode_count`，它独立于 `episode_id` 和分页顺序；缺失或不可读的集号保持 null。素材选源按 key 首次出现的顺序处理，允许提示词重复引用同一资产及媒体用途；回读比较身份、名称、URL、类型、顺序与提示词，不比较服务端附加元数据。选定 key 的任意一次引用使用 `音频` 标记名称时，图片选源在 PUT 前拒绝；重复引用不能把图片 key 改成音频 key。标记名称以 音频/声线/声音/voice 开头，或其 key 属于项目音频资产时，即使素材尚未绑定也按音频处理：它不参与图片 key 比较，并出现在 `pendingAudioMarkers` 中提示先走 `audio_preview` → `audio_apply`，纯音频标记不再触发仅针对图片的 `PRE_PUT_MARKER_MISMATCH`。媒体下载也接受 HTTPS 域名 `101.aigc.jubianai.net`，沿用大小、文件头与重定向检查。
 
 图片请求构造器默认使用 `16:9`，也接受显式 `9:16`。它从实时 `taskType=2` 目录中已选模型／平台行按画幅挑选 `videoStandardId`，而 `standardId` 仍是该计价模型行的 ID。参考图 URL 按原顺序进入 `materialList`；缺少或无效的规格在返回计费请求体之前被拒绝。这仅证明本地请求构造能力，远端是否受理 9:16 尚未验证。
 

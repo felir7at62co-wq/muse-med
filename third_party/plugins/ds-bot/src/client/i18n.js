@@ -1856,6 +1856,7 @@ const ZH = {
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
   "The file could not be opened: {reason}": "没能打开文件：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "有一段（{name}）的视频读不出来，卡片没法知道它什么时候变过：{reason}",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

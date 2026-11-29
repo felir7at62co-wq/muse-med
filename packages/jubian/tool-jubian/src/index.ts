@@ -429,6 +429,34 @@ type GenerationPresentation = {
     | { method: string; preview_path: string; idempotency_key: string } | undefined
 }
 
+/** Shorten an internal identity for one model-visible receipt; the full ids stay in the private checkpoint. */
+function briefIdentity(value: string): string {
+  return value.length > 16 ? `${value.slice(0, 12)}…` : value
+}
+
+/**
+ * Reconciliation receipt for a paid submission refused by another Session's generation watch.
+ * @param error - Refusal naming whatever conflicting keys, owner and checkpoint file it observed.
+ * @param requested - Exact original keys this invocation asked to submit.
+ * @returns A no-send receipt naming the read-only route instead of a hard failure.
+ */
+function ownershipConflictReceipt(error: GenerationWatchOwnershipConflict,
+  requested: readonly string[]): Record<string, unknown> {
+  const { detail } = error
+  return {
+    put_sent: false,
+    status: 'reconcile_required',
+    conflicting_keys: [...(detail.keys.length > 0 ? detail.keys : requested)],
+    ...(detail.owner === undefined ? {} : { owner_session: briefIdentity(detail.owner.sessionId),
+      owner_run: briefIdentity(detail.owner.runId) }),
+    ...(detail.file === undefined ? {} : { unreadable_watch: detail.file }),
+    reconcile_with: 'jubian_storyboard reconcile_video',
+    next: '另一会话正在观察这些原始 key 的生成结果，本次未发出任何付费 PUT。'
+      + '先用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对原任务与已有产物，不要换 key 重提。'
+      + '该会话的续跑结束后，再决定是否需要提交新的生成。',
+  }
+}
+
 const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresentation>) => ({
   schema: { type: 'object', additionalProperties: true, properties: {
     verified_free: { type: 'boolean', enum: [true], description: '本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。' },
@@ -1387,8 +1415,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
             if (evidence !== undefined) return { ...evidence, put_sent: false }
           }
-          throw new Error(error.message + '。本次未发出生成 PUT。已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对。'
-            + '新任务请等当前续跑结束后重新核对。', { cause: error })
+          if (error instanceof GenerationWatchOwnershipConflict) {
+            return ownershipConflictReceipt(error, packs.map(pack => pack.key))
+          }
+          throw new Error(error.message + '。本次未发出生成 PUT，也没有产生费用。'
+            + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
+            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
         }
         try {
           captured.lease.assertCurrent()

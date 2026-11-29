@@ -1489,6 +1489,8 @@ async function storyboardCreationDirectory(explicit: string | undefined, workspa
  * `save` preserves the provider snapshot with generation disabled. `generate`
  * prepares a native preview or submits that preview under its own fingerprint;
  * keys from the former direct-generation path only replay the original ledger.
+ * `get` reports a provider-stated absent card as `status: 'absent'`, and an
+ * optional `script_id` the card does not belong to as `status: 'project_mismatch'`.
  * @param client - Jubian transport.
  * @param ledger - Write-path ledger.
  * @param args - Dispatched on `method`.
@@ -1578,8 +1580,18 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             ...(result.outcome === 'accepted' && typeof id === 'number' && Number.isSafeInteger(id) && id > 0
               ? { storyboard_id: id } : {}) }
         } catch (error) {
-          results[index] = { ...identity, status: 'error', outcome: 'reconcile_required',
-            error: error instanceof Error ? error.message : 'Storyboard creation failed' }
+          let record: Awaited<ReturnType<JubianLedger['find']>>
+          let ledgerError: string | null = null
+          try { record = await ledger.find(item.key) } catch (readError) {
+            ledgerError = readError instanceof Error ? readError.message : String(readError)
+          }
+          // Only this write's own intent proves a send; a missing or unreadable record cannot.
+          const ownRecord = record?.method === 'storyboard_create' ? record : undefined
+          results[index] = { ...identity, status: 'error',
+            outcome: ledgerError === null && ownRecord === undefined ? 'not_sent' : ownRecord?.outcome ?? 'unknown',
+            record_id: ownRecord?.record_id ?? null, response_sha256: ownRecord?.response_sha256 ?? null,
+            error: error instanceof Error ? error.message : 'Storyboard creation failed',
+            ...(ledgerError === null ? {} : { ledger_error: ledgerError }) }
         }
       })
       const readback = storyboardCreateReadback(client, ledger, scriptId,
@@ -1597,7 +1609,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return { script_id: scriptId, total: results.length, returned: results.length - errors, errors,
         verified_existing: verifiedExisting, reconcile_required: needsReconciliation, results,
         next: '整批创建免费，不生成。供应商直接返回的卡 ID 请用 get 核对；reconciliation.status=verified_matching_card 指已核对项目、分集及卡片内容的既有卡。'
-          + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。' }
+          + '以 reconcile_required 识别待对账项，保留原 key 和 body，已有匹配卡可以复用，状态未知不换 key 重建。'
+          + 'outcome=not_sent 表示账本没有本项发送记录，修正原因后可用原 key 重提；'
+          + 'outcome=unknown 表示可能已发送，按 reconcile_required 只读对账，不换 key 重建。' }
     }
 
     case 'list': {
@@ -1611,8 +1625,22 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           + '再 edit_preview/edit_batch_preview → edit_apply 原位填写；仅已有卡不足或用户明确要求新增时 create/create_batch。空项目无需模型配置或手工样本。' }
     }
     case 'get': {
-      const result = await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId()}` })
-      return { storyboard: readStoryboard(result.data, storyboardId()) }
+      const requestedId = storyboardId()
+      const expectedScript = args.script_id === undefined ? undefined : positiveInteger(args.script_id)
+      const result = await client.request({ method: 'GET', path: `/aigc/storyboard/${requestedId}` })
+      // The provider states an absent card with its own successful data:null; nothing else is absence.
+      if (result.data === null) {
+        return { storyboard: null, storyboard_id: requestedId, status: 'absent',
+          next: '剧变没有这张分镜卡。先按当前 script_id 用 list 核对 ID；不存在的 ID 不能修改、删除或准备生成，也不要换项目重试。' }
+      }
+      const storyboard = readStoryboard(result.data, requestedId)
+      // A card from another project is not handed back as if it belonged to the requested one.
+      if (expectedScript !== undefined && storyboard.script_id !== expectedScript) {
+        return { storyboard: null, storyboard_id: requestedId, status: 'project_mismatch',
+          script_id: expectedScript, actual_script_id: storyboard.script_id,
+          next: `该分镜卡属于剧变项目 ${storyboard.script_id}，不是请求的 ${expectedScript}；不要用另一项目的卡修改、删除或准备生成。` }
+      }
+      return { storyboard }
     }
     case 'create': {
       requireKey(args.idempotency_key)

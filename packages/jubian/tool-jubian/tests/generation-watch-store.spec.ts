@@ -7,7 +7,7 @@ import Sessions, { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { expect, it, vi } from 'vitest'
 import { createGenerationWatchNotice, deliverGenerationWatchNotice, registerGenerationWatchDelivery } from '../src/generation-watch-delivery.ts'
-import { GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
+import { GenerationWatchOwnershipConflict, GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
 
 const groupOrigin = { roomId: 'group', workerBotId: 'video', requesterBotId: 'coordinator',
   requesterSessionId: 'coordinator-in-group', exchangeId: 'original-assignment' }
@@ -33,7 +33,12 @@ it('resumes the original deadline and a pending terminal outbox across Host inst
     await writeFile(damaged, '{"truncated":', 'utf8')
     const onUnreadable = vi.fn()
     await expect(restored.listActive(onUnreadable)).resolves.toEqual([claimed])
-    expect(onUnreadable).toHaveBeenCalledExactlyOnceWith(damagedId, expect.any(SyntaxError))
+    expect(onUnreadable).toHaveBeenCalledExactlyOnceWith(damagedId, expect.any(GenerationWatchOwnershipConflict))
+    const reported: unknown = onUnreadable.mock.calls[0]?.[1]
+    expect(reported).toBeInstanceOf(GenerationWatchOwnershipConflict)
+    if (!(reported instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected an ownership conflict')
+    expect(reported.message).toContain(`${damagedId}.json`)
+    expect(reported.message).not.toContain(root)
     await rm(damaged)
     await expect(restored.load('../outside')).rejects.toThrow()
     await expect(restored.create({ ...run, sessionId: SessionId('another-owner') })).rejects.toThrow('inputs changed')
@@ -48,6 +53,35 @@ it('resumes the original deadline and a pending terminal outbox across Host inst
     const afterAck = new GenerationWatchStore(root)
     await expect(afterAck.listActive()).resolves.toEqual([])
     await expect(afterAck.put(terminal)).rejects.toThrow('delivery receipt changed')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('names the conflicting key, recorded owner and unreadable checkpoint in ownership refusals', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-generation-watch-conflict-'))
+  try {
+    const store = new GenerationWatchStore(root)
+    const original: GenerationWatchRun = { id: 'a'.repeat(64), sessionId: SessionId('first-session'), createdAt: 0,
+      deadlineAt: 10, packs: [{ key: 'b'.repeat(64), previewPath: join(root, 'one.preview.json') }] }
+    await store.create(original)
+    const competing: GenerationWatchRun = { ...original, id: 'd'.repeat(64), sessionId: SessionId('second-session') }
+    const refusal: unknown = await store.claimOwnership(competing).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(GenerationWatchOwnershipConflict)
+    if (!(refusal instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected an ownership conflict')
+    expect(refusal.detail).toEqual({ keys: [original.packs[0]!.key],
+      owner: { runId: original.id, sessionId: 'first-session' } })
+    expect(refusal.message).toContain(original.packs[0]!.key)
+    expect(refusal.message).toContain('first-session')
+    expect(refusal.message).toContain('jubian_storyboard reconcile_video')
+
+    const damagedId = 'c'.repeat(64)
+    await writeFile(join(root, `${damagedId}.json`), '{"truncated":', 'utf8')
+    const untouched: GenerationWatchRun = { ...original, id: 'e'.repeat(64), sessionId: SessionId('second-session'),
+      packs: [{ key: 'f'.repeat(64), previewPath: join(root, 'two.preview.json') }] }
+    const corrupt: unknown = await store.claimOwnership(untouched).catch((error: unknown) => error)
+    expect(corrupt).toBeInstanceOf(GenerationWatchOwnershipConflict)
+    if (!(corrupt instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected an ownership conflict')
+    expect(corrupt.message).toContain(`${damagedId}.json`)
+    expect(corrupt.message).not.toContain(root)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

@@ -17,7 +17,13 @@ const { JSDOM } = createRequire(join(process.env.DSH_HARNESS ?? join(PLUGIN, '..
 // fixtures retain refs across commits and run their layout effects after each render.
 const { outputFiles } = await build({
   stdin: {
-    contents: "export { SHELL_CSS } from './src/client/styles.js'\nexport { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'\nexport { dshCollapsed, installFrameWatch } from './src/client/frame-watch.js'",
+    contents: [
+      "export { SHELL_CSS } from './src/client/styles.js'",
+      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'",
+      "export { dshCollapsed, installFrameWatch } from './src/client/frame-watch.js'",
+      "export { noteClientError, startFailures } from './src/client/diagnostics.js'",
+      "export { installLocale } from './src/client/i18n.js'",
+    ].join('\n'),
     resolveDir: PLUGIN,
   },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
@@ -54,16 +60,20 @@ const react = {
 }
 const module = { exports: {} }
 const viewport = { innerWidth: 1280 }
-// The hint keeps the report it already sent in the window's storage.
+// The hint keeps the report of a failed start in the window's session storage; local storage,
+// where it would outlive the failure, holds none.
+const storageOf = map => ({ getItem: key => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: key => map.delete(key) })
 const memory = new Map()
-viewport.localStorage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => memory.set(key, String(value)), removeItem: key => memory.delete(key) }
+viewport.sessionStorage = storageOf(memory)
+const localMemory = new Map()
+viewport.localStorage = storageOf(localMemory)
 const sandbox = {
   module, exports: module.exports,
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
-const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch } = module.exports
+const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, noteClientError, startFailures, installLocale } = module.exports
 
 function navigationSidebar(wide, { leftDrawer = false } = {}) {
   const calls = []
@@ -747,125 +757,182 @@ for (const [width, display] of [[1280, 'open column'], [690, 'rail'], [390, 'hid
 
 // Muse: the hint also sends this window's log to the administrator's feedback inbox, once, where
 // the account plugin can take it; the button then says it was sent.
+// The hint as one mount of it renders: `states` holds its state, so a fresh object is a fresh
+// mount (another layout, or the window reloaded) over the same storage.
+function bootHint(actions, states) {
+  renderStates = {}
+  stateIndex = 0
+  renderRefs = {}
+  refIndex = 0
+  const tree = TeamSidebar({
+    wide: true,
+    useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
+    useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
+    useRegistry: pick => pick({}),
+    useSessions: pick => pick({ ids: [], byId: {} }),
+    useUpdate: () => ({}),
+    actions: { toggleSidebar() {}, retryStart() {}, ...actions },
+  })
+  const findAll = (node, match, out = []) => {
+    if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
+    if (!node || typeof node !== 'object') return out
+    if (match(node)) out.push(node)
+    findAll(node.props?.children, match, out)
+    return out
+  }
+  const [hint] = findAll(tree, node => node.type?.name === 'BootFailed')
+  renderStates = states
+  stateIndex = 0
+  renderRefs = {}
+  refIndex = 0
+  const body = hint.type(hint.props)
+  renderStates = undefined
+  const buttons = findAll(body, node => node.type === 'button')
+  return {
+    body, buttons,
+    labels: buttons.map(button => [button.props.children].flat().join('')),
+    status: findAll(body, node => node.props?.role === 'status').map(node => [node.props.children].flat().join('')),
+  }
+}
+const settled = () => new Promise(resolve => setTimeout(resolve, 0))
+const keptReport = () => JSON.parse(memory.get('ds-bot:start-report') ?? 'null')
+
 test('a Bot team that could not start sends its log to the administrator', async () => withDom('<!doctype html><body></body>', async () => {
   viewport.innerWidth = 1280
   memory.clear()
+  localMemory.clear()
   const sent = []
   const states = {}
-  // The hint keeps its state across renders, as a mounted component does.
-  const hintButtons = (actions) => {
-    renderStates = states
-    stateIndex = 0
-    renderRefs = {}
-    refIndex = 0
-    const tree = TeamSidebar({
-      wide: true,
-      useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
-      useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
-      useRegistry: pick => pick({}),
-      useSessions: pick => pick({ ids: [], byId: {} }),
-      useUpdate: () => ({}),
-      actions: { toggleSidebar() {}, retryStart() {}, ...actions },
-    })
-    const findAll = (node, match, out = []) => {
-      if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
-      if (!node || typeof node !== 'object') return out
-      if (match(node)) out.push(node)
-      findAll(node.props?.children, match, out)
-      return out
-    }
-    const [hint] = findAll(tree, node => node.type?.name === 'BootFailed')
-    const body = hint.type(hint.props)
-    renderStates = undefined
-    return { buttons: findAll(body, node => node.type === 'button'), body }
-  }
-  const labels = buttons => buttons.map(button => [button.props.children].flat().join(''))
-  assert.deepEqual(labels(hintButtons({}).buttons), ['Try again'], 'without the account plugin there is no send')
+  assert.deepEqual(bootHint({}, states).labels, ['Try again'], 'without the account plugin there is no send')
   // Signed out, the button says what it needs and cannot be pressed.
-  const out = hintButtons({ canSendStartLog: () => true, museSignedIn: () => false }).buttons
-  assert.deepEqual(labels(out), ['Try again', 'Send the log to the administrator'])
-  assert.equal(out[1].props.disabled, true)
-  // Signed in, the first press freezes one report; a second press waits for it.
-  const send = (request) => { sent.push(request); return Promise.resolve() }
-  const signedIn = { canSendStartLog: () => true, museSignedIn: () => true, sendStartLog: send }
-  let drawn = hintButtons(signedIn)
-  assert.deepEqual(labels(drawn.buttons), ['Try again', 'Send the log to the administrator'])
+  const out = bootHint({ canSendStartLog: () => true, museSignedIn: () => false }, states)
+  assert.deepEqual(out.labels, ['Try again', 'Send the log to the administrator'])
+  assert.equal(out.buttons[1].props.disabled, true)
+  // Signed in, the first press freezes one request; a second press waits for it.
+  const signedIn = {
+    canSendStartLog: () => true, museSignedIn: () => true, startLogSession: () => 's1',
+    sendStartLog: (request) => { sent.push(request); return Promise.resolve() },
+  }
+  let drawn = bootHint(signedIn, states)
+  assert.deepEqual(drawn.labels, ['Try again', 'Send the log to the administrator'])
   assert.equal(drawn.buttons[1].props.disabled, false)
   drawn.buttons[1].props.onClick()
   assert.equal(sent.length, 1)
   assert.match(sent[0].report, /The Bot team could not start/)
   assert.match(sent[0].requestId, /^ds-bot-start-[a-z0-9]+$/)
-  assert.equal(hintButtons(signedIn).buttons[1].props.disabled, true, 'a second press waits for the first')
-  // The inbox takes it: the button says so, and a remount reads the same mark from storage.
-  await new Promise(resolve => setTimeout(resolve, 0))
-  drawn = hintButtons(signedIn)
-  assert.deepEqual(labels(drawn.buttons), ['Try again', 'Sent'])
+  assert.equal(sent[0].sessionId, 's1')
+  assert.equal(bootHint(signedIn, states).buttons[1].props.disabled, true, 'a second press waits for the first')
+  // The inbox takes it: the button says so, and the window keeps the request it sent.
+  await settled()
+  drawn = bootHint(signedIn, states)
+  assert.deepEqual(drawn.labels, ['Try again', 'Sent'])
   assert.equal(drawn.buttons[1].props.disabled, true, 'a sent report is not sent again')
+  assert.deepEqual(keptReport(), { requestId: sent[0].requestId, text: sent[0].report, sessionId: 's1', sent: true })
+  assert.equal(localMemory.has('ds-bot:start-report'), false, 'local storage would keep it past the failure')
+  // Another mount of the hint, as another layout or a reload draws it, reads the mark from
+  // storage and offers no second send.
+  drawn = bootHint(signedIn, {})
+  assert.deepEqual(drawn.labels, ['Try again', 'Sent'])
+  assert.equal(drawn.buttons[1].props.disabled, true)
   assert.equal(sent.length, 1)
-  const kept = JSON.parse(memory.get('ds-bot:start-report'))
-  assert.equal(kept.sent, true)
-  assert.equal(kept.requestId, sent[0].requestId)
-  assert.equal(kept.text, sent[0].report)
 }))
 
-test('a press whose outcome the inbox did not confirm says to look there, and keeps one report', async () => withDom('<!doctype html><body></body>', async () => {
+test('every press of one failed start sends the request its first press froze', async () => withDom('<!doctype html><body></body>', async () => {
   viewport.innerWidth = 1280
   memory.clear()
   const sent = []
-  // The hint holds the state this test drives; the sidebar around it renders with its own.
-  const hintState = {}
-  const hint = (sendStartLog) => {
-    renderStates = {}
-    stateIndex = 0
-    renderRefs = {}
-    refIndex = 0
-    const tree = TeamSidebar({
-      wide: true,
-      useRoster: pick => pick({ bots: [], rooms: [], agents: [], byId: {}, ready: false }),
-      useUi: pick => pick({ unread: {}, leftDrawer: false, bootFailed: true }),
-      useRegistry: pick => pick({}),
-      useSessions: pick => pick({ ids: [], byId: {} }),
-      useUpdate: () => ({}),
-      actions: { toggleSidebar() {}, retryStart() {}, canSendStartLog: () => true, museSignedIn: () => true, sendStartLog },
-    })
-    const findAll = (node, match, out = []) => {
-      if (Array.isArray(node)) { for (const child of node) findAll(child, match, out); return out }
-      if (!node || typeof node !== 'object') return out
-      if (match(node)) out.push(node)
-      findAll(node.props?.children, match, out)
-      return out
-    }
-    const [rendered] = findAll(tree, node => node.type?.name === 'BootFailed')
-    renderStates = hintState
-    stateIndex = 0
-    renderRefs = {}
-    refIndex = 0
-    const body = rendered.type(rendered.props)
-    renderStates = undefined
-    return { body, buttons: findAll(body, node => node.type === 'button') }
+  const states = {}
+  let view = 's1'
+  let answer = () => Promise.reject(Object.assign(new Error('muse-feedback/unconfirmed'), { code: 'unconfirmed' }))
+  const actions = {
+    canSendStartLog: () => true, museSignedIn: () => true, startLogSession: () => view,
+    sendStartLog: (request) => { sent.push(request); return answer() },
   }
-  const walk = (node, out = []) => {
-    if (Array.isArray(node)) { for (const child of node) walk(child, out); return out }
-    if (!node || typeof node !== 'object') return out
-    if (node.props?.role === 'status') out.push(node)
-    walk(node.props?.children, out)
-    return out
-  }
+  bootHint(actions, states).buttons[1].props.onClick()
+  await settled()
   // The inbox answers with a code the reader can act on, never with the raw code.
-  hint(() => Promise.reject(Object.assign(new Error('muse-feedback/unconfirmed'), { code: 'unconfirmed' }))).buttons[1].props.onClick()
-  await new Promise(resolve => setTimeout(resolve, 0))
-  const status = walk(hint(() => Promise.resolve()).body)
-  assert.equal(status.length, 1)
-  assert.match(JSON.stringify(status), /suggestion box/)
-  assert.doesNotMatch(JSON.stringify(status), /unconfirmed/)
-  // The next press repeats the same id and the same text, so the inbox does not refuse a second one.
-  const frozen = JSON.parse(memory.get('ds-bot:start-report'))
-  hint((request) => { sent.push(request); return Promise.resolve() }).buttons[1].props.onClick()
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(sent.length, 1)
-  assert.equal(sent[0].requestId, frozen.requestId, 'the retry sends the id the first press froze')
-  assert.equal(sent[0].report, frozen.text, 'and the same text')
-  assert.equal(JSON.parse(memory.get('ds-bot:start-report')).sent, true)
+  const asked = bootHint(actions, states)
+  assert.equal(asked.status.length, 1)
+  assert.match(asked.status[0], /suggestion box/)
+  assert.doesNotMatch(asked.status[0], /unconfirmed/)
+  // Between the presses the window logs another error and the main view moves to another
+  // conversation: the next press, from a fresh mount, still sends the first request as it was.
+  noteClientError('state', new Error('the Bot API answered 404 again'))
+  view = 's2'
+  answer = () => Promise.resolve()
+  bootHint(actions, {}).buttons[1].props.onClick()
+  await settled()
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[1], sent[0], 'the retry repeats the id, the text and the conversation')
+  assert.equal(sent[1].sessionId, 's1')
+  assert.doesNotMatch(sent[1].report, /404 again/)
+  assert.equal(keptReport().sent, true)
+}))
+
+test('a start that works ends the report, and the next failure sends one of its own', async () => withDom('<!doctype html><body></body>', async () => {
+  viewport.innerWidth = 1280
+  memory.clear()
+  const sent = []
+  const actions = {
+    canSendStartLog: () => true, museSignedIn: () => true, startLogSession: () => 's1',
+    sendStartLog: (request) => { sent.push(request); return Promise.resolve() },
+  }
+  // A window starts as failing: a report left by a failure before a reload ends at the first answer.
+  const start = startFailures(viewport.sessionStorage)
+  bootHint(actions, {}).buttons[1].props.onClick()
+  await settled()
+  assert.equal(keptReport().sent, true)
+  start.answered()
+  assert.equal(keptReport(), null)
+  // While nothing failed, the team's answers leave what the storage holds alone.
+  viewport.sessionStorage.setItem('ds-bot:start-report', JSON.stringify({ requestId: 'ds-bot-start-x', text: 'x', sessionId: 's1', sent: true }))
+  start.answered()
+  assert.equal(keptReport().requestId, 'ds-bot-start-x')
+  memory.clear()
+  // The start fails again: a fresh hint offers to send, under a new id, and the team's next
+  // answer ends that report too.
+  start.failed()
+  const again = bootHint(actions, {})
+  assert.deepEqual(again.labels, ['Try again', 'Send the log to the administrator'])
+  assert.equal(again.buttons[1].props.disabled, false)
+  // The request id is a time in base 36; let the clock move past the first one.
+  await new Promise(resolve => setTimeout(resolve, 2))
+  again.buttons[1].props.onClick()
+  await settled()
+  assert.equal(sent.length, 2)
+  assert.notEqual(sent[1].requestId, sent[0].requestId)
+  start.answered()
+  assert.equal(keptReport(), null)
+}))
+
+test('a failed press says why in the reader\'s language', async () => withDom('<!doctype html><body></body>', async () => {
+  viewport.innerWidth = 1280
+  memory.clear()
+  const dicts = new Map()
+  const off = installLocale({
+    register: (ns, locale, dict) => { dicts.set(`${ns}:${locale}`, dict); return () => {} },
+    bind: ns => (key, params) => {
+      const text = dicts.get(`${ns}:zh`)?.[key] ?? key
+      return params ? text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)) : text
+    },
+    getLocale: () => ({ active: 'zh', locales: [{ id: 'zh' }, { id: 'en' }] }),
+  })
+  try {
+    const states = {}
+    let code = 'unconfirmed'
+    const actions = {
+      canSendStartLog: () => true, museSignedIn: () => true, startLogSession: () => 's1',
+      sendStartLog: () => Promise.reject(Object.assign(new Error(`muse-feedback/${code}`), { code })),
+    }
+    bootHint(actions, states).buttons[1].props.onClick()
+    await settled()
+    assert.deepEqual(bootHint(actions, states).status, ['收件箱没有确认收到。请先去意见箱看一眼，再决定要不要重发。'])
+    code = 'request-conflict'
+    bootHint(actions, states).buttons[1].props.onClick()
+    await settled()
+    const [line] = bootHint(actions, states).status
+    assert.doesNotMatch(line, /[A-Za-z]{4}/, 'a mapped code reads in Chinese')
+  } finally { off() }
 }))
 
 async function withDom(html, run) {

@@ -99,7 +99,8 @@ it('prepares the original mixed-audio card and rejects invalid audio before any 
     expect(invalidOrder.isError).toBe(true)
     if (!invalidOrder.isError) throw new Error('Expected the invalid audio order to be rejected')
     expect(invalidOrder.error.message).toContain('prepare_video stage=preview_validation; paid_request_sent=false; '
-      + 'Audio reference sortOrder must match its consecutive group position and prompt key order')
+      + 'Audio reference materialKey="zhou-voice" fileName="周海生声音": sortOrder 2 must match '
+      + 'its consecutive group position 1 and prompt key order')
     expect(invalidOrder.content).toMatchSnapshot('audio reference order diagnostic')
     expect(calls).toEqual(['GET /prod-api/aigc/storyboard/1745324', 'GET /prod-api/aigc/asset/142',
       'GET /prod-api/aigc/material/list', 'GET /prod-api/model/charge/getSelectList'])

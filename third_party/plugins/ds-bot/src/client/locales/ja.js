@@ -1920,6 +1920,7 @@ export const JA = {
   "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "先に剪映の下書きフォルダーを設定してください：Muse に設定を依頼してください",
   "The file could not be opened: {reason}": "ファイルを開けませんでした：{reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "セグメント（{name}）の動画を読み取れなかったため、カードは変更を検出できません：{reason}",
 }
 
 export const HOST_ERRORS_JA = [

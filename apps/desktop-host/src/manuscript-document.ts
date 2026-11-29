@@ -5,6 +5,7 @@ import { extname, resolve } from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
 import { XMLParser } from 'fast-xml-parser'
 import { SyntaxValidator } from 'fast-xml-validator'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 /** Exact source identity and extracted reading text. */
 export interface ManuscriptDocument {
@@ -25,20 +26,48 @@ export interface DocumentLimits {
   maxTextChars: number
 }
 
+/** Why one path could not be read as manuscript text; each names a condition the caller reports per file. */
+export type ManuscriptReadCode = 'MANUSCRIPT_FORMAT' | 'MANUSCRIPT_FILE' | 'MANUSCRIPT_SIZE'
+  | 'MANUSCRIPT_INVALID_DOCX' | 'MANUSCRIPT_INVALID_TEXT' | 'MANUSCRIPT_TRACKED_CHANGES' | 'MANUSCRIPT_DOCX_TEXTBOX'
+
+/**
+ * One path cannot supply manuscript text: it is not a supported format, not a plain file within the
+ * limits, or its bytes are not a readable Word body or UTF-8 text. The failure is confined to that
+ * path; a batch that needs every file reports it, and one that can proceed skips only this file.
+ */
+export class ManuscriptReadError extends HarnessError {
+  declare readonly code: ManuscriptReadCode
+
+  /**
+   * @param message - What could not be read and the condition that stopped it.
+   * @param code - Which read condition failed.
+   * @param options - The decoder or parser failure, when one caused it.
+   */
+  constructor(message: string, code: ManuscriptReadCode, options?: ErrorOptions) {
+    super(message, code, options)
+    this.name = 'ManuscriptReadError'
+  }
+}
+
 /** @param path - File name. @returns Whether this reader supports its manuscript format. */
 export function isManuscript(path: string): boolean {
   return ['.md', '.txt', '.docx'].includes(extname(path).toLowerCase())
 }
 
 function wordText(xml: string): string {
-  if (/<!DOCTYPE|<!ENTITY/u.test(xml)) throw Error('MANUSCRIPT_INVALID_DOCX: Word 正文不接受自定义实体。')
+  if (/<!DOCTYPE|<!ENTITY/u.test(xml)) throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: Word 正文不接受自定义实体。', 'MANUSCRIPT_INVALID_DOCX')
   try { SyntaxValidator.validate(xml, { multipleRoots: false }) }
-  catch (error) { throw Error('MANUSCRIPT_INVALID_DOCX: Word XML 无法解析。', { cause: error }) }
+  catch (error) {
+    throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: Word XML 无法解析。', 'MANUSCRIPT_INVALID_DOCX', { cause: error })
+  }
   // Revision marks need an explicit editorial decision; neither silently accept nor reject them.
   if (/<(?:\w+:)?(?:ins|del|moveFrom|moveTo)\b/u.test(xml)) {
-    throw Error('MANUSCRIPT_TRACKED_CHANGES: 请先在 Word 中确认修订，再比较最终正文；源文件未改动。')
+    throw new ManuscriptReadError('MANUSCRIPT_TRACKED_CHANGES: 请先在 Word 中确认修订，再比较最终正文；源文件未改动。',
+      'MANUSCRIPT_TRACKED_CHANGES')
   }
-  if (/<(?:\w+:)?txbxContent\b/u.test(xml)) throw Error('MANUSCRIPT_DOCX_TEXTBOX: 文本框正文暂不支持可靠排序，请另存为普通段落后比较。')
+  if (/<(?:\w+:)?txbxContent\b/u.test(xml)) {
+    throw new ManuscriptReadError('MANUSCRIPT_DOCX_TEXTBOX: 文本框正文暂不支持可靠排序，请另存为普通段落后比较。', 'MANUSCRIPT_DOCX_TEXTBOX')
+  }
   const parsed: unknown = new XMLParser({ preserveOrder: true, ignoreAttributes: true,
     parseTagValue: false, trimValues: false, processEntities: true }).parse(xml)
   const paragraphs: string[] = []
@@ -93,30 +122,49 @@ export async function readManuscriptFile(path: string, cwd: string, limits: Docu
   signal: AbortSignal): Promise<ManuscriptFile> {
   signal.throwIfAborted()
   const absolute = resolve(cwd, path)
-  if (!isManuscript(absolute)) throw Error('MANUSCRIPT_FORMAT: 仅支持 .md、.txt 和 .docx。')
+  if (!isManuscript(absolute)) throw new ManuscriptReadError('MANUSCRIPT_FORMAT: 仅支持 .md、.txt 和 .docx。', 'MANUSCRIPT_FORMAT')
   const info = await lstat(absolute)
   if (!info.isFile() || info.isSymbolicLink() || info.size > limits.maxFileBytes) {
-    throw Error(`MANUSCRIPT_FILE: 文稿必须是大小限制内的普通文件（当前 ${info.size} 字节，上限 ${limits.maxFileBytes} 字节；不接受符号链接）。`)
+    throw new ManuscriptReadError(`MANUSCRIPT_FILE: 文稿必须是大小限制内的普通文件（当前 ${info.size} 字节，上限 ${limits.maxFileBytes} 字节；不接受符号链接）。`,
+      'MANUSCRIPT_FILE')
   }
   const bytes = await readFile(absolute, { signal })
-  if (bytes.length > limits.maxFileBytes) throw Error(`MANUSCRIPT_SIZE: 文件读取期间超出大小限制（实际 ${bytes.length} 字节，上限 ${limits.maxFileBytes} 字节）。`)
+  if (bytes.length > limits.maxFileBytes) {
+    throw new ManuscriptReadError(`MANUSCRIPT_SIZE: 文件读取期间超出大小限制（实际 ${bytes.length} 字节，上限 ${limits.maxFileBytes} 字节）。`,
+      'MANUSCRIPT_SIZE')
+  }
   let text: string
   if (extname(absolute).toLowerCase() === '.docx') {
     let expanded = 0
-    const parts = unzipSync(bytes, { filter(entry) {
-      if (entry.name !== 'word/document.xml') return false
-      expanded += entry.originalSize
-      if (expanded > limits.maxTextChars * 8) {
-        throw Error(`MANUSCRIPT_SIZE: Word 正文解压后过大（已解压 ${expanded} 字节，上限 ${limits.maxTextChars * 8} 字节）。`)
-      }
-      return true
-    } })
+    let parts: Record<string, Uint8Array>
+    try {
+      parts = unzipSync(bytes, { filter(entry) {
+        if (entry.name !== 'word/document.xml') return false
+        expanded += entry.originalSize
+        if (expanded > limits.maxTextChars * 8) {
+          throw new ManuscriptReadError(`MANUSCRIPT_SIZE: Word 正文解压后过大（已解压 ${expanded} 字节，上限 ${limits.maxTextChars * 8} 字节）。`,
+            'MANUSCRIPT_SIZE')
+        }
+        return true
+      } })
+    } catch (error) {
+      if (error instanceof ManuscriptReadError) throw error
+      throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: Word 文件无法解压，可能已损坏；请重新导出后再比较。',
+        'MANUSCRIPT_INVALID_DOCX', { cause: error })
+    }
     const document = parts['word/document.xml']
-    if (document === undefined) throw Error('MANUSCRIPT_INVALID_DOCX: 缺少 Word 正文。')
+    if (document === undefined) throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: 缺少 Word 正文。', 'MANUSCRIPT_INVALID_DOCX')
     text = wordText(strFromU8(document))
-  } else text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } else {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch (error) {
+      throw new ManuscriptReadError('MANUSCRIPT_INVALID_TEXT: 文本不是有效的 UTF-8；请另存为 UTF-8 后再比较。',
+        'MANUSCRIPT_INVALID_TEXT', { cause: error })
+    }
+  }
   if (text.length > limits.maxTextChars) {
-    throw Error(`MANUSCRIPT_SIZE: 文稿过长（提取后 ${text.length} 字，上限 ${limits.maxTextChars} 字），请按实际分集比较，不截断检查。`)
+    throw new ManuscriptReadError(`MANUSCRIPT_SIZE: 文稿过长（提取后 ${text.length} 字，上限 ${limits.maxTextChars} 字），请按实际分集比较，不截断检查。`,
+      'MANUSCRIPT_SIZE')
   }
   signal.throwIfAborted()
   return { document: { path: await realpath(absolute), sha256: createHash('sha256').update(bytes).digest('hex'), text }, bytes }

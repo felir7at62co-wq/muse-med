@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "cd ../.. && pnpm exec vitest run integrations/muse-cut/test"
   }
 }

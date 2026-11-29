@@ -55,7 +55,7 @@ import { STORAGE, migrateStorage } from './storage.js'
 import { noteLeft, setUnread, sharedMap, toggleReaction } from './shared-map.js'
 import { freePriority, groupsFor, surfaceGroups } from './surface.js'
 import { installLocale, language, t } from './i18n.js'
-import { noteClientError, quietly, startFailureReport } from './diagnostics.js'
+import { forgetLocalStartReport, noteClientError, quietly, startFailures, startReportStorage } from './diagnostics.js'
 import { steerQueued } from './enter-steer.js'
 import { installCommandActions } from './command-actions.js'
 import { RIGHTBAR_ATTRIBUTES, columnOpened, createSwitchWindow, drawerOpened, rightColumnOpen } from './right-panel.js'
@@ -235,10 +235,13 @@ export function apply(ctx) {
   // Set by the roster poll while it runs; the failure hint's Retry calls it.
   let retryPoll = () => {}
   ctx.effect(() => {
+    forgetLocalStartReport()
     let stopped = false
     let running = false
     let timer
     let misses = 0
+    // A start that works ends the report of the failure before it.
+    const start = startFailures(startReportStorage())
     // While the host keeps answering that nothing changed, asking every 1.5 s only makes
     // the renderer serialise requests and compare answers (#1462). The wait stretches to
     // POLL_MAX_MS and snaps back on the first change, a wake, or any action's own pull.
@@ -252,6 +255,7 @@ export function apply(ctx) {
         misses = 0
         // A late-arriving API clears the failure the misses reported.
         ui.set(state => (state.bootFailed ? { ...state, bootFailed: false } : state))
+        start.answered()
       } catch (error) {
         if (!stopped) {
           console.warn('[ds-bot] state', error)
@@ -260,7 +264,10 @@ export function apply(ctx) {
           // is the host reconnecting, not a start-up failure (#516).
           if (error?.code === 'HTTP_404') {
             misses += 1
-            if (misses >= 10 && !roster.getSnapshot().ready) ui.set(state => (state.bootFailed ? state : { ...state, bootFailed: true }))
+            if (misses >= 10 && !roster.getSnapshot().ready) {
+              start.failed()
+              ui.set(state => (state.bootFailed ? state : { ...state, bootFailed: true }))
+            }
           }
         }
       } finally { running = false }
@@ -727,13 +734,14 @@ export function apply(ctx) {
   // inbox, which needs no Bot API; it attaches the signed-in account and redacts on the way.
   // The hint reads the account plugin's failure code, not its message, and shows its own line.
   const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code })
-  // The hint freezes one report at its first press and sends that text with that id every time.
+  // The hint freezes one request at its first press (its text, id and conversation) and sends it on every press.
   actions.canSendStartLog = () => typeof museAccount?.feedback === 'function' && mainView() !== undefined
+  // The conversation the first press files the report under; later presses reuse it.
+  actions.startLogSession = () => mainView()
   // Whether the account plugin has nobody signed in, as the sidebar's capsule reads it.
   actions.museSignedIn = () => museAccount === null ? undefined : (ui.getSnapshot().museUser ?? '') !== ''
-  actions.sendStartLog = async ({ report, requestId }) => {
-    const sessionId = mainView()
-    if (museAccount === null || sessionId === undefined) throw codedFailure('unavailable')
+  actions.sendStartLog = async ({ report, requestId, sessionId }) => {
+    if (museAccount === null || typeof sessionId !== 'string') throw codedFailure('unavailable')
     const result = await museAccount.feedback({
       sessionId, target: { kind: 'session' }, kind: 'bug', title: 'Muse Desktop · Bot team could not start',
       text: report, includeDiagnostics: false, requestId,
@@ -1045,14 +1053,14 @@ export function apply(ctx) {
   actions.watchTerminals = (session, listener) => terminals()?.watch(session, listener) ?? (() => {})
   // Shows the open tab of `terminalId`, else opens a tab: for that terminal, or for a new one.
   actions.openTerminal = (id, session, terminalId) => {
-    const open = ui.getSnapshot().terminalTabs?.[id] ?? []
+    const open = actions.terminalTabsOf(id)
     const shown = terminalId === undefined ? undefined : open.find(tab => actions.terminalOf(tab) === terminalId)
     if (shown !== undefined) return actions.showDetails(id, `terminal:${shown.key}`)
     actions.openTerminalTab(id, { key: `bot-terminal:${crypto.randomUUID()}`, session, ...(terminalId === undefined ? {} : { terminalId }) })
   }
   // Ends a terminal and closes its tab; a listed terminal without a tab ends by its id.
   actions.endTerminal = (id, session, { tab = null, terminalId } = {}) => {
-    const entry = (ui.getSnapshot().terminalTabs?.[id] ?? []).find(open => open.key === tab)
+    const entry = actions.terminalTabsOf(id).find(open => open.key === tab)
     if (entry !== undefined) {
       terminals()?.close(entry.session, entry.key, entry.key, entry.terminalId)
       actions.closeTerminalTab(id, entry.key)

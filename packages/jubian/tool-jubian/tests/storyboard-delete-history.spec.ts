@@ -305,10 +305,61 @@ it('accepts complete list pages and uses a task list identity when its detail om
   expect(mutations()).toEqual([])
 })
 
+it('accepts a project task row repeated identically on one page', async () => {
+  const row = { id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }
+  pages.set(1, { total: 2, rows: [row, { ...row }] })
+  details.set(20, { id: 20, scriptId: 2708, storyboardId: 1, taskStatus: 'succeeded' })
+  expect(await preview({ include_generated_media: true }))
+    .toMatchObject({ targets: [{ tasks: [{ id: 20 }], active_generation: false }] })
+  expect(calls.filter(call => call.includes('/task/list?'))).toHaveLength(2)
+  expect(calls.filter(call => call.endsWith('/task/20'))).toHaveLength(1)
+  expect(mutations()).toEqual([])
+})
+
+it('accepts one project task that the listing repeats across pages', async () => {
+  const row = { id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }
+  pages.set(1, { total: 2, rows: [row] })
+  pages.set(2, { total: 2, rows: [{ ...row }] })
+  details.set(20, { id: 20, scriptId: 2708, storyboardId: 1, taskStatus: 'succeeded' })
+  expect(await preview({ include_generated_media: true }, { storyboardDeleteTaskPageSize: 1 }))
+    .toMatchObject({ targets: [{ tasks: [{ id: 20 }] }] })
+  expect(calls.filter(call => call.includes('/task/list?'))).toHaveLength(4)
+  expect(mutations()).toEqual([])
+})
+
+it('accepts a repeated project task row that differs only in server audit fields', async () => {
+  const row = { id: 20, scriptId: 2708, taskType: 1, storyboardId: 1, updateTime: '2026-11-28 09:00:00' }
+  pages.set(1, { total: 2, rows: [row, { ...row, updateTime: '2026-11-28 09:05:00', updateBy: 'console' }] })
+  details.set(20, { id: 20, scriptId: 2708, storyboardId: 1, taskStatus: 'succeeded' })
+  expect(await preview({ include_generated_media: true })).toMatchObject({ targets: [{ tasks: [{ id: 20 }] }] })
+  expect(mutations()).toEqual([])
+})
+
+it('refuses a repeated project task row whose content differs', async () => {
+  const row = { id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }
+  pages.set(1, { total: 2, rows: [row, { ...row, taskType: 2 }] })
+  await expect(preview()).rejects.toThrow('repeated with different content')
+  expect(mutations()).toEqual([])
+})
+
+it('refuses a project task page that lists more rows than its reported total', async () => {
+  const row = { id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }
+  pages.set(1, { total: 1, rows: [row, { ...row }] })
+  await expect(preview()).rejects.toThrow('exceeded its reported total')
+  expect(mutations()).toEqual([])
+})
+
+it('stops a project task scan whose page total drifts', async () => {
+  pages.set(1, { total: 2, rows: [{ id: 20, scriptId: 2708, taskType: 1 }] })
+  pages.set(2, { total: 3, rows: [{ id: 21, scriptId: 2708, taskType: 1 }] })
+  await expect(preview({}, { storyboardDeleteTaskPageSize: 1 })).rejects.toThrow('Incomplete project task snapshot')
+  expect(mutations()).toEqual([])
+})
+
 it('accepts explicit parent ownership with an unidentified child and rejects a changed detail identity', async () => {
   tasks = [{ id: 20, scriptId: 2708, taskType: 1, storyboardId: 1 }]
   details.set(20, { id: 20, scriptId: 2708, storyboardId: 1, subTaskList: [{ storyboardId: null }], taskStatus: 'failed' })
-  expect(await preview()).toMatchObject({ targets: [{ tasks: [{ id: 20 }] }] })
+  expect(await preview()).toMatchObject({ targets: [{ tasks: [{ id: 20, status: 'failed' }, { id: null, status: '' }] }] })
   details.set(20, { id: 20, scriptId: 2708, storyboardId: 2 })
   await expect(preview()).rejects.toThrow('storyboard changed')
   expect(mutations()).toEqual([])
@@ -334,7 +385,6 @@ it.each([
   { total: 1, rows: [] }, { total: 0, rows: [{ id: 20, scriptId: 2708 }] }, { rows: [] },
   { total: '0', rows: [] }, { total: -1, rows: [] }, { total: 0, rows: 'unknown' },
   { total: 1, rows: [{ scriptId: 2708 }] }, { total: 1, rows: [{ id: 20, scriptId: 99 }] },
-  { total: 2, rows: [{ id: 20, scriptId: 2708 }, { id: 20, scriptId: 2708 }] },
 ].map(page => ({ page })))('refuses an incomplete or invalid authoritative task page $page', async ({ page }) => {
   pages.set(1, page)
   await expect(preview()).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })

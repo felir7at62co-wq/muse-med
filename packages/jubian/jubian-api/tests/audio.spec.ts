@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { childAudioUrls, readReferenceAudio, referenceAudioUrls, validateAudioMaterial } from '../src/audio.ts'
+
+/** The package-authored detail of one expected rejection. */
+function detailOf(run: () => unknown): string {
+  try { run() } catch (error) {
+    if (error instanceof JubianError) return error.detail ?? ''
+    throw error
+  }
+  throw new Error('Expected the call to be rejected')
+}
 
 /** Complete mono PCM wave at 8000 Hz; its sample count determines duration. */
 function wave(seconds: number): Uint8Array {
@@ -43,13 +53,16 @@ describe('reference audio bytes', () => {
   })
 
   it('refuses reversed or duplicate group ordering before audio references can be frozen', () => {
-    const first = { materialType: 'audio', materialKey: 'first', sortOrder: 1,
+    const first = { materialType: 'audio', materialKey: 'first', fileName: 'first.wav', sortOrder: 1,
       materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/first.wav' }
-    const second = { ...first, materialKey: 'second', sortOrder: 2,
+    const second = { ...first, materialKey: 'second', fileName: 'second.wav', sortOrder: 2,
       materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/second.wav' }
     expect(referenceAudioUrls([first, second])).toEqual([first.materialUrl, second.materialUrl])
-    expect(() => referenceAudioUrls([second, first])).toThrow('sortOrder')
-    expect(() => referenceAudioUrls([first, { ...second, sortOrder: 1 }])).toThrow('sortOrder')
+    expect(detailOf(() => referenceAudioUrls([second, first])))
+      .toBe('Audio reference materialKey="second" fileName="second.wav": sortOrder 2 must match '
+        + 'its consecutive group position 1 and prompt key order')
+    expect(detailOf(() => referenceAudioUrls([first, { ...second, sortOrder: 1 }])))
+      .toContain('materialKey="second" fileName="second.wav": sortOrder 1 must match its consecutive group position 2')
   })
 
   it.each([
@@ -98,6 +111,29 @@ describe('reference audio bytes', () => {
       .toThrow(expect.objectContaining({ code: 'CONTRACT_CHANGED' }))
   })
 
+  it('names the rejected reference by key and file name without copying its URL', () => {
+    const audio = { materialType: 'audio', materialKey: 'voice', fileName: '周海生声音', sortOrder: 1,
+      materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/voice.wav' }
+    const rejections = [
+      { overrides: { materialType: 'image' }, keyword: 'materialType' },
+      { overrides: { sortOrder: 0 }, keyword: 'sortOrder' },
+      { overrides: { materialUrl: null }, keyword: 'materialUrl' },
+      { overrides: { materialUrl: 'not a URL' }, keyword: 'materialUrl is not a URL' },
+      { overrides: { materialUrl: 'https://user:password@example.com/voice.wav' }, keyword: 'credential-free' },
+      { overrides: { audioDuration: 16 }, keyword: 'audioDuration' },
+    ]
+    for (const { overrides, keyword } of rejections) {
+      const detail = detailOf(() => validateAudioMaterial({ ...audio, ...overrides }))
+      expect(detail).toContain('materialKey="voice"')
+      expect(detail).toContain('fileName="周海生声音"')
+      expect(detail).toContain(keyword)
+      expect(detail).not.toContain('password')
+      expect(detail).not.toContain('tos-cn-beijing')
+    }
+    expect(detailOf(() => validateAudioMaterial({ ...audio, materialKey: ' ' })))
+      .toBe('Audio reference fileName="周海生声音": materialKey must be nonempty text')
+  })
+
   it('reports missing child audio evidence rather than accepting malformed rows or empty URLs', () => {
     for (const audioMaterials of ['{', [null], [[]], [{ audioUrl: '' }], [{ audioUrl: 1 }]]) {
       expect(childAudioUrls({ audioMaterials })).toBeNull()
@@ -109,12 +145,15 @@ describe('reference audio bytes', () => {
 /** All references share one duration allowance; backgrounds do not alter byte-based timing. */
 describe('combined audio duration', () => {
   const rows = (count: number, seconds: number) => Array.from({ length: count }, (_, index) => ({ materialType: 'audio',
-    materialKey: `voice-${index}`, materialUrl: `https://example.invalid/voice-${index}.wav`, sortOrder: index + 1, audioDuration: seconds }))
+    materialKey: `voice-${index}`, fileName: `voice-${index}.wav`,
+    materialUrl: `https://example.invalid/voice-${index}.wav`, sortOrder: index + 1, audioDuration: seconds }))
   it('accepts seven two-second references and exactly fifteen seconds', () => {
     expect(referenceAudioUrls(rows(7, 2))).toHaveLength(7)
     expect(referenceAudioUrls(rows(2, 7.5))).toHaveLength(2)
   })
   it('refuses eight two-second references even though each reference is individually valid', () => {
     expect(() => referenceAudioUrls(rows(8, 2))).toThrow('Total reference audio duration exceeds 15 seconds')
+    expect(detailOf(() => referenceAudioUrls(rows(8, 2))))
+      .toContain('at Audio reference materialKey="voice-7" fileName="voice-7.wav"')
   })
 })

@@ -1,5 +1,6 @@
 """转写工作台: claim and prepare for a Bot, advisory checks, publish, release, restart, and the MCP tools end to end."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 import desk_mcp
 from common import WorkError, digest, save
-from desk import Desk, Handler, Server
+from desk import DEFAULT_STALL_SECONDS, STALL_REASON, Desk, Handler, Server, load_config, main
 from station import StationError
 from test_agent_runner import KEY, SECOND, WORKER, ManyStation, write_episode
 
@@ -77,7 +78,8 @@ class DeskCase(unittest.TestCase):
             save(cache / "source.json", {"seriesId": key, "media": media})
         self.cfg = {"stateRoot": str(self.root / "state"), "workspaceRoot": str(self.root / "workspace"),
                     "mediaCaches": [str(self.root / "cache")], "workerId": WORKER, "heartbeatSeconds": 1, "preset": "short-drama-v2",
-                    "batchSize": 10, "followUps": 2, "batchTimeoutMinutes": 5, "pollSeconds": 0.01, "minSpeechCoverage": 0.5}
+                    "batchSize": 10, "followUps": 2, "batchTimeoutMinutes": 5, "pollSeconds": 0.01, "minSpeechCoverage": 0.5,
+                    "stallSeconds": DEFAULT_STALL_SECONDS}
         self.station = ManyStation({KEY: "盛夏芬德拉", SECOND: "第二部剧"})
         self.station.claim = self.claim_with_counts(self.station.claim)
         self.bots = FakeBots()
@@ -390,6 +392,302 @@ class MeasureTest(DeskCase):
         self.assertEqual(row["usage"]["speechMinutes"], 3.0)
         self.assertEqual([(q["part"], q["compactionsBefore"], q["episodes"], q["qaShare"]) for q in row["quality"]],
                          [(1, 0, [1], 1.0), (1, 1, [2], 1.0), (2, 0, [3], 0.0)])
+
+
+class StallTest(DeskCase):
+    """The watchdog: a drama the desk holds goes back to the 储备看板 after `stallSeconds` without any progress."""
+
+    def attention(self):
+        return [call for call in self.station.calls if call[0] == "attention"]
+
+    def at(self, moment):
+        """Run what follows as if the clock read `moment`."""
+        return patch("desk.time.time", return_value=moment)
+
+    def stuck_in_preparation(self):
+        def broken(*args, check):
+            raise WorkError("HONGGUO_DOWNLOAD", "红果下载需要处理（network），已保留原任务和已校验集")
+        self.desk.production.media = broken
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        deadline = time.time() + 5
+        while not (self.desk.load(KEY) or {}).get("error"):
+            if time.time() > deadline:
+                self.fail("the preparation never failed")
+            time.sleep(0.02)
+
+    def refuse_first_attention(self):
+        """The station leaves the first hand-back unanswered; every call is recorded with its lease."""
+        used, original = [], self.station.attention
+
+        def attention(key, lease, stage, reason):
+            used.append((lease, stage, reason))
+            if len(used) == 1:
+                raise StationError(None)
+            return original(key, lease, stage, reason)
+        self.station.attention = attention
+        self.station.job = lambda _: {"workId": "hongguo:" + KEY, "state": "downloading", "workerId": WORKER}
+        return used
+
+    def test_a_bot_at_work_is_never_stalled(self):
+        stall = self.cfg["stallSeconds"]
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        workspace = Path(self.ready(KEY)["workspace"])
+        moment = time.time()
+        self.desk.watch_once()
+        # Its chat runs a turn.
+        moment += stall + 60
+        self.bots.running.add("chat-1")
+        with self.at(moment):
+            self.desk.watch_once()
+        self.bots.running.clear()
+        # Its newest activity is a minute old.
+        moment += stall + 60
+        self.bots.logs["chat-1"] = [json.dumps({"type": "tool/call", "time": (moment - 60) * 1000})]
+        with self.at(moment):
+            self.desk.watch_once()
+        # A sub-agent works in the drama's workspace.
+        moment += stall + 60
+        self.bots.running.add("sub-1")
+        self.bots.cwds["sub-1"] = str(workspace)
+        with self.at(moment):
+            self.desk.watch_once()
+        self.bots.running.clear()
+        # A sub-agent that has finished wrote a draft a minute ago.
+        moment += stall + 60
+        draft = workspace / "episodes" / "第2集.md"
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text("第2集\n", encoding="utf-8")
+        os.utime(draft, (moment - 60, moment - 60))
+        with self.at(moment):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [])
+        row = self.desk.status({"work_id": KEY})
+        self.assertEqual((row["state"], row["lease"]), ("ready", "held"))
+
+    def test_a_preparation_that_moves_or_waits_out_its_retry_is_not_stalled(self):
+        stall = self.cfg["stallSeconds"]
+        worker = self.root / "worker"
+        self.desk.production.worker_cfg["stateRoot"] = str(worker)
+        download = worker / KEY / "download"
+        (download / "downloads").mkdir(parents=True)
+        running, finish = threading.Event(), threading.Event()
+        self.addCleanup(finish.set)
+
+        def downloading(*args, check):
+            running.set()
+            finish.wait(10)
+            check()
+            raise WorkError("HONGGUO_DOWNLOAD", "红果下载需要处理（network），已保留原任务和已校验集")
+        self.desk.production.media = downloading
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        self.assertTrue(running.wait(5))
+        moment = time.time()
+        self.desk.watch_once()
+        # The downloader wrote an episode a minute ago.
+        moment += stall + 60
+        episode = download / "downloads" / "0001.mp4"
+        episode.write_bytes(b"video")
+        os.utime(episode, (moment - 60, moment - 60))
+        with self.at(moment):
+            self.desk.watch_once()
+        # The desk copied an episode into the workspace's 原片 a minute ago.
+        moment += stall + 60
+        copy = self.desk.production.workspace_for(KEY, "盛夏芬德拉") / "原片" / "0001.mp4"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"video")
+        os.utime(copy, (moment - 60, moment - 60))
+        with self.at(moment):
+            self.desk.watch_once()
+        # It waits out its retry cooldown.
+        moment += stall + 60
+        save(download / "progress.json", {"stage": "waiting_retry", "totalEpisodes": 3, "verifiedEpisodes": 1, "missingEpisodes": [2, 3]})
+        with self.at(moment):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [])
+        self.assertEqual(self.desk.status({"work_id": KEY})["state"], "preparing")
+
+    def test_a_drama_stuck_in_preparation_goes_back_with_the_fixed_reason(self):
+        stall = self.cfg["stallSeconds"]
+        self.stuck_in_preparation()
+        lease = self.desk.leases[KEY]
+        used, original = [], self.station.attention
+        self.station.attention = lambda key, value, stage, reason: (used.append(value), original(key, value, stage, reason))[1]
+        moment = time.time()
+        self.desk.watch_once()
+        with self.at(moment + stall - 60):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [], "not quiet for long enough yet")
+        with patch.object(self.desk, "log") as log, self.at(moment + stall + 60):
+            self.desk.watch_once()
+            self.desk.watch_once()
+        [(_, stage, reason)] = self.attention()
+        self.assertRegex(stage, r"^STALLED:[0-9a-f]{24}$")
+        self.assertEqual(reason, STALL_REASON)
+        self.assertTrue(STALL_REASON.startswith("stalled"))
+        self.assertLessEqual(len(STALL_REASON), 400, "the station keeps the whole reason")
+        self.assertEqual(used, [lease.value])
+        events = [call.kwargs for call in log.call_args_list]
+        self.assertEqual([(row["series"], row["state"]) for row in events if row["event"] == "stalled"], [(KEY, "preparing")])
+        self.assertIn({"event": "released", "series": KEY, "reason": STALL_REASON}, events)
+        self.assertNotIn(KEY, self.desk.leases)
+        self.assertFalse(lease.thread.is_alive(), "the heartbeat stopped")
+        row = self.desk.status({"work_id": KEY})
+        self.assertEqual((row["state"], row["lease"], row["reason"], row["stall"]["from"]), ("released", "none", STALL_REASON, "preparing"))
+        self.assertEqual(json.loads((self.root / "state" / KEY / "station-outcome.json").read_text())["state"], "needs-attention")
+        self.assertEqual(self.desk.claim({"work_id": SECOND, "bot": "转写1"})["state"], "preparing", "the Bot is free again")
+
+    def test_a_ready_drama_whose_bot_went_quiet_keeps_its_work_for_the_next_bot(self):
+        stall = self.cfg["stallSeconds"]
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        workspace = Path(self.ready(KEY)["workspace"])
+        write_episode(workspace, 1)
+        jobs = workspace / "transcript" / "jobs"
+        jobs.mkdir(parents=True)
+        save(jobs / "0001-v1.json", {"status": "complete", "job_id": "job-1"})
+        save(jobs / "0002-v1.json", {"status": "processing", "job_id": "job-2"})
+        # What a native episode session leaves behind: its receipt and admission marker, and its recorded Session.
+        native = self.root / "worker" / KEY / "episodes" / "0002"
+        records = self.root / "worker" / KEY / "records"
+        for path, content in ((native / "transcript" / "jobs" / "0002-v1.json", b'{}\n'),
+                              (native / ".recognition-admitted.json", b'{"callId": "c-1"}\n'),
+                              (records / "0002.json", b'{"status": "candidate-ready"}\n'),
+                              (records / "0002.events" / "001.jsonl", b'{"method": "tool/call"}\n')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        kept = {path: path.read_bytes() for folder in (workspace, self.root / "worker" / KEY)
+                for path in folder.rglob("*") if path.is_file()}
+        originals = {path: path.stat().st_mtime_ns for path in (workspace / "原片").iterdir()}
+        moment = time.time()
+        self.desk.watch_once()
+        with self.at(moment + stall + 60):
+            self.desk.watch_once()
+        [(_, stage, reason)] = self.attention()
+        self.assertEqual(reason, STALL_REASON)
+        self.assertIn("inspect", reason)
+        self.assertNotIn("refresh", reason)
+        row = self.desk.status({"work_id": KEY})
+        self.assertEqual((row["state"], row["stall"]["from"]), ("released", "ready"))
+        self.assertIn("inspect", row["note"])
+        self.assertNotIn("refresh", row["note"])
+        self.assertEqual(row["speechPending"], 1, "the receipt that records a pending task is reported for an inspect")
+        self.assertEqual({path: path.read_bytes() for path in kept}, kept, "nothing is deleted or rewritten")
+        # Queued again, the drama goes to the next Bot in the same workspace with its episodes and receipts.
+        self.desk.claim({"work_id": KEY, "bot": "转写2"})
+        row = self.ready(KEY)
+        self.assertEqual((row["workspace"], row["done"], row["receipts"]), (str(workspace), 1, 2))
+        self.assertIn("inspect", row["note"])
+        self.assertIn(".recognition-admitted.json", row["note"])
+        self.assertNotIn("refresh", row["note"])
+        self.assertEqual({path: path.read_bytes() for path in kept}, kept)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in originals}, originals, "原片 is not copied again")
+        self.assertEqual([update["id"] for update in self.bots.updates], ["bot-1", "bot-2"])
+
+    def test_an_unconfirmed_hand_back_is_finished_on_the_next_pass(self):
+        stall = self.cfg["stallSeconds"]
+        self.stuck_in_preparation()
+        lease = self.desk.leases[KEY]
+        used = self.refuse_first_attention()
+        moment = time.time()
+        self.desk.watch_once()
+        with self.at(moment + stall + 60):
+            self.desk.watch_once()
+        row = self.desk.status({"work_id": KEY})
+        self.assertEqual((row["state"], row["lease"], row["error"]["code"]), ("stopping", "held", "STATION_UNAVAILABLE"))
+        self.desk.watch_once()
+        self.desk.watch_once()
+        self.assertEqual(self.desk.status({"work_id": KEY})["state"], "released")
+        self.assertEqual(len(used), 2)
+        self.assertEqual(used[0], used[1], "the same lease, stage and reason")
+        self.assertEqual(used[0][0], lease.value)
+
+    def test_a_restart_finishes_a_pending_hand_back_with_its_original_identity(self):
+        stall = self.cfg["stallSeconds"]
+        self.stuck_in_preparation()
+        used = self.refuse_first_attention()
+        moment = time.time()
+        self.desk.watch_once()
+        with self.at(moment + stall + 60):
+            self.desk.watch_once()
+        self.desk.close()
+        again = Desk(self.cfg, self.station, self.bots)
+        self.addCleanup(again.close)
+        again.resume()
+        self.assertEqual(again.status({"work_id": KEY})["state"], "released")
+        self.assertEqual(len(used), 2)
+        self.assertEqual(used[0], used[1])
+        self.assertRegex(used[1][1], r"^STALLED:")
+
+    def test_time_cloud_muse_could_not_be_read_is_not_held_against_a_bot(self):
+        stall = self.cfg["stallSeconds"]
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        self.ready(KEY)
+        moment = time.time()
+        self.desk.watch_once()
+        with patch.object(self.bots, "bot", side_effect=WorkError("MUSE_UNAVAILABLE", "云端 Muse 无法连接")), self.at(moment + stall + 60):
+            self.desk.watch_once()
+        with self.at(moment + stall + 120):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [], "the quiet time starts again once cloud Muse answers")
+        with self.at(moment + 2 * stall + 180):
+            self.desk.watch_once()
+        self.assertEqual([reason for _, _, reason in self.attention()], [STALL_REASON])
+
+    def test_a_drama_without_a_confirmed_lease_is_left_alone(self):
+        stall = self.cfg["stallSeconds"]
+        self.stuck_in_preparation()
+        lease = self.desk.leases[KEY]
+        # The station stops confirming the heartbeat.
+        self.station.progress = lambda *args, **changes: (_ for _ in ()).throw(StationError(409))
+        deadline = time.time() + 10
+        while not lease.fault:
+            if time.time() > deadline:
+                self.fail("the heartbeat never failed")
+            time.sleep(0.05)
+        moment = time.time()
+        with self.at(moment + stall + 60):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [])
+        self.assertEqual((self.desk.status({"work_id": KEY})["state"], self.desk.status({"work_id": KEY})["lease"]), ("preparing", "lost"))
+        # After a restart the station names another worker for the drama, so this desk holds no lease on it.
+        self.desk.close()
+        self.station.claim = lambda worker, key: {"job": {"workId": "hongguo:" + key, "state": "downloading", "workerId": "another-worker"},
+                                                  "lease": "lease-" + "y" * 20}
+        again = Desk(self.cfg, self.station, self.bots)
+        self.addCleanup(again.close)
+        again.resume()
+        with self.at(time.time() + stall + 60):
+            again.watch_once()
+        self.assertEqual(self.attention(), [])
+        self.assertEqual((again.status({"work_id": KEY})["state"], again.status({"work_id": KEY})["lease"]), ("preparing", "none"))
+
+
+class ConfigTest(unittest.TestCase):
+    def test_stall_seconds_is_a_whole_number_of_seconds_in_range_with_a_default(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "desk.json"
+            path.write_text(json.dumps({"workerId": WORKER}), encoding="utf-8")
+            self.assertEqual(load_config(path)["stallSeconds"], DEFAULT_STALL_SECONDS)
+            for value in (3600, 86400):
+                path.write_text(json.dumps({"stallSeconds": value}), encoding="utf-8")
+                self.assertEqual(load_config(path)["stallSeconds"], value)
+            for value in (3599, 0, -1, 86401, 10800.0, "10800", True, None):
+                path.write_text(json.dumps({"stallSeconds": value}), encoding="utf-8")
+                with self.assertRaises(WorkError) as refused:
+                    load_config(path)
+                self.assertEqual(refused.exception.code, "INVALID_CONFIG")
+                self.assertIn("stallSeconds", str(refused.exception))
+                self.assertIn("3600", str(refused.exception))
+                self.assertIn("86400", str(refused.exception))
+
+    def test_the_desk_does_not_start_with_an_invalid_stall_time(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "desk.json"
+            path.write_text(json.dumps({"stallSeconds": 60}), encoding="utf-8")
+            with patch("sys.argv", ["desk.py", str(path)]), patch("desk.serve") as serve:
+                with self.assertRaises(SystemExit) as stopped:
+                    main()
+            serve.assert_not_called()
+            self.assertIn("stallSeconds", str(stopped.exception.code))
 
 
 class ToolsTest(unittest.TestCase):

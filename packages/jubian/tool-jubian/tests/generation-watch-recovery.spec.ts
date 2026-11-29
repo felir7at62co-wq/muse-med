@@ -7,7 +7,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 import { createGenerationWatchNotice } from '../src/generation-watch-delivery.ts'
-import { GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
+import { GenerationWatchOwnershipConflict, GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
 import { reconcileRecordedVideo } from '../src/native.ts'
 import { observeWatchTask } from '../src/watch.ts'
 
@@ -39,7 +39,7 @@ async function fixture() {
   const fetch = vi.fn(async () => { throw new Error('This recovery must not submit or read another provider task') })
   const client = new JubianClient({ credential: async () => 'fixture', fetch })
   const deliver = vi.fn<ConstructorParameters<typeof GenerationWatchRuntime>[0]['deliver']>(async () => 'settled')
-  const warn = vi.fn()
+  const warn = vi.fn<ConstructorParameters<typeof GenerationWatchRuntime>[0]['warn']>()
   const options = { store, ledger, client, deliver, warn, watchPollIntervalMs: 10, watchTimeoutMs: 5000,
     withoutInitiator: async (action: () => Promise<void>) => action() }
   const runtime = (overrides: Partial<ConstructorParameters<typeof GenerationWatchRuntime>[0]> = {}) => {
@@ -279,7 +279,11 @@ it('continues independent watches after reporting a corrupt checkpoint', async (
   runtime.start()
   await vi.waitFor(async () => { expect((await f.store.load(id))?.notice?.deliveredAt).toBeDefined() })
   await runtime.close()
-  expect(f.warn).toHaveBeenCalledWith(`Generation watch ${secondKey} cannot be read`, expect.any(SyntaxError))
+  expect(f.warn).toHaveBeenCalledWith(`Generation watch ${secondKey} cannot be read`, expect.any(GenerationWatchOwnershipConflict))
+  const [, reported] = f.warn.mock.calls.find(call => call[0] === `Generation watch ${secondKey} cannot be read`) ?? []
+  expect(reported).toBeInstanceOf(GenerationWatchOwnershipConflict)
+  if (!(reported instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected an ownership conflict')
+  expect(reported.message).toContain(`${secondKey}.json`)
   expect(f.deliver).toHaveBeenCalledOnce()
   expect(f.fetch).not.toHaveBeenCalled()
 })

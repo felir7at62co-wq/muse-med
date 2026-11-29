@@ -43,42 +43,93 @@ export const clientErrors = () => entries.map(entry => (entry.count > 1 ? { ...e
 // its recent errors, newest kept when it runs long. The account plugin redacts keys, tokens
 // and cookies on the way and attaches the account.
 export const START_REPORT_MAX = 4000
-/** Where a failed start's frozen report and its request id are kept. */
+/** Where a failed start keeps the request its first press froze. */
 export const START_REPORT_KEY = 'ds-bot:start-report'
+
+const windowStorage = (name) => {
+  try {
+    return typeof window === 'undefined' ? undefined : window[name]
+  } catch {
+    // A page that may not use storage keeps no report: each press freezes a new one.
+    return undefined
+  }
+}
+
 /**
- * Read the report a failed start already sent, so pressing again sends the same one.
- * The text is frozen at the first press: the report carries this window's error log,
- * which changes while a start keeps failing, and the inbox refuses one request id with
- * two different texts.
- * @param storage - the window's storage, or undefined where the page has none
- * @returns the frozen report and its request id, or null when nothing was sent
+ * The storage one failed start keeps its report in: this window's session storage. It
+ * outlasts a layout change and a reload; a new window starts the next failure afresh, and a
+ * start that works ends it (`forgetStartReport`).
+ * @returns the window's session storage, or undefined where the page has none
+ */
+export const startReportStorage = () => windowStorage('sessionStorage')
+
+/**
+ * Read the request a failed start's first press froze, so pressing again sends the same one.
+ * The whole request is frozen: the text carries this window's error log and the inbox files
+ * the report under a conversation, both of which change while a start keeps failing, and the
+ * inbox refuses one request id with two different bodies.
+ * @param storage - the window's session storage, or undefined where the page has none
+ * @returns the frozen request and whether the inbox took it, or null when nothing was frozen
  */
 export function keptStartReport(storage) {
   try {
     const saved = JSON.parse(storage?.getItem(START_REPORT_KEY) ?? 'null')
-    if (saved === null || typeof saved !== 'object' || typeof saved.text !== 'string' || typeof saved.requestId !== 'string') return null
-    return { requestId: saved.requestId, text: saved.text, sent: saved.sent === true }
+    if (saved === null || typeof saved !== 'object' || typeof saved.text !== 'string' || typeof saved.requestId !== 'string' || typeof saved.sessionId !== 'string') return null
+    return { requestId: saved.requestId, text: saved.text, sessionId: saved.sessionId, sent: saved.sent === true }
   } catch {
     return null
   }
 }
 
 /**
- * Freeze a report under its request id before the first send, so a later press sends this text again.
- * @param storage - the window's storage, or undefined where the page has none
- * @param requestId - the id every press of this hint sends under
- * @param text - the report as it stood at the first press
- * @param sent - whether the inbox already took it
- * @returns the frozen report
+ * Freeze a failed start's request before its first send, so a later press sends it again.
+ * @param storage - the window's session storage, or undefined where the page has none
+ * @param report - the id every press sends under, the text and the conversation as they
+ *   stood at the first press, and whether the inbox already took it
+ * @returns the frozen request
  */
-export function keepStartReport(storage, requestId, text, sent = false) {
-  const kept = { requestId, text, sent }
+export function keepStartReport(storage, { requestId, text, sessionId, sent = false }) {
+  const kept = { requestId, text, sessionId, sent }
   try {
     storage?.setItem(START_REPORT_KEY, JSON.stringify(kept))
   } catch {
     // A page without storage still sends once: the press after it builds a new report.
   }
   return kept
+}
+
+/**
+ * End a failed start's report once the team answers: the next failure freezes its own.
+ * @param storage - the storage that may hold one, or undefined where the page has none
+ */
+export function forgetStartReport(storage) {
+  try {
+    storage?.removeItem(START_REPORT_KEY)
+  } catch {
+    // Storage that refuses the removal refused the write too, so it holds no report.
+  }
+}
+
+/** Remove the report an earlier version kept in local storage, where it outlived its failure. */
+export const forgetLocalStartReport = () => forgetStartReport(windowStorage('localStorage'))
+
+/**
+ * Follow one window's start, so the first answer from the team after a failure ends that
+ * failure's report and the next failure freezes its own. A window starts as failing: a
+ * failure before a reload may have left its report behind.
+ * @param storage - the window's session storage, or undefined where the page has none
+ * @returns `failed` for a start that failed, `answered` for an answer from the team
+ */
+export function startFailures(storage) {
+  let failing = true
+  return {
+    failed: () => { failing = true },
+    answered: () => {
+      if (!failing) return
+      failing = false
+      forgetStartReport(storage)
+    },
+  }
 }
 
 export function startFailureReport(reason) {

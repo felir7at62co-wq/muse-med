@@ -1,7 +1,7 @@
 /** Complete task evidence used only by storyboard deletion inspection. */
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianResponse } from '@deepseek-ai/dsh-jubian'
-import { stableSha256, taskIdOf } from '@deepseek-ai/dsh-jubian-api'
+import { stableJson, stableSha256, taskIdOf } from '@deepseek-ai/dsh-jubian-api'
 import { positiveInteger } from './native.ts'
 
 type Row = Record<string, unknown>
@@ -39,6 +39,14 @@ function row(value: unknown): Row {
   return value as Row
 }
 
+/** Server audit fields the provider rewrites between two reads of the same task row. */
+const TASK_AUDIT_FIELDS = new Set(['updateTime', 'updateBy', 'createTime', 'createBy'])
+
+/** Copy a task row without the audit fields, so a repeated row compares equal to its first copy. */
+function taskRecord(task: Row): Row {
+  return Object.fromEntries(Object.entries(task).filter(([field]) => !TASK_AUDIT_FIELDS.has(field)))
+}
+
 function linkedRows(response: JubianResponse): Row[] {
   // The transport unwraps a bare singleton array for singular readers; this endpoint remains a list.
   if (response.envelope_layout === 'array-single') return [row(response.data)]
@@ -53,7 +61,8 @@ function linkedRows(response: JubianResponse): Row[] {
 
 async function projectTasks(client: JubianClient, scriptId: number, options: DeletionTaskScanOptions): Promise<ProjectTask[]> {
   const result: ProjectTask[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, string>()
+  let listed = 0
   let total: number | undefined
   for (let page = 1; page <= options.pageLimit; page++) {
     const data = row((await client.request({ method: 'GET',
@@ -67,13 +76,23 @@ async function projectTasks(client: JubianClient, scriptId: number, options: Del
     for (const raw of rows) {
       const task = row(raw)
       const id = taskIdOf(task)
-      if (id === null || !/^[1-9][0-9]*$/.test(id) || seen.has(id)
-        || positiveInteger(task.scriptId) !== scriptId) fail('Unverified project task identity; deletion remains unverified')
-      seen.add(id)
-      result.push({ taskId: id, record: task })
+      if (id === null || !/^[1-9][0-9]*$/.test(id) || positiveInteger(task.scriptId) !== scriptId) {
+        fail('Unverified project task identity; deletion remains unverified')
+      }
+      // The listing repeats rows; the provider's total counts every listed row.
+      listed += 1
+      const record = taskRecord(task)
+      const content = stableJson(record)
+      const earlier = seen.get(id)
+      if (earlier === undefined) {
+        seen.set(id, content)
+        result.push({ taskId: id, record })
+      } else if (earlier !== content) {
+        fail(`Project task ${id} repeated with different content; deletion remains unverified`)
+      }
     }
-    if (result.length > total) fail('Project task count exceeded its reported total')
-    if (result.length === total) return result
+    if (listed > total) fail('Project task count exceeded its reported total')
+    if (listed === total) return result
     if (rows.length < options.pageSize) fail('Incomplete project task page; deletion remains unverified')
   }
   return fail('Project task scan limit reached; deletion remains unverified')

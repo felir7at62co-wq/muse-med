@@ -46,6 +46,7 @@ it('loads model preview/apply, renders free outcomes, and disposes registration'
       imageWrites.push(JSON.parse(body.modelConfig) as Record<string, unknown>)
       data = null
     }
+    else if (path.includes('/aigc/material/list?')) data = { total: 0, rows: [] }
     else if (path.includes('/model/charge/')) data = [{ id: 11, modelId: modelConfig.modelId, platformId: 'YU_DIAN',
       genTypes: [{ id: 7, type: 3 }], videoStandards: [
         { id: 91, ratio: '9:16', resolution: '720p', genNum: 1 },

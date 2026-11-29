@@ -1952,6 +1952,7 @@ export const KO = {
   "The 剪映 draft was not made: {reason}": "剪映 초안을 만들지 못했습니다: {reason}",
   "Choose the 剪映 draft folder first: ask Muse to set it": "먼저 剪映 초안 폴더를 설정하세요: Muse에게 설정을 요청하세요",
   "The file could not be opened: {reason}": "파일을 열지 못했습니다: {reason}",
+  "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "세그먼트({name})의 영상을 읽지 못해 카드가 변경 여부를 알 수 없습니다: {reason}",
 }
 
 export const HOST_ERRORS_KO = [

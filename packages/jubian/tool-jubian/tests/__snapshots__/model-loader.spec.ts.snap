@@ -28,7 +28,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
   "targets": [
     {
       "storyboard_id": 1,
-      "snapshot_hash": "c9e1c9a172afd54f275cefac3219c7f57fd8447590df80ce212bdb801e6ec762",
+      "snapshot_hash": "47660d895b664398cf7124495de273aad6c4347b0f0401366cb0ca7c7ebefeb7",
       "name": null,
       "episode_id": 9,
       "duration": 9,
@@ -36,11 +36,12 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "material_count": 0,
       "tasks": [],
       "active_generation": false,
+      "unverified_generation": [],
       "has_generated_media": false
     }
   ],
-  "fingerprint": "f7cc6607e4bedd58efc35b632f5ac32f4eb89b48335a1e53775207da1edb0f2b",
-  "preview_path": "<project>/video_tasks/f7cc6607e4bedd58efc35b632f5ac32f4eb89b48335a1e53775207da1edb0f2b.storyboard-delete.prepared.json",
+  "fingerprint": "8541f9fe2bf4e0b54a55b3f00895b67bc8d3ede643cf4ea9f949bb9bcd3b67e7",
+  "preview_path": "<project>/video_tasks/8541f9fe2bf4e0b54a55b3f00895b67bc8d3ede643cf4ea9f949bb9bcd3b67e7.storyboard-delete.prepared.json",
   "paid_requests": 0,
   "status": "inspection_required",
   "requires_generated_authorization": false,
@@ -74,7 +75,21 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "verified_readback": true
     }
   ],
-  "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。"
+  "subject_marker_review": {
+    "status": "needs_attention",
+    "cards": [
+      {
+        "storyboard_id": 1,
+        "status": "image_marker_missing",
+        "image_markers": 0,
+        "audio_markers": 0,
+        "unreadable_references": [],
+        "omitted_unreadable_references": 0
+      }
+    ],
+    "next": "1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
+  },
+  "next": "卡片原地保存，不生成。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。1 张卡的提示词没有图片主体标记；prepare_video/select_assets 会拒绝，保存本身不受影响。仅提示，不阻断本次保存。"
 }",
     "type": "text",
   },
@@ -118,7 +133,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
   "targets": [
     {
       "storyboard_id": 1,
-      "snapshot_hash": "647261ff502cde5c31d69e625468a1ee81e97ab0e2f89bc859c76041aacbf096",
+      "snapshot_hash": "b66a8c60b58e947c284c91900de7026c9fb3064fa39020606fbda05f1d6fd948",
       "name": null,
       "episode_id": 9,
       "duration": 9,
@@ -127,15 +142,17 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "tasks": [
         {
           "id": 77,
-          "taskStatus": "failed"
+          "status": "failed",
+          "result_id": null
         }
       ],
       "active_generation": false,
+      "unverified_generation": [],
       "has_generated_media": true
     }
   ],
-  "fingerprint": "a50bae06cff652b8eb3f9034a5679a336acc15f14d8f17dae2aaf0346e7dcc2e",
-  "preview_path": "<project>/video_tasks/a50bae06cff652b8eb3f9034a5679a336acc15f14d8f17dae2aaf0346e7dcc2e.storyboard-delete.prepared.json",
+  "fingerprint": "efa4c077c4da7fbebbbdc29053abbc8d960e1d474c83b47ebce30d3af39011fa",
+  "preview_path": "<project>/video_tasks/efa4c077c4da7fbebbbdc29053abbc8d960e1d474c83b47ebce30d3af39011fa.storyboard-delete.prepared.json",
   "paid_requests": 0,
   "status": "inspection_required",
   "requires_generated_authorization": false,

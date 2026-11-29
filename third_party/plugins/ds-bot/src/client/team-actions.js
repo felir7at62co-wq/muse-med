@@ -1,5 +1,6 @@
 import { countCards, heldCardKey } from './sources.js'
 import { noteClientError } from './diagnostics.js'
+import { tabOwnerOf } from './side-model.js'
 
 // The actions every window that draws the Bot views shares: dialogs and panels (the `ui`
 // source), requests to the host, and the notes the transcript keeps. The shell around the
@@ -10,10 +11,13 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
   const memoryOf = id => (roster.getSnapshot().roomsById[id] ? { roomId: id } : { botId: id })
   // Cards of long pastes, numbered as they come; each waits for the shell's attachment.
   let pastes = 0
-  // Muse: open file tabs, numbered as they open, and kept per Bot (`fileTabs[botId]`), like its
-  // browser tabs and side chats: a panel's subject can be any part of the Bot's chat.
+  // Muse: open file tabs, numbered as they open. File and terminal tabs are kept per Bot
+  // (`fileTabs[botId]`, `terminalTabs[botId]`), like its browser tabs and side chats: a panel's
+  // subject can be any part of the Bot's chat.
   let openedFiles = 0
-  const fileOwnerOf = id => roster.getSnapshot().byId?.[id]?.id ?? id
+  const ownerOf = id => tabOwnerOf(roster.getSnapshot(), id)
+  // Whether the open panel shows `owner`'s drawer tab `tab`.
+  const showsTab = (state, owner, tab) => typeof state.details === 'string' && ownerOf(state.details) === owner && state.tab === tab
   const pasteState = (state, sessionId, blocks) => ({ ...state, paste: { ...state.paste, [sessionId]: blocks } })
   // An action that shows the panel lands the yield with it: when a folded
   // panel's explicit opener fires, the column gives way in the same set.
@@ -59,39 +63,43 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
         const view = state.view === 'browser' && snap.byId[id] === undefined ? 'details'
           : state.view === 'side' && !(snap.sideChats?.[snap.byId[id]?.id] ?? []).some(chat => chat?.id === state.side) ? 'details'
             : state.view
-        const owner = key => snap.byId?.[key] ?? snap.roomsById?.[key]
-        const same = owner(id) !== undefined && owner(id) === owner(state.details)
+        const same = tabOwnerOf(snap, id) === tabOwnerOf(snap, state.details)
         return { ...state, details: id, view, renaming: false, tab: same ? state.tab : null }
       })
     },
     showDetails: (id, tab = null) => { ui.set(state => ({ ...state, details: id, view: 'details', renaming: false, tab, panelYield: yieldTo(state, 'details') })) },
     // Muse: a data platform opens as a tab of the panel that follows `id`, and the panel goes to
     // it; closing the tab in view goes back to its list.
-    // Muse: a terminal opens as a tab of the panel that follows `id`, and the panel goes to it.
-    // `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
-    // and an existing terminal it shows. Closing the tab in view goes back to the terminal list.
+    // Muse: a terminal opens as a tab of the Bot whose panel follows `id`, and the panel goes to
+    // it. `tab` is `{ key, session, terminalId? }`: its identity, the conversation part it runs in
+    // and an existing terminal it shows; a terminal stays in the part it started in when the chat
+    // goes on in a new one. Closing the tab in view goes back to the terminal list.
     openTerminalTab: (id, tab) => {
       ui.set((state) => {
-        const open = state.terminalTabs?.[id] ?? []
-        const terminalTabs = open.some(entry => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [id]: [...open, tab] }
+        const owner = ownerOf(id)
+        const open = state.terminalTabs?.[owner] ?? []
+        const terminalTabs = open.some(entry => entry.key === tab.key) ? state.terminalTabs : { ...state.terminalTabs, [owner]: [...open, tab] }
         return { ...state, terminalTabs, details: id, view: 'details', renaming: false, tab: `terminal:${tab.key}`, panelYield: yieldTo(state, 'details') }
       })
     },
     closeTerminalTab: (id, key) => {
       ui.set((state) => {
-        const open = state.terminalTabs?.[id] ?? []
+        const owner = ownerOf(id)
+        const open = state.terminalTabs?.[owner] ?? []
         if (!open.some(entry => entry.key === key)) return state
-        const terminalTabs = { ...state.terminalTabs, [id]: open.filter(entry => entry.key !== key) }
-        return state.details === id && state.tab === `terminal:${key}` ? { ...state, terminalTabs, tab: 'terminal' } : { ...state, terminalTabs }
+        const terminalTabs = { ...state.terminalTabs, [owner]: open.filter(entry => entry.key !== key) }
+        return showsTab(state, owner, `terminal:${key}`) ? { ...state, terminalTabs, tab: 'terminal' } : { ...state, terminalTabs }
       })
     },
+    // The tabs `id`'s Bot or group holds.
+    terminalTabsOf: id => ui.getSnapshot().terminalTabs?.[ownerOf(id)] ?? [],
     // Muse: a file of the working folder opens as a tab of the Bot whose panel follows `id`, and
     // the panel goes to it; the same file of the same folder again goes to its open tab. `file`
     // is `{ path, root }`: its path in the working folder and that folder's real path, as the
     // file tree read them. Closing the tab in view goes back to the file tree.
     openFileTab: (id, file) => {
       ui.set((state) => {
-        const owner = fileOwnerOf(id)
+        const owner = ownerOf(id)
         const open = state.fileTabs?.[owner] ?? []
         const found = open.find(entry => entry.root === file.root && entry.path === file.path)
         const tab = found ?? { key: `bot-file:${openedFiles += 1}`, path: file.path, root: file.root }
@@ -101,11 +109,11 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     },
     closeFileTab: (id, key) => {
       ui.set((state) => {
-        const owner = fileOwnerOf(id)
+        const owner = ownerOf(id)
         const open = state.fileTabs?.[owner] ?? []
         if (!open.some(entry => entry.key === key)) return state
         const tabs = { ...state.fileTabs, [owner]: open.filter(entry => entry.key !== key) }
-        return state.details === id && state.tab === `file:${key}` ? { ...state, fileTabs: tabs, tab: 'files' } : { ...state, fileTabs: tabs }
+        return showsTab(state, owner, `file:${key}`) ? { ...state, fileTabs: tabs, tab: 'files' } : { ...state, fileTabs: tabs }
       })
     },
     // Muse: the tab the open drawer shows, kept apart from `tab` so recording it does not remount the drawer.

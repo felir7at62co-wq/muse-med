@@ -287,6 +287,12 @@ export class SubagentRuntime extends TypertRemoteService {
     if (spec.childId !== undefined && provider.prepareContinuable === undefined) {
       throw new SubagentError('reserved child ids require a local backend', 'UNSUPPORTED_CAPABILITY')
     }
+    if (spec.toolFilter !== undefined && provider.prepareContinuable === undefined) {
+      throw new SubagentError(
+        `subagent provider "${provider.name}" runs the child outside this process and cannot restrict its tools`,
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     assertSubagentMaxDepth(spec.maxDepth)
     this.assertCapabilities(provider, spec)
     const manager = this.requireManager()

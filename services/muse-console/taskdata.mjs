@@ -9,10 +9,10 @@
  * - Leads, the owner and administrators add rows and change tags. Undo and restore: the owner and administrators any
  *   entry, a lead the entries of their group's rows and of tags; members only read.
  */
-import {manages,canSee} from './access.mjs';
+import {manages,canSee,sharesDepartment} from './access.mjs';
 import {listProjects} from './projects.mjs';
-import {stateOf} from './scripts.mjs';
-import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask} from './tasks.mjs';
+import {stateOf,claimKeyOf} from './scripts.mjs';
+import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask} from './tasks.mjs';
 
 /**
  * The groups and the viewer's place in them.
@@ -45,15 +45,68 @@ export function rightsOf(ctx,place){
 }
 
 /**
+ * The group a person works in: the group they lead, else the first group listing them.
+ * @param {object} ctx Request context.
+ * @param {string} account Person.
+ * @returns {string|null} The group's lead, or null when the person is in no group.
+ */
+export function groupOfPerson(ctx,account){
+ const {members}=groupsOf(ctx);
+ if(members.has(account))return account;
+ return [...members].find(([,set])=>set.has(account))?.[0]??null;
+}
+
+/**
+ * When someone takes a drama (claims it, is given it, or starts a script of it), the task table gets a row for it in
+ * their group (owner 11-29); when live rows already work on a script of that drama, they move to that group instead.
+ * @param {object} ctx Request context; its viewer is recorded as the row's maker.
+ * @param {{scriptId:number,title:string,account:string}} input A script of the drama, its title and who holds it now.
+ * @returns {{id:number}|null} The new row, or null when rows were already there (moved when the group changed).
+ */
+export function taskForClaim(ctx,{scriptId,title,account}){
+ const key=claimKeyOf(ctx.state,scriptId);
+ const {groups}=groupsOf(ctx),group=groupOfPerson(ctx,account);
+ const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>groups.has(id)};
+ const rows=allTasks(ctx.state).filter(task=>task.script&&claimKeyOf(ctx.state,task.script)===key);
+ if(rows.length){
+  // The drama changed hands: its rows move to the new holder's group (owner 11-29: 跟着换到新组), each move a logged
+  // change by whoever handed it on; progress comes from the records, so nothing of it is lost.
+  if(group&&groups.has(group))for(const task of rows)if(task.group!==group){
+   try{saveTask(ctx.state,{id:task.id,version:task.version,actor:ctx.me.id,changes:{group},now:ctx.now,checks});}
+   catch(error){if(![400,409].includes(error?.status))throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_move_refused',task:task.id,reason:String(error.message).slice(0,40)}));}
+  }
+  return null;
+ }
+ // The claim is already made; a row the table refuses (a title it cannot take) is logged and leaves the claim as it is.
+ try{return createTask(ctx.state,{actor:ctx.me.id,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
+ catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}
+}
+
+/**
+ * Who opens which project (owner 11-28): a project belongs to the department of whoever made its first record, and
+ * everyone in that department, sub-departments included, opens it; the owner and full administrators open all; a lead
+ * opens the projects their members started; someone the task table puts on a drama (编辑, 生成, 资产师) opens that one
+ * project even from another department. Tagging a generation with a project's name opens nothing.
+ * @param {object} ctx Request context.
+ * @returns {(project:{name:string,creator:string|null})=>boolean} Check for `listProjects` and `projectDetail`.
+ */
+export function projectOpener(ctx){
+ if(manages(ctx.scope))return ()=>true;
+ const members=ctx.org.current()?.members??[],byId=new Map(members.map(member=>[member.id,member])),me=byId.get(ctx.me.id);
+ const assigned=new Set(allTasks(ctx.state).filter(task=>[task.editor,...task.gens,task.asset].includes(ctx.me.id)).map(task=>task.project||task.title));
+ return ({name,creator})=>assigned.has(name)||creator!==null&&(creator===ctx.me.id||!!ctx.scope.sees?.has(creator)||sharesDepartment(me,byId.get(creator)));
+}
+
+/**
  * The facts a row's stage and cells come from: its project (by the project name, else the title) as the system sees
  * it, the same project as the viewer may see it, and its script.
  * @param {object} ctx Request context.
  * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,assets:number,fen:number|null,script:object|null}} Facts of one row.
  */
 export function factsReader(ctx){
- const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state});
+ const db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
- const scripts=ctx.readsScripts?new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}])):new Map();
+ const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,assets:visible?.counts.assets??0,

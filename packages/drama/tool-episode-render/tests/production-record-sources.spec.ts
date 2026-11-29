@@ -31,7 +31,7 @@ async function fixture() {
     content_review: { ...checks, embedded_subtitles: 'absent' }, review_frames: [frame],
     original_download_receipt_path: receipt, source_qa: { version: 1, selected: qa.declaration } }
   await writePlaceholder(reviewPath, JSON.stringify(review))
-  return { paths, video, packagePath, reviewPath, manifest, review, videoSha256,
+  return { paths, video, packagePath, reviewPath, manifest, review, videoSha256, qa,
     row: { shot: 1, package: 1, video, audio: video } }
 }
 
@@ -60,6 +60,22 @@ it('retains speaker checks and current Host evidence for production source lists
   await writeFile(f.reviewPath, saved)
   await expect(verifySelectedSourceReviews(f.paths, [f.row], true, true))
     .rejects.toThrow(/缺少真实OCR执行和审看记录核验/u)
+})
+
+it('names the episode, shot, package and selected video on a source-review failure', async () => {
+  const f = await fixture()
+  await expect(verifySelectedSourceReviews(f.paths, [f.row], true, true))
+    .rejects.toThrow(`EP24 镜头 1 P1，所选视频 ${f.video}：源画面复验未完成：缺少真实OCR执行和审看记录核验`)
+})
+
+it('keeps the source-review failure code while naming the reviewed shot', async () => {
+  const f = await fixture()
+  await rm(f.qa.declaration.ocr.path)
+  const failure = await verifySelectedSourceReviews(f.paths, [f.row], true, true, verifiedSourceQaFixture)
+    .catch((error: unknown) => error)
+  if (!(failure instanceof Error)) throw new Error('Expected the source review to fail')
+  expect(failure).toMatchObject({ code: 'ENOENT' })
+  expect(failure.message).toContain(`EP24 镜头 1 P1，所选视频 ${f.video}：`)
 })
 
 it('requires every original production package when only one package needed rework', async () => {

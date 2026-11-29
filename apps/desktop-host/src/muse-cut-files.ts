@@ -17,8 +17,9 @@
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 /** Turns the failure of a file that is not there into `undefined`; any other failure is thrown again. */
 const missingAsUndefined = (error: unknown): undefined => { if (isMissing(error)) return undefined; throw error }
@@ -48,9 +49,14 @@ export async function refuseLinks(root: string, path: string): Promise<void> {
 
 /**
  * What a file named by a cut is, seen from the project: a file of the project with its fingerprint (its size and time, to see later that
- * it changed), a missing one, or something the host does not look at.
+ * it changed), a missing one, something the host does not look at, or a path the filesystem cannot answer for (a NUL, a link that
+ * loops, a folder it may not search).
  */
-export type ProjectFileMark = { readonly kind: 'file'; readonly key: string } | { readonly kind: 'missing' } | { readonly kind: 'outside' }
+export type ProjectFileMark =
+  | { readonly kind: 'file'; readonly key: string }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'outside' }
+  | { readonly kind: 'unreadable'; readonly reason: string }
 
 /**
  * The fingerprint of a file a cut names, looked at only when it lies in the project. The path comes from `cut.json` or from the card,
@@ -61,13 +67,22 @@ export type ProjectFileMark = { readonly kind: 'file'; readonly key: string } | 
  *   (a relative path, a path outside the project, or a link from the project to a place outside it).
  */
 export async function projectFingerprint(project: string, path: string): Promise<ProjectFileMark> {
-  if (!isAbsolute(path) || !isInside(project, resolve(path))) return { kind: 'outside' }
-  const real = await realpath(path).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
-  if (real === undefined) return { kind: 'missing' }
+  // A path the filesystem cannot answer for is a mark that cannot be taken, not a failure of the save that asked for it: the cut is
+  // still what the user made, and the file it names is simply not measured.
+  let real: string | undefined
+  try {
+    real = await realpath(path)
+  } catch (error) {
+    if (isMissing(error)) return { kind: 'missing' }
+    return { kind: 'unreadable', reason: messageOf(error) }
+  }
   if (!isInside(project, real)) return { kind: 'outside' }
-  const info = await stat(real)
-  if (!info.isFile()) return { kind: 'outside' }
-  return { kind: 'file', key: `${String(info.size)}:${String(Math.round(info.mtimeMs))}` }
+  try {
+    const info = await stat(real)
+    return info.isFile() ? { kind: 'file', key: `${String(info.size)}:${String(Math.round(info.mtimeMs))}` } : { kind: 'outside' }
+  } catch (error) {
+    return { kind: 'unreadable', reason: messageOf(error) }
+  }
 }
 
 /**

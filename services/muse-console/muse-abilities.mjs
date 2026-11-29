@@ -16,6 +16,8 @@
  */
 import {manages} from './access.mjs';
 import {SourceError} from './sources.mjs';
+import {answers} from './answers.mjs';
+import {listProjects,projectDetail} from './projects.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -83,11 +85,9 @@ export const ROUTES={
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
- 'assets.list','assets.project','computers.list','computers.sign_out','connectors.calls','connectors.delete',
- 'connectors.states','data.boards','data.collect','data.reserve','data.settings','generations.list','people.list',
- 'projects.detail','projects.list','quota.set_department','quota.set_group','quota.set_lead','quota.set_person','quota.view',
- 'records.list','records.save','scripts.hand_in','scripts.list','scripts.read','scripts.save','server.status',
- 'tasks.create','tasks.history','tasks.list','tasks.restore','tasks.undo','usage.overview','usage.person',
+ 'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
+ 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.hand_in',
+ 'scripts.save','tasks.create','tasks.restore','tasks.undo',
 ]);
 
 /** HTTP status of each failure. */
@@ -99,6 +99,9 @@ export const REPLY_MAX=2000;
 export const FEEDBACK_STATUSES=['new','reviewing','planned','resolved','closed'];
 /** The request header that marks a feedback change as made through Muse (gateway `718b9926d5`). */
 export const VIA_HEADER='x-muse-via';
+
+/** Every amount in an answer is in fen: 100 fen make ¥1. */
+export const MONEY_UNIT='fen';
 
 /** Coded failure of one ability call. */
 const fail=code=>Object.assign(Error(code),{code,status:STATUS[code]??400});
@@ -117,11 +120,139 @@ function handedOver(){
 /**
  * Every ability Muse could be offered, by name. A read has `run(ctx, args)`; a change has `plan(ctx, args)` answering
  * what the card reads and the state it was planned against, and `commit(ctx, plan)` performing exactly that.
- * @param {{manage:boolean,readsScripts:boolean}} reach What this viewer may do on the console.
+ *
+ * Reads answer through the console's own page data (answers.mjs) or the page's data function, so the ability and the page
+ * apply one rule and one shape. Money is served in fen; the ability list says so once.
+ * @param {{manage:boolean,readsScripts:boolean,role?:string,sources?:object}} reach What this viewer may do on the
+ *  console, their scope role, and which sources this deployment has connected.
  * @returns {Map<string,object>} Abilities.
  */
 export function abilitiesFor(reach){
  const list=new Map(),add=item=>list.set(item.name,item);
+ const admin=reach.manage===true,role=reach.role??(admin?'admin':'member'),sources=reach.sources??{};
+ const member=role==='member';
+
+ if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
+  summary:'今天、7 天、本月或上月的用量：聊天按字计、不算钱，出图和出片按分计；分部门、分人、分模型排行。'
+   +'组长只看自己和组员，`scope` 说明覆盖谁，不是全公司时回复要照 `coverageNote` 说明。金额单位是分。',
+  args:{range:'today、7d、month、last，默认 month',kind:'all、language、image、video，默认 all'}}));
+ add({name:'usage.person',kind:'read',title:'用量：一个人',asker:'account',
+  summary:'一个人的用量、额度、这个月花了多少、分项目、分模型、每天的字数和钱。不填 person 就是自己；'
+   +'员工只能看自己，组长能看组员。金额单位是分。',
+  args:{person:'人的名字，写全名；不填是自己',id:'账号 id，和 person 二选一',range:'today、7d、month、last，默认 month'},
+  run:async(ctx,args)=>{
+   const id=typeof args.person==='string'?personOf(ctx,args.person):typeof args.id==='string'?args.id:undefined;
+   return await answers.person({...ctx,params:paramsOf({id,range:args.range})});
+  }});
+ add({name:'records.list',kind:'read',title:'生成记录',
+  summary:'一条一条的模型请求：谁、什么模型、成没成、多少字、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
+   +'一页最多 200 条，`next` 是下一页的游标。',
+  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
+   before:'上一页的 next',limit:'1–200，默认 50'},
+  run:async(ctx,args)=>{
+   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
+   return await answers.records({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
+  }});
+ if(!member)add(twinRead('quota',{name:'quota.view',title:'额度：总额',
+  summary:'这个月的额度：每个组的月度金额、组长分了给谁用了多少、没进组的人自己的额度、快用完和已经停掉的、'
+   +'部门默认额度、提醒和改动记录。管理员看全部，组长只看自己组。金额单位是分。',
+  args:{}}));
+ if(admin)add(twinRead('people',{name:'people.list',title:'人员名单',
+  summary:'公司里每个人：名字、部门、是否停用、组长是谁，以及组织架构是什么时候抄过来的。只有管理员能看。',
+  args:{}}));
+ if(admin)add(twinRead('systems',{name:'server.status',title:'服务器状态',
+  summary:'公司的每个服务（账号网关、数据站、云端 Muse 等）的状态、启动时间和版本，以及最近 24 小时每条模型线路的请求。'
+   +'只有管理员能看。',
+  args:{}}));
+ add(twinRead('tasks',{name:'tasks.list',title:'任务表',
+  summary:'任务表的每一行：剧名、原作者、责任编辑、集数、出图出片数、组、周次、开始和交付日期、风格、版权、分镜表、'
+   +'剧本、项目、交付、现在做到哪个阶段、第几版；还有组和成员、标签。',
+  args:{}}));
+ add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
+  summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回；可以只看某一行或只看标签。',
+  args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
+ if(reach.readsScripts===true){
+  add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
+  summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
+   +'谁认领的（`claim`）、热度、最后改动；带整体统计。',
+  args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
+   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next'},
+  run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
+  add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
+  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源，以及某一版的正文。'
+   +'正文一次最多 20 集，`from` 往后翻。',
+  args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
+ }
+ add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',
+  summary:'生成任务：谁、什么模型、什么状态、哪部剧哪一集、开销、几个产出、失败原因；按自己的范围筛。金额单位是分。',
+  args:{state:'状态',kind:'image、video',from:'开始时间，毫秒或 ISO 时间',to:'结束时间',
+   person:'人的名字，写全名',who:'账号 id，和 person 二选一',project:'项目名',q:'提示词里的字',limit:'一页几条',cursor:'上一页的 next'},
+  run:async(ctx,args)=>{
+   const who=typeof args.person==='string'?personOf(ctx,args.person):args.who;
+   return await answers.generations({...ctx,params:paramsOf({...args,who})});
+  }});
+ if(sources.connectors)add({name:'connectors.calls',kind:'read',title:'连接器：调用记录',
+  summary:'剧变、消耗、剧壳的调用记录：谁、哪个连接器、哪个接口、成没成、几行、多少字节、多久、有没有走缓存。'
+   +'管理员看全部，组长看组员，其他人看自己。',
+  args:{person:'人的名字，写全名',who:'账号 id，和 person 二选一',connector:'jubian、nexus、drama-shell',
+   result:'ok、unauthorized、failed',from:'开始时间',to:'结束时间',cursor:'上一页的 next',limit:'一页几条'},
+  run:async(ctx,args)=>{
+   const who=typeof args.person==='string'?personOf(ctx,args.person):args.who;
+   return await answers['connector-calls']({...ctx,params:paramsOf({...args,who})});
+  }});
+ if(sources.connectors)add({name:'connectors.states',kind:'read',title:'连接器：状态',asker:'account',
+  summary:'三个连接器现在连上没有、什么时候查的、连不上时网关给的原因。看不到任何令牌。',
+  args:{},
+  run:async ctx=>({connectors:await sources.connectors.list(ctx.viewer.session)})});
+ if(sources.computers)add({name:'computers.list',kind:'read',title:'我的电脑',asker:'account',
+  summary:'这个账号登录过的电脑：名字、系统、最后出现时间、现在在不在线。只有这个账号自己的。',
+  args:{},
+  run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
+ add({name:'projects.list',kind:'read',title:'项目',asker:'account',
+  summary:'每个项目：参与的成员、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和现在到哪个阶段。'
+   +'员工只看自己参与或组里的。金额单位是分。',
+  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片、4 交付'},
+  run:async(ctx,args)=>{
+   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   const stage=Number.isInteger(args.stage)?args.stage:null;
+   return {connected:data.connected,
+    projects:data.projects.filter(project=>stage===null||project.stage?.i===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
+    unassigned:data.unassigned===null?null:{...data.unassigned,members:namesOf(ctx,data.unassigned.members)}};
+  }});
+ add({name:'projects.detail',kind:'read',title:'项目：一个',asker:'account',
+  summary:'一个项目：成员、按用途分的图片数量和各取几张、每集出了几个片、最近生成的记录、每个人花了多少。'
+   +'名字要和项目页上的写法一字不差。金额单位是分。',
+  args:{name:'项目名'},
+  run:async(ctx,args)=>{
+   const name=typeof args.name==='string'?args.name.slice(0,100):'';
+   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state});
+   if(project===null)throw fail('not_found');
+   return {...project,members:namesOf(ctx,project.members),
+    images:Object.fromEntries(Object.entries(project.images).map(([purpose,list])=>[purpose,{count:list.length,refs:list.slice(0,5).map(item=>item.ref)}])),
+    records:project.records.map(row=>({...row,account:ctx.names.nameOf(row.account)}))};
+  }});
+ add({name:'assets.list',kind:'read',title:'资产库',asker:'account',
+  summary:'按项目列出做出来的资产：图片、镜头、海报、其他的数量，出了几集片，最后活动时间和花的钱。金额单位是分。',
+  args:{},
+  run:async ctx=>{
+   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   return {connected:data.connected,projects:data.projects
+    .filter(project=>project.counts.images>0||project.counts.videos>0)
+    .map(project=>({name:project.name,counts:project.counts,episodes:project.episodes,lastAt:project.lastAt,fen:project.fen,unpriced:project.unpriced}))};
+  }});
+ if(sources.data)add({name:'data.boards',kind:'read',title:'数据榜',asker:'account',
+  summary:'数据站某个平台的榜单：有哪些榜、选的是哪一天或哪一段、榜上前 100 名的排名、题材标签、指标和名次变化。',
+  args:{platform:'hongguo、lvpaopao、douyin、fanqie、qimao，默认 hongguo',period:'day、week、month，默认 day',
+   date:'哪一天，20xx-xx-xx；不填是最新',board:'榜名；不填是默认榜'},
+  run:async(ctx,args)=>{
+   const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(args.platform)?args.platform:'hongguo';
+   const period=['day','week','month'].includes(args.period)?args.period:'day';
+   const date=/^20\d{2}-\d{2}-\d{2}$/.test(args.date??'')?args.date:undefined,board=typeof args.board==='string'?args.board.slice(0,200):undefined;
+   const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date,board});
+   return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
+  }});
+
  add({name:'feedback.list',kind:'read',title:'意见箱：列表',asker:'account',
   summary:'意见列表，管理员看全部，其他人只看自己的；只读。',
   args:{status:'unresolved，或 new、reviewing、planned、resolved、closed 之一；不填是全部',offset:'从第几条开始，默认 0',limit:'每页几条，1–100，默认 30'},
@@ -191,6 +322,70 @@ async function commitFeedback(ctx,plan){
 }
 
 /**
+ * A read ability answered by the JSON twin of a console page, so the two cannot drift apart.
+ * @param {string} twin Name of the answer in answers.mjs.
+ * @param {object} entry This ability's name, title, summary and arguments.
+ * @returns {object} Read ability.
+ */
+function twinRead(twin,entry){
+ const answer=answers[twin];
+ if(answer===undefined)throw Error('answers has no '+twin);
+ return {name:entry.name,kind:'read',title:entry.title,summary:entry.summary,asker:'account',args:entry.args,
+  run:async(ctx,args)=>await answer({...ctx,params:paramsOf(args)})};
+}
+
+/**
+ * An ability's arguments as the query its page data function reads.
+ * @param {object} args Ability arguments.
+ * @returns {URLSearchParams} Text and numbers as written; `true` and `false` as `1` and `0`, which those readers use.
+ */
+function paramsOf(args){
+ const query=new URLSearchParams();
+ for(const [key,value] of Object.entries(args??{})){
+  if(typeof value==='string'||typeof value==='number')query.set(key,String(value));
+  else if(typeof value==='boolean')query.set(key,value?'1':'0');
+ }
+ return query;
+}
+
+const same=(value,wanted)=>String(value??'').toLocaleLowerCase()===wanted;
+const holds=(value,wanted)=>String(value??'').toLocaleLowerCase().includes(wanted);
+
+/**
+ * One account by its exact name or username, else the only one whose name holds the words.
+ * @param {object} ctx Request context with `names`.
+ * @param {string} words A person's name as the caller wrote it.
+ * @returns {string} The account id.
+ */
+function personOf(ctx,words){
+ const wanted=String(words).trim().toLocaleLowerCase();
+ const exact=ctx.names.members.filter(member=>same(member.name,wanted)||same(member.username,wanted));
+ const found=exact.length>0?exact:ctx.names.members.filter(member=>holds(member.name,wanted));
+ if(found.length===1)return found[0].id;
+ throw fail(found.length===0?'not_found':'invalid');
+}
+
+/**
+ * A department by its id or its exact name.
+ * @param {object} ctx Request context with `names`.
+ * @param {unknown} value Department id or name, or undefined.
+ * @returns {string|undefined} The department id.
+ */
+function departmentOf(ctx,value){
+ if(typeof value!=='string'||value==='')return undefined;
+ const known=ctx.names.departmentOptions;
+ return known.some(([id])=>id===value)?value:known.find(([,name])=>name===value)?.[0]??value;
+}
+
+/**
+ * Account ids as the names the console shows for them.
+ * @param {object} ctx Request context with `names`.
+ * @param {string[]} ids Accounts.
+ * @returns {string[]} Names, in the same order.
+ */
+const namesOf=(ctx,ids)=>ids.map(id=>ctx.names.nameOf(id));
+
+/**
  * One ability as Muse reads it.
  * @param {object} item Ability.
  * @returns {object} Name, kind, title, summary, who may start it, arguments, and whether a card is asked.
@@ -214,7 +409,10 @@ export function failureOf(error){
  }
  const code=error?.code;
  if(typeof code==='string'&&Object.hasOwn(STATUS,code))return {error:code};
- return {error:'unavailable'};
+ // The page data functions refuse with their own code and an HTTP status (`administrator_required` 403, `not_allowed`
+ // 403, `not_found` 404); Muse reports what that status means instead of an unexplained failure.
+ const byStatus={401:'signin',403:'forbidden',404:'not_found',409:'conflict',429:'rate_limited',502:'unavailable'}[error?.status];
+ return {error:byStatus??'unavailable'};
 }
 
 export {manages};

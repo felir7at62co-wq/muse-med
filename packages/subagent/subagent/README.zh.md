@@ -77,7 +77,7 @@ kind: "package-reference"
 
 进程内 spawn 接受独立的 `agentPreset`；fork 与外部后端拒绝此选项。省略选择时，本地子级加入父方当前的 preset 代际。显式 id 挂载当前可用代际，即使该 id 与父方相同。通过 [`dsh-tool-subagent`](../tool-subagent/README.zh.md#selecting-a-child-preset) 配置模型可选项，并在 [preset 组装](../../preset/agent-preset-registry/README.zh.md)中配置 persona 与工具。冷恢复保留历史子级 descriptor 记录的 persona 和工具限制。
 
-子级 `toolFilter` 接受 `SubagentToolRestriction` 声明的 `allow` 与 `deny` 名称列表。可继续描述符持久化这些列表，并在冷恢复时重新应用。描述符读取器拒绝其他过滤键；工具注册表的 `futureDeny` 字段不属于此子级组合 API。
+子级 `toolFilter` 接受 `SubagentToolRestriction` 声明的 `allow` 与 `deny` 名称列表。本地 activation 可在其 `SubagentActivationSpec` 中声明该限制；运行时在首次请求前将其应用到子级自身作用域，并把同一列表记入可继续描述符。可继续描述符持久化这些列表，并在冷恢复时重新应用。子级运行在本进程之外的提供方会以 `UNSUPPORTED_CAPABILITY` 拒绝已声明的限制。描述符读取器拒绝其他过滤键；工具注册表的 `futureDeny` 字段不属于此子级组合 API。
 
 ### 消息、中断与发现
 
@@ -180,7 +180,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-父级投递向同树中驻留的直接父级发送 user-role 状态通知，包括空闲父级。它不会恢复离线父级。首行使用子级的完整名称，例如 `Background subagent reviewer finished and will do no further work unless you send it more.`。通知包含子级最终输出中的非空文本块。若子级在该文本之前的最后一个动作是向父级发送消息，且此后既未领取输入也未记录任何工具调用，通知会以 `It sent you a message just before finishing, so its closing message is omitted.` 替代这些文本块；父级只有再次向子级发送消息才能取回被省略的收尾文本。外部通知还说明不支持后续消息。推理及其他非文本块被排除。每条父级通知都会以 `Structured result: <JSON>` 附带可用的结构化输出，并以独立文本块附带提供方安全诊断。收尾文本为空时，通知使用 `It left no closing message.`。调用方投递不发送通知；清理成功时 SDK 生命周期通知保留完整子级输出。
+父级投递向同树中驻留的直接父级发送 user-role 状态通知，包括空闲父级。它不会恢复离线父级。首行使用子级的完整名称，例如 `Background subagent reviewer finished and will do no further work unless you send it more.`。通知包含子级最终输出中的非空文本块。若子级在该文本之前的最后一个动作是向父级发送消息，且此后既未领取输入也未记录任何工具调用，通知会以 `It sent you a message just before finishing, so its closing message is omitted.` 替代这些文本块；父级只有再次向子级发送消息才能取回被省略的收尾文本。外部通知还说明不支持后续消息。推理及其他非文本块被排除。每条父级通知都会以 `Structured result: <JSON>` 附带可用的结构化输出，并以独立文本块附带安全诊断：外部子级取提供方自述的细节，本地子级取其失败 `turn/end` 的原因消息，长度不超过 4096 个 UTF-8 字节。收尾文本为空时，通知使用 `It left no closing message.`。调用方投递不发送通知；清理成功时 SDK 生命周期通知保留完整子级输出。
 
 #### Token 影响
 

@@ -74,8 +74,12 @@ export function apply(ctx) {
     assert.equal(active.status, 'inspection_required')
     assert.equal(active.targets[0].storyboard_id, 702)
     assert.equal(active.targets[0].active_generation, true)
-    assert.equal(active.targets[0].tasks[0].taskStatus, 'succeeded')
-    assert.deepEqual(active.targets[0].tasks[0].subTaskList, children)
+    assert.deepEqual(active.targets[0].tasks, [
+      { id: 20, status: 'succeeded', result_id: null },
+      { id: 200, status: 'succeeded', result_id: null },
+      { id: 201, status: 'running', result_id: null },
+    ])
+    assert.deepEqual(active.targets[0].unverified_generation, [])
     const denial = result('call_delete_running_apply')
     assert.equal(denial.isError, true)
     assert.ok(denial.content.some(block => block.type === 'text' && block.text.includes('active generation')))

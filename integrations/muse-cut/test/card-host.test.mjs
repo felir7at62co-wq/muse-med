@@ -1,7 +1,7 @@
 // The page side of the edit card in a Bot's chat (ds-bot's client): which cut an episode starts from. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { exportState, needsNewFrame, withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
+import { exportFailure, exportState, needsNewFrame, withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
 
 test('an episode starts from the cut this card handed over until the host has a newer one saved from somewhere else', () => {
   const polled = [
@@ -36,4 +36,11 @@ test('a card moved in the page while its frame still loads makes its frame again
   assert.equal(needsNewFrame({ connected: true, hasFrame: false, documentIsOwn: false }), true)
   // The chat keeps a card in a detached element until its bubble exists; nothing is made there.
   assert.equal(needsNewFrame({ connected: false, hasFrame: false, documentIsOwn: false }), false)
+})
+
+test('an export whose request never came back is shown as failed, so the card stops saying it is exporting', () => {
+  assert.deepEqual(exportFailure('video', new Error('Failed to fetch'), reason => `导出失败：${reason}`),
+    { status: 'failed', kind: 'video', message: '导出失败：Failed to fetch' })
+  // Anything thrown, not only an Error, still clears the running state.
+  assert.deepEqual(exportFailure('draft', 'boom'), { status: 'failed', kind: 'draft', message: 'boom' })
 })

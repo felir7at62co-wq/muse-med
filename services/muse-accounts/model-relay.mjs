@@ -119,8 +119,6 @@ export async function fetchPublicModelListing(url,init){
   request.on('error',reject);request.end();
  });
 }
-/** Supplier answers that refuse the gateway's own credential. */
-const AUTH_REJECTED=new Set([401,403]);
 /** Response header naming which credential check a refusal failed, so a client can say which one to fix.
  * Only a gateway answer carries it; a supplied `x-muse-auth` on the request never reaches this header. */
 export const AUTH_MARK='x-muse-auth';
@@ -185,7 +183,8 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
    const {failure,detail}=await readModelRefusal(response);metadata?.upstreamError(detail);
    const retryAfter=response.headers['retry-after'];
    res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
-    ...AUTH_REJECTED.has(response.statusCode)?{[AUTH_MARK]:AUTH_UPSTREAM}:{},
+    // A 401 or 403 that names an exhausted balance is a supplier account fault, not a refused credential.
+    ...failure.error?.code==='authentication_error'?{[AUTH_MARK]:AUTH_UPSTREAM}:{},
     ...(response.statusCode===429&&typeof retryAfter==='string'&&/^\d{1,5}$/.test(retryAfter)?{'retry-after':retryAfter}:{})});
    res.end(JSON.stringify(failure));return;
   }

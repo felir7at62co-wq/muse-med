@@ -18,10 +18,20 @@ import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
 import { readPayload } from './reading.ts'
 import { referenceAudioUrls } from './audio.ts'
-import { normalizedPrompt, stableJson, stableSha256, wireText } from './native.ts'
+import { normalizedPrompt, audioMarkerName, isAudioMaterial, markerLabel, promptMarkerOccurrences, promptMarkers,
+  stableJson, stableSha256, wireText } from './native.ts'
+import type { PromptMarker } from './native.ts'
 import { materialChannelValues, readMaterialChannelIds, resolveMaterialChannelIds } from './material-channel.ts'
 
 function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
+
+/** One prompt marker this selection leaves without an audio material. */
+export interface PendingAudioMarker {
+  /** The marker display name, bounded for tool output. */
+  name: string
+  /** The marker material key, bounded for tool output. */
+  key: string
+}
 
 /** One ordered selection: the prompt's material key and the numeric parent asset it names. */
 export interface SubjectSelectionRequest {
@@ -48,6 +58,12 @@ export interface SubjectSelectionPlan {
   after: SelectionState
   /** The exact PUT body, with `isGenerate=0` and the ordered materials. */
   payload: Record<string, unknown>
+  /**
+   * Prompt markers that read as audio references and have no saved audio
+   * material yet. Selection neither binds nor removes them; the caller must
+   * bind each with `audio_preview` → `audio_apply` before preparing video.
+   */
+  pendingAudioMarkers: PendingAudioMarker[]
   nextAction: string | null
   paidRequests: 0
 }
@@ -100,19 +116,6 @@ export function trustedSubjectId(value: unknown): string | number | null {
   return null
 }
 
-/** Read each prompt key once with its first display name. */
-function promptMarkers(prompt: string): { name: string; key: string }[] {
-  const seen = new Set<string>()
-  const markers: { name: string; key: string }[] = []
-  for (const match of prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/g)) {
-    const key = String(match[2])
-    if (seen.has(key)) continue
-    seen.add(key)
-    markers.push({ name: String(match[1]), key })
-  }
-  return markers
-}
-
 /** Compare rows by their prompt keys, retaining every identity and group-order field. */
 function promptOrderedMaterials(materials: Record<string, unknown>[], prompt: string): Record<string, unknown>[] {
   const order = new Map(promptMarkers(prompt).map((marker, index) => [marker.key, index]))
@@ -123,9 +126,34 @@ function promptOrderedMaterials(materials: Record<string, unknown>[], prompt: st
   })
 }
 
-function rejectAudioSelection(key: string): never {
+/** Identity fields one project material row can expose for a prompt key. */
+function materialIdentities(row: Record<string, unknown>): string[] {
+  return ['materialKey', 'hsAssetId', 'assetId'].flatMap((field) => {
+    const value = wireText(row[field])
+    return value === null || !value.trim() ? [] : [value]
+  })
+}
+
+/** Every key this project already holds as an audio asset, from its material list and its saved audio rows. */
+function projectAudioKeys(materials: Record<string, unknown>[], subjectRows: Record<string, unknown>[]): Set<string> {
+  const keys = new Set<string>()
+  for (const row of [...materials, ...subjectRows]) {
+    if (!isAudioMaterial(row)) continue
+    for (const identity of materialIdentities(row)) keys.add(identity)
+  }
+  return keys
+}
+
+/** Render markers as bounded `"name"("key")` labels, each key once. */
+function markerList(markers: PromptMarker[]): string {
+  return markers.map(marker => `${JSON.stringify(markerLabel(marker.name))}(${JSON.stringify(markerLabel(marker.key))})`)
+    .join(', ')
+}
+
+function rejectAudioSelection(markers: PromptMarker[]): never {
   throw new JubianError('INVALID_ARGUMENT',
-    `AUDIO_MARKER_NOT_ALLOWED_IN_SELECT_ASSETS: key=${JSON.stringify(key)}; use audio_preview/audio_apply; no PUT sent`)
+    `AUDIO_MARKER_NOT_ALLOWED_IN_SELECT_ASSETS: audio markers=${markerList(markers)}; `
+    + 'bind them with audio_preview/audio_apply; no PUT sent')
 }
 
 /**
@@ -212,11 +240,25 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
   const preservedKeys = preserved.map(material => String(material.materialKey))
   // Existing audio collisions retain the established provider-field diagnostic.
   if (preservedKeys.some(key => keys.includes(key))) invalid()
-  const namedAudio = [...prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/g)]
-    .find(match => keys.includes(String(match[2]))
-      && /^音频(?:[0-9]+)?(?:\s|[（(]|$)/u.test(String(match[1]).trim()))
-  if (namedAudio !== undefined) rejectAudioSelection(String(namedAudio[2]))
-  const promptKeys = markers.map(marker => marker.key).filter(key => !preservedKeys.includes(key))
+  const audioKeys = projectAudioKeys(materials, input.subjectRows)
+  const audioNamesByKey = new Map<string, string>()
+  for (const marker of promptMarkerOccurrences(prompt)) {
+    if (!audioMarkerName(marker.name) && !audioKeys.has(marker.key)) continue
+    if (!audioNamesByKey.has(marker.key)) audioNamesByKey.set(marker.key, marker.name)
+  }
+  // An image selection may never re-purpose a marker that reads as audio at any
+  // occurrence; every such key is listed once so the caller can bind it through
+  // its own channel.
+  const collisions = markers.filter(marker => audioNamesByKey.has(marker.key) && keys.includes(marker.key))
+    .map(marker => ({ name: audioNamesByKey.get(marker.key) ?? marker.name, key: marker.key }))
+  if (collisions.length) rejectAudioSelection(collisions)
+  // Audio markers with no saved audio material yet stay out of the image key
+  // comparison: selection neither binds nor removes them, and audio_preview/audio_apply does.
+  const pendingAudioMarkers = markers.filter(marker => audioNamesByKey.has(marker.key)
+    && !preservedKeys.includes(marker.key))
+    .map(marker => ({ name: markerLabel(audioNamesByKey.get(marker.key) ?? marker.name), key: markerLabel(marker.key) }))
+  const promptKeys = markers.map(marker => marker.key)
+    .filter(key => !preservedKeys.includes(key) && !audioNamesByKey.has(key))
   const difference = promptKeys.findIndex((key, index) => key !== keys[index])
   if (difference !== -1 || promptKeys.length !== keys.length) {
     const index = difference === -1 ? promptKeys.length : difference
@@ -265,7 +307,9 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
       throw new JubianError('CONTRACT_CHANGED',
         `PRE_PUT_SUBJECT_UNAVAILABLE: parent asset ${parentKey} has ${rows.length} active confirmed materials; refresh the project selection; no PUT sent`)
     }
-    if (Number(row.assetType) === 4 || Number(asset.assetType) === 4) rejectAudioSelection(key)
+    if (isAudioMaterial(row) || isAudioMaterial(asset)) {
+      rejectAudioSelection([{ name: markers.find(marker => marker.key === key)?.name ?? '', key }])
+    }
     if (integer(row.scriptId) !== scriptId || integer(asset.scriptId) !== scriptId) invalid()
     if (!strictlyUsed(row.isUsed)) invalid()
     if ((wireText(row.hsAssetStatus) ?? '').trim().toLowerCase() !== 'active') invalid()
@@ -315,7 +359,10 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
     selected.push(material)
   })
   const selectedByKey = new Map([...selected, ...preserved].map(material => [String(material.materialKey), material]))
-  const orderedMaterials = markers.map(marker => ({ ...selectedByKey.get(marker.key) as Record<string, unknown> }))
+  const orderedMaterials = markers.flatMap((marker) => {
+    const material = selectedByKey.get(marker.key)
+    return material === undefined ? [] : [{ ...material }]
+  })
 
   const before = selectionState(materials, prompt)
   const after = selectionState(orderedMaterials, prompt)
@@ -340,6 +387,7 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
     before,
     after,
     payload,
+    pendingAudioMarkers,
     nextAction: alreadyApplied ? null : '本方法会在 --apply 等价的调用中执行一次 PUT；它固定 isGenerate=0，不创建任务、不收费。',
     paidRequests: 0,
   }
