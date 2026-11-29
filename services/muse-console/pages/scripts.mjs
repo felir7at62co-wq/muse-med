@@ -1,6 +1,6 @@
 /** Script library pages: the list (剧本库) and one drama. No script; every dynamic value passes through `escape`. Episodes open in place through `details`. */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
-import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,SCRIPT_KINDS} from '../scripts.mjs';
+import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,SCRIPT_KINDS,OFFICIAL_KINDS} from '../scripts.mjs';
 import {TAG_KINDS,TAG_KIND_LABELS,SYSTEM} from '../script-origins.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
@@ -56,9 +56,9 @@ const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],adapting:['
 // Each platform keeps one tint so a list reads at a glance.
 const PLATFORMS={hongguo:['red','红果'],douyin:['teal','抖音'],fanqie:['orange','番茄'],qimao:['blue','七猫'],lvpaopao:['green','绿泡泡']};
 const platformChip=platform=>platform?chip(...(PLATFORMS[platform]??['gray',platform])):'';
-const officialChip=kind=>kind==='shell'?chip('green','正版'):'';
+const officialChip=kind=>OFFICIAL_KINDS.includes(kind)?chip('green','正版'):'';
 // 做法 of every other script; a transcription is the usual kind and stays quiet in grey.
-const KIND_TINTS={transcribe:'gray',swap:'orange',adapt:'blue',refine:'teal',original:'olive'};
+const KIND_TINTS={transcribe:'gray',swap:'orange',adapt:'blue',refine:'teal',jubian:'rose',original:'olive'};
 const kindChip=kind=>KIND_TINTS[kind]?chip(KIND_TINTS[kind],KIND_LABELS[kind]):'';
 const SPENDS=[['lt1w','1 万以下'],['1w-10w','1–10 万'],['10w-100w','10–100 万'],['gt100w','100 万以上']];
 const yuanText=value=>'¥'+Number(value).toLocaleString('zh-CN',{maximumFractionDigits:0});
@@ -76,8 +76,9 @@ const SORTS=[['heat','按热度'],['finished','按完成时间'],['chars','按�
 const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
 
 // Where an official script came from: 剧目 and 上线剧名 when they differ from the title, accumulated spend, unsplit text.
-function originFacts(origin,title){
+function originFacts(origin,title,kind){
  if(!origin)return '';
+ if(kind==='jubian')return (origin.projects??[]).map(item=>`<span>项目 <b>${escape(item.name??String(item.id))}</b></span>`).join('')+(origin.episodesSplit===false?'<span>'+chip('gray','未分集')+'</span>':'');
  const names=[['剧目',origin.originalTitle],['上线剧名',origin.onlineTitle]].filter(([,value])=>value&&value!==title).map(([label,value])=>`<span>${label} <b>${escape(value)}</b></span>`).join('');
  const spend=typeof origin.spendYuan==='number'?`<span>累计消耗 <b>${escape(yuanText(origin.spendYuan))}</b>${origin.spendThrough?' · 截至 '+escape(origin.spendThrough):''}</span>`:'';
  return names+spend+(origin.episodesSplit===false?'<span>'+chip('gray','未分集')+'</span>':'')+'<span>剧壳导入</span>';
@@ -202,8 +203,10 @@ ${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<
 ${claim&&mayRelease?`<form method="post" action="${escape(here+'/release')}">${hidden}<button class="btn ghost sm" type="submit">${claim.mine?'放弃':'收回'}</button></form>`:''}
 ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<select name="to" aria-label="改给谁"><option value="">— 谁都还没有 —</option>${assignees.map(([id,name])=>`<option value="${escape(id)}"${claim?.account===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn ghost sm" type="submit">改给</button></form>`:''}</div></div>`;
  const all=script.episodes_total||script.episodes;
- const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span><span>v<b>${number(version)}</b>${current?'':' · 不是最新'}</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
- const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
+ const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span><span>v<b>${number(version)}</b>${current?'':' · 不是最新'}</span>${made}${originFacts(script.origin,script.title,script.kind)}${!OFFICIAL_KINDS.includes(script.kind)?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
+ // An official script lists the other source's official script of the same drama, then its transcriptions.
+ const relatedCard=(heading,items)=>items.length?`<div class="card"><div class="tw"><div class="row rel th"><span>${heading}</span><span class="r">集数</span><span>状态</span></div>${items.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b>${OFFICIAL_KINDS.includes(item.kind)?kindChip(item.kind):''}</span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
+ const transcriptions=OFFICIAL_KINDS.includes(script.kind)?relatedCard('正版',related.filter(item=>OFFICIAL_KINDS.includes(item.kind)))+relatedCard('转写版',related.filter(item=>!OFFICIAL_KINDS.includes(item.kind))):'';
  const versionCard=`<div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
  // Three columns (owner 11-29): what the script is | its episodes | the text. On a narrow window the first two fold.
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${kindChip(script.kind)}${archived?chip('gray','已归档'):''}${platformChip(script.platform)}${state==='ok'&&script.status==='final'?`<span title="定稿了，不能直接改；组长、管理员或主人可以撤回">${pill(state,label)}</span>`:pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>

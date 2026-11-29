@@ -15,7 +15,7 @@ import {dayStart} from './export.mjs';
  * that account (a change without one reaches the owner and full administrators only), `managers` topics reach the
  * owner and full administrators, `everyone` topics everyone signed in.
  */
-export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone'});
+export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone'});
 // Items named in one event at most; a burst touching more items says only the topic.
 const MAX_IDS=20;
 // Items one topic gathers between two sends; more in one window are dropped, the topic itself is still sent.
@@ -124,7 +124,7 @@ export function openStream(req,res,{bus,viewer,topics,since=null,headers={},hear
  * @returns {{check():void}} Watcher.
  */
 export function createWatcher({records,state,org,bus,now=Date.now,requestsWindowMs=31*60_000,jobsWindowMs=2*86_400_000}){
- let started=false,changeId=0,taskSeq=0,orgAt=null,orgSign=null,requestsMark,jobsMark,days=new Map(),jobs=new Map();
+ let started=false,changeId=0,taskSeq=0,orgAt=null,orgSign=null,requestsMark,jobsMark,jubianMark,days=new Map(),jobs=new Map();
  // A table a store does not have yet (an older state database, an export before its first copy) reads as null.
  const value=(db,sql,...params)=>{try{return db.prepare(sql).get(...params)?.value??null;}catch{return null;}};
  const orgSignature=copy=>JSON.stringify([copy?.members??[],copy?.organization?.departments??[]]);
@@ -154,7 +154,9 @@ export function createWatcher({records,state,org,bus,now=Date.now,requestsWindow
   // The export database does not exist before the exporter's first run.
   try{db=records();}catch{return;}
   const marks=new Map();
-  try{for(const row of db.prepare("SELECT key,value FROM meta WHERE key IN ('requests.exported_at','generations.synced_until')").all())marks.set(row.key,row.value);}catch{/* no meta table yet: nothing exported */return;}
+  try{for(const row of db.prepare("SELECT key,value FROM meta WHERE key IN ('requests.exported_at','generations.synced_until','jubian.copied_at')").all())marks.set(row.key,row.value);}catch{/* no meta table yet: nothing exported */return;}
+  // 剧变: the exporter copies the gateway's sync only when it changed, so a new copy time is a change; each page re-reads in its own scope.
+  if(marks.get('jubian.copied_at')!==jubianMark){if(started)bus.publish('jubian');jubianMark=marks.get('jubian.copied_at');}
   // Requests: today's per-account sums in the daily table (a few rows per person) say who has new, finished or failed requests.
   if(marks.get('requests.exported_at')!==requestsMark){
    requestsMark=marks.get('requests.exported_at');

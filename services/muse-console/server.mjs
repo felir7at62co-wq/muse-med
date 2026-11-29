@@ -45,6 +45,8 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
+import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
+import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
@@ -163,6 +165,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!html){send(res,404,'','text/html; charset=utf-8');return;}
   send(res,200,html);
  }
+ // Opening a 剧变 page asks the gateway to read the viewer's own 剧变 data again (with a project the viewer sees, that project in
+ // full); the gateway reads with the viewer's own token and allows one ask per two minutes, and the page updates on the next copy.
+ const jubianAsked=new Map();
+ function askJubian(ctx,project){
+  if(!sources.connectors?.refreshJubian)return;
+  const key=ctx.me.id+'|'+(project??''),last=jubianAsked.get(key);
+  if(last!==undefined&&ctx.now-last<120_000)return;
+  jubianAsked.set(key,ctx.now);
+  if(jubianAsked.size>5000)for(const [entry,at] of jubianAsked)if(ctx.now-at>=120_000)jubianAsked.delete(entry);
+  sources.connectors.refreshJubian(ctx.viewer.session,project?{project}:{},{origin:config.publicOrigin}).catch(error=>{if(error?.name!=='SourceError')console.error(JSON.stringify({level:'warn',code:'jubian_refresh_failed',reason:String(error?.message??'').slice(0,60)}));});
+ }
  // Who a stream subscriber is, for the bus to decide what it may hear.
  const listener=ctx=>({account:ctx.me.id,manager:manages(ctx.scope),sees:account=>canSee(ctx.scope,account)});
  /** Serve the public download page, its files and the manifests the page reads. */
@@ -220,11 +233,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {filter,counts,items:shown.slice(0,60),selected,weeks};
  }
 
- // The library's copy of each drama (剧壳 official first, then a transcription; an adaptation made from a drama is
+ // The library's copy of each drama (剧壳 official first, then 剧变's, then a transcription; an adaptation made from a drama is
  // not that drama), by station work id and by the one written form of its title.
  function scriptsForData(){
   const byWork=new Map(),byTitle=new Map();
-  for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','transcribe') ORDER BY kind='shell' DESC,updated_at DESC").all()){
+  for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','jubian','transcribe') ORDER BY kind='shell' DESC,kind='jubian' DESC,updated_at DESC").all()){
    const script={id:row.id,state:row.status==='final'?'final':'running',episodes:row.episodes,total:row.episodes_total,version:row.current_version};
    if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,script);
    const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
@@ -759,10 +772,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){tasksPage(res,ctx,params);return;}
+   if(path==='/projects'&&params.get('src')==='jubian'){
+    const db=ctx.records(),connected=jubianConnected(db);
+    if(connected&&!params.has('part'))askJubian(ctx);
+    const body=()=>jubianProjectsBody({base,people:jubianPeople(db,ctx.scope),projects:jubianProjects(db,ctx.scope,{now:ctx.now}),connected,copiedAt:connected?jubianCopiedAt(db):null,now:ctx.now,nameOf:ctx.names.nameOf});
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    page(res,ctx,{active:'projects',title:'项目 · 剧变',body:body()});return;
+   }
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf})});return;
+    const db=ctx.records(),data=listProjects(db,{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
+   }
+   if(path==='/jubian/project'){
+    const id=/^\d{1,15}$/.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
+    const body=()=>{const project=jubianProject(db,ctx.scope,id,{now:ctx.now});if(!project)throw status('not_found',404);return jubianProjectBody({base,project,now:ctx.now,nameOf:ctx.names.nameOf});};
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    const html=body();
+    askJubian(ctx,id);
+    page(res,ctx,{active:'projects',title:'剧变项目',body:html});return;
    }
    if(path==='/project'||path==='/assets'&&params.has('p')){
     const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});

@@ -60,6 +60,7 @@ export const ROUTES={
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
+ '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters']},
  '/computers':{ability:'computers.list'},
  '/live':{never:'这是网页实时更新的推送通道，只说哪类数据变了；Muse 要数据就直接读对应的能力。'},

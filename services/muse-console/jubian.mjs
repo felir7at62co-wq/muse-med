@@ -134,9 +134,9 @@ export function jubianProjects(db,scope,{now=Date.now(),activeMs=3*DAY,days=3}={
   const seenBy=(viewers.get(row.script_id)??[]).filter(account=>inScope(scope,account));
   if(!seenBy.length)return null;
   const owner=owners.get(row.creator_id);
-  return {id:row.script_id,name:row.name,manuscript:row.manuscript_name,episodes:row.episode_count,
+  return {id:row.script_id,name:row.name,manuscript:row.manuscript_name,episodeTotal:row.episode_count,
    owner:owner&&inScope(scope,owner.account)?owner.account:null,ownerName:owner?.name??row.creator_name,seenBy,
-   storyboards:row.storyboard_total,tasks:row.task_total,lastTaskAt:row.last_task_at,activeAt:row.active_at,updatedAt:row.updated_at,
+   storyboardTotal:row.storyboard_total,taskTotal:row.task_total,lastTaskAt:row.last_task_at,activeAt:row.active_at,updatedAt:row.updated_at,
    active:row.active_at!==null&&now-row.active_at<activeMs,recent:recent.get(row.script_id)??{tasks:0,cost:0},probedAt:row.probed_at,detailAt:row.detail_at};
  }).filter(Boolean).sort((a,b)=>Number(b.active)-Number(a.active)||Math.max(b.activeAt??0,b.updatedAt??0)-Math.max(a.activeAt??0,a.updatedAt??0)||b.id-a.id);
 }

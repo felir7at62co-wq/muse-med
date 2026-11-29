@@ -132,7 +132,7 @@ function queryOf(text){
 /**
  * Gateway connector state reader and token writer, always with the viewer's own session cookie.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>}} Calls; failures are `SourceError`.
+ * @returns {{list:(cookie:string)=>Promise<Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>>,save:(cookie:string,id:string,token:string,context:{origin:string})=>Promise<object>,remove:(cookie:string,id:string,context:{origin:string})=>Promise<void>,refreshJubian:(cookie:string,options:{project?:number},context:{origin:string})=>Promise<object>}} Calls; failures are `SourceError`.
  */
 export function createConnectorSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=20_000}){
  const call=jsonCaller({origin,fetch:request,timeoutMs});
@@ -157,6 +157,12 @@ export function createConnectorSource({origin,cookieName,fetch:request=globalThi
   async remove(cookie,id,{origin:publicOrigin}){
    check(id,publicOrigin);
    await call('DELETE',`/api/muse/connectors/${id}/token`,{cookie:cookieHeader(cookieName,cookie),headers:{origin:publicOrigin}});
+  },
+  // Ask the gateway to read this person's own 剧变 data again now; it answers 202 whether or not a read started.
+  async refreshJubian(cookie,{project}={},{origin:publicOrigin}){
+   check('jubian',publicOrigin);
+   if(project!==undefined&&(!Number.isSafeInteger(project)||project<1))throw new SourceError('invalid');
+   return await call('POST','/api/muse/connectors/jubian/refresh',{cookie:cookieHeader(cookieName,cookie),body:project?{project}:{},headers:{origin:publicOrigin}});
   },
  };
 }

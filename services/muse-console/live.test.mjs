@@ -270,6 +270,10 @@ test('the watcher publishes each change once and does no work when nothing chang
   // The exporter ran but nothing of anyone's changed: nothing is said.
   published.length=0;meta.run('requests.exported_at','3');watcher.check();
   assert.deepEqual(published,[]);
+  // A new 剧变 copy is said once, without an item; each page re-reads it in its own scope.
+  meta.run('jubian.copied_at','1');watcher.check();watcher.check();
+  assert.deepEqual(published,[['jubian',null]]);
+  published.length=0;
   // The console's own writes and the organization copy.
   recordChange(state,{at:now,actor:'u0',kind:'quota',subject:'u3',after:{fen:100}});
   recordChange(state,{at:now,actor:'u0',kind:'quota-department',subject:'d1'});

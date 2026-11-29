@@ -43,7 +43,7 @@ export function originsSchema(db){
 
 /**
  * Give every script without an origin row the origin its own row tells: a transcription is of the drama it is named
- * after, with the Bot that handed in its first version; a 剧壳 import names its drama in its import details. Anything
+ * after, with the Bot that handed in its first version; a 剧壳 or 剧变 import names its drama in its import details. Anything
  * else is recorded as it is, which leaves it 出处不明 unless it has a parent or is original.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {number} now Time.
@@ -55,9 +55,9 @@ export function backfillOrigins(db,now){
  for(const row of rows){
   const platform=row.platform??(row.work_id?.includes(':')?row.work_id.split(':')[0]:null);
   if(row.kind==='transcribe')setOrigin(db,row.id,{drama_title:row.title,drama_platform:platform,drama_work_id:row.work_id,made_by_bot:row.first_by,episodes_scope:'whole'},now);
-  else if(row.kind==='shell'){
-   let extra={};try{extra=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable 剧壳 detail only loses its names */}
-   setOrigin(db,row.id,{drama_title:extra.originalTitle??row.title,drama_platform:platform,drama_work_id:row.work_id,made_by_bot:'剧壳导入',episodes_scope:'whole'},now);
+  else if(row.kind==='shell'||row.kind==='jubian'){
+   let extra={};try{extra=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable import detail only loses its names */}
+   setOrigin(db,row.id,{drama_title:extra.originalTitle??row.title,drama_platform:platform,drama_work_id:row.work_id,made_by_bot:row.kind==='shell'?'剧壳导入':'剧变',episodes_scope:'whole'},now);
   }
   else setOrigin(db,row.id,{drama_platform:platform,drama_work_id:row.work_id},now);
  }

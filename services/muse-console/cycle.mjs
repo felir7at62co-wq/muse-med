@@ -96,8 +96,8 @@ export function fileAge(path,now){
  * Mirror a script folder library into the console's script store. A drama is re-read only when one of its files
  * changed since the last sync; unchanged content adds no version.
  * - The cloud workspace's library (default): each folder is one transcription, keyed by folder name.
- * - The 剧壳 import folder (`shell`): each folder is one official script, keyed by the `shellId` in its `说明.json`;
- *   a folder without a valid `说明.json` is skipped until it has one.
+ * - The import folder (`shell`): each folder is one official script, keyed by the `shellId` (剧壳 import) or `jubianId` (the
+ *   gateway's 剧变 sync) in its `说明.json`; a folder without a valid `说明.json` is skipped until it has one.
  * Episodes a person or Muse changed in the console (web edits, Muse hand-ins) keep their console text over every folder
  * copy, and a 定稿 made on the web is not lowered by the folder's description.
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
@@ -116,8 +116,12 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
   for(let at=0;at<orders.length;at+=20)episodes.push(...(library.episodes(folder,orders[at],20)??[]));
   read++;
   if(episodes.length){
-   const scriptKey=shell?'shell:'+info.shellId:'folder:'+folder;
-   const meta=shell
+   const jubian=shell&&info.source==='jubian',by=jubian?'剧变':'剧壳导入';
+   const scriptKey=jubian?'jubian:'+info.jubianId:shell?'shell:'+info.shellId:'folder:'+folder;
+   const meta=jubian
+    ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'jubian',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
+     origin:{jubianId:info.jubianId,originalTitle:info.originalTitle,projects:info.projects,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
+    :shell
     ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'shell',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
@@ -125,11 +129,11 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
    // Episodes a person or Muse changed in the console keep their console text over every folder copy.
    const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
    for(const [order,episode] of consoleEpisodes(state,scriptKey))copy.set(order,episode);
-   const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?'剧壳导入':info?.by,submittedAt,source:shell?'shell':'folder',sourceRef:folder,keepFinal:true});
+   const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?by:info?.by,submittedAt,source:jubian?'jubian':shell?'shell':'folder',sourceRef:folder,keepFinal:true});
    if(result.created)versions++;
    // Where it came from: the drama named in the folder, the Bot that transcribed it, or the 剧壳 import with its spend.
    setOrigin(state,result.id,shell
-    ?{drama_title:info.originalTitle??info.title,drama_platform:info.platform,drama_work_id:info.workId,made_by_bot:'剧壳导入',episodes_scope:'whole',
+    ?{drama_title:info.originalTitle??info.title,drama_platform:info.platform,drama_work_id:info.workId,made_by_bot:by,episodes_scope:'whole',
      spend_fen:typeof info.spendYuan==='number'?Math.round(info.spendYuan*100):null,spend_through:info.spendThrough,spend_fetched_at:info.importedAt?Date.parse(info.importedAt):null}
     :{drama_title:info?.title??folder,drama_platform:info?.platform??(info?.workId?.includes(':')?info.workId.split(':')[0]:null),drama_work_id:info?.workId,made_by_bot:info?.by,episodes_scope:'whole'},now);
    // A person's 定稿 on the web stays whatever the folder's description says.
