@@ -176,6 +176,28 @@ it('says the draft folder is gone, without its path, when it was moved or delete
   expect(made).toEqual([])
 })
 
+it('tells the card the draft folder is gone when reading the setting fails before the folder can be checked', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const gone = Object.assign(new Error("ENOENT: no such file or directory, stat '/gone/drafts'"), { code: 'ENOENT' })
+  const made: string[] = []
+  const { routes } = await mounted({}, root, {
+    draftsRoot: async () => { throw gone },
+    makeDraft: async (input) => { made.push(input.draftsDir); return { name: 'd', path: join(input.draftsDir, 'd'), notes: [] } },
+    desktop: () => ({ open: true, fileManager: 'finder' }),
+    openPath: async () => undefined,
+  })
+  const answer = await (routes.get('/api/muse-cut/draft') as Handler)(post('/api/muse-cut/draft', { sessionId: 'S1', project: 'drama', cut: cutOf(1, join(real, 'e1.mp4')) }))
+  expect(answer.status).toBe(409)
+  expect(((await answer.json()) as { error: string }).error).toMatch(/找不到了/u)
+  expect(made).toEqual([])
+  // A video of the project still opens: only the draft root is gone, and only the draft needs it.
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(join(cutDirectory(real, 1), 'ep01-cut.mp4'), 'x')
+  const open = await (routes.get('/api/muse-cut/open') as Handler)(post('/api/muse-cut/open', { sessionId: 'S1', project: 'drama', path: join(cutDirectory(real, 1), 'ep01-cut.mp4'), action: 'open' }))
+  expect(open.status).toBe(200)
+})
+
 it('names a built draft and what to check in it, and refuses an answer that made no draft', () => {
   type Answer = Parameters<typeof MuseCut.draftResultOf>[0]
   type Draft = Pick<Answer['drafts'][number], 'success' | 'name' | 'path' | 'error' | 'warnings'>
