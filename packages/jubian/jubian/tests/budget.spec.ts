@@ -236,7 +236,10 @@ describe('checkBudget', () => {
     const decision = await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '3.50', unit: 'CNY' }, count: 3, authorizationPath })
     expect(decision.status).toBe('refused')
-    expect(decision.reason).toContain('授权上限')
+    expect(decision.reason).toContain('授权上限 10.00')
+    expect(decision.reason).toContain('每笔 3.50 CNY、共 3 笔')
+    expect(decision.reason).toContain('本次合计 10.50')
+    expect(decision.reason).toContain('加上本次后的合计 10.50')
     expect(await ledger.records()).toEqual([])
   })
 
@@ -297,7 +300,11 @@ describe('checkBudget', () => {
     const decision = await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '1.00', unit: 'CNY' }, authorizationPath })
     expect(decision.status).toBe('refused')
-    expect(decision.reason).toContain('授权上限')
+    expect(decision.reason).toContain('授权上限 10.00')
+    expect(decision.reason).toContain('已结算 9.50')
+    expect(decision.reason).toContain('在途已占 0.00')
+    expect(decision.reason).toContain('本次合计 1.00')
+    expect(decision.reason).toContain('加上本次后的合计 10.50')
   })
 
   it('refuses a paid call carrying no quote instead of counting it as zero', async () => {

@@ -786,7 +786,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.plugin(JubianBudgets, { ledger })
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
-    description: 'Read a project total budget, spent/reserved amounts and exact revision; save a new total only after explicit user amount authorization. When insufficient ask_user_question with id jubian-budget-<script_id>, then reuse that answer. Writes and Settings share the actual authorization, effective immediately. No provider requests or charges.',
+    description: '读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效；不访问提供方、不产生费用。',
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'update'] },
       script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
