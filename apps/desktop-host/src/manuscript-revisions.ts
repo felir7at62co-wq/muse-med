@@ -456,14 +456,14 @@ export class ManuscriptRevisions {
     }
     if (args.action === 'release') {
       if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')
-      const base = await realpath(cwd).catch(_error => cwd)
+      const base = await realpath(cwd).catch((_error: unknown) => cwd)
       const requested: { given: string; canonical: string }[] = []
       for (const path of args.source_paths) {
         const absolute = resolve(base, path)
         // Baselines store the delivered file's real path; resolve the directory so a deleted
         // episode still matches, but never follow a symlink leaf onto another file's baseline.
         requested.push({ given: path,
-          canonical: join(await realpath(dirname(absolute)).catch(_error => dirname(absolute)), basename(absolute)) })
+          canonical: join(await realpath(dirname(absolute)).catch((_error: unknown) => dirname(absolute)), basename(absolute)) })
       }
       const targets = new Set(requested.map(entry => entry.canonical))
       return JSON.stringify(await this.transact(cwd, signal, (ledger) => {

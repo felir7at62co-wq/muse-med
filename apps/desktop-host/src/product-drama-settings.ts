@@ -10,9 +10,8 @@ export { Config, name } from '@deepseek-ai/dsh-drama-settings'
  * @param config - Resolved settings and optional local studio origin.
  */
 export function apply(ctx: Context, config: DramaConfig): void {
-  applyDramaSettings(ctx, {
-    ...config,
+  applyDramaSettings(ctx, Object.assign({}, config, {
     localProjectOnly: true,
     standaloneStudioAddress: process.env.MUSE_LOCALMINIDRAMA_URL ?? config.standaloneStudioAddress ?? '',
-  })
+  }))
 }
