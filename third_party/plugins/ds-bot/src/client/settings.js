@@ -164,14 +164,11 @@ function GeneralPage({ roster, actions, run, dsh, openAdvanced = 0 }) {
   const basicDsh = BASIC_ITEMS.filter(id => items.includes(id))
   const more = items.filter(id => !LOOK_ITEMS.includes(id) && !BASIC_ITEMS.includes(id))
   const prefs = roster.prefs ?? {}
-  const inAgentMode = Boolean(actions.setSurface && actions.surfaceMode?.() === 'agent')
   const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(openAdvanced))
   useEffect(() => { if (openAdvanced) setAdvancedOpen(true) }, [openAdvanced])
   const advancedSummary = [t('Memory'), t('Background work')].join(' · ')
+  // Muse has one surface, the Bot view: General has no Mode row either way.
   return [
-    // In Agent mode, keep the way back to Bot mode visible at the top.
-    inAgentMode ? h(SetSection, { key: 'mode', title: t('Mode') },
-      h(SetRow, { label: t('Bot mode') }, h('button', { type: 'button', className: 'bt-send bt-soft-sm', onClick: () => actions.setSurface('bot') }, t('Switch')))) : null,
     h(SetSection, { key: 'basics', title: t('Basics') },
       basicDsh.includes('language') ? dshItem(dsh, 'language') : null,
       h(SetRow, { label: t('Default model'), className: 'bt-set-model', tour: 'default-model' },
@@ -194,9 +191,6 @@ function GeneralPage({ roster, actions, run, dsh, openAdvanced = 0 }) {
         }),
         prefs.approvalModel ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => run(actions.setPrefs({ approvalModel: null })) }, t('Follow team default')) : null)),
     h(LocationsSection, { key: 'places', actions, run }),
-    actions.setSurface && !inAgentMode ? h(SetSection, { key: 'classic-mode', title: t('Mode') },
-      h(SetRow, { label: t('Classic Agent mode') },
-        h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.setSurface('agent') }, t('Switch')))) : null,
     h(SetSection, { key: 'more', className: 'bt-dsh-items' },
       h('button', {
         type: 'button',
@@ -259,6 +253,15 @@ function LocationsSection({ actions, run }) {
 
 // The first Main Bot is the sidebar tile. Picking another Bot there hands it the role
 // in one step; more Main Bots can sit beside it.
+// Muse: Bot animation sits on the Bots page, after the Main Bot section.
+const MOTIONS = [['quiet', 'Quiet'], ['normal', 'Normal'], ['lively', 'Lively']]
+function MotionSection({ roster, actions, run }) {
+  const motion = roster.prefs?.motion === 'quiet' || roster.prefs?.motion === 'lively' ? roster.prefs.motion : 'normal'
+  return h(SetSection, { title: t('Animation') },
+    h(SetRow, { label: t('Bot animation') },
+      h(Choice, { label: t('Bot animation'), value: motion, options: MOTIONS, className: 'bt-motion-seg', pick: id => run(actions.setPrefs({ motion: id })) })))
+}
+
 function MainBotsSection({ roster, actions, run }) {
   const mains = (roster.mainBotIds ?? []).map(id => roster.byId[id]).filter(Boolean)
   const [first, ...others] = mains
@@ -312,6 +315,7 @@ export function BotsPage({ roster, actions, run, leaving }) {
   const newBotBtn = h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', 'data-tour': 'new-bot', onClick: () => actions.openSettings('bots', 'new') }, h(PlusIcon), t('New Bot'))
   return [
     h(MainBotsSection, { key: 'main', roster, actions, run }),
+    h(MotionSection, { key: 'motion', roster, actions, run }),
     h(SetSection, { key: 'bots', title: t('Bots · {count}', { count: roster.bots.length }), action: newBotBtn, tour: 'bot-list' },
       roster.bots.map(bot => h('button', {
         key: bot.id, type: 'button', className: 'bt-set-row', onClick: () => open(bot),
@@ -797,7 +801,7 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
         body(),
         usageOpened ? h('div', { key: 'usage', className: 'bt-settings-scroll bt-settings-usage', 'data-off': shown === 'usage' ? undefined : '', 'aria-hidden': shown === 'usage' ? undefined : true, inert: shown !== 'usage' },
           shown === 'usage' ? errorLine : null,
-          h(PageBoundary, { reset: shown }, h(UsagePage, { roster, actions, focusId: usageFocus }))) : null),
+          h(PageBoundary, { reset: shown }, h(UsagePage, { roster, actions, focusId: usageFocus, run }))) : null),
       h('button', { type: 'button', className: 'bt-settings-close', 'aria-label': t('Close settings'), onClick: close }, h(CloseIcon)),
       palette && !leaving ? h(SettingsPalette, {
         roster, extra, dsh, icons: PAGE_ICONS, pageAvailable, hasSurface,

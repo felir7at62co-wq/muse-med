@@ -43,6 +43,13 @@ const SOURCES = { turn: 'Model call', host: 'DS Bot', api: 'DS Bot', browser: 'T
 // Where the new issue opens; `go(url)` tells whether it did.
 const issueWindow = reserveWindow
 
+// Muse: the product's own feedback page. The host's account plugin publishes its address on
+// the page; anything but an https or loopback address is ignored.
+const suggestionBox = () => {
+  const url = globalThis.__MUSE_FEEDBACK_CONFIG__?.feedbackUrl
+  return typeof url === 'string' && /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/)/.test(url) ? url : null
+}
+
 export function FeedbackPage({ actions, run, Section, Row }) {
   const [what, setWhat] = useState('')
   const [report, setReport] = useState(null)
@@ -91,17 +98,12 @@ export function FeedbackPage({ actions, run, Section, Row }) {
   const shown = entries.slice(0, 8)
   return [
     h(Section, { key: 'report', title: t('Report a problem') },
-      h('div', { className: 'bt-set-row bt-set-paste bt-fb-what' },
-        h('label', { className: 'bt-set-copy', htmlFor: 'bt-fb-what' },
-          h('span', null, t('What happened?')),
-          h('span', { className: 'bt-set-hint' }, t('What you did, what you expected, and what happened instead. It goes into the issue.'))),
-        h('textarea', { id: 'bt-fb-what', className: 'bt-input bt-input-area', value: what, maxLength: WHAT_MAX, placeholder: t('For example: I asked Writer in the group chat and it showed an error.'), onChange: event => setWhat(event.target.value) })),
+      suggestionBox() ? h(Row, { label: t('Suggestion box'), hint: t('Send problems and suggestions to the Muse suggestion box. Paste the diagnostics below when they help.') },
+        h('a', { className: 'bt-fb-primary', style: { textDecoration: 'none' }, href: suggestionBox(), target: '_blank', rel: 'noopener noreferrer' }, t('Open'))) : null,
       h(Row, { label: t('Diagnostics'), hint: t('Versions, system, models, and the latest errors. Saved keys, tokens, and your home folder are hidden.') },
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setPreview(!preview), 'aria-expanded': preview }, preview ? t('Hide') : t('Show')),
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: copyReport }, t('Copy'))),
-      preview ? h('div', { className: 'bt-set-row bt-fb-preview' }, h('pre', { tabIndex: 0, 'aria-label': t('Diagnostics') }, report?.markdown || t('Loading…'))) : null,
-      h(Row, { label: t('GitHub issue'), hint: t('Opens a new issue in the DS Bot repository with all of this filled in. Nothing is sent until you submit it there.') },
-        h('button', { type: 'button', className: 'bt-fb-primary', onClick: openIssue }, t('Report on GitHub')))),
+      preview ? h('div', { className: 'bt-set-row bt-fb-preview' }, h('pre', { tabIndex: 0, 'aria-label': t('Diagnostics') }, report?.markdown || t('Loading…'))) : null),
     note ? h('div', { key: 'note', className: 'bt-note bt-fb-note', role: 'status' },
       note,
       issueLink ? [' ', h('a', { key: 'link', href: issueLink, target: '_blank', rel: 'noopener noreferrer' }, t('Open the issue'))] : null) : null,

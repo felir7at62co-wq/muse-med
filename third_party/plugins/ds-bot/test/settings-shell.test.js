@@ -287,21 +287,21 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
 // Muse: a Bot's settings are its details page. Settings keeps the list of Bots, hidden ones
 // too, and a row opens the Bot there, un-hiding it; the Bot models page is gone. Bot animation
 // follows the Main Bot section and the Bots kept private close the page; General has neither.
+// 0.4's grouped rail shows Bots as the first part of Team; a page that is gone opens Overview.
 test('Settings lists every Bot and opens a hidden Bot after restoring it', async () => {
   const labels = navLabels(dialog().tree)
-  assert.ok(labels.includes('Bots'))
+  assert.ok(labels.includes('Team'))
   assert.ok(!labels.includes('Bot models'))
   // Muse: 管理 (Company) is the web console's; Settings has no page for it.
   assert.ok(!labels.includes('Company'))
   const { tree: company } = dialog({ page: 'company' })
   assert.equal(walk(company, node => typeof node.type === 'function' && node.type.name === 'CompanyPage').length, 0)
-  for (const page of ['general', 'bot-models']) {
-    const { tree } = dialog({ page })
-    const [general] = walk(tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
-    assert.ok(general, `${page} opens General`)
-    const kinds = walk(general.type(general.props), node => typeof node.type === 'function').map(node => node.type.name)
-    for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(!kinds.includes(name), name)
+  for (const page of ['company', 'bot-models']) {
+    assert.equal(textOf(walk(dialog({ page }).tree, node => node.type === 'h2')[0]), 'Overview', page)
   }
+  const [general] = walk(dialog({ page: 'general' }).tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
+  const kinds = walk(general.type({ ...general.props, openAdvanced: 1 }), node => typeof node.type === 'function').map(node => node.type.name)
+  for (const name of ['MotionSection', 'KeptPrivateSection']) assert.ok(!kinds.includes(name), name)
   const hidden = { id: 'b2', name: 'Editor', hidden: true }
   const team = { ...roster, bots: [{ id: 'b1', name: 'Writer' }, hidden], byId: { b1: { id: 'b1', name: 'Writer' }, b2: hidden }, mainBotIds: [] }
   const calls = []
@@ -441,7 +441,8 @@ const mappedConnection = { id: 'im_a12bc345', platform: 'feishu', dshImBotId: 'l
 test('a mapped Feishu connection gets its own settings inside the IM page', () => {
   const { tree, drawn } = dialog({ page: 'im', sections: [feishuSection], connections: [mappedConnection] })
   const labels = navLabels(tree)
-  assert.equal(labels.filter(label => label === 'IM').length, 1)
+  // IM is a part of the Connect group.
+  assert.equal(labels.filter(label => label === 'Connect').length, 1)
   assert.ok(!labels.includes(feishuSection.label))
 
   const settings = imPageOf(tree).props.renderFeishuSettings(mappedConnection.dshImBotId)
@@ -458,9 +459,9 @@ test('IM preserves standalone settings unless the provider and mapping are both 
   assert.equal(imPageOf(withoutProvider.tree).props.renderFeishuSettings, undefined)
 })
 
-test('a DSH page that left the ledger falls back to General', () => {
+test('a DSH page that left the ledger falls back to Overview', () => {
   const { tree, drawn } = dialog({ page: 'dsh', id: 'gone' })
-  assert.equal(textOf(walk(tree, node => node.type === 'h2')[0]), 'General')
+  assert.equal(textOf(walk(tree, node => node.type === 'h2')[0]), 'Overview')
   assert.ok(!drawn.some(([name]) => name === 'settings.section'))
 })
 
@@ -475,13 +476,17 @@ test('DSH\'s Models page is Models → Advanced settings, with a way back', () =
   assert.equal(providersOf(dialog({ page: 'models', sections: [] }).tree).props.advanced, null)
 })
 
-test('DSH\'s General rows join General: the look under Appearance, the rest under More', () => {
+test('DSH\'s General rows join Appearance (look), General Basics (language), and Advanced (rest)', () => {
   const items = [{ id: 'permission', order: -20 }, { id: 'language', order: 0 }, { id: 'appearance', order: 10 }, { id: 'font-size', order: 11 }, { id: 'developer-tools', order: 15 }]
-  const [general] = walk(dialog({ items }).tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
-  const sections = general.type(general.props).filter(Boolean)
+  const [appearance] = walk(dialog({ page: 'appearance', items }).tree, node => typeof node.type === 'function' && node.type.name === 'AppearancePage')
   const only = node => walk(node, item => item.type === 'slot').map(item => item.props.only)
-  assert.deepEqual(only(sections.find(node => node.props.key === 'look')), ['appearance', 'font-size'])
-  assert.deepEqual(only(sections.find(node => node.props.key === 'more')), ['permission', 'language', 'developer-tools'])
+  // In DSH, light or dark and the font size stay DSH's own rows, on the Appearance page.
+  assert.equal(appearance.props.ownWindow, false)
+  assert.equal(appearance.props.dshRows.map(row => row.props['data-item']).join(), 'appearance,font-size')
+  const [general] = walk(dialog({ items }).tree, node => typeof node.type === 'function' && node.type.name === 'GeneralPage')
+  const sections = general.type({ ...general.props, openAdvanced: 1 }).filter(Boolean)
+  assert.deepEqual(only(sections.find(node => node.props.key === 'basics')), ['language'])
+  assert.deepEqual(only(sections.find(node => node.props.key === 'more')), ['permission', 'developer-tools'])
 })
 
 test('header actions from DSH and plugins sit beside the title', () => {

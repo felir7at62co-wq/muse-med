@@ -1,12 +1,6 @@
 {
   "colors": {
-    "about.js": {
-      "#e3a008": 2
-    },
     "bot-browsers.js": {
-      "#fff": 1
-    },
-    "bot-settings.js": {
       "#fff": 1
     },
     "browser-pane.js": {
@@ -16,7 +10,6 @@
     "feedback.js": {
       "#141414": 1,
       "#e02135": 3,
-      "#e3a008": 1,
       "#fff": 2
     },
     "mark.js": {
@@ -33,9 +26,6 @@
       "#b25e09": 1,
       "#f59e0b": 1,
       "rgba(20,20,20,.08)": 1
-    },
-    "settings.js": {
-      "#4d6bfe": 1
     },
     "sidebar.js": {
       "#4d6bfe": 2,

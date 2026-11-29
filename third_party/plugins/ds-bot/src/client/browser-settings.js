@@ -123,16 +123,12 @@ export function BrowserPage({ roster, actions, run, Section, Row }) {
   const activeBrowserLabel = paneMode.isExternal ? `${paneMode.activeLabel} · ${t('External window')}` : paneMode.activeLabel
 
   return h('div', { className: 'bt-browser-settings' },
+    // Muse: no Switch button, since Settings has no Plugins page to pick another browser plugin on.
     h(Section, null,
       h(Row, {
         label: t('Browser plugin'),
         hint: activeBrowserLabel,
-      },
-      h('button', {
-        type: 'button',
-        className: 'bt-soft bt-soft-sm',
-        onClick: () => actions.openSettings?.('plugins', 'browser'),
-      }, t('Switch')))),
+      })),
     imports ? h(Section, { title: t('Import cookies') },
       h('div', { className: 'bt-browser-import-targets' },
         h('div', { className: 'bt-browser-import-targets-head' },

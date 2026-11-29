@@ -37,7 +37,8 @@ test('Bot settings is the only settings entry; nothing is called Team settings',
   }
   const text = name => sources.find(([file]) => file === name)[1]
   assert.match(text('sidebar.js'), /\[t\('Settings'\), GearIcon, \(\) => actions\.openSettings\('general'\)\]/)
-  assert.match(text('palette.js'), /title: t\('Settings'\), run: \(\) => actions\.openSettings\('general'\)/)
+  // The ⌘K palette opens Settings on 0.4's Overview, like the settings gear.
+  assert.match(text('palette.js'), /title: t\('Settings'\), run: \(\) => actions\.openSettings\('overview'\)/)
   // Muse: a Bot has no settings page, so nothing offers to edit one.
   assert.ok(!text('context-menu.js').includes("t('Edit Bot')"))
   // Muse: a Bot has no settings page; only a group's details keep the gear.

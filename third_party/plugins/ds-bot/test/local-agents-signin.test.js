@@ -187,7 +187,8 @@ test('OpenCode has no sign-in check or Sign in button', () => {
 })
 
 test('Antigravity with unknown sign-in renders its logo, Sign in button, no state label, and copies agy acp --login', async () => {
-  assert.equal(ENGINES['local-antigravity'].signedIn, undefined)
+  // 0.4.2: only a positive macOS Keychain lookup counts; anywhere else sign-in stays unknown.
+  assert.deepEqual(ENGINES['local-antigravity'].signedIn, { macKeychain: { service: 'gemini', account: 'antigravity' } })
   assert.equal(ENGINES['local-antigravity'].signIn, 'agy acp --login')
   const written = []
   nav.clipboard = { writeText: async (value) => { written.push(value) } }
