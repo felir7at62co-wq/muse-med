@@ -10,7 +10,7 @@
     "test:feishu": "node --test ../feishu-build.test.mjs",
     "test:im": "node --test ../im-build.test.mjs",
     "test:hongguo": "node --test ../hongguo-build.test.mjs",
-    "test:bot": "node --test ../compatibility/muse-bot-desktop.test.mjs ../muse-bot-build.test.mjs"
+    "test:bot": "node --test ../compatibility/muse-bot-desktop.test.mjs ../muse-bot-build.test.mjs ../ds-bot-client-check.test.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.3.0",
