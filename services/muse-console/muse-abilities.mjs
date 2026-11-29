@@ -24,6 +24,8 @@ import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
+import {transaction} from './state.mjs';
+import {cleanValues,tagsOf as scriptTagsOf,tagLog,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX} from './script-origins.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -110,7 +112,6 @@ export const ROUTE_PATTERNS=Object.freeze([
 export const PLANNED_ABILITIES=Object.freeze([
  'computers.sign_out','connectors.delete','data.collect','data.settings',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
- 'scripts.hand_in','scripts.tags',
 ]);
 
 /** HTTP status of each failure. */
@@ -137,7 +138,9 @@ function handedOver(){
  return ['submit','status','download'].map(name=>({name:'feedback.'+name,kind:'read',available:false,
   title:['提交','查回执','下载附件'][['submit','status','download'].indexOf(name)],
   summary:'意见箱里这一项由桌面现有的 muse_feedback_* 工具做。',
-  reason:'由桌面现有的 muse_feedback_* 工具提供，不另做。'}));
+  reason:'由桌面现有的 muse_feedback_* 工具提供，不另做。'})).concat({name:'scripts.hand_in',kind:'change',available:false,
+  title:'剧本：交稿',summary:'把写好的剧本交进剧本库（新剧本或已有剧本的新一版），带上出处。',
+  reason:'由桌面的 muse_script_hand_in 工具交：正文从工作区的文件读，本人在卡片上确认后才交。'});
 }
 
 /**
@@ -430,6 +433,51 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
     `开头：${first}${args.content.trim().length>60?'…':''}`,'定稿的剧本不能直接改，要改先撤回定稿。'].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
+
+add({name:'scripts.tags',kind:'change',title:'剧本：改标签',asker:'owner',card:true,
+ summary:'改一本剧本的题材、受众或自定义标签，谁能改剧本谁就能改，定稿了也能改（标签不是正文）。'
+  +'set 里写了哪一类就把那一类换成写的这些；人改过的那一类系统以后不再猜。每次改动记进标签记录，'
+  +'undo 填记录编号撤回一条（之后又改过就回 conflict），restore 填记录编号恢复到那时。现在的标签和记录用 scripts.read 看。',
+ args:{id:'剧本编号',set:'{genre?:[], audience?:[], custom?:[]}：题材、受众、标签，每类最多 12 个，每个最多 20 字、不带逗号',
+  undo:'要撤回的标签记录编号，和 set、restore 三选一',restore:'要恢复到的标签记录编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const id=found.script.id,title=found.script.title;
+  const chosen=['set','undo','restore'].filter(key=>args[key]!==undefined&&args[key]!==null);
+  if(chosen.length!==1)throw fail('invalid');
+  if(chosen[0]!=='set'){
+   const entry=Number(args[chosen[0]]);
+   const row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
+   if(row===undefined)throw fail('not_found');
+   if(chosen[0]==='undo'&&!row.canUndo)throw fail('conflict');
+   const kind=TAG_KIND_LABELS[row.kind]??row.kind,shown=values=>values.length?values.join('、'):'（空）';
+   const card=chosen[0]==='undo'
+    ?[`撤回剧本标签：${title}`,`${kind}：${shown(row.after)} → ${shown(row.before)}`,'撤回也记进标签记录。']
+    :[`恢复剧本标签：${title}`,`${kind}恢复成：${shown(row.after)}`,'恢复也记进标签记录。'];
+   return {do:'scripts.tags',id,entry,restore:chosen[0]==='restore',card:card.join('\n')};
+  }
+  const asked=typeof args.set==='object'&&!Array.isArray(args.set)?args.set:null;
+  const kinds=asked===null?[]:Object.keys(asked);
+  if(kinds.length===0||kinds.some(kind=>!TAG_KINDS.includes(kind)))throw fail('invalid');
+  const now=scriptTagsOf(ctx.state,id),set={},lines=[];
+  for(const kind of kinds){
+   // The page's own cleaning: the same values, the same refusals, so the card shows what will be stored.
+   let values;
+   try{values=cleanValues(asked[kind]);}catch{throw fail('invalid');}
+   if(values.length>TAG_MAX)throw fail('invalid');
+   const before=now[kind].map(item=>item.value);
+   set[kind]=values;
+   lines.push(`${TAG_KIND_LABELS[kind]}：${before.length?before.join('、'):'（空）'} → ${values.length?values.join('、'):'（空）'}`);
+  }
+  return {do:'scripts.tags',id,set,card:[`改剧本标签：${title}`,...lines,'人改过的这一类，系统以后不再猜；改动记进标签记录，能撤回。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry,restore:plan.restore})};
+  // Several kinds are one change, as the page's form saves them.
+  const done=transaction(ctx.state,()=>Object.fromEntries(Object.entries(plan.set).map(([kind,values])=>[kind,scriptActions.setScriptTags(ctx,{id:plan.id,kind,values})])));
+  return {tags:done};
+ }});
 
 // ---- 任务表 ----
 
