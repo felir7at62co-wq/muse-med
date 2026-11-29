@@ -52,6 +52,8 @@ import { StaleSubtitleClockError, subtitleClockPath, writeDerivedSubtitleClock }
 import type { SourceQaEvidenceBinding, SourceQaVerifier } from './source-qa.ts'
 import { createContentReviewVerifier, type ContentReviewVerifier } from './content-review.ts'
 import { registerContentListeningTool } from './content-listening-tool.ts'
+import { registerLocalClipTool } from './local-clip-tool.ts'
+import { createLocalClipRepairVerifier } from './local-clip-evidence.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -94,6 +96,8 @@ const DEFAULT_WATERMARK_FONT_FAMILY = 'Microsoft YaHei'
 export interface Config {
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
+  /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
+  enableLocalClipRepair?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
   defaultEndingEffectFit?: EndingEffectFit
   /** Optional deployment fallback for projects without an explicit subtitle style. */
@@ -139,6 +143,7 @@ const subtitleVisualConfig = z.union([z.const(undefined), z.object({
 /** Validated deployment config, including gain ranges and ASS-safe font families. */
 export const Config: z<Config> = z.object({
   enableContentListeningReview: z.boolean().default(false),
+  enableLocalClipRepair: z.boolean().default(false),
   defaultEndingEffectFit: z.union(['source_once', 'stretch_to_window']),
   normalizeSubtitleText: z.boolean().default(false),
   enforceSubtitleVisual: z.boolean().default(false),
@@ -1132,16 +1137,20 @@ export function apply(ctx: Context, config: Config = {}): void {
   const settings = resolveSettings(config)
   let sourceQaScope: {
     readonly verify: VideoSourceQaVerifier
+    readonly verifyLocalClip?: Awaited<ReturnType<typeof createLocalClipRepairVerifier>>
     readonly signal: AbortSignal
     readonly contentReview: Awaited<ReturnType<typeof createContentReviewVerifier>> } | undefined
   ctx.inject(['tools', 'fs', 'sandboxPolicy', 'sessionProjections'], async (scope) => {
     const verify = await createVideoSourceQaVerifier(scope)
     const contentReview = await createContentReviewVerifier(scope)
+    const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope) : undefined
     scope.fiber.assertActive()
+    if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
     if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
     scope.effect(() => {
       const owner = new AbortController()
-      const binding = { verify, contentReview, signal: owner.signal }
+      const binding = { verify, contentReview, signal: owner.signal,
+        ...(verifyLocalClip === undefined ? {} : { verifyLocalClip }) }
       sourceQaScope = binding
       return () => {
         owner.abort(Error('SOURCE_QA_HOST_UNAVAILABLE: 源片复验服务已卸载。'))
@@ -1263,6 +1272,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         const scope = sourceQaScope
         if (scope === undefined) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务，请恢复文件、沙箱策略和会话审看服务后重试。')
         const signal = AbortSignal.any([exec.signal, scope.signal])
+        if (binding.localRepair !== undefined) {
+          if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
+          scope.verifyLocalClip(session, binding.localRepair, signal)
+        }
         await scope.verify(session, binding, signal)
         signal.throwIfAborted()
       }, undefined, undefined, undefined, async (binding) => {

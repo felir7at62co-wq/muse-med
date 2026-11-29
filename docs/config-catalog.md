@@ -5407,7 +5407,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:94`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:96`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5420,6 +5420,8 @@ export interface Config {
 export interface Config {
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
+  /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
+  enableLocalClipRepair?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
   defaultEndingEffectFit?: EndingEffectFit
   /** Optional deployment fallback for projects without an explicit subtitle style. */

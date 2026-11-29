@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto'
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
 import { fileSha256 } from './cache.ts'
 import { assertVideoHashesAllowed, assertVideosAllowed } from './video.ts'
@@ -285,6 +286,11 @@ async function buildMaster(
   await runFfmpeg(toolkit, args)
 }
 
+function missingLocalRepairClock(episode: string): HarnessError {
+  return new HarnessError(`EP${episode} 局部返工缺少与当前音画一致的生成字幕时钟。请按新选片获得同源对齐，再执行 drama_render subtitles 和 prepare。`,
+    'SOURCE_LOCAL_CLIP_SUBTITLE_CLOCK_REQUIRED')
+}
+
 /**
  * Lay out one episode's render inputs.
  * @param input - The resolved call.
@@ -315,6 +321,7 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
     input.shotsPath,
   )
   const reviewed = await verifySelectedSourceReviews(paths, rows)
+  const requiresLocalRepairClock = reviewed.some(shot => shot.requiresLocalRepairClock === true)
   const byShot = new Map(reviewed.map(row => [row.shot, row]))
   const recheckReviews = async () => {
     if (JSON.stringify(await verifySelectedSourceReviews(paths, rows)) !== JSON.stringify(reviewed)) {
@@ -329,6 +336,7 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
   const timeline = { ...appendClips(shots.map(shot => shot.durationUs)), delivery,
     ...(endingEffectFit === undefined ? {} : { endingEffectFit }) }
   const subtitleClock = await verifySubtitleClock(input.subtitleSrt, input.episode, () => shots)
+  if (requiresLocalRepairClock && subtitleClock === undefined) throw missingLocalRepairClock(input.episode)
   const packagePath = resolve(input.project, 'episode_packages', input.episode, 'package.json')
   const packageHash = rows.some(row => row.package !== undefined) && await pathExists(packagePath)
     ? await fileSha256(packagePath) : undefined
@@ -389,6 +397,7 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
   await assertVideoHashesAllowed(input.project, selected.map(shot => shot.sha256))
   await recheckReviews()
   await writeFile(paths.sources, `${JSON.stringify({ shots: selected,
+    ...(requiresLocalRepairClock ? { local_repair_subtitle_clock_required: true } : {}),
     ...(masterAudioSha256 === undefined ? {} : {
       master_audio_sha256: masterAudioSha256,
       timeline_clips: timeline.clips.map(clip => ({ shot: clip.shot, start_us: clip.startUs, duration_us: clip.durationUs })),
@@ -461,10 +470,18 @@ export async function prepareStagedEpisodeAudio(
  * @param stagedAudio - Map an original audio reference to a verified private copy, when rendering a private stage.
  * @param signal - Optional owning operation cancellation.
  * @param manifestDocument - Optional parsed manifest from the same captured bytes as the caller.
+ * @param requireLocalRepairClock - Require the subtitle clock from the prepared local clip and its sound.
  */
 export async function verifyPreparedSubtitleClock(srt: string, paths: EpisodePaths, timeline: Timeline,
-  stagedAudio?: (sourceAudio: string) => string, signal?: AbortSignal, manifestDocument?: unknown): Promise<void> {
-  const requireMaster = timeline.delivery?.subtitle?.require_speech_coverage === true
+  stagedAudio?: (sourceAudio: string) => string, signal?: AbortSignal, manifestDocument?: unknown,
+  requireLocalRepairClock = false): Promise<void> {
+  const marked = manifestDocument ?? await readJsonDocument(paths.sources, '已准备分包清单').catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw error
+  })
+  const requiresLocalRepairClock = requireLocalRepairClock || (typeof marked === 'object' && marked !== null
+    && (marked as { local_repair_subtitle_clock_required?: unknown }).local_repair_subtitle_clock_required === true)
+  const requireMaster = requiresLocalRepairClock || timeline.delivery?.subtitle?.require_speech_coverage === true
   const readSources = async () => {
     const source = manifestDocument ?? await readJsonDocument(paths.sources, '已准备分包清单')
     const rows = parseShotManifest(source, paths.sources)
@@ -490,7 +507,7 @@ export async function verifyPreparedSubtitleClock(srt: string, paths: EpisodePat
     return rows
   }
   const strictSources = requireMaster ? await readSources() : undefined
-  await verifySubtitleClock(srt, paths.episode, async () => {
+  const clock = await verifySubtitleClock(srt, paths.episode, async () => {
     const rows = strictSources ?? await readSources()
     const stale = () => new Error('生成字幕与当前集的准备清单或时间线不一致。请核对素材后重跑 drama_render subtitles 和 prepare。')
     if (rows.length !== timeline.clips.length) throw stale()
@@ -504,6 +521,7 @@ export async function verifyPreparedSubtitleClock(srt: string, paths: EpisodePat
       return { source, video, audio, durationUs: clip.durationUs }
     })
   }, signal)
+  if (requiresLocalRepairClock && clock === undefined) throw missingLocalRepairClock(paths.episode)
 }
 
 /** Files that establish the prepared source audio and optional generated subtitle clock. */
