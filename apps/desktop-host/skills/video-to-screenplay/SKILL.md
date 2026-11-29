@@ -12,7 +12,7 @@ description: 用户要把视频、短剧片段或已有视频转写整理成分�
 每集写稿前备齐四样：
 
 1. ASR 结果及 `output_json` 的说话人分组。
-2. 画面有烧录字幕时的 `video_ocr` 结果；未加载就用 `tool_search` 搜 `video_ocr`，不在 bash 里另找 OCR 程序，并按时间与 ASR 对齐。
+2. 画面有烧录字幕时的 `video_ocr` 结果；未加载就用 `tool_search` 搜 `video_ocr`，不在 bash 里另找 OCR 程序，并按时间与 ASR 对齐。分到一部剧时先调一次 `drama_prep`（`directory` 填该剧原片目录），后台会按集号提前准备后面最多 12 集的字幕识别，第 1 集最先；它只跑本机 FFmpeg 与 OCR，不调模型、不花钱。`video_ocr` 返回 `scan_status=preparing` 时先做语音和看帧，只读已好的区间，其余过后再调那一段；不连续重试等待。
 3. 该集的完整看帧记录：`video_inspect` 先 `scan`，再用 `next` 逐批取图，实际看过后用 `observe` 逐帧记录，直到 `status` 显示 `complete`。历史里“该帧图已在之前的步骤中展示给你”的说明表示当时已看到，不翻查历史判断是否收到过图片。
 4. 项目人物表：多集时是主控派发前建好的 JSON 文件，各集共用；单段短片可不建表。
 

@@ -117,6 +117,16 @@ it('refuses more images than maxContactImages and oversized source files', async
   expect(result.value).toHaveProperty(['items', 1, 'error'], expect.stringContaining('maxContactImageBytes'))
 })
 
+it('refuses unbounded columns, rows and tile width before reading an image', async () => {
+  const h = await setup()
+  for (const invalid of [{ columns: 0 }, { columns: 33 }, { tile_width: 159 }, { tile_width: 1281 }]) {
+    const refused = await h.sheet({ file_paths: h.images.slice(0, 1), ...invalid })
+    expect(refused.isError).toBe(true)
+    expect(refused.content.map(block => block.type === 'text' ? block.text : '').join('\n'))
+      .toContain('Use positive bounded columns/rows and tile_width')
+  }
+})
+
 it('returns bounded recognized text per image and reports an unavailable engine without failing', async () => {
   const h = await setup({ maxContactOcrCharacters: 8 })
   vi.mocked(Os.platform).mockReturnValue('darwin')
@@ -142,6 +152,76 @@ it('returns bounded recognized text per image and reports an unavailable engine 
   const missing = await unavailable.sheet({ file_paths: unavailable.images.slice(0, 1) })
   expect(missing.isError).toBe(false)
   expect(missing.value).toHaveProperty('ocr', { status: 'unavailable', failure_code: 'windows_only' })
+})
+
+it('reports each still-image OCR failure without failing the grid', async () => {
+  const cases = [
+    { name: 'outside the execution world', engine: {}, prepare: (h: Awaited<ReturnType<typeof setup>>) => {
+      vi.spyOn(h.ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined) }, expected: { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' } },
+    { name: 'no interpreter', engine: { ocrPythonPath: '/nonexistent/python3' }, prepare: () => undefined,
+      expected: { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' } },
+    { name: 'a bridge that stops', engine: {}, prepare: () => {
+      vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+        request: async () => { throw new Error('worker exited') }, close: async () => undefined }))
+    }, expected: { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' } },
+    { name: 'a recognizer error', engine: {}, prepare: () => {
+      vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+        request: async () => Buffer.from(JSON.stringify({ ok: false, code: 'invalid_output' })),
+        close: async () => undefined }))
+    }, expected: { status: 'unavailable', failure_code: 'ocr_runtime_unavailable' } },
+    { name: 'a missing language', engine: {}, prepare: () => {
+      vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+        request: async () => Buffer.from(JSON.stringify({ ok: false, code: 'language_unavailable' })),
+        close: async () => undefined }))
+    }, expected: { status: 'unavailable', failure_code: 'language_unavailable' } },
+  ] as const
+  vi.mocked(Os.platform).mockReturnValue('darwin')
+  for (const testCase of cases) {
+    const h = await setup(testCase.engine)
+    testCase.prepare(h)
+    const result = await h.sheet({ file_paths: h.images.slice(0, 2) })
+    expect(result.isError, testCase.name).toBe(false)
+    expect(result.value, testCase.name).toHaveProperty('ocr', expect.objectContaining(testCase.expected))
+  }
+})
+
+it('keeps a grid when one batch of still images is not recognized and another is', async () => {
+  vi.mocked(Os.platform).mockReturnValue('darwin')
+  let calls = 0
+  vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+    request: async (line: string) => {
+      calls += 1
+      // A recognizer failure that leaves the engine usable marks this batch failed and goes on with the next.
+      if (calls === 2) return Buffer.from(JSON.stringify({ ok: false, code: 'frame_decode_failed' }))
+      const input = JSON.parse(line) as { frames: { id: string; timestamp_seconds: number }[] }
+      return Buffer.from(JSON.stringify({ ok: true, language_used: 'en-US', frames: input.frames.map(frame => ({
+        ...frame, image_width: 40, image_height: 30, lines: [] })) }))
+    },
+    close: async () => undefined }))
+  const h = await setup({ ocrBatchFrames: 1 })
+  const result = await h.sheet({ file_paths: h.images.slice(0, 3) })
+  expect(result.isError).toBe(false)
+  expect(result.value).toHaveProperty('ocr', { status: 'partial', language_used: 'en-US' })
+  expect(calls).toBe(3)
+})
+
+it('reports a recognizer error on one batch as partial text when another batch answered', async () => {
+  vi.mocked(Os.platform).mockReturnValue('darwin')
+  let calls = 0
+  vi.spyOn(Media, 'openMediaWorker').mockImplementation(async () => ({
+    request: async (line: string) => {
+      calls += 1
+      if (calls === 2) return Buffer.from(JSON.stringify({ ok: false, code: 'invalid_output' }))
+      const input = JSON.parse(line) as { frames: { id: string; timestamp_seconds: number }[] }
+      return Buffer.from(JSON.stringify({ ok: true, language_used: 'en-US', frames: input.frames.map(frame => ({
+        ...frame, image_width: 40, image_height: 30, lines: [] })) }))
+    },
+    close: async () => undefined }))
+  const h = await setup({ ocrBatchFrames: 1 })
+  const result = await h.sheet({ file_paths: h.images.slice(0, 3) })
+  expect(result.isError).toBe(false)
+  expect(result.value).toHaveProperty('ocr', { status: 'partial', language_used: 'en-US' })
+  expect(calls).toBe(3)
 })
 
 it('removes the tool when the plugin is disposed', async () => {

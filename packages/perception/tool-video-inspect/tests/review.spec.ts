@@ -2757,13 +2757,19 @@ it('escapes caption markup when composing a grid page', async () => {
   expect(await sharp(page).metadata()).toMatchObject({ format: 'jpeg', width: 160, height: 180 })
 })
 
-/** Holds the plugin's only media slot with one `video_ocr` call whose first command produces nothing until it is cancelled. */
+/** An OCR engine that runs on every system, so a `video_ocr` call reaches the work that holds a media slot. */
+const SLOT_HOLDING_OCR = { ocrEngine: 'rapidocr', ocrPythonPath: process.execPath } as const
+
+/**
+ * Holds the plugin's only media slot with one `video_ocr` call under {@link SLOT_HOLDING_OCR}: its source probe runs before
+ * the slot, so the call's second command is the first inside the slot, and it produces nothing until the call is cancelled.
+ */
 async function holdMediaSlot(h: Awaited<ReturnType<typeof fixture>>): Promise<{ release: () => Promise<void> }> {
   const original = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
   const entered = Promise.withResolvers<undefined>()
-  let holding = true
+  let holding = true, spawned = 0
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!holding) return original(spec)
+    if (!holding || ++spawned < 2) return original(spec)
     holding = false
     entered.resolve(undefined)
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -2774,14 +2780,14 @@ async function holdMediaSlot(h: Awaited<ReturnType<typeof fixture>>): Promise<{ 
       collected: { stderr: { readFrom: () => ({ text: '', lossy: false, truncated: false }) } } } as never
   })
   const owner = new AbortController()
-  const ocr = executeToolFixture(h.ctx, { name: 'video_ocr', arguments: { file_path: h.input },
+  const holder = executeToolFixture(h.ctx, { name: 'video_ocr', arguments: { file_path: h.input },
     callId: ToolCallId('slot-holder'), signal: owner.signal })
   await entered.promise
-  return { release: async () => { owner.abort(); await ocr; vi.restoreAllMocks() } }
+  return { release: async () => { owner.abort(); await holder; vi.restoreAllMocks() } }
 }
 
 it('reads and records without a media slot while every slot is busy, and only uncached frames need one', async () => {
-  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0 } })
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0, ...SLOT_HOLDING_OCR } })
   await h.run(h.call('scan'), h.call('next'), undefined)
   const holder = await holdMediaSlot(h)
   try {
@@ -2798,7 +2804,7 @@ it('reads and records without a media slot while every slot is busy, and only un
 
 it('keeps the recorded observations and points to next without waiting when the following batch cannot get a slot', async () => {
   // The longest wait the schema allows: an observe that queued for the slot would never return while it is held.
-  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 3_600_000, reviewObserveNextBatch: true } })
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 3_600_000, reviewObserveNextBatch: true, ...SLOT_HOLDING_OCR } })
   await h.run(h.call('scan'), h.call('next'), undefined)
   const holder = await holdMediaSlot(h)
   try {
@@ -2815,7 +2821,7 @@ it('keeps the recorded observations and points to next without waiting when the 
 })
 
 it.each([false, true])('returns a batch whose images are already saved while every slot is busy, as a grid page: %s', async (grid) => {
-  const h = await fixture({ config: { ...TILE, maxConcurrent: 1, slotWaitMs: 0 } })
+  const h = await fixture({ config: { ...TILE, maxConcurrent: 1, slotWaitMs: 0, ...SLOT_HOLDING_OCR } })
   await h.run(h.call('scan'), h.call('next'), undefined)
   const waiting = h.review().frames.filter(frame => frame.image !== undefined && frame.observation === undefined).map(frame => frame.id)
   expect(waiting.length).toBeGreaterThan(0)
@@ -2830,7 +2836,7 @@ it.each([false, true])('returns a batch whose images are already saved while eve
 })
 
 it('leaves the review being read in place when a fresh scan cannot get a slot', async () => {
-  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0 } })
+  const h = await fixture({ config: { maxConcurrent: 1, slotWaitMs: 0, ...SLOT_HOLDING_OCR } })
   await h.run(h.call('scan'), undefined)
   const before = structuredClone(h.review())
   expect(before.scan_complete).toBe(true)

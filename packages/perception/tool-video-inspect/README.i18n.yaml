@@ -15,8 +15,8 @@
   en: a440c3eca6422a79
   zh: b1dbab00189814be
 /deepseek-ai-dsh-tool-video-inspect/use-this-package:
-  en: ab068e950e13bf17
-  zh: e72786d03d05a888
+  en: 00bef770359d3b08
+  zh: 90722466c97c4147
 /deepseek-ai-dsh-tool-video-inspect/execution-and-storage:
   en: 3da4d524e6d88c92
   zh: 419778c444818518
@@ -39,14 +39,26 @@
   en: 491828bd2db20323
   zh: 7843099c779419e4
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/what-the-model-sees:
-  en: 4408d76ff46d61fd
-  zh: a6323e5ae866958b
+  en: 05f7d04abb6eeefa
+  zh: d71154d00e80e160
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/token-effect:
   en: d4a8fb2775d4a55b
   zh: 77fc84e5cd342374
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/kv-cache-effect:
-  en: a5d2770f8092ba00
-  zh: 9ce50e5f8f4c7140
+  en: 4232abfecc74e1ab
+  zh: 48dac49156c371d6
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool:
+  en: d9ee7ab8891e1300
+  zh: 958ece938fa3071e
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/what-the-model-sees:
+  en: f3d77c976d6c6ff7
+  zh: a03cfcad5c031740
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/token-effect:
+  en: c0d94cd3babbafb1
+  zh: 1c8fbbb70ead8bff
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/kv-cache-effect:
+  en: 18b673397d3202fa
+  zh: 278d8d9046cfabf6
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool:
   en: 8357c2256a6699d0
   zh: afb94d5804cd6068
@@ -60,8 +72,8 @@
   en: 20f39b734c9dae9b
   zh: a8a8287757436dbf
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work:
-  en: e523cd350012f56c
-  zh: 1bc9ba67a895e3cf
+  en: 7482d56fe59825dd
+  zh: b8eb4ebefe9e4277
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work/dev-note:
   en: 97ce504aefb8bdbc
   zh: 51f43403a3db8aca

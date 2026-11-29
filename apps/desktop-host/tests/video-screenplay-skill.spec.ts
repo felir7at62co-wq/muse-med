@@ -71,6 +71,9 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(entry).toMatch(/`source_mode: "video"`.*`video_dir`.*`screenplay_export_docx` 按集顺序导出 Word/su)
   expect(entry).toMatch(/用 `tool_search` 搜出来再调用.*不要自己写脚本替代或模拟这些工具.*程序会列出仍缺的整剧 Word/su)
   expect(entry).toMatch(/没跑 `video_ocr` 的集不称已按字幕校正/u)
+  // 2026-11-28 owner decision: assigning a drama prepares later episodes in the background, and a preparing answer is not a failure.
+  expect(entry).toMatch(/先调一次 `drama_prep`.*按集号提前准备后面最多 12 集.*不调模型、不花钱/su)
+  expect(entry).toMatch(/`scan_status=preparing` 时先做语音和看帧，只读已好的区间.*不连续重试等待/su)
   expect(entry).toMatch(/交回前做分集自查.*`transcript_coverage`.*`characters_path`.*说话人与音色分组冲突.*回看对应帧/su)
   expect(entry).toMatch(/多集时是主控派发前建好的 JSON 文件.*单段短片可不建表/su)
 
@@ -78,6 +81,8 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(workflow).toMatch(/`video_ocr`.*`next_start_seconds`.*`merged_text_path`.*`transcript\/ocr\/`/su)
   expect(workflow).toMatch(/按时间重叠把 OCR 字幕段对应到 ASR 段.*以清晰字幕为准.*说话人分组看 ASR/su)
   expect(workflow).toMatch(/`persistent_text_candidate`.*不当台词/su)
+  expect(workflow).toMatch(/派给转写代理时先调一次 `drama_prep`.*只列这一层里的普通视频文件.*第 1 集先做.*提前 12 集.*不调模型、不花钱/su)
+  expect(workflow).toMatch(/`scan_status=preparing` 表示这一集还没准备好.*按已好的区间读字幕.*不连续重试/su)
   expect(workflow).toMatch(/`output_json` 各段的 `start`、`end`、`speaker_id` 和 `text`.*字卡/su)
   expect(workflow).toMatch(/`status`、`metadata`、`timeline`、`compare` 等文字结果不重新附图.*没有图片是正常行为/su)
   expect(workflow).toMatch(/`next` 或 `revisit` 明确返回帧.*实际结果却没有这些图片.*不撤回此前有效记录/su)

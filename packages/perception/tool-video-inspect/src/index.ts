@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { availableParallelism } from 'node:os'
+import { isAbsolute } from 'node:path'
 import { planSamples } from './sample.ts'
 import { ADAPTIVE_PLAN_SCHEMA, SAMPLING_ADVICE, adaptivePlan, sceneTimecodes, type AdaptivePlan } from './adaptive.ts'
 import { withActivityReports } from './activity.ts'
@@ -20,6 +21,8 @@ import { applyContactSheets } from './contact.ts'
 import { applyImageContactSheet } from './image-contact.ts'
 import { applyVideoOcr } from './ocr.ts'
 import { applyCompleteReview } from './review.ts'
+import { VideoPrep, prepProcessingVersion } from './prep.ts'
+import { DramaReadAhead, applyDramaPrep } from './drama-prep.ts'
 
 export { resolveTrustedVideoEvidence, TRUSTED_VIDEO_INSPECTION_RECEIPT, type TrustedVideoInspectionReceipt } from './evidence.ts'
 export { videoReviewSummaries, readVideoSourceTimeline, type VideoReviewSummary,
@@ -112,6 +115,31 @@ export interface Config {
   slotStaleMs: number
   /** How long a caller keeps its place in the queue after its wait ended, in milliseconds; zero keeps none. */
   slotTicketMs: number
+  /**
+   * Absolute Host directory keeping OCR preprocessing by content key, shared by every Session and every copy of the same
+   * bytes. Omitted disables preprocessing and `drama_prep`; `video_ocr` then decodes and recognizes in each call.
+   */
+  prepDirectory?: string
+  /** Most simultaneous background preparations; a separate CPU budget from the inspection slots. */
+  prepPoolSize: number
+  /** Estimated seconds of one episode's preparation, used for wait estimates until three have finished. */
+  prepAssumedSeconds: number
+  /** Longest a `video_ocr` call waits for its own range to be prepared before answering with what is ready. */
+  prepWaitMs: number
+  /** How many episodes past the one a caller last read `drama_prep` prepares in advance. */
+  prepLookaheadEpisodes: number
+  /** Free bytes the store's disk must keep; read-ahead pauses below it, while waiting callers are still served. */
+  prepMinFreeBytes: number
+  /**
+   * Largest total size of the store directory, in bytes; zero means no limit. A write that would pass it is not made:
+   * stored recognition text is never deleted to make room, the source's preparation and the read-ahead pause, and
+   * `video_ocr` recognizes the rest in the call.
+   */
+  prepMaxBytes: number
+  /** Largest single episode file `drama_prep` accepts, in bytes; zero accepts any size. */
+  prepDramaMaxBytes: number
+  /** Largest combined size of one `drama_prep` directory's episodes, in bytes; zero accepts any total. */
+  prepDramaTotalBytes: number
   /** Deadline of one probe or extraction command, in milliseconds. */
   commandTimeoutMs: number
   /** Process termination grace, in milliseconds. */
@@ -223,6 +251,15 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   slotWaitMs: Schema.number().step(1).min(0).max(3_600_000).default(120_000),
   slotStaleMs: Schema.number().step(1).min(10_000).max(3_600_000).default(600_000),
   slotTicketMs: Schema.number().step(1).min(0).max(3_600_000).default(180_000),
+  prepDirectory: Schema.string(),
+  prepPoolSize: Schema.number().step(1).min(1).max(16).default(2),
+  prepAssumedSeconds: Schema.number().step(1).min(1).max(3600).default(120),
+  prepWaitMs: Schema.number().step(1).min(0).max(120_000).default(60_000),
+  prepLookaheadEpisodes: Schema.number().step(1).min(0).max(50).default(12),
+  prepMinFreeBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(10 * 1024 * 1024 * 1024),
+  prepMaxBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(8 * 1024 * 1024 * 1024),
+  prepDramaMaxBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(4 * 1024 * 1024 * 1024),
+  prepDramaTotalBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(64 * 1024 * 1024 * 1024),
   commandTimeoutMs: Schema.number().step(1).min(1000).max(600_000).default(60_000),
   graceMs: Schema.number().step(1).min(1).max(10_000).default(1000),
   sceneThreshold: Schema.number().min(0.01).max(1).default(0.25),
@@ -355,7 +392,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     throw new Error('OCR frame interval bounds must contain ocrFrameIntervalSeconds')
   }
   if (config.ocrBatchFrames > config.ocrMaxFrames) throw new Error('ocrBatchFrames must not exceed ocrMaxFrames')
+  if (config.prepDirectory !== undefined && !isAbsolute(config.prepDirectory)) throw new Error('prepDirectory must be an absolute Host directory')
   const evidence = config.trustedEvidence ? installVideoEvidence(ctx) : undefined
+  const prep = config.prepDirectory === undefined ? undefined
+    : new VideoPrep(ctx, config, config.prepDirectory, await prepProcessingVersion(config))
+  await prep?.prepare()
+  const dramas = prep !== undefined && config.requireCompleteReview ? new DramaReadAhead(ctx, config, prep) : undefined
   let disposed = false
   const active = new Map<AbortController, Promise<void>>()
   const hostSlots = Math.min(8, Math.max(2, Math.floor(availableParallelism() / 4)))
@@ -369,6 +411,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     slots.dispose()
     for (const owner of active.keys()) owner.abort(new Error('Video inspection disposed'))
     await Promise.all(active.values())
+    await dramas?.dispose()
+    await prep?.dispose()
   }, 'video-inspect: cancel inspections')
   // A call is owned for cancellation and plugin removal as a whole; only its media work holds a slot.
   const track = async <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -393,12 +437,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   applyImageContactSheet(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   if (config.requireCompleteReview) {
     await applyCompleteReview(ctx, config, { track, capacity }, imageRoute)
-    applyVideoOcr(ctx, config, { run })
+    applyVideoOcr(ctx, config, { track, capacity }, prep, dramas)
+    if (dramas !== undefined) applyDramaPrep(ctx, config, { track }, dramas)
     return
   }
   if (config.sourceReviewCompanion) await applyCompleteReview(ctx, config, { track, capacity }, imageRoute, 'video_source_review')
   applyContactSheets(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
-  applyVideoOcr(ctx, config, { run })
+  applyVideoOcr(ctx, config, { track, capacity }, prep, undefined)
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'video_inspect',
     description: 'Inspect local video metadata or view timestamped sampled frames. Returns actual images and a saved inspection manifest. '
