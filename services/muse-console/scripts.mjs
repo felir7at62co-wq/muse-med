@@ -707,7 +707,8 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
   target=db.prepare('SELECT s.id,s.script_key,s.kind,s.status,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
   if(target.status==='final')throw Object.assign(Error('final_locked'),{status:409});
-  // Owner 11-29: its claimant, the claimant's lead, administrators and the owner write; an unclaimed script is claimed first.
+  // Owner 11-29: its claimant, that claimant's own lead, administrators and the owner write; the maker has no say, and
+  // another group's lead never does. An unclaimed script is claimed first.
   const claim=claimOfScript(db,target.id);
   if(!canEditAny&&!claim)throw Object.assign(Error('claim_first'),{status:409});
   if(!canEditAny&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);

@@ -19,8 +19,10 @@ const refuse=(code,status)=>Object.assign(Error(code),{status});
 // ---- 剧本库 ----
 
 /**
- * Whether the viewer may change a script (owner 11-29): whoever holds its drama, that person's lead, the owner and full
- * administrators; nobody else, and an unclaimed script is claimed first.
+ * Whether the viewer may change a script (owner 11-29): whoever holds its drama, the owner, full administrators, and
+ * the lead of the holder's own group. Nobody else: the script's maker has no say in it, the maker's lead only counts
+ * when that lead is also the holder's lead (the same group), and another group's lead never does. An unclaimed script
+ * is claimed first.
  * @param {object} ctx Request context.
  * @param {{script:{claim:{account:string}|null}}} found Script from `getScript`.
  * @returns {boolean} Whether the viewer may change it.

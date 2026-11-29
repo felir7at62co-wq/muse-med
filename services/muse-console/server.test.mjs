@@ -9,7 +9,7 @@ import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
-import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag} from './actions.mjs';
+import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag,canEditScript} from './actions.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openState,formSecret,changes} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -20,7 +20,7 @@ import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
-import {handIn,addVersion,claimOfScript} from './scripts.mjs';
+import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask} from './tasks.mjs';
 
@@ -878,6 +878,26 @@ function staleTaskRows(db,task){
  }});
 }
 const ownerCtx=app=>contextOf({state:'signed-in',account:{id:'u0',name:'own'},gatewayAdmin:true,session:'own'},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+
+test('the claimant\'s own lead may change a script, and the script maker\'s lead may not',async()=>{
+ const app=await serve();
+ try{
+  // 戊 joins 二组 and 丁 leads it; 丙 of 一组 wrote the script, 戊 took it.
+  app.org.update({...answer,members:[...answer.members,{id:'u5',name:'戊',username:'e',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]},Date.now());
+  assert.equal((await app.post('own','/console/leads',{lead:'u4',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedBy:'u3',account:'u3',submittedAt:1,source:'folder'});
+  const viewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:id},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+  await claimDrama(viewer('u5'),{id:1});
+  const found=()=>getScript(app.state,1);
+  assert.equal(canEditScript(viewer('u5'),found()),true,'the claimant may');
+  assert.equal(canEditScript(viewer('u4'),found()),true,'the claimant\'s own lead may');
+  assert.equal(canEditScript(viewer('u2'),found()),false,'the maker\'s lead (一组) may not');
+  assert.equal(canEditScript(viewer('u3'),found()),false,'the maker themself has no say');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'1',content:'一组组长改'})).status,403,'the maker\'s lead is refused on the web');
+  assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'二组组长改'})).status,303,'the claimant\'s lead saves');
+  assert.equal(getScript(app.state,1).script.current_version,2);
+ }finally{await app.close();}
+});
 
 test('a task row another change touched still follows its drama to the new group',async()=>{
  const app=await serve();
