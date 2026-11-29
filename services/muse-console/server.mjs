@@ -55,10 +55,12 @@ import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quota
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
+import {releasesSchema} from './releases.mjs';
+import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS;
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -85,7 +87,7 @@ const downloadFile=(root,requested)=>{
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema];
 
 /**
  * Who is asking and what they may see.
@@ -130,7 +132,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
   [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks','/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
-   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
+   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
   [...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),...member?[]:[item('quota','/quota','额度')],item('records','/records','生成记录')],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
   // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
@@ -778,6 +780,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){tasksPage(res,ctx,params);return;}
+   // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).
+   if(path==='/releases'){
+    if(params.has('part')){answerParts(res,ctx,url,()=>releasesBody(ctx,params));return;}
+    page(res,ctx,{active:'releases',title:'放行记录',body:releasesBody(ctx,params)});return;
+   }
    if(path==='/projects'&&params.get('src')==='jubian'){
     const db=ctx.records(),connected=jubianConnected(db);
     if(connected&&!params.has('part'))askJubian(ctx);
