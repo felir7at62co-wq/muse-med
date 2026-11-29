@@ -765,8 +765,8 @@ export function install(rt) {
       if (approve !== true) {
         settle('declined')
         const decline = proposal.kind === 'agents'
-          ? { kind: 'agents', folder: proposal.folder, edits: proposal.edits.map(({ op, text, old }) => ({ op, text, old })), at: Date.now() }
-          : { name: proposal.name, description: proposal.description, at: Date.now() }
+          ? { kind: 'agents', botId: proposal.botId, folder: proposal.folder, edits: proposal.edits.map(({ op, text, old }) => ({ op, text, old })), at: Date.now() }
+          : { botId: proposal.botId, name: proposal.name, description: proposal.description, at: Date.now() }
         store.declined = [...store.declined, decline].slice(-settings.declinedMax)
         await persist()
         rt.inboxChanged?.()

@@ -25,7 +25,7 @@ An error such as GLIBC_2.27 not found while loading libghostty-vt.so comes from 
 - A read-only browser cannot click. Review **Settings → Browser → Browser access**.
 - Browser profiles do not share logins between Bots. Payments require user handoff.
 - Browser remote needs a Relay Server serving the web build. Sensitive actions need the phone app or computer.
-- An old fact outside active context is not necessarily lost. Call `read_own_chat`, `read_group_chat` or `bot_recall` as appropriate.
+- An old fact outside active context is not necessarily lost. Call `read_own_chat`, `read_group_chat` or `recall` as appropriate.
 - Approval denial is not a transient failure. Do not retry through a different tool.
 
 Use the bundled **report-ds-bot-issue** skill to prepare a DS Bot bug report and ask for approval before publishing. Include the redacted error, reproduction steps and host/version. Separate what you observed from what you suspect. Never patch DSH or promise an unverified workaround.

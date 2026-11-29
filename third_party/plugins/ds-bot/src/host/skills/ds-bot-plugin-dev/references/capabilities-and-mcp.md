@@ -32,7 +32,7 @@ Mounted via `@deepseek-ai/dsh-mcp-client` with `failOnStartupError: true` and `E
 ### 3. Capability Packs (`kind: 'pack'`)
 
 - Bundles existing skill and capability names together so Main Bots can attach/detach a whole toolkit in one call (`expandCapabilityNames`).
-- In `Settings → Tools → Capabilities`, team-library items and feature packs can be set per Bot to `Always` (always mounted), `Catalog` (one-line index in the prompt; loaded/unloaded on demand per session with `use_pack` / `drop_pack`), or `Off`.
+- In `Settings → Tools → Capabilities`, team-library items and feature packs can be set per Bot to `Always` (always mounted) or `Off`.
 
 ## Secret Management (`secrets.js`)
 

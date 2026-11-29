@@ -582,8 +582,25 @@ export function install(rt) {
     const pool = topic === undefined ? files : files.filter(file => file.topic === topic)
     const missing = message => Object.assign(new Error(message), { code: NO_MATCH })
     if (topic !== undefined && pool.length === 0) throw missing(`${capital(label)} has no topic [[${topic}]].`)
-    const found = matchEntries(allEntries(pool), wanted)
-    const shown = String(wanted ?? '').slice(0, 80)
+    const entries = allEntries(pool)
+    let found
+    let shown
+    // The memory review names an entry exactly, by its id and text ({ id, text,
+    // hasMetaId }), so a review edit never goes through the fuzzy match the tools use.
+    if (wanted !== null && typeof wanted === 'object') {
+      const targetId = typeof wanted.id === 'string' ? wanted.id.toLowerCase() : undefined
+      const targetText = typeof wanted.text === 'string' ? squash(wanted.text) : undefined
+      found = entries.filter(entry =>
+        (targetId === undefined || entryId(entry) === targetId)
+        && (targetText === undefined || squash(entry.text) === targetText))
+      if (found.length === 0 && targetId !== undefined && wanted.hasMetaId === true) {
+        found = entries.filter(entry => entry.meta?.id === targetId)
+      }
+      shown = String(wanted.text ?? wanted.id ?? '').slice(0, 80)
+    } else {
+      found = matchEntries(entries, wanted)
+      shown = String(wanted ?? '').slice(0, 80)
+    }
     if (found.length === 0) throw missing(`No entry in ${label}${topic ? ` (topic [[${topic}]])` : ''} matches "${shown}". recall shows what is saved.`)
     if (found.length > 1) throw missing(`"${shown}" matches ${found.length} entries in ${label}; quote more of the one you mean:\n${found.slice(0, 8).map(entry => `- ${entry.text} (${fileName(entry.file)})`).join('\n')}`)
     return found[0]

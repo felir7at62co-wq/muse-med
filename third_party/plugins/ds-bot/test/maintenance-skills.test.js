@@ -188,7 +188,7 @@ test('bundled skills follow progressive disclosure, line budgets, valid referenc
     teamTool('list_bots'),
     teamTool('list_bot_models'),
     teamTool('list_secrets'),
-    teamTool('bot_recall'),
+    teamTool('recall'),
     'diagnostics.jsonl',
     'main.1.log',
     'memory-tidy.js',
@@ -231,10 +231,7 @@ test('bundled skills follow progressive disclosure, line budgets, valid referenc
     'Settings → Connect → Connectors',
     'Settings → Models → Local agents',
     'Always',
-    'Catalog',
     'Off',
-    'use_pack',
-    'drop_pack',
     'streamable-http',
     '<workspace>/plugins/<name>',
     'plainToolSchema',
@@ -302,12 +299,13 @@ test('install registers the maintenance provider through ctx.inject when skills 
   assert.doesNotThrow(() => install({ ctx: {} }))
 })
 
-test('skill docs name only real team tools, never the old memory tool names', () => {
+test('skill docs name only real team tools, never the 0.4.2 memory tool names Muse does not register', () => {
   for (const skillName of ['ds-bot-maintenance', 'ds-bot-plugin-dev']) {
     for (const filePath of skillFiles(skillName)) {
       const raw = readFileSync(filePath, 'utf8')
       for (const [, token] of raw.matchAll(/`([^`]+)`/g)) {
-        assert.ok(!['remember', 'recall', 'forget'].includes(token), `${filePath} still names the renamed tool \`${token}\``)
+        assert.ok(!['bot_remember', 'bot_recall', 'bot_forget'].includes(token), `${filePath} names \`${token}\`; Muse's memory tools are remember, recall and forget`)
+        assert.ok(!['use_pack', 'drop_pack'].includes(token), `${filePath} names \`${token}\`, which Muse does not register`)
         if (/^bot_[a-z_]+$/.test(token) || /^(list|read)_[a-z_]+$/.test(token) || token === 'message_bot') {
           assert.ok(TEAM_TOOLS.includes(token), `${filePath} names \`${token}\`, which is not a team tool`)
         }

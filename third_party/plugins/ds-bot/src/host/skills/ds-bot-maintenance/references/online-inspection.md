@@ -7,12 +7,12 @@ Use this reference while the DS Bot host is running. Stick to read-only Bot tool
 - `list_bots`: Inspect all configured Bots, IDs, roles (`Main` indicator), models, disabled/stopped flags, and active session status.
 - `list_bot_models`: Inspect available DSH model routes plus discovered local agent routes (`local-*`, `local-acp-*`) and their readiness.
 - `list_secrets`: Check which secret names exist without revealing any secret values.
-- `bot_recall`: Search saved Markdown memory under `<bot-home>/memory/` — a Bot's `MEMORY.md` and topic files, plus group and team memory — with explicit `scope`:
+- `recall`: Search saved Markdown memory under `<bot-home>/memory/` — a Bot's `MEMORY.md` and topic files, plus group and team memory — with explicit `scope`:
   - `"own"` — the calling Bot's memory
   - `"group"` — the current group's memory
   - `"team"` — the shared team memory
   - `<botName>` — another Bot's memory (refused when that Bot is private)
-  - For indexed conversation history (`bot/chat-index.sqlite`), `read_own_chat` is the tool — `bot_recall` never reads it.
+  - For indexed conversation history (`bot/chat-index.sqlite`), `read_own_chat` is the tool — `recall` never reads it.
 - `stop_bot`: Gracefully stop a runaway or stuck Bot turn (use only when diagnosing/halting a live loop with user awareness).
 
 ## Diagnostics, Logs, and Journals
