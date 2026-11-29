@@ -186,13 +186,14 @@ test('a non-SSE streaming response closes its unfinished body and returns a safe
  const free=await fixture.pool.acquire();free.release();assert.deepEqual(fixture.releases,[true]);
 });
 
-test('a supplier quota refusal leaves as upstream_unavailable without retry-after or private bytes',{timeout:10000},async t=>{
+test('a supplier quota refusal leaves as upstream_unavailable with the long retry-after and no private bytes',{timeout:10000},async t=>{
  const logs=[];t.mock.method(console,'error',(...values)=>logs.push(values.join(' ')));
  const fixture=await relayFixture(t,'desktop',res=>{
   res.writeHead(429,{'content-type':'application/json','retry-after':'2'});
   res.end('{"error":{"code":"insufficient_quota","message":"synthetic-key private payload"}}');
  });
- const response=await fixture.post();assert.equal(response.status,503);assert.equal(response.headers.get('retry-after'),null);
+ // 3600 s exceeds the desktop retry policy's longest wait, so the client abandons the retry instead of resending a quota refusal.
+ const response=await fixture.post();assert.equal(response.status,503);assert.equal(response.headers.get('retry-after'),'3600');
  const body=await response.text();assert.equal(JSON.parse(body).error.code,'upstream_unavailable');
  assert.doesNotMatch(body+logs.join('\n'),/synthetic-key|private payload/);
  const free=await fixture.pool.acquire();free.release();assert.deepEqual(fixture.releases,[true]);
