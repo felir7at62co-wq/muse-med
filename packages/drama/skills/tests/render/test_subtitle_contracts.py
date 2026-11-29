@@ -77,6 +77,16 @@ class BurnedSubtitleContractTests(unittest.TestCase):
         text = self.write_ass('1\n00:00:00,000 --> 00:00:01,000\n不要推我\n')
         self.assertIn('Default,,0,0,0,,不要推我', text)
 
+    def test_a_cue_carrying_a_nul_or_a_bare_carriage_return_keeps_its_line_and_the_watermark(self):
+        text = self.write_ass('1\n00:00:00,000 --> 00:00:01,000\n第一行\r第二行\x00尾巴\n')
+        self.assertNotIn('\x00', text)
+        self.assertNotIn('\r', text)
+        dialogue = [line for line in text.splitlines() if line.startswith('Dialogue: 0,')]
+        self.assertEqual(len(dialogue), 1)
+        self.assertIn('第一行\\N第二行尾巴', dialogue[0])
+        # The watermark is written after the dialogue lines, so a NUL that cut the text of a line would take it along.
+        self.assertIn('内容由AI生成', text)
+
     def test_burn_chain_regularizes_the_rate_after_the_subtitles(self):
         chain = self.render.subtitle_filter(Path('display.ass'))
         burn = chain.index('ass=')

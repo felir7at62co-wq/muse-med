@@ -260,7 +260,10 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
                 print(f'提示：{srt} {start}–{end} 的字幕仅含标点或空白，未绘制；'
                       '请核听该时段是否有需要补充的发声。原字幕文件未修改。', file=sys.stderr)
                 continue
-        safe = text.replace("{", "（").replace("}", "）").replace("\n", r"\N")
+        # An event line ends at a line break, so a CR or LF becomes the ASS break. A NUL ends the text a reader of the file takes from
+        # the line, which loses the rest of the line and every line after it, the watermark included; it is dropped.
+        safe = (text.replace("{", "（").replace("}", "）")
+                .replace("\r\n", r"\N").replace("\r", r"\N").replace("\n", r"\N").replace("\x00", ""))
         position = (f'{{\\an5\\pos({design_width / 2:g},{round(design_height * visual["center_y_ratio"], 3)})\\q2}}'
                     if visual else '')
         events.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,{position}{safe}")
