@@ -16,7 +16,8 @@ import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody} from './html.mjs';
-import {RANGES,directory} from './views.mjs';
+import {directory} from './views.mjs';
+import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
@@ -55,7 +56,7 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS;
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -369,10 +370,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
- function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
-  const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
-  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
-   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
+ function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,values=null,code=200}={}){
+  const filter=filterOf(ctx,params),data=quotaData(ctx,params,{filter}),csrf=formToken(secret,ctx.viewer.session);
+  const open=params.get('open'),href=changes=>base+'/quota?'+new URLSearchParams({...filter.query(changes),...Object.hasOwn(changes,'open')?(changes.open?{open:changes.open}:{}):open?{open}:{}});
+  const bar=filterBar(filter,{action:base+'/quota',href,keep:[['open',open]]});
+  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values,bar})
+   :adminQuotaBody({base,csrf,...data,open,href,bar,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
   send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
@@ -419,23 +422,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
- function taskState(params,{tags,groups,allGroups}){
+ function taskState(ctx,params,{tags}){
   const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
   const view=['table','board','people'].includes(params.get('view'))?params.get('view'):'timeline';
   const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
-  const group=allGroups&&groups.has(params.get('group'))?params.get('group'):null;
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
   const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
-  return {view,sheet,group,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
-   link:{view:view==='timeline'?null:view,sheet,group,q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+  // 部门, 组 and 人 are the shared filter's (filters.mjs); links carry them like the page's own values.
+  const filter=filterOf(ctx,params);
+  return {view,sheet,filter,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
  }
  function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
-  const st=taskState(params,{tags,groups:place.groups,allGroups:rights.allGroups});
+  const st=taskState(ctx,params,{tags});
   if(form?.id&&form.id!=='new')st.open=form.id;
   if(form?.id==='new')st.new=true;
-  const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts});
+  const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts}).filter(row=>st.filter.coversTask(row.task));
   const tagCounts=new Map();
   for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
   // Script titles are part of the script library: a viewer the department gate keeps out of it gets none here.
@@ -718,13 +722,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
-    const body=()=>usageBody({base,...usageData(ctx,params),personHref});
+    const body=()=>{
+     const filter=filterOf(ctx,params,{range:'month'}),data=usageData(ctx,params,{filter});
+     const href=changes=>base+'/usage?'+new URLSearchParams({...filter.query(changes),kind:changes.kind??data.kind});
+     return usageBody({base,...data,personHref,href,bar:filterBar(filter,{action:base+'/usage',href,keep:[['kind',data.kind]]})});
+    };
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'usage',title:'用量',body:body()});return;
    }
    if(path==='/usage/person'){
     const data=personData(ctx,params);
-    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range=30d&account='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
+    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range='+encodeURIComponent(data.range)+'&person='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
    }
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
@@ -733,17 +741,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
     const body=parts=>{
-     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters;
-     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-      for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
-     return recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
-      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
+     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters,filter=data.filter;
+     const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
+      for(const key of ['kind','range','dept','group','person','department','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+     return recordsBody({base,totals:data.totals,filters,filter,
+      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
+      bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
     };
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
-   if(path==='/quota'){quotaPage(res,ctx,{open:params.get('open')});return;}
+   if(path==='/quota'){quotaPage(res,ctx,{params});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');

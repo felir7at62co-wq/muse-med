@@ -5,6 +5,7 @@
  */
 import {escape,number,tint,initial,seg,icon,ICONS} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
+import {filterBar,FILTER_KEYS} from '../filters.mjs';
 
 /** Extra classes for this page. */
 export const TASKS_CSS=`:root{--st1:#9db0ff;--st2:#7790f8;--st3:#5570e8;--st4:#3349b8}@media (prefers-color-scheme:dark){:root{--st1:#3b4fa8;--st2:#5169d6;--st3:#6e8bff;--st4:#a5b6ff}}
@@ -129,15 +130,15 @@ const pips=stage=>`<span class="pip s${stage.i}" role="img" aria-label="${escape
 
 /**
  * The task table page.
- * @param {object} data Everything the page shows: `base`, `csrf`, `state` (view and filters, see server.mjs),
- *   `rows` (visible tasks with `stage`, `facts` and permissions), `tags`, `groups` (lead → name), `people` (pickers),
+ * @param {object} data Everything the page shows: `base`, `csrf`, `state` (view and filters, see server.mjs; `state.filter` is
+ *   the shared people filter, filters.mjs), `rows` (visible tasks with `stage`, `facts` and permissions, already narrowed to the filter's people), `tags`, `groups` (lead → name), `people` (pickers),
  *   `nameOf`, `today`, `can` (create, tags), `log` (the record column), `quota` (per person, for 人手), `notice`, `form` (values to show again).
  * @returns {string} Page body.
  */
 export function tasksBody(data){
- const {base,state,rows,tags,groups,can,today}=data;
+ const {base,state,rows,tags,can,today}=data;
  const link=changes=>{const params=new URLSearchParams();for(const [key,value] of Object.entries({...state.link,...changes}))if(value!==null&&value!==undefined&&value!=='')params.set(key,String(value));const text=params.toString();return base+'/tasks'+(text?'?'+text:'');};
- const scoped=rows.filter(row=>(!state.sheet||row.task.sheet===state.sheet)&&(!state.group||row.task.group===state.group)&&(!state.q||[row.task.title,row.task.rename,row.task.novel].some(text=>text&&text.includes(state.q))));
+ const scoped=rows.filter(row=>(!state.sheet||row.task.sheet===state.sheet)&&(!state.q||[row.task.title,row.task.rename,row.task.novel].some(text=>text&&text.includes(state.q))));
  const late=row=>row.task.due&&row.task.due<today&&row.stage.i<4,soon=row=>row.task.due&&(row.task.due===today||row.task.due===addDays(today,1))&&row.stage.i<4;
  const shown=scoped.filter(row=>(state.stage===null||row.stage.i===state.stage)&&(state.alert!=='late'||late(row))&&(state.alert!=='soon'||soon(row)));
  const ctx={...data,link,late,soon};
@@ -147,7 +148,7 @@ export function tasksBody(data){
 <a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
  const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:state.sheet===tag.id,href:link({sheet:tag.id})}))],'分表')}
 ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria-label="管理分表" title="管理分表">${icon(GLYPH.pen)}</a>`:''}
-${can.allGroups&&groups.size?seg([{label:'全部组',on:!state.group,href:link({group:null})},...[...groups].map(([lead,name])=>({label:escape(name),on:state.group===lead,href:link({group:lead})}))],'组别'):''}
+${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}
 <form class="sf" method="get" action="${escape(base+'/tasks')}">${Object.entries(state.link).filter(([key,value])=>key!=='q'&&value!==null&&value!==undefined&&value!=='').map(([key,value])=>hidden(key,value)).join('')}<input type="search" name="q" value="${escape(state.q)}" placeholder="搜索" aria-label="搜索"></form></div>`;
  const creating=state.new&&can.create?newDialog(ctx):'';
  const body=`${creating}${flowStrip(scoped,ctx)}${filters}${view}`;

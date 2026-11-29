@@ -3,8 +3,8 @@ import {dayStart} from './export.mjs';
 
 /** Milliseconds in one day. */
 export const DAY=86_400_000;
-/** Ranges of the generation records. */
-export const RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
+/** The time ranges every page with time offers, in one switch (filters.mjs); each page keeps its own default. */
+export const RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'},{id:'month',label:'本月'},{id:'last',label:'上月'}];
 /** Ranges of the spend totals. */
 export const SPEND_RANGES=[{id:'month',label:'本月'},{id:'last',label:'上月'},{id:'7d',label:'7 天'},{id:'30d',label:'30 天'}];
 
@@ -18,6 +18,14 @@ export function rangeOf(id,now){
  const today=dayStart(now);
  return {from:id==='7d'?today-6*DAY:id==='30d'?today-29*DAY:today,to:now+1};
 }
+
+/**
+ * Start and end of any range of `RANGES`: today, 7 or 30 whole days, this month or last month (Asia/Shanghai).
+ * @param {string} id Range id; anything unknown means today.
+ * @param {number} now Current time in epoch milliseconds.
+ * @returns {{from:number,to:number}} Half-open range.
+ */
+export const spanOf=(id,now)=>id==='month'||id==='last'?spendRangeOf(id,now):rangeOf(id,now);
 
 function monthStart(ms,offset=0){
  const local=new Date(ms+8*3_600_000);
@@ -39,13 +47,14 @@ export function spendRangeOf(id,now){
 const text=(value,max=200)=>typeof value==='string'&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value)?value:'';
 
 /**
- * Validated generation-record filters from query parameters; invalid values are dropped.
+ * Validated generation-record filters of the page's own, from query parameters; invalid values are dropped. Range and
+ * people are the shared filter's (filters.mjs).
  * @param {URLSearchParams} params Query parameters.
- * @returns {object} Kind (language, image or video), range, department, account, provider, model, status and keyset cursor.
+ * @returns {object} Kind (language, image or video), provider, model, status and keyset cursor.
  */
 export function filtersOf(params){
  const before=/^(\d{1,15})\.(.{1,200})$/.exec(params.get('before')??'');
- return {kind:['image','video'].includes(params.get('kind'))?params.get('kind'):'language',range:RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'today',department:text(params.get('department')),account:text(params.get('account')),
+ return {kind:['image','video'].includes(params.get('kind'))?params.get('kind'):'language',
   provider:text(params.get('provider')),model:text(params.get('model')),status:['failed','completed','active','interrupted'].includes(params.get('status'))?params.get('status'):'',
   before:before?{startedAt:Number(before[1]),id:before[2]}:null};
 }
