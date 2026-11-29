@@ -78,6 +78,10 @@ const relayed = source => viaOf(source) !== undefined
 const otherApp = source => typeof source?.rpcId === 'string' && !typedInMuse(source) && !relayed(source)
   && !source.rpcId.startsWith('station:')
 
+// A data station's notice: nobody asks anything with it, and it carries no permission of its own. A turn holding one may
+// read what this account may read and never change anything.
+const notice = source => source?.kind === 'user' && typeof source?.rpcId === 'string' && source.rpcId.startsWith('station:')
+
 // The chat a Bot message came from when it is not this account's own: a Bot relaying what a chat app said, or one whose
 // own chat a chat app reaches. A message naming no sender Bot is judged the same way, because nothing says where it came
 // from. `undefined` means the sending chat is this account's own.
@@ -97,10 +101,11 @@ const insideAccount = (rt, source) => source?.kind === 'schedule'
  * Which turn this is, for tools whose answer depends on who asked.
  *
  * `owner`: the person typed it here in Muse. `account`: this account's own Bots and schedules, which stay inside the
- * account. `chat`: a chat app's turn — DS Bot's own connections, another app's messages in this Session, or a Bot whose
- * chat a chat app reaches — which may read what the account may read but never change anything, because someone other
- * than the owner is on the other end. `elsewhere`: another person using this Muse, a message from no one this Muse can
- * name, or a turn no message asked for. A turn answering a question card is decided by the message that asked it.
+ * account. `chat`: a chat app's turn — DS Bot's own connections, another app's messages in this Session, a data station's
+ * notice, or a Bot whose chat a chat app reaches — which may read what the account may read but never change anything,
+ * because someone other than the owner is on the other end. `elsewhere`: another person using this Muse, a message from
+ * no one this Muse can name, or a turn no message asked for. A turn answering a question card is decided by the message
+ * that asked it.
  *
  * Every asking message in the turn decides: one that came from elsewhere makes the whole turn `elsewhere`, one from a
  * chat app makes it `chat`, however the others arrived.
@@ -119,15 +124,17 @@ export function whoAsked(rt, exec) {
   if (sources.some(source => isElsewhere(source) || source?.kind === SOURCE_KIND && botChat(rt, source) === 'unnamed')) {
     return 'elsewhere'
   }
-  // A chat app, whatever route it came by: DS Bot's own connection, another app's message, or a Bot whose chat it reaches.
-  if (shared || sources.some(source => relayed(source) || otherApp(source)
+  // A chat app, whatever route it came by: DS Bot's own connection, another app's message, a data station's notice, or a
+  // Bot whose chat it reaches.
+  if (shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
     || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
   return askedBy(messages, source => insideAccount(rt, source)) ? 'account' : 'elsewhere'
 }
 
-// A message another person wrote here, or one nothing names the writer of. A station notice asks nothing.
+// A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not
+// one of them: it only makes the turn read-only, like a chat app's.
 const isElsewhere = source => source?.principal !== undefined
-  || source?.kind === 'user' && !typedInMuse(source) && !relayed(source) && !otherApp(source)
+  || source?.kind === 'user' && !typedInMuse(source) && !relayed(source) && !otherApp(source) && !notice(source)
 
 // The messages of this turn that ask (the same ones `askedBy` weighs): everything from the last answer that made no tool
 // call, except the answers to question cards, which belong to the message before them.

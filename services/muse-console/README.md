@@ -62,7 +62,7 @@ A release does not ship this file: the console's release script leaves out `muse
 
 Three rules guard against the feedback text talking the processor into something:
 
-- Files it reads and writes stay inside the handover folder (`--inbox`, or `$MUSE_FEEDBACK_INBOX`): decisions files, results, reply files and attachments alike. A path elsewhere is refused, and the sign-in file or anything under `~/.muse` is refused even when the folder holds it.
+- Files it reads and writes stay inside the handover folder `$MUSE_FEEDBACK_INBOX` names: decisions files, results, reply files and attachments alike. `--inbox` may only name that same folder, and a path is resolved before use, so a symbolic link or `..` that leaves the folder is refused; the sign-in file and anything under `~/.muse` are refused too.
 - The origin is the one written in the sign-in, and it must be https; the command takes no option that moves it.
 - A body that would go out carrying the sign-in token is not sent at all.
 

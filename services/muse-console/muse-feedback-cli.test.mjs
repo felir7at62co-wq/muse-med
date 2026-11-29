@@ -6,8 +6,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {invoke} from './muse-feedback-cli.mjs';
 
@@ -52,8 +53,12 @@ function stub({entries=entry(),fail}={}){
 }
 
 const noSleep=async()=>{};
-/** A fresh folder for one test. */
-const dirOf=()=>mkdtemp(join(tmpdir(),'muse-feedback-cli-'));
+/** A fresh folder for one test: the handover folder the person configured, as the command reads it. */
+const dirOf=async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'muse-feedback-cli-'));
+  process.env.MUSE_FEEDBACK_INBOX=dir;
+  return dir;
+};
 
 test('every command works against one saved sign-in and never prints the token',async()=>{
   const dir=await dirOf();
@@ -257,6 +262,60 @@ test('a reply file outside the handover folder is refused, including the saved s
     }
     assert.equal(s.calls.length, 0)
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the handover folder is the one the person configured: --inbox may only repeat it', async () => {
+  const dir = await dirOf()
+  const other = await mkdtemp(join(tmpdir(), 'muse-feedback-other-'))
+  try {
+    const file = await session(dir)
+    const s = stub()
+    // A folder of the caller's choosing is refused: the boundary is the configured folder, not whatever the caller names.
+    const moved = await invoke(['reply', ID, '--revision', '3', '--reply-file', 'reply.txt', '--session', file, '--inbox', other, '--pace', '0'],
+      { fetch: s.fetch, sleep: noSleep })
+    assert.equal(moved.code, 2)
+    assert.match(moved.value.message, new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), moved.value.message)
+    // Without a configured folder there is nothing to compare against, so a file option is refused rather than guessed at.
+    delete process.env.MUSE_FEEDBACK_INBOX
+    const unnamed = await invoke(['reply', ID, '--revision', '3', '--reply-file', 'reply.txt', '--session', file, '--inbox', dir, '--pace', '0'],
+      { fetch: s.fetch, sleep: noSleep })
+    assert.equal(unnamed.code, 2)
+    assert.match(unnamed.value.message, /MUSE_FEEDBACK_INBOX/u)
+    assert.equal(s.calls.length, 0)
+  } finally {
+    process.env.MUSE_FEEDBACK_INBOX = dir
+    await rm(other, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a symbolic link or a .. out of the handover folder is refused, however local the name looks', async () => {
+  const dir = await dirOf()
+  const outside = await mkdtemp(join(tmpdir(), 'muse-feedback-outside-'))
+  try {
+    const file = await session(dir)
+    const s = stub()
+    await writeFile(join(outside, 'secret.txt'), `${TOKEN}\n`)
+    await symlink(join(outside, 'secret.txt'), join(dir, 'link.txt'))
+    await symlink(outside, join(dir, 'sub'))
+    await writeFile(join(dir, 'decisions-f101.json'), JSON.stringify({ batch: 'f101', items: [{ id: ID, revision: 3, status: 'resolved', reply: '甲' }] }))
+    const attempts = [
+      ['reply', ID, '--revision', '3', '--reply-file', 'link.txt'],
+      ['apply', '--decisions', 'decisions-f101.json', '--results', 'sub/results.json'],
+      ['apply', '--decisions', 'decisions-f101.json', '--results', 'sub/nested/results.json'],
+      ['apply', '--decisions', join('..', 'decisions-f101.json')],
+      ['attachment', ID, '0', '--out', join(homedir(), '.muse', 'x.png')],
+      ['attachment', ID, '0', '--out', join('..', 'x.png')],
+    ]
+    for (const argv of attempts) {
+      const answer = await invoke([...argv, '--session', file, '--inbox', dir, '--pace', '0'], { fetch: s.fetch, sleep: noSleep })
+      assert.equal(answer.code, 2, argv.join(' '))
+    }
+    assert.equal(s.calls.length, 0)
+  } finally {
+    await rm(outside, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('a reply the console would send back carrying the sign-in never leaves this computer', async () => {

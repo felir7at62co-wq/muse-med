@@ -12,9 +12,13 @@
  * Only the inbox is reachable: list, get, attachment, update (status with a reply), reply (a reply alone), archive and
  * restore, and `apply` for a decisions file. Nothing deletes an entry.
  *
+ * Files are exchanged only in the handover folder the person configured (`$MUSE_FEEDBACK_INBOX`); `--inbox` may only name
+ * that folder, and a path is refused unless its real location stays inside it, so a symbolic link or `..` cannot move the
+ * boundary. The command never reads the sign-in as a handover file.
+ *
  * Usage: node muse-feedback-cli.mjs <command> [options] --help for the whole list.
  */
-import {readFile, writeFile, rename, mkdir} from 'node:fs/promises';
+import {readFile, writeFile, rename, mkdir, lstat, realpath} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, resolve, sep} from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -42,8 +46,8 @@ const USAGE=`muse-feedback — 意见箱命令（跑在主人这台电脑上，�
   apply --decisions <清单.json> [--results <结果.json>] [--dry-run] [--pace 毫秒]
 
 公共选项：--session <登录文件>  默认 ~/.muse/muse-account/session.json，或 $MUSE_SESSION_FILE
-          --inbox <交接文件夹>    处理员和 Muse 交换文件的那一个文件夹；读写文件都要在里面，
-                                  默认 $MUSE_FEEDBACK_INBOX。主站地址只认登录文件里那个，命令不接受换地址。
+          --inbox <交接文件夹>    --inbox 只能指到 $MUSE_FEEDBACK_INBOX 那个文件夹；读写文件都必须在它的真实
+                                  路径里（软链接、.. 绕出去一律拒绝）。主站地址只认登录文件里那个，命令不接受换地址。
 不能用这条命令提交意见、删意见、导出全部；那些不在这一份权限里。
 
 退出码：0 成功；1 服务器拒绝（看回包的 code）；2 参数或文件不对；3 连不上或超时`;
@@ -226,7 +230,7 @@ function idAndRevision(id,revision){
  */
 async function replyOf(options,inbox,sessionFile){
   const text=typeof options.reply==='string'?options.reply
-    :typeof options['reply-file']==='string'?await readFile(inFile(inbox,options['reply-file'],'--reply-file',{sessionFile}),'utf8')
+    :typeof options['reply-file']==='string'?await readFile(await inFile(inbox,options['reply-file'],'--reply-file',{sessionFile}),'utf8')
       .catch(error=>{throw error instanceof CommandError?error:new CommandError(2,'读不到 --reply-file 那份文件。');}):undefined;
   if(text===undefined)throw new CommandError(2,'要写回复：--reply 或 --reply-file。只改状态时状态要给。');
   const value=text.trim();
@@ -239,23 +243,62 @@ async function replyOf(options,inbox,sessionFile){
 const defaultInbox=()=>process.env.MUSE_FEEDBACK_INBOX;
 
 /**
+ * The handover folder the person configured, as its real path. `--inbox` may only name it: the boundary is the configured
+ * folder, so a caller cannot move it by handing in another one.
+ * @param {string|undefined} option `--inbox`, when the caller gave one.
+ * @returns {Promise<string>} The folder's real path.
+ */
+async function handover(option){
+ const configured=defaultInbox();
+ if(typeof configured!=='string'||!configured)throw new CommandError(2,'交接文件夹由 $MUSE_FEEDBACK_INBOX 指定：主人先设好它，文件只在这个文件夹里交换。');
+ let folder;
+ try{folder=await realpath(configured);}
+ catch{throw new CommandError(2,`交接文件夹 $MUSE_FEEDBACK_INBOX 指向的 ${configured} 不存在。`);}
+ if(option!==undefined){
+  const named=await realpath(resolve(option)).catch(()=>null);
+  if(named!==folder)throw new CommandError(2,`--inbox 只能指到交接文件夹 ${folder}；文件就放在那里。`);
+ }
+ return folder;
+}
+
+/**
  * One path inside the handover folder, or a refusal. The command reads and writes only files the person and Muse put
- * there: a path elsewhere (`~/.muse`, a home folder, a temporary file) is refused, so nothing this command reads can be a
- * sign-in, and nothing it writes can land where another program would run it.
+ * there: the path is resolved first, so a symbolic link or `..` that leaves the folder is refused, as are the sign-in
+ * file and `~/.muse`. The check is made once per path; it keeps an honest caller inside the folder rather than
+ * sandboxing a process that already holds it.
  * @param {string|undefined} inbox Handover folder from `--inbox` or the environment.
  * @param {unknown} value Path the argument names.
  * @param {string} what The option, for the refusal.
- * @returns {string} The resolved path.
+ * @param {{sessionFile?:string}} [where] The sign-in file this run reads, never a handover file.
+ * @returns {Promise<string>} The path to read or write.
  */
-function inFile(inbox,value,what,{sessionFile}={}){
-  if(typeof inbox!=='string'||!inbox)throw new CommandError(2,`要用文件就写 --inbox <交接文件夹>，或设 $MUSE_FEEDBACK_INBOX。${what} 只在这个文件夹里。`);
-  if(typeof value!=='string'||!value)throw new CommandError(2,`${what} 后面要跟一个文件名。`);
-  const folder=resolve(inbox),target=resolve(folder,value);
-  if(target!==folder&&!target.startsWith(folder+sep))throw new CommandError(2,`${what} 只许用交接文件夹里的文件。`);
-  // A sign-in file is never a handover file, even when someone points the folder at the folder that holds it.
-  if(sessionFile!==undefined&&target===resolve(sessionFile))throw new CommandError(2,`${what} 不能是登录文件。`);
-  if(target.split(sep).includes('.muse'))throw new CommandError(2,`${what} 不能是 ~/.muse 里的文件。`);
-  return target;
+async function inFile(inbox,value,what,{sessionFile}={}){
+ const folder=await handover(inbox);
+ if(typeof value!=='string'||!value)throw new CommandError(2,`${what} 后面要跟一个文件名。`);
+ const target=resolve(folder,value);
+ // Where the path really lands decides it: an absolute path that reaches the same folder through a link is fine, one that
+ // leaves it is not. The deepest part that exists is resolved; the rest is created inside it afterwards.
+ let existing=target;
+ for(;;){
+  const info=await lstat(existing).catch(()=>null);
+  if(info!==null){
+   if(info.isSymbolicLink())throw new CommandError(2,`${what} 不能是符号链接。`);
+   const real=await realpath(existing).catch(()=>null);
+   if(real===null||(real!==folder&&!real.startsWith(folder+sep)))throw new CommandError(2,`${what} 解析后不在交接文件夹里。`);
+   break;
+  }
+  const parent=dirname(existing);
+  if(parent===existing)throw new CommandError(2,`${what} 不在交接文件夹里。`);
+  existing=parent;
+ }
+ // A sign-in file is never a handover file, even when someone points the folder at the folder that holds it.
+ if(sessionFile!==undefined){
+  const signIn=await realpath(sessionFile).catch(()=>resolve(sessionFile));
+  const real=await realpath(target).catch(()=>target);
+  if(real===signIn)throw new CommandError(2,`${what} 不能是登录文件。`);
+ }
+ if(target.split(sep).includes('.muse'))throw new CommandError(2,`${what} 不能是 ~/.muse 里的文件。`);
+ return target;
 }
 
 /** Write a JSON file by renaming a complete temporary file, so a reader never sees half of it. */
@@ -304,7 +347,7 @@ export async function run(argv,seams={}){
       const [id,index]=positional;
       const out=options.out;
       if(typeof id!=='string'||!FEEDBACK_ID.test(id))throw new CommandError(2,'用法：attachment <id> <0-2> --out <文件>');
-      const target=inFile(inbox,out,'--out',{sessionFile});
+      const target=await inFile(inbox,out,'--out',{sessionFile});
       const number=Number(index);
       if(![0,1,2].includes(number))throw new CommandError(2,'附件序号是 0、1、2。');
       const found=await client.attachment(id,number);
@@ -365,12 +408,12 @@ const DECISIONS=value=>{
  * @returns {Promise<{code:number,value:object}>} Exit code and a summary.
  */
 async function apply({options,client,inbox,sessionFile}){
-  const file=inFile(inbox,options.decisions,'--decisions',{sessionFile});
+  const file=await inFile(inbox,options.decisions,'--decisions',{sessionFile});
   let parsed;
   try{parsed=DECISIONS(JSON.parse(await readFile(file,'utf8')));}
   catch(error){throw error instanceof CommandError?error:new CommandError(2,'读不到或看不懂这份清单。');}
   const results=options.results===undefined?join(dirname(file),`results-${parsed.batch}.json`)
-    :inFile(inbox,options.results,'--results',{sessionFile});
+    :await inFile(inbox,options.results,'--results',{sessionFile});
   const report={version:1,batch:parsed.batch,at:new Date().toISOString(),source:resolve(file),items:[]};
   const dry=options['dry-run']===true;
   const counts={done:0,already:0,conflict:0,forbidden:0,not_found:0,invalid:0,unknown:0};

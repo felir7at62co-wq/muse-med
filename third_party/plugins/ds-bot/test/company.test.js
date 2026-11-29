@@ -116,7 +116,8 @@ test('who asked is decided from each message\'s own source, not from who runs th
   // Another person using this Muse, and a message nothing names the writer of.
   assert.equal(ask({ rpcId: UUID, principal: { kind: 'member', id: 'u2' } }), 'elsewhere')
   assert.equal(ask({}), 'elsewhere')
-  assert.equal(ask({ rpcId: 'station:data' }), 'elsewhere')
+  // A data station's notice asks nothing: a turn holding one may read and never changes anything.
+  assert.equal(ask({ rpcId: 'station:data' }), 'chat')
   // A message that looks like the owner's own, in a chat a chat app reaches.
   assert.equal(ask(typed, { id: 'reached' }), 'chat')
   assert.equal(ask({ kind: 'user', rpcId: 'im:feishu:1' }), 'chat')
@@ -135,6 +136,7 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'schedule' }]), 'elsewhere')
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', principal: { kind: 'member', id: 'u2' } }]), 'elsewhere')
   assert.equal(turn([{ kind: 'schedule' }, { kind: 'user', rpcId: 'feishu-1' }]), 'chat')
+  assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', rpcId: 'station:data' }]), 'chat')
   assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
 })
 
