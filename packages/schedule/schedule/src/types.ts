@@ -472,7 +472,27 @@ export type ScheduleCatalogEntry = ScheduleRecord & {
   readonly deliveryFloorEndsAt?: string
   /** Most recent durably acknowledged inbox delivery, when available. */
   readonly lastDelivery?: ScheduleDeliveryReceipt
+  /**
+   * A due timed delivery its target Session keeps back through `holdDelivery()`: the reason it gave and when the hold
+   * began. The occurrence stays due and is delivered once the target admits it.
+   */
+  readonly deliveryHeld?: ScheduleHeldDelivery
 }
+
+/**
+ * Why a target Session cannot take a reminder now, or undefined when it can. The runtime asks before it resolves
+ * or activates the target, so a check reads only state its provider already holds.
+ */
+export type ScheduleHoldCheck = (sessionId: SessionId) => string | undefined
+
+/** A due delivery the runtime keeps back: the reason its target gave and when it was first held. */
+export interface ScheduleHeldDelivery {
+  /** Reason the target Session gave, shown to users and models. */
+  readonly reason: string
+  /** Canonical UTC time the delivery was first held for this reason. */
+  readonly since: string
+}
+
 
 /** Host task creation request. */
 export interface ScheduleCreateRequest {

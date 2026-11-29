@@ -3588,6 +3588,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads and management writes never activate a Session, and only delivery creates or resumes one.\n\n`sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.',
     methods: [
       {
+        signature: 'holdDelivery(check: ScheduleHoldCheck): () => void',
+        description: 'Keep timed reminders back from Sessions that cannot take one now, such as a Session waiting for the user to answer a question. A held reminder keeps its occurrence, shows `deliveryHeld` in the catalog, and is delivered once every check admits its target: at the next recheck, or as soon as the provider calls recheckHeld. Run-now deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.',
+        parameters: [{ name: 'check', description: 'Returns why the target Session cannot take a reminder now, or undefined when it can; it must read only state the provider already holds, and a check that throws admits the reminder.' }],
+        returns: 'Disposer that removes the check and rechecks held reminders.',
+      },
+      {
+        signature: 'recheckHeld(): void',
+        description: 'Recheck held reminders now, after a hold provider\'s state changed (for example the question was answered).',
+        parameters: [],
+      },
+      {
         signature: '@Remote(\'deliveryLimits\') deliveryLimits(): { readonly newSessionIntervalSeconds: number }',
         description: 'Read effective delivery limits without loading or activating a task.',
         parameters: [],
@@ -10479,7 +10490,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCatalogEntry',
-    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
+    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n    readonly deliveryHeld?: ScheduleHeldDelivery;\n};',
   },
   {
     name: 'ScheduleConflictResult',
@@ -10532,6 +10543,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleExecutionPendingResult',
     declaration: 'export interface ScheduleExecutionPendingResult {\n    readonly id: ScheduleId;\n    readonly code: \'schedule_execution_pending\';\n}',
+  },
+  {
+    name: 'ScheduleHeldDelivery',
+    declaration: 'export interface ScheduleHeldDelivery {\n    readonly reason: string;\n    readonly since: string;\n}',
+  },
+  {
+    name: 'ScheduleHoldCheck',
+    declaration: 'export type ScheduleHoldCheck = (sessionId: SessionId) => string | undefined;',
   },
   {
     name: 'ScheduleId',

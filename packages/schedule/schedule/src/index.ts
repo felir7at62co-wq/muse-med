@@ -21,7 +21,7 @@ import {
 import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
   ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
-  ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
+  ScheduleHoldCheck, ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
 export type * from './client.ts'
@@ -93,6 +93,11 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /**
+   * Wait, in seconds, before a timed reminder that a delivery hold keeps back checks its target again; omission
+   * defaults to 60. A hold provider that releases sooner asks for a recheck itself.
+   */
+  heldRecheckSeconds?: number
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -103,6 +108,9 @@ const DEFAULT_DELIVERY_HISTORY_RECORDS = 200
 
 /** Spacing between Session-creating deliveries of one task applied when the deployment states none. */
 const DEFAULT_NEW_SESSION_INTERVAL_SECONDS = 60
+
+/** Recheck wait of a held reminder applied when the deployment states none. */
+const DEFAULT_HELD_RECHECK_SECONDS = 60
 
 /** Page size of a task list request that states none. */
 export const DEFAULT_LIST_LIMIT = 100
@@ -228,6 +236,7 @@ export class ScheduleService extends TypertRemoteService {
     deliveryHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_DELIVERY_HISTORY_RECORDS),
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
+    heldRecheckSeconds: z.number().step(1).min(1).max(86_400).default(DEFAULT_HELD_RECHECK_SECONDS),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
@@ -238,6 +247,7 @@ export class ScheduleService extends TypertRemoteService {
   private notifications: Promise<void> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
+  private readonly holds = new Set<ScheduleHoldCheck>()
   private stopping = false
 
   /**
@@ -264,6 +274,7 @@ export class ScheduleService extends TypertRemoteService {
         records: config.deliveryHistoryRecords ?? DEFAULT_DELIVERY_HISTORY_RECORDS,
       },
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
+      heldRecheckMs: (config.heldRecheckSeconds ?? DEFAULT_HELD_RECHECK_SECONDS) * 1_000,
     }
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
@@ -312,6 +323,13 @@ export class ScheduleService extends TypertRemoteService {
         (sessionId) => {
           if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
           return this.resolveWebAgent(sessionId)
+        },
+        (sessionId) => {
+          for (const hold of this.holds) {
+            const reason = hold(sessionId)
+            if (reason !== undefined) return reason
+          }
+          return undefined
         })
       this.runtime.requestDrive()
       return cleanup
@@ -343,6 +361,28 @@ export class ScheduleService extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     await this.initialized
+  }
+
+  /**
+   * Keep timed reminders back from Sessions that cannot take one now, such as a Session waiting for the user to answer
+   * a question. A held reminder keeps its occurrence, shows `deliveryHeld` in the catalog, and is delivered once every
+   * check admits its target: at the next recheck, or as soon as the provider calls {@link recheckHeld}. Run-now
+   * deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.
+   * @param check - Returns why the target Session cannot take a reminder now, or undefined when it can; it must read
+   * only state the provider already holds, and a check that throws admits the reminder.
+   * @returns Disposer that removes the check and rechecks held reminders.
+   */
+  holdDelivery(check: ScheduleHoldCheck): () => void {
+    this.holds.add(check)
+    return () => {
+      this.holds.delete(check)
+      this.recheckHeld()
+    }
+  }
+
+  /** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
+  recheckHeld(): void {
+    if (!this.stopping) this.runtime?.requestDrive()
   }
 
   /** Read effective delivery limits without loading or activating a task.
@@ -686,6 +726,7 @@ export class ScheduleService extends TypertRemoteService {
 
   private entry(task: ScheduleTask): ScheduleCatalogEntry {
     const floorEnd = this.runtime?.deliveryFloorEnd(task)
+    const held = this.runtime?.heldDelivery(task.record.id)
     return {
       ...task.record,
       target: task.target,
@@ -695,6 +736,7 @@ export class ScheduleService extends TypertRemoteService {
       ...(task.updatedAt === undefined ? {} : { updatedAt: task.updatedAt }),
       ...(this.runtime?.isExecutionActive(task.record.id) === true ? { executionActive: true as const } : {}),
       ...(floorEnd === undefined ? {} : { deliveryFloorEndsAt: new Date(floorEnd).toISOString() }),
+      ...(held === undefined ? {} : { deliveryHeld: { ...held } }),
       ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
     }
   }

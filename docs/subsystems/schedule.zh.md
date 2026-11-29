@@ -128,6 +128,8 @@ Remote 路由提供 `create`、`list`、`catalog`、`view`、`history`、`edit`�
 
 定时与手动投递均遵守单任务 60 秒最小间隔。`newSessionIntervalSeconds` 可为 `new` 目标提高间隔，最多一周。已存后继时点保持间隔时，下界从上次发生时点计算；否则从上次确认计算，因此投递延迟不会移动规则锚点。读取仅在适用时暴露 `executionActive` 和 `deliveryFloorEndsAt`。
 
+通过 `holdDelivery()` 注册的投递暂缓会在目标 Session 暂时不能接收提醒时（例如 Bot 对话正在等用户回答卡片）把定时提醒压后。不会丢失任何提醒：任务保留其触发时刻和回执，读取结果用 `deliveryHeld` 给出原因和开始时间；提供方调用 `recheckHeld()`、清理暂缓，或等满 `heldRecheckSeconds` 后，提醒照常发出。跨过多个触发时刻的循环任务只投递最近一次，与宿主停机后相同。立即运行和 `new` 目标不会被暂缓。
+
 Session 收件箱持久化先于任务回执写入，因此两份存储之间崩溃可能重复投递。Host 必须运行。指向某 Session 的活动任务会参与其归档准入；归档停止操作会删除这些活动任务。
 
 管理变更提交后，Schedule 向除操作者之外的每个已加载相关 Agent 排队发送尽力而为的通知。通知加入下一模型步骤，不开启新轮次；其 Session I/O 不占用管理／投递队列。每次投递新建的 Session 不会累积到相关元数据中。
@@ -154,6 +156,20 @@ Shared management service; reads and management writes never activate a Session,
 `sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.
 
 ```ts cordis-catalog
+/**
+ * Keep timed reminders back from Sessions that cannot take one now, such as a Session waiting for the user to answer
+ * a question. A held reminder keeps its occurrence, shows `deliveryHeld` in the catalog, and is delivered once every
+ * check admits its target: at the next recheck, or as soon as the provider calls {@link recheckHeld}. Run-now
+ * deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.
+ * @param check - Returns why the target Session cannot take a reminder now, or undefined when it can; it must read
+ * only state the provider already holds, and a check that throws admits the reminder.
+ * @returns Disposer that removes the check and rechecks held reminders.
+ */
+holdDelivery(check: ScheduleHoldCheck): () => void
+
+/** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
+recheckHeld(): void
+
 /** Read effective delivery limits without loading or activating a task.
  * @returns The configured minimum spacing between deliveries that each create a Session, in seconds.
  */

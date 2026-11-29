@@ -31,7 +31,13 @@ const TEAM = {
 async function start({ catalog = [], sessions = [] } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-f002-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify(TEAM))
-  const schedule = { catalog: async () => catalog, list: async () => [], create: async () => ({}), delete: async () => {}, edit: async () => ({}) }
+  const holds = []
+  const rechecks = []
+  const schedule = {
+    catalog: async () => catalog, list: async () => [], create: async () => ({}), delete: async () => {}, edit: async () => ({}),
+    holdDelivery(check) { holds.push(check); return () => holds.splice(holds.indexOf(check), 1) },
+    recheckHeld() { rechecks.push(Date.now()) },
+  }
   const ctx = fakeContext({ services: { schedule } })
   let created = 0
   Object.assign(ctx, {
@@ -52,7 +58,7 @@ async function start({ catalog = [], sessions = [] } = {}) {
     await ctx.dispose()
     rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   }
-  return { rt, tool, run, stop }
+  return { rt, tool, run, stop, holds, rechecks }
 }
 
 test('ask_user takes options as label strings or as { label, description } objects', async (t) => {
@@ -122,4 +128,20 @@ test('withdraw_card closes the Bot\'s own unanswered card, which then no longer 
   assert.equal(rt.state.closedCards.writer[callId], 'dismissed')
   assert.deepEqual(rt.userWaitsOf('writer'), [])
   assert.equal(await run('withdraw_card', {}, 'writer'), 'You have no unanswered card to take back.')
+})
+
+// Feedback 92baeb01: a timed reminder waits while the Bot's chat waits for the user to answer a card.
+test('a chat with an unanswered card holds its timed reminders, and closing the card rechecks them', async (t) => {
+  const { run, stop, holds, rechecks } = await start()
+  t.after(stop)
+  assert.equal(holds.length, 1)
+  const held = sessionId => holds[0](sessionId)
+  assert.equal(held('writer'), undefined)
+  await run('ask_user', { question: 'Next?', options: ['Write', 'Revise'] }, 'writer')
+  assert.equal(held('writer'), 'waiting for the user to answer a question card')
+  assert.equal(held('chief'), undefined)
+  const before = rechecks.length
+  await run('withdraw_card', {}, 'writer')
+  assert.equal(held('writer'), undefined)
+  assert.equal(rechecks.length, before + 1)
 })

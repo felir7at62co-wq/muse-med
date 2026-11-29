@@ -128,6 +128,8 @@ One Host timer drives active tasks. Runtime and management writes share one FIFO
 
 Timed and manual deliveries obey a per-task minimum interval of 60 seconds. `newSessionIntervalSeconds` can raise it for `new` targets, up to one week. The floor uses the last occurrence when the saved successor preserves the interval, otherwise the last acknowledgment, so delivery latency does not move the rule's anchor. Reads expose `executionActive` and `deliveryFloorEndsAt` only while applicable.
 
+A delivery hold registered through `holdDelivery()` keeps a timed reminder back while its target Session cannot take one, such as a Bot chat waiting for the user to answer a card. Nothing is dropped: the task keeps its occurrence and receipt, reads expose `deliveryHeld` with the reason and start, and the reminder goes out once the provider calls `recheckHeld()`, disposes the hold, or the `heldRecheckSeconds` wait passes. A recurring task held across several occurrences delivers the latest one, as after downtime. Run-now and `new` targets are never held.
+
 Session inbox persistence precedes the task receipt write, so a crash between stores can repeat a delivery. The Host must be running. An active task targeting a Session contributes archive-admission activity; an archive stop deletes those active tasks.
 
 After a committed management change, Schedule queues a best-effort notice to each involved loaded Agent except the actor. Notices join the next model step without opening a turn, and their Session I/O does not hold the management/delivery queue. New-per-delivery Sessions are not accumulated in involvement metadata.
@@ -154,6 +156,20 @@ Shared management service; reads and management writes never activate a Session,
 `sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.
 
 ```ts cordis-catalog
+/**
+ * Keep timed reminders back from Sessions that cannot take one now, such as a Session waiting for the user to answer
+ * a question. A held reminder keeps its occurrence, shows `deliveryHeld` in the catalog, and is delivered once every
+ * check admits its target: at the next recheck, or as soon as the provider calls {@link recheckHeld}. Run-now
+ * deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.
+ * @param check - Returns why the target Session cannot take a reminder now, or undefined when it can; it must read
+ * only state the provider already holds, and a check that throws admits the reminder.
+ * @returns Disposer that removes the check and rechecks held reminders.
+ */
+holdDelivery(check: ScheduleHoldCheck): () => void
+
+/** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
+recheckHeld(): void
+
 /** Read effective delivery limits without loading or activating a task.
  * @returns The configured minimum spacing between deliveries that each create a Session, in seconds.
  */

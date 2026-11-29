@@ -22,7 +22,9 @@ import {
 import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
 import type { ScheduleTask } from './storage.ts'
-import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec } from './types.ts'
+import type {
+  DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleHeldDelivery, ScheduleHoldCheck, ScheduleId, ScheduleSessionCreateSpec,
+} from './types.ts'
 
 /** Largest delay Node timers represent without clamping. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -36,7 +38,10 @@ export interface ScheduleRuntimeLimits {
   readonly retention: DeliveryRetentionBounds
   /** Delivery floor interval of one task whose every delivery creates a Session. */
   readonly newSessionIntervalMs: number
+  /** Wait before a held delivery checks its target again when no hold provider asked for a recheck sooner. */
+  readonly heldRecheckMs: number
 }
+
 
 /** Target Session of one delivery and its live Agent. */
 interface DeliveryTarget {
@@ -68,6 +73,7 @@ export class ScheduleRuntime {
   private timer: ReturnType<typeof setTimeout> | undefined
   private running: Promise<void> | undefined
   private readonly executing = new Set<ScheduleId>()
+  private readonly held = new Map<ScheduleId, ScheduleHeldDelivery>()
   private stopping = false
   private requested = false
 
@@ -79,6 +85,8 @@ export class ScheduleRuntime {
    * @param changed - Publish a change that has no task write, such as an execution reaching whole-agent idle.
    * @param limits - Resolved retention and new-Session admission limits.
    * @param resolveAgent - Host fallback after embedding activation handlers delegate.
+   * @param holdOf - Reason a target Session cannot take a timed reminder now; a held reminder keeps its occurrence and
+   * is delivered once the check admits it.
    */
   constructor(
     private readonly ctx: Context,
@@ -88,6 +96,7 @@ export class ScheduleRuntime {
     private readonly changed: () => void,
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
+    private readonly holdOf: ScheduleHoldCheck = () => undefined,
   ) {}
 
   /**
@@ -179,6 +188,15 @@ export class ScheduleRuntime {
   }
 
   /**
+   * The due delivery of this task that its target Session keeps back, if any.
+   * @param id - Task identity.
+   * @returns The hold reason and its start while the task waits for its target to admit the reminder.
+   */
+  heldDelivery(id: ScheduleId): ScheduleHeldDelivery | undefined {
+    return this.held.get(id)
+  }
+
+  /**
    * End of this task's current minimum delivery interval.
    * @param task - Current durable task state.
    * @returns Epoch milliseconds while the interval remains in the future.
@@ -214,7 +232,10 @@ export class ScheduleRuntime {
       && !failed.has(task.record.id)
       && !this.executing.has(task.record.id))
       .reduce<number | undefined>((at, task) => {
-        const target = Math.max(Date.parse(task.record.scheduledAt), this.nextAdmissionAt(task))
+        // A held delivery checks its target again after the recheck wait; a provider that releases it sooner asks
+        // for a drive itself.
+        const recheck = this.held.has(task.record.id) ? Date.now() + this.limits.heldRecheckMs : Number.NEGATIVE_INFINITY
+        const target = Math.max(Date.parse(task.record.scheduledAt), this.nextAdmissionAt(task), recheck)
         return at === undefined ? target : Math.min(at, target)
       }, undefined)
     if (next !== undefined) {
@@ -237,6 +258,7 @@ export class ScheduleRuntime {
       const candidates: ScheduleTask[] = []
       for (const member of group) {
         if (this.nextAdmissionAt(member) > Date.now() || await this.recoverOutstandingExecution(member)) continue
+        if (this.holding(member)) continue
         candidates.push(member)
       }
       // The check precedes target resolution, so a target made future by clock rollback creates no Session.
@@ -282,6 +304,38 @@ export class ScheduleRuntime {
       this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
       return pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)
     }
+  }
+
+  /**
+   * Ask the target Session whether it takes this timed reminder now, and record the answer.
+   * A `new` target has no Session yet, so nothing holds it. A failing check admits the reminder: a hold only delays,
+   * and a provider error must not keep a reminder back for good.
+   * @param task - Due task whose delivery would go to its stored target.
+   * @returns Whether the delivery waits; its occurrence and receipt stay unchanged.
+   */
+  private holding(task: ScheduleTask): boolean {
+    const id = task.record.id
+    let reason: string | undefined
+    if (task.target.kind !== 'new') {
+      try {
+        reason = this.holdOf(task.target.sessionId)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`schedule: the delivery hold check for task "${id}" failed, so it is delivered: ${String(error)}`)
+      }
+    }
+    const current = this.held.get(id)
+    if (reason === undefined) {
+      if (current !== undefined) {
+        this.held.delete(id)
+        this.changed()
+      }
+      return false
+    }
+    if (current?.reason !== reason) {
+      this.held.set(id, { reason, since: new Date(Date.now()).toISOString() })
+      this.changed()
+    }
+    return true
   }
 
   /** Earliest wall-clock instant at which this task may admit another delivery. */
@@ -388,6 +442,7 @@ export class ScheduleRuntime {
 
   /** Apply one receipt to the target, involved Sessions, and history while keeping the scheduled occurrence. */
   private delivered(task: ScheduleTask, receipt: ScheduleDeliveryReceipt): ScheduleTask {
+    this.held.delete(task.record.id)
     return {
       ...task,
       target: task.target.kind === 'new_once' ? { kind: 'session', sessionId: receipt.targetSessionId } : task.target,

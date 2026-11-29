@@ -160,6 +160,16 @@ export function install(rt) {
     scheduleGraceTimer.unref?.()
   }
 
+  // The Bot chats with an unanswered ask_user or show_view card, and the reason a reminder waits there.
+  // `cardWaiting` keeps the chats a reminder was held for, so the save that closes their card rechecks at once.
+  let cardWaiting = new Set()
+  const cardWaitOf = (sessionId) => {
+    const reason = rt.own(rt.state.questions ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a question card'
+      : rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
+    if (reason !== undefined) cardWaiting.add(sessionId)
+    return reason
+  }
+
   const attach = (sub) => {
     if (disposed) return
     const own = sub.schedule
@@ -173,6 +183,18 @@ export function install(rt) {
         if (!disposed) scheduleDeadline = Date.now() + SCHEDULE_ATTACH_GRACE_MS
       }
     }, 'ds-bot: schedule service')
+    // A Bot's chat that waits for the user to answer a card takes no timed reminder: the reminder would ask again
+    // what the card asks, or run past the decision. It waits, keeps its occurrence, and goes out once the card is
+    // answered, dismissed or withdrawn.
+    if (typeof own.holdDelivery === 'function') {
+      sub.effect(() => own.holdDelivery(sessionId => cardWaitOf(sessionId)), 'ds-bot: schedule hold for open cards')
+      sub.effect(() => rt.onSaved(() => {
+        const before = cardWaiting
+        cardWaiting = new Set()
+        const now = new Set([...before].filter(sessionId => cardWaitOf(sessionId) !== undefined))
+        if ([...before].some(sessionId => !now.has(sessionId))) own.recheckHeld()
+      }), 'ds-bot: schedule recheck when a card closes')
+    }
     void rt.retireParts?.()
     void rt.retireTasks?.()
     void rt.heldBack?.()?.catch?.(error => rt.warn('ds-bot: handing on input kept in earlier parts failed: %s', error))

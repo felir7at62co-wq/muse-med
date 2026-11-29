@@ -3016,7 +3016,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:72`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:73`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3828,7 +3828,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:81`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3848,6 +3848,11 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /**
+   * Wait, in seconds, before a timed reminder that a delivery hold keeps back checks its target again; omission
+   * defaults to 60. A hold provider that releases sooner asks for a recheck itself.
+   */
+  heldRecheckSeconds?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->
@@ -5105,7 +5110,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-audio-transcribe`
 
 - `inject`: `tools` · `museAccount`
-- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:17`](../packages/drama/tool-audio-transcribe/src/index.ts)
+- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:33`](../packages/drama/tool-audio-transcribe/src/index.ts)
 
 ```ts config-catalog
 /** Deployment media executables and bounded local staging. */
@@ -6351,6 +6356,15 @@ export interface Config {
   reviewChangeThreshold: number
   /** Maximum seconds between continuity observations. */
   reviewCheckpointSeconds: number
+  /**
+   * Mean grayscale difference between consecutive analysis thumbnails, from 0 to 1, at or above which a jump can be a
+   * cut that the scene score missed; zero turns the frame-difference cut pass off.
+   */
+  reviewDiffCutThreshold: number
+  /** How many times the median difference of the surrounding second a jump must reach to count as a cut. */
+  reviewDiffCutRatio: number
+  /** Scene cuts per minute below which a scan of at least 30 seconds reports that cut detection found few cuts. */
+  reviewSparseCutsPerMinute: number
   /** Source seconds per bounded scan operation. */
   reviewChunkSeconds: number
   /** Complete-episode candidate limit; overflow fails rather than truncating. */
@@ -6419,11 +6433,19 @@ export interface Config {
   /** Free bytes the store's disk must keep; read-ahead pauses below it, while waiting callers are still served. */
   prepMinFreeBytes: number
   /**
-   * Largest total size of the store directory, in bytes; zero means no limit. A write that would pass it is not made:
-   * stored recognition text is never deleted to make room, the source's preparation and the read-ahead pause, and
-   * `video_ocr` recognizes the rest in the call.
+   * Largest total size of the store directory's text results (OCR and scans), in bytes; zero means no limit. A write
+   * that would pass it is not made: stored recognition text is never deleted to make room, the source's preparation and
+   * the read-ahead pause, and `video_ocr` recognizes the rest in the call.
    */
   prepMaxBytes: number
+  /**
+   * Largest combined size of the prepared complete-review frame images, in bytes; zero prepares none. These copies are
+   * deleted as soon as a review holds every one of them; the least recently read set gives way to a new one. They do
+   * not count toward `prepMaxBytes`.
+   */
+  prepFrameMaxBytes: number
+  /** A prepared frame image set nobody read for this many hours is deleted. */
+  prepFrameTtlHours: number
   /** Largest single episode file `drama_prep` accepts, in bytes; zero accepts any size. */
   prepDramaMaxBytes: number
   /** Largest combined size of one `drama_prep` directory's episodes, in bytes; zero accepts any total. */

@@ -57,6 +57,7 @@ The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersiste
 | `deliveryHistoryDays` | `30` | Retain 1–3650 days of receipts, measured back from each appended delivery. |
 | `deliveryHistoryRecords` | `200` | Retain the newest 1–10,000 receipts per task. |
 | `newSessionIntervalSeconds` | `60` | Delivery floor for `new` targets, from 60 through 604,800 seconds. |
+| `heldRecheckSeconds` | `60` | Wait, from 1 through 86,400 seconds, before a held reminder checks its target again. |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-schedule) defines all fields. Remote `deliveryLimits()` exposes the effective new-Session interval for UI hints.
 
@@ -75,6 +76,8 @@ The `session` target reuses an existing, unarchived, non-delegated Session; unlo
 `list({ active?, limit?, offset? })`, `catalog()`, `view({ id })`, `history({ id, limit, before? })`, and `run({ id })` serve every Host task. Remote `create` and `edit` delegate to the same native methods. The package root and `/client` expose the same unprefixed types. Remote input failures use `schedule/input-invalid` with `details.code`.
 
 `deleteInactive()` removes all ended tasks in one domain batch and preserves active and paused tasks. It returns the removed count; an empty ended set performs no write. A successful nonempty batch emits `schedule/changed` without Agent notices. A rejected batch also emits the event and rejects without a count; normal failure preserves all rows, while an `unknown-state` failure may have removed rows and quarantines the domain until reopening.
+
+`holdDelivery(check)` registers a delivery hold and returns its disposer; the caller owns it through `ctx.effect()`. Before a timed delivery resolves its target, the runtime asks each check with the target Session id; the first reason returned keeps the reminder back. A held reminder keeps its occurrence and receipt, `catalog()` and `view()` show `deliveryHeld: { reason, since }`, and the delivery goes out once every check admits the target: when the provider calls `recheckHeld()`, when the hold is disposed, or after `heldRecheckSeconds`. Checks read only state their provider already holds, so holding activates no Session. A check that throws admits the reminder and logs a warning. Run-now and `new` targets are never held.
 
 <a id="storage-format"></a>
 ### Storage format and upgrades

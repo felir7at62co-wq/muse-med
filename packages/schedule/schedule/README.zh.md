@@ -57,6 +57,7 @@ Schedule 拥有任务存储与投递。Agent 工具和 Web UI 使用同一管理
 | `deliveryHistoryDays` | `30` | 保留 1–3650 天回执，从每次追加的投递向前计算。 |
 | `deliveryHistoryRecords` | `200` | 每个任务保留最新的 1–10,000 条回执。 |
 | `newSessionIntervalSeconds` | `60` | `new` 目标的最小投递间隔，范围 60–604,800 秒。 |
+| `heldRecheckSeconds` | `60` | 被暂缓的提醒再次询问目标前的等待，范围 1–86,400 秒。 |
 
 [配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-schedule)定义全部字段。Remote `deliveryLimits()` 向 UI 提示提供实际的新 Session 投递间隔。
 
@@ -75,6 +76,8 @@ RRULE 时间规则使用 `{ kind: "rrule", rrule: "DTSTART:…\nRRULE:…" }`。
 `list({ active?, limit?, offset? })`、`catalog()`、`view({ id })`、`history({ id, limit, before? })` 和 `run({ id })` 服务宿主全部任务。Remote `create` 和 `edit` 委托同一原生方法。包根入口与 `/client` 暴露同名无前缀类型。Remote 输入错误使用 `schedule/input-invalid` 和 `details.code`。
 
 `deleteInactive()` 通过一次领域批量写入移除全部已结束任务，保留活动和已暂停任务。它返回删除数量；没有已结束任务时不执行写入。非空批量写入成功后发出 `schedule/changed`，不通知 Agent。批量写入被拒绝时也发出该事件，且不返回数量；正常失败保留全部行，`unknown-state` 失败则可能已移除行，并隔离领域直到重新打开。
+
+`holdDelivery(check)` 注册一个投递暂缓检查并返回其清理函数，由调用方通过 `ctx.effect()` 持有。定时投递在解析目标之前，用目标 Session id 逐个询问检查；第一个返回的原因让这次提醒暂缓。被暂缓的提醒保留其触发时刻和回执，`catalog()` 与 `view()` 显示 `deliveryHeld: { reason, since }`；所有检查都放行后才投递：提供方调用 `recheckHeld()` 时、暂缓被清理时，或等满 `heldRecheckSeconds` 后。检查只读取提供方已持有的状态，暂缓不会激活任何 Session。检查抛错时放行并记录警告。立即运行和 `new` 目标不会被暂缓。
 
 <a id="storage-format"></a>
 ### 存储格式与升级

@@ -678,6 +678,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   GoalWaitRequest: 'goal.md',
   ScheduleCatalogEntry: 'schedule.md',
   ScheduleDeliveryReceipt: 'schedule.md',
+  ScheduleHeldDelivery: 'schedule.md',
+  ScheduleHoldCheck: 'schedule.md',
   ScheduleDeliveryRecord: 'schedule.md',
   ScheduleDeliveryHistoryRequest: 'schedule.md',
   ScheduleDeliveryHistoryResult: 'schedule.md',

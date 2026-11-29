@@ -120,6 +120,20 @@ async function createOther(test: Setup) {
 }
 
 describe('Schedule model tools', () => {
+  it('tells the model why a due delivery waits and when the wait began', async () => {
+    const test = await setup()
+    test.resolve.mockResolvedValue({ agent: test.agent })
+    test.service.holdDelivery(sessionId => (sessionId === test.agent.session.id ? 'waiting for the user to answer a question card' : undefined))
+    const created = await test.service.create({
+      title: 'Soon', prompt: 'Check soon', timing: { kind: 'after', after_seconds: 5 },
+      target: { kind: 'session', sessionId: test.agent.session.id },
+    }, test.agent.session.id)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const viewed = await call(test, 'schedule_view', { id: created.id }) as Record<string, unknown>
+    expect(viewed.deliveryHeld).toEqual({ reason: 'waiting for the user to answer a question card', since: '2026-09-16T00:00:05.000Z' })
+    expect(test.agent.followup).not.toHaveBeenCalled()
+  })
+
   it('registers the four tools only in the mounting Agent scope', async () => {
     const test = await setup()
     expect(test.ctx.tools.schemas(test.agent).map(schema => schema.name).sort()).toEqual(TOOL_NAMES)

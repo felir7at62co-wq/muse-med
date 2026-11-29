@@ -96,6 +96,15 @@ const TASK_PROPERTIES = {
     status: { type: 'string', required: true, enum: ['active', 'paused', 'ended'] },
     updatedAt: { type: 'string' },
     lastDelivery: DELIVERY_SCHEMA,
+    deliveryHeld: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears.',
+      properties: {
+        reason: { type: 'string', required: true },
+        since: { type: 'string', required: true },
+      },
+    },
   },
 } as const
 
@@ -259,7 +268,7 @@ function renderValue(_args: unknown, value: unknown): ContentBlock[] {
 }
 
 /** Authoritative timing and management fields, without Host delivery bookkeeping. */
-type ModelTask = ScheduleRecord & Pick<ScheduleCatalogEntry, 'target' | 'status' | 'updatedAt'> & {
+type ModelTask = ScheduleRecord & Pick<ScheduleCatalogEntry, 'target' | 'status' | 'updatedAt' | 'deliveryHeld'> & {
   readonly scheduledAtLocal: string
   readonly lastDelivery?: Pick<ScheduleDeliveryReceipt, 'scheduledAt' | 'deliveredAt' | 'targetSessionId'>
 }
