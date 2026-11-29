@@ -42,7 +42,7 @@ async function harness(): Promise<{ ctx: Context; agents: ApiSessionAgentControl
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     saveSelection: () => Promise.resolve(),
   } as never)
-  const agents = new ApiSessionAgentController(ctx)
+  const agents = new ApiSessionAgentController(ctx, { idleTtlMs: 0, sweepIntervalMs: 60_000 })
   agents.initialize()
   return { ctx, agents }
 }

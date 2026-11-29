@@ -115,6 +115,11 @@ Host 消费方可用 `selectModelIfCurrent(request, expected)` 替换已观察�
 |---|---:|---|
 | `nativeOpen` | 平台探测 | 是否能把 Session 工作区路径交给原生桌面打开器 |
 | `listWorkSliceMs` | `16` | 列表工作时间片，单位为毫秒，取正整数；在完整条目之间检查 |
+| `idleAgentTtlMs` | `1800000` | 空闲 Web Agent 在最后一次使用后保持驻留的毫秒数，取整数；`0` 表示不因空闲而释放 |
+| `idleSweepIntervalMs` | `60000` | 两次空闲 Agent 清理之间的毫秒数，取正整数 |
+| `maxResidentAgents` | 不限 | 保持驻留的 Web Agent 数量上限，取正整数；超出时按最久未使用的顺序释放空闲 Agent |
+
+本服务创建或恢复的 Agent 在空闲后会被释放。使用包括经本服务解析、创建，以及 Agent 状态变化。清理会跳过正在运行、有未结束轮次、有排队或注入输入、有 Subagent 树工作，或任一 `workspace/session-activity` 提供方报告轮次、作业、子智能体或活动定时任务的 Agent。未挂载 `sessionPersistence` 时不释放任何 Agent；没有事件的 Session 也不释放，因为后端可能在第一次追加时才存储 Session。已释放 Session 的下一次解析会等待释放完成，再像 Host 重启后一样从持久化恢复；每次恢复追加一个 `session/end-seed` 事件。默认 30 分钟让暂停的对话保持驻留：一个约有 36 个常驻 Bot 的云端 Host 保留了它恢复过的每个 Agent，17.6 小时内 V8 堆达到 2 GB。每分钟一次的清理只读取内存状态，并且只向活动提供方询问已过期的 Agent。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。
 
@@ -145,6 +150,9 @@ Blockquote 作为普通 prompt 文本传递，不携带 quote 元数据。本地
 - 文件引用补全使用共享 Agent lookup，因此可能恢复冷 Session；`skills/list` 目录是不激活 Agent 的 skill 元数据读取路径。
 - 受理/运行的展示记忆只存在于客户端内存，页面重载后即丢失。
 - 该记忆不在 tab 之间共享：同一会话可能在一个 tab 中已转正，在另一个 tab 中仍显示为 `New Session`。
+- 空闲释放只覆盖经本服务创建或恢复的 Agent；自行调用 `ctx.agents.create()` 或 `resume()` 的插件在释放其句柄前一直保留该 Agent。
+- 有活动定时任务、或有等待下一步的注入上下文的 Session，在此期间保持驻留。
+- 调用方若在超过 `idleAgentTtlMs` 后仍持有 Agent 引用而未重新解析 Session，可能持有已释放的 Agent；发送输入前必须重新解析。
 
 
 <a id="dev-note"></a>

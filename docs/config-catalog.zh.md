@@ -333,7 +333,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:112`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:113`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -344,6 +344,19 @@ export interface Config {
   readonly video?: VideoPlaybackConfig
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Integral milliseconds an idle Web Agent stays resident after its last use
+   * before the Host disposes it; the next use resumes the Session from
+   * persistence. `0` disposes no Agent for idleness.
+   */
+  readonly idleAgentTtlMs?: number
+  /** Positive integral milliseconds between idle Agent sweeps. */
+  readonly idleSweepIntervalMs?: number
+  /**
+   * Positive integral count of Web Agents kept resident; idle Agents above it
+   * are disposed least recently used first. Unbounded when omitted.
+   */
+  readonly maxResidentAgents?: number
 }
 
 /** Deployment bounds for one file, buffered window, and concurrent streams. */
