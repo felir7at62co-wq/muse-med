@@ -99,7 +99,8 @@ describe('subject selection planning', () => {
       storyboard: STORYBOARD, selections, subjectRows: ROWS, parentAssets: PARENTS,
     })).toThrow(expect.objectContaining({
       code: 'INVALID_ARGUMENT',
-      detail: expect.stringContaining(`Image selections must follow the keys’ first appearance in the saved prompt. At ${position}; no PUT sent`),
+      detail: expect.stringContaining(
+        `Image selections must follow the keys’ first appearance in the saved prompt. At ${position}; no PUT sent`) as string,
     }))
   })
 

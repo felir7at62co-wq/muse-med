@@ -154,7 +154,7 @@ describe('carriedEpisode', () => {
 describe('resolveAssetNameLimit', () => {
   it('enforces nothing until a deployment states a ceiling', () => {
     expect(resolveAssetNameLimit({})).toBeUndefined()
-    expect(() => requireAssetNameLength('任意长度'.repeat(40), undefined, 'asset_name')).not.toThrow()
+    expect(() => { requireAssetNameLength('任意长度'.repeat(40), undefined, 'asset_name') }).not.toThrow()
   })
 
   it('rejects a ceiling outside 1..200 rather than silently clamping it', () => {

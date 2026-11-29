@@ -819,7 +819,7 @@ describe('prepare_video', () => {
     const directory = await project()
     await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory }))
       .rejects.toMatchObject({ code: 'CONTRACT_CHANGED',
-        detail: expect.stringContaining('platformId does not match. Current platformId options ["YU_DIAN"]') })
+        detail: expect.stringContaining('platformId does not match. Current platformId options ["YU_DIAN"]') as string })
     expect(await readdir(directory)).toEqual(['project_config.json'])
     expect(await ledger.records()).toEqual([])
     expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
@@ -2945,7 +2945,7 @@ it('prepares a channel subject whose parent asset states only the channel group'
   ])
   const conflicting = parentWithGroup('group-other-channel')
   await expect(prepareVideoMethod(clientFor(conflicting), ledger, { storyboard_id: 916953, project_dir: await project() }))
-    .rejects.toMatchObject({ detail: expect.stringContaining('stage=subject_validation') })
+    .rejects.toMatchObject({ detail: expect.stringContaining('stage=subject_validation') as string })
   expect([...putCalls(provider), ...putCalls(conflicting)]).toEqual([])
 })
 

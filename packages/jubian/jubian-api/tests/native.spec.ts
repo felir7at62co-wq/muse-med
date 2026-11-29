@@ -471,7 +471,7 @@ describe('model and identity readers', () => {
   ])('identifies unsupported $field and reports live alternatives', ({ field, value, options }) => {
     expect(() => resolveVideoModel(CATALOGUE, { ...MODEL_CONFIG, [field]: value })).toThrow(expect.objectContaining({
       code: 'CONTRACT_CHANGED',
-      detail: expect.stringContaining(`${field} does not match. Current ${field} options ${options}`),
+      detail: expect.stringContaining(`${field} does not match. Current ${field} options ${options}`) as string,
     }))
   })
 

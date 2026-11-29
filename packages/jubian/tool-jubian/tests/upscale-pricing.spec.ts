@@ -246,7 +246,7 @@ describe('live upscale pricing without operator estimates', () => {
     const { client, ledger, paidCalls } = await fixture({ catalogue: [row] })
     const request = videoMethod(client, ledger, SEED_ARGS)
     await expect(request).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED',
-      detail: expect.stringContaining(`报价缺失原因：${reason}`) })
+      detail: expect.stringContaining(`报价缺失原因：${reason}`) as string })
     await expect(request).rejects.toThrow('不把未知费用当作零')
     expect(paidCalls()).toEqual([])
     expect(await ledger.records()).toEqual([])
