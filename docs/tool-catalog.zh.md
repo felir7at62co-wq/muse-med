@@ -6316,11 +6316,11 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
         "properties": {
           "estimated_cost_cny": {
             "type": "string",
-            "description": "本包预计费用（人民币十进制字符串）。由 Agent 按项目所选模型的实时目录价格、包时长/用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。"
+            "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。"
           },
           "estimate_basis": {
             "type": "string",
-            "description": "本包估价依据：模型/平台、价格单位、时长/用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额。"
+            "description": "本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。"
           },
           "preview_path": {
             "type": "string",
@@ -6339,11 +6339,11 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
     },
     "estimated_cost_cny": {
       "type": "string",
-      "description": "本包预计费用（人民币十进制字符串）。由 Agent 按项目所选模型的实时目录价格、包时长/用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。"
+      "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。"
     },
     "estimate_basis": {
       "type": "string",
-      "description": "本包估价依据：模型/平台、价格单位、时长/用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额。"
+      "description": "本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。"
     }
   },
   "required": [
@@ -6624,6 +6624,14 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
     "resolution": {
       "type": "string",
       "description": "upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。"
+    },
+    "estimated_cost_cny": {
+      "type": "string",
+      "description": "本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。"
+    },
+    "estimate_basis": {
+      "type": "string",
+      "description": "本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。"
     },
     "idempotency_key": {
       "type": "string",
