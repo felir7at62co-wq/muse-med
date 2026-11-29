@@ -4,9 +4,10 @@
  *
  * - 部门 is the first department of a person's first Feishu path below the departments everyone shares (the company
  *   root at least).
- * - 组 is the console's own group (a lead and their members, the task table's groups). Someone in no group falls back to
- *   the deepest Feishu department below their 部门, else stays 未分组.
- * - A group belongs to its lead's 部门.
+ * - 组 is the console's own group (a lead and their members, the task table's groups; `key` names it, `lead` is its lead
+ *   or null while it has none). Someone in no group falls back to the deepest Feishu department below their 部门 (`key`
+ *   null), else stays 未分组.
+ * - A group belongs to the 部门 of the person it started from.
  * - 角色 is 主人, 管理员, 组长 or 组员.
  */
 import {groupsOf} from './taskdata.mjs';
@@ -36,7 +37,7 @@ export function sharedDepth(members){
 /**
  * Everyone's place, and the departments and groups in display order.
  * @param {object} ctx Request context (`names`, `leads`, `config.roles`, `state`, `me`).
- * @returns {{of:(id:string)=>{department:{id:string,name:string}|null,group:{id:string,name:string,lead:string|null}|null,role:string,jobTitle:string|null,manager:string|null},role:(id:string)=>string}} Lookups.
+ * @returns {{of:(id:string)=>{department:{id:string,name:string}|null,group:{id:string,name:string,lead:string|null,key:string|null}|null,role:string,jobTitle:string|null,manager:string|null},role:(id:string)=>string}} Lookups.
  */
 export function placementOf(ctx){
  const members=ctx.names.members,byId=new Map(members.map(member=>[member.id,member])),depth=sharedDepth(members);
@@ -45,17 +46,19 @@ export function placementOf(ctx){
  const path=id=>(byId.get(id)?.departmentPaths?.find(item=>item.length)??[]).slice(depth);
  const place=groupsOf(ctx);
  const groupOfPerson=new Map();
- // A lead's own group first, then the first group a person is a member of.
- for(const [lead,set] of place.members)for(const id of set)if(id===lead||!groupOfPerson.has(id))groupOfPerson.set(id,lead);
+ // The group a person leads first, then the first group a person is in.
+ for(const [group,head] of place.heads)if(head)groupOfPerson.set(head,group);
+ for(const [group,set] of place.members)for(const id of set)if(!groupOfPerson.has(id))groupOfPerson.set(id,group);
  const cache=new Map();
  const of=id=>{
   if(cache.has(id))return cache.get(id);
+  // A group belongs to the 部门 of the person it started from, whoever leads it now.
   const own=path(id),lead=groupOfPerson.get(id)??null;
   const leadPath=lead?path(lead):own;
   const top=(lead?leadPath:own)[0]??own[0]??null;
   const department=top?{id:top.id,name:top.name||NO_DEPARTMENT}:null;
   const sub=own.length>1?own.at(-1):null;
-  const group=lead?{id:'lead:'+lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',lead}:sub?{id:sub.id,name:sub.name,lead:null}:null;
+  const group=lead?{id:'lead:'+lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',lead:place.heads.get(lead)??null,key:lead}:sub?{id:sub.id,name:sub.name,lead:null,key:null}:null;
   const member=byId.get(id);
   const value={department,group,role:role(id),jobTitle:member?.jobTitle||null,manager:member?.managerName||(member?.managerAccountId?ctx.names.nameOf(member.managerAccountId):null)};
   cache.set(id,value);

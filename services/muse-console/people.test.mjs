@@ -13,11 +13,12 @@ import {createOrganizationStore} from './org.mjs';
 import {formToken} from './forms.mjs';
 import {setLeadDepartment,leadAssignments,scopeOf} from './access.mjs';
 import {currentLeads} from './cycle.mjs';
-import {setQuota,groupQuotas} from './quota.mjs';
+import {setQuota,setGroupQuota,groupQuotas} from './quota.mjs';
+import {createTask} from './tasks.mjs';
 import {placementOf} from './placement.mjs';
-import {groupsOf} from './taskdata.mjs';
+import {groupsOf,rightsOf} from './taskdata.mjs';
 import {regroupPeople,undoPeopleChange} from './actions.mjs';
-import {effectiveLeads,writePeople,undoPeople,holds,overrideValue,peopleLog} from './people.mjs';
+import {effectiveLeads,effectivePeople,writePeople,undoPeople,holds,overrideValue,peopleLog} from './people.mjs';
 
 const PUBLIC='https://muse.test';
 const path=(...nodes)=>[[{id:'root',name:'企业（根部门）'},...nodes]];
@@ -220,5 +221,103 @@ test('the 账号 page: checkboxes, select-all, the bar, quick filters, and 记�
   assert.equal((await app.post('own','/console/admin/people',{pick:'u3',op:'lead_on'},{from:'https://evil.test'})).status,403);
   assert.equal(overrideValue(app.state,'lead','u3'),null,'none of them changed anything');
   assert.equal((await app.post('adm','/console/admin/people',{pick:'u3',op:'lead_on'})).status,303,'an administrator may');
+ }finally{await app.close();}
+});
+
+test('the selection bar sits in the page above the tables, never over them, and stays dimmed until someone is ticked',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin')).text();
+  const rule=/\.pickbar\{([^}]*)\}/.exec(page)[1];
+  assert.match(rule,/order:-1/,'shown first in the form');assert.doesNotMatch(rule,/position|z-index|bottom/,'no floating');
+  assert.match(page,/\.accf:not\(:has\(\.ck:checked\)\) \.pickbar :is\(\.pa,button\)\{opacity:\.42;pointer-events:none\}/);
+  // The bar comes after the rows in the markup, so its CSS counter has counted them.
+  assert.ok(page.indexOf('class="pickbar"')>page.indexOf('name="pick"'));
+  assert.ok(page.indexOf('class="pickbar"')<page.indexOf('</form>',page.indexOf('class="accf"')),'inside the same form');
+ }finally{await app.close();}
+});
+
+test('undoing a group move gives the old lead\'s share back out of the group\'s amount, as far as it reaches',async()=>{
+ const app=await serve();
+ try{
+  const now=Date.now();
+  setGroupQuota(app.state,{lead:'u2',fen:1500,actor:'u0',now});
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u2',now,group:'u2'});
+  const moved=await app.post('own','/console/admin/people',{pick:'u3',op:'group',to:'none'});
+  const batch=Number(/batch=(\d+)/.exec(moved.headers.get('location'))[1]);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas WHERE account=?').get('u3').n,0,'cleared on the move');
+  assert.match(await (await app.get('own','/console/admin')).text(),/&lt;丙&gt; 的额度 ¥10 退回原组/);
+  // Meanwhile u2 gives ¥8 of the ¥15 to u4: only ¥7 is left for u3.
+  regroupPeople(app.ctxOf('own'),{accounts:['u4'],field:'group',value:'u2'});
+  setQuota(app.state,{account:'u4',fen:800,actor:'u2',now,group:'u2'});
+  const undone=await app.post('own','/console/admin/people/undo',{batch:String(batch)});
+  assert.equal(undone.status,303);
+  const quota=app.state.prepare('SELECT monthly_fen,group_lead,set_by FROM quotas WHERE account=?').get('u3');
+  assert.deepEqual({...quota},{monthly_fen:700,group_lead:'u2',set_by:'system'});
+  const record=changes(app.state,{kinds:['quota']}).find(item=>item.actor==='system'&&item.after?.restored);
+  assert.deepEqual(record.after,{fen:700,group:'u2',restored:1000,missing:300});
+  const page=await (await app.get('own',undone.headers.get('location'))).text();
+  assert.match(page,/class="notice dn"[^]*?&lt;丙&gt; 额度只恢复了 ¥7，差 ¥3/,'the page says what is missing');
+  assert.match(page,/id="log"[^]*?<span class="qn miss">&lt;丙&gt; 额度只恢复了 ¥7，差 ¥3<\/span>/,'and so does 记录');
+  assert.match(await (await app.get('own','/console/quota')).text(),/&lt;丙&gt; 回到原组，额度只恢复了 ¥7，差 ¥3/,'and the quota record');
+  // With room in the amount, the whole share comes back, in the undo's own transaction.
+  const again=regroupPeople(app.ctxOf('own'),{accounts:['u4'],field:'group',value:''});
+  assert.deepEqual(undoPeopleChange(app.ctxOf('own'),{batch:again.batch}).restored,[{account:'u4',group:'u2',fen:800,missing:0}]);
+ }finally{await app.close();}
+});
+
+test('a lead set to 组员 leaves the group 缺组长 with its people and shares, seen by managers only, until someone takes it over',async()=>{
+ const app=await serve();
+ try{
+  const now=Date.now();
+  regroupPeople(app.ctxOf('own'),{accounts:['u4'],field:'group',value:'u2'});
+  setGroupQuota(app.state,{lead:'u2',fen:5000,actor:'u0',now});
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u2',now,group:'u2'});
+  const viewers=()=>JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
+  assert.ok(viewers().sees.u2.includes('u4'));
+  const off=await app.post('own','/console/admin/people',{pick:'u2',op:'lead_off'});
+  assert.equal(off.status,303);
+  // The group stays, with everyone in it and every share; nobody leads it.
+  const {groups,leads}=effectivePeople(app.org.current(),app.state);
+  assert.equal(groups.get('u2').head,null);assert.deepEqual([...groups.get('u2').people.keys()].sort(),['u2','u3','u4']);
+  assert.equal(leads.has('u2'),false);
+  assert.equal(app.state.prepare('SELECT monthly_fen FROM quotas WHERE account=?').get('u3').monthly_fen,1000);
+  assert.equal(groupQuotas(app.state).get('u2').fen,5000);
+  // Scope, the viewers file and the role agree: u2 sees only themself (and their department's pictures), managers all.
+  assert.equal(app.ctxOf('lead').scope.role,'member');
+  assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
+  assert.ok(!(viewers().sees.u2??[]).includes('u4'),'u4 is in another department: u2 no longer opens their pictures');
+  assert.equal((await app.get('adm','/console/usage/person?id=u4')).status,200);
+  // 缺组长 wherever the group's name shows.
+  assert.match(await (await app.get('own','/console/admin')).text(),/<div class="gh"><b>组长乙组（缺组长）<\/b>/);
+  assert.match(await (await app.get('own','/console/quota')).text(),/组长乙组（缺组长）/);
+  createTask(app.state,{actor:'u0',fields:{title:'一部剧',group:'u2'},now,checks:{isPerson:()=>true,isLead:()=>true}});
+  assert.match(await (await app.get('own','/console/tasks?view=table')).text(),/组长乙组（缺组长）/);
+  // Two people of one group cannot both take it over.
+  assert.throws(()=>regroupPeople(app.ctxOf('own'),{accounts:['u3','u4'],field:'lead',value:true}),{message:'one_lead',status:400});
+  // 设为组长 on someone in it takes the group over: its people, amount and shares, under the same name of record.
+  const taken=await app.post('own','/console/admin/people',{pick:'u3',op:'lead_on'});
+  assert.equal(taken.status,303);
+  const after=effectivePeople(app.org.current(),app.state);
+  assert.equal(after.groups.get('u2').head,'u3');assert.deepEqual([...after.leads.get('u3').keys()].sort(),['u2','u4']);
+  assert.equal(app.ctxOf('c').scope.role,'lead');
+  assert.equal((await app.get('c','/console/usage/person?id=u4')).status,200);
+  assert.ok(viewers().sees.u3.includes('u4'));
+  assert.equal(app.state.prepare('SELECT group_lead FROM quotas WHERE account=?').get('u3').group_lead,'u2','the share stays the group\'s');
+  const page=await (await app.get('own',taken.headers.get('location'))).text();
+  assert.match(page,/组长乙组的组长改成「&lt;丙&gt;」/);assert.match(page,/<b>组长乙组<\/b> 组长 缺组长<i class="ar2" aria-hidden="true">→<\/i><em>&lt;丙&gt;<\/em>/);
+  assert.match(page,/<div class="gh"><b>&lt;丙&gt;组<\/b>/,'named after its lead again');
+  // The new lead shares the group's amount out as its lead: the shares go to the group of record.
+  const lead=await (await app.get('c','/console/quota')).text();
+  assert.match(lead,/name="q_u4"/);
+  assert.equal((await app.post('c','/console/quota/members',{q_u4:'20'})).status,303);
+  assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead,set_by FROM quotas WHERE account=?').get('u4')},{monthly_fen:2000,group_lead:'u2',set_by:'u3'});
+  // The task table: the new lead assigns the group's rows.
+  assert.equal(rightsOf(app.ctxOf('c'),groupsOf(app.ctxOf('c'))).assigns({group:'u2'}),true);
+  assert.equal(rightsOf(app.ctxOf('lead'),groupsOf(app.ctxOf('lead'))).assigns({group:'u2'}),false);
+  // 撤回 puts the group back without a lead.
+  const batch=Number(/batch=(\d+)/.exec(taken.headers.get('location'))[1]);
+  undoPeopleChange(app.ctxOf('own'),{batch});
+  assert.equal(effectivePeople(app.org.current(),app.state).groups.get('u2').head,null);
  }finally{await app.close();}
 });

@@ -6,7 +6,7 @@
  */
 import {statSync} from 'node:fs';
 import {viewersDocument,writeAtomic} from './access.mjs';
-import {effectiveLeads,overridesOf,withManagers} from './people.mjs';
+import {effectivePeople,overridesOf,withManagers} from './people.mjs';
 import {clearMovedQuotas,quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
@@ -14,12 +14,26 @@ import {directory} from './views.mjs';
 import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
 
 /**
- * Lead links from the stored organization copy and the assigned departments, with the groups, leads and managers set on
- * the 账号 page laid over them (people.mjs). Every reader of who leads whom goes through here.
+ * Groups and lead links from the stored organization copy and the assigned departments, with the groups, leads and
+ * managers set on the 账号 page laid over them (people.mjs). Every reader of groups and of who leads whom goes through here.
+ * @param {{org:{current():object|null},state:import('node:sqlite').DatabaseSync}} deps Organization store and state database.
+ * @returns {ReturnType<typeof effectivePeople>} Groups (by the account each is named by) and lead links.
+ */
+export const currentPeople=({org,state})=>effectivePeople(org.current()??{members:[]},state);
+/**
+ * Lead links: each lead to the other people of the group they lead (`currentPeople(...).leads`). A group without a lead
+ * gives nobody a lead link.
  * @param {{org:{current():object|null},state:import('node:sqlite').DatabaseSync}} deps Organization store and state database.
  * @returns {Map<string,Map<string,string>>} Lead to members.
  */
-export const currentLeads=({org,state})=>effectiveLeads(org.current()??{members:[]},state);
+export const currentLeads=deps=>currentPeople(deps).leads;
+/**
+ * Everyone in each group, by the account the group is named by, the owner's left out: what a quota share is checked
+ * against (a group without a lead keeps its shares).
+ * @param {{org:{current():object|null},state:import('node:sqlite').DatabaseSync,owner:string}} deps Stores and the owner.
+ * @returns {Map<string,Set<string>>} Group to its people.
+ */
+export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,state}).groups].filter(([id])=>id!==owner).map(([id,group])=>[id,new Set(group.people.keys())]));
 
 /**
  * Write the viewers file now.
@@ -55,17 +69,16 @@ export function quotaTick({config,org,state,records,enforced,now}){
  // People who changed groups lose the quota their old lead gave them first, so this minute's numbers already show it.
  const listed=new Set((org.current()?.members??[]).map(member=>member.id));
  if(listed.size){
-  const groups=new Map([...currentLeads({org,state})].filter(([lead])=>lead!==config.roles.owner).map(([lead,members])=>[lead,new Set([lead,...members.keys()])]));
-  clearMovedQuotas(state,{groups,listed,now});
+  clearMovedQuotas(state,{groups:groupPeople({org,state,owner:config.roles.owner}),listed,now});
  }
  const {states,quotas,unallocated}=monthQuotas({org,state,records,now,owner:config.roles.owner});
  const names=directory(org.current()??{});
- const leads=currentLeads({org,state});
+ const people=currentPeople({org,state}),leads=people.leads;
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
  const managers=new Map((withManagers(org.current(),overridesOf(state).managers)?.members??[]).map(member=>[member.id,member.managerAccountId]));
- // Name the lead whose group the quota came from; else the direct manager when they are one of the person's leads;
+ // Name the lead of the group the quota came from (none while it has no lead); else the direct manager when they are one of the person's leads;
  // otherwise the first lead (an assigned department comes before higher managers).
- const leadOf=account=>{const group=quotas.get(account)?.group;if(group)return group;const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
+ const leadOf=account=>{const group=quotas.get(account)?.group;if(group)return people.groups.get(group)?.head??null;const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};
  state.exec('BEGIN');
  let document,queued=0;
  try{

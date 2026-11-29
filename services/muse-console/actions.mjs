@@ -13,9 +13,9 @@ import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
 import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
-import {writePeople,undoPeople,overridesOf,withManagers} from './people.mjs';
-import {currentLeads,writeViewers,quotaTick} from './cycle.mjs';
-import {clearMovedQuotas} from './quota.mjs';
+import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,LEADLESS} from './people.mjs';
+import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
+import {clearMovedQuotas,restoreShare} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
 const refuse=(code,status)=>Object.assign(Error(code),{status});
@@ -206,7 +206,7 @@ export function undoScriptTag(ctx,{id,entry,restore=false}){
 
 // ---- 任务表 ----
 
-const taskPlace=ctx=>{const place=groupsOf(ctx);return {rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)}};};
+const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id)}};};
 const assignable=(ctx,rights,id)=>{
  const task=getTask(ctx.state,Number(id));
  if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw refuse(task?'forbidden':'not_found',task?403:404);
@@ -220,9 +220,9 @@ const assignable=(ctx,rights,id)=>{
  * @returns {{id:number,batch:number}} The new row.
  */
 export function createTaskRow(ctx,{fields}){
- const {rights,checks}=taskPlace(ctx);
+ const {place,rights,checks}=taskPlace(ctx);
  if(!rights.create)throw refuse('forbidden',403);
- return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:ctx.me.id},now:ctx.now,checks});
+ return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:place.headed},now:ctx.now,checks});
 }
 /**
  * Undo log entries, each of which the viewer may undo.
@@ -284,9 +284,9 @@ export function deleteTaskRow(ctx,{id}){
  * @returns {{id:number,batch:number}} The new row.
  */
 export function againTaskRow(ctx,{id,style}){
- const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id);
+ const {place,rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id);
  if(!rights.create)throw refuse('forbidden',403);
- return createTask(ctx.state,{actor:ctx.me.id,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:ctx.me.id,style:style??''},now:ctx.now,checks,from:task.id});
+ return createTask(ctx.state,{actor:ctx.me.id,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:place.headed,style:style??''},now:ctx.now,checks,from:task.id});
 }
 /**
  * Save a row's changed fields; tags named in a 「新建标签」 box are added first and chosen.
@@ -319,27 +319,30 @@ export const mayRegroup=ctx=>manages(ctx.scope);
 export const NO_GROUP_LABEL='不在任何组',NO_MANAGER_LABEL='无';
 
 /**
- * Where people stand now: the groups each is a member of (their own group left out), who leads, and each manager.
+ * Where people stand now: the groups each is in (the group they lead left out), the group each leads, the groups without
+ * a lead, and each manager.
  * @param {object} ctx Request context.
- * @returns {{groups:Map<string,string>,memberOf:(account:string)=>string[],isLead:(account:string)=>boolean,managerOf:(account:string)=>string|null,managerLabel:(account:string)=>string,groupLabel:(leads:string[])=>string}} Lookups.
+ * @returns {{groups:Map<string,string>,memberOf:(account:string)=>string[],headedBy:(account:string)=>string|null,leaderless:(account:string)=>string|null,managerOf:(account:string)=>string|null,managerLabel:(account:string)=>string,groupLabel:(groups:string[])=>string}} Lookups.
  */
 function peopleNow(ctx){
- const leads=currentLeads({org:ctx.org,state:ctx.state}),owner=ctx.config.roles.owner;
- const place=groupsOf({...ctx,leads});
+ const {groups,leads}=currentPeople({org:ctx.org,state:ctx.state});
+ const place=groupsOf({...ctx,groups,leads});
  const copy=withManagers(ctx.org.current()??{members:[]},overridesOf(ctx.state).managers);
  const managers=new Map((copy?.members??[]).map(member=>[member.id,member])),label=id=>id?ctx.names.nameOf(id):NO_MANAGER_LABEL;
- return {groups:place.groups,
-  memberOf:account=>[...leads].filter(([lead,members])=>lead!==owner&&members.has(account)).map(([lead])=>lead).sort(),
-  isLead:account=>leads.has(account)&&account!==owner,
+ const headedBy=account=>[...place.heads].find(([,head])=>head===account)?.[0]??null;
+ return {groups:place.groups,headedBy,
+  memberOf:account=>[...place.members].filter(([id,set])=>set.has(account)&&place.heads.get(id)!==account).map(([id])=>id).sort(),
+  // The first group without a lead the person is in: 「设为组长」 makes them its lead.
+  leaderless:account=>[...place.members].find(([id,set])=>set.has(account)&&!place.heads.get(id))?.[0]??null,
   managerOf:account=>managers.get(account)?.managerAccountId||null,
   // Feishu may name a manager it gives no account for.
   managerLabel:account=>{const member=managers.get(account);return member?.managerAccountId?label(member.managerAccountId):member?.managerName||NO_MANAGER_LABEL;},
-  groupLabel:list=>list.length?list.map(lead=>place.groups.get(lead)??ctx.names.nameOf(lead)+'组').join('、'):NO_GROUP_LABEL};
+  groupLabel:list=>list.length?list.map(id=>place.groups.get(id)??ctx.names.nameOf(id)+'组').join('、'):NO_GROUP_LABEL};
 }
 
 /**
- * After a change of groups, leads or managers: the viewers file and the quota tick (which also clears the shares of
- * people who left their group, quota.mjs `clearMovedQuotas`). Both are retried by the background ticks on failure.
+ * After a change of groups, leads or managers: the viewers file and the quota tick. Both are retried by the background
+ * ticks on failure.
  * @param {object} ctx Request context.
  * @returns {void}
  */
@@ -351,27 +354,33 @@ function afterPeopleChange(ctx){
 
 /**
  * Clear the shares of people who are no longer in the group that gave them (owner 11-29 「换组清零退回原组」), inside the
- * change's own transaction, with the groups as the change left them.
+ * change's own transaction, with the groups as the change left them, and note them on the batch so its undo gives them
+ * back. A group without a lead keeps its people's shares.
  * @param {object} ctx Request context.
+ * @param {number} batch The change's batch.
  * @returns {void}
  */
-function clearShares(ctx){
+function clearShares(ctx,batch){
  const listed=new Set((ctx.org.current()?.members??[]).map(member=>member.id));
  if(!listed.size)return;
- const groups=new Map([...currentLeads({org:ctx.org,state:ctx.state})].filter(([lead])=>lead!==ctx.config.roles.owner).map(([lead,members])=>[lead,new Set([lead,...members.keys()])]));
- clearMovedQuotas(ctx.state,{groups,listed,now:ctx.now});
+ const cleared=clearMovedQuotas(ctx.state,{groups:groupPeople({org:ctx.org,state:ctx.state,owner:ctx.config.roles.owner}),listed,now:ctx.now});
+ noteQuota(ctx.state,{batch,kind:'cleared',items:cleared});
 }
 
 /**
  * Change one field of several people at once, as one logged batch that takes effect at once.
- * - `group`: `value` is a lead's account (their group) or '' (不在任何组). A lead named among the people keeps their own group.
- * - `lead`: `value` true makes them 组长 (a group of their own), false 组员 (they lead nothing).
+ * - `group`: `value` is a group (the account it is named by) or '' (不在任何组). A lead named among the people keeps the
+ *   group they lead; one moved to the group they lead is left as they are.
+ * - `lead`: true makes a person 组长: of the first group without a lead they are in, which they take over with its people,
+ *   amount and shares (owner 11-30), else of a group of their own. False makes them 组员: the group they led stays, with
+ *   everyone and every share in it, marked 「缺组长」 until someone takes it over. Two people of one group without a lead
+ *   cannot both take it over.
  * - `manager`: `value` is a person's account or '' (no 上级); a person is never their own.
  * People already so are left out of the batch. Nobody changes the owner, who sees everyone whatever groups say.
  * @param {object} ctx Request context.
  * @param {{accounts:string[],field:string,value:string|boolean}} input People (1–200), the field and its new value.
  * @returns {{batch:number|null,changed:number}} The batch (null when nobody needed the change) and how many fields changed.
- * @throws {Error} 403 `forbidden` or `owner_protected`; 400 `invalid_field` (部门 among them), `nobody`, `unknown_person`, `invalid_group`, `invalid_manager`.
+ * @throws {Error} 403 `forbidden` or `owner_protected`; 400 `invalid_field` (部门 among them), `nobody`, `unknown_person`, `invalid_group`, `invalid_manager`, `one_lead`.
  */
 export function regroupPeople(ctx,{accounts,field,value}){
  if(!mayRegroup(ctx))throw refuse('forbidden',403);
@@ -386,14 +395,25 @@ export function regroupPeople(ctx,{accounts,field,value}){
   if(typeof value!=='string'||value!==''&&!now.groups.has(value))throw refuse('invalid_group',400);
   const after=value?now.groupLabel([value]):NO_GROUP_LABEL;
   for(const account of people){
-   if(account===value)continue;
+   if(value&&now.headedBy(account)===value)continue;
    const before=now.memberOf(account);
    if(before.join()===(value?[value]:[]).join())continue;
    changes.push({account,field,value,before:now.groupLabel(before),after});
   }
  }else if(field==='lead'){
   if(typeof value!=='boolean')throw refuse('invalid_field',400);
-  for(const account of people)if(now.isLead(account)!==value)changes.push({account,field,value,before:value?'组员':'组长',after:value?'组长':'组员'});
+  const taken=new Set();
+  for(const account of people){
+   const led=now.headedBy(account);
+   if(value){
+    if(led)continue;
+    const group=now.leaderless(account);
+    if(!group){changes.push({account,field:'lead',value:true,before:'组员',after:'组长'});continue;}
+    if(taken.has(group))throw refuse('one_lead',400);
+    taken.add(group);
+    changes.push({account:group,field:'head',value:account,before:LEADLESS,after:ctx.names.nameOf(account),subject:now.groups.get(group)?.replace(`（${LEADLESS}）`,'')});
+   }else if(led)changes.push({account:led,field:'head',value:'',before:ctx.names.nameOf(account),after:LEADLESS,subject:now.groups.get(led)});
+  }
  }else{
   if(typeof value!=='string'||value!==''&&!members.has(value))throw refuse('invalid_manager',400);
   for(const account of people){
@@ -402,22 +422,32 @@ export function regroupPeople(ctx,{accounts,field,value}){
   }
  }
  if(!changes.length)return {batch:null,changed:0};
- const batch=transaction(ctx.state,()=>{const made=writePeople(ctx.state,{changes,actor:ctx.me.id,now:ctx.now});clearShares(ctx);return made;});
+ const batch=transaction(ctx.state,()=>{const made=writePeople(ctx.state,{changes,actor:ctx.me.id,now:ctx.now});clearShares(ctx,made);return made;});
  afterPeopleChange(ctx);
  return {batch,changed:changes.length};
 }
 
 /**
- * 撤回 a batch of the 账号 page while every field it set still holds; the undo is a batch of its own.
+ * 撤回 a batch of the 账号 page while every field it set still holds; the undo is a batch of its own. The shares the
+ * batch cleared come back (owner 11-30) to the people who are in the group that gave them again, out of that group's
+ * monthly amount as far as it still has room, all in the undo's transaction; what did not fit is noted as `missing`.
  * @param {object} ctx Request context.
  * @param {{batch:number}} input The batch.
- * @returns {{batch:number}} The undo's batch.
+ * @returns {{batch:number,restored:Array<{account:string,group:string,fen:number,missing:number}>}} The undo's batch and the shares given back.
  * @throws {Error} 403 `forbidden`; 400 `invalid`; 404 `not_found`; 409 `undone` or `superseded`.
  */
 export function undoPeopleChange(ctx,{batch}){
  if(!mayRegroup(ctx))throw refuse('forbidden',403);
  if(!Number.isSafeInteger(batch)||batch<1)throw refuse('invalid',400);
- const made=transaction(ctx.state,()=>{const undo=undoPeople(ctx.state,{batch,actor:ctx.me.id,now:ctx.now});clearShares(ctx);return undo;});
+ const made=transaction(ctx.state,()=>{
+  const undo=undoPeople(ctx.state,{batch,actor:ctx.me.id,now:ctx.now});
+  clearShares(ctx,undo);
+  const groups=groupPeople({org:ctx.org,state:ctx.state,owner:ctx.config.roles.owner});
+  const restored=quotaNotes(ctx.state,batch).filter(item=>item.kind==='cleared'&&groups.get(item.group)?.has(item.account))
+   .map(item=>restoreShare(ctx.state,{account:item.account,group:item.group,fen:item.fen,now:ctx.now}));
+  noteQuota(ctx.state,{batch:undo,kind:'restored',items:restored});
+  return {batch:undo,restored};
+ });
  afterPeopleChange(ctx);
- return {batch:made};
+ return made;
 }

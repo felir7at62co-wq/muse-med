@@ -3,11 +3,14 @@
  * 职位, 上级, this month's quota and spend. Filters by 部门, 组 and 角色, quick filters for the people still to place,
  * and a search over name, sign-in name and 职位.
  *
- * The owner and full administrators tick people (one by one, or a whole group or department) and a bar appears to move
- * them to another group, make them 组长 or 组员, or set their 上级 (people.mjs). No script: the bar shows through CSS
- * `:has()`, a ticked group or department marks its rows the same way, and the server expands it to the people shown
- * under it. The list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 记录 lists the changes with 撤回. 部门 is Feishu's and stays read-only; the gateway owns shutting an account
- * off, so this page names a disabled account but does not change it.
+ * The owner and full administrators tick people (one by one, or a whole group or department) and use the bar above the
+ * tables to move them to another group, make them 组长 or 组员, or set their 上级 (people.mjs). No script: the bar stays in
+ * the page flow, its buttons dimmed through CSS `:has()` until someone is ticked, and counts the ticked rows with a CSS
+ * counter (it comes after the rows in the markup and is shown first by `order`); a ticked group or department marks its
+ * rows the same way, and the server expands it to the people shown under it. A group without a lead reads 「缺组长」. The
+ * list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 记录 lists the
+ * changes, the quota shares they cleared or gave back, and 撤回. 部门 is Feishu's and stays read-only; the gateway owns
+ * shutting an account off, so this page names a disabled account but does not change it.
  */
 import {escape,number,seg} from '../html.mjs';
 import {ROLE_LABELS,ROLE_ORDER} from '../placement.mjs';
@@ -36,15 +39,15 @@ export const ACCOUNTS_CSS=`.acc{grid-template-columns:16px minmax(170px,1.4fr) 7
 .dep>.ck{position:absolute;left:16px;top:15px;z-index:1}.gb>.ck{position:absolute;left:16px;top:10px;z-index:1}
 .accf{display:flex;flex-direction:column;gap:16px;counter-reset:pick}
 .row.acc:has(.ck:checked),.gb:has(>.ck:checked) .row.acc:not([data-fixed]),.dep:has(>.ck:checked) .row.acc:not([data-fixed]){background:color-mix(in srgb,var(--accent) 6%,transparent);counter-increment:pick}
-.pickbar{display:none;position:sticky;bottom:16px;z-index:5;align-self:center;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 8px 8px 16px;border-radius:18px;background:var(--card);border:.5px solid var(--line2);box-shadow:0 12px 32px rgba(20,20,20,.16),0 2px 6px rgba(20,20,20,.06)}
-@media (prefers-color-scheme:dark){.pickbar{box-shadow:0 12px 32px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3)}}
-.accf:has(.ck:checked) .pickbar{display:flex}
+.pickbar{order:-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 8px 16px;border-radius:12px;background:var(--card);border:.5px solid var(--rim);box-shadow:var(--shadow)}
+.accf:not(:has(.ck:checked)) .pickbar :is(.pa,button){opacity:.42;pointer-events:none}.accf:not(:has(.ck:checked)) .pickbar .pc{color:var(--ink2)}
+.accf:not(:has(.ck:checked)) .pickbar button[type=reset]{visibility:hidden}
 .pickbar .pc{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}.pickbar .pc::before{content:'已选 ' counter(pick) ' 人'}
 .pickbar select{height:30px;max-width:170px;border-radius:999px;padding:0 10px}.pickbar .sep{width:1px;height:20px;background:var(--line2)}
 .pickbar .pa{display:inline-flex;gap:4px;align-items:center}
 .lg{display:grid;grid-template-columns:104px minmax(80px,.6fr) minmax(220px,2fr) 84px;gap:16px;align-items:start;padding:10px 16px;border-top:.5px solid var(--line)}
 .lg.un{opacity:.6}.lg .ln{display:flex;flex-direction:column;gap:3px}.lg .ln span{color:var(--ink2)}.lg .ln b,.lg .ln em{font-weight:500;font-style:normal;color:var(--ink)}.lg .tm{white-space:nowrap}.lg form{justify-self:end}
-.lg .ar2{font-style:normal;color:var(--ink2);margin:0 6px}
+.lg .ar2{font-style:normal;color:var(--ink2);margin:0 6px}.lg .ln .qn{color:var(--ink2)}.lg .ln .qn.miss{color:var(--amber)}
 .notice.dn{display:flex;align-items:center;gap:8px;padding-block:4px}.notice.dn span{flex:1}
 .lgh{display:flex;align-items:baseline;gap:10px;padding:14px 16px 10px}.lgh b{font-size:15px;font-weight:600}
 @media (max-width:760px){.acc{min-width:670px}.gb,.gh{min-width:670px}.lg{grid-template-columns:1fr auto}.lg .tm,.lg>b{grid-column:1}}`;
@@ -68,7 +71,11 @@ function personRow(person,picked){
 }
 
 /** One change of a batch as the record shows it. */
-const changeLine=(row,nameOf)=>`<span><b>${escape(nameOf(row.account))}</b> ${PEOPLE_FIELDS[row.field]??''} ${escape(row.before.label)}${ARROW}<em>${escape(row.after.label)}</em></span>`;
+const changeLine=(row,nameOf)=>`<span><b>${escape(row.field==='head'?row.after.subject??nameOf(row.account)+'组':nameOf(row.account))}</b> ${PEOPLE_FIELDS[row.field]??''} ${escape(row.before.label)}${ARROW}<em>${escape(row.after.label)}</em></span>`;
+/** What a batch did to a quota share: cleared and gone back to the group, or given back when the change was undone. */
+const quotaText=(item,nameOf)=>item.kind==='cleared'?`${nameOf(item.account)} 的额度 ${money(item.fen)} 退回原组`
+ :item.missing?`${nameOf(item.account)} 额度只恢复了 ${money(item.fen)}，差 ${money(item.missing)}`:`${nameOf(item.account)} 额度恢复 ${money(item.fen)}`;
+const quotaLine=(item,nameOf)=>`<span class="qn${item.missing?' miss':''}">${escape(quotaText(item,nameOf))}</span>`;
 // Month, day and minute in Asia/Shanghai, on one line.
 const when=ms=>{const text=new Date(ms+8*3_600_000).toISOString();return Number(text.slice(5,7))+'/'+Number(text.slice(8,10))+' '+text.slice(11,16);};
 function undoForm({base,csrf,keep,entry}){
@@ -77,7 +84,7 @@ function undoForm({base,csrf,keep,entry}){
 function logEntry(entry,ctx){
  const shown=entry.rows.slice(0,8),rest=entry.rows.length-shown.length;
  const act=entry.canUndo?undoForm({...ctx,entry}):entry.undone?'<span class="note">已撤回</span>':'<span></span>';
- return `<div class="lg${entry.undone?' un':''}"><span class="tm">${escape(when(entry.at))}</span><b>${escape(ctx.nameOf(entry.actor))}${entry.undoes?' <span class="tag">撤回</span>':''}</b><span class="ln">${shown.map(row=>changeLine(row,ctx.nameOf)).join('')}${rest>0?`<span>还有 ${number(rest)} 人</span>`:''}</span>${act}</div>`;
+ return `<div class="lg${entry.undone?' un':''}"><span class="tm">${escape(when(entry.at))}</span><b>${escape(ctx.nameOf(entry.actor))}${entry.undoes?' <span class="tag">撤回</span>':''}</b><span class="ln">${shown.map(row=>changeLine(row,ctx.nameOf)).join('')}${rest>0?`<span>还有 ${number(rest)} 人</span>`:''}${(entry.quota??[]).map(item=>quotaLine(item,ctx.nameOf)).join('')}</span>${act}</div>`;
 }
 
 /**
@@ -101,7 +108,8 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
 <span class="pa">${choose('manager','上级…',[...people,{id:'none',name:'无上级'}])}<button class="btn sm" type="submit" name="op" value="manager">改上级</button></span>
 <button class="btn ghost sm" type="reset">取消</button></div>`;
  const chips=[{label:'全部',on:state==='all',href:href({state:null})},...STATES.map(([id,label])=>({label:`${label}${counts[id]?`<span class="n${id==='disabled'?'':' warn'}">${number(counts[id])}</span>`:''}`,on:state===id,href:href({state:id})}))];
- const doneLine=done?`<div class="notice dn" role="status"><span>${escape(`${number(done.rows.length)} 人的${PEOPLE_FIELDS[done.rows[0].field]}改成「${done.rows[0].after.label}」`)}</span>${done.canUndo?undoForm({base,csrf,keep,entry:done}):''}</div>`:'';
+ const first=done?.rows[0],doneText=!first?'':first.field==='head'?`${first.after.subject??''}的组长改成「${first.after.label}」`:`${number(done.rows.length)} 人的${PEOPLE_FIELDS[first.field]}改成「${first.after.label}」`;
+ const doneLine=done?`<div class="notice dn" role="status"><span>${escape([doneText,...(done.quota??[]).map(item=>quotaText(item,nameOf))].join('；'))}</span>${done.canUndo?undoForm({base,csrf,keep,entry:done}):''}</div>`:'';
  const record=`<div class="card" id="log" data-live-part="log" data-live="org" data-live-every="5"><div class="lgh"><b>记录</b></div>${log.length?log.map(entry=>logEntry(entry,{base,csrf,keep,nameOf})).join(''):'<div class="lg"><span class="note">还没有改动</span></div>'}</div>`;
  return `<style>${ACCOUNTS_CSS}</style><div class="head"><h1>账号</h1><span class="sp"></span><span class="note" data-live-part="month" data-live="generations" data-live-every="8">本月已用 ${escape(money(monthFen))}${unpriced?` · ${number(unpriced)} 次未定价`:''}</span><a class="btn ghost sm" href="#log">记录</a></div>
 ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
