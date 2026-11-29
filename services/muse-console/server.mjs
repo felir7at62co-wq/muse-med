@@ -33,6 +33,7 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag} from './actions.mjs';
@@ -52,7 +53,7 @@ import {createDownloadSource} from './download.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -135,10 +136,13 @@ function navOf(ctx){
 export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource()}){
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download};
  const base=config.basePath;
+ // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
+ const alerts=createAlerts({connectors:sources.connectors??null,records,now});
+ const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ const page=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  /** Serve the public download page, its files and the manifests the page reads. */
  async function downloadPage(req,res,requested){
   if(requested==='/download/data.json'){
@@ -282,7 +286,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // sidebar, and every other page is unaffected. Returns whether the error was that.
  function stationDown(res,ctx,error){
   if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
-  send(res,503,layout({active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
+  send(res,503,layout({banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
   return true;
  }
 
@@ -298,7 +302,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
+ const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 用量管理 ----
@@ -307,7 +311,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
    :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
-  send(res,code,layout({active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
@@ -378,7 +382,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
-  send(res,code,layout({active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -479,7 +483,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
-  send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
+  send(res,code,layout({banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
@@ -631,6 +635,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    const csrf=formToken(secret,viewer.session);
+   await alerts.warm(viewer);
    if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){

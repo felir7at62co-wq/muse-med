@@ -179,7 +179,7 @@ export const ICONS={
  * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image.
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png'}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner=''}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
@@ -187,7 +187,7 @@ export function layout({active,viewer,nav,title,body,css='',logo='/console/asset
 <body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
 <div class="nav">${groups}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
-<main class="main">${body}</main></div></body></html>`;
+<main class="main">${banner}${body}</main></div></body></html>`;
 }
 
 /**

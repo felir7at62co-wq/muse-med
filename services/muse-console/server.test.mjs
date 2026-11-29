@@ -1179,3 +1179,12 @@ test('a script page reads as three columns: the whole text in one go, the episod
   assert.match(await script.text(),/prefers-reduced-motion/);
  }finally{await app.close();}
 });
+
+test('every page carries the top line when the viewer\'s connector expired, and only then',async()=>{
+ const connectors={list:async session=>session==='c'?[{id:'nexus',state:'expired'}]:[{id:'nexus',state:'ready'}],calls:async()=>({rows:[]})};
+ const app=await serve({connectors});
+ try{
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/<main class="main"><div class="alert" role="alert">[^]*?消耗连接器过期了/);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/class="alert"/);
+ }finally{await app.close();}
+});
