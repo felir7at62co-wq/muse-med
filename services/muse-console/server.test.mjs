@@ -419,7 +419,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.doesNotMatch(await page('d',here+'?edit=1'),/<textarea/,'the edit form is only for people who may change it');
   assert.doesNotMatch(await page('c','/console/scripts/'+bots.id),/改这一集/,'a transcription by a Bot is changed by administrators');
   const form=await page('c',here+'?edit=2');
-  assert.match(form,/<details class="ep" id="e2" open>/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
+  assert.match(form,/<section class="ep" id="e2" data-ep="2"><h2>[^]*?<\/h2><form class="edit"/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
   // A long episode needs more than the 16 KB other forms get.
   const long='改过的第二集。'.repeat(500);
   assert.equal((await app.post('d',here+'/episodes/2',{content:long,version:'1'})).status,403);
@@ -1160,5 +1160,22 @@ test('without a built page the download address says so instead of failing, and 
   assert.equal(page.status,503);
   assert.match(await page.text(),/下载页还没装到这个版本里/);
   assert.equal((await app.get(null,'/console/usage')).status,401,'only the download page is public');
+ }finally{await app.close();}
+});
+
+test('a script page reads as three columns: the whole text in one go, the episode list beside it, and the reader script from the console',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:长剧',meta:{title:'长剧',status:'checking',kind:'transcribe'},episodes:Array.from({length:25},(_,index)=>({order:index+1,title:`第${index+1}集`,content:'正文'+(index+1)})),submittedAt:1,source:'folder'});
+  const response=await app.get('c','/console/scripts/1');
+  const page=await response.text();
+  assert.equal((page.match(/<section class="ep"/g)??[]).length,25,'more than one old page of 20 episodes, without 更多');
+  assert.equal((page.match(/<a href="#e\d+" data-ep="\d+">/g)??[]).length,25);
+  assert.doesNotMatch(page,/>更多</);
+  assert.match(page,/<div class="reader"><details class="fold rinfo" open>[^]*?<details class="fold rnav" open>[^]*?<div class="rtext">/,'info, episodes, text, left to right');
+  assert.match(response.headers.get('content-security-policy'),/script-src 'self';/);
+  const script=await app.get('c','/console/assets/reader.js');
+  assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/text\/javascript/);
+  assert.match(await script.text(),/prefers-reduced-motion/);
  }finally{await app.close();}
 });

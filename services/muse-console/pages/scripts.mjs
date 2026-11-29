@@ -33,6 +33,23 @@ details.ep[open]>summary .pv{display:none}
 .tags .vals{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tags .sys{font-size:11px;color:var(--ink2)}
 .tags form.te{display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px 12px;align-items:center;font-size:13px}.tags form.te input[type=text]{height:30px;padding:0 10px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .tlog{font-size:12px}.tlog .row{grid-template-columns:120px 90px 44px minmax(0,1fr) 120px;min-width:560px}.tlog form{display:inline-flex}.tlog s{color:var(--ink2)}
+.reader{display:grid;grid-template-columns:minmax(240px,300px) 188px minmax(0,1fr);gap:20px;align-items:start}
+.rinfo,.rnav{position:sticky;top:16px;max-height:calc(100vh - 32px);min-width:0}.rinfo>.rcol{display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:thin}
+.rinfo .facts{flex-direction:column;gap:6px;padding:12px 14px;border:.5px solid var(--rim);border-radius:12px;background:var(--card)}
+.rlist{position:relative;display:flex;flex-direction:column;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:thin;padding:2px}
+.rlist a{position:relative;z-index:1;display:flex;align-items:baseline;gap:8px;min-height:32px;padding:6px 10px;border-radius:8px;color:var(--ink2);text-decoration:none;font-size:13px}
+.rlist a:hover{color:var(--ink)}.rlist a[aria-current]{color:var(--ink);font-weight:500}
+.rlist .en{min-width:24px;text-align:right;font-variant-numeric:tabular-nums}.rlist .et{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rlist .ind{position:absolute;z-index:0;left:2px;right:2px;top:0;height:32px;border-radius:8px;background:var(--thumb);box-shadow:var(--thumb-shadow);transition:transform .24s cubic-bezier(.2,.7,.2,1),height .24s}
+.rlist .ind::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--accent)}
+.rtext{min-width:0;display:flex;flex-direction:column}.rtext section{scroll-margin-top:16px;padding:4px 0 20px;border-bottom:.5px solid var(--line)}
+.rinfo .ver{grid-template-columns:40px 64px minmax(0,1fr);min-width:0;min-height:44px;gap:10px}.rinfo .ver>:nth-child(4){display:none}
+.rtext h2{display:flex;align-items:baseline;gap:10px;margin:16px 0 10px;font-size:15px;font-weight:600}.rtext h2 .en{color:var(--accent);font-variant-numeric:tabular-nums}.rtext h2 .ec{margin-left:auto;font-size:12px;font-weight:400;color:var(--ink2)}
+.rtext .text{padding:0;border-top:0;max-width:820px;font-size:14px;line-height:26px}.rtext .edit{padding:0;border-top:0}
+details.fold>summary{list-style:none;cursor:pointer;margin-bottom:8px}details.fold>summary::-webkit-details-marker{display:none}
+@media (min-width:1101px){details.fold>summary{display:none}}
+@media (max-width:1100px){.reader{grid-template-columns:1fr}.rinfo,.rnav{position:static;max-height:none}.rinfo>.rcol{max-height:none}.rlist{max-height:40vh}}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}@media (prefers-reduced-motion:reduce){.rlist .ind{transition:none}}
 @media (max-width:760px){.text,.edit{padding-left:16px}}`;
 
 const STATUS={final:['ok','定稿'],transcribing:['run','转写中'],adapting:['run','改编中'],checking:['warn','待查'],missing:['off','缺说明']};
@@ -157,13 +174,15 @@ export function scriptBody({base,script,versions,version,episodes,next=null,rela
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
  const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([item.submitted_by??'—',SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
- // Each episode opens in place; the full text is in the page, so reading and editing need no script.
+ // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.
+ const plainTitle=(n,title)=>!title||title===`第${n}集`;
  const lines=episodes.map(episode=>{
   const n=episode.order,chars=[...episode.content].length,editing=editable&&edit===n;
   const body=editing?`<form class="edit" method="post" action="${escape(here+'/episodes/'+n)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="from" value="${escape(String(from||0))}">${notice?`<p class="err" role="alert">${escape(notice)}</p>`:''}<textarea name="content" aria-label="${escape(episode.title)}" autofocus>\n${escape(draft??episode.content)}</textarea><div class="rowb"><button class="btn sm dark" type="submit">存成 v${number(script.current_version+1)}</button><a class="btn ghost sm" href="${escape(back(n))}">算了</a></div></form>`
    :`<div class="text">${editable&&chars<=WEB_EPISODE_MAX?`<a class="btn sm" href="${escape(here+query({from:from||'',edit:n})+'#e'+n)}">改这一集</a>`:''}${escape(episode.content)}</div>`;
-  return `<details class="ep" id="e${n}"${editing?' open':''}><summary class="row eps hov"><span class="num">${number(n)}</span><span class="two"><b>${escape(episode.title)}</b><span class="pv">${escape([...episode.content].slice(0,80).join('').replace(/\s+/g,' '))}</span></span><span class="num off">${number(chars)}</span></summary>${body}</details>`;
+  return `<section class="ep" id="e${n}" data-ep="${n}"><h2><span class="en">${number(n)}</span><span class="et">${escape(plainTitle(n,episode.title)?`第 ${number(n)} 集`:episode.title)}</span><span class="ec">${number(chars)} 字</span></h2>${body}</section>`;
  });
+ const listItems=episodes.map(episode=>`<a href="#e${episode.order}" data-ep="${episode.order}"><span class="en">${number(episode.order)}</span><span class="et">${escape(plainTitle(episode.order,episode.title)?'':episode.title)}</span></a>`);
  const parent=lineage[0];
  // A parent the server guessed from the drama is marked, so a guess never reads as a fact.
  const guessed='<span class="tg c-gray">推测</span>';
@@ -183,15 +202,18 @@ ${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<
 ${claim&&mayRelease?`<form method="post" action="${escape(here+'/release')}">${hidden}<button class="btn ghost sm" type="submit">${claim.mine?'放弃':'收回'}</button></form>`:''}
 ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<select name="to" aria-label="改给谁"><option value="">— 谁都还没有 —</option>${assignees.map(([id,name])=>`<option value="${escape(id)}"${claim?.account===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn ghost sm" type="submit">改给</button></form>`:''}</div></div>`;
  const all=script.episodes_total||script.episodes;
- const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
+ const facts=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span><span>v<b>${number(version)}</b>${current?'':' · 不是最新'}</span>${made}${originFacts(script.origin,script.title)}${script.kind!=='shell'?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
  const transcriptions=script.kind==='shell'&&related.length?`<div class="card"><div class="tw"><div class="row rel th"><span>转写版</span><span class="r">集数</span><span>状态</span></div>${related.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b></span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${archived?chip('gray','已归档'):''}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
+ const versionCard=`<div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
+ // Three columns (owner 11-29): what the script is | its episodes | the text. On a narrow window the first two fold.
+ return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${kindChip(script.kind)}${archived?chip('gray','已归档'):''}${platformChip(script.platform)}${pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 ${withdraw}${finalForm}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${confirmBox}
-${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${locked&&canEdit?'<p class="note">已定稿，不能再改。要改，先撤回定稿（组长、管理员和主人能撤回）。</p>':''}${kept}${facts}
-${claimCard}${originCard({base,script,origin,lineage,nameOf})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf})}${transcriptions}
-<div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>
-<div class="card"><div class="tw"><div class="row eps th"><span style="text-align:right">集</span><span>内容</span><span style="text-align:right">字数</span></div>
-${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有分集</span></div>'}</div>
-${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div>`;
+${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${locked&&canEdit?'<p class="note">已定稿，不能再改。要改，先撤回定稿（组长、管理员和主人能撤回）。</p>':''}${kept}
+<div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${facts}
+${claimCard}${originCard({base,script,origin,lineage,nameOf})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf})}${transcriptions}${versionCard}</div></details>
+<details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
+<div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
+${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>
+<script src="${escape(base+'/assets/reader.js')}" defer></script>`
 }

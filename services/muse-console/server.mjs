@@ -50,11 +50,14 @@ import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quota
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
 
-const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
+// The script page's reader: the episode list follows the text (no other page needs a script).
+const READER_EPISODES=400,READER_CHARS=3_000_000;
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url));
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
@@ -453,10 +456,27 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return waited;
  }
 
+ // The text a script page shows in one go: from `from` on, up to 400 episodes or 3 million characters; `next` is where
+ // the rest starts (null when the page holds the end).
+ function readerPart(id,version,from){
+  const episodes=[];let chars=0,at=from,shown=null;
+  for(;;){
+   const page=getEpisodes(state,id,version,at,20);
+   if(!page)return null;
+   shown=page.version;
+   for(const episode of page.episodes){
+    if(episodes.length>=READER_EPISODES||chars>=READER_CHARS)return {version:shown,episodes,next:episode.order};
+    episodes.push(episode);chars+=episode.content.length;
+   }
+   if(page.episodes.length<20)return {version:shown,episodes,next:null};
+   at=page.episodes.at(-1).order+1;
+  }
+ }
+
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
-  const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
-  const last=part.episodes.at(-1),more=last&&part.episodes.length===20?last.order+1:null;
+  const part=readerPart(found.script.id,version,from)??{version:found.script.current_version,total:0,episodes:[],next:null};
+  const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
   send(res,code,layout({active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
@@ -599,6 +619,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
+   if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
