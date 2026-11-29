@@ -24,6 +24,21 @@ export function openState(path,{schemas=[]}={}){
 }
 
 /**
+ * Run some work in one write transaction, or inside the caller's when one is already open; any error rolls the whole
+ * transaction back.
+ * @template T
+ * @param {DatabaseSync} db State database.
+ * @param {() => T} work The statements to run together.
+ * @returns {T} What `work` returned.
+ */
+export function transaction(db,work){
+ const own=!db.isTransaction;
+ if(own)db.exec('BEGIN IMMEDIATE');
+ try{const result=work();if(own)db.exec('COMMIT');return result;}
+ catch(error){if(own&&db.isTransaction)db.exec('ROLLBACK');throw error;}
+}
+
+/**
  * Read a setting.
  * @param {DatabaseSync} db State database.
  * @param {string} key Setting name.

@@ -416,6 +416,24 @@ test('a drama is claimed once: its official script, transcriptions and what was 
  assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'),'the list says who is on each script');
 });
 
+test('claims an earlier build kept on each row move to their drama once, and a row whose claim is dropped is named',()=>{
+ const {db}=store();
+ // The earlier build's columns on the current tables, as an upgraded database has them.
+ db.exec('ALTER TABLE scripts ADD COLUMN claim_account TEXT;ALTER TABLE scripts ADD COLUMN claim_at INTEGER');
+ const add=db.prepare('INSERT INTO scripts(script_key,title,status,created_at,updated_at,drama_key,parent_id,claim_account,claim_at) VALUES(?,?,?,?,?,?,?,?,?)');
+ add.run('folder:a','盛夏','checking',1,1,'盛夏',null,'u2',5);
+ const root=Number(db.prepare("SELECT id FROM scripts WHERE script_key='folder:a'").get().id);
+ add.run('folder:a2','盛夏 第二版','checking',2,2,'盛夏',root,'u3',6);
+ const warns=[],warn=console.warn;console.warn=message=>warns.push(String(message));
+ try{scriptsSchema(db);}finally{console.warn=warn;}
+ assert.deepEqual(db.prepare('SELECT drama,account,claimed_at FROM script_claims').all().map(row=>({...row})),[ {drama:'drama:盛夏',account:'u2',claimed_at:5} ],'the drama keeps the first row\'s claim');
+ assert.deepEqual(db.prepare('SELECT claim_account FROM scripts').all().map(row=>row.claim_account),[null,null]);
+ assert.equal(warns.length,1,'the dropped claim is named once');
+ assert.match(warns[0],/"code":"claim_merge_dropped"/);
+ assert.match(warns[0],/"kept":"u2"/);
+ assert.match(warns[0],/"dropped":"u3"/);
+});
+
 test('a drama nobody holds is archived after 30 days, counted again from a release or a restore, and stays searchable',()=>{
  const {db}=store(),day=86_400_000,eps=[{order:1,title:'一',content:'a'}];
  const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'冷门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'});

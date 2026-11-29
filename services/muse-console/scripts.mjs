@@ -256,8 +256,15 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // A drama nobody holds: when it was last given up (its 30 days count from then) and whether it is archived.
  db.exec('CREATE TABLE IF NOT EXISTS script_dramas(drama TEXT PRIMARY KEY,free_since INTEGER,archived_at INTEGER,archived_by TEXT)');
  if(have.has('claim_account')){
+  // Rows of one drama could carry different claims in the earlier build; the drama keeps the first row's claim and every
+  // dropped one is named in the log, so the merge is not silent.
   const move=db.prepare('INSERT OR IGNORE INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)');
-  for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all())move.run(claimKeyOf(db,row.id),row.claim_account,row.claim_at??0);
+  const held=db.prepare('SELECT account FROM script_claims WHERE drama=?');
+  for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all()){
+   const key=claimKeyOf(db,row.id),kept=held.get(key)?.account;
+   if(kept!==undefined&&kept!==row.claim_account){console.warn(JSON.stringify({level:'warn',code:'claim_merge_dropped',drama:key,kept,dropped:row.claim_account,script:row.id}));continue;}
+   move.run(key,row.claim_account,row.claim_at??0);
+  }
   db.exec('UPDATE scripts SET claim_account=NULL,claim_at=NULL WHERE claim_account IS NOT NULL');
  }
  // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode

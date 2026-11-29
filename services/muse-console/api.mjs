@@ -11,6 +11,7 @@
  */
 import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
+import {transaction} from './state.mjs';
 import {handIn} from './scripts.mjs';
 import {taskForClaim} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
@@ -56,16 +57,23 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    if(!/^application\/json\b/i.test(req.headers['content-type']??''))throw Object.assign(Error('json_required'),{status:400});
    const body=await readJson(req,HAND_IN_MAX);
    let stored;
-   try{stored=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});}
+   try{
+    // The new script and the task row its claim adds are one change: a row that cannot follow its drama to the
+    // claimant's group takes the hand-in back too, so Muse can send it again.
+    stored=transaction(ctx.state,()=>{
+     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
+     // A new script holds its drama for whoever started it, and that person's group gets a task row.
+     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id});
+     return made;
+    });
+   }
    catch(error){
-    // Someone else's drama, a script nobody claimed, an archived drama or a final script: say which, and who is doing
-    // it, so Muse can tell the person.
+    // Someone else's drama, a script nobody claimed, an archived drama, a final script or a row that could not follow
+    // its drama: say which, and who is doing it, so Muse can tell the person.
     if(error?.message==='claimed_by_other'){send(409,{error:'claimed_by_other',claim:named(ctx,error.claim)});return;}
-    if(['final_locked','claim_first','archived'].includes(error?.message)){send(409,{error:error.message});return;}
+    if(['final_locked','claim_first','archived','claim_row_not_moved'].includes(error?.message)){send(409,{error:error.message});return;}
     throw error;
    }
-   // A new script holds its drama for whoever started it, and that person's group gets a task row.
-   if(stored.claimed)taskForClaim(ctx,{scriptId:stored.id,title:String(body.title),account:ctx.me.id});
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
   // The records export streams its rows as they are read, so a ten-thousand-row file is never one string in memory. A
