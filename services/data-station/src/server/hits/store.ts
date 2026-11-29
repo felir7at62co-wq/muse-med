@@ -272,6 +272,30 @@ export class HitStore {
   }
 
   /**
+   * 立即转写: moves a work to the front of the queue, creating a manual job when it has none and re-queuing a failed one.
+   * LEGACY, kept only for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in routes.ts.
+   * @throws HitJobError 409 while a worker holds it or once it is published.
+   */
+  async rush(workId: string, requestedBy: string, input: { qualifiedAt: string | null; priority: number | null }): Promise<TranscriptionJob> {
+    await this.sweep();
+    const now = this.time();
+    const inserted = await this.database.query<JobRow>(`INSERT INTO transcription_jobs(work_id,state,lane,priority,qualified_at,queued_at,rush_at,requested_by,created_at,updated_at)
+      VALUES($1,'queued','manual',$2,$3,$4,$4,$5,$4,$4) ON CONFLICT(work_id) DO NOTHING RETURNING *`, [workId, input.priority, input.qualifiedAt ?? now, now, requestedBy]);
+    if (inserted.rows[0]) { await this.event(workId, null, 'queued', requestedBy, '立即转写'); return toJob(inserted.rows[0]); }
+    const current = (await this.job(workId))!;
+    if (ACTIVE.includes(current.state)) throw new HitJobError('这部剧正在转写中', 409);
+    if (current.state === 'published') throw new HitJobError('这部剧已有剧本', 409);
+    const updated = await this.database.query<JobRow>(`UPDATE transcription_jobs SET state='queued',rush_at=COALESCE(rush_at,$2),requested_by=$3,
+      attempts=CASE WHEN state='queued' THEN attempts ELSE 0 END,queued_at=CASE WHEN state='queued' THEN queued_at ELSE $2 END,
+      worker_id=CASE WHEN state='queued' THEN worker_id END,lease_id=NULL,lease_expires_at=NULL,updated_at=$2,
+      lane=CASE WHEN state='rejected' THEN 'manual' ELSE lane END
+      WHERE work_id=$1 AND state IN ('queued','failed','needs-attention','rejected') RETURNING *`, [workId, now, requestedBy]);
+    if (!updated.rows[0]) throw new HitJobError('任务状态已变化，请刷新后重试', 409);
+    await this.event(workId, current.state, 'queued', requestedBy, '立即转写');
+    return toJob(updated.rows[0]);
+  }
+
+  /**
    * Returns jobs whose worker stopped reporting: re-queued with their progress kept, or 待处理 after the last attempt.
    * Runs before every claim and listing.
    */
@@ -316,7 +340,7 @@ export class HitStore {
     if (!current) throw new HitJobError('这部剧没有转写任务', 404);
     if (ACTIVE.includes(current.state)) throw new HitJobError('这部剧已由其他工人领取', 409);
     if (current.state === 'published') throw new HitJobError('这部剧已有剧本', 409);
-    throw new HitJobError(`任务处于「${current.state}」，不再自动领取`, 409);
+    throw new HitJobError(`任务处于「${current.state}」，需要成员点「立即转写」后才能再次领取`, 409);
   }
 
   /** Whether this lease is the job's current or publishing lease, whatever its state. */

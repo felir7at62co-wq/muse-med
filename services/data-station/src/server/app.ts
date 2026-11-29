@@ -73,6 +73,8 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
+  // LEGACY: 立即转写 for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in hits/routes.ts.
+  { method: 'POST', path: /^\/api\/hits\/[^/]+\/rush$/ },
 ];
 /** Routes of the 绿泡泡 Mac collector, authenticated by its own token. */
 const LVPAOPAO_SERVICE_PATH = /^\/api\/service\/lvpaopao\//;
@@ -463,7 +465,9 @@ export function createApp(options: {
     return c.body('\ufeff' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n');
   });
   if (options.scripts) registerScriptRoutes(app, { library: options.scripts, identity, getWork: id => options.repository.getWork(id) });
-  if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, ...(options.service ? { service: options.service } : {}) });
+  // 立即转写 is reachable only as a desktop request this process is serving, never from a page or the console socket.
+  const legacyDesktopRush = (request: Request): boolean => surface !== 'console' && desktopMembers.has(request.headers.get(DESKTOP_MEMBER_HEADER) ?? '');
+  if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, legacyDesktopRush, ...(options.service ? { service: options.service } : {}) });
   if (options.novels) registerNovelRoutes(app, { ...options.novels, identity, getWork: id => options.repository.getWork(id) });
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,

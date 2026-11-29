@@ -44,13 +44,14 @@ queued ──claim──▶ downloading ⇄ transcribing ⇄ checking ──scri
                            ├─ fail（次数用完或 retryable:false）──▶ failed
                            └─ fail needsAttention / 租约过期且次数用完 ──▶ needs-attention（待处理）
 downloading / transcribing / checking ──reject（选材复核淘汰）──▶ rejected（复核淘汰，选片不再自动排队）
+failed / needs-attention / rejected / queued ──立即转写（只剩旧版桌面 Muse）──▶ queued（排到队首；failed 与待处理的次数清零）
 ```
 
 - 三个进行中状态由工人自由上报（检查不过回到转写重写是正常的）；进入 `published`、`failed`、`needs-attention` 只能通过对应接口或站内租约检查。
-- **选材复核**：程序规则只看是否命中下沉标签或选材方向，不看整部剧的受众。所以工人领到剧后，先按 `review.standard`（规则文件，可改）判断整部剧的主要受众：看全部标签和简介，拿不准时看前一两集。不合格就调 `reject`，任务进入终态 `rejected`（看板显示「复核淘汰」和理由），选片程序不会再自动排队或重建它。`failed`、`needs-attention`、`rejected` 都是终态：「立即转写」已去掉（主人 11-27），看上哪部剧，直接让 Muse 用自己的转写工具转。`review.required` 在 `manual` 通道（去掉以前成员点「立即转写」建的任务）或任务已有进度（之前的工人已接受过）时为 false；`review.enabled=false` 时恒为 false。
+- **选材复核**：程序规则只看是否命中下沉标签或选材方向，不看整部剧的受众。所以工人领到剧后，先按 `review.standard`（规则文件，可改）判断整部剧的主要受众：看全部标签和简介，拿不准时看前一两集。不合格就调 `reject`，任务进入终态 `rejected`（看板显示「复核淘汰」和理由），选片程序不会再自动排队或重建它。「立即转写」已从网页和管理台去掉（主人 11-27），看上哪部剧，直接让 Muse 用自己的转写工具转；只有并入管理台以前发布的桌面 Muse 还能通过 `dataRush` 调它，这条路等没有旧客户端后再关（见下面「数据页」）。`review.required` 在 `manual` 通道（去掉以前成员点「立即转写」建的任务）或任务已有进度（之前的工人已接受过）时为 false；`review.enabled=false` 时恒为 false。
 - **领取幂等**：同一个 `workerId` 重复领取，返回同一租约和同一任务，不增加次数；别的工人持有有效租约时返回 409。每次新领取 `attempts + 1`，默认最多 2 次（首次 + 自动重派一次）。
 - **心跳与续传**：领取和每次上报都把租约延长 `leaseMinutes`（默认 30 分钟）。超时没有上报，任务退回 `queued`，保留上次进度（`progress`）与原片记录，下一个工人领取后可从第 x 集继续；次数用完则进入待处理。
-- **优先级**：以前「立即转写」留下的任务（按点击先后）→ 新上榜（按入选先后）→ 储备（按收藏从高到低）。
+- **优先级**：立即转写（旧版桌面 Muse，按点击先后）→ 新上榜（按入选先后）→ 储备（按收藏从高到低）。
 
 ## 3. 服务接口（给 Muse 工具）
 
@@ -134,7 +135,7 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 
 ### 数据页（桌面 Muse，用成员自己的 Muse 账号）
 
-桌面 Muse 的「数据」页签看榜单和储备看板，同样带 `X-Muse-Account-Token`。`/api/muse-client/data/<路径>` 交给网页同一个成员接口 `/api/<路径>` 处理，身份就是令牌核对出的成员，结果和网页完全一致；只放行下表（都是读），其他路径（管理员、服务、上传、以前的立即转写）一律 404。
+桌面 Muse 的「数据」页签看榜单和储备看板，同样带 `X-Muse-Account-Token`。`/api/muse-client/data/<路径>` 交给网页同一个成员接口 `/api/<路径>` 处理，身份就是令牌核对出的成员，结果和网页完全一致；只放行下表，其他路径（管理员、服务、上传）一律 404。写操作不要求 `Origin`（桌面请求本来就不能带），仍要求 `Content-Type: application/json`。
 
 | 方法与路径 | 对应网页接口 |
 | --- | --- |
@@ -142,6 +143,7 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `GET /api/muse-client/data/boards/period?platform=&board=&period=&date=` | 一个榜单的日/周/月榜 |
 | `GET /api/muse-client/data/works?…`、`/works/:id`、`/facets?…` | 作品搜索、详情、题材 |
 | `GET /api/muse-client/data/hits/board?filter=&q=&page=&limit=` | 储备看板 |
+| `POST /api/muse-client/data/hits/:workId/rush` | 立即转写，请求人记为该成员。**只为并入管理台以前发布的桌面 Muse（`dataRush`）保留**；网页 `POST /api/hits/:workId/rush` 和管理台 socket 一律 404。等不带 `dataRush` 的桌面版发布、旧客户端都不用了，再删掉这一行对应的路由、`HitStore.rush` 和 `app.ts` 里的路线 |
 | `GET /api/muse-client/data/hits/jobs/:workId/events` | 一部剧的转写记录 |
 | `GET /api/muse-client/data/scripts/:id/download` | 下载剧本 |
 | `GET /api/muse-client/data/lvpaopao/status` | 绿泡泡采集端状态 |
@@ -150,7 +152,7 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 
 任务表的每一次状态变化本来就记在 `transcription_job_events`（自增 id）里，这张表就是推送的发件箱。另有一行游标 `station_event_cursor`（`name='main-bot'`）记着主 Bot 已确认收到的最后一个事件 id。
 
-- **何时推：** 每 `MUSE_DATA_STATION_EVENTS_POLL_SECONDS` 秒（默认 15，5–300）检查一次。任务失败或转为待处理的事件，下一次检查就推；其他变化等最早一条满 `MUSE_DATA_STATION_EVENTS_BATCH_SECONDS` 秒（默认 300，10–3600）后一起推。一次最多 200 条。
+- **何时推：** 每 `MUSE_DATA_STATION_EVENTS_POLL_SECONDS` 秒（默认 15，5–300）检查一次。旧版桌面 Muse 的「立即转写」、任务失败或转为待处理的事件，下一次检查就推；其他变化等最早一条满 `MUSE_DATA_STATION_EVENTS_BATCH_SECONDS` 秒（默认 300，10–3600）后一起推。一次最多 200 条。
 - **推什么：** `POST MUSE_DATA_STATION_EVENTS_URL`，正文为 `{"deliveryId":"<首id>-<末id>","events":[{"id","workId","title","at","from","to","actor","note"}]}`。请求头 `x-muse-station-timestamp`（毫秒）和 `x-muse-station-signature: sha256=<HMAC-SHA256(密钥, "<timestamp>.<正文>") 的十六进制>`。
 - **确认与重发：** 只有收到 2xx 才把游标推进到这批的末 id；失败或连不上时游标不动，下一次检查原样重发（`deliveryId` 不变，接收方据此去重）。游标第一次建立时从当前最新事件开始，所以接通之前的历史不会补推。
 - **密钥：** `MUSE_DATA_STATION_EVENTS_SECRET_FILE` 指向私有文件：绝对路径、普通文件、0600 或 0640、不经符号链接，32–4096 字节。URL 和密钥文件要么都配、要么都不配；读不到密钥时只关闭推送，数据站照常启动。

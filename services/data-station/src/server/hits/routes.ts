@@ -1,12 +1,12 @@
 /**
  * HTTP routes of the daily hit-transcription loop.
- * `/api/hits/*` serve signed-in members (储备看板, Douyin topic); `/api/service/*` serve the transcription worker with the
+ * `/api/hits/*` serve signed-in members (储备看板; 立即转写 only for older desktop Muse); `/api/service/*` serve the transcription worker with the
  * service token only. The global middleware in app.ts authenticates both families.
  */
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { ACTIVE_JOB_STATES, type ClaimedWork, type ClaimReview, type HitBoard, type HitBoardFilter, type HitBoardItem, type HitWorkSummary, type JobChecks, type TranscriptionJob } from '../../shared/hits.ts';
-import { type ScriptArtifact, type UserIdentity, type Work } from '../../shared/types.ts';
+import { displayName, type ScriptArtifact, type UserIdentity, type Work } from '../../shared/types.ts';
 import type { DataRepository } from '../repository.ts';
 import { MAX_SCRIPT_BYTES, ScriptFileError, type ScriptLibrary } from '../script-library.ts';
 import { ruleSummary } from './rules.ts';
@@ -21,6 +21,13 @@ export interface HitRouteOptions {
   scripts?: ScriptLibrary;
   identity: (request: Request) => Promise<UserIdentity | null>;
   service?: ServiceIdentity;
+  /**
+   * LEGACY, kept only for desktop Muse released before the console merge (its `dataRush` tool): whether this request
+   * is a desktop request (`/api/muse-client/data/hits/:workId/rush`) that may still use 立即转写. Every other caller —
+   * web pages, the console socket — gets 404. Absent turns 立即转写 off everywhere. Owner 11-27 removed 立即转写; remove
+   * this route, `HitStore.rush` and the desktop route entry once no released desktop Muse has `dataRush`.
+   */
+  legacyDesktopRush?: (request: Request) => boolean;
 }
 
 const lease = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -91,7 +98,7 @@ export async function buildHitBoard(options: Pick<HitRouteOptions, 'store' | 'se
 
 /**
  * The drama a worker just claimed, with every tag and the full description, and whether it must run the 选材复核.
- * A `manual` job (a member's former 立即转写) and a job a previous worker already accepted (has progress) skip the review.
+ * A member's 立即转写 (manual lane) and a job a previous worker already accepted (has progress) skip the review.
  */
 async function claimContext(options: Pick<HitRouteOptions, 'store' | 'selector' | 'repository'>, job: TranscriptionJob): Promise<{ work: ClaimedWork | null; review: ClaimReview }> {
   const rules = options.selector.ruleSet.review;
@@ -116,6 +123,20 @@ export function registerHitRoutes(app: Hono, options: HitRouteOptions): void {
   app.get('/api/hits/board', async c => {
     try { return c.json(await buildHitBoard(options, boardQuery.parse(c.req.query()))); }
     catch (error) { return failure(error, c); }
+  });
+  app.post('/api/hits/:workId/rush', async c => {
+    if (!options.legacyDesktopRush?.(c.req.raw)) return c.json({ error: '接口不存在' }, 404);
+    const user = await options.identity(c.req.raw);
+    if (!user) return c.json({ error: '请先登录' }, 401);
+    try {
+      z.object({}).strict().parse(await c.req.json());
+      const workId = workIdOf(c.req.param('workId'));
+      const work = (await options.repository.liveWorks('hongguo')).find(item => item.id === workId);
+      if (!work) return c.json({ error: '作品不存在' }, 404);
+      const candidate = (await store.candidatesFor([workId])).get(workId);
+      const job = await store.rush(workId, displayName(user), { qualifiedAt: candidate?.qualified ? candidate.firstQualifiedAt : null, priority: candidate?.evaluation.collection?.value ?? null });
+      return c.json(job);
+    } catch (error) { return failure(error, c); }
   });
   /** A person attaches the right Douyin topic when search found none or the wrong one; its counts are read at once. */
   app.post('/api/hits/:workId/douyin-topic', async c => {
