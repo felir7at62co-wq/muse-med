@@ -5,10 +5,11 @@
  * `x-muse-account-token`; the console asks the gateway who that is, applies the pages' own role rule, and this package
  * never puts the token in a result. What this package adds is only who is asking: DS Bot tells it, for each turn, whether
  * the message was typed by the person in this Muse, or came from this account's own Bots and schedules, or from a chat app
- * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything. A change is the
- * person's own typing, or on the owner's account its own schedules, which perform what a card would have asked because
- * nobody is watching to answer it. A Bot's turn is asked on the card like the owner's own typing. Someone else using this
- * Muse, a group's turn and a subagent's session read and change nothing.
+ * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything. A change is
+ * the person's own typing, answered on the card. A Bot's turn and a schedule's turn are answered on that same card; a
+ * schedule runs where nobody is watching, so it changes nothing until a schedule's source says who made it, and only the
+ * owner's own may ever go ahead unasked. Someone else using this Muse, a group's turn and a subagent's session read and
+ * change nothing.
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
@@ -180,7 +181,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     description: '改网页管理台里的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
       + '每一笔先在卡片上写明要改什么、改前改后、怎么撤回，本人点了才真的改；照一份清单改一两百条也只点一次卡。'
       + '能改的一律看 abilities 里 kind 是 change 的那些，那里列的就是现在真做得到的；清单里没有的名字会被拒。'
-      + '只有主人账号自己的定时任务没人看着，照预演直接做，回包写明做了什么；要本人点审批卡的那种（额度大额）在定时任务里也不做。'
+      + '定时任务发起的也走这张卡：现在定时任务不记是谁建的，聊天 Bot 建的那条不能借它免卡；没人看着就又没点，等于没改。'
       + 'Bot 发起的、聊天软件里发起的、群组里的、借这台 Muse 的别人：一律不改，回一句要本人在 Muse 里说。',
     parameters: {
       do: { type: 'string', required: true, description: '能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。' },
@@ -197,16 +198,17 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
-      // A change takes the person's own typing, or the owner's own Bots and schedules: the owner allowed their schedules
-      // to change what a card would ask, because nobody is watching to answer it. A chat app's turn never changes
-      // anything, and a change the owner must approve on the money card refuses everywhere else.
+      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
+      // approve on the money card refuses everywhere else.
       const who = whoAsked(exec)
       if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
       if (who === 'elsewhere' || who === 'unknown') {
         return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
       }
-      // Only the owner's own schedules change without a card (owner 11-28). Another account's schedule changes nothing,
-      // because the person whose card it would be is not watching.
+      // Only the owner's own schedules change without a card (owner 11-28), and only once a schedule says who made it.
+      // A schedule's source does not yet record that, so today every schedule comes back here and asks the card: the
+      // owner's own schedule then waits for them, which costs a card and changes nothing wrong, while a chat Bot's
+      // schedule can never change the console unasked. Another account's schedule changes nothing at all.
       if (who === 'account' && list.me.role !== 'owner') {
         return { state: 'refused', guidance: '这一轮是定时任务发起的，没有人能点卡；只有主人账号的定时任务能直接改。要改请本人在 Muse 里说。'
           + NOTHING_CHANGED }
@@ -219,12 +221,9 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         if (prepared.ownerOnly === true && who !== 'owner') {
           return { state: 'refused', guidance: '这一笔要本人自己点审批卡（金额大），定时任务里做不了。等本人在 Muse 里说。' + NOTHING_CHANGED }
         }
-        if (who === 'account') {
-          // The owner's schedule: nobody is watching, so there is no card to ask; the console already recorded what this will do.
-          const done = await client.commit(prepared.token)
-          return json({ state: 'done', do: doName, result: done.result, guidance: '这是主人账号的定时任务发起的，没有人能点卡，所以直接照计划做了：'
-            + `\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
-        }
+        // A schedule's turn reaches the card like the owner's own typing. Nobody is at the card while a schedule runs,
+        // so it waits and changes nothing: a chat Bot's schedule must never change the console unasked, and no version of
+        // a schedule's source yet names who made it. Once one does, the owner's own may go ahead here again.
         const gate = ask()
         if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_CHANGED }
         const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })

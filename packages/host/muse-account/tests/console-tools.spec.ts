@@ -145,14 +145,18 @@ it('refuses a change from a chat app turn or someone else, before preparing anyt
   }
 })
 
-it('does what a card would ask when the owner\'s own schedule asks, and says so', async () => {
-  const { ctx, client, ask } = await setup({ who: 'account', role: 'owner' })
-  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
-  expect(outcome).toContain('done')
-  expect(outcome).toContain('没有人能点卡')
-  expect(outcome).toContain('管理台里已经记下这一笔')
-  expect(ask).not.toHaveBeenCalled()
-  expect(client.commit).toHaveBeenCalledWith('plan-1')
+it('a schedule\'s change goes to the card, never ahead of it, because no schedule says who made it', async () => {
+  // The owner allowed their own schedule to change what a card would ask, but a schedule's source does not record who
+  // made it, and one a chat Bot made must never change the console unasked. Until it does, every schedule asks the card:
+  // where nobody answers, nothing changes; where the owner answers, the change is made.
+  const asking = await setup({ who: 'account', role: 'owner' })
+  expect(text(await run(asking.ctx, 'muse_console_change', { do: 'feedback.handle' }))).toContain('done')
+  expect(asking.ask).toHaveBeenCalledTimes(1)
+  expect(asking.client.commit).toHaveBeenCalledWith('plan-1')
+  const unanswered = await setup({ who: 'account', role: 'owner', answer: { go: false, reason: '没有得到确认，没有提交。' } })
+  const outcome = text(await run(unanswered.ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('not-confirmed')
+  expect(unanswered.client.commit).not.toHaveBeenCalled()
 })
 
 it('changes nothing when another account\'s schedule asks, and prepares nothing either', async () => {

@@ -92,17 +92,17 @@ const botChat = (rt, source) => {
   return undefined
 }
 
-// What may change without the owner answering a card: a schedule and nothing else. A schedule runs where nobody is
-// watching, so the owner's own schedules were allowed to do what a card would have asked; a Bot's turn is always asked
-// on the card instead, because a Bot's chat may be one that a chat app answers into, and what a chat app said must
-// never change the console.
-const mayChangeUnasked = source => source?.kind === 'schedule'
+// What answers `account`: a schedule and nothing else. A schedule's source does not record who made it, so this says
+// only that the turn came from one — a consumer that lets a schedule go ahead unasked must not, until the record names
+// its maker, because a chat Bot can build one. A Bot's turn answers `elsewhere` instead, because a Bot's chat may be
+// one that a chat app answers into.
+const isSchedule = source => source?.kind === 'schedule'
 
 /**
  * Which turn this is, for tools whose answer depends on who asked.
  *
- * `owner`: the person typed it here in Muse. `account`: this account's own schedule, which may read and change what a
- * card would have asked, because nobody is watching to answer it. `chat`: a chat app's turn — DS Bot's own
+ * `owner`: the person typed it here in Muse. `account`: this account's own schedule, whose maker the record does not
+ * name, so a consumer that would let it change anything unasked must wait until it does. `chat`: a chat app's turn — DS Bot's own
  * connections, another app's messages in this Session, a data station's notice, or a Bot whose chat a chat app reaches —
  * which may read what the account may read but never change anything, because someone other than the owner is on the
  * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
@@ -135,7 +135,7 @@ export function whoAsked(rt, exec) {
   // Bot whose chat it reaches. A group's turn is read-only for the same reason: whoever is in the room decides nothing.
   if (inGroup || shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
     || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
-  return askedBy(messages, mayChangeUnasked) ? 'account' : 'elsewhere'
+  return askedBy(messages, isSchedule) ? 'account' : 'elsewhere'
 }
 
 // A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not
