@@ -137,6 +137,33 @@ export function scanPreparingNotice(seconds: number): string {
     + '先做别的集、语音识别或字幕识别，过后再用 scan 继续这一集。不要连续重试等待，也不要在 bash 里另跑 FFmpeg。'
 }
 
+/** Cut counts of a scan whose scene detection found few cuts, and what the model should do about it. */
+export interface CutDetection {
+  /** Cuts the scene score found. */
+  scene_cuts: number
+  /** Further cuts the grayscale frame difference found. */
+  frame_diff_cuts: number
+  /** Plain instruction for the model. */
+  notice: string
+}
+
+/**
+ * Report a scan of at least 30 seconds whose scene detection found fewer than `perMinute` cuts a minute, instead of
+ * letting it pass as an ordinary result.
+ * @param frames - Every candidate the scan found.
+ * @param durationSeconds - Probed source duration.
+ * @param perMinute - `reviewSparseCutsPerMinute`; zero reports nothing.
+ * @returns The counts and notice, or undefined when the cut count is ordinary.
+ */
+export function sparseCuts(frames: readonly ReviewFrame[], durationSeconds: number, perMinute: number): CutDetection | undefined {
+  const scene = frames.filter(frame => frame.reasons.includes('cut')).length
+  if (durationSeconds < 30 || scene >= perMinute * durationSeconds / 60) return undefined
+  const difference = frames.filter(frame => frame.reasons.includes('cut_frame_diff')).length
+  return { scene_cuts: scene, frame_diff_cuts: difference,
+    notice: `这一集的 scene 切点检测只找到 ${scene} 个切点（每分钟不到 ${perMinute} 个），AI 生成或色调相近的剧常有检测不到的换镜；`
+      + `灰阶帧差另补了 ${difference} 个（原因 cut_frame_diff）。看帧时按画面实际换镜记录，别把这一集的镜头数当成准确值，有疑问的地方用 scan 的 timestamps_seconds 补看。` }
+}
+
 /** Outcome of reading one source's prepared scan: frames, nothing to use so the call scans, or still preparing. */
 type PreparedScan = { kind: 'frames'; frames: ReviewFrame[] } | { kind: 'live' } | { kind: 'preparing'; waitSeconds: number }
 
@@ -547,6 +574,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         await ctx.fs.readByteRange(target, { offset: 0, length: 1 }, signal)
         const path = snapshot?.path ?? target.displayPath, source = ctx.fs.processPath(target)
         let review = reviewsOf(readReviews, session)[path]
+        let cutDetection: CutDetection | undefined
         if (args.method === 'metadata' || args.method === 'scan' && (args.fresh_scan === true || review === undefined || review.source_version !== info.version || !review.scan_complete)) {
           const metadata = await probeVideo(ctx, config.ffprobePath, source, policy, signal,
             { timeoutMs: config.commandTimeoutMs, graceMs: config.graceMs }, 'video')
@@ -575,6 +603,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
           if ((await ctx.fs.stat(target, signal))?.version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: source changed while scanning')
           review = { ...base, scan_complete: true, scanned_until: metadata.duration_seconds, frames }
           saveReview(readReviews, session, review)
+          cutDetection = sparseCuts(frames, metadata.duration_seconds, config.reviewSparseCutsPerMinute)
         }
         if (review === undefined) throw Error('VIDEO_REVIEW_REQUIRED: 先使用scan扫描当前完整视频。')
         if (review.source_version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: 视频版本已变，请重新scan。')
@@ -758,7 +787,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         if (prepKey !== undefined) await runtime.prep?.releaseFrames(prepKey, review.frames)
         const result = await describe(review, true)
         return { ...result, frames: result.frames.filter(frame => updated.has(frame.id)),
-          ...grids.length > 0 ? { frame_grids: grids } : {} }
+          ...grids.length > 0 ? { frame_grids: grids } : {}, ...cutDetection === undefined ? {} : { cut_detection: cutDetection } }
       })
       return JSON.stringify(result)
     },

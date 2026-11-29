@@ -22,7 +22,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-短剧部署启用 `requireCompleteReview`。该部署中的 `video_inspect` 使用 `scan`、`next`、`revisit`、`observe`、`events`、`status`、`metadata`、`timeline`、`compare`、`close` 和 `reopen`，模型不能指定取样数量或扫描范围。`scan` 分块扫描整集，末尾不足一个分析取样间隔的余段并入前一块；切镜评分检查全部解码缩略帧，另一条低帧率 RGB 通道检测累计画面变化并补充连续性观察点。每个检测切点按解码帧序号保留变化发生的那一帧，并保留前后画面，避免时间码取整后抽到相邻帧。分析滤镜在输出元数据或 RGB 字节前按分段时间限制筛选，保留边界帧以衔接切镜，排除解码预读的后续帧。全部候选进入该集清单；超过预算时报错，不截取部分候选冒充完整结果。检测灵敏度、扫描频率、资源预算和批大小由产品配置管理。图像预算拒绝需要卸载尚未查看的画面输入时，后续批次缩小到剩余待查看帧数，最少一张；仅卸载已查看或无关历史图片时，批大小保持不变。现有卸载机制继续恢复请求；被卸载而未呈现的图片不计为已查看。这些是画面变化候选，不是语义主体识别。
+短剧部署启用 `requireCompleteReview`。该部署中的 `video_inspect` 使用 `scan`、`next`、`revisit`、`observe`、`events`、`status`、`metadata`、`timeline`、`compare`、`close` 和 `reopen`，模型不能指定取样数量或扫描范围。`scan` 分块扫描整集，末尾不足一个分析取样间隔的余段并入前一块；切镜评分检查全部解码缩略帧，另一条低帧率 RGB 通道检测累计画面变化并补充连续性观察点。每个检测切点按解码帧序号保留变化发生的那一帧，并保留前后画面，避免时间码取整后抽到相邻帧。分析滤镜在输出元数据或 RGB 字节前按分段时间限制筛选，保留边界帧以衔接切镜，排除解码预读的后续帧。同一组低帧率缩略图还用来补检 scene 评分漏掉的切镜（两个镜头色调和光线相近时常见，AI 生成剧尤甚）：相邻缩略图的灰阶差达到 `reviewDiffCutThreshold`（0.06，为零即关闭），并达到前后一秒中位差的 `reviewDiffCutRatio`（3）倍、且是这一段里最大的一次跳变时，把这一张记为 `cut_frame_diff`、前一张记为 `before_cut`；一个分析取样间隔加 `scenePaddingSeconds` 以内已有 scene 切点的不再重复补。至少 30 秒的新扫描若 scene 评分每分钟找到的切点少于 `reviewSparseCutsPerMinute`（2）个，结果带 `cut_detection`，写明两种切点数，并提示镜头数不可靠、有疑问处用 `timestamps_seconds` 补看。全部候选进入该集清单；超过预算时报错，不截取部分候选冒充完整结果。检测灵敏度、扫描频率、资源预算和批大小由产品配置管理。图像预算拒绝需要卸载尚未查看的画面输入时，后续批次缩小到剩余待查看帧数，最少一张；仅卸载已查看或无关历史图片时，批大小保持不变。现有卸载机制继续恢复请求；被卸载而未呈现的图片不计为已查看。这些是画面变化候选，不是语义主体识别。
 
 完整审看模式的 `scan.timestamps_seconds` 最多补充 256 个有限来源时刻，且 `0 <= t < duration`。它补足常规全片计划；已扫描的当前版本保留旧帧 ID 和观察，只追加缺失时点；原请求时间或可用的实际解码时间任一匹配即复用旧帧。新帧仍须正常送入图片模型并 `observe`，总数继续受 `reviewMaxFrames` 限制。可按实际 OCR 帧时间或处理区间前后补看缺口，不能把传入时间当作已经看过。 在分叉 Session 中，`scan` 默认保留继承的进度；使用 `scan` 并设置 `fresh_scan: true` 可在当前 Session 开始新审看。严格采用来源要求当前 Session 自行扫描、观察和 OCR。
 
@@ -128,7 +128,7 @@ Host 消费方先在插件启动时等待 `createVideoReviewReader(ctx)`，并�
 
 #### 模型看到什么
 
-[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-video-inspect) 记录参数。完整观察结果分别提供跟进状态与证据覆盖；关闭结果停止建议下一批，保留实际缺口。结果追加精简元数据、清单路径、采样区间、适用时的下一区间，以及前置源时间码的真实图片块。结果明确写出“These are sampled frames, not continuous viewing. Audio has not been transcribed.” 通用持久工具卡展示调用及元数据。配置了预处理时，源仍在准备中的 `scan` 不返回帧，只给一句写明预计等待时间的说明，让模型先做别的集、语音识别或字幕识别，过后再扫描，不连续重试，也不在 bash 里另跑 FFmpeg。可选参数 `contact_sheet` 说明每格是一帧、计为已查看，单帧可用 `revisit` 获取；网格结果在每个 `VIDEO_FRAME_GRID` 标记后展示网格页，标记列出各格帧 ID。
+[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-video-inspect) 记录参数。完整观察结果分别提供跟进状态与证据覆盖；关闭结果停止建议下一批，保留实际缺口。结果追加精简元数据、清单路径、采样区间、适用时的下一区间，以及前置源时间码的真实图片块。结果明确写出“These are sampled frames, not continuous viewing. Audio has not been transcribed.” 通用持久工具卡展示调用及元数据。配置了预处理时，源仍在准备中的 `scan` 不返回帧，只给一句写明预计等待时间的说明，让模型先做别的集、语音识别或字幕识别，过后再扫描，不连续重试，也不在 bash 里另跑 FFmpeg。scene 切点偏少的新扫描附带 `cut_detection`：scene 与帧差两种切点数和一句说明。可选参数 `contact_sheet` 说明每格是一帧、计为已查看，单帧可用 `revisit` 获取；网格结果在每个 `VIDEO_FRAME_GRID` 标记后展示网格页，标记列出各格帧 ID。
 
 #### Token 影响
 
