@@ -2082,7 +2082,7 @@ function workflowTestPaths(): { readonly workflow: string; readonly path: string
         const stepDirectory = typeof step['working-directory'] === 'string' ? step['working-directory'] : undefined
         const cwd = resolve(root, stepDirectory ?? directory(job.defaults) ?? directory(workflow.defaults) ?? '.')
         // A line a shell continues (`\` in bash, a backtick in PowerShell) is one command with the next.
-        for (const line of String(step.run ?? '').replace(/[\\`]\r?\n/gu, ' ').split('\n')) {
+        for (const line of (typeof step.run === 'string' ? step.run : '').replace(/[\\`]\r?\n/gu, ' ').split('\n')) {
           const words = line.trim().split(/\s+/u)
           for (let at = words.indexOf('node'); at >= 0; at = words.indexOf('node', at + 1)) {
             let word = at + 1

@@ -238,11 +238,11 @@ it('the log sees every way out that an ordinary page has', async () => {
 }, 1_200_000)
 
 it.each(['private', 'own'] as const)('a card with live data reaches no host in any of them, and shows its figures (%s profile)', async (profile) => {
-  const { buildFrameDoc } = await shell()
+  const frame = await shell()
   const shown = new Map<string, string>()
   const { names, asked } = await reached(
     profile,
-    ways => name => buildFrameDoc({
+    ways => name => frame.buildFrameDoc({
       fragment: CARD + (ways[name] ?? ''), title: 'Board', themeVars: {}, colorScheme: 'light', reportToken: 'report', dataToken: 'data:1',
       data: [{ source: 'board', label: 'Board', params: {}, reading: READING }],
     }),
@@ -261,14 +261,14 @@ it.each(['private', 'own'] as const)('a card with live data reaches no host in a
 }, 1_200_000)
 
 it('a card with live data shows what its page tells it, and runs nothing else', async () => {
-  const { buildFrameDoc } = await shell()
+  const frame = await shell()
   for (const engine of [chromium, webkit]) {
     let browser
     try { browser = await engine.launch() } catch (error) { console.warn(`${engine.name()} is not installed: ${String(error).slice(0, 80)}`); continue }
     try {
       const page = await browser.newPage()
       // The filter takes the card's own script out; one that got past it is the policy's to stop.
-      const doc = buildFrameDoc({
+      const doc = frame.buildFrameDoc({
         fragment: `${CARD}<script>document.title = 'ran'</script><img src="data:," onerror="document.title = 'ran'">`,
         title: 'Board', themeVars: {}, colorScheme: 'light', reportToken: 'report', dataToken: 'data:1',
         data: [{ source: 'board', label: 'Board', params: {}, reading: READING }],

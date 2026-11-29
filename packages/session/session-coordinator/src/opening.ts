@@ -31,6 +31,7 @@ export function greetRouter(agent: Agent, profile: RouterProfile | null): boolea
   const id = brandString<MessageId>('muse-opening-' + createHash('sha256').update(agent.id).digest('hex').slice(0, 32))
   const messages = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
   if (messages.length || agent.status !== 'idle') return false
+  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read for the opening greeting; migration deferred.
   const history = agent.session.snapshotEvents()
   if (history.some(e => (e.type === 'user/message' && (e.data.id === id || e.data.source.kind === 'user')) ||
       (e.type === 'agent/inbox/spliced' && e.data.inserted.some(m => m.id === id || m.source.kind === 'user')))) return false

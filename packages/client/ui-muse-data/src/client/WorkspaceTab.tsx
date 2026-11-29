@@ -49,7 +49,7 @@ export function WorkspaceTab({ sessionId, t, useWorkspaceList, useDirectoryFlow,
     {renderSlot('workspace.environment.directoryFlow', {
       open: pick && directoryFlowAvailable, busy: act.busy,
       onPicked: (path) => { setPick(false); void act.run(() => addWorkspace(path)) },
-      onCancel: () => setPick(false), onError: () => { setPick(false); setPickerError(true) },
+      onCancel: () => { setPick(false) }, onError: () => { setPick(false); setPickerError(true) },
     })}
     {(act.error || pickerError) && <small role="alert">{t('workspaceUnavailable')}</small>}
   </section>
