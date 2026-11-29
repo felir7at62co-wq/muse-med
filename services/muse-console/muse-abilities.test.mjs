@@ -62,7 +62,10 @@ function inboxStub(){
   }
   res.writeHead(404,{'content-type':'application/json'});res.end('{}');
  });
- return {server,calls,reset(){record=entry();},get record(){return record;}};
+ return {server,calls,reset(){record=entry();},
+  /** Put the entry in the state a test starts from. @param {object} next The entry. @returns {void} */
+  set(next){record=next;},
+  get record(){return record;}};
 }
 
 async function serve(stub){
@@ -174,6 +177,34 @@ test('a member may look but not change, and an administrator is still required b
   const list=await app.call('tok-c','muse/prepare',{method:'POST',body:{ability:'feedback.handle',id:entry().id,status:'resolved',reply:'x'}});
   assert.equal(list.status,404);
   assert.equal(stub.calls.filter(call=>call.method!=='GET').length,0);
+ } finally{await app.close();stub.server.close();}
+});
+
+test('a change read at an older version is refused instead of overwriting what is there now',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  // The entry is at revision 4; the caller decided on revision 3 and asks in that light.
+  stub.set({...entry(),revision:4});
+  const writes=()=>stub.calls.filter(call=>call.method!=='GET').length;
+  const stale=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,revision:3,status:'resolved',reply:'照旧结论'}});
+  assert.equal(stale.status,409);
+  assert.equal(stale.value.error,'conflict');
+  assert.equal(writes(),0);
+  // The same change read at the current version is planned, and the gate itself is still the gateway's revision check.
+  const fresh=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,revision:4,status:'resolved',reply:'照旧结论'}});
+  assert.equal(fresh.status,200);
+  assert.equal(fresh.value.state,'prepared');
+  // Archive and restore read the version the same way.
+  const archive=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.archive',
+   id:entry().id,revision:3,archived:true}});
+  assert.equal(archive.status,409);
+  const done=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.archive',
+   id:entry().id,revision:4,archived:true}});
+  assert.equal(done.status,200);
+  assert.match(done.value.card,/归档意见：导出太慢/);
  } finally{await app.close();stub.server.close();}
 });
 

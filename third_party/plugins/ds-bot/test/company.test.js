@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { askedInMuse, typedInMuse } from '../src/host/company.js'
+import { askedInMuse, typedInMuse, whoAsked } from '../src/host/company.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: company data reaches only the person at this Muse, through a Main Bot's own chat.
@@ -95,6 +95,47 @@ test('every asking message of the turn must be the owner\'s own: a request throu
   const answer = { role: 'user', source: { kind: 'user-question-reply' } }
   assert.equal(askedInMuse([...TYPED, call, reply, answer]), true)
   assert.equal(askedInMuse([request, call, reply, answer]), false)
+})
+
+test('who asked is decided from each message\'s own source, not from who runs the tool', async (t) => {
+  const { rt, stop } = await start()
+  t.after(stop)
+  // A room member's Bot whose own chat a chat app reaches, and one whose chat stays inside this account.
+  Object.assign(rt, {
+    imSharesChat: id => id === 'reached',
+    imOriginOf: id => id === 'answering' ? { connId: 'c1', chatKey: 'k1', at: 1 } : undefined,
+  })
+  // `ownKind` keeps a source's own `kind` (a Bot message, a schedule); everything else is a person's message here.
+  const ask = (source, { id = 'a', ownKind = false } = {}) => whoAsked(rt, {
+    agent: { id, session: { id, deriveMessages: () => [{ role: 'user', source: ownKind ? source : { kind: 'user', ...source } }] } },
+  })
+  const typed = { rpcId: UUID }
+  // The owner typing here, in their own chat.
+  assert.equal(ask(typed), 'owner')
+  assert.equal(ask(typed, { id: 'b' }), 'owner')
+  // Another person using this Muse, and a message nothing names the writer of.
+  assert.equal(ask({ rpcId: UUID, principal: { kind: 'member', id: 'u2' } }), 'elsewhere')
+  assert.equal(ask({}), 'elsewhere')
+  assert.equal(ask({ rpcId: 'station:data' }), 'elsewhere')
+  // A message that looks like the owner's own, in a chat a chat app reaches.
+  assert.equal(ask(typed, { id: 'reached' }), 'chat')
+  assert.equal(ask({ kind: 'user', rpcId: 'im:feishu:1' }), 'chat')
+  // Another app's message in this Session: dsh-im's own ids, whatever the platform.
+  for (const rpcId of ['feishu-1', 'office-2', 'wecom-3', 'dingtalk-4']) assert.equal(ask({ rpcId }), 'chat', rpcId)
+  // A Bot relaying a chat app's message, a Bot whose chat a chat app reaches, and a Bot with no sender at all.
+  assert.equal(ask({ kind: 'bot', senderSessionId: 'answering' }, { ownKind: true }), 'chat')
+  assert.equal(ask({ kind: 'bot', senderSessionId: 'reached' }, { ownKind: true }), 'chat')
+  assert.equal(ask({ kind: 'bot' }, { ownKind: true }), 'elsewhere')
+  // This account's own Bot and its own schedule.
+  assert.equal(ask({ kind: 'bot', senderSessionId: 'own' }, { ownKind: true }), 'account')
+  assert.equal(ask({ kind: 'schedule' }, { ownKind: true }), 'account')
+  // One message from elsewhere decides the whole turn, and answering a card continues the turn that asked.
+  const turn = (sources) => whoAsked(rt, { agent: { id: 'a', session: { id: 'a', deriveMessages: () => sources.map(source => ({ role: 'user', source })) } } })
+  // The owner's own typing mixed with anything else is not the owner's own turn: a change would take a card nobody asked for.
+  assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'schedule' }]), 'elsewhere')
+  assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', principal: { kind: 'member', id: 'u2' } }]), 'elsewhere')
+  assert.equal(turn([{ kind: 'schedule' }, { kind: 'user', rpcId: 'feishu-1' }]), 'chat')
+  assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
 })
 
 test('a chat Bot, another Bot\'s request, a schedule and a chat app get no company data', async (t) => {

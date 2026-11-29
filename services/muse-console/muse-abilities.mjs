@@ -88,7 +88,7 @@ export const ROUTES={
 export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
- {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign)$/,abilities:['scripts.claim','scripts.release','scripts.assign']},
+ {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
@@ -102,7 +102,7 @@ export const ROUTE_PATTERNS=Object.freeze([
 export const PLANNED_ABILITIES=Object.freeze([
  'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.assign',
- 'scripts.claim','scripts.download','scripts.finalize','scripts.hand_in','scripts.release','scripts.save',
+ 'scripts.claim','scripts.download','scripts.finalize','scripts.hand_in','scripts.release','scripts.save','scripts.shelve',
  'scripts.unfinal','tasks.again','tasks.create','tasks.delete','tasks.edit','tasks.restore','tasks.tags','tasks.undo',
 ]);
 
@@ -282,15 +282,15 @@ export function abilitiesFor(reach){
  if(reach.manage){
   add({name:'feedback.handle',kind:'change',title:'意见箱：处理',asker:'owner',card:true,
    summary:'改状态并回复，或只改回复；可以顺手归档。只有管理员能做，每次都要本人在卡片上确认。',
-   args:{id:'意见编号',status:'new、reviewing、planned、resolved、closed 之一；只改回复时不填',reply:'回复，最多 2000 字',archive:'true 表示处理完顺手归档；只有已解决、已关闭能归档'},
+   args:{id:'意见编号',status:'new、reviewing、planned、resolved、closed 之一；只改回复时不填',reply:'回复，最多 2000 字',archive:'true 表示处理完顺手归档；只有已解决、已关闭能归档',revision:'读到的那一版；给了就按它，对不上回 conflict'},
    plan:async(ctx,args)=>await planFeedback(ctx,args),
    commit:async(ctx,plan)=>await commitFeedback(ctx,plan)});
   add({name:'feedback.archive',kind:'change',title:'意见箱：归档或恢复',asker:'owner',card:true,
    summary:'归档一条已解决或已关闭的意见，或者把它恢复出来。只有管理员能做，每次都要本人在卡片上确认。',
-   args:{id:'意见编号',archived:'true 归档，false 恢复'},
+   args:{id:'意见编号',archived:'true 归档，false 恢复',revision:'读到的那一版；给了就按它，对不上回 conflict'},
    plan:async(ctx,args)=>{
     if(typeof args.archived!=='boolean')throw fail('invalid');
-    const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+    const item=await readAt(ctx,args);
     return {do:'feedback.archive',id:item.id,revision:item.revision,archived:args.archived,
      card:[`${args.archived?'归档':'恢复'}意见：${item.title}`,`现在是 ${item.status}，第 ${item.revision} 版`].join('\n')};
    },
@@ -299,6 +299,20 @@ export function abilitiesFor(reach){
  }
  for(const item of handedOver())add(item);
  return list;
+}
+
+/**
+ * Read the entry a change is about, refusing instead of guessing when the caller read an older version. A caller that gives
+ * no `revision` plans against what the entry says now.
+ * @param {object} ctx Request context with `feedback`.
+ * @param {{id:string,revision?:number}} args The entry and the version the caller read.
+ * @returns {Promise<object>} The entry as it stands now.
+ */
+async function readAt(ctx,args){
+ if(args.revision!==undefined&&(!Number.isSafeInteger(args.revision)||args.revision<1))throw fail('invalid');
+ const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+ if(args.revision!==undefined&&args.revision!==item.revision)throw fail('conflict');
+ return item;
 }
 
 /**
@@ -314,7 +328,7 @@ async function planFeedback(ctx,args){
  if(reply.length>REPLY_MAX)throw fail('invalid');
  const archive=args.archive===true;
  if(status===null&&reply===''&&!archive)throw fail('invalid');
- const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+ const item=await readAt(ctx,args);
  const lines=[`处理意见：${item.title}`,`状态：${item.status} → ${status??item.status}（现在是第 ${item.revision} 版）`];
  if(reply)lines.push(`回复：${reply.split('\n')[0].slice(0,80)}${reply.length>80?'…':''}`);
  if(archive)lines.push('处理完顺手归档');

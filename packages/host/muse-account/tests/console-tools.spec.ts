@@ -156,6 +156,16 @@ it('changes nothing when another account\'s schedule asks, and prepares nothing 
   }
 })
 
+it('sends no change when the console refuses a stale version, and says to read it again', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.prepare.mockRejectedValueOnce(new MuseConsoleError('conflict'))
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('failed')
+  expect(outcome).toContain('conflict')
+  expect(outcome).toContain('重新读一遍')
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
 it('refuses a change only the person may approve when the owner\'s schedule asks', async () => {
   const { ctx, client } = await setup({ who: 'account', role: 'owner' })
   client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',

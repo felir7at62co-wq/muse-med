@@ -60,14 +60,14 @@ test('every command works against one saved sign-in and never prints the token',
   try{
     const file=await session(dir);
     const s=stub();
-    const listed=await invoke(['list','--session',file,'--status','unresolved','--limit','5','--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const listed=await invoke(['list','--session',file,'--inbox',dir,'--status','unresolved','--limit','5','--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(listed.code,0);
     assert.equal(listed.value.items.length,1);
     assert.match(s.calls[0].url,/abilities\/feedback\.list\?status=unresolved&limit=5/u);
     assert.equal(s.calls[0].headers['x-muse-account-token'],TOKEN);
     assert.equal(JSON.stringify(listed.value).includes(TOKEN),false);
 
-    const got=await invoke(['get',ID,'--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const got=await invoke(['get',ID,'--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(got.value.item.id,ID);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -76,12 +76,12 @@ test('a missing or unusable sign-in stops before any request and names the file'
   const dir=await dirOf();
   try{
     const s=stub();
-    const missing=await invoke(['list','--session',join(dir,'nope.json')],{fetch:s.fetch,sleep:noSleep});
+    const missing=await invoke(['list','--session',join(dir,'nope.json'),'--inbox',dir],{fetch:s.fetch,sleep:noSleep});
     assert.equal(missing.code,2);
     assert.match(missing.value.message,/nope\.json/u);
     const wrong=join(dir,'wrong.json');
     await writeFile(wrong,JSON.stringify({baseUrl:ORIGIN,cookie:'other=1'}));
-    const bad=await invoke(['list','--session',wrong],{fetch:s.fetch,sleep:noSleep});
+    const bad=await invoke(['list','--session',wrong,'--inbox',dir],{fetch:s.fetch,sleep:noSleep});
     assert.equal(bad.code,2);
     assert.equal(s.calls.length,0);
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -91,7 +91,7 @@ test('an update prepares and performs at once, with no question to answer',async
   const dir=await dirOf();
   try{
     const file=await session(dir),s=stub();
-    const done=await invoke(['update',ID,'--revision','3','--status','resolved','--reply','修好了，提交 1234abc。','--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const done=await invoke(['update',ID,'--revision','3','--status','resolved','--reply','修好了，提交 1234abc。','--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(done.code,0);
     const prepare=s.calls.find(call=>call.url.endsWith('/muse/prepare'));
     assert.deepEqual(prepare.body,{ability:'feedback.handle',id:ID,revision:3,status:'resolved',reply:'修好了，提交 1234abc。',archive:false});
@@ -103,7 +103,7 @@ test('a reply alone keeps the status the entry has now',async()=>{
   const dir=await dirOf();
   try{
     const file=await session(dir),s=stub({entries:entry({status:'planned',revision:5})});
-    const done=await invoke(['reply',ID,'--revision','5','--reply-file',await replyFile(dir),'--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const done=await invoke(['reply',ID,'--revision','5','--reply-file',await replyFile(dir),'--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(done.code,0);
     const prepare=s.calls.find(call=>call.url.endsWith('/muse/prepare'));
     assert.equal(prepare.body.status,'planned');
@@ -118,7 +118,7 @@ test('bad arguments are refused before anything is sent',async()=>{
     for(const argv of [['update','not-an-id','--revision','1','--reply','x'],['update',ID,'--revision','0','--reply','x'],
       ['update',ID,'--revision','2','--reply',''],['list','--status','waiting'],['list','--limit','500'],['archive',ID],
       ['nope']]){
-      const answer=await invoke([...argv,'--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+      const answer=await invoke([...argv,'--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
       assert.equal(answer.code,2,argv.join(' '));
     }
     assert.equal(s.calls.length,0);
@@ -150,7 +150,7 @@ test('a decisions file is worked through, one write per entry, results written a
         result:entry({id:OTHER,status:'closed',reply:'不处理：重复。',revision:8})}),{status:200,headers:{'content-type':'application/json'}});
       return await inner(url,init);
     };
-    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--pace','0'],{fetch,sleep:noSleep});
+    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--inbox',dir,'--pace','0'],{fetch,sleep:noSleep});
     assert.equal(answer.code,0);
     assert.equal(answer.value.counts.done,1);
     assert.equal(answer.value.counts.already,1);
@@ -175,7 +175,7 @@ test('each failure has its own word in the results file, and a run that partly f
       if(at.endsWith('/muse/commit')&&n++===0)return new Response(JSON.stringify({error:'forbidden'}),{status:403,headers:{'content-type':'application/json'}});
       return undefined;
     }});
-    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(answer.code,1);
     assert.equal(answer.value.state,'partial');
     assert.deepEqual(answer.value.counts,{done:1,already:0,conflict:0,forbidden:1,not_found:0,invalid:0,unknown:0});
@@ -195,7 +195,7 @@ test('a conflict whose entry now matches is already; one that does not stays a c
         result:entry({status:'planned',reply:'别人写的',revision:9})}),{status:200,headers:{'content-type':'application/json'}});
       return await s.fetch(url,init);
     };
-    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--pace','0'],{fetch,sleep:noSleep});
+    const answer=await invoke(['apply','--decisions',decisions,'--session',file,'--inbox',dir,'--pace','0'],{fetch,sleep:noSleep});
     assert.equal(answer.code,1);
     const written=JSON.parse(await readFile(join(dir,'results-f004.json'),'utf8'));
     assert.equal(written.items[0].result,'conflict');
@@ -212,7 +212,7 @@ test('a dry run writes nothing and still says what it would do',async()=>{
     const decisions=join(dir,'decisions-f005.json');
     await writeFile(decisions,JSON.stringify({batch:'f005',items:[{id:ID,revision:3,status:'resolved',reply:'甲'}]}));
     const s=stub();
-    const answer=await invoke(['apply','--decisions',decisions,'--dry-run','--session',file,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
+    const answer=await invoke(['apply','--decisions',decisions,'--dry-run','--session',file,'--inbox',dir,'--pace','0'],{fetch:s.fetch,sleep:noSleep});
     assert.equal(answer.code,0);
     assert.equal(answer.value.dry,true);
     assert.equal(s.calls.length,0);
@@ -230,7 +230,7 @@ test('a rate limit is waited out, then the write goes through',async()=>{
       if(at.endsWith('/muse/prepare')&&first){first=false;return new Response(JSON.stringify({error:'rate_limited'}),{status:429,headers:{'content-type':'application/json'}});}
       return undefined;
     }});
-    const done=await invoke(['update',ID,'--revision','3','--status','resolved','--reply','甲','--session',file,'--pace','0'],
+    const done=await invoke(['update',ID,'--revision','3','--status','resolved','--reply','甲','--session',file,'--inbox',dir,'--pace','0'],
       {fetch:s.fetch,sleep:async ms=>{slept.push(ms);}});
     assert.equal(done.code,0);
     assert.ok(slept.includes(60_000),JSON.stringify(slept));
@@ -243,3 +243,65 @@ async function replyFile(dir){
   await writeFile(file,'补充一句\n');
   return file;
 }
+
+test('a reply file outside the handover folder is refused, including the saved sign-in', async () => {
+  const dir = await dirOf()
+  try {
+    const file = await session(dir)
+    const s = stub()
+    // The sign-in itself is the dangerous one: read as a reply, its token would reach the person who wrote in.
+    for (const attempt of [file, join(dir, '..', 'session.json'), '~/x.txt', '/etc/passwd']) {
+      const answer = await invoke(['reply', ID, '--revision', '3', '--reply-file', attempt, '--session', file, '--inbox', dir, '--pace', '0'],
+        { fetch: s.fetch, sleep: noSleep })
+      assert.equal(answer.code, 2, attempt)
+    }
+    assert.equal(s.calls.length, 0)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a reply the console would send back carrying the sign-in never leaves this computer', async () => {
+  const dir = await dirOf()
+  try {
+    const file = await session(dir)
+    const s = stub()
+    const answer = await invoke(['update', ID, '--revision', '3', '--status', 'resolved', '--reply', `看这里 ${TOKEN}`,
+      '--session', file, '--inbox', dir, '--pace', '0'], { fetch: s.fetch, sleep: noSleep })
+    assert.equal(answer.code, 2)
+    assert.equal(s.calls.length, 0)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the address comes from the sign-in alone: no option and no plain http origin can move it', async () => {
+  const dir = await dirOf()
+  try {
+    const file = await session(dir)
+    const s = stub()
+    // `--base` is not an option any more; an unknown one changes nothing.
+    const moved = await invoke(['list', '--base', 'http://evil.example', '--session', file, '--inbox', dir, '--pace', '0'],
+      { fetch: s.fetch, sleep: noSleep })
+    assert.equal(moved.code, 0)
+    assert.ok(s.calls.every((call) => call.url.startsWith(ORIGIN)), JSON.stringify(s.calls.map((call) => call.url)))
+    // A sign-in naming a plain http origin is refused, unless a test hands in its own loopback hook.
+    const insecure = join(dir, 'insecure.json')
+    await writeFile(insecure, JSON.stringify({ baseUrl: 'http://evil.example', cookie: `__Host-muse=${TOKEN}` }))
+    const refused = await invoke(['list', '--session', insecure, '--inbox', dir], { fetch: s.fetch, sleep: noSleep })
+    assert.equal(refused.code, 2)
+    const loopback = await invoke(['list', '--session', insecure, '--inbox', dir, '--pace', '0'], { fetch: s.fetch, sleep: noSleep, loopback: true })
+    assert.equal(loopback.code, 2, 'loopback is http://127.0.0.1 only; a named host is still refused')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('archive and restore send the revision they were read at', async () => {
+  const dir = await dirOf()
+  try {
+    const file = await session(dir)
+    for (const command of ['archive', 'restore']) {
+      const s = stub()
+      const done = await invoke([command, ID, '--revision', '3', '--session', file, '--inbox', dir, '--pace', '0'],
+        { fetch: s.fetch, sleep: noSleep })
+      assert.equal(done.code, 0)
+      const prepare = s.calls.find((call) => call.url.endsWith('/muse/prepare'))
+      assert.deepEqual(prepare.body, { ability: 'feedback.archive', id: ID, revision: 3, archived: command === 'archive' })
+    }
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})

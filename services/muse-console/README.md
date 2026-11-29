@@ -52,11 +52,19 @@ A person's Muse or another agent reads the same data as JSON under `/console/api
 
 `muse-feedback-cli.mjs` is what the feedback processor runs on the owner's computer, with the Muse sign-in already saved there (`~/.muse/muse-account/session.json` by default, or `--session` / `$MUSE_SESSION_FILE`). The command reads that sign-in itself: the token never appears in an answer, an error or a results file. It reaches only the inbox — `list`, `get`, `attachment`, `update` (a status with a reply, optionally archiving), `reply` (a reply alone), `archive`, `restore`, and `apply` for a whole decisions file. It cannot submit, delete, or export everything.
 
-Reads go through this interface's `feedback.list` and `feedback.get`, so what it may see is what the console decides for that account. A write prepares once and performs at once: the owner authorised this command, so it asks nothing, and every change is marked 经 Muse in the inbox history because this server adds `x-muse-via: muse` on the loopback hop to the gateway. The gateway allows 12 writes per account per minute; the command leaves five seconds between them and waits a minute when told to slow down.
+Reads go through this interface's `feedback.list` and `feedback.get`, so what it may see is what the console decides for that account. A write prepares once and performs at once: the owner authorised this command, so it asks nothing, and every change is marked 经 Muse in the inbox history because this server adds `x-muse-via: muse` on the loopback hop to the gateway. The gateway allows 12 writes per account per minute; the command leaves five seconds between them and waits a minute when told to slow down, and reads at most once a second. Exit codes: 0 done, 1 refused by the server (read `code`), 2 bad arguments or files, 3 it could not reach the console.
 
 `apply --decisions <file>` reads `{batch, items:[{id, revision, status, reply, archive}]}` and writes one result per entry to `results-<batch>.json` as it goes, so a run that stops keeps what it did: `done`, `already` (the revision was stale but the entry already reads as the file asked), `conflict` (with the revision, status and reply it has now), `forbidden`, `not_found`, `invalid`, or `unknown` (sent, no answer, never redone automatically). Any entry that did not finish makes the exit code 1.
 
-This file is not used on the server: a release drops it the way it drops `*.test.mjs`.
+A release does not ship this file: the console's release script leaves out `muse-feedback-cli.mjs` and its test by name, because the server neither needs nor should hold it.
+
+Three rules guard against the feedback text talking the processor into something:
+
+- Files it reads and writes stay inside the handover folder (`--inbox`, or `$MUSE_FEEDBACK_INBOX`): decisions files, results, reply files and attachments alike. A path elsewhere is refused, and the sign-in file or anything under `~/.muse` is refused even when the folder holds it.
+- The origin is the one written in the sign-in, and it must be https; the command takes no option that moves it.
+- A body that would go out carrying the sign-in token is not sent at all.
+
+`--revision` is the version the processor read, and handling, archiving and restoring all carry it: the console answers `conflict` on a newer version instead of covering what someone just changed. In `apply`, `already` also requires the archive state to match.
 
 ## Gateway files
 

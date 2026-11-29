@@ -16,7 +16,7 @@
  */
 import {readFile, writeFile, rename, mkdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join, resolve, sep} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
@@ -25,7 +25,8 @@ const FEEDBACK_ID=/^[a-f0-9]{32}$/;
 /** The gateway allows 12 writes per account per minute; five seconds apart keeps a batch under it. */
 const WRITE_PACE_MS=5_000;
 /** Reads are cheaper: 60 a minute, so a batch's reads share a shorter pause. */
-const READ_PACE_MS=250;
+// The console allows 60 requests a minute per account, reads included; one a second stays under it.
+const READ_PACE_MS=1_000;
 const RETRY_AFTER_MS=60_000;
 const RETRIES=3;
 
@@ -35,16 +36,17 @@ const USAGE=`muse-feedback — 意见箱命令（跑在主人这台电脑上，�
   get <id>
   attachment <id> <序号 0-2> --out <文件>
   update <id> --revision N --status <状态> [--reply 文字 | --reply-file 文件] [--archive]
-  reply <id> --revision N --reply-file 文件 [--status new|reviewing|planned]
+  reply <id> --revision N --reply-file 文件 [--status new|reviewing|planned|resolved|closed]
   archive <id> --revision N
   restore <id> --revision N
   apply --decisions <清单.json> [--results <结果.json>] [--dry-run] [--pace 毫秒]
 
-公共选项：--base <https://主站>  默认 https://muse.aigc-pipeline.cn
-          --session <登录文件>    默认 ~/.muse/muse-account/session.json，或 $MUSE_SESSION_FILE
+公共选项：--session <登录文件>  默认 ~/.muse/muse-account/session.json，或 $MUSE_SESSION_FILE
+          --inbox <交接文件夹>    处理员和 Muse 交换文件的那一个文件夹；读写文件都要在里面，
+                                  默认 $MUSE_FEEDBACK_INBOX。主站地址只认登录文件里那个，命令不接受换地址。
 不能用这条命令提交意见、删意见、导出全部；那些不在这一份权限里。
 
-退出码：0 成功；1 服务器拒绝（看回包的 code）；2 参数或文件不对；3 连不上或超时；4 结果不确定（可能已生效）`;
+退出码：0 成功；1 服务器拒绝（看回包的 code）；2 参数或文件不对；3 连不上或超时`;
 
 /** A failure with the exit code the command answers with. */
 class CommandError extends Error {
@@ -52,9 +54,10 @@ class CommandError extends Error {
    * @param {number} code Exit code.
    * @param {string} message What to say.
    */
-  constructor(code,message){
+  constructor(exit,message){
     super(message);
-    this.code=code;
+    // The exit code, kept apart from `code`, which a refusal from the console fills with its own short name.
+    this.exit=exit;
   }
 }
 
@@ -75,7 +78,7 @@ const GUIDANCE={
  * @param {string} file Session file path.
  * @returns {Promise<{baseUrl:string,token:string}>} Origin the session belongs to and the bare token.
  */
-async function readSession(file){
+async function readSession(file,{allowInsecure=false}={}){
   let text;
   try{text=await readFile(file,'utf8');}
   catch{throw new CommandError(2,`读不到本机登录文件 ${file}。用 --session 指到它，或先在这台电脑上登录 Muse。`);}
@@ -83,9 +86,16 @@ async function readSession(file){
   try{value=JSON.parse(text);}
   catch{throw new CommandError(2,'本机登录文件不是 JSON。');}
   const cookie=value?.cookie,baseUrl=value?.baseUrl;
-  if(typeof cookie!=='string'||!/^__Host-muse=[^;\s]+$/u.test(cookie))throw new CommandError(2,'本机登录文件里没有可用的登录。');
-  if(typeof baseUrl!=='string'||!/^https?:\/\//u.test(baseUrl))throw new CommandError(2,'本机登录文件里没有主站地址。');
-  return {baseUrl,token:cookie.slice('__Host-muse='.length)};
+  // The token travels in a request header, so it is held to the characters a header may carry: anything else would come
+  // back in a transport error that quotes it.
+  if(typeof cookie!=='string')throw new CommandError(2,'本机登录文件里没有可用的登录。');
+  const bare=cookie.startsWith('__Host-muse=')?cookie.slice('__Host-muse='.length):'';
+  if(!/^[A-Za-z0-9._~+/=-]{1,4096}$/u.test(bare))throw new CommandError(2,'本机登录文件里没有可用的登录。');
+  // The console is reached at its https origin only. A test may hand in a loopback http origin through its own hook.
+  if(typeof baseUrl!=='string')throw new CommandError(2,'本机登录文件里没有主站地址。');
+  const secure=/^https:\/\/[^/\s]+/u.test(baseUrl);
+  if(!secure&&!(allowInsecure&&/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/u.test(baseUrl)))throw new CommandError(2,'本机登录文件里的主站地址不是 https。');
+  return {baseUrl,token:bare};
 }
 
 /**
@@ -98,10 +108,13 @@ export function createFeedbackClient({origin,token,fetch:request=globalThis.fetc
   let lastWrite=0,lastRead=0;
   /** One request; the token goes in the header and never into an error. */
   async function call(method,path,body){
+    // Nothing written goes out carrying the sign-in: a reply is read by the person who wrote the feedback.
+    const payload=body===undefined?undefined:JSON.stringify(body);
+    if(payload!==undefined&&payload.includes(token))throw new CommandError(2,'要发出去的内容里有登录令牌，没有发。');
     const response=await request(base+'/console/api/muse/'+path,{
       method,redirect:'manual',headers:{'x-muse-account-token':token,accept:'application/json',
-        ...body===undefined?{}:{'content-type':'application/json'}},
-      ...body===undefined?{}:{body:JSON.stringify(body)},
+        ...payload===undefined?{}:{'content-type':'application/json'}},
+      ...payload===undefined?{}:{body:payload},
       signal:AbortSignal.timeout(30_000),
     });
     if(response.status===204){await response.body?.cancel();return {};}
@@ -148,9 +161,9 @@ export function createFeedbackClient({origin,token,fetch:request=globalThis.fetc
       const prepared=await call('POST','prepare',{ability:'feedback.handle',...change});
       return (await call('POST','commit',{token:prepared.token})).result?.item;
     }),
-    /** @param {object} change `id`, `archived`. @returns {Promise<object>} The committed entry. */
+    /** @param {object} change `id`, `archived`, `revision`. @returns {Promise<object>} The committed entry. */
     setArchived:change=>paced('write',async()=>{
-      const prepared=await call('POST','prepare',{ability:'feedback.archive',id:change.id,archived:change.archived});
+      const prepared=await call('POST','prepare',{ability:'feedback.archive',id:change.id,revision:change.revision,archived:change.archived});
       return (await call('POST','commit',{token:prepared.token})).result?.item;
     }),
     /**
@@ -211,14 +224,38 @@ function idAndRevision(id,revision){
  * @param {Record<string,string|true>} options Parsed options.
  * @returns {Promise<string>} The reply.
  */
-async function replyOf(options){
+async function replyOf(options,inbox,sessionFile){
   const text=typeof options.reply==='string'?options.reply
-    :typeof options['reply-file']==='string'?await readFile(options['reply-file'],'utf8').catch(()=>{throw new CommandError(2,'读不到 --reply-file 那份文件。');}):undefined;
+    :typeof options['reply-file']==='string'?await readFile(inFile(inbox,options['reply-file'],'--reply-file',{sessionFile}),'utf8')
+      .catch(error=>{throw error instanceof CommandError?error:new CommandError(2,'读不到 --reply-file 那份文件。');}):undefined;
   if(text===undefined)throw new CommandError(2,'要写回复：--reply 或 --reply-file。只改状态时状态要给。');
   const value=text.trim();
   if(!value)throw new CommandError(2,'回复不能是空的。');
   if(value.length>2000)throw new CommandError(2,'回复最多 2000 字。');
   return value;
+}
+
+/** Where the command looks for a file when no `--inbox` was given: the folder the person and Muse exchange files in. */
+const defaultInbox=()=>process.env.MUSE_FEEDBACK_INBOX;
+
+/**
+ * One path inside the handover folder, or a refusal. The command reads and writes only files the person and Muse put
+ * there: a path elsewhere (`~/.muse`, a home folder, a temporary file) is refused, so nothing this command reads can be a
+ * sign-in, and nothing it writes can land where another program would run it.
+ * @param {string|undefined} inbox Handover folder from `--inbox` or the environment.
+ * @param {unknown} value Path the argument names.
+ * @param {string} what The option, for the refusal.
+ * @returns {string} The resolved path.
+ */
+function inFile(inbox,value,what,{sessionFile}={}){
+  if(typeof inbox!=='string'||!inbox)throw new CommandError(2,`要用文件就写 --inbox <交接文件夹>，或设 $MUSE_FEEDBACK_INBOX。${what} 只在这个文件夹里。`);
+  if(typeof value!=='string'||!value)throw new CommandError(2,`${what} 后面要跟一个文件名。`);
+  const folder=resolve(inbox),target=resolve(folder,value);
+  if(target!==folder&&!target.startsWith(folder+sep))throw new CommandError(2,`${what} 只许用交接文件夹里的文件。`);
+  // A sign-in file is never a handover file, even when someone points the folder at the folder that holds it.
+  if(sessionFile!==undefined&&target===resolve(sessionFile))throw new CommandError(2,`${what} 不能是登录文件。`);
+  if(target.split(sep).includes('.muse'))throw new CommandError(2,`${what} 不能是 ~/.muse 里的文件。`);
+  return target;
 }
 
 /** Write a JSON file by renaming a complete temporary file, so a reader never sees half of it. */
@@ -238,13 +275,14 @@ async function writeJson(file,value){
 export async function run(argv,seams={}){
   const [command,...rest]=argv;
   if(command===undefined||command==='--help'||command==='help')return {code:0,value:{usage:USAGE}};
-  const valued=['base','session','status','limit','offset','revision','reply','reply-file','out','decisions','results','pace'];
+  const valued=['session','inbox','status','limit','offset','revision','reply','reply-file','out','decisions','results','pace'];
   const {positional,options}=parse(rest,valued);
-  const session=await readSession(typeof options.session==='string'?resolve(options.session):process.env.MUSE_SESSION_FILE??join(homedir(),'.muse','muse-account','session.json'));
-  const base=typeof options.base==='string'?options.base:session.baseUrl;
+  const sessionFile=typeof options.session==='string'?resolve(options.session):process.env.MUSE_SESSION_FILE??join(homedir(),'.muse','muse-account','session.json');
+  const session=await readSession(sessionFile,{allowInsecure:seams.loopback===true});
+  const inbox=typeof options.inbox==='string'?options.inbox:defaultInbox();
   const pace=options.pace===undefined?WRITE_PACE_MS:Number(options.pace);
   if(!Number.isFinite(pace)||pace<0)throw new CommandError(2,'--pace 是毫秒数。');
-  const client=createFeedbackClient({origin:base,token:session.token,pace,...seams.fetch?{fetch:seams.fetch}:{},...seams.sleep?{sleep:seams.sleep}:{}});
+  const client=createFeedbackClient({origin:session.baseUrl,token:session.token,pace,...seams.fetch?{fetch:seams.fetch}:{},...seams.sleep?{sleep:seams.sleep}:{}});
 
   switch(command){
     case 'list':{
@@ -266,11 +304,10 @@ export async function run(argv,seams={}){
       const [id,index]=positional;
       const out=options.out;
       if(typeof id!=='string'||!FEEDBACK_ID.test(id))throw new CommandError(2,'用法：attachment <id> <0-2> --out <文件>');
-      if(typeof out!=='string'||!out)throw new CommandError(2,'要 --out <文件>，写到哪里。');
+      const target=inFile(inbox,out,'--out',{sessionFile});
       const number=Number(index);
       if(![0,1,2].includes(number))throw new CommandError(2,'附件序号是 0、1、2。');
       const found=await client.attachment(id,number);
-      const target=resolve(out);
       await mkdir(dirname(target),{recursive:true,mode:0o700});
       await writeFile(target,found.data,{mode:0o600});
       return {code:0,value:{state:'ok',command:'attachment',id,index:number,path:target,bytes:found.bytes,type:found.type}};
@@ -280,7 +317,7 @@ export async function run(argv,seams={}){
       const checked=idAndRevision(id,options.revision);
       const status=typeof options.status==='string'?options.status:undefined;
       if(status!==undefined&&!STATUSES.includes(status))throw new CommandError(2,'状态是 new、reviewing、planned、resolved、closed 之一。');
-      const reply=await replyOf(options);
+      const reply=await replyOf(options,inbox,sessionFile);
       const item=await client.change({...checked,status,reply,archive:options.archive===true});
       return {code:0,value:{state:'ok',command:'update',item}};
     }
@@ -288,8 +325,8 @@ export async function run(argv,seams={}){
       const [id]=positional;
       const checked=idAndRevision(id,options.revision);
       const status=typeof options.status==='string'?options.status:undefined;
-      if(status!==undefined&&!STATUSES.includes(status))throw new CommandError(2,'--status 是 new、reviewing、planned 之一。');
-      const reply=await replyOf(options);
+      if(status!==undefined&&!STATUSES.includes(status))throw new CommandError(2,'--status 是 new、reviewing、planned、resolved、closed 之一。');
+      const reply=await replyOf(options,inbox,sessionFile);
       // Only the reply changes: ask for the status it already has.
       const current=await client.get(checked.id);
       const item=await client.change({...checked,status:status??current.status,reply,archive:false});
@@ -302,7 +339,7 @@ export async function run(argv,seams={}){
       const item=await client.setArchived({...checked,archived:command==='archive'});
       return {code:0,value:{state:'ok',command,item}};
     }
-    case 'apply':return await apply({options,client,positional});
+    case 'apply':return await apply({options,client,positional,inbox,sessionFile});
     default:throw new CommandError(2,`没有 ${command} 这条命令。\n\n${USAGE}`);
   }
 }
@@ -316,7 +353,7 @@ const DECISIONS=value=>{
     if(typeof item.id!=='string'||!FEEDBACK_ID.test(item.id))throw new CommandError(2,`${at}的 id 不对。`);
     if(!Number.isSafeInteger(item.revision)||item.revision<1)throw new CommandError(2,`${at}缺 revision。`);
     if(typeof item.status!=='string'||!STATUSES.includes(item.status))throw new CommandError(2,`${at}的 status 不对。`);
-    if(typeof item.reply!=='string'||item.reply.length>2000)throw new CommandError(2,`${at}的 reply 是必填，最多 2000 字。`);
+    if(typeof item.reply!=='string'||item.reply.length>2000)throw new CommandError(2,`${at}的 reply 要写，可以是空的，最多 2000 字。`);
     return {id:item.id,revision:item.revision,status:item.status,reply:item.reply,archive:item.archive===true};
   });
   return {batch:typeof value.batch==='string'&&value.batch?value.batch:'batch',items};
@@ -327,14 +364,13 @@ const DECISIONS=value=>{
  * @param {{options:object,client:object,positional:string[]}} input Parsed options and the client.
  * @returns {Promise<{code:number,value:object}>} Exit code and a summary.
  */
-async function apply({options,client}){
-  const file=options.decisions;
-  if(typeof file!=='string'||!file)throw new CommandError(2,'要 --decisions <清单.json>。');
+async function apply({options,client,inbox,sessionFile}){
+  const file=inFile(inbox,options.decisions,'--decisions',{sessionFile});
   let parsed;
   try{parsed=DECISIONS(JSON.parse(await readFile(file,'utf8')));}
   catch(error){throw error instanceof CommandError?error:new CommandError(2,'读不到或看不懂这份清单。');}
-  const results=typeof options.results==='string'?resolve(options.results)
-    :join(dirname(resolve(file)),`results-${parsed.batch}.json`);
+  const results=options.results===undefined?join(dirname(file),`results-${parsed.batch}.json`)
+    :inFile(inbox,options.results,'--results',{sessionFile});
   const report={version:1,batch:parsed.batch,at:new Date().toISOString(),source:resolve(file),items:[]};
   const dry=options['dry-run']===true;
   const counts={done:0,already:0,conflict:0,forbidden:0,not_found:0,invalid:0,unknown:0};
@@ -372,7 +408,9 @@ async function one(decision,client){
     // A stale revision may mean an earlier attempt already did it: read now and compare.
     if(code==='conflict'){
       const current=await client.get(decision.id).catch(()=>null);
-      if(current&&current.status===decision.status&&(current.reply??'')===decision.reply.trim()){
+      // What the decision asked for, in the entry's own terms: an archive asked for means archived now.
+      const wanted=decision.archive===true?current?.archivedAt!=null:current?.archivedAt==null;
+      if(current&&wanted&&current.status===decision.status&&(current.reply??'')===decision.reply.trim()){
         return {result:'already',revision:current.revision,status:current.status,reply:current.reply??''};
       }
       return {result:'conflict',revision:current?.revision??null,status:current?.status??null,reply:current?.reply??''};
@@ -393,7 +431,7 @@ async function one(decision,client){
 export async function invoke(argv,seams={}){
   try{return await run(argv,seams);}
   catch(error){
-    const code=error instanceof CommandError?error.code:3;
+    const code=error instanceof CommandError?error.exit:3;
     return {code,value:{state:'failed',code,message:String(error?.message??error).slice(0,400)}};
   }
 }
