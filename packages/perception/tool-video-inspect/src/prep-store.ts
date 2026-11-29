@@ -221,9 +221,11 @@ async function readText(path: string): Promise<string | undefined> {
 
 /** Parse stored JSON; a truncated or foreign file reads as absent. */
 function parseJson(text: string): unknown {
-  try { return JSON.parse(text) as unknown } catch (error) {
+  let value: unknown
+  try { value = JSON.parse(text) } catch (error) {
     // A partial file written outside this store's atomic replacement is treated like a missing entry.
     void error
     return undefined
   }
+  return value
 }
