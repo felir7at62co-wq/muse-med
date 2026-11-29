@@ -17,7 +17,7 @@ const { outputFiles } = await build({
     contents: [
       "export { TeamSidebar } from './src/client/sidebar.js'",
       "export { ContextMenu } from './src/client/context-menu.js'",
-      "export { answersQuestion, CONFIRM_DELAY_MS } from './src/client/confirm-guard.js'",
+      "export { answersQuestion, CONFIRM_DELAY_MS, heldKeys } from './src/client/confirm-guard.js'",
       "export { BotAvatar } from './src/client/mark.js'",
       "export { SHELL_CSS } from './src/client/styles.js'",
     ].join('\n'),
@@ -41,7 +41,7 @@ runInNewContext(outputFiles[0].text, {
   window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
 })
-const { TeamSidebar, ContextMenu, BotAvatar, SHELL_CSS, answersQuestion, CONFIRM_DELAY_MS } = module.exports
+const { TeamSidebar, ContextMenu, BotAvatar, SHELL_CSS, answersQuestion, CONFIRM_DELAY_MS, heldKeys } = module.exports
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -309,6 +309,57 @@ test('the Delete question takes no click right after it appears, nor a double-cl
   assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 2), false)
   assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 1), true)
   assert.equal(answersQuestion(1000, 5000), true)
+})
+
+// A key held down repeats its press; only the key pressed again answers. The mark it leaves
+// holds back key presses alone, so a release the button never saw cannot block the mouse.
+test('the Delete question takes no press from a held key, and a fresh press answers it', () => {
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 0, true), false)
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 0, false), true)
+  assert.equal(answersQuestion(1000, 1000 + CONFIRM_DELAY_MS, 1, true), true)
+  const keys = heldKeys()
+  let cancelled = 0
+  const press = (key, repeat) => keys.onKeyDown({ key, repeat, preventDefault: () => { cancelled += 1 } })
+  press('Enter', false)
+  assert.equal(keys.held(), false)
+  press('Enter', true)
+  assert.equal(keys.held(), true)
+  assert.equal(cancelled, 1, 'a repeat of Enter makes no press')
+  keys.onKeyUp()
+  assert.equal(keys.held(), false)
+  press(' ', true)
+  assert.equal(keys.held(), true)
+  assert.equal(cancelled, 1, 'Space presses on release, so its repeats are left alone')
+  press(' ', false)
+  assert.equal(keys.held(), false, 'a fresh press clears the mark')
+})
+
+test('a held Enter on Delete never answers the question it asked; pressed again, it does', () => {
+  const roster = team(['chief'])
+  const menu = { kind: 'bot', id: 'writer', x: 10, y: 10 }
+  const calls = []
+  const actions = { closeMenu: () => calls.push('close'), reportError() {}, deleteBot: id => calls.push(['delete', id]) }
+  const deletion = () => menuButtons(ContextMenu({ menu, roster, actions })).find(button => labelOf(button).startsWith('Delete'))
+  const useState = react.useState
+  let confirmation = null
+  react.useState = initial => initial === null ? [confirmation, value => { confirmation = value }] : useState(initial)
+  try {
+    const enter = repeat => ({ key: 'Enter', repeat, preventDefault() {} })
+    const asking = deletion()
+    asking.props.onKeyDown(enter(false))
+    asking.props.onClick({ detail: 0 })
+    const question = deletion()
+    assert.equal(labelOf(question), 'Delete Writer?')
+    for (let step = 0; step < 5; step += 1) {
+      question.props.onKeyDown(enter(true))
+      question.props.onClick({ detail: 0 })
+    }
+    assert.deepEqual(calls, [])
+    question.props.onKeyUp({ key: 'Enter' })
+    question.props.onKeyDown(enter(false))
+    question.props.onClick({ detail: 0 })
+    assert.deepEqual(calls, ['close', ['delete', 'writer']])
+  } finally { react.useState = useState }
 })
 
 test('a section\'s add list leaves every Main Bot out', () => {

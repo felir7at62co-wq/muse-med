@@ -112,3 +112,44 @@ test('a double click on Remove protection asks without lifting the protection', 
   button().props.onClick({ detail: 1 })
   assert.deepEqual(released, ['x'])
 })
+
+// A key held down keeps pressing the button it asked from: its repeats never answer, and only
+// the key pressed again does.
+test('a held Enter on Remove protection asks once and never lifts it; pressed again, it does', () => {
+  const { released, nodes } = mount([{ id: 'x', name: 'Diary' }])
+  const button = () => nodes().filter(node => node.type === 'button')[0]
+  let cancelled = 0
+  const enter = repeat => ({ key: 'Enter', repeat, preventDefault: () => { cancelled += 1 } })
+  button().props.onKeyDown(enter(false))
+  button().props.onClick({ detail: 0 })
+  assert.match(nodes().filter(node => node.type === 'Row')[0].props.hint, /Click again to remove/)
+  // Held for a second, it repeats about every 50 ms, long past the moment a press may answer.
+  for (let step = 0; step < 20; step += 1) {
+    now += 50
+    button().props.onKeyDown(enter(true))
+    // A repeat whose press still got through does not answer either.
+    button().props.onClick({ detail: 0 })
+  }
+  assert.deepEqual(released, [])
+  assert.equal(cancelled, 20, 'each repeat of Enter is cancelled')
+  button().props.onKeyUp({ key: 'Enter' })
+  button().props.onKeyDown(enter(false))
+  button().props.onClick({ detail: 0 })
+  assert.deepEqual(released, ['x'])
+})
+
+test('a held Space is not cancelled, and a key the button never saw released does not hold back a click', () => {
+  const { released, nodes } = mount([{ id: 'x', name: 'Diary' }])
+  const button = () => nodes().filter(node => node.type === 'button')[0]
+  let cancelled = 0
+  button().props.onClick({ detail: 1 })
+  // Space presses on release, so its repeats are left alone; they still mark the key as held.
+  button().props.onKeyDown({ key: ' ', repeat: true, preventDefault: () => { cancelled += 1 } })
+  assert.equal(cancelled, 0)
+  now += 400
+  button().props.onClick({ detail: 0 })
+  assert.deepEqual(released, [], 'a press while the key is held does not answer')
+  // The release went elsewhere: a mouse click still answers.
+  button().props.onClick({ detail: 1 })
+  assert.deepEqual(released, ['x'])
+})

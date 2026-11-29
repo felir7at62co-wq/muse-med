@@ -15576,22 +15576,50 @@ var clearClientErrors = () => {
 var clientErrors = () => entries.map((entry) => entry.count > 1 ? { ...entry, text: `${entry.text} (×${entry.count})` } : { ...entry });
 var START_REPORT_MAX = 4e3;
 var START_REPORT_KEY = "ds-bot:start-report";
+var windowStorage = (name) => {
+  try {
+    return typeof window === "undefined" ? void 0 : window[name];
+  } catch {
+    return void 0;
+  }
+};
+var startReportStorage = () => windowStorage("sessionStorage");
 function keptStartReport(storage) {
   try {
     const saved = JSON.parse(storage?.getItem(START_REPORT_KEY) ?? "null");
-    if (saved === null || typeof saved !== "object" || typeof saved.text !== "string" || typeof saved.requestId !== "string") return null;
-    return { requestId: saved.requestId, text: saved.text, sent: saved.sent === true };
+    if (saved === null || typeof saved !== "object" || typeof saved.text !== "string" || typeof saved.requestId !== "string" || typeof saved.sessionId !== "string") return null;
+    return { requestId: saved.requestId, text: saved.text, sessionId: saved.sessionId, sent: saved.sent === true };
   } catch {
     return null;
   }
 }
-function keepStartReport(storage, requestId, text, sent = false) {
-  const kept = { requestId, text, sent };
+function keepStartReport(storage, { requestId, text, sessionId, sent = false }) {
+  const kept = { requestId, text, sessionId, sent };
   try {
     storage?.setItem(START_REPORT_KEY, JSON.stringify(kept));
   } catch {
   }
   return kept;
+}
+function forgetStartReport(storage) {
+  try {
+    storage?.removeItem(START_REPORT_KEY);
+  } catch {
+  }
+}
+var forgetLocalStartReport = () => forgetStartReport(windowStorage("localStorage"));
+function startFailures(storage) {
+  let failing = true;
+  return {
+    failed: () => {
+      failing = true;
+    },
+    answered: () => {
+      if (!failing) return;
+      failing = false;
+      forgetStartReport(storage);
+    }
+  };
 }
 function startFailureReport(reason) {
   const facts = clientFacts();
@@ -36438,40 +36466,55 @@ var bootHint = () => {
   const last = clientErrors().at(-1)?.text;
   return last === void 0 ? t("The Bot team could not start.") : t("The Bot team could not start: {error}", { error: last });
 };
-var START_LOG_FAILURE = {
-  "sign-in-required": "Not sent: sign in to Muse first, then try again.",
-  "account-changed": "Not sent: the Muse account changed. Sign in again, then try again.",
-  unconfirmed: "The inbox did not confirm it. Check the suggestion box before trying again.",
-  rejected: "The administrator’s inbox refused it.",
-  "rate-limited": "Not sent: too many reports just now. Try again later.",
-  unavailable: "Not sent: the inbox could not be reached.",
-  "invalid-input": "Not sent: the report was not accepted.",
-  "request-conflict": "Not sent: the inbox already has a report under this id. Check the suggestion box."
-};
+function startLogFailure(code) {
+  switch (code) {
+    case "sign-in-required":
+      return t("Not sent: sign in to Muse first, then try again.");
+    case "account-changed":
+      return t("Not sent: the Muse account changed. Sign in again, then try again.");
+    case "unconfirmed":
+      return t("The inbox did not confirm it. Check the suggestion box before trying again.");
+    case "rejected":
+      return t("The administrator’s inbox refused it.");
+    case "rate-limited":
+      return t("Not sent: too many reports just now. Try again later.");
+    case "unavailable":
+      return t("Not sent: the inbox could not be reached.");
+    case "invalid-input":
+      return t("Not sent: the report was not accepted.");
+    case "request-conflict":
+      return t("Not sent: the inbox already has a report under this id. Check the suggestion box.");
+    default:
+      return t("Not sent: {error}", { error: code });
+  }
+}
 function BootFailed({ actions }) {
   const [sending, setSending] = (0, import_react52.useState)("idle");
   const [problem, setProblem] = (0, import_react52.useState)("");
-  const storage = typeof window === "undefined" ? void 0 : window.localStorage;
+  const storage = startReportStorage();
   const signedOut = actions.museSignedIn?.() === false;
   const canSend = actions.canSendStartLog?.() === true;
-  const kept = keptStartReport(storage);
-  const [sent, setSent] = (0, import_react52.useState)(kept?.sent === true);
-  const requestId = (0, import_react52.useRef)(kept?.requestId ?? `ds-bot-start-${Date.now().toString(36)}`);
+  const [sentHere, setSent] = (0, import_react52.useState)(false);
+  const sent = sentHere || keptStartReport(storage)?.sent === true;
   const send = () => {
+    const sessionId = actions.startLogSession?.();
+    const report = keptStartReport(storage) ?? (typeof sessionId === "string" ? keepStartReport(storage, { requestId: `ds-bot-start-${Date.now().toString(36)}`, text: startFailureReport(bootHint()), sessionId }) : null);
+    if (report === null) {
+      setProblem(startLogFailure("unavailable"));
+      return;
+    }
     setSending("sending");
     setProblem("");
-    const frozen = keptStartReport(storage);
-    const report = frozen === null || frozen.requestId !== requestId.current ? keepStartReport(storage, requestId.current, startFailureReport(bootHint())) : frozen;
-    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: requestId.current })).then(
+    void Promise.resolve(actions.sendStartLog({ report: report.text, requestId: report.requestId, sessionId: report.sessionId })).then(
       () => {
-        keepStartReport(storage, requestId.current, report.text, true);
+        keepStartReport(storage, { ...report, sent: true });
         setSending("idle");
         setSent(true);
       },
       (error) => {
         const code = String(error?.code ?? "").replace(/^muse-feedback\//, "");
         setSending("idle");
-        setProblem(code === "" ? error?.message ?? String(error) : START_LOG_FAILURE[code] ?? t("Not sent: {error}", { error: code }));
+        setProblem(code === "" ? error?.message ?? String(error) : startLogFailure(code));
       }
     );
   };
@@ -37432,7 +37475,20 @@ var SIDEBAR_CSS = `
 
 // src/client/confirm-guard.js
 var CONFIRM_DELAY_MS = 350;
-var answersQuestion = (askedAt, now, clicks = 1) => clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
+var answersQuestion = (askedAt, now, clicks = 1, held = false) => !(clicks === 0 && held) && clicks < 2 && now - askedAt >= CONFIRM_DELAY_MS;
+function heldKeys() {
+  let held = false;
+  return {
+    onKeyDown: (event) => {
+      held = event.repeat === true;
+      if (held && event.key === "Enter") event.preventDefault();
+    },
+    onKeyUp: () => {
+      held = false;
+    },
+    held: () => held
+  };
+}
 
 // src/client/kept-private.js
 var import_react53 = require("react");
@@ -37440,6 +37496,8 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
   const kept = roster.privateArchives ?? [];
   const [confirming, setConfirming] = (0, import_react53.useState)(null);
   const askedAt = (0, import_react53.useRef)(0);
+  const keys = (0, import_react53.useRef)(null);
+  keys.current ??= heldKeys();
   (0, import_react53.useEffect)(() => {
     if (confirming === null) return void 0;
     const timer = setTimeout(() => setConfirming(null), 4e3);
@@ -37452,7 +37510,7 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
       setConfirming(entry.id);
       return;
     }
-    if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return;
+    if (!answersQuestion(askedAt.current, Date.now(), event?.detail, keys.current.held())) return;
     setConfirming(null);
     void run2(actions.releasePrivate(entry.id));
   };
@@ -37463,7 +37521,13 @@ function KeptPrivateSection({ roster, actions, run: run2, Section: Section2, Row
       key: entry.id,
       label: entry.name,
       hint: confirming === entry.id ? t("Click again to remove. Other Bots can then read its folder, memory and chats.") : entry.workDir
-    }, (0, import_react53.createElement)("button", { type: "button", className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`, onClick: (event) => release(entry, event) }, t("Remove protection"))))
+    }, (0, import_react53.createElement)("button", {
+      type: "button",
+      className: `bt-soft bt-soft-sm${confirming === entry.id ? " bt-danger" : ""}`,
+      onKeyDown: keys.current.onKeyDown,
+      onKeyUp: keys.current.onKeyUp,
+      onClick: (event) => release(entry, event)
+    }, t("Remove protection"))))
   );
 }
 
@@ -47248,6 +47312,8 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   const [confirmation, setConfirmation] = (0, import_react80.useState)(null);
   const confirming = confirmation === menu && !leaving;
   const askedAt = (0, import_react80.useRef)(0);
+  const keys = (0, import_react80.useRef)(null);
+  keys.current ??= heldKeys();
   const tick = useViewport();
   (0, import_react80.useLayoutEffect)(() => {
     const box = ref.current?.getBoundingClientRect();
@@ -47287,7 +47353,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         confirming ? t("Delete {name}?", { name: bot.name }) : t("Delete"),
         TrashIcon,
         confirming ? (event) => {
-          if (!answersQuestion(askedAt.current, Date.now(), event?.detail)) return void 0;
+          if (!answersQuestion(askedAt.current, Date.now(), event?.detail, keys.current.held())) return void 0;
           actions.closeMenu();
           return actions.deleteBot(bot.id);
         } : () => {
@@ -47315,9 +47381,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         role: "menuitem",
         disabled: leaving,
         className: danger ? "bt-danger" : void 0,
-        onKeyDown: itemKey === "delete-bot" ? (event) => {
-          if (event.key === "Enter" && event.repeat) event.preventDefault();
-        } : void 0,
+        ...itemKey === "delete-bot" ? { onKeyDown: keys.current.onKeyDown, onKeyUp: keys.current.onKeyUp } : {},
         onClick: (event) => {
           if (!stay) actions.closeMenu();
           void Promise.resolve(run2(event)).catch((error) => actions.reportError(error, "menu"));
@@ -49862,10 +49926,12 @@ function apply(ctx) {
   let retryPoll = () => {
   };
   ctx.effect(() => {
+    forgetLocalStartReport();
     let stopped = false;
     let running = false;
     let timer;
     let misses = 0;
+    const start = startFailures(startReportStorage());
     let unchanged = 0;
     const loop = async () => {
       clearTimeout(timer);
@@ -49875,12 +49941,16 @@ function apply(ctx) {
         unchanged = await pull() ? 0 : unchanged + 1;
         misses = 0;
         ui2.set((state) => state.bootFailed ? { ...state, bootFailed: false } : state);
+        start.answered();
       } catch (error) {
         if (!stopped) {
           console.warn("[ds-bot] state", error);
           if (error?.code === "HTTP_404") {
             misses += 1;
-            if (misses >= 10 && !roster.getSnapshot().ready) ui2.set((state) => state.bootFailed ? state : { ...state, bootFailed: true });
+            if (misses >= 10 && !roster.getSnapshot().ready) {
+              start.failed();
+              ui2.set((state) => state.bootFailed ? state : { ...state, bootFailed: true });
+            }
           }
         }
       } finally {
@@ -50364,10 +50434,10 @@ function apply(ctx) {
   actions.museAccountDetails = () => museAccount ? museAccount.details({ period: "today", limit: 1 }) : Promise.resolve(null);
   const codedFailure = (code) => Object.assign(new Error(`muse-feedback/${code}`), { code });
   actions.canSendStartLog = () => typeof museAccount?.feedback === "function" && mainView() !== void 0;
+  actions.startLogSession = () => mainView();
   actions.museSignedIn = () => museAccount === null ? void 0 : (ui2.getSnapshot().museUser ?? "") !== "";
-  actions.sendStartLog = async ({ report, requestId }) => {
-    const sessionId = mainView();
-    if (museAccount === null || sessionId === void 0) throw codedFailure("unavailable");
+  actions.sendStartLog = async ({ report, requestId, sessionId }) => {
+    if (museAccount === null || typeof sessionId !== "string") throw codedFailure("unavailable");
     const result = await museAccount.feedback({
       sessionId,
       target: { kind: "session" },
