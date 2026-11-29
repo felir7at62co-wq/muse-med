@@ -134,9 +134,11 @@ function cwdSpellings(ctx: NormalizeContext): string[] {
     return [path, jsonPath, JSON.stringify(jsonPath).slice(1, -1)]
   }))]
     .filter(spelling => spelling.length > 0)
-  const macAliases = spellings
-    .filter(spelling => spelling.startsWith('/') && !spelling.startsWith('/private/'))
-    .map(spelling => `/private${spelling}`)
+  const macAliases = spellings.flatMap((spelling) => {
+    if (!spelling.startsWith('/')) return []
+    if (spelling.startsWith('/private/')) return [spelling.slice('/private'.length)]
+    return [`/private${spelling}`]
+  })
   return [...new Set([...spellings, ...macAliases])]
     .sort((left, right) => right.length - left.length)
 }
