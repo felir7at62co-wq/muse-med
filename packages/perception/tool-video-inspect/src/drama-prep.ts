@@ -106,7 +106,10 @@ export class DramaReadAhead {
     const unchanged = previous !== undefined && previous.episodes.length === files.length
       && previous.episodes.every((episode, index) => episode.target.targetKey === files[index]?.target.targetKey)
       && previous.skipped.length === skipped.length
-      && previous.skipped.every((file, index) => file.name === skipped[index]?.name && file.reason === skipped[index]?.reason)
+      && previous.skipped.every((file, index) => {
+        const other = skipped.at(index)
+        return other !== undefined && file.name === other.name && file.reason === other.reason
+      })
     const drama = unchanged ? previous : { display: directory.displayPath, policy, read: 0, queuedThrough: 0,
       pausedForDisk: false, pausedForCapacity: false, skipped,
       episodes: files.map((file, index) => ({ index: index + 1, name: file.name, target: file.target })) }

@@ -24,10 +24,11 @@ function thumbnails(levels: readonly number[]): Uint8Array {
 }
 
 it('finds a jump between two still shots and ignores a slow fade and steady motion', () => {
-  expect(differenceCuts(thumbnails([...Array(8).fill(100), ...Array(8).fill(130)]), config, 10, 14)).toEqual([12])
+  expect(differenceCuts(thumbnails([...Array<number>(8).fill(100), ...Array<number>(8).fill(130)]), config, 10, 14)).toEqual([12])
   expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => 100 + index * 3)), config, 0, 4)).toEqual([])
   expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => index % 2 === 0 ? 100 : 130)), config, 0, 4)).toEqual([])
-  expect(differenceCuts(thumbnails([...Array(8).fill(100), ...Array(8).fill(130)]), { ...config, reviewDiffCutThreshold: 0 }, 0, 4))
+  const steps = [...Array<number>(8).fill(100), ...Array<number>(8).fill(130)]
+  expect(differenceCuts(thumbnails(steps), { ...config, reviewDiffCutThreshold: 0 }, 0, 4))
     .toEqual([])
 })
 
@@ -50,6 +51,6 @@ it('a scan of two similar shots records the cut the scene score missed and repor
   await h.load({})
   const result = await h.call('video_inspect', { method: 'scan', file_path: file })
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
-  const value = JSON.parse(String(result.value)) as { cut_detection?: { scene_cuts: number; frame_diff_cuts: number } }
+  const value = JSON.parse(result.value as string) as { cut_detection?: { scene_cuts: number; frame_diff_cuts: number } }
   expect(value.cut_detection).toMatchObject({ scene_cuts: 0, frame_diff_cuts: 1 })
 }, 120_000)

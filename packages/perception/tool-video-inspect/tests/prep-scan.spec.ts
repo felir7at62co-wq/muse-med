@@ -70,7 +70,7 @@ it('answers a scan that is still preparing with a notice and keeps the saved rev
   expect(preparing).toMatchObject({ total: 0, complete: false })
   expect(String(preparing.notice)).toMatch(/^这一集的画面扫描正在后台准备/u)
   const status = await h.call('video_inspect', { method: 'status', file_path: file })
-  expect((JSON.parse(String(status.value)) as { total: number }).total, 'the earlier review stays').toBe(live.total)
+  expect((JSON.parse(status.value as string) as { total: number }).total, 'the earlier review stays').toBe(live.total)
   await vi.waitFor(async () => { expect(await scan(h, file)).toEqual(live) }, { timeout: 60_000, interval: 500 })
 }, 120_000)
 
