@@ -35,7 +35,7 @@ The sidebar stays in the window as the page scrolls, with the signed-in person a
 
 - The owner and the full administrators listed in the roles file see everything and manage quotas, leads and feedback. Only the owner changes that file.
 - A lead sees the members of the departments assigned to them on the quota page and, once the gateway's organization view carries `managerAccountId`, everyone below them in that tree.
-- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. The script library is open to everyone: all may read and download it (owner 11-29). The data board's 「我们」 and 题材's count of our scripts are for everyone too. The data board's 设置 checks the data station's own administrator list, so a console administrator missing from it gets 403 there.
+- Everyone else sees their own usage, records and generation jobs, plus the shared script, data, skills and feedback pages. The script library is open to everyone: all may read and download it (owner 11-29). The data board's 「我们」 and 题材's count of our scripts are for everyone too. The data board's 设置 is for the owner and full administrators; over the socket the station takes the console's role, while through the site it checks its own administrator list, so there a console administrator missing from it gets 403. When the station does not answer, the data board pages show 「数据站后台在重启，稍后刷新」 and the 服务器状态 page marks 数据站后台 red.
 
 Every form post needs the site's own `Origin`, a token bound to the viewer's session, and a body under 16 KB (2 MB for the form that saves one edited episode). Every change is recorded with who made it.
 
@@ -90,7 +90,7 @@ Server status reads the read-only patrol door's socket: the overview when the pa
 
 ## Configuration
 
-`deploy/console.example.env` lists every variable. Required: port, gateway origin (plain loopback HTTP), public site origin, export database, state database, organization file, price table, services file and roles file (`deploy/roles.example.json`). Optional, each turning its page or job on: stop list, viewers file, patrol socket, scripts root, download page root (the built `apps/muse-download-web` inside the release), data station origin (the public site origin, so nginx adds the station's key), market catalog origin, and `MUSE_CONSOLE_QUOTA_ENFORCED=true` once the gateway enforces the stop list. Invalid configuration stops the process at startup.
+`deploy/console.example.env` lists every variable. Required: port, gateway origin (plain loopback HTTP), public site origin, export database, state database, organization file, price table, services file and roles file (`deploy/roles.example.json`). Optional, each turning its page or job on: stop list, viewers file, patrol socket, scripts root, download page root (the built `apps/muse-download-web` inside the release), data station socket (`MUSE_CONSOLE_DATA_SOCKET`, the station's console-mode Unix socket: the console sends the account, name and role it resolved and no cookie; preferred over the origin), data station origin (the public site origin, so nginx adds the station's key; the fallback for rollback), market catalog origin, and `MUSE_CONSOLE_QUOTA_ENFORCED=true` once the gateway enforces the stop list. Invalid configuration stops the process at startup.
 
 ## Deployment
 

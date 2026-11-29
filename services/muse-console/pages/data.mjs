@@ -85,6 +85,15 @@ function oursCell(script,{base}){
 }
 
 /**
+ * What every 数据榜 page shows while the data station does not answer (it runs as its own process and restarts on its own).
+ * @returns {string} Page body.
+ */
+export function stationDownBody(){
+ return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1></div>
+<p class="notice" role="status">数据站后台在重启，稍后刷新</p>`;
+}
+
+/**
  * 榜单.
  * @param {object} data `base`, `admin`, the filters (`platform`, `boards`, `board`, `period`, `date`, `older`, `newer`, `q`, `open`), `rows` (each with `id`, `rank`, `title`, `meta`, `metrics`, `change`, `isNew`, `ranks`, `script`, and for week and month `daysOnBoard`, `averageRank`, `bestRank`), the opened row's `detail`, `updatedAt` and `notice`.
  * @returns {string} Page body.

@@ -381,6 +381,9 @@ test('the data station is only read through the site itself or loopback, since r
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
   for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
+  assert.equal(loadConfig(env).dataSocket,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:'/run/muse-data/station.sock',MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataSocket,'/run/muse-data/station.sock','the socket and the fallback origin may both be set');
+  for(const bad of ['run/station.sock','/run/'+'x'.repeat(100)])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:bad}),/MUSE_CONSOLE_DATA_SOCKET/);
   assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
@@ -696,13 +699,13 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
  const ranks={'2026-11-26':[3,1],'2026-11-27':[2,null],'2026-11-28':[1,2]};
  const viewOf=date=>dayView(date,[['hongguo:1','<盛夏芬德拉>'],['hongguo:2','新剧']].map(([id,title],index)=>({position:ranks[date][index],daysOnBoard:1,averageRank:null,bestRank:null,lastDate:date,work:work(id,title,ranks[date][index],{rankChange:index===0?1:null})})).filter(item=>item.position!==null));
  const data={
-  boards:async(cookie,{platform,period,date,board})=>{seen.push(cookie);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
+  boards:async(viewer,{platform,period,date,board})=>{seen.push(viewer.session);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
   days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
   day:async(cookie,{date})=>viewOf(date),
   work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
   hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
-  saveSettings:async(cookie,settings,context)=>{seen.push(['save',cookie,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
+  saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
  };
  const app=await serve({data});
  try{
@@ -735,7 +738,28 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
   assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
-  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+ }finally{await app.close();}
+});
+
+test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const down=async()=>{throw new SourceError('unreachable');};
+ const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down};
+ const app=await serve({data});
+ try{
+  for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
+   const answer=await app.get('c',path);
+   assert.equal(answer.status,503,path);
+   const page=await answer.text();
+   assert.match(page,/数据站后台在重启，稍后刷新/,path);assert.match(page,/href="\/console\/data"[^>]*aria-current="page"/,'the sidebar is there and marks 数据榜');
+  }
+  assert.equal((await app.get('own','/console/data?view=settings')).status,503);
+  assert.equal((await app.get('c','/console/data?view=settings')).status,403,'administrators only, station or not');
+  assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,503);
+  assert.equal((await app.post('c','/console/data/collect',{platform:'hongguo'})).status,403);
+  assert.equal((await app.get('c','/console/usage/person')).status,200,'the rest of the console is unaffected');
+  assert.equal((await app.get('c','/console/scripts')).status,200);
  }finally{await app.close();}
 });
 
@@ -745,7 +769,7 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  const themes=[topic('revenge','复仇',900,0.2,'2026-11-22',[{id:'hongguo:1',title:'<盛夏芬德拉>',rank:1},{id:'hongguo:2',title:'好一个乖乖女',rank:3}]),
   topic('rebirth','重生',800,-0.1,'2026-11-22',[{id:'hongguo:3',title:'重生八零',rank:2}]),
   topic('urban','现代都市',700,null,null,[{id:'hongguo:4',title:'都市',rank:4}])];
- const data={themes:async(cookie,query)=>{asked.push([cookie,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
+ const data={themes:async(viewer,query)=>{asked.push([viewer.session,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
   metric:{key:'heat',label:'热度'},themes,works:40,untagged:6,updatedAt:'2026-11-29T10:00:00Z',generatedAt:'2026-11-29T10:05:00Z'};}};
  const app=await serve({data});
  try{

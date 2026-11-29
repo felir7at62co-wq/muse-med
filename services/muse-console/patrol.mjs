@@ -246,10 +246,10 @@ function healthRecords(alerts,now){
 
 /**
  * Apply the status rules.
- * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`.
+ * @param {{overview:object|null,counts:Array<{unit:string,pattern:string,hourStart:number,count:number}>|null,breakdowns:Record<string,{readAt:number,rows:Array<{key:object,count:number}>}>|null,routes?:Array<{provider:string,requests:number,failed:number}>|null,files?:{stopList:{ageMs:number}|null,viewers:{ageMs:number}|null}|null,restarts?:Array<{unit:string,hourStart:number,restarts:number}>,dataStation?:{ok:boolean}|null,thresholds?:Partial<typeof DEFAULT_THRESHOLDS>,now:number}} input `overview` is the door's overview or `{error}`/null when the door failed; `counts`/`breakdowns` come from `readCounts`/`readBreakdowns`; `dataStation` is whether the console reached the data station (null when it has none, and then no tile).
  * @returns {{at:number,doorOk:boolean,problems:Array<{id:string,text:string,anchor:string}>,tiles:Array<{id:string,label:string,state:string,value:string,sub:string,anchor:string}>,services:object[],failed:Array<{unit:string,old:boolean}>,upstream:object[],health:object[],transcription:{hours:Array<{hourStart:number,claimed:number,published:number}>,covered:boolean}}} Never throws on missing or malformed input.
  */
-export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],thresholds,now}){
+export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],dataStation=null,thresholds,now}){
  const t={...DEFAULT_THRESHOLDS,...thresholds};
  const problems=[],tiles=[];
  const tile=(id,label,state,value,sub,anchor,problem)=>{
@@ -415,6 +415,8 @@ export function evaluate({overview,counts,breakdowns,routes,files,restarts=[],th
   else tile('viewers','权限名单','off','没有文件','','#top');
  }else{unreadable('stop-list','额度检查','#top');unreadable('viewers','权限名单','#top');}
 
+ // the data station backend, as the console reaches it (a restart within 24 hours shows on its service row)
+ if(dataStation)tile('data-station','数据站后台',dataStation.ok?'ok':'bad',dataStation.ok?'在跑':'连不上','','#services','数据站后台连不上，数据榜那几页暂时读不到');
  if(doorProblem)problems.push({id:'door',text:'巡查窗读不到',anchor:'#top',state:'bad'});
  problems.sort((a,b)=>RANK[a.state]-RANK[b.state]);
  return {

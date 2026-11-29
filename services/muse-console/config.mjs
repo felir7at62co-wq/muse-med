@@ -65,6 +65,18 @@ function dataOrigin(env){
  return loopbackOrigin(env,'MUSE_CONSOLE_DATA_ORIGIN');
 }
 
+/**
+ * The data station's private Unix socket. When set it is used instead of MUSE_CONSOLE_DATA_ORIGIN: the console sends
+ * the viewer it already resolved, never the cookie, so rolling back is removing this one line.
+ * @param {Record<string,string|undefined>} env Process environment.
+ * @returns {string|null} Absolute socket path, or null.
+ */
+function dataSocket(env){
+ const value=optionalPath(env,'MUSE_CONSOLE_DATA_SOCKET');
+ if(value!==null&&Buffer.byteLength(value)>100)fail('MUSE_CONSOLE_DATA_SOCKET must be at most 100 bytes');
+ return value;
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -136,6 +148,7 @@ export function loadConfig(env=process.env){
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
   downloadRoot:optionalPath(env,'MUSE_CONSOLE_DOWNLOAD_ROOT'),
+  dataSocket:dataSocket(env),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),

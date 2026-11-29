@@ -29,9 +29,9 @@ import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaSt
 import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
-import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
-import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
+import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -132,7 +132,7 @@ function navOf(ctx){
 export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource()}){
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download};
  const base=config.basePath;
- let overview={at:0,value:null};
+ let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
@@ -159,7 +159,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function serverPage(ctx){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   if(door&&ctx.now-overview.at>30_000)overview={at:ctx.now,value:await safeOverview(door)};
-  return evaluate({overview:door?overview.value:{error:'door_unavailable'},counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
+  // Whether the data station answers; its unit's own state comes from the door's service list.
+  if(sources.data&&ctx.now-station.at>30_000)station={at:ctx.now,value:await Promise.resolve().then(()=>sources.data.health()).then(()=>({ok:true}),()=>({ok:false}))};
+  return evaluate({overview:door?overview.value:{error:'door_unavailable'},dataStation:sources.data?station.value:null,counts:readCounts(state,ctx.now-26*3_600_000),breakdowns:readBreakdowns(state),restarts:readRestarts(state,ctx.now-86_400_000),
    routes:routeHealth(ctx),files:{stopList:fileAge(config.stopListFile,ctx.now),viewers:fileAge(config.viewersFile,ctx.now)},now:ctx.now});
  }
 
@@ -233,7 +235,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  async function dataBoardPage(ctx,params){
-  const cookie=ctx.viewer.session,platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
+  const cookie=dataViewer(ctx),platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
   const period=['day','week','month'].includes(params.get('period'))?params.get('period'):'day';
   const wanted=/^20\d{2}-\d{2}-\d{2}$/.test(params.get('date')??'')?params.get('date'):undefined,board=(params.get('board')??'').slice(0,200)||undefined;
   const answer=await sources.data.boards(cookie,{platform,period,date:wanted,board});
@@ -271,6 +273,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   const last=view.days?.at(-1);
   return {...base,date:view.date,start:view.start,end:view.end,older,newer,rows,detail,updatedAt:last?.observedAt?Date.parse(last.observedAt):null,notice:null};
+ }
+
+ // The data station is its own process: when it does not answer, the 数据榜 pages say so in the usual frame, with the
+ // sidebar, and every other page is unaffected. Returns whether the error was that.
+ function stationDown(res,ctx,error){
+  if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
+  send(res,503,layout({active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
+  return true;
  }
 
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
@@ -430,8 +440,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   let read=stationReads.get(id);
   if(!read){
    read=(async()=>{
-    const {board}=await sources.data.boards(ctx.viewer.session,{platform:due.platform});
-    const found=board?await sources.data.work(ctx.viewer.session,{id:due.workId,board}):null;
+    const {board}=await sources.data.boards(dataViewer(ctx),{platform:due.platform});
+    const found=board?await sources.data.work(dataViewer(ctx),{id:due.workId,board}):null;
     applyStationWork(state,{id,work:found?.work??null,now:Date.now()});
    })().catch(error=>{if(!['signin','forbidden'].includes(error?.code))console.warn(JSON.stringify({level:'warn',code:'station_work_failed',script:id,reason:String(error?.code??error?.message??'').slice(0,60)}));})
     .finally(()=>stationReads.delete(id));
@@ -568,11 +578,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/quota/department'){setDepartmentQuota(state,{department:form.get('department')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
   if(path==='/leads'){setLeadDepartment(state,{lead:form.get('lead')??'',department:form.get('department')??'',assign:form.get('action')!=='remove',actor:ctx.me.id,now:ctx.now});writeViewers({config,org,state,now:ctx.now});redirect(res,base+'/quota');return;}
-  if((path==='/data/settings'||path==='/data/collect')&&sources.data){
+  if((path==='/data/settings'||path==='/data/collect')&&sources.data)try{
    // The station checks the viewer's own role again; these forms are for the owner and full administrators.
-   if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(ctx.viewer.session,{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
-   await sources.data.collect(ctx.viewer.session,form.get('platform')??'',{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:form.get('platform')??''});redirect(res,base+'/data?view=settings&done=2');return;
-  }
+   if(path==='/data/settings'){const hours=Number(form.get('hours'));await sources.data.saveSettings(dataViewer(ctx),{intervalHours:hours},{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:hours}});redirect(res,base+'/data?view=settings&done=1');return;}
+   await sources.data.collect(dataViewer(ctx),form.get('platform')??'',{origin:config.publicOrigin});recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:form.get('platform')??''});redirect(res,base+'/data?view=settings&done=2');return;
+  }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
   if(path==='/feedback/update'&&sources.feedback){
    const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
    await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
@@ -672,11 +682,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
-   if(path==='/data'&&sources.data){
+   if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
     if(view==='reserve'){
      const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
-     const board=await sources.data.hits(ctx.viewer.session,{filter}),every=filter==='all'?board:await sources.data.hits(ctx.viewer.session,{filter:'all',limit:1});
+     const board=await sources.data.hits(dataViewer(ctx),{filter}),every=filter==='all'?board:await sources.data.hits(dataViewer(ctx),{filter:'all',limit:1});
      const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
      page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})]))})});return;
     }
@@ -685,7 +695,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
      const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
      // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
-     const answer=await sources.data.themes(ctx.viewer.session,{platform,windowDays:win===7?8:31});
+     const answer=await sources.data.themes(dataViewer(ctx),{platform,windowDays:win===7?8:31});
      const board=answer?{...answer,themes:answer.themes.map(topic=>{
       const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
       return {...topic,works,ours:works.filter(work=>work.script?.state==='final').length};
@@ -695,11 +705,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);
-     const [settings,collectors]=await Promise.all([sources.data.settings(ctx.viewer.session),sources.data.collectors(ctx.viewer.session)]);
+     const [settings,collectors]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx))]);
      page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,notice:params.get('done')==='1'?'已保存':params.get('done')==='2'?'已开始采集，过一会儿刷新':null})});return;
     }
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
-   }
+   }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/skills'&&sources.market){
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
@@ -748,7 +758,9 @@ async function main(){
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
   ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
-  ...config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
+  // The station's socket when configured; the site's /data with the viewer's cookie otherwise (rollback).
+  ...config.dataSocket?{data:createDataSource({socketPath:config.dataSocket,cookieName:config.cookieName})}
+   :config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),

@@ -15,7 +15,7 @@
  * still decides who is an administrator and still limits writes.
  */
 import {manages} from './access.mjs';
-import {SourceError} from './sources.mjs';
+import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
@@ -301,7 +301,7 @@ export function abilitiesFor(reach){
    const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(args.platform)?args.platform:'hongguo';
    const period=['day','week','month'].includes(args.period)?args.period:'day';
    const date=/^20\d{2}-\d{2}-\d{2}$/.test(args.date??'')?args.date:undefined,board=typeof args.board==='string'?args.board.slice(0,200):undefined;
-   const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date,board});
+   const answer=await sources.data.boards(dataViewer(ctx),{platform,period,date,board});
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
   }});
 
@@ -315,7 +315,7 @@ export function abilitiesFor(reach){
    const page=Number.isInteger(args.page)&&args.page>=1?args.page:1;
    const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
    const q=typeof args.q==='string'?args.q.slice(0,100):undefined;
-   const board=await sources.data.hits(ctx.viewer.session,{filter,q:q||undefined,page,limit});
+   const board=await sources.data.hits(dataViewer(ctx),{filter,q:q||undefined,page,limit});
    return {summary:board.summary,total:Number.isSafeInteger(board.total)?board.total:null,page,filter,items:board.items};
   }});
 
