@@ -214,6 +214,22 @@ export class DouyinSearchPause {
     }
   }
 
+  static #refused(until: string): DouyinSearchError {
+    return new DouyinSearchError(`抖音要求验证，搜索暂停到 ${beijingTime.format(new Date(until))}`, 503, 'SEARCH_PAUSED', until);
+  }
+
+  /**
+   * The pause as a refusal for a search that would answer without calling DTK, such as a cached page. The service asks
+   * this before it reads the cache, so a pause hides pages the cache still holds.
+   * @returns The pause refusal, or null while the account may search.
+   * @throws DouyinSearchError `SEARCH_IDENTITY_INVALID` when the saved record cannot be read.
+   */
+  async refusal(): Promise<DouyinSearchError | null> {
+    const identity = await this.#account();
+    const paused = identity === null ? await this.store.rotationPausedUntil() : identity.pausedUntil;
+    return paused === null ? null : DouyinSearchPause.#refused(paused);
+  }
+
   /**
    * Reads one DTK endpoint; a search is refused while the account is paused.
    * @param path - Path under `/api/v1/douyin/`.
@@ -225,7 +241,7 @@ export class DouyinSearchPause {
     if (!path.startsWith('search/')) return this.reader.read(path, query);
     const identity = await this.#account();
     const paused = identity === null ? await this.store.rotationPausedUntil() : identity.pausedUntil;
-    if (paused !== null) throw new DouyinSearchError(`抖音要求验证，搜索暂停到 ${beijingTime.format(new Date(paused))}`, 503, 'SEARCH_PAUSED', paused);
+    if (paused !== null) throw DouyinSearchPause.#refused(paused);
     try {
       return await this.reader.read(path, identity === null ? query : { ...query, identity: identity.id });
     } catch (error) {
@@ -233,7 +249,7 @@ export class DouyinSearchPause {
       const until = new Date(this.#now() + this.pauseMs).toISOString();
       await this.store.pause(until);
       console.error(`[muse-data-web] douyin search paused until ${until} (${identity === null ? 'DTK rotation' : `identity ${identity.id}`}): risk control`);
-      throw new DouyinSearchError(`抖音要求验证，搜索暂停到 ${beijingTime.format(new Date(until))}`, 503, 'SEARCH_PAUSED', until);
+      throw DouyinSearchPause.#refused(until);
     }
   }
 }
@@ -389,16 +405,21 @@ export async function identityList(store: Pick<DouyinIdentityStore, 'identity' |
 
 /**
  * Builds the layers every Douyin search passes through, in the one order that keeps a refused search from spending
- * budget: the managed account's pause outside the station-wide budget. A page served from the cache reaches neither.
- * The station and its tests build their searches here, so the order cannot differ between them.
+ * budget: the managed account's pause outside the station-wide budget. The returned `refuse` lets the search service
+ * apply the same pause and stop switch before it reads the cache, so neither hides a page the cache still holds.
  * @param reader - DTK transport.
  * @param store - The managed account and the pause of DTK's rotation.
  * @param options - The verification pause, the budget limits with their save hook, and the clock both layers share.
- * @returns The budget, whose limits and stop switch the administrator page changes, and the search reader.
+ * @returns The budget, whose limits and stop switch the administrator page changes, the search reader, and the
+ * refusal the service checks before answering from the cache.
  */
 export function managedDouyinSearch(reader: Pick<DtkReader, 'read'>,
   store: Pick<DouyinIdentityStore, 'identity' | 'pause' | 'rotationPausedUntil'>,
-  options: { pauseMs: number; budget: DouyinSearchBudgetOptions; now?: Clock }): { budget: DouyinSearchBudget; search: DouyinSearchPause } {
+  options: { pauseMs: number; budget: DouyinSearchBudgetOptions; now?: Clock }):
+  { budget: DouyinSearchBudget; search: DouyinSearchPause; refuse: () => Promise<DouyinSearchError | null> } {
   const budget = new DouyinSearchBudget(reader, options.budget);
-  return { budget, search: new DouyinSearchPause(store, budget, options.pauseMs, options.now === undefined ? {} : { now: options.now }) };
+  const search = new DouyinSearchPause(store, budget, options.pauseMs, options.now === undefined ? {} : { now: options.now });
+  // The account pause first, then the administrator's stop; either one hides a cached page.
+  const refuse = async (): Promise<DouyinSearchError | null> => (await search.refusal()) ?? budget.stopRefusal();
+  return { budget, search, refuse };
 }

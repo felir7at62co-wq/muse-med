@@ -158,8 +158,9 @@ try {
   const lvpaopao = new LvpaopaoStore(database, repository, { configured: Boolean(lvpaopaoService), offlineMs: config.lvpaopaoOfflineMs, alertsConfigured: Boolean(lvpaopaoWebhook) });
   await lvpaopao.initialize();
   const lvpaopaoWatchdog = new LvpaopaoWatchdog(lvpaopao, lvpaopaoWebhook ? feishuSender(lvpaopaoWebhook) : null);
-  const douyinSearch = dtk ? new DouyinSearchService(dtk, (keys, key) => repository.worksByTitle('hongguo', keys, key), {
+  const douyinSearch = managed ? new DouyinSearchService(managed.search, (keys, key) => repository.worksByTitle('hongguo', keys, key), {
     cache: new DouyinSearchCache(database, { ttlMs: config.douyinSearchCacheMs }),
+    refuseSearch: managed.refuse,
   }) : undefined;
   // Downloads need both the read-only DTK key and the TOS key file; the key values are never logged.
   // A missing or unreadable key file leaves downloads off with 「TOS 未配置」 instead of stopping the station.

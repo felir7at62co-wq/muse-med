@@ -7,7 +7,7 @@ import { createApp } from '../src/server/app.ts';
 import { resolveConfig } from '../src/server/config.ts';
 import { DataRepository } from '../src/server/repository.ts';
 import { DouyinSearchBudget, DouyinSearchCache, DouyinSearchError, DouyinSearchService } from '../src/server/douyin-search.ts';
-import { DouyinIdentityError, DouyinIdentityStore } from '../src/server/douyin-identities.ts';
+import { DouyinIdentityError, DouyinIdentityStore, managedDouyinSearch } from '../src/server/douyin-identities.ts';
 import { readDtkAdminCredentials } from '../src/server/douyin-identities-credentials.ts';
 import type { DouyinIdentityList } from '../src/shared/douyin-accounts.ts';
 
@@ -106,6 +106,41 @@ describe('Douyin search cache', () => {
       expect(reads).toEqual(['Aa', 'aa']);
       expect(await service.searchPosts('member', '剧', 'Aa')).toMatchObject({ cached: true });
       expect(reads).toEqual(['Aa', 'aa']);
+    } finally { await db.close(); }
+  });
+
+  it('hides a cached page while the account is paused or the administrator stopped searches', async () => {
+    clock = at;
+    const db = await database();
+    try {
+      const store = new DouyinIdentityStore(db, { now: () => clock });
+      await store.initialize();
+      await store.replace('identity-a', '小号 A');
+      let reads = 0;
+      const managed = managedDouyinSearch({ read: async () => {
+        reads++;
+        return { items: [{ content_id: '1' }], has_more: false };
+      } }, store, { pauseMs: 6 * HOUR, budget: { perHour: 6, perDay: 100 }, now: () => clock });
+      // main.ts gives the service the same reader and refusal, so this is the production assembly.
+      const service = new DouyinSearchService(managed.search, async () => new Map(), { now: () => clock,
+        cache: new DouyinSearchCache(db, { ttlMs: 24 * HOUR, now: () => clock }), refuseSearch: managed.refuse });
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: false, items: [{ id: '1' }] });
+      expect(reads).toBe(1);
+      // A pause hides the cached page and says it is paused, rather than answering an empty list.
+      await store.pause(iso(at + HOUR));
+      await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_PAUSED',
+        message: expect.stringContaining('暂停到') });
+      expect(reads).toBe(1);
+      // The administrator's stop hides it for every search kind.
+      await store.resume();
+      await managed.budget.configure({ stopped: true });
+      await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_STOPPED' });
+      await expect(service.searchAccounts('member', '剧')).rejects.toMatchObject({ code: 'SEARCH_STOPPED' });
+      expect(reads).toBe(1);
+      // Running out of budget is not a stop: the cached page still answers.
+      await managed.budget.configure({ stopped: false, perHour: 1, perDay: 1 });
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: true, items: [{ id: '1' }] });
+      expect(reads).toBe(1);
     } finally { await db.close(); }
   });
 });
