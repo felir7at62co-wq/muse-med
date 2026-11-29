@@ -633,6 +633,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "rrule";
     rrule: string;
   } | {
@@ -664,6 +669,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "cron";
     expression: string;
@@ -698,6 +708,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "every";
     everySeconds: number;
   } | {
@@ -729,6 +744,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "after";
     afterSeconds: number;
@@ -762,6 +782,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "at";
   } | {
     id: string;
@@ -792,6 +817,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "daily";
     time: string;
@@ -825,6 +855,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "weekly";
     time: string;
@@ -864,6 +899,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "rrule";
     rrule: string;
   } | {
@@ -895,6 +935,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "cron";
     expression: string;
@@ -929,6 +974,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "every";
     everySeconds: number;
   } | {
@@ -960,6 +1010,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "after";
     afterSeconds: number;
@@ -993,6 +1048,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "at";
   } | {
     id: string;
@@ -1023,6 +1083,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "daily";
     time: string;
@@ -1056,6 +1121,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "weekly";
     time: string;
@@ -1105,6 +1175,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
+      };
       kind: "rrule";
       rrule: string;
     } | {
@@ -1136,6 +1211,11 @@ interface ToolOutputMap {
         scheduledAt: string;
         deliveredAt: string;
         targetSessionId: string;
+      };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
       };
       kind: "cron";
       expression: string;
@@ -1170,6 +1250,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
+      };
       kind: "every";
       everySeconds: number;
     } | {
@@ -1201,6 +1286,11 @@ interface ToolOutputMap {
         scheduledAt: string;
         deliveredAt: string;
         targetSessionId: string;
+      };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
       };
       kind: "after";
       afterSeconds: number;
@@ -1234,6 +1324,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
+      };
       kind: "at";
     } | {
       id: string;
@@ -1264,6 +1359,11 @@ interface ToolOutputMap {
         scheduledAt: string;
         deliveredAt: string;
         targetSessionId: string;
+      };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
       };
       kind: "daily";
       time: string;
@@ -1297,6 +1397,11 @@ interface ToolOutputMap {
         scheduledAt: string;
         deliveredAt: string;
         targetSessionId: string;
+      };
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      deliveryHeld?: {
+        reason: string;
+        since: string;
       };
       kind: "weekly";
       time: string;
@@ -1341,6 +1446,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "rrule";
     rrule: string;
   } | {
@@ -1372,6 +1482,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "cron";
     expression: string;
@@ -1406,6 +1521,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "every";
     everySeconds: number;
   } | {
@@ -1437,6 +1557,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "after";
     afterSeconds: number;
@@ -1470,6 +1595,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
+    };
     kind: "at";
   } | {
     id: string;
@@ -1500,6 +1630,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "daily";
     time: string;
@@ -1533,6 +1668,11 @@ interface ToolOutputMap {
       scheduledAt: string;
       deliveredAt: string;
       targetSessionId: string;
+    };
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    deliveryHeld?: {
+      reason: string;
+      since: string;
     };
     kind: "weekly";
     time: string;
