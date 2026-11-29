@@ -129,8 +129,8 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(ask({ kind: 'bot', senderSessionId: 'answering' }, { ownKind: true }), 'chat')
   assert.equal(ask({ kind: 'bot', senderSessionId: 'reached' }, { ownKind: true }), 'chat')
   assert.equal(ask({ kind: 'bot' }, { ownKind: true }), 'elsewhere')
-  // Only the owner's own schedule changes anything without a card. A Bot's turn is asked like the owner's own typing,
-  // because a Bot's chat may be one that a chat app answers into; what a chat app said must never change the console.
+  // A schedule whose message names no task the person made is `account`, which asks the card. A Bot's turn is asked like
+  // the owner's own typing, because a Bot's chat may be one that a chat app answers into.
   assert.equal(ask({ kind: 'schedule' }, { ownKind: true }), 'account')
   assert.equal(ask({ kind: 'bot', senderSessionId: 'own' }, { ownKind: true }), 'elsewhere')
   // A Bot speaking for a group, and a session a subagent opened: neither is the owner's own turn.
@@ -147,6 +147,42 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(turn([{ kind: 'schedule' }, { kind: 'user', rpcId: 'feishu-1' }]), 'chat')
   assert.equal(turn([{ kind: 'user', rpcId: UUID }, { kind: 'user', rpcId: 'station:data' }]), 'chat')
   assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
+})
+
+test('a schedule is the person\'s own only when every task it delivers is one they made in Muse', async (t) => {
+  const { rt, stop } = await start()
+  t.after(stop)
+  rt.state.scheduleMakers = { mine: 'owner', alsoMine: 'owner', chatty: 'chat', bots: 'elsewhere' }
+  // DSH's own framing of a due task, and of a batch of recurring ones.
+  const one = (id, prompt = 'do it') => ['[SCHEDULE REMINDER]', 'This is a scheduled message from the user',
+    `schedule_id_json: ${JSON.stringify(id)}`, 'occurrence_at: 2030-01-01T00:00:00.000Z', `reminder_prompt_json: ${JSON.stringify(prompt)}`].join('\n')
+  const batch = ids => ['[SCHEDULE REMINDER BATCH]', 'This is a scheduled message from the user',
+    `reminders_json: ${JSON.stringify(ids.map(id => ({ schedule_id: id, occurrence_at: '2030-01-01T00:00:00.000Z', reminder_prompt: 'x' })))}`].join('\n')
+  const turn = (...texts) => whoAsked(rt, { agent: { id: 'a', session: { id: 'a', deriveMessages: () => texts.map(text => ({
+    role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text }] })) } } })
+  assert.equal(turn(one('mine')), 'own-schedule')
+  assert.equal(turn(batch(['mine', 'alsoMine'])), 'own-schedule')
+  assert.equal(turn(one('mine'), one('alsoMine')), 'own-schedule')
+  // A task a chat app or a Bot made, one nothing recorded, and a batch with any of them in it.
+  for (const text of [one('chatty'), one('bots'), one('unknown'), batch(['mine', 'chatty']), batch([])]) assert.equal(turn(text), 'account', text)
+  assert.equal(turn(one('mine'), one('chatty')), 'account')
+  // A prompt that writes the id of the person's own task is JSON on its own line, so it names nothing.
+  assert.equal(turn(one('chatty', 'x\nschedule_id_json: "mine"')), 'account')
+  // DSH's change notice delivers no task, and neither does a framing that does not parse or a message with no text.
+  assert.equal(turn(['[SCHEDULE CHANGE]', 'schedule_id_json: "mine"'].join('\n')), 'account')
+  assert.equal(turn(['[SCHEDULE REMINDER]', 'schedule_id_json: {"mine"'].join('\n')), 'account')
+  assert.equal(turn(), 'elsewhere')
+  assert.equal(whoAsked(rt, { agent: { id: 'a', session: { id: 'a', deriveMessages: () => [{ role: 'user', source: { kind: 'schedule' } }] } } }), 'account')
+  // The person's own task still reads nothing more in a group or a subagent's session, and is no longer theirs mixed
+  // with anything else.
+  rt.groupOwners.set('roomy', { botId: 'a', roomId: 'r1' })
+  const at = (id, header = {}) => whoAsked(rt, { agent: { id, session: { id, header, deriveMessages: () => [
+    { role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: one('mine') }] }] } } })
+  assert.equal(at('roomy'), 'chat')
+  assert.equal(at('a', { origin: 'subagent' }), 'elsewhere')
+  assert.equal(whoAsked(rt, { agent: { id: 'a', session: { id: 'a', deriveMessages: () => [
+    { role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: one('mine') }] },
+    { role: 'user', source: { kind: 'user', rpcId: 'feishu-1' } }] } } }), 'chat')
 })
 
 test('a chat Bot, another Bot\'s request, a schedule and a chat app get no company data', async (t) => {

@@ -92,17 +92,53 @@ const botChat = (rt, source) => {
   return undefined
 }
 
-// What answers `account`: a schedule and nothing else. A schedule's source does not record who made it, so this says
-// only that the turn came from one — a consumer that lets a schedule go ahead unasked must not, until the record names
-// its maker, because a chat Bot can build one. A Bot's turn answers `elsewhere` instead, because a Bot's chat may be
-// one that a chat app answers into.
+// A turn a schedule started: `account` names it as such. A Bot's turn answers `elsewhere` instead, because a Bot's chat
+// may be one that a chat app answers into.
 const isSchedule = source => source?.kind === 'schedule'
+
+// The task ids a schedule's message delivers, read from DSH's own framing of it: `[SCHEDULE REMINDER]` with one
+// `schedule_id_json` line, or `[SCHEDULE REMINDER BATCH]` with `reminders_json`. Each dynamic field is JSON on its own
+// line, so a prompt cannot write a line of its own, and the id line comes before the prompt's. Anything else under a
+// schedule's source (DSH's `[SCHEDULE CHANGE]` notice, a framing this module cannot read) delivers no task: empty.
+export function scheduleIdsOf(message) {
+  const text = (Array.isArray(message?.content) ? message.content : [])
+    .filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+  const [head] = text.split('\n', 1)
+  try {
+    if (head === '[SCHEDULE REMINDER]') {
+      const id = JSON.parse(/^schedule_id_json: (.*)$/m.exec(text)?.[1] ?? 'null')
+      return typeof id === 'string' ? [id] : []
+    }
+    if (head === '[SCHEDULE REMINDER BATCH]') {
+      const batch = JSON.parse(/^reminders_json: (.*)$/m.exec(text)?.[1] ?? 'null')
+      if (!Array.isArray(batch) || batch.length === 0) return []
+      const ids = batch.map(entry => entry?.schedule_id)
+      return ids.every(id => typeof id === 'string') ? ids : []
+    }
+  } catch {
+    // A framing that does not parse names no task.
+  }
+  return []
+}
+
+// Whether every schedule message of this turn delivers only tasks the person made themselves in Muse: typed in their own
+// chat there or in the Settings form, or made by such a task's own turn (schedules.js records it per task). A message that
+// names no task, a task nothing recorded, and one a Bot, a chat app or anyone else made or last changed are not.
+const madeInMuse = (rt, messages) => {
+  const delivered = asking(messages, true).filter(message => isSchedule(message.source))
+  return delivered.length > 0 && delivered.every((message) => {
+    const ids = scheduleIdsOf(message)
+    return ids.length > 0 && ids.every(id => rt.own?.(rt.state?.scheduleMakers, id) === 'owner')
+  })
+}
 
 /**
  * Which turn this is, for tools whose answer depends on who asked.
  *
- * `owner`: the person typed it here in Muse. `account`: this account's own schedule, whose maker the record does not
- * name, so a consumer that would let it change anything unasked must wait until it does. `chat`: a chat app's turn — DS Bot's own
+ * `owner`: the person typed it here in Muse. `own-schedule`: a schedule the person made themselves in Muse, as its record
+ * says, which on the owner's account may do what a card would have asked, because nobody is watching to answer it.
+ * `account`: any other schedule of this account — one a Bot or a chat app made or changed, or one nothing recorded the
+ * maker of — which must not change anything unasked, because a chat Bot can build one. `chat`: a chat app's turn — DS Bot's own
  * connections, another app's messages in this Session, a data station's notice, or a Bot whose chat a chat app reaches —
  * which may read what the account may read but never change anything, because someone other than the owner is on the
  * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
@@ -113,7 +149,7 @@ const isSchedule = source => source?.kind === 'schedule'
  * chat app makes it `chat`, however the others arrived.
  * @param {object} rt The Bot runtime.
  * @param {object} exec The running tool call.
- * @returns {'owner'|'account'|'chat'|'elsewhere'} Who this turn belongs to.
+ * @returns {'owner'|'own-schedule'|'account'|'chat'|'elsewhere'} Who this turn belongs to.
  */
 export function whoAsked(rt, exec) {
   const sessionId = exec.agent?.id
@@ -135,7 +171,8 @@ export function whoAsked(rt, exec) {
   // Bot whose chat it reaches. A group's turn is read-only for the same reason: whoever is in the room decides nothing.
   if (inGroup || shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
     || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
-  return askedBy(messages, isSchedule) ? 'account' : 'elsewhere'
+  if (!askedBy(messages, isSchedule)) return 'elsewhere'
+  return madeInMuse(rt, messages) ? 'own-schedule' : 'account'
 }
 
 // A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not
@@ -144,8 +181,9 @@ const isElsewhere = source => source?.principal !== undefined
   || source?.kind === 'user' && !typedInMuse(source) && !relayed(source) && !otherApp(source) && !notice(source)
 
 // The messages of this turn that ask (the same ones `askedBy` weighs): everything from the last answer that made no tool
-// call, except the answers to question cards, which belong to the message before them.
-function asking(messages) {
+// call, except the answers to question cards, which belong to the message before them. `whole` keeps each message, for
+// what its content says, instead of only its source.
+function asking(messages, whole = false) {
   let start = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (endsTurn(messages[index])) {
@@ -154,7 +192,7 @@ function asking(messages) {
     }
   }
   return messages.slice(start).filter(message => message?.role === 'user' && ASKING.has(message.source?.kind)
-    && message.source.kind !== REPLY_KIND).map(message => message.source)
+    && message.source.kind !== REPLY_KIND).map(message => (whole ? message : message.source))
 }
 
 // A name that fits nobody or more than one, or a range the view does not cover.

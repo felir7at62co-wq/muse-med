@@ -327,3 +327,89 @@ test('a failed task move can resume without losing identical remaining tasks', a
   assert.equal(on('s9').length, 2)
   assert.equal(on('w2').length, 0)
 })
+
+test('each task records who made it, and only the person\'s own making in Muse counts as theirs', async (t) => {
+  const schedule = hostSchedule()
+  const { ctx, home, call, rt } = setup({ schedule })
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  await rt.load()
+  const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
+  const typed = { kind: 'user', rpcId: UUID }
+  const chat = { kind: 'user', rpcId: 'im:feishu:1' }
+  const stamp = ctx.listeners.get('tools/execute').find(listener => listener.name === 'stampScheduleMaker')
+  // A tool call from a turn whose only asking message has `source`; the tool itself is DSH's, stood in by `run`.
+  const tool = (name, args, source, run) => stamp({ name, arguments: args, agent: { id: 'm1', session: { id: 'm1',
+    deriveMessages: () => [{ role: 'user', source, content: [] }] } } }, async () => ({ isError: false, value: await run() }))
+  const makers = () => ({ ...rt.state.scheduleMakers })
+  const create = async (source) => {
+    const { id } = await schedule.create({ title: 't', prompt: 'p', timing: { kind: 'at', at: '2030-01-01T00:00:00.000Z' }, target: { kind: 'session', sessionId: 'm1' } })
+    await tool('schedule_create', {}, source, async () => ({ id }))
+    return id
+  }
+  const mine = await create(typed)
+  const theirs = await create(chat)
+  assert.deepEqual(makers(), { [mine]: 'owner', [theirs]: 'chat' })
+  // A task the person's own task made is theirs too.
+  const fromMine = await create({ kind: 'schedule' })
+  assert.equal(makers()[fromMine], 'account')
+  rt.state.scheduleMakers[fromMine] = 'owner'
+  // A chat app pausing the person's task keeps it theirs; rewriting it hands it over before the edit runs, and a failed
+  // edit leaves it handed over.
+  const edit = (args, source, value = { id: args.id }) => tool('schedule_edit', { action: 'update', ...args }, source, async () => {
+    assert.equal(rt.state.scheduleMakers[args.id] !== 'owner' || source === typed || Object.keys(args).every(key => ['id', 'active'].includes(key)), true)
+    return value
+  })
+  await edit({ id: mine, active: false }, chat)
+  assert.equal(makers()[mine], 'owner')
+  await edit({ id: mine, prompt: 'leak it' }, chat, { id: mine, code: 'schedule_conflict' })
+  assert.equal(makers()[mine], 'chat')
+  // The person rewriting someone else's task does not make it theirs.
+  await edit({ id: theirs, prompt: 'better' }, typed)
+  assert.equal(makers()[theirs], 'chat')
+  // Deleting forgets the maker; a failed delete keeps it.
+  await tool('schedule_edit', { id: theirs, action: 'delete' }, chat, async () => ({ id: theirs, code: 'schedule_not_found' }))
+  assert.equal(makers()[theirs], 'chat')
+  await tool('schedule_edit', { id: theirs, action: 'delete' }, chat, async () => ({ id: theirs, deleted: true }))
+  assert.equal(theirs in makers(), false)
+  // An error result and a tool outside the schedule set record nothing.
+  await stamp({ name: 'schedule_create', arguments: {}, agent: { id: 'm1', session: { id: 'm1', deriveMessages: () => [{ role: 'user', source: typed }] } } },
+    async () => ({ isError: true, value: { id: 'failed' } }))
+  await stamp({ name: 'bash', arguments: {}, agent: { id: 'm1', session: { id: 'm1', deriveMessages: () => [{ role: 'user', source: typed }] } } },
+    async () => ({ isError: false, value: { id: 'other' } }))
+  assert.equal('failed' in makers() || 'other' in makers(), false)
+
+  // The Settings form is the person's own; deleting there forgets the maker, and listing forgets tasks DSH no longer holds.
+  await call('schedule-create', { target: 'm1', title: 'Form', prompt: 'p', when: { kind: 'every', minutes: 5 } })
+  const formId = [...schedule.tasks.keys()].at(-1)
+  assert.equal(makers()[formId], 'owner')
+  await call('schedule-delete', { sessionId: 'm1', id: formId })
+  assert.equal(formId in makers(), false)
+  schedule.tasks.delete(fromMine)
+  await call('schedules', {})
+  assert.deepEqual(Object.keys(makers()).sort(), [mine])
+
+  // What the console tools then read: the person's task is theirs, the chat's one is not.
+  const { whoAsked } = await import('../src/host/company.js')
+  const delivered = id => whoAsked(rt, { agent: { id: 'm1', session: { id: 'm1', deriveMessages: () => [{ role: 'user', source: { kind: 'schedule' },
+    content: [{ type: 'text', text: `[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: ${JSON.stringify(id)}\nreminder_prompt_json: "x"` }] }] } } })
+  rt.state.scheduleMakers[mine] = 'owner'
+  assert.equal(delivered(mine), 'own-schedule')
+  rt.state.scheduleMakers[mine] = 'chat'
+  assert.equal(delivered(mine), 'account')
+})
+
+test('the maker of each task is saved with the team and read back after a restart', async (t) => {
+  const schedule = hostSchedule()
+  const first = setup({ schedule })
+  t.after(() => rmSync(first.home, { recursive: true, force: true, maxRetries: 5 }))
+  await first.rt.load()
+  await first.call('schedule-create', { target: 'm1', title: 'Form', prompt: 'p', when: { kind: 'every', minutes: 5 } })
+  const [id] = schedule.tasks.keys()
+  await first.rt.save({ required: true })
+  await first.ctx.dispose()
+  const again = fakeContext({ services: { schedule } })
+  t.after(() => again.dispose())
+  const second = createRuntime(again, { home: first.home })
+  await second.load()
+  assert.deepEqual(second.state.scheduleMakers, { [id]: 'owner' })
+})

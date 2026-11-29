@@ -6,6 +6,8 @@
 // the group like a message from the user (see reminderText). DSH 0.2.0 mounts the service only with its Automation tasks bundle on, so
 // the service is optional and every endpoint reports whether it is there.
 
+import { whoAsked } from './company.js'
+
 const MAX_TITLE = 120
 // A time input reports HH:mm, or HH:mm:ss when the browser's picker shows seconds.
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/
@@ -51,6 +53,14 @@ const OWN_TASK_TOOLS = ['schedule_edit', 'schedule_view']
 // DSH 0.2.2's list page: 100 by default, at most 500.
 const LIST_PAGE = 100
 const LIST_READ_LIMIT = 500
+// Who made a task, as the console tools read it (company.js `whoAsked`): `owner` only for a task the person made
+// themselves in Muse — typed in their own chat, in the Settings form, or made by the turn of a task they made. Any other
+// maker is recorded as `whoAsked` names it, so what that task's turn would change unasked waits for the card instead.
+const makerOf = who => (who === 'owner' || who === 'own-schedule' ? 'owner' : who)
+// Arguments of an edit that only pauses or resumes a task. Any other change hands the task to whoever made it, unless that
+// is the person: touching someone else's task does not make it their own, so their edit keeps the maker as it was.
+const PAUSING = new Set(['id', 'action', 'active', 'expectedUpdatedAt'])
+const STAMPED_TOOLS = new Set(['schedule_create', 'schedule_edit'])
 const OTHER_TASK_REFUSAL = 'This task belongs to another chat. A Bot reads and changes only the tasks of its own chat.'
 const sameOwner = (a, b) => a !== undefined && b !== undefined && a.botId === b.botId && a.roomId === b.roomId
 const timingOf = (selector) => {
@@ -110,6 +120,21 @@ export function install(rt) {
   }
   const known = owner => owner !== undefined && (owner.botId === undefined ? rt.roomOf(owner.roomId) !== undefined : rt.botOf(owner.botId) !== undefined)
 
+  // The maker of each task, by id, saved with the team so it outlives a restart. A save that fails leaves the record in
+  // memory only; after a restart the task then has none and asks the card, which is the safe side.
+  async function stamp(id, maker) {
+    if (typeof id !== 'string' || id === '' || id === '__proto__') return
+    const makers = rt.state.scheduleMakers
+    if (maker === undefined ? !Object.hasOwn(makers, id) : rt.own(makers, id) === maker) return
+    if (maker === undefined) delete makers[id]
+    else makers[id] = maker
+    try {
+      await rt.save()
+    } catch (error) {
+      rt.warn('ds-bot: who made task %s is not saved: %s', id, error?.message ?? error)
+    }
+  }
+
   async function schedulesView() {
     if (service === null) return { available: false, tasks: [] }
     const now = Date.now()
@@ -128,8 +153,21 @@ export function install(rt) {
     return { available: true, canSetActive: hostWide(service), tasks }
   }
 
+  // A task DSH no longer holds needs no maker. Only DSH 0.2.2's catalog lists every task, ended ones included.
+  async function forgetGoneMakers() {
+    if (service === null || !hostWide(service)) return
+    const held = new Set((await service.catalog()).map(entry => entry.id))
+    const gone = Object.keys(rt.state.scheduleMakers).filter(id => !held.has(id))
+    if (gone.length === 0) return
+    for (const id of gone) delete rt.state.scheduleMakers[id]
+    await rt.save().catch(error => rt.warn('ds-bot: forgotten task makers are not saved: %s', error?.message ?? error))
+  }
+
   const endpoints = {
-    schedules: () => schedulesView(),
+    async schedules() {
+      await forgetGoneMakers()
+      return schedulesView()
+    },
     async 'schedule-create'(body) {
       if (service === null) throw invalid('Automation tasks are off in DSH')
       const bot = rt.botOf(body.target)
@@ -142,8 +180,11 @@ export function install(rt) {
       if (prompt === '') throw invalid('Say what the Bot should do')
       const sessionId = bot ? rt.chatOf(bot.id) : rt.sessionOfRoom(room)
       const selector = selectorOf(body.when)
-      if (hostWide(service)) await service.create({ title, prompt, timing: timingOf(selector), target: { kind: 'session', sessionId } })
-      else await service.create(sessionId, { title, prompt, ...selector })
+      // The Settings form is the person's own, in Muse: a task made there is theirs.
+      const created = hostWide(service)
+        ? await service.create({ title, prompt, timing: timingOf(selector), target: { kind: 'session', sessionId } })
+        : await service.create(sessionId, { title, prompt, ...selector })
+      await stamp(created?.id, 'owner')
       return schedulesView()
     },
     async 'schedule-delete'(body) {
@@ -157,6 +198,7 @@ export function install(rt) {
       } else {
         await service.delete({ sessionId: body.sessionId, id: body.id })
       }
+      await stamp(body.id, undefined)
       return schedulesView()
     },
     async 'schedule-set-active'(body) {
@@ -191,7 +233,10 @@ export function install(rt) {
       if (request === null || (request.at !== undefined && Date.parse(request.at) <= Date.now())) continue
       // A failed read or copy must prevent stopActivity from deleting an unmoved
       // task. Equal requests can be separate tasks; copy each source record.
-      await service.create(toId, request)
+      const copy = await service.create(toId, request)
+      // The copy is the same task, made by the same hand.
+      const maker = rt.own(rt.state.scheduleMakers, record.id)
+      if (maker !== undefined) await stamp(copy?.id, maker)
       try {
         await service.delete({ sessionId: fromId, id: record.id })
       } catch (error) {
@@ -200,6 +245,24 @@ export function install(rt) {
       }
     }
   }
+
+  // Each task records who made it, decided from the messages that asked for the call before it runs. An edit by anyone
+  // but the person hands the task over before the edit, so a prompt they rewrote never runs as the person's own, even
+  // for a moment; an edit that fails leaves it handed over, which only asks a card more. A deleted task forgets it.
+  ctx.on('tools/execute', async function stampScheduleMaker(exec, next) {
+    if (!STAMPED_TOOLS.has(exec.name)) return next()
+    await rt.load()
+    const maker = makerOf(whoAsked(rt, exec))
+    const args = exec.arguments ?? {}
+    const changes = exec.name === 'schedule_edit' && args.action !== 'delete' && Object.keys(args).some(key => !PAUSING.has(key))
+    if (changes && maker !== 'owner') await stamp(args.id, maker)
+    const result = await next()
+    const value = result?.isError ? undefined : result?.value
+    if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || 'code' in value) return result
+    if (exec.name === 'schedule_create') await stamp(value.id, maker)
+    else if (args.action === 'delete') await stamp(value.id, undefined)
+    return result
+  })
 
   // DSH 0.2.2's task ids are Host-wide, so a Bot's schedule tools reach only the tasks
   // that deliver to its own chat, or to the same group place, in any of its parts.
