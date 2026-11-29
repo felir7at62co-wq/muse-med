@@ -1064,6 +1064,21 @@ describe('jubian_asset reads and the side-effecting GET', () => {
       created_asset_id: count === 1 ? 11 : null, new_asset_ids: [], verified_readback: count === 1 })
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })
+  it('reports whether an asset list page is the whole project', async () => {
+    const { client } = stubClient(() => ({ total: 3, rows: [
+      { id: 1, scriptId: 2708, assetName: 'EP05｜角色｜陆沉舟', assetType: 1 },
+      { id: 2, scriptId: 2708, assetName: 'EP05｜场景｜酒店大堂', assetType: 2 }] }))
+    const first = await assetMethod(client, ledger, { method: 'list', script_id: 2708, page_num: 1, page_size: 2 })
+    expect(first.assets).toMatchObject({ total: 3, total_verified: true, complete: false, has_more: true,
+      next_page: 2, page_num: 1, page_size: 2 })
+    expect(String(first.guidance)).toContain('不能把本页没有的资产当作不存在')
+
+    // A provider page without a reported total cannot establish completeness from one page.
+    const { client: untotalled } = stubClient(() => ({ rows: [{ id: 1, assetName: 'x', assetType: 1 }] }))
+    const unreported = await assetMethod(untotalled, ledger, { method: 'list', script_id: 2708 })
+    expect(unreported.assets).toMatchObject({ total_verified: false, complete: false, has_more: null, next_page: 2 })
+  })
+
   it('addresses asset and material endpoints, including the POST-shaped read', async () => {
     const cases: [MethodArgs, string, unknown][] = [
       [{ method: 'get', asset_id: 83749 }, '/aigc/asset/83749', { id: 83749, name: 'x', assetType: 1 }],

@@ -913,8 +913,14 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
     }
     case 'list': {
       const scriptId = need(args.script_id)
+      const { num, size } = pageSelection(args)
       const result = await client.request({ method: 'GET', path: `/aigc/asset/list?scriptId=${scriptId}&${page(args)}` })
-      return { assets: readAssetList(result.data) }
+      const assets = readAssetList(result.data)
+      const evidence = videoPageEvidence(result.data, assets.total, assets.rows.length, num, size)
+      return { assets: { ...assets, ...evidence },
+        guidance: 'assets.rows 仅是本页。total_verified 与 complete 说明这一页是否读到了提供方报告的全部资产；'
+          + '返回数量少于 total 时先读下一页，不能把本页没有的资产当作不存在。'
+          + '这里只列资产身份与类别，不看图片、也不核对名字是否合规；后者用 jubian_organize。' }
     }
     case 'materials': {
       const scriptId = need(args.script_id)
