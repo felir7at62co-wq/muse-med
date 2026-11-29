@@ -195,7 +195,8 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
   const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
   assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
-  assert.equal(base.claimed,true,'starting a drama holds it for its starter');
+  assert.equal(base.claimed,false,'a transcription brings the drama into the library for people to choose: it holds nothing');
+  assert.equal(refine.script.claimed,true,'the 精修 made from it is someone at work: it holds the drama for its starter');
   assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the claimant\'s lead adds versions');
   const theirs=await post('tok-d',{scriptId:refine.script.id,title:'x',kind:'refine',episodes});
   assert.equal(theirs.status,409);assert.equal((await theirs.json()).error,'claimed_by_other','someone else is told who holds it');
@@ -219,7 +220,8 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});
   assert.equal(unclaimed.status,409);assert.deepEqual(await unclaimed.json(),{error:'claim_first'});
   const rows=app.state.prepare('SELECT title,group_lead FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead]);
-  assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉'&&group==='u2'),'丙\'s drama is a row in 组长乙\'s group: '+JSON.stringify(rows));
+  assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉 精修'&&group==='u2'),'丙\'s 精修 is a row in 组长乙\'s group: '+JSON.stringify(rows));
+  assert.ok(!rows.some(([title])=>title==='盛夏芬德拉'),'the transcription made no row: nobody took it yet');
  }finally{await app.close();}
 });
 

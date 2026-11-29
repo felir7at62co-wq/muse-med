@@ -832,3 +832,21 @@ test('actions refuse what the pages refuse, with a status, whoever calls them (t
   assert.throws(()=>editScriptEpisode(ctx('u3'),{id:99,order:1,content:'y',version:1}),{status:404});
  }finally{await app.close();}
 });
+
+test('a drama handed to someone in another group takes its task row to that group, logged as who handed it on',async()=>{
+ const app=await serve();
+ try{
+  // 二组 needs a lead with members: 管理员甲 (u1) leads it, so 丁 (u4) is in 二组 and 丙 (u3) stays in 组长乙's 一组.
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const row=()=>app.state.prepare('SELECT id,group_lead FROM tasks WHERE deleted_at IS NULL AND script_id=1').all().map(item=>({...item}));
+  assert.deepEqual(row().map(item=>item.group_lead),['u2'],'丙 took it: a row in 一组');
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:'u4'})).status,303,'the owner hands it to 丁 in 二组');
+  assert.deepEqual(row().map(item=>item.group_lead),['u1'],'the same row moved to 二组; no second row');
+  const moved=app.state.prepare("SELECT actor,field,before_json,after_json FROM task_log WHERE task_id=? AND kind='set' AND field='group'").all(row()[0].id).map(item=>({...item}));
+  assert.deepEqual(moved,[{actor:'u0',field:'group',before_json:'"u2"',after_json:'"u1"'}],'the move is in the log, with who made it');
+  assert.doesNotMatch(await (await app.get('lead','/console/tasks?view=table')).text(),/盛夏/,'一组 no longer lists it');
+  assert.match(await (await app.get('d','/console/tasks?view=table')).text(),/盛夏/,'二组 does');
+ }finally{await app.close();}
+});

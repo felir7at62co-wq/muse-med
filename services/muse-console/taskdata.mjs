@@ -12,7 +12,7 @@
 import {manages,canSee,sharesDepartment} from './access.mjs';
 import {listProjects} from './projects.mjs';
 import {stateOf,claimKeyOf} from './scripts.mjs';
-import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask} from './tasks.mjs';
+import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask} from './tasks.mjs';
 
 /**
  * The groups and the viewer's place in them.
@@ -58,16 +58,25 @@ export function groupOfPerson(ctx,account){
 
 /**
  * When someone takes a drama (claims it, is given it, or starts a script of it), the task table gets a row for it in
- * their group (owner 11-29), unless a live row already works on a script of that drama.
+ * their group (owner 11-29); when live rows already work on a script of that drama, they move to that group instead.
  * @param {object} ctx Request context; its viewer is recorded as the row's maker.
  * @param {{scriptId:number,title:string,account:string}} input A script of the drama, its title and who holds it now.
- * @returns {{id:number}|null} The new row, or null when one was already there.
+ * @returns {{id:number}|null} The new row, or null when rows were already there (moved when the group changed).
  */
 export function taskForClaim(ctx,{scriptId,title,account}){
  const key=claimKeyOf(ctx.state,scriptId);
- if(allTasks(ctx.state).some(task=>task.script&&claimKeyOf(ctx.state,task.script)===key))return null;
  const {groups}=groupsOf(ctx),group=groupOfPerson(ctx,account);
  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>groups.has(id)};
+ const rows=allTasks(ctx.state).filter(task=>task.script&&claimKeyOf(ctx.state,task.script)===key);
+ if(rows.length){
+  // The drama changed hands: its rows move to the new holder's group (owner 11-29: 跟着换到新组), each move a logged
+  // change by whoever handed it on; progress comes from the records, so nothing of it is lost.
+  if(group&&groups.has(group))for(const task of rows)if(task.group!==group){
+   try{saveTask(ctx.state,{id:task.id,version:task.version,actor:ctx.me.id,changes:{group},now:ctx.now,checks});}
+   catch(error){if(![400,409].includes(error?.status))throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_move_refused',task:task.id,reason:String(error.message).slice(0,40)}));}
+  }
+  return null;
+ }
  // The claim is already made; a row the table refuses (a title it cannot take) is logged and leaves the claim as it is.
  try{return createTask(ctx.state,{actor:ctx.me.id,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
  catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}

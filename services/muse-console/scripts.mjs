@@ -727,9 +727,10 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
  // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
  setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
   made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
- // Whoever starts a script holds its drama when nobody does (owner 11-29: one person works on a drama).
+ // Whoever starts a script holds its drama when nobody does (owner 11-29: one person works on a drama). A transcription
+ // only brings a drama into the library for people to choose, so it holds nothing.
  let claimed=false;
- if(!target){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);claimed=true;}}
+ if(!target&&kind!=='transcribe'){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);claimed=true;}}
  return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed};
 }
 
