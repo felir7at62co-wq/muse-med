@@ -300,12 +300,15 @@ async function readFixture(){
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=new DatabaseSync(join(dir,'gateway.sqlite'));
  source.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,
   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,
-  outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+  outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER,purpose TEXT)`);
  const at=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,'
-  +'prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at)'
-  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
- for(let index=0;index<15;index++)add.run('g'+index,'u3','image','jubian','m','done','proj-a','提示','提示',null,100,'estimated',null,'[]',null,null,
-  at-index*1000,at-index*1000+500,at-index*1000+500);
+  +'prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at,purpose)'
+  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ // One of them is an asset picture, so the asset page of a project has one to show.
+ // An asset picture carries an output, so the asset tab has a picture in it, not only a count.
+ const assetOutputs=JSON.stringify([{ref:'go_0123456789abcdef01234567_1',kind:'image',key:'store/asset-1',mime:'image/png',bytes:10}]);
+ for(let index=0;index<15;index++)add.run('g'+index,'u3','image','jubian','m','done','proj-a','提示','提示',null,100,'estimated',null,index===0?assetOutputs:'[]',null,null,
+  at-index*1000,at-index*1000+500,at-index*1000+500,index===0?'asset':null);
  exportGenerations(source,target,{retentionMs:120*86_400_000,now:at});source.close();
  // Model requests come from their own export; fifteen for u3, so a records read has rows to page.
  const request=target.prepare('INSERT INTO requests(id,account_id,provider,model,entry,started_at,finished_at,outcome,usage_state,'
@@ -485,6 +488,37 @@ test('a project is read by the pages\' department rule: its maker\'s department 
   assert.equal((await list('member').get('projects.detail').run(own,{name:'proj-a'})).name,'proj-a');
   assert.ok(Array.isArray((await list('member').get('assets.list').run(own,{})).projects));
   await assert.rejects(()=>list('member').get('projects.detail').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');
+  // The asset page of one project answers with the same rule: each picture's maker, cost and prompt.
+  const assets=await list('member').get('assets.project').run(own,{name:'proj-a'});
+  assert.equal(assets.name,'proj-a');
+  // The same picture the page's asset tab lists, under the same rule: it is the maker's department's project.
+  assert.equal(assets.counts.assets,1);
+  assert.deepEqual(assets.assets.map(item=>item.account),['u3']);
+  assert.equal(assets.assets[0].name,'丙');
+  assert.equal(assets.assets[0].fen,100);
+  await assert.rejects(()=>list('member').get('assets.project').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');
+ } finally{fixture.close();}
+});
+
+test('the reserve board reads what the page reads, and only when the station is connected',async()=>{
+ const fixture=await readFixture();
+ try{
+  const board={summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:9,page:1,
+   items:[{work:{id:'hongguo:1',title:'盛夏芬德拉'},job:{state:'transcribing'},script:null}]};
+  const asked=[];
+  const data={hits:async(cookie,query)=>{asked.push(query);return board;}};
+  const ctx={...fixture.contextOfViewer('u3'),sources:{data}};
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  assert.ok(list.has('data.reserve'));
+  const read=await list.get('data.reserve').run(ctx,{filter:'queued',q:'盛夏',page:2,limit:50});
+  assert.deepEqual(asked,[{filter:'queued',q:'盛夏',page:2,limit:50}]);
+  assert.deepEqual(read.summary,board.summary);
+  assert.deepEqual([read.total,read.page,read.filter],[9,2,'queued']);
+  // An argument the station would refuse is replaced with the page's own default, not passed on.
+  await list.get('data.reserve').run(ctx,{filter:'waiting',page:0,limit:9999});
+  assert.deepEqual(asked[1],{filter:'all',q:undefined,page:1,limit:50});
+  // Without the station connected, the ability is not offered at all.
+  assert.equal(abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).has('data.reserve'),false);
  } finally{fixture.close();}
 });
 

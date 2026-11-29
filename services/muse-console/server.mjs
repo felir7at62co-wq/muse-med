@@ -18,6 +18,7 @@ import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody} from './html.mjs';
 import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
+import {recordsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
@@ -50,7 +51,6 @@ const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-
 const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
-const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,tasksSchema];
@@ -517,8 +517,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
      const data=recordsData(ctx,params,{limit:10_000});
-     const lines=[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',')].concat(data.rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(',')));
-     send(res,200,'﻿'+lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
+     const csv=recordsCsv(ctx,data.rows);
+     send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
     }
     const data=recordsData(ctx,params,{limit:100}),filters=data.filters;
     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};

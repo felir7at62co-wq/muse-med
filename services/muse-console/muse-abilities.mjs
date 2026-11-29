@@ -73,6 +73,7 @@ export const ROUTES={
  '/api/person':{ability:'usage.person'},
  '/api/quota':{ability:'quota.view'},
  '/api/records':{ability:'records.list'},
+ '/api/records/csv':{ability:'records.save'},
  '/api/script':{ability:'scripts.read'},
  '/api/scripts':{abilities:['scripts.list','scripts.hand_in']},
  '/api/systems':{ability:'server.status'},
@@ -104,8 +105,8 @@ export const ROUTE_PATTERNS=Object.freeze([
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
- 'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.download',
+ 'computers.sign_out','connectors.delete','data.collect','data.settings',
+ 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
  'scripts.hand_in',
 ]);
 
@@ -262,6 +263,24 @@ export function abilitiesFor(reach){
     .filter(project=>project.counts.images>0||project.counts.videos>0)
     .map(project=>({name:project.name,counts:project.counts,episodes:project.episodes,lastAt:project.lastAt,fen:project.fen,unpriced:project.unpriced}))};
   }});
+ // The export itself is a file, not an answer: Muse has no workspace to write it into, so the person is pointed at the
+ // page's own CSV button rather than being handed ten thousand rows through the model.
+ add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',available:false,
+  summary:'把生成记录导成 CSV。',
+  reason:'导出是一份文件，不是一段回答：请在网页「生成记录」页点「导出 CSV」。Muse 手上的结果只给模型看，不适合放一万行表格。'});
+ add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',
+  summary:'一个项目做出来的资产图：每张是谁出的、什么时候、哪个模型、花了多少分、第几集、提示词，以及资产、镜头、海报各几张。'
+   +'名字要和资产页上的写法一字不差；只能看这个账号在资产页上打开得到的项目。图片只给编号，链接由网关签。金额单位是分。',
+  args:{name:'项目名'},
+  run:async(ctx,args)=>{
+   const name=typeof args.name==='string'?args.name.slice(0,100):'';
+   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   if(project===null)throw fail('not_found');
+   return {name:project.name,members:namesOf(ctx,project.members),
+    counts:{assets:project.images.asset.length,shots:project.images.shot.length,posters:project.images.poster.length},
+    assets:project.images.asset.slice(0,200).map(item=>({ref:item.ref,account:item.account,name:ctx.names.nameOf(item.account),at:item.at,
+     model:item.model,fen:item.fen,episode:item.episode??null,prompt:item.prompt??''}))};
+  }});
  if(sources.data)add({name:'data.boards',kind:'read',title:'数据榜',asker:'account',
   summary:'数据站某个平台的榜单：有哪些榜、选的是哪一天或哪一段、榜上前 100 名的排名、题材标签、指标和名次变化。',
   args:{platform:'hongguo、lvpaopao、douyin、fanqie、qimao，默认 hongguo',period:'day、week、month，默认 day',
@@ -272,6 +291,20 @@ export function abilitiesFor(reach){
    const date=/^20\d{2}-\d{2}-\d{2}$/.test(args.date??'')?args.date:undefined,board=typeof args.board==='string'?args.board.slice(0,200):undefined;
    const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date,board});
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
+  }});
+
+ if(sources.data)add({name:'data.reserve',kind:'read',title:'数据榜：储备',asker:'account',
+  summary:'数据站的储备榜：剧本储备、今日新增、排队、转写中这些总数，以及按状态筛出来的一页作品：名字、状态、和这一部对不对得上的剧本。'
+   +'`total` 是这一档的总数，`page` 是这一页，`next` 是下一页的页码。',
+  args:{filter:'all、script、active、queued、failed、rejected，默认 all',q:'作品名里的字；不填是全部',
+   page:'第几页，从 1 开始，默认 1',limit:'一页几条，1–200，默认 50'},
+  run:async(ctx,args)=>{
+   const filter=['all','script','active','queued','failed','rejected'].includes(args.filter)?args.filter:'all';
+   const page=Number.isInteger(args.page)&&args.page>=1?args.page:1;
+   const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
+   const q=typeof args.q==='string'?args.q.slice(0,100):undefined;
+   const board=await sources.data.hits(ctx.viewer.session,{filter,q:q||undefined,page,limit});
+   return {summary:board.summary,total:Number.isSafeInteger(board.total)?board.total:null,page,filter,items:board.items};
   }});
 
 // ---- 剧本库：read the drama once, then say exactly what the card will change ----
