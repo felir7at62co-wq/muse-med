@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { readAvatar } from './avatar.js'
+import { emptyShellOf } from './empty-shell.js'
 import { COLORS, EXTRA_COLORS, MESSAGE_INLINE_MAX, ROOM_MODES, SOURCE_KIND, TEXT_KEPT } from './constants.js'
 import { within } from './folders.js'
 import { missingFileRefs } from './claims.js'
@@ -101,7 +102,7 @@ export function install(rt) {
     return { error: `No group chat called "${unquote(ref)}" that you can see. Groups: ${groupNames(self)}.` }
   }
 
-  const botLine = (bot, self, meta = new Map(), detailed = false) => {
+  const botLine = (bot, self, meta = new Map(), detailed = false, emptyShells = new Map()) => {
     // A private Bot is only named to the others: not what it does, where, or what now.
     if (bot.private === true && bot.id !== self) return `- ${bot.name} (${[bot.role, 'private Bot, closed to other Bots'].filter(Boolean).join(', ')})`
     const model = bot.appliedModel ?? bot.model
@@ -110,7 +111,23 @@ export function install(rt) {
     const job = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 120)}` : ''
     const now = bot.id === self ? '' : `\n  now: ${rt.statusOf(bot.id)}`
     const sessions = sessionsOf(bot, meta, detailed)
-    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${sessions}`
+    const shells = (emptyShells.get(bot.id) ?? []).map(({ dir, hongguoId }) => `\n  workspace_empty_shell: true — ${dir} (Hongguo id ${hongguoId}) has no source video and no script yet`).join('')
+    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${sessions}${shells}`
+  }
+  // The working folders of each listed Bot that are empty drama shells (empty-shell.js), by Bot id.
+  const emptyShellsOf = async (bots, meta) => {
+    const found = new Map()
+    for (const bot of bots) {
+      if (bot.private === true) continue
+      const dirs = new Set([bot.workDir, ...ownChatSessions(bot).map(sessionId => meta.get(sessionId)?.cwd)].filter(dir => typeof dir === 'string' && dir !== ''))
+      const shells = []
+      for (const dir of dirs) {
+        const shell = await emptyShellOf(dir)
+        if (shell !== undefined) shells.push({ dir, ...shell })
+      }
+      if (shells.length > 0) found.set(bot.id, shells)
+    }
+    return found
   }
   // Other Bots whose name contains this one's or is contained in it, ignoring case, spaces
   // and punctuation, as 转写8 and 飞书转写8 are.
@@ -194,10 +211,11 @@ export function install(rt) {
       const { bots, rooms, none, error } = listScope(args, self)
       if (error !== undefined) return error
       const meta = await sessionMeta()
+      const emptyShells = await emptyShellsOf(bots, meta)
       const detailed = Boolean(args.bot)
       return [
         'Bots:',
-        ...bots.map(bot => botLine(bot, self, meta, detailed)),
+        ...bots.map(bot => botLine(bot, self, meta, detailed, emptyShells)),
         '',
         rooms.length === 0 ? none : 'Group chats:',
         ...rooms.map(room => roomLine(room, self)),

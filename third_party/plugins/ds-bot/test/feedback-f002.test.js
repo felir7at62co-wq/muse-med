@@ -145,3 +145,31 @@ test('a chat with an unanswered card holds its timed reminders, and closing the 
   assert.equal(held('writer'), undefined)
   assert.equal(rechecks.length, before + 1)
 })
+
+// Feedback cda72ecf: a drama folder whose name carries a mistyped Hongguo id stays empty beside the dramas in
+// production; list_bots marks it, and deletes nothing.
+test('list_bots marks a working folder named with a Hongguo id that has no source video and no script', async (t) => {
+  const { mkdirSync, writeFileSync: write, existsSync } = await import('node:fs')
+  const root = mkdtempSync(join(tmpdir(), 'ds-bot-shell-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const shell = join(root, '误入婚房-7000000000000000001')
+  const filmed = join(root, '误入婚房-7000000000000000002')
+  const written = join(root, '误入婚房-7000000000000000003')
+  const plain = join(root, 'notes')
+  for (const dir of [shell, join(filmed, '原片'), join(written, 'episodes'), plain]) mkdirSync(dir, { recursive: true })
+  write(join(shell, 'readme.txt'), 'nothing yet')
+  write(join(filmed, '原片', 'ep01.MP4'), '')
+  write(join(written, 'episodes', 'ep01.md'), '# 1')
+  const { run, stop } = await start({ sessions: [
+    { sessionId: 'writer', cwd: shell }, { sessionId: 'writer-bg', cwd: filmed }, { sessionId: 'chief', cwd: written },
+  ] })
+  t.after(stop)
+  const out = await run('list_bots', {}, 'chief')
+  assert.ok(out.includes(`\n  workspace_empty_shell: true — ${shell} (Hongguo id 7000000000000000001) has no source video and no script yet`))
+  assert.doesNotMatch(out, /7000000000000000002 has|7000000000000000003\) has/)
+  assert.equal((out.match(/workspace_empty_shell/g) ?? []).length, 1)
+  assert.ok(existsSync(shell))
+  const { emptyShellOf } = await import('../src/host/empty-shell.js')
+  assert.equal(await emptyShellOf(plain), undefined)
+  assert.equal(await emptyShellOf(join(root, 'missing-7000000000000000009')), undefined)
+})
