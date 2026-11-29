@@ -70,6 +70,16 @@ test('a supplier that refuses the gateway credential is relayed as an upstream r
  }
 });
 
+test('a supplier out of balance is not marked as a refused credential',async t=>{
+ for(const body of ['{"error":{"code":"insufficient_user_quota","message":"fixture"}}','{"error":{"code":"insufficient_quota","message":"余额不足"}}']){
+  stubUpstream(t,403,body);
+  const res=stubResponse();
+  await forwardModel({config:settings,body:JSON.parse(replyBody),res,signal:new AbortController().signal});
+  assert.equal(res.statusCode,403);
+  assert.equal(res.headers['x-muse-auth'],undefined);
+ }
+});
+
 test('ordinary supplier answers and gateway refusals carry no auth mark',async t=>{
  stubUpstream(t,400,'{"error":{"code":"invalid_request_error","message":"fixture"}}');
  const rejected=stubResponse();
