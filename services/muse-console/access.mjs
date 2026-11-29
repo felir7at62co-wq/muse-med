@@ -46,7 +46,8 @@ export function scopeOf(accountId,{roles,leads}){
  if(accountId===roles.owner)return {role:'owner',id:accountId,all:true,sees:null};
  if(roles.admins.includes(accountId))return {role:'admin',id:accountId,all:true,sees:null};
  const members=leads.get(accountId);
- if(members?.size)return {role:'lead',id:accountId,all:false,sees:new Set([accountId,...members.keys()])};
+ // A lead the 账号 page turned on leads a group even before anyone is in it.
+ if(members)return {role:'lead',id:accountId,all:false,sees:new Set([accountId,...members.keys()])};
  return {role:'member',id:accountId,all:false,sees:new Set([accountId])};
 }
 

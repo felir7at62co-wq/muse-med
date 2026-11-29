@@ -202,7 +202,8 @@ function adminQuotaData(ctx){
  const assigned=leadAssignments(ctx.state);
  const leads=[...ctx.leads].map(([lead,members])=>({account:lead,name:ctx.names.nameOf(lead),members:members.size,
   departments:[...assigned.filter(item=>item.lead===lead).map(item=>({id:item.department,name:departmentName.get(item.department)??item.department,source:'department'})),
-   ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+   ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[]),
+   ...([...members.values()].includes('console')?[{id:'console',name:'账号页分进来的人',source:'console'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
  const month=[...spend.values()];
  const history=changes(ctx.state,{kinds:['quota','quota-group','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor===SYSTEM_ACTOR?null:item.actor,text:changeText(item,ctx.names,departmentName)}));
  return {view:'admin',month:{totalFen:month.reduce((sum,item)=>sum+item.totalFen,0),unpriced:month.reduce((sum,item)=>sum+item.unpriced,0)},

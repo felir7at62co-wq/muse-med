@@ -129,7 +129,7 @@ export function createWatcher({records,state,org,bus,now=Date.now,requestsWindow
  const value=(db,sql,...params)=>{try{return db.prepare(sql).get(...params)?.value??null;}catch{return null;}};
  const orgSignature=copy=>JSON.stringify([copy?.members??[],copy?.organization?.departments??[]]);
  // Kinds of the change record and the topics they move.
- const CHANGE_TOPICS={quota:['quota',true],'quota-group':['quota',false],'quota-department':['quota',false],lead:['org',false],script:['scripts',true]};
+ const CHANGE_TOPICS={quota:['quota',true],'quota-group':['quota',false],'quota-department':['quota',false],lead:['org',false],people:['org',false],script:['scripts',true]};
  function stateChanges(){
   const top=Number(value(state,'SELECT coalesce(max(id),0) value FROM changes')??0);
   if(started&&top>changeId)for(const row of state.prepare('SELECT kind,subject FROM changes WHERE id>? ORDER BY id LIMIT 500').all(changeId)){

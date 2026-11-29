@@ -5,7 +5,8 @@
  * Both files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
  */
 import {statSync} from 'node:fs';
-import {leadMembers,leadAssignments,viewersDocument,writeAtomic} from './access.mjs';
+import {viewersDocument,writeAtomic} from './access.mjs';
+import {effectiveLeads,overridesOf,withManagers} from './people.mjs';
 import {clearMovedQuotas,quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
@@ -13,11 +14,12 @@ import {directory} from './views.mjs';
 import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
 
 /**
- * Lead links from the stored organization copy and the assigned departments.
+ * Lead links from the stored organization copy and the assigned departments, with the groups, leads and managers set on
+ * the 账号 page laid over them (people.mjs). Every reader of who leads whom goes through here.
  * @param {{org:{current():object|null},state:import('node:sqlite').DatabaseSync}} deps Organization store and state database.
  * @returns {Map<string,Map<string,string>>} Lead to members.
  */
-export const currentLeads=({org,state})=>leadMembers(org.current()??{members:[]},leadAssignments(state));
+export const currentLeads=({org,state})=>effectiveLeads(org.current()??{members:[]},state);
 
 /**
  * Write the viewers file now.
@@ -60,7 +62,7 @@ export function quotaTick({config,org,state,records,enforced,now}){
  const names=directory(org.current()??{});
  const leads=currentLeads({org,state});
  const leadsOf=account=>[...leads].filter(([,members])=>members.has(account)).map(([lead])=>lead);
- const managers=new Map((org.current()?.members??[]).map(member=>[member.id,member.managerAccountId]));
+ const managers=new Map((withManagers(org.current(),overridesOf(state).managers)?.members??[]).map(member=>[member.id,member.managerAccountId]));
  // Name the lead whose group the quota came from; else the direct manager when they are one of the person's leads;
  // otherwise the first lead (an assigned department comes before higher managers).
  const leadOf=account=>{const group=quotas.get(account)?.group;if(group)return group;const all=leadsOf(account),direct=managers.get(account);return all.includes(direct)?direct:all[0];};

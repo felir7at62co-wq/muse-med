@@ -70,6 +70,8 @@ export const ROUTES={
  '/data/settings':{ability:'data.settings'},
  '/data/collect':{ability:'data.collect'},
  '/admin':{ability:'people.list'},
+ '/admin/people':{ability:'people.regroup'},
+ '/admin/people/undo':{ability:'people.undo'},
  '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
  '/api/connector-calls':{ability:'connectors.calls'},
@@ -111,7 +113,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
- 'computers.sign_out','connectors.delete','data.collect','data.settings',
+ 'computers.sign_out','connectors.delete','data.collect','data.settings','people.regroup','people.undo',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
 ]);
 

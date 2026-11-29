@@ -13,6 +13,9 @@ import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
 import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
+import {writePeople,undoPeople,overridesOf,withManagers} from './people.mjs';
+import {currentLeads,writeViewers,quotaTick} from './cycle.mjs';
+import {clearMovedQuotas} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
 const refuse=(code,status)=>Object.assign(Error(code),{status});
@@ -299,4 +302,122 @@ export function saveTaskRow(ctx,{id,version,fields,newTags={}}){
   if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
  }
  return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+}
+
+// ---- 账号 ----
+
+/**
+ * Whether the viewer changes groups, leads and managers on the 账号 page: the owner and full administrators only.
+ * Leads do not: the page is theirs to read neither (owner 11-29 named the owner and administrators), so no lead can move
+ * a person out of another group. 部门 is Feishu's and nobody changes it here.
+ * @param {object} ctx Request context.
+ * @returns {boolean} Whether they may.
+ */
+export const mayRegroup=ctx=>manages(ctx.scope);
+
+/** What a person's group, role or manager reads as in the record. */
+export const NO_GROUP_LABEL='不在任何组',NO_MANAGER_LABEL='无';
+
+/**
+ * Where people stand now: the groups each is a member of (their own group left out), who leads, and each manager.
+ * @param {object} ctx Request context.
+ * @returns {{groups:Map<string,string>,memberOf:(account:string)=>string[],isLead:(account:string)=>boolean,managerOf:(account:string)=>string|null,managerLabel:(account:string)=>string,groupLabel:(leads:string[])=>string}} Lookups.
+ */
+function peopleNow(ctx){
+ const leads=currentLeads({org:ctx.org,state:ctx.state}),owner=ctx.config.roles.owner;
+ const place=groupsOf({...ctx,leads});
+ const copy=withManagers(ctx.org.current()??{members:[]},overridesOf(ctx.state).managers);
+ const managers=new Map((copy?.members??[]).map(member=>[member.id,member])),label=id=>id?ctx.names.nameOf(id):NO_MANAGER_LABEL;
+ return {groups:place.groups,
+  memberOf:account=>[...leads].filter(([lead,members])=>lead!==owner&&members.has(account)).map(([lead])=>lead).sort(),
+  isLead:account=>leads.has(account)&&account!==owner,
+  managerOf:account=>managers.get(account)?.managerAccountId||null,
+  // Feishu may name a manager it gives no account for.
+  managerLabel:account=>{const member=managers.get(account);return member?.managerAccountId?label(member.managerAccountId):member?.managerName||NO_MANAGER_LABEL;},
+  groupLabel:list=>list.length?list.map(lead=>place.groups.get(lead)??ctx.names.nameOf(lead)+'组').join('、'):NO_GROUP_LABEL};
+}
+
+/**
+ * After a change of groups, leads or managers: the viewers file and the quota tick (which also clears the shares of
+ * people who left their group, quota.mjs `clearMovedQuotas`). Both are retried by the background ticks on failure.
+ * @param {object} ctx Request context.
+ * @returns {void}
+ */
+function afterPeopleChange(ctx){
+ const deps={config:ctx.config,org:ctx.org,state:ctx.state,now:ctx.now};
+ try{writeViewers(deps);}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{quotaTick({...deps,records:ctx.records(),enforced:ctx.config.quotaEnforced});}catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}
+}
+
+/**
+ * Clear the shares of people who are no longer in the group that gave them (owner 11-29 「换组清零退回原组」), inside the
+ * change's own transaction, with the groups as the change left them.
+ * @param {object} ctx Request context.
+ * @returns {void}
+ */
+function clearShares(ctx){
+ const listed=new Set((ctx.org.current()?.members??[]).map(member=>member.id));
+ if(!listed.size)return;
+ const groups=new Map([...currentLeads({org:ctx.org,state:ctx.state})].filter(([lead])=>lead!==ctx.config.roles.owner).map(([lead,members])=>[lead,new Set([lead,...members.keys()])]));
+ clearMovedQuotas(ctx.state,{groups,listed,now:ctx.now});
+}
+
+/**
+ * Change one field of several people at once, as one logged batch that takes effect at once.
+ * - `group`: `value` is a lead's account (their group) or '' (不在任何组). A lead named among the people keeps their own group.
+ * - `lead`: `value` true makes them 组长 (a group of their own), false 组员 (they lead nothing).
+ * - `manager`: `value` is a person's account or '' (no 上级); a person is never their own.
+ * People already so are left out of the batch. Nobody changes the owner, who sees everyone whatever groups say.
+ * @param {object} ctx Request context.
+ * @param {{accounts:string[],field:string,value:string|boolean}} input People (1–200), the field and its new value.
+ * @returns {{batch:number|null,changed:number}} The batch (null when nobody needed the change) and how many fields changed.
+ * @throws {Error} 403 `forbidden` or `owner_protected`; 400 `invalid_field` (部门 among them), `nobody`, `unknown_person`, `invalid_group`, `invalid_manager`.
+ */
+export function regroupPeople(ctx,{accounts,field,value}){
+ if(!mayRegroup(ctx))throw refuse('forbidden',403);
+ if(!['group','lead','manager'].includes(field))throw refuse('invalid_field',400);
+ const people=[...new Set(accounts)];
+ if(!people.length||people.length>200)throw refuse('nobody',400);
+ const members=new Set(ctx.names.members.map(member=>member.id));
+ if(!people.every(account=>members.has(account)))throw refuse('unknown_person',400);
+ if(people.includes(ctx.config.roles.owner))throw refuse('owner_protected',403);
+ const now=peopleNow(ctx),changes=[];
+ if(field==='group'){
+  if(typeof value!=='string'||value!==''&&!now.groups.has(value))throw refuse('invalid_group',400);
+  const after=value?now.groupLabel([value]):NO_GROUP_LABEL;
+  for(const account of people){
+   if(account===value)continue;
+   const before=now.memberOf(account);
+   if(before.join()===(value?[value]:[]).join())continue;
+   changes.push({account,field,value,before:now.groupLabel(before),after});
+  }
+ }else if(field==='lead'){
+  if(typeof value!=='boolean')throw refuse('invalid_field',400);
+  for(const account of people)if(now.isLead(account)!==value)changes.push({account,field,value,before:value?'组员':'组长',after:value?'组长':'组员'});
+ }else{
+  if(typeof value!=='string'||value!==''&&!members.has(value))throw refuse('invalid_manager',400);
+  for(const account of people){
+   if(account===value||(now.managerOf(account)??'')===value)continue;
+   changes.push({account,field,value,before:now.managerLabel(account),after:value?ctx.names.nameOf(value):NO_MANAGER_LABEL});
+  }
+ }
+ if(!changes.length)return {batch:null,changed:0};
+ const batch=transaction(ctx.state,()=>{const made=writePeople(ctx.state,{changes,actor:ctx.me.id,now:ctx.now});clearShares(ctx);return made;});
+ afterPeopleChange(ctx);
+ return {batch,changed:changes.length};
+}
+
+/**
+ * 撤回 a batch of the 账号 page while every field it set still holds; the undo is a batch of its own.
+ * @param {object} ctx Request context.
+ * @param {{batch:number}} input The batch.
+ * @returns {{batch:number}} The undo's batch.
+ * @throws {Error} 403 `forbidden`; 400 `invalid`; 404 `not_found`; 409 `undone` or `superseded`.
+ */
+export function undoPeopleChange(ctx,{batch}){
+ if(!mayRegroup(ctx))throw refuse('forbidden',403);
+ if(!Number.isSafeInteger(batch)||batch<1)throw refuse('invalid',400);
+ const made=transaction(ctx.state,()=>{const undo=undoPeople(ctx.state,{batch,actor:ctx.me.id,now:ctx.now});clearShares(ctx);return undo;});
+ afterPeopleChange(ctx);
+ return {batch:made};
 }
