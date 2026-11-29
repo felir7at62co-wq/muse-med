@@ -711,11 +711,15 @@ class Production:
                          "durationSeconds": row["durationSeconds"]})
         return rows
 
+    def workspace_for(self, key, title):
+        """The series workspace in cloud Muse that `place` fills."""
+        safe = re.sub(r"[\\/:*?\"<>|\s]+", "", title)[:40] or key
+        return Path(self.cfg["workspaceRoot"]) / f"{safe}-{key}"
+
     def place(self, key, title, media, state, *, check=lambda: None):
         """The series workspace in cloud Muse with its original videos as 原片/NNNN.mp4."""
         check()
-        safe = re.sub(r"[\\/:*?\"<>|\s]+", "", title)[:40] or key
-        workspace = Path(self.cfg["workspaceRoot"]) / f"{safe}-{key}"
+        workspace = self.workspace_for(key, title)
         originals = workspace / "原片"
         originals.mkdir(parents=True, exist_ok=True)
         owner = self.cfg.get("workspaceOwner")
