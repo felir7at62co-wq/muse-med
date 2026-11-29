@@ -309,7 +309,8 @@ export function install(rt) {
       .catch(error => rt.warn('ds-bot: background helper failure not posted: %s', error))
   }
 
-  const hasSubagents = id => (subagentsByParent.get(id)?.size ?? 0) > 0
+  const subagentCount = id => subagentsByParent.get(id)?.size ?? 0
+  const hasSubagents = id => subagentCount(id) > 0
 
   const subagentRunState = (sessionId, childId, runId) => {
     const active = subagentsByParent.get(sessionId)?.get(childId)
@@ -1434,5 +1435,5 @@ export function install(rt) {
     }, 'ds-bot: prompt rejection reasons')
   }
 
-  Object.assign(rt, { live, liveOf, roomWaiters, roomProgress, roomInbox, activityView, workView, roomWorkView, turnsView, completionsView, steeredView, callDetail, doingOf, stopRoomTurn, stopChat, stopOpenPart, releaseBot, unblockBots, resumeBot, markSteerCut, hasSubagents, subagentRunState, stopSubagents, adoptLiveWork })
+  Object.assign(rt, { live, liveOf, roomWaiters, roomProgress, roomInbox, activityView, workView, roomWorkView, turnsView, completionsView, steeredView, callDetail, doingOf, stopRoomTurn, stopChat, stopOpenPart, releaseBot, unblockBots, resumeBot, markSteerCut, hasSubagents, subagentCount, subagentRunState, stopSubagents, adoptLiveWork })
 }

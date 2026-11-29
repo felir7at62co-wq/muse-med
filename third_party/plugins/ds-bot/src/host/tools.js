@@ -11,7 +11,7 @@ import { FILE_SEND_LIMIT } from './im/platforms/feishu.js'
 import { absoluteLinks } from './links.js'
 import { NAME_MAX } from './requests.js'
 import { inactiveContext } from './services.js'
-import { unquote } from './text.js'
+import { localTime, unquote } from './text.js'
 import { isOpenPart, ownChatSessions, taskModelOf } from './threads.js'
 import { mentionSpans } from '../shared/mentions.js'
 import { plainToolSchema } from './tool-schema.js'
@@ -100,7 +100,7 @@ export function install(rt) {
     return { error: `No group chat called "${unquote(ref)}" that you can see. Groups: ${groupNames(self)}.` }
   }
 
-  const botLine = (bot, self) => {
+  const botLine = (bot, self, meta = new Map(), detailed = false) => {
     // A private Bot is only named to the others: not what it does, where, or what now.
     if (bot.private === true && bot.id !== self) return `- ${bot.name} (${[bot.role, 'private Bot, closed to other Bots'].filter(Boolean).join(', ')})`
     const model = bot.appliedModel ?? bot.model
@@ -108,7 +108,58 @@ export function install(rt) {
     const tags = [bot.role, section ? `section "${section}"` : '', model ? `model ${model}` : '', bot.workDir ? `works in ${bot.workDir}` : '', rt.isMain(bot.id) ? 'Main Bot' : '', bot.private === true ? 'private' : '', bot.id === self ? 'you' : ''].filter(Boolean).join(', ')
     const job = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 120)}` : ''
     const now = bot.id === self ? '' : `\n  now: ${rt.statusOf(bot.id)}`
-    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}`
+    const sessions = sessionsOf(bot, meta, detailed)
+    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${sessions}`
+  }
+  // Other Bots whose name contains this one's or is contained in it, ignoring case, spaces
+  // and punctuation, as 转写8 and 飞书转写8 are.
+  const nameKey = name => String(name ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+  const similarBotNames = (bot) => {
+    const key = nameKey(bot.name)
+    if (key.length < 2) return []
+    return Object.values(state.bots).filter((other) => {
+      if (other.id === bot.id) return false
+      const otherKey = nameKey(other.name)
+      return otherKey.length >= 2 && (otherKey.includes(key) || key.includes(otherKey))
+    }).map(other => other.name)
+  }
+  // Each Session a Bot runs in: its own chat (and any part still open beside it) and its
+  // group Sessions, with whether a turn runs there, its running sub-agents and when the
+  // Session last changed. With `detailed` every Session gets a line; otherwise a count.
+  const sessionsOf = (bot, meta, detailed) => {
+    const ids = [...new Set([...ownChatSessions(bot), ...rt.groupSessionsOf(bot.id)])]
+    if (ids.length === 0) return ''
+    const rows = ids.map((sessionId) => {
+      const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId)
+      const place = room ? `group "${room.name}"` : isOpenPart(bot, sessionId) ? 'another of its conversations' : 'own chat'
+      const working = rt.live.get(sessionId)?.turn !== undefined
+      const subagents = rt.subagentCount?.(sessionId) ?? 0
+      const info = meta.get(sessionId)
+      return { sessionId, place, working, subagents, updatedAt: info?.updatedAt ?? 0, cwd: info?.cwd }
+    })
+    const last = Math.max(...rows.map(row => row.updatedAt))
+    const lastText = last > 0 ? `, last active ${localTime(last)}` : ''
+    if (!detailed) {
+      const busy = rows.filter(row => row.working || row.subagents > 0).length
+      return `\n  sessions: ${rows.length} (${busy} working)${lastText}`
+    }
+    return `\n  sessions:${rows.map(row => `\n  - ${row.sessionId}: ${row.place}, ${row.working ? 'working' : 'idle'}${row.subagents > 0 ? `, ${row.subagents} sub-agent${row.subagents === 1 ? '' : 's'} running` : ''}${row.updatedAt > 0 ? `, last active ${localTime(row.updatedAt)}` : ''}${row.cwd ? `, folder ${row.cwd}` : ''}`).join('')}`
+  }
+  // The Host's Session list, for when each Session last changed and where it works. A
+  // host without the list, or one that fails, leaves those out.
+  const sessionMeta = async () => {
+    const byId = new Map()
+    if (typeof ctx.sessionController?.list !== 'function') return byId
+    try {
+      const listed = await ctx.sessionController.list({}, AbortSignal.timeout(5_000))
+      for (const item of Array.isArray(listed?.items) ? listed.items : Array.isArray(listed) ? listed : []) {
+        const id = item?.sessionId ?? item?.id
+        if (typeof id === 'string' && id !== '') byId.set(id, { updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0, cwd: typeof item.cwd === 'string' ? item.cwd : undefined })
+      }
+    } catch (error) {
+      rt.warn('ds-bot: the Session list for list_bots is not available: %s', error?.message ?? error)
+    }
+    return byId
   }
   // The Bots and group chats list_bots shows: the whole team, one Bot, one group's
   // members, or one Bot that must be in that group.
@@ -129,7 +180,7 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'list_bots',
-    description: 'List every Bot on the user\'s team with its role, what it does and what it is doing right now, and the group chats you can see. Give bot or group to list only that Bot or that group\'s members; with both, the Bot must be in the group.',
+    description: 'List every Bot on the user\'s team with its role, section, working folder, what it does, what it is doing right now and how many Sessions it runs (and when it was last active), and the group chats you can see. Give bot to see each of that Bot\'s Sessions: its id, where it is (own chat, another conversation, a group), whether it is working, its running sub-agents, when it was last active and its folder. Give group to list only that group\'s members; with both, the Bot must be in the group. Tell Bots with similar names apart by section and folder.',
     parameters: {
       bot: { type: 'string', description: 'Exact name of one Bot to list, with the group chats you can see that it is in' },
       group: { type: 'string', description: 'Exact group chat name: list only its members and that group' },
@@ -141,9 +192,11 @@ export function install(rt) {
       if (Object.keys(state.bots).length === 0) return 'No Bots yet.'
       const { bots, rooms, none, error } = listScope(args, self)
       if (error !== undefined) return error
+      const meta = await sessionMeta()
+      const detailed = Boolean(args.bot)
       return [
         'Bots:',
-        ...bots.map(bot => botLine(bot, self)),
+        ...bots.map(bot => botLine(bot, self, meta, detailed)),
         '',
         rooms.length === 0 ? none : 'Group chats:',
         ...rooms.map(room => roomLine(room, self)),
@@ -665,7 +718,9 @@ export function install(rt) {
           ...args, avatar: avatar === undefined ? undefined : { image: avatar }, model, modelMode, workDir,
           effort: args.effort, section: args.section, createdBy: creator?.id,
         })
-        return `Created ${bot.name}${workDir ? `, working in ${workDir}` : ''}. It is greeting the user now.`
+        const alike = similarBotNames(bot)
+        const apart = alike.length === 0 ? '' : ` Its name is close to ${alike.join(', ')}: messages and stop requests by name can reach the wrong one, so give them names that tell them apart (update_bot), or tell them apart by section and folder in list_bots.`
+        return `Created ${bot.name}${workDir ? `, working in ${workDir}` : ''}. It is greeting the user now.${apart}`
       } catch (error) {
         return `Could not create the Bot: ${error.message}`
       }
@@ -1073,14 +1128,19 @@ export function install(rt) {
       options: {
         type: 'array',
         required: true,
-        description: 'Two to four answers',
+        description: 'Two to four answers. Each is { "label": "…", "description": "…" } with description optional, or just the label as a string: [{ "label": "Write the draft", "description": "Start from the outline" }, { "label": "Revise the outline" }] and ["Write the draft", "Revise the outline"] both work. show_view options take the same { label, description } objects.',
         items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            label: { type: 'string', required: true, description: 'Short answer shown on the option' },
-            description: { type: 'string', description: 'Optional one-line explanation under the label' },
-          },
+          oneOf: [
+            { type: 'string', description: 'Short answer shown on the option' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string', required: true, description: 'Short answer shown on the option' },
+                description: { type: 'string', description: 'Optional one-line explanation under the label' },
+              },
+            },
+          ],
         },
       },
       detail: { type: 'string', description: 'Optional one-line context shown under the question' },
@@ -1116,6 +1176,37 @@ export function install(rt) {
       rt.cardShown?.(id, 'question', state.questions[id].question)
       exec.concludeTurn?.()
       return 'The card is on screen; the user\'s answer arrives as their next message.'
+    },
+  }))
+
+  // A Bot takes back its own unanswered cards when they no longer apply, as the user's
+  // dismiss does: each closes read-only in the chat and stops counting as a wait.
+  rt.teamTools.push(defineTool({
+    name: 'withdraw_card',
+    description: 'Take back your own unanswered ask_user or show_view card when it no longer applies (the user answered in a message, the plan changed, or a newer card replaces it). The card stays in the chat, closed, and no longer counts as waiting for the user.',
+    parameters: {
+      kind: { type: 'string', enum: ['question', 'view', 'all'], description: '"question" for an ask_user card, "view" for a show_view card, "all" (the default) for both' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      const bot = callerBot(exec)
+      if (bot === undefined || rt.groupOwners.has(exec.agent?.id)) return 'Only a Bot in its own chat has cards to take back.'
+      const kinds = args.kind === 'question' ? ['question'] : args.kind === 'view' ? ['view'] : ['question', 'view']
+      let closed = 0
+      for (const sessionId of ownChatSessions(bot)) {
+        for (const kind of kinds) {
+          const table = kind === 'question' ? state.questions : state.views
+          const card = rt.own(table ?? {}, sessionId)
+          if (card === undefined) continue
+          rt.closeCard(sessionId, card, 'dismissed')
+          delete table[sessionId]
+          closed += 1
+        }
+      }
+      if (closed === 0) return 'You have no unanswered card to take back.'
+      await rt.save()
+      return closed === 1 ? 'The card is closed.' : `${closed} cards are closed.`
     },
   }))
 

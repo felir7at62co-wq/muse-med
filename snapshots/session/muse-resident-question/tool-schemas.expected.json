@@ -12,22 +12,30 @@
           },
           "options": {
             "type": "array",
-            "description": "Two to four answers",
+            "description": "Two to four answers. Each is { \"label\": \"…\", \"description\": \"…\" } with description optional, or just the label as a string: [{ \"label\": \"Write the draft\", \"description\": \"Start from the outline\" }, { \"label\": \"Revise the outline\" }] and [\"Write the draft\", \"Revise the outline\"] both work. show_view options take the same { label, description } objects.",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "label": {
+              "oneOf": [
+                {
                   "type": "string",
                   "description": "Short answer shown on the option"
                 },
-                "description": {
-                  "type": "string",
-                  "description": "Optional one-line explanation under the label"
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Short answer shown on the option"
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Optional one-line explanation under the label"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
                 }
-              },
-              "required": [
-                "label"
               ]
             }
           },
@@ -370,7 +378,7 @@
     },
     {
       "name": "list_bots",
-      "description": "List every Bot on the user's team with its role, what it does and what it is doing right now, and the group chats you can see. Give bot or group to list only that Bot or that group's members; with both, the Bot must be in the group.",
+      "description": "List every Bot on the user's team with its role, section, working folder, what it does, what it is doing right now and how many Sessions it runs (and when it was last active), and the group chats you can see. Give bot to see each of that Bot's Sessions: its id, where it is (own chat, another conversation, a group), whether it is working, its running sub-agents, when it was last active and its folder. Give group to list only that group's members; with both, the Bot must be in the group. Tell Bots with similar names apart by section and folder.",
       "parameters": {
         "type": "object",
         "properties": {

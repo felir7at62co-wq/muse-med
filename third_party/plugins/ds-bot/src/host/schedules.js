@@ -8,6 +8,9 @@
 
 import { threadCurrentOfPart, threadOfPart } from './threads.js'
 import { whoAsked } from './company.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { localTime } from './text.js'
+import { output } from './tools.js'
 
 const MAX_TITLE = 120
 // A time input reports HH:mm, or HH:mm:ss when the browser's picker shows seconds.
@@ -579,6 +582,51 @@ export function install(rt) {
     const items = result.value.items.filter(mine).slice(0, limit)
     return { ...result, value: { ...result.value, items, shown: items.length, total: positions.length, limit, offset } }
   })
+
+  // A Main Bot reads every team task here, read-only: schedule_list and schedule_view show
+  // a Bot its own tasks only, and edits stay with the Bot or group a task belongs to.
+  const ownerText = (owner) => {
+    const bot = owner.botId === undefined ? undefined : rt.botOf(owner.botId)
+    const room = owner.roomId === undefined ? undefined : rt.roomOf(owner.roomId)
+    if (bot !== undefined && room !== undefined) return `${bot.name} in group "${room.name}"`
+    if (room !== undefined) return `group "${room.name}"`
+    return bot === undefined ? 'a Bot no longer on the team' : `${bot.name}'s own chat`
+  }
+  const when = iso => (typeof iso === 'string' && Number.isFinite(Date.parse(iso)) ? localTime(Date.parse(iso)) : undefined)
+  rt.teamTools.push(defineTool({
+    name: 'list_team_schedules',
+    description: 'Main Bots only, read-only: every scheduled task on the team, for any Bot or group chat, with its id, title, whose chat it runs in, its state, its next firing and its last delivery. Give bot or group to see one Bot\'s or one group\'s tasks. To change a task, ask the Bot it belongs to.',
+    parameters: {
+      bot: { type: 'string', description: 'Exact Bot name: only the tasks in that Bot\'s chats' },
+      group: { type: 'string', description: 'Exact group chat name: only that group\'s tasks' },
+      active: { type: 'boolean', description: 'true: only tasks that will still fire; false: only paused or finished ones' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      if (!rt.isMain(rt.selfOf(exec.agent?.id))) return 'Only a Main Bot can see every Bot\'s scheduled tasks. Use schedule_list for your own.'
+      if (service === null) return 'Scheduled tasks are not available here.'
+      const bot = args.bot ? rt.findBot(args.bot) : undefined
+      if (args.bot && bot === undefined) return `No Bot named ${args.bot}.`
+      const rooms = args.group ? rt.findRooms(args.group) : []
+      if (args.group && rooms.length !== 1) return rooms.length === 0 ? `No group chat called "${args.group}".` : `Several group chats are called "${args.group}".`
+      const now = Date.now()
+      const lines = []
+      for (const entry of await service.catalog()) {
+        const sessionId = sessionOf(entry)
+        const owner = sessionId === undefined ? undefined : ownerOf(sessionId)
+        if (!known(owner)) continue
+        if (bot !== undefined && owner.botId !== bot.id) continue
+        if (rooms.length === 1 && owner.roomId !== rooms[0].id) continue
+        if (args.active !== undefined && (entry.status === 'active') !== args.active) continue
+        const state = entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled') : entry.status === 'paused' ? 'paused' : 'finished'
+        const next = entry.status === 'active' ? when(entry.scheduledAt) : undefined
+        const last = entry.lastDelivery === undefined ? 'never delivered' : `last delivered ${when(entry.lastDelivery.deliveredAt) ?? entry.lastDelivery.deliveredAt}${entry.executionActive ? ', still running there' : ''}`
+        lines.push(`- ${entry.id} "${entry.title}" — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)
+      }
+      return lines.length === 0 ? 'No scheduled tasks match.' : [`Scheduled tasks (${lines.length}):`, ...lines].join('\n')
+    },
+  }))
 
   Object.assign(rt, { scheduleEndpoint: (endpoint, body, meta) => endpoints[endpoint](body ?? {}, meta ?? {}), moveSchedules, schedulesPending })
 }

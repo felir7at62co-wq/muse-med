@@ -92,9 +92,9 @@ test('without a filter list_bots lists the whole team and every group the caller
   t.after(stop)
   assert.equal(await list({}, 'c'), [
     'Bots:',
-    '- Chief (Boss, Main Bot)\n  now: idle',
-    '- Writer (Write)\n  now: idle',
-    '- Editor (Edit, you)',
+    '- Chief (Boss, Main Bot)\n  now: idle\n  sessions: 1 (0 working)',
+    '- Writer (Write)\n  now: idle\n  sessions: 1 (0 working)',
+    '- Editor (Edit, you)\n  sessions: 1 (0 working)',
     '- Diary (Notes, private Bot, closed to other Bots)',
     '',
     'Group chats:',
@@ -107,7 +107,7 @@ test('bot lists only that Bot and the groups it is in that the caller can see', 
   t.after(stop)
   assert.equal(await list({ bot: 'Writer' }, 'c'), [
     'Bots:',
-    '- Writer (Write)\n  now: idle',
+    '- Writer (Write)\n  now: idle\n  sessions:\n  - b: own chat, idle',
     '',
     'Group chats:',
     '- "Desk" — members: Writer, Editor (you); every member replies in turn',
@@ -115,7 +115,7 @@ test('bot lists only that Bot and the groups it is in that the caller can see', 
   const chief = await list({ bot: '@writer' }, 'a')
   assert.match(chief, /- "Ops" — /)
   assert.match(chief, /- "Desk" — /)
-  assert.equal(await list({ bot: 'Chief' }, 'c'), 'Bots:\n- Chief (Boss, Main Bot)\n  now: idle\n\nGroup chats: Chief is in none you can see.')
+  assert.equal(await list({ bot: 'Chief' }, 'c'), 'Bots:\n- Chief (Boss, Main Bot)\n  now: idle\n  sessions:\n  - a: own chat, idle\n\nGroup chats: Chief is in none you can see.')
 })
 
 test('group lists only its members and that group', async (t) => {
@@ -123,8 +123,8 @@ test('group lists only its members and that group', async (t) => {
   t.after(stop)
   assert.equal(await list({ group: 'Desk' }, 'a'), [
     'Bots:',
-    '- Writer (Write)\n  now: idle',
-    '- Editor (Edit)\n  now: idle',
+    '- Writer (Write)\n  now: idle\n  sessions: 1 (0 working)',
+    '- Editor (Edit)\n  now: idle\n  sessions: 1 (0 working)',
     '',
     'Group chats:',
     '- "Desk" — members: Writer, Editor; every member replies in turn',
@@ -136,7 +136,7 @@ test('bot and group together list that member and that group, and refuse a Bot o
   t.after(stop)
   assert.equal(await list({ bot: 'Writer', group: 'Ops' }, 'a'), [
     'Bots:',
-    '- Writer (Write)\n  now: idle',
+    '- Writer (Write)\n  now: idle\n  sessions:\n  - b: own chat, idle',
     '',
     'Group chats:',
     '- "Ops" — members: Chief (admin) (you), Writer; plain messages go to the admin first',

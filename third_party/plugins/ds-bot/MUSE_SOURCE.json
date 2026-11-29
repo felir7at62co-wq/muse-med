@@ -60,6 +60,7 @@
     "test/central-members.test.js",
     "test/company.test.js",
     "test/cut-card-model.test.js",
+    "test/feedback-f002.test.js",
     "test/idle-bots.test.js",
     "test/im-dsh-im.test.js",
     "test/im-feishu-markdown.test.js",
@@ -475,7 +476,8 @@
     "Upstream dropped `src/client/changes-review.js`, `src/client/read-only-dock.js` and `src/shared/changes-patch.js`; Muse keeps `read-only-dock.js` and does not take the other two.",
     "The 0.4.2 host core is not adoptable piecemeal: its session, delivery and coordination modules depend on features Muse turns off. Muse keeps its own host modules; upstream 0.4.2 files are taken where Muse had never changed them, and upstream independent fixes are applied where they do not depend on those features. Local agents come from 0.4.2 with Muse task-model gating. Upstream tests for behavior Muse does not adopt are removed.",
     "Settings after the 0.4.2 merge: About keeps Muse's page (the name Muse, no GitHub star, star count or Source code link, and with update checks off no version, Updates section or release-notes link) beside 0.4.2's automatic-update switch, download button and Settings guide; Feedback's report section is Muse's suggestion box again; General has no Mode row; the Bots page holds Bot animation again (0.4.2's Appearance page also shows it); Usage gets Settings' `run`, so a failed spending-limit save shows in Settings' error line; the Browser page names the active browser plugin without a Switch button, since Settings has no Plugins page; and the dictionaries carry 0.4.2's translations for the upstream copy Muse adopted",
-    "Upstream 0.4.2's `goal-skills.js` also mounts `report-ds-bot-issue`, which drafts an issue for the upstream GitHub repository with `prepare_ds_bot_issue`; Muse registers only `goal-grill` there and does not take that skill, since reports go to Muse's suggestion box."
+    "Upstream 0.4.2's `goal-skills.js` also mounts `report-ds-bot-issue`, which drafts an issue for the upstream GitHub repository with `prepare_ds_bot_issue`; Muse registers only `goal-grill` there and does not take that skill, since reports go to Muse's suggestion box.",
+    "Team tools after feedback f002: ask_user takes plain label strings as well as { label, description } options and its description shows both; list_bots gives each Bot a Sessions line (how many, how many working, last active) and, for one Bot, each Session with its id, place, working state, running sub-agents, last activity and folder, read from the Host's Session list; create_bot names existing Bots whose names contain or are contained in the new one; `list_team_schedules` lets a Main Bot read every team task (owner, state, next firing, last delivery) without changing any; `withdraw_card` lets a Bot close its own unanswered question or view card as the user's dismiss does."
   ],
   "removedUpstreamFiles": [
     "src/client/agent-new.js",

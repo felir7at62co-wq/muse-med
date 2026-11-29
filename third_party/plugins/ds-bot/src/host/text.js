@@ -51,6 +51,14 @@ export const clip = (text, max, rest) => (text.length > max ? `${text.slice(0, m
 // The first `max` UTF-16 units of a text, never half of a character.
 export const headOf = (text, max) => (text.length <= max ? text : text.slice(0, /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max))
 
+// A time as this machine's clock shows it, with its UTC offset, so Bots elsewhere read the same moment.
+export const localTime = (ms) => {
+  const date = new Date(ms)
+  const pad = value => String(value).padStart(2, '0')
+  const offset = -date.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())} (UTC${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)})`
+}
 export const createClock = (timeZone) => {
   const clockFormat = new Intl.DateTimeFormat('en-CA', {
     ...(timeZone ? { timeZone } : {}),
