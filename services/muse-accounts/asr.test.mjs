@@ -87,7 +87,8 @@ test('expired standard audio is deleted while its original in-flight task keeps 
  const service=createAsrService({root,storage,provider,pollIntervalMs:10,probe:async()=>30,now:()=>clock,maxAudioBytes:1024,maxDurationSeconds:18000,maxDailySeconds:120,maxDailyJobs:2,maxActiveJobs:1,retentionSeconds:86400});t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
  const id=randomUUID();assert.equal((await service.submit('alice',id,hash,'zh',Readable.from(audio))).status,'processing');await entered.promise;
  clock+=86401*1000;await removed.promise;await service.close();assert.equal(removes,1);
- const status=await service.get('alice',id);assert.equal(status.status,'processing');assert.equal(status.retentionExpired,true);
+ // The clock passed maxProcessingSeconds while the task was still processing, so its outcome is unknown, not progress.
+ const status=await service.get('alice',id);assert.equal(status.status,'uncertain');assert.equal(status.retentionExpired,true);
  assert.equal(submits,1);assert.ok(queries>=1);assert.equal(new Set(ids).size,1);
  await service.sweep();assert.equal(removes,1);
 });
