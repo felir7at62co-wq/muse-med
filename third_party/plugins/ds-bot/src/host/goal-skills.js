@@ -1,10 +1,11 @@
-// Registers the bundled goal-grill and report-ds-bot-issue skills when the skills service is available.
+// Registers the bundled goal-grill skill when the skills service is available. Muse does not
+// mount upstream's report-ds-bot-issue: reports go to Muse's suggestion box, not GitHub.
 import { readFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PROVIDER = 'ds-bot-goal'
-const SKILLS = ['goal-grill', 'report-ds-bot-issue']
+const SKILLS = ['goal-grill']
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), 'skills')
 
 export function unpackedPath(path) {
