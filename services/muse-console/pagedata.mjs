@@ -116,10 +116,12 @@ export function personData(ctx,params){
  * Model requests, newest first, limited to visible accounts.
  * @param {object} ctx Request context.
  * @param {URLSearchParams} params Kind (language, image, video), range, department, account, provider, model, status and cursor.
- * @param {{limit:number}} options Page size.
+ * @param {{limit:number,parts?:string[]|null}} options Page size, and the live regions asked for (`stats`, `rows`, `at`) when only those are rendered:
+ *  `rows` then reads the rows newer than `after` (`<startedAt>.<id>`) and those named in `ids` (up to 50, comma-separated), and
+ *  the totals and filter choices are read only for `stats`.
  * @returns {object} Filters, totals, rows, choices and the next cursor.
  */
-export function recordsData(ctx,params,{limit}){
+export function recordsData(ctx,params,{limit,parts=null}){
  const filters=filtersOf(params),range=rangeOf(filters.range,ctx.now),db=ctx.records();
  let accountIds=filters.account?accountFilter(ctx.scope,filters.account):accountFilter(ctx.scope);
  if(filters.department){const members=new Set(ctx.names.membersOf(filters.department));accountIds=(accountIds??[...members]).filter(id=>members.has(id));}
@@ -128,12 +130,30 @@ export function recordsData(ctx,params,{limit}){
  // 图片 and 视频 list the paid generation jobs of the same people; the filters mean the same, the states are the jobs' own.
  if(filters.kind!=='language'){
   const jobScope={...range,accountIds,family:filters.kind,provider:filters.provider,model:filters.model,status:filters.status};
+  if(parts){
+   const rows=wants(parts,'rows')?liveRows(params,query=>listJobs(db,{...jobScope,...query}).rows):[];
+   return {filters,range,totals:wants(parts,'stats')?jobTotals(db,jobScope):{jobs:0,people:0,failed:0,active:0,fen:0,unpriced:0,estimated:0},rows,next:null,seen:{providers:[],models:[]},connected:generationsConnected(db),...people};
+  }
   const page=listJobs(db,{...jobScope,before:filters.before,limit});
   return {filters,range,totals:jobTotals(db,jobScope),rows:page.rows,next:page.next,seen:jobChoices(db,jobScope),connected:generationsConnected(db),...people};
  }
  const scope={...range,accountIds,provider:filters.provider,model:filters.model,status:filters.status};
+ if(parts){
+  const rows=wants(parts,'rows')?liveRows(params,query=>list(db,ctx.prices,{...scope,...query}).rows):[];
+  return {filters,range,totals:wants(parts,'stats')?summary(db,ctx.prices,{...range,accountIds}):{requests:0,people:0,failed:0,active:0,tokens:{input:0,output:0,cacheRead:0}},rows,next:null,seen:{providers:[],models:[]},...people};
+ }
  const page=list(db,ctx.prices,{...scope,before:filters.before,limit});
  return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,{...range,accountIds}),...people};
+}
+const wants=(parts,name)=>parts.includes(name);
+// The rows a live page asks for: newer than its newest row (at most 100), then the shown rows it names that may still change.
+function liveRows(params,read){
+ const after=/^(\d{1,15})\.(.{1,200})$/.exec(params.get('after')??'');
+ const ids=[...new Set((params.get('ids')??'').split(',').filter(id=>/^[^\s,]{1,200}$/.test(id)))].slice(0,50);
+ const newer=read({after:after?{startedAt:Number(after[1]),id:after[2]}:null,limit:100});
+ const named=ids.length?read({ids,limit:ids.length}):[];
+ const seen=new Set(newer.map(row=>row.id));
+ return [...newer,...named.filter(row=>!seen.has(row.id))];
 }
 
 /**

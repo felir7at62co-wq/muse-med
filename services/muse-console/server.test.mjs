@@ -446,7 +446,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   // 定稿 locks it (owner 11-29): no 改这一集, a save is refused with what was typed kept, and only a lead, an
   // administrator or the owner withdraws it, after which it is worked on again.
   const locked=await page('c',here);
-  assert.doesNotMatch(locked,/改这一集/);assert.match(locked,/已定稿，不能再改/);
+  assert.doesNotMatch(locked,/改这一集/);assert.match(locked,/<span title="定稿了，不能直接改[^"]*"><span class="pill/,'定稿 shows by its tag, with the rest on hover');
   const refused=await app.post('c',here+'/episodes/2',{version:'2',content:'定稿后又改的第 2 集'});
   assert.equal(refused.status,409);
   const kept=await refused.text();assert.match(kept,/已经定稿，没有存/);assert.match(kept,/定稿后又改的第 2 集<\/textarea>/);
@@ -807,8 +807,8 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
   const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
   assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
   assert.doesNotMatch(page,/制作部 \/ 一组/);
-  assert.match(page,/<div class="gh"><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
-  assert.doesNotMatch(page,/<div class="gh"><b>未分组<\/b>/,'a department with nobody in a group names no group');
+  assert.match(page,/<div class="gh"[^>]*><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<div class="gh"[^>]*><b>未分组<\/b>/,'a department with nobody in a group names no group');
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);
@@ -832,7 +832,7 @@ test('我的剧本: one person claims a script, the library says who is doing it
   const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
   assert.match(mine,/<h1>我的剧本<\/h1>/);assert.match(mine,/没有剧本/);
   const page=await (await app.get('c','/console/scripts/1')).text();
-  assert.match(page,/还没人认领/);assert.match(page,/action="\/console\/scripts\/1\/claim"[^]*?我来做/);
+  assert.match(page,/data-claim="none"/);assert.doesNotMatch(page,/还没人认领/);assert.match(page,/action="\/console\/scripts\/1\/claim"[^]*?我来做/);
   const claimed=await app.post('c','/console/scripts/1/claim',{});
   assert.equal(claimed.status,303);
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
@@ -842,13 +842,13 @@ test('我的剧本: one person claims a script, the library says who is doing it
   assert.match(await (await app.get('d','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;/);
   assert.equal((await app.post('d','/console/scripts/1/release',{})).status,403,'and cannot release it');
   assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303,'its claimant can');
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/还没人认领/);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u4'})).status,403,'a lead cannot hand it outside their group');
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u3'})).status,303,'a lead gives it to a member');
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
   assert.equal((await app.post('c','/console/scripts/1/assign',{to:'u3'})).status,403,'only a lead or administrator hands it on');
   assert.equal((await app.post('own','/console/scripts/1/assign',{to:''})).status,303,'the owner clears it');
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/还没人认领/);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
   // A web edit by someone other than the claimant is refused; the claimant edits.
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
@@ -861,7 +861,7 @@ test('我的剧本: one person claims a script, the library says who is doing it
   // Without a claim, only administrators and the owner change it; the rest claim first.
   assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303);
   const free=await (await app.get('c','/console/scripts/1')).text();
-  assert.doesNotMatch(free,/改这一集/);assert.match(free,/要改，先点「我来做」/);
+  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="认领以后就能改">我来做/);
   assert.equal((await app.post('c','/console/scripts/1/episodes/1',{version:'3',content:'没认领就改'})).status,403);
   // A lead archives a free drama; it leaves the list but a search finds it, and a lead restores it.
   assert.equal((await app.post('c','/console/scripts/1/archive',{})).status,403,'a member does not archive');

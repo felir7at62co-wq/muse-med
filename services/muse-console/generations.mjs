@@ -252,7 +252,7 @@ export const JOB_FAMILIES={image:['image'],video:['video','upscale','erase']};
 export const JOB_STATUSES={failed:['failed'],completed:['done'],active:['queued','running'],interrupted:['canceled','uncertain']};
 const MAX_JOBS=200;
 
-function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''}){
+function jobWhere({from,to,accountIds=null,family,provider='',model='',status='',ids=null}){
  const clauses=['started_at>=?','started_at<?'],params=[from,to];
  const kinds=JOB_FAMILIES[family]??JOB_FAMILIES.image;
  clauses.push(`kind IN (${kinds.map(()=>'?').join(',')})`);params.push(...kinds);
@@ -260,13 +260,14 @@ function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''
  if(provider){clauses.push('provider=?');params.push(provider);}
  if(model){clauses.push('model=?');params.push(model);}
  if(JOB_STATUSES[status]){clauses.push(`status IN (${JOB_STATUSES[status].map(()=>'?').join(',')})`);params.push(...JOB_STATUSES[status]);}
+ if(ids){clauses.push(ids.length?`id IN (${ids.map(()=>'?').join(',')})`:'0');params.push(...ids);}
  return {sql:clauses.join(' AND '),params};
 }
 
 /**
  * One page of image or video jobs of several people, newest first, for the records page. One SQL query; at most 200 rows.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,limit?:number}} filters `accountIds` null means everyone; an empty list matches nobody.
+ * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
  * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with their own columns (no prompt head, attempts or output links) and the cursor of the next page.
  */
 export function listJobs(db,filters){
@@ -274,6 +275,7 @@ export function listJobs(db,filters){
  const limit=Math.min(Math.max(filters.limit??100,1),MAX_JOBS),{sql,params}=jobWhere(filters);
  let cursor='';
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
+ if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
  const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
  const rows=found.slice(0,limit),last=rows.at(-1);
  return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null};

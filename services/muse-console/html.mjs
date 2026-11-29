@@ -1,6 +1,8 @@
 /**
  * Server-rendered console pages in the console design's look (left navigation, cards, rows).
- * Every dynamic value passes through `escape`; pages carry no script, and dark mode follows the system setting.
+ * Every dynamic value passes through `escape`; dark mode follows the system setting. The one script a page loads is the
+ * console's own `assets/live.js` (live.mjs), which updates the regions marked `data-live-part` in place and animates what
+ * changed; the page works the same without it.
  */
 
 /** Escape text for HTML element content and quoted attribute values. */
@@ -152,6 +154,15 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .pill i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--tc)}
 .two .tg{color:color-mix(in srgb,var(--tc) 72%,var(--ink));overflow:visible}.two .tg.c-gray{color:var(--ink2)}.two .l1{gap:6px}
 .p-ok{--tc:var(--green)}.p-run{--tc:var(--accent)}.p-warn{--tc:var(--amber)}.p-bad{--tc:var(--danger)}.p-off{--tc:#8a8a8a}
+/* Live regions (assets/live.js): a wrapper that adds no box, rows that slide in and out, a changed row's short tint, and
+   colours, bars and widths that ease to their new values. No motion when the system asks for less. */
+.lvc{display:contents}
+@keyframes lv-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes lv-tint{from{background-color:var(--soft)}}
+.lv-in{animation:lv-in .24s ease-out both,lv-tint .5s ease-out}.lv-chg{animation:lv-tint .5s ease-out}
+.pill,.pill i,.sv,.num,.dot{transition:background-color .25s ease,color .25s ease}
+.stk{transition:height .3s ease}.stk i{transition:flex-grow .3s ease}.kbar i,.track i,.sb i,.meter i{transition:width .3s ease,background-color .25s ease}
+@media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i{transition:none}}
 @media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.brand span:last-child{display:none}.nav{flex:1;min-width:0;flex-direction:row;overflow-x:auto;scrollbar-width:none;margin:0;padding:0}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -178,14 +189,14 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|null}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image, `script` the address of the live-update script, if any.
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner=''}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style></head>
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${script?`<script src="${escape(script)}" defer></script>`:''}</head>
 <body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
 <div class="nav">${groups}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
@@ -218,6 +229,10 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  * @returns {string} Page body.
  */
 export function recordsBody({base,range,ranges,totals,filters,options,rows,next,nameOf,departmentOf,exportedAt,priceVersion,query}){
+ // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
+ // An older page (`before`) keeps its rows as they are.
+ const topic=(filters.kind??'language')==='language'?'requests':'generations';
+ const keyed=(row,open)=>`data-key="${escape(row.id)}" data-cursor="${escape(row.started_at+'.'+row.id)}"${open?' data-open':''}`;
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
  const kind=filters.kind??'language',jobs=kind!=='language',tab=KIND_TABS.find(item=>item.id===kind)??KIND_TABS[0];
  const link=changes=>base+'/records?'+query({before:null,...changes});
@@ -234,7 +249,7 @@ export function recordsBody({base,range,ranges,totals,filters,options,rows,next,
   lines=rows.map(row=>{
    const [state,label]=JOB_STATE[row.status]??['off',row.status],priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
    const place=[row.episode?'第 '+number(row.episode)+' 集':'',PURPOSE[row.purpose]??''].filter(Boolean).join(' · ');
-   return `<div class="row rec job"><span class="two"><b class="tm" style="font-weight:400">${clock(row.started_at)}</b><span>${escape(day(row.started_at))}</span></span>
+   return `<div class="row rec job" ${keyed(row,row.status==='queued'||row.status==='running')}><span class="two"><b class="tm" style="font-weight:400">${clock(row.started_at)}</b><span>${escape(day(row.started_at))}</span></span>
 ${who(row)}
 <span class="two"><b>${row.project?escape(row.project):'<span class="note" style="font-weight:400">没归项目</span>'}</b><span>${escape(place)||'&nbsp;'}</span></span>
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b>${JOB_NOTE[row.kind]?chip('teal',JOB_NOTE[row.kind]):''}</span><span title="${escape(row.prompt_preview??'')}">${escape(row.prompt_preview||'—')}</span></span>
@@ -252,7 +267,7 @@ ${pill(state,label)}</div>`;
   lines=rows.map(row=>{
    const [state,label]=outcome(row);
    const hit=row.input_tokens?Math.round(100*Number(row.cache_read_tokens??0)/Number(row.input_tokens))+'%':'—';
-   return `<div class="row rec"><span class="tm">${clock(row.started_at)}</span>
+   return `<div class="row rec" ${keyed(row,row.outcome==='active')}><span class="tm">${clock(row.started_at)}</span>
 ${who(row)}
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b></span><span${row.failed?' class="err"':''}>${row.failed?escape(label):escape(time(row.started_at))}</span></span>
 <span class="two"><b class="mono" style="color:var(--ink)">输入 ${number(row.input_tokens)} · 输出 ${number(row.output_tokens)}</b><span>缓存命中 ${hit}</span></span>
@@ -262,12 +277,12 @@ ${pill(state,label)}</div>`;
  }
  return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
-<div class="stats">${head}</div>
+<div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态')}
 <form method="get" action="${escape(base+'/records')}"><input type="hidden" name="kind" value="${escape(kind)}"><input type="hidden" name="range" value="${escape(range)}"><input type="hidden" name="status" value="${escape(filters.status)}">
 ${select('department','部门',options.departments,filters.department)}${select('account','人',options.accounts,filters.account)}${select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)}${select('model','模型',options.models.map(value=>[value,value]),filters.model)}<button class="btn" type="submit">筛选</button></form></div>
 <div class="card"><div class="tw">${columns}
-${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div>
+<div class="lvc" data-live-part="rows"${filters.before?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
 ${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
-<p class="note">${escape(time(exportedAt))}</p>`;
+<p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${escape(time(exportedAt))}</p>`;
 }
