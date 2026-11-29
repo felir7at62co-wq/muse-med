@@ -10,7 +10,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as FileHistory from '../src/file-history.ts'
-import { FileHistoryStore } from '../src/file-history-store.ts'
+import { FileHistoryBudget, FileHistoryStore } from '../src/file-history-store.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -141,6 +141,7 @@ describe('file history configuration', () => {
   it.each([
     [{ root: 'relative/history' }, /root must be an absolute path/u],
     [{ root: '/history', maxFileBytes: 10, maxStoreBytes: 5 }, /maxFileBytes must not exceed maxStoreBytes/u],
+    [{ root: '/history', maxFileBytes: 5, maxStoreBytes: 10, maxTotalBytes: 8 }, /maxStoreBytes must not exceed maxTotalBytes/u],
   ])('rejects %j', async (config, message) => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
@@ -194,6 +195,27 @@ describe('file history store', () => {
     expect(all).toHaveLength(2)
     expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
     expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
+  })
+
+  it('keeps all working directories under one root within their combined limit, oldest copies first', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-budget-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const limits = { keepVersions: 10, maxStoreBytes: 20, maxFileBytes: 10 }
+    // A copy written before this process started counts once the budget first scans the root.
+    const earlier = new FileHistoryStore(join(root, 'history', 'one'), limits)
+    await writeFile(join(root, 'a'), '0123456789')
+    await earlier.capture(join(root, 'a'), 1)
+    const budget = new FileHistoryBudget(join(root, 'history'), 25)
+    const one = new FileHistoryStore(join(root, 'history', 'one'), limits, budget)
+    const two = new FileHistoryStore(join(root, 'history', 'two'), limits, budget)
+    await writeFile(join(root, 'b'), 'abcdefghij')
+    await two.capture(join(root, 'b'), 2)
+    await writeFile(join(root, 'c'), 'ABCDEFGHIJ')
+    const newest = await one.capture(join(root, 'c'), 3)
+    const all = (await readdir(join(root, 'history'), { recursive: true })).filter(name => name.endsWith('.bak'))
+    expect(all).toHaveLength(2)
+    expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
+    expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
   })
 
   it('finds the journaled writer of a content and trims the journal', async () => {
