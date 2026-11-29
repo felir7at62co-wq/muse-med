@@ -163,9 +163,10 @@ const MARKED = [
   /(?<!\d)(\d{1,4})\s*[集话話]/u,
 ]
 // A date a video name carries: 2026-11-28, 2026.11.28, 2026_11_28, 2026年11月28日, 20261128, or the year alone.
-// Matched whole and before anything else, because its parts would otherwise read as an episode.
-const DATE = new RegExp('(?<!\\d)(?:19|20)\\d{2}(?:\\s*[-._年]\\s*(?:0?[1-9]|1[0-2])'
-  + '(?:\\s*[-._月]\\s*(?:0?[1-9]|[12]\\d|3[01])\\s*日?)?|(?:0[1-9]|1[0-2])(?:[01]\\d|3[01])|\\d{4})?(?!\\d)', 'gu')
+// Matched whole, because its parts would otherwise read as an episode. A 19xx or 20xx on either side of a resolution's x
+// (1920 in 1080x1920, 2020 in 1080 x 2020) is half of that resolution, not a year, so it is left for NOT_EPISODE.
+const DATE = new RegExp('(?<!\\d)(?<!\\d\\s*[xX×*]\\s*)(?:19|20)\\d{2}(?:\\s*[-._年]\\s*(?:0?[1-9]|1[0-2])'
+  + '(?:\\s*[-._月]\\s*(?:0?[1-9]|[12]\\d|3[01])\\s*日?)?|(?:0[1-9]|1[0-2])(?:[01]\\d|3[01])|\\d{4})?(?!\\d)(?!\\s*[xX×*]\\s*\\d)', 'gu')
 // Numbers a video name carries that are not its episode: resolution, version, codec and frame rate.
 const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[kK]|\\d{3,4}\\s*[xX×*]\\s*\\d{3,4}'
   // A frame rate is written 60fps, 60 fps, 60帧, 60 帧 or 60帧/秒.
@@ -175,7 +176,8 @@ const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[
 // An episode named outright; with `loose`, also the one number left once resolution, version and date are taken out.
 // A name that names two different episodes (a file of two episodes joined) names none.
 function episodeOf(stem: string, loose: boolean): number | null {
-  // A date is removed first: 「2026-11-28」 would otherwise read as its last number.
+  // The date goes first: a year written straight after a resolution or a frame rate (1080p2026, 60帧2026) would otherwise
+  // keep NOT_EPISODE from seeing where that ends.
   const dated = stem.replace(DATE, ' ').replace(NOT_EPISODE, ' ')
   for (const pattern of MARKED) {
     const named = new Set([...stem.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]

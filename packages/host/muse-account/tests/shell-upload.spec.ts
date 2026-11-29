@@ -114,6 +114,15 @@ it('names a file\'s kind and episode from its path, and says why one is not sent
   refused('雨夜1080p.mp4', '集数')
   refused('雨夜-V2.mp4', '集数')
   refused('第1集 第2集.mp4', '集数')
+  // Nor is either half of a resolution whose other half looks like a year (1920, 1990, 2020), however it is written.
+  for (const name of ['雨夜1080x1920.mp4', '1920x1080.mp4', '1990x1080.mp4', '2020x1080.mp4', '1080x2020.mp4', 'yuye1080x1920.mp4',
+    '雨夜1080×1920.mp4', '雨夜1080*1920.mp4', '雨夜 1080 x 2020.mp4', '雨夜2026 1080x1920.mp4']) refused(name, '集数')
+  // The episode beside such a resolution is still read, and so is the one beside a year written straight after a resolution.
+  expect(classifyShellFile('雨夜_07_1080x1920.mp4')).toEqual({ kind: 'final', episode: 7 })
+  expect(classifyShellFile('雨夜2026-11-28_1080x1920_09.mp4')).toEqual({ kind: 'final', episode: 9 })
+  expect(classifyShellFile('雨夜_07_1080p2026.mp4')).toEqual({ kind: 'final', episode: 7 })
+  // A year straight after a resolution, a frame rate or a letter x is a year, not an episode.
+  for (const name of ['雨夜1080p2026.mp4', '雨夜4K2026.mp4', '雨夜60帧2026.mp4', 'Max2026.mp4', '雨夜x2026.mp4']) refused(name, '集数')
   // A date is not an episode, however it is written.
   refused('雨夜2026-11-28.mp4', '集数')
   refused('雨夜2026.11.28.mp4', '集数')
