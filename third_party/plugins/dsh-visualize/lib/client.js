@@ -3511,7 +3511,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param fetchImpl - the fetch to use.
 		* @returns the reading; an unreachable Host is a failed reading.
 		*/
-		async function readThroughRoute(watch, fetchImpl = (...args) => fetch(...args)) {
+		async function readThroughRoute(watch, fetchImpl = (input, init) => fetch(input, init)) {
 			try {
 				const response = await fetchImpl(new URL(DATA_ROUTE_PATH.slice(1), document.baseURI).href, {
 					method: "POST",
@@ -3540,7 +3540,7 @@ iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; bord
 		* @param fetchImpl - the fetch to use.
 		* @returns one item per reference, in order; an unreachable Host fails each.
 		*/
-		async function readMediaThroughRoute(request, hosts, fetchImpl = (...args) => fetch(...args)) {
+		async function readMediaThroughRoute(request, hosts, fetchImpl = (input, init) => fetch(input, init)) {
 			try {
 				const response = await fetchImpl(new URL(MEDIA_ROUTE_PATH.slice(1), document.baseURI).href, {
 					method: "POST",
