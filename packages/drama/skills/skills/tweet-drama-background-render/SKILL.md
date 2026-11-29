@@ -145,3 +145,5 @@ FFmpeg 的许可取决于安装构建的组件；音乐和字体各自需要使�
 每集默认准备两份交付物：`exports/<episode>.mp4` 工作成片和本集项目内 `02_剪映草稿` 下的可编辑草稿。两份一起归档时，首次调用 `jianying_draft` 就使用 `audio_mode: "independent"`，将本次 `prepare` 的 `render_preview.audio.master_path` 作为 `audio`，将本集 `02_剪映草稿` 的绝对路径作为 `drafts_dir`。渲染前用 ffprobe 逐段核对真实时长，成片和草稿复用同一份选片、时间线、实际字幕、配乐及适用的片尾。仅制作草稿时才用 `drama_draft_dir` 获取编辑器根目录。
 
 正式工作成片用 `drama_render render resume=true`，沿用本集工作输出路径并以实际返回的 `output` 为准，保留与该文件对应的 `.source-record.json`。用 `drama_render verify` 复验同一成片，再向 `drama_render stage_delivery` 传入实际成片、时间线、字幕和同版草稿。归档后从交付位置重开草稿并播放。Shell 或 Python 渲染的预览可保留为待验工作候选。正式归档采用带原生渲染回执的成片，原生流程遇到缺项就按返回结果补齐后续跑。
+
+当前会话提供 `drama_review_audio` 时，同版成片校验后先调用 `preflight`，有同版完整显示字幕时一并传入 `subtitle_srt`。按返回时段复查掉声、错位和末字幕后仍有信号的位置，并在修复后复测。台词、发音、说话人和正式交付仍须用各自的实测证据核对。若专用听校中断，先用 `review_status` 按原尝试回读已有结果及用量，确认费用后再考虑下一次请求。

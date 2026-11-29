@@ -477,6 +477,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Adapters register provider implementations; the loop and compaction call the provider-neutral stream service.',
   },
   {
+    key: 'audioReviewTransport',
+    pkg: 'llm',
+    title: 'Standalone audio review',
+    mode: 'seam',
+    implementations: ['llm-pi-ai'],
+    consumers: ['tool-episode-render'],
+    note: 'Sends bounded WAV clips on an explicitly configured route and returns advisory results bound to the audio digests.',
+  },
+  {
     key: 'sessionLogDeepSeek',
     pkg: 'session-log-deepseek',
     title: 'Session-log upload policy',

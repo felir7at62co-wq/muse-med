@@ -128,6 +128,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 ### 显式音频配置与试听
 
+部署启用 `enableContentListeningReview` 后可调用 `drama_review_audio`。`prepare` 为当前 MP4 留存同版整集混音。`preflight` 用本机对照绑定母轨和实际成片，标记弱声、掉声和错位区间，提供同版字幕时也可定位末条字幕后的同源信号。`review` 使用一个明确配置的专用音频线路，并核对同版字幕和已绑定原稿。盲听先收集实际听到的对白，再在本地对照原稿。说话人核对使用同次制作分包中已批准的声线，缺失时保留不确定。`review_status` 对同版成片回读原尝试，即使评审报告生成失败也能查看已记录的服务响应编号和模型用量。金额对账和正式听校仍需各自完成。
+
 显式传入 `mix_profile`，选择项目内 JSON 文件。`schema_version` 为 `1`；`mode` 为 `legacy`、`no_bgm` 或 `ducking`；`analysis_window_ms` 为 10–1000。可选 `original_gain` 与 `music_gain` 接受 0–8，省略时记录现有部署增益。`ducking` 模式要求在同名对象中显式给出 `threshold_db`（−60–0）、`ratio`（1–20）、`attack_ms`（0.01–2000）、`release_ms`（0.01–9000）与 `knee`（1–8）。未传配置时沿用原固定增益渲染，不增加报告字段。
 
 `no_bgm` 不要求或打开 BGM 音轨或合成收据。严格归档仍须通过 `bgm_plan` 记录明确决定。该模式保留源内声音，包括已有音乐和音效，不做语音分离或移除内嵌音乐。`ducking` 用原声 RMS 能量驱动侧链，不是语义语音活动检测。Attack 与 release 平滑调整新增音乐增益，原声只进入混音一次。显式配置渲染要求项目内新输出路径；启用音乐时另发布已应用增益的纯音乐 `<output-name>.music-stem.wav`，不替换已有输出。

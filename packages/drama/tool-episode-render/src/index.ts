@@ -49,8 +49,9 @@ import { measureSubtitleLayout } from './subtitle-layout.ts'
 import { fitSubtitleCues } from './subtitle-fit.ts'
 import { formatSrtDocument, normalizeSubtitleDisplay, readSubtitleCues, subtitleDisplayWarnings } from './subtitles.ts'
 import { StaleSubtitleClockError, subtitleClockPath, writeDerivedSubtitleClock } from './subtitle-clock.ts'
-import type { SourceQaVerifier } from './source-qa.ts'
+import type { SourceQaEvidenceBinding, SourceQaVerifier } from './source-qa.ts'
 import { createContentReviewVerifier, type ContentReviewVerifier } from './content-review.ts'
+import { registerContentListeningTool } from './content-listening-tool.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -91,6 +92,8 @@ const DEFAULT_WATERMARK_FONT_FAMILY = 'Microsoft YaHei'
  * ending and watermark treatment are selected by the explicit visual medium.
  */
 export interface Config {
+  /** Expose the audio review tool where deployment explicitly provisions it. */
+  enableContentListeningReview?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
   defaultEndingEffectFit?: EndingEffectFit
   /** Optional deployment fallback for projects without an explicit subtitle style. */
@@ -135,6 +138,7 @@ const subtitleVisualConfig = z.union([z.const(undefined), z.object({
 
 /** Validated deployment config, including gain ranges and ASS-safe font families. */
 export const Config: z<Config> = z.object({
+  enableContentListeningReview: z.boolean().default(false),
   defaultEndingEffectFit: z.union(['source_once', 'stretch_to_window']),
   normalizeSubtitleText: z.boolean().default(false),
   enforceSubtitleVisual: z.boolean().default(false),
@@ -1134,6 +1138,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const verify = await createVideoSourceQaVerifier(scope)
     const contentReview = await createContentReviewVerifier(scope)
     scope.fiber.assertActive()
+    if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
     scope.effect(() => {
       const owner = new AbortController()
       const binding = { verify, contentReview, signal: owner.signal }
@@ -1272,4 +1277,4 @@ export function apply(ctx: Context, config: Config = {}): void {
   }))
 }
 
-export type { SourceQaEvidenceBinding } from './source-qa.ts'
+export type { SourceQaEvidenceBinding }
