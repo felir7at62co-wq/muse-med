@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
 import { childAudioUrls, referenceAudioUrls, validateAudioMaterial } from './audio.ts'
-import { readMaterialChannelIds } from './material-channel.ts'
+import { materialChannelValues, readMaterialChannelIds } from './material-channel.ts'
 import type { MaterialChannelIds } from './material-channel.ts'
 
 function invalid(detail?: string): never { throw new JubianError('CONTRACT_CHANGED', detail) }
@@ -329,7 +329,11 @@ export function subjectIdentitySignature(materials: unknown): SubjectIdentityIte
   return readSubjectIdentities(materials)
 }
 
-function readSubjectIdentities(materials: unknown, expectedChannelAssets?: ReadonlySet<string>): SubjectIdentityItem[] {
+/** Reads one image's channel IDs given its trusted asset identity. */
+type ChannelReader = (material: Record<string, unknown>, assetId: string) => Partial<MaterialChannelIds> | undefined
+
+function readSubjectIdentities(materials: unknown,
+  readChannel: ChannelReader = material => readMaterialChannelIds(material)): SubjectIdentityItem[] {
   const list = storyboardObject(materials)
   if (!Array.isArray(list) || list.length === 0) invalid()
   const images = list.map(object).filter(material => material.materialType !== 'audio')
@@ -341,8 +345,7 @@ function readSubjectIdentities(materials: unknown, expectedChannelAssets?: Reado
     if (assetId === null || !assetId.trim()) invalid()
     if (name === null || !name.trim()) invalid()
     if (imageUrl === null) invalid()
-    const channel = expectedChannelAssets === undefined || expectedChannelAssets.has(assetId)
-      ? readMaterialChannelIds(material) : undefined
+    const channel = readChannel(material, assetId)
     return { assetId, materialName: name, imageUrl, ...channel }
   })
 }
@@ -1079,10 +1082,26 @@ function missingChildChannelIds(actual: SubjectIdentityItem[], expected: Subject
     && expected.some(reference => reference.assetId === item.assetId && reference.extAssetId !== undefined))
 }
 
+/**
+ * Read a child's ordered identity against the submitted one.
+ *
+ * The provider's child rows repeat `extAssetId` without `extGroupId`. A child
+ * image whose stated channel IDs all equal the submitted pair carries that pair;
+ * one that states a different ID keeps what it stated and so no longer matches.
+ * Channel IDs are read only for images submitted with a pair.
+ */
 function childIdentity(child: Record<string, unknown>, expected: SubjectIdentityItem[]): SubjectIdentityItem[] | null {
   const materials = child.imageMaterials ?? child.storyboardMaterialList
-  const channelAssets = new Set(expected.filter(item => item.extAssetId !== undefined).map(item => item.assetId))
-  try { return readSubjectIdentities(materials, channelAssets) } catch { return null }
+  const readChannel: ChannelReader = (material, assetId) => {
+    const submitted = expected.find(item => item.assetId === assetId && item.extAssetId !== undefined)
+    if (submitted?.extAssetId === undefined || submitted.extGroupId === undefined) return undefined
+    const stated = materialChannelValues(material)
+    if (stated.extAssetId === undefined && stated.extGroupId === undefined) return undefined
+    const agrees = (stated.extAssetId ?? submitted.extAssetId) === submitted.extAssetId
+      && (stated.extGroupId ?? submitted.extGroupId) === submitted.extGroupId
+    return agrees ? { extAssetId: submitted.extAssetId, extGroupId: submitted.extGroupId } : stated
+  }
+  try { return readSubjectIdentities(materials, readChannel) } catch { return null }
 }
 
 function childModel(child: Record<string, unknown>): [string, string][] | null {
