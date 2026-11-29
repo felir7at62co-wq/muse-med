@@ -1481,6 +1481,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '全部提交返回后再并发回读图像；慢轮询不会占用提交槽。每项独立 idempotency_key、预算占用与账本记录；'
       + '返回顺序与 items 一致；每项 status=returned 只表示调用返回，是否拿到图仍看 asset_status=active/generated；generated 仍须审图后确认出演。'
       + '逐项给出 outcome、回读状态和错误。任何一项超时或结果未知都先按原 key 对账，不能换 key 重投。'
+      + '返回的 quote 是提交前快照：逐项目录单价与单位、计划数量、可预留金额（目录没有按张价格时为 unknown，不是 0）、'
+      + '批次合计，以及项目额度上限与剩余；报价计算不发送付费请求。'
       + '账户目录里 gpt-image-2 可能有多行（不同平台、不同单价）；'
       + '插件不替你挑平台：没有锁定行而目录多于一行时，请求体构造阶段就会报错并列出全部候选行'
       + '（platformId、standardId、单价）。省略本次模型时沿用设置或部署配置；本次模型、通道和规格可显式提供。'

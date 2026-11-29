@@ -198,6 +198,68 @@ describe('image request pricing', () => {
   })
 })
 
+describe('image batch pre-submission quote', () => {
+  const priced = IMAGE_CATALOGUE[0]!
+  const unpriced = { ...priced, id: 76, standardId: 76, platformId: 'DUO_YUAN_TAN_SUO',
+    unitPrice: undefined, unit: undefined }
+  const project = { id: 2708, scriptStyle: 3 }
+  const items = [
+    { asset_name: 'lead', asset_type: 1, prompt: 'ready', idempotency_key: 'priced-image',
+      image_platform_id: priced.platformId },
+    { asset_name: 'other', asset_type: 1, prompt: 'ready', idempotency_key: 'unpriced-image',
+      image_platform_id: unpriced.platformId },
+  ]
+
+  it('returns each catalogue price, the planned quantity, the total and the project ceiling before paying', async () => {
+    const { client, calls } = imageProvider([priced, unpriced], undefined, project)
+    await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '20', unit: 'CNY' },
+    } }))
+    const result = await videoMethod(client, ledger, { method: 'image_generate_batch', script_id: 2708, items }, imageDeps())
+    expect(result.quote).toMatchObject({
+      scope: 'before_submission', currency: 'CNY', planned_quantity: 2, total: null, pricing_complete: false,
+      items: [
+        { index: 0, idempotency_key: 'priced-image', asset_name: 'lead', planned_quantity: 1,
+          unit_price: 0.5, unit: '张', amount: '0.50', pricing_basis: 'catalogue_price' },
+        { index: 1, idempotency_key: 'unpriced-image', asset_name: 'other', planned_quantity: 1,
+          unit_price: null, unit: null, amount: null, pricing_basis: 'unknown' },
+      ],
+      project: { script_id: 2708, limit_cents: 2000, unit: 'CNY', source: 'project',
+        settled_cents: 0, reserved_cents: 0, remaining_cents: 2000, accounting_complete: true },
+    })
+    // The unquoted item is refused before dispatch; only the priced item is sent.
+    expect(result.results).toMatchObject([
+      { idempotency_key: 'priced-image', status: 'returned' },
+      { idempotency_key: 'unpriced-image', status: 'error', outcome: 'not_sent' },
+    ])
+    expect(calls.filter(call => call.method === 'POST').map(call => call.body?.assetName)).toEqual(['lead'])
+  })
+
+  it('sums a fully priced batch and reports complete pricing', async () => {
+    const second = { ...priced, id: 76, standardId: 76, platformId: 'DUO_YUAN_TAN_SUO' }
+    const { client } = imageProvider([priced, second], undefined, project)
+    const result = await videoMethod(client, ledger, { method: 'image_generate_batch', script_id: 2708,
+      items: [items[0]!, { ...items[1]!, image_platform_id: second.platformId }] }, imageDeps())
+    expect(result.quote).toMatchObject({ total: '1.00', pricing_complete: true,
+      items: [{ amount: '0.50' }, { amount: '0.50' }],
+      project: { limit_cents: 100000, remaining_cents: 100000 } })
+  })
+
+  it('quotes and reads the ceiling without a paid write when every item is refused', async () => {
+    const { client, calls } = imageProvider([priced], undefined, project)
+    await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '0.20', unit: 'CNY' },
+    } }))
+    const result = await videoMethod(client, ledger, { method: 'image_generate_batch', script_id: 2708,
+      items: [items[0]!] }, imageDeps())
+    expect(result.results).toMatchObject([{ status: 'error', outcome: 'not_sent' }])
+    expect(result.quote).toMatchObject({ total: '0.50', pricing_complete: true,
+      project: { limit_cents: 20, settled_cents: 0, reserved_cents: 0, remaining_cents: 20 } })
+    expect(calls.filter(call => call.method === 'POST')).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+})
+
 describe('explicit image catalogue selection', () => {
   const catalogue = [...IMAGE_CATALOGUE, { ...IMAGE_CATALOGUE[0]!, id: 71,
     modelId: 'doubao-seedream-5-0-260128', platformId: 'FANG_ZHOU', videoStandards: [
