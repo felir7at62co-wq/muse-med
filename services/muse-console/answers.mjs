@@ -17,6 +17,19 @@ import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './tas
 import {STAGES} from './tasks.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
+
+// A CSV cell as spreadsheets read it: a leading formula character is made literal, and quotes and line breaks are kept
+// inside one quoted cell.
+const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
+
+/**
+ * Model requests as the records page exports them: one row per request, no conversation content.
+ * @param {object} ctx Request context with `names`.
+ * @param {{started_at:number,account_id:string,model:string,provider:string,failed:boolean,outcome:string,http_status:number|null,input_tokens:number|null,cache_read_tokens:number|null,output_tokens:number|null,finished_at:number|null}[]} rows Exported rows.
+ * @returns {{lines:string[],count:number,exportedAt:number|null,priceVersion:string|null}} The CSV text and how many rows it holds.
+ */
+export const recordsCsv=(ctx,rows)=>({lines:[['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',')].concat(rows.map(row=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(','))),
+ count:rows.length});
 // A drama's claim with its claimant's name, so Muse can say who is doing it.
 export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
 
@@ -77,8 +90,14 @@ export const answers={
  'tasks/history'(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),task=/^\d{1,9}$/.test(ctx.params.get('task')??'')?Number(ctx.params.get('task')):null;
   const {entries}=visibleLog(ctx,{rights,rf:task??(ctx.params.get('tags')==='1'?'tags':''),peek:null});
-  return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,
-   changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
+  // `batches` is what `tasks.undo` and `tasks.restore` take: one entry may cover several saves.
+  return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,batches:entry.batches,
+   canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
+ },
+ 'records/csv'(ctx){
+  // The records export itself, for `records.save`: at most 10,000 rows, the same columns as the CSV button.
+  const data=recordsData(ctx,ctx.params,{limit:10_000});
+  return {range:data.filters.range,...recordsCsv(ctx,data.rows),exportedAt:data.exportedAt,priceVersion:data.priceVersion};
  },
  script(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);

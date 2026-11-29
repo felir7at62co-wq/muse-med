@@ -18,6 +18,11 @@ import {manages} from './access.mjs';
 import {SourceError} from './sources.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
+import {projectOpener} from './taskdata.mjs';
+import * as scriptActions from './actions.mjs';
+import * as taskActions from './actions.mjs';
+import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
+import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -52,7 +57,7 @@ export const ROUTES={
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
- '/assets':{ability:'assets.list'},
+ '/assets':{abilities:['assets.list','assets.project']},
  '/computers':{ability:'computers.list'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
@@ -68,6 +73,7 @@ export const ROUTES={
  '/api/person':{ability:'usage.person'},
  '/api/quota':{ability:'quota.view'},
  '/api/records':{ability:'records.list'},
+ '/api/records/csv':{ability:'records.save'},
  '/api/script':{ability:'scripts.read'},
  '/api/scripts':{abilities:['scripts.list','scripts.hand_in']},
  '/api/systems':{ability:'server.status'},
@@ -80,14 +86,28 @@ export const ROUTES={
 };
 
 /**
+ * Console routes written as a pattern rather than one path, each copied verbatim from server.mjs with the abilities of
+ * the paths it covers or why Muse cannot have them. `muse-abilities.test.mjs` compares these with every pattern that
+ * server.mjs matches `path` against, so a new pattern route needs a line here too.
+ */
+export const ROUTE_PATTERNS=Object.freeze([
+ {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
+ {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
+ {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
+ {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
+ {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
+ {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
+]);
+
+/**
  * Abilities the table names for pages Muse cannot use yet. Each one moves into `abilitiesFor` as its slice is built, and
  * `muse-abilities.test.mjs` fails if a route names an ability that is in neither place, so a typo or a forgotten slice
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
- 'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.hand_in',
- 'scripts.save','tasks.create','tasks.restore','tasks.undo',
+ 'computers.sign_out','connectors.delete','data.collect','data.settings',
+ 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
+ 'scripts.hand_in',
 ]);
 
 /** HTTP status of each failure. */
@@ -97,7 +117,7 @@ export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict
 export const REPLY_MAX=2000;
 /** Statuses an inbox entry can hold. */
 export const FEEDBACK_STATUSES=['new','reviewing','planned','resolved','closed'];
-/** The request header that marks a feedback change as made through Muse (gateway `718b9926d5`). */
+/** The request header that marks a feedback change as made through Muse; the gateway records it in the history entry. */
 export const VIA_HEADER='x-muse-via';
 
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
@@ -170,7 +190,8 @@ export function abilitiesFor(reach){
    +'剧本、项目、交付、现在做到哪个阶段、第几版；还有组和成员、标签。',
   args:{}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
-  summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回；可以只看某一行或只看标签。',
+  summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
+   +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
@@ -211,13 +232,13 @@ export function abilitiesFor(reach){
   run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
   summary:'每个项目：参与的成员、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和现在到哪个阶段。'
-   +'员工只看自己参与或组里的。金额单位是分。',
-  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片、4 交付'},
+   +'项目归做出它第一条记录的人所在的部门：同部门的人、分到这一行任务的人和组长能看，管理员看全部。金额单位是分。',
+  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片'},
   run:async(ctx,args)=>{
-   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   const data=projectsOf(ctx);
    const stage=Number.isInteger(args.stage)?args.stage:null;
    return {connected:data.connected,
-    projects:data.projects.filter(project=>stage===null||project.stage?.i===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
+    projects:data.projects.filter(project=>stage===null||project.stage===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
     unassigned:data.unassigned===null?null:{...data.unassigned,members:namesOf(ctx,data.unassigned.members)}};
   }});
  add({name:'projects.detail',kind:'read',title:'项目：一个',asker:'account',
@@ -226,8 +247,9 @@ export function abilitiesFor(reach){
   args:{name:'项目名'},
   run:async(ctx,args)=>{
    const name=typeof args.name==='string'?args.name.slice(0,100):'';
-   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state});
-   if(project===null)throw fail('not_found');
+   const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   if(found===null)throw fail('not_found');
+   const project=ctx.readsScripts?found:{...found,script:null,scriptHidden:true};
    return {...project,members:namesOf(ctx,project.members),
     images:Object.fromEntries(Object.entries(project.images).map(([purpose,list])=>[purpose,{count:list.length,refs:list.slice(0,5).map(item=>item.ref)}])),
     records:project.records.map(row=>({...row,account:ctx.names.nameOf(row.account)}))};
@@ -236,10 +258,28 @@ export function abilitiesFor(reach){
   summary:'按项目列出做出来的资产：图片、镜头、海报、其他的数量，出了几集片，最后活动时间和花的钱。金额单位是分。',
   args:{},
   run:async ctx=>{
-   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   const data=projectsOf(ctx);
    return {connected:data.connected,projects:data.projects
     .filter(project=>project.counts.images>0||project.counts.videos>0)
     .map(project=>({name:project.name,counts:project.counts,episodes:project.episodes,lastAt:project.lastAt,fen:project.fen,unpriced:project.unpriced}))};
+  }});
+ // The export itself is a file, not an answer: Muse has no workspace to write it into, so the person is pointed at the
+ // page's own CSV button rather than being handed ten thousand rows through the model.
+ add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',available:false,
+  summary:'把生成记录导成 CSV。',
+  reason:'导出是一份文件，不是一段回答：请在网页「生成记录」页点「导出 CSV」。Muse 手上的结果只给模型看，不适合放一万行表格。'});
+ add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',
+  summary:'一个项目做出来的资产图：每张是谁出的、什么时候、哪个模型、花了多少分、第几集、提示词，以及资产、镜头、海报各几张。'
+   +'名字要和资产页上的写法一字不差；只能看这个账号在资产页上打开得到的项目。图片只给编号，链接由网关签。金额单位是分。',
+  args:{name:'项目名'},
+  run:async(ctx,args)=>{
+   const name=typeof args.name==='string'?args.name.slice(0,100):'';
+   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   if(project===null)throw fail('not_found');
+   return {name:project.name,members:namesOf(ctx,project.members),
+    counts:{assets:project.images.asset.length,shots:project.images.shot.length,posters:project.images.poster.length},
+    assets:project.images.asset.slice(0,200).map(item=>({ref:item.ref,account:item.account,name:ctx.names.nameOf(item.account),at:item.at,
+     model:item.model,fen:item.fen,episode:item.episode??null,prompt:item.prompt??''}))};
   }});
  if(sources.data)add({name:'data.boards',kind:'read',title:'数据榜',asker:'account',
   summary:'数据站某个平台的榜单：有哪些榜、选的是哪一天或哪一段、榜上前 100 名的排名、题材标签、指标和名次变化。',
@@ -253,6 +293,229 @@ export function abilitiesFor(reach){
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
   }});
 
+ if(sources.data)add({name:'data.reserve',kind:'read',title:'数据榜：储备',asker:'account',
+  summary:'数据站的储备榜：剧本储备、今日新增、排队、转写中这些总数，以及按状态筛出来的一页作品：名字、状态、和这一部对不对得上的剧本。'
+   +'`total` 是这一档的总数，`page` 是这一页，`next` 是下一页的页码。',
+  args:{filter:'all、script、active、queued、failed、rejected，默认 all',q:'作品名里的字；不填是全部',
+   page:'第几页，从 1 开始，默认 1',limit:'一页几条，1–200，默认 50'},
+  run:async(ctx,args)=>{
+   const filter=['all','script','active','queued','failed','rejected'].includes(args.filter)?args.filter:'all';
+   const page=Number.isInteger(args.page)&&args.page>=1?args.page:1;
+   const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
+   const q=typeof args.q==='string'?args.q.slice(0,100):undefined;
+   const board=await sources.data.hits(ctx.viewer.session,{filter,q:q||undefined,page,limit});
+   return {summary:board.summary,total:Number.isSafeInteger(board.total)?board.total:null,page,filter,items:board.items};
+  }});
+
+// ---- 剧本库：read the drama once, then say exactly what the card will change ----
+
+/** A drama's claim, its archived state and the version a change is planned against. */
+const dramaOf=(ctx,id)=>{
+ if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
+ const found=getScript(ctx.state,Number(id));
+ if(found===null)throw fail('not_found');
+ return found;
+};
+
+add({name:'scripts.claim',kind:'change',title:'剧本：认领',asker:'owner',card:true,
+ summary:'认领一部剧：从这一版起，这部的正版、转写、换梗、改编、精修都归认领人，风格由认领人定，'
+  +'其他人（包括原来的作者）都不能再改；认领人所在的组，任务表自动多一行。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(claim)throw fail('conflict');
+  return {do:'scripts.claim',id:found.script.id,card:[`认领剧本：${found.script.title}`,
+   `现在没人认领，认领以后归你，风格也由你定。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
+   '要换人，只有组长或管理员能改。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.release',kind:'change',title:'剧本：放弃认领',asker:'owner',card:true,
+ summary:'放弃自己认领的剧；别人的只能由组长、管理员或主人收回。放弃以后 30 天没人认领会归档。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(!claim)throw fail('not_found');
+  const own=claim.account===ctx.me.id;
+  if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw fail('forbidden');
+  return {do:'scripts.release',id:found.script.id,card:[`${own?'放弃认领':'收回' }剧本：${found.script.title}`,
+   `现在是 ${ctx.names.nameOf(claim.account)} 在做。放弃以后没人认领，30 天后归档。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'owner',card:true,
+ summary:'把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。',
+ args:{id:'剧本编号',to:'接手人的账号 id；不填或空表示收回成没人认领',person:'接手人的名字，写全名；和 to 二选一'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayAssignClaims(ctx))throw fail('forbidden');
+  const to=typeof args.person==='string'?personOf(ctx,args.person):typeof args.to==='string'&&args.to?args.to:null;
+  const allowed=scriptActions.claimAssignees(ctx).map(([id])=>id);
+  if(to!==null&&!allowed.includes(to))throw fail('forbidden');
+  return {do:'scripts.assign',id:found.script.id,to,card:[`改派剧本：${found.script.title}`,
+   `现在是 ${found.script.claim?ctx.names.nameOf(found.script.claim.account):'没人认领'} → ${to===null?'没人认领':ctx.names.nameOf(to)}`,
+   ...(to===null?['收回以后 30 天内没人认领会归档。']:[])].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.assignDrama(ctx,{id:plan.id,to:plan.to})})});
+
+add({name:'scripts.shelve',kind:'change',title:'剧本：归档或恢复',asker:'owner',card:true,
+ summary:'归档一部没人认领的剧（默认不显示，能搜、能恢复），或者把归档的恢复出来、30 天重新算。组长、管理员和主人能做。',
+ args:{id:'剧本编号',archive:'true 归档，false 恢复'},
+ plan:async(ctx,args)=>{
+  if(typeof args.archive!=='boolean')throw fail('invalid');
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayShelve(ctx))throw fail('forbidden');
+  // A claimed drama is not archived until it is given up: say that before saying it is already so.
+  if(args.archive&&found.script.claim)throw fail('conflict');
+  const archived=found.script.archived;
+  if(args.archive===!!archived)throw fail('invalid');
+  return {do:'scripts.shelve',id:found.script.id,archive:args.archive,
+   card:[`${args.archive?'归档':'恢复'}剧本：${found.script.title}`,`现在是${archived?'已归档':'在库里'}。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.shelveDrama(ctx,{id:plan.id,archive:plan.archive})})});
+
+add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner',card:true,
+ summary:'把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。',
+ args:{id:'剧本编号',version:'定下来的那一版；不填是当前版本'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const version=Number.isSafeInteger(Number(args.version))?Number(args.version):found.script.current_version;
+  if(version!==found.script.current_version)throw fail('conflict');
+  if(found.script.status==='final')throw fail('invalid');
+  return {do:'scripts.finalize',id:found.script.id,version,
+   card:[`定稿：${found.script.title}`,`第 ${version} 版，${found.script.episodes} 集。定稿以后谁都不能直接改，要改先撤回。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.finalize(ctx,{id:plan.id,version:plan.version})})});
+
+add({name:'scripts.unfinal',kind:'change',title:'剧本：撤回定稿',asker:'owner',card:true,
+ summary:'把定稿撤回，剧本回到待查，可以继续改。组长、管理员和主人能做。',
+ args:{id:'剧本编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayWithdrawFinal(ctx))throw fail('forbidden');
+  if(found.script.status!=='final')throw fail('invalid');
+  return {do:'scripts.unfinal',id:found.script.id,card:[`撤回定稿：${found.script.title}`,
+   '撤回以后回到待查，可以继续改。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.withdrawFinal(ctx,{id:plan.id})})});
+
+add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',card:true,
+ summary:'改一集的正文，存成新的一版。版本要填你读到的那个 `version`；这期间别人存过就回 conflict，不覆盖。',
+ args:{id:'剧本编号',order:'第几集，从 1 开始',content:'这一集的全文，最多 200 万字',version:'读到的那一版'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const order=Number(args.order),version=Number(args.version);
+  if(!Number.isSafeInteger(order)||order<1||typeof args.content!=='string'||!args.content.trim())throw fail('invalid');
+  if(args.content.length>2_000_000)throw fail('invalid');
+  if(!Number.isSafeInteger(version)||version<1)throw fail('invalid');
+  if(version!==found.script.current_version)throw fail('conflict');
+  if(found.script.status==='final')throw fail('conflict');
+  const first=args.content.trim().split('\n')[0].slice(0,60);
+  return {do:'scripts.save',id:found.script.id,order,version,content:args.content,
+   card:[`改剧本：${found.script.title} 第 ${order} 集`,`在第 ${version} 版上改，存成新的一版。`,
+    `开头：${first}${args.content.trim().length>60?'…':''}`,'定稿的剧本不能直接改，要改先撤回定稿。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
+
+// ---- 任务表 ----
+
+/** A row the viewer may change, as the page shows it, plus its version. */
+const rowOf=(ctx,id)=>{
+ if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
+ const task=getTask(ctx.state,Number(id));
+ if(task===undefined||task===null||task.deletedAt)throw fail('not_found');
+ return task;
+};
+const fieldName=field=>FIELDS[field]??field;
+
+add({name:'tasks.create',kind:'change',title:'任务表：新建一行',asker:'owner',card:true,
+ summary:'新建一行任务。字段同页面的表单：剧名、原小说、集数、编辑、生成、资产师、组、制作周、开工、交付日、风格、版权、分表、剧本、项目。',
+ args:{fields:'要填的字段，键是字段名（title、novel、episodes、editor、gens、asset、group、week、start、due、style、rights、sheet、script、project），值是写的字'},
+ plan:async(ctx,args)=>{
+  const fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
+  if(typeof fields.title!=='string'||!fields.title.trim())throw fail('invalid');
+  if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
+  const shown=Object.entries(fields).filter(([,value])=>value!==undefined&&value!=='').map(([key,value])=>`${fieldName(key)}：${String(value)}`);
+  return {do:'tasks.create',fields,card:[`新建任务：${fields.title}`,...shown.slice(0,12)].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.createTaskRow(ctx,{fields:plan.fields})})});
+
+add({name:'tasks.edit',kind:'change',title:'任务表：改一行',asker:'owner',card:true,
+ summary:'改一行的字段（改交付日、改备注这类小改动不另问），带 version；这期间别人改过就回 conflict。'
+  +'新建标签写在 newTags 里，格式 {风格:{name,color}}。',
+ args:{id:'任务编号',version:'读到的那一版',fields:'要改的字段',newTags:'顺手新建的标签，键是 sheet、style、rights'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  const version=Number(args.version),fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
+  if(!Number.isSafeInteger(version)||version<1)throw fail('invalid');
+  if(version!==task.version)throw fail('conflict');
+  if(!Object.keys(fields).length&&!(args.newTags&&Object.keys(args.newTags).length))throw fail('invalid');
+  const lines=Object.entries(fields).slice(0,12).map(([key,value])=>`${fieldName(key)}：${String(value)}`);
+  return {do:'tasks.edit',id:task.id,version,fields,newTags:args.newTags??{},
+   card:[`改任务：${task.title}（第 ${version} 版）`,...lines].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.saveTaskRow(ctx,{id:plan.id,version:plan.version,fields:plan.fields,newTags:plan.newTags})})});
+
+add({name:'tasks.delete',kind:'change',title:'任务表：删一行',asker:'owner',card:true,
+ summary:'删掉一行（撤回能从改动记录里恢复）。',
+ args:{id:'任务编号'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  return {do:'tasks.delete',id:task.id,card:[`删除任务：${task.title}`,`第 ${task.version} 版。删了能从改动记录里撤回。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.deleteTaskRow(ctx,{id:plan.id})})});
+
+add({name:'tasks.again',kind:'change',title:'任务表：同一部再做一版',asker:'owner',card:true,
+ summary:'照这一行再建一行，换一个风格。',
+ args:{id:'任务编号',style:'新那一行的风格标签 id'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  if(typeof args.style!=='string'||!args.style)throw fail('invalid');
+  return {do:'tasks.again',id:task.id,style:args.style,card:[`再做一版：${task.title}`,`风格换成标签 ${args.style}。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.againTaskRow(ctx,{id:plan.id,style:plan.style})})});
+
+add({name:'tasks.undo',kind:'change',title:'任务表：撤回一次改动',asker:'owner',card:true,
+ summary:'把改动记录里的几批改回原样。批次号从 tasks.history 的 entries[].batches 里拿。',
+ args:{batches:'批次号数组，最多 50 个'},
+ plan:async(ctx,args)=>{
+  const batches=Array.isArray(args.batches)?args.batches.map(Number):[];
+  if(!batches.length||batches.length>50||!batches.every(Number.isSafeInteger))throw fail('invalid');
+  return {do:'tasks.undo',batches,card:[`撤回任务表的改动：${batches.length} 批`,`批次：${batches.join('、')}`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.undoTaskEntries(ctx,{batches:plan.batches})})});
+
+add({name:'tasks.restore',kind:'change',title:'任务表：恢复到一个改动之前',asker:'owner',card:true,
+ summary:'把一行、或者一整套标签，恢复成某一次改动之前的样子。',
+ args:{batch:'批次号',task:'某一行的编号',set:'或者一整套标签：sheet、style、rights'},
+ plan:async(ctx,args)=>{
+  const batch=Number(args.batch),set=typeof args.set==='string'&&args.set?args.set:null;
+  if(!Number.isSafeInteger(batch))throw fail('invalid');
+  if(set!==null&&!Object.hasOwn(TAG_SETS,set))throw fail('invalid');
+  if(set===null&&!Number.isSafeInteger(Number(args.task)))throw fail('invalid');
+  return {do:'tasks.restore',batch,set,task:set===null?Number(args.task):null,
+   card:[`恢复任务表：${set===null?`任务 ${args.task}`:`标签「${TAG_SETS[set]}」`}`,`回到批次 ${batch} 之前。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.restoreTaskEntry(ctx,{batch:plan.batch,set:plan.set,task:plan.task})})});
+
+add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner',card:true,
+ summary:'新建、改名、改色、挪位置或者删掉一个标签。颜色从 gray、blue、teal、green、olive、orange、red、rose 里挑。',
+ args:{action:'new、rename、color、move、drop',id:'标签编号；new 不用',set:'在哪一套：sheet、style、rights；new 时要',
+  name:'名字，1–20 个字',color:'颜色',to:'挪到哪、删掉时换到哪个标签'},
+ plan:async(ctx,args)=>{
+  const action=String(args.action??'');
+  if(!['new','rename','color','move','drop'].includes(action))throw fail('invalid');
+  if(action==='new'&&!Object.hasOwn(TAG_SETS,args.set??''))throw fail('invalid');
+  if(args.color!==undefined&&!TAG_COLORS.includes(args.color))throw fail('invalid');
+  if(action!=='new'&&!Number.isSafeInteger(Number(args.id)))throw fail('invalid');
+  const what={new:'新建标签',rename:'标签改名',color:'标签改色',move:'标签换位置',drop:'删掉标签'}[action];
+  return {do:'tasks.tags',action,id:args.id,set:args.set,name:args.name,color:args.color,to:args.to,
+   card:[`${what}：${args.name??args.id??''}`,...(args.set?[`在「${TAG_SETS[args.set]??args.set}」这一套里`]:[])].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.changeTag(ctx,{action:plan.action,id:plan.id,set:plan.set,name:plan.name,color:plan.color,to:plan.to})})});
+
  add({name:'feedback.list',kind:'read',title:'意见箱：列表',asker:'account',
   summary:'意见列表，管理员看全部，其他人只看自己的；只读。',
   args:{status:'unresolved，或 new、reviewing、planned、resolved、closed 之一；不填是全部',offset:'从第几条开始，默认 0',limit:'每页几条，1–100，默认 30'},
@@ -265,15 +528,15 @@ export function abilitiesFor(reach){
  if(reach.manage){
   add({name:'feedback.handle',kind:'change',title:'意见箱：处理',asker:'owner',card:true,
    summary:'改状态并回复，或只改回复；可以顺手归档。只有管理员能做，每次都要本人在卡片上确认。',
-   args:{id:'意见编号',status:'new、reviewing、planned、resolved、closed 之一；只改回复时不填',reply:'回复，最多 2000 字',archive:'true 表示处理完顺手归档；只有已解决、已关闭能归档'},
+   args:{id:'意见编号',status:'new、reviewing、planned、resolved、closed 之一；只改回复时不填',reply:'回复，最多 2000 字',archive:'true 表示处理完顺手归档；只有已解决、已关闭能归档',revision:'读到的那一版；给了就按它，对不上回 conflict'},
    plan:async(ctx,args)=>await planFeedback(ctx,args),
    commit:async(ctx,plan)=>await commitFeedback(ctx,plan)});
   add({name:'feedback.archive',kind:'change',title:'意见箱：归档或恢复',asker:'owner',card:true,
    summary:'归档一条已解决或已关闭的意见，或者把它恢复出来。只有管理员能做，每次都要本人在卡片上确认。',
-   args:{id:'意见编号',archived:'true 归档，false 恢复'},
+   args:{id:'意见编号',archived:'true 归档，false 恢复',revision:'读到的那一版；给了就按它，对不上回 conflict'},
    plan:async(ctx,args)=>{
     if(typeof args.archived!=='boolean')throw fail('invalid');
-    const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+    const item=await readAt(ctx,args);
     return {do:'feedback.archive',id:item.id,revision:item.revision,archived:args.archived,
      card:[`${args.archived?'归档':'恢复'}意见：${item.title}`,`现在是 ${item.status}，第 ${item.revision} 版`].join('\n')};
    },
@@ -282,6 +545,20 @@ export function abilitiesFor(reach){
  }
  for(const item of handedOver())add(item);
  return list;
+}
+
+/**
+ * Read the entry a change is about, refusing instead of guessing when the caller read an older version. A caller that gives
+ * no `revision` plans against what the entry says now.
+ * @param {object} ctx Request context with `feedback`.
+ * @param {{id:string,revision?:number}} args The entry and the version the caller read.
+ * @returns {Promise<object>} The entry as it stands now.
+ */
+async function readAt(ctx,args){
+ if(args.revision!==undefined&&(!Number.isSafeInteger(args.revision)||args.revision<1))throw fail('invalid');
+ const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+ if(args.revision!==undefined&&args.revision!==item.revision)throw fail('conflict');
+ return item;
 }
 
 /**
@@ -297,7 +574,7 @@ async function planFeedback(ctx,args){
  if(reply.length>REPLY_MAX)throw fail('invalid');
  const archive=args.archive===true;
  if(status===null&&reply===''&&!archive)throw fail('invalid');
- const item=await ctx.feedback.get(ctx.viewer.session,args.id);
+ const item=await readAt(ctx,args);
  const lines=[`处理意见：${item.title}`,`状态：${item.status} → ${status??item.status}（现在是第 ${item.revision} 版）`];
  if(reply)lines.push(`回复：${reply.split('\n')[0].slice(0,80)}${reply.length>80?'…':''}`);
  if(archive)lines.push('处理完顺手归档');
@@ -375,6 +652,18 @@ function departmentOf(ctx,value){
  if(typeof value!=='string'||value==='')return undefined;
  const known=ctx.names.departmentOptions;
  return known.some(([id])=>id===value)?value:known.find(([,name])=>name===value)?.[0]??value;
+}
+
+/**
+ * The projects this viewer opens, as the project and asset pages list them: the department rule of `projectOpener`, and
+ * no script for a viewer outside the library's departments.
+ * @param {object} ctx Request context.
+ * @returns {{connected:boolean,projects:object[],unassigned:object|null}} Projects.
+ */
+function projectsOf(ctx){
+ const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+ if(ctx.readsScripts)return data;
+ return {...data,projects:data.projects.map(project=>({...project,script:null,scriptHidden:true}))};
 }
 
 /**

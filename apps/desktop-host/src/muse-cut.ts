@@ -244,6 +244,33 @@ export interface CardScope {
 }
 
 /**
+ * Read the deployment's extra writable folders from the sandbox policy that names them.
+ *
+ * A deployment that mounts the card without the sandbox policy leaves those folders unknown, and a staging folder placed in one of them
+ * would then be accepted without a word. The reader still returns none, so the card keeps working, and it reports that once, so the
+ * deployment is told why the check it cannot make did not run.
+ * @param policy - Reads the sandbox policy service; `undefined` when the deployment has none.
+ * @param report - Told once, on the first read that finds no policy service.
+ * @returns A reader of the extra folders, for `CardScope.extraWritableRoots`.
+ */
+export function extraWritableRootsReader(
+  policy: () => { readonly additionalWritableRoots: readonly string[] | undefined } | undefined,
+  report: (message: string) => void,
+): () => readonly string[] {
+  let reported = false
+  return () => {
+    const found = policy()
+    if (found !== undefined) return found.additionalWritableRoots ?? []
+    if (!reported) {
+      reported = true
+      report('the sandbox policy service is absent, so the deployment\'s extra writable folders cannot be checked; '
+        + 'a muse-cut stagingDirectory placed in one of them is not refused')
+    }
+    return []
+  }
+}
+
+/**
  * Register the tools and routes of the edit card.
  * @param ctx - Profile scope with the tool registry, the connection and the sessions.
  * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
@@ -275,7 +302,10 @@ export function apply(ctx: Context, config: Config): void {
       })
       return saved?.status === 'ready' ? saved.path : undefined
     },
-    extraWritableRoots: () => ctx.get('sandboxPolicy')?.additionalWritableRoots ?? [],
+    extraWritableRoots: extraWritableRootsReader(
+      () => ctx.get('sandboxPolicy'),
+      (message) => { ctx.logger('muse-cut').warn(message) },
+    ),
     makeDraft: draft === undefined ? undefined : async (input, signal) => {
       const subprocess = ctx.get('subprocess')
       if (subprocess === undefined) throw new Error('这里不能出剪映草稿：没有子进程服务')
@@ -342,7 +372,9 @@ export function registerCard(scope: CardScope, config: Config): void {
     const reachable: [label: string, folder: string | undefined][] = [
       ['会话的工作区', await realpath(workspace)],
       ['系统临时目录', await realpath(tmpdir()).catch(() => undefined)],
-      ['/tmp', process.platform === 'win32' ? undefined : '/tmp'],
+      // macOS keeps `/tmp` as a link to `/private/tmp`, and the staging folder is compared by its real path; resolving this one the
+      // same way is what lets the comparison see through the link instead of missing a staging folder the deployment put under it.
+      ['/tmp', process.platform === 'win32' ? undefined : await realpath('/tmp').catch(() => '/tmp')],
       ...extra.map((folder): [string, string] => ['沙箱额外允许写的文件夹', folder]),
     ]
     const holder = reachable.find(([, folder]) => folder !== undefined && isInside(folder, staging))

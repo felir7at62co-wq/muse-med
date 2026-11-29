@@ -8610,12 +8610,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
   },
   {
+    name: 'ImagePriceCheckStatus',
+    declaration: 'export type ImagePriceCheckStatus = \'priced\' | \'needs_an_explicit_estimate\' | \'unavailable\';',
+  },
+  {
     name: 'ImageRequestTarget',
     declaration: 'export interface ImageRequestTarget {\n    width: number;\n    height: number;\n    maxBytes: number;\n}',
   },
   {
     name: 'ImageRouteRow',
-    declaration: 'export interface ImageRouteRow {\n    readonly modelId?: string;\n    readonly modelName?: string;\n    readonly standardId: number;\n    readonly platformId: string;\n    readonly unitPrice: number | null;\n    readonly unit: string | null;\n}',
+    declaration: 'export interface ImageRouteRow {\n    readonly modelId?: string;\n    readonly modelName?: string;\n    readonly standardId: number;\n    readonly platformId: string;\n    readonly unitPrice: number | null;\n    readonly unit: string | null;\n    readonly price_check: ImagePriceCheckStatus;\n    readonly price_check_reason: string;\n}',
   },
   {
     name: 'ImageUploadValue',

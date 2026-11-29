@@ -29,13 +29,19 @@ const list: MuseConsoleAbilities = {
   ],
 }
 
-async function setup({ who, answer = { go: true } }: { who?: ConsoleAsker; answer?: { go: true } | { go: false; reason: string } } = {}) {
+type Role = MuseConsoleAbilities['me']['role']
+interface Setup {
+  who?: ConsoleAsker
+  role?: Role
+  answer?: { go: true } | { go: false; reason: string }
+}
+async function setup({ who, role = 'admin', answer = { go: true } }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   const client = {
-    abilities: vi.fn(async () => list),
+    abilities: vi.fn(async () => ({ ...list, me: { ...list.me, role } })),
     ability: vi.fn(async (name: string) => ({ name, rows: [] })),
     prepare: vi.fn(async (name: string) => ({ state: 'prepared' as const, token: 'plan-1', ability: name,
       card: '处理意见：导出太慢\n状态：new → resolved', expiresInMs: 600_000 })),
@@ -128,8 +134,8 @@ it('refuses a change from a chat app turn or someone else, before preparing anyt
   }
 })
 
-it('does what a card would ask when this account\'s own schedule asks, and says so', async () => {
-  const { ctx, client, ask } = await setup({ who: 'account' })
+it('does what a card would ask when the owner\'s own schedule asks, and says so', async () => {
+  const { ctx, client, ask } = await setup({ who: 'account', role: 'owner' })
   const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
   expect(outcome).toContain('done')
   expect(outcome).toContain('没有人能点卡')
@@ -138,8 +144,30 @@ it('does what a card would ask when this account\'s own schedule asks, and says 
   expect(client.commit).toHaveBeenCalledWith('plan-1')
 })
 
-it('refuses a change only the person may approve when a schedule asks', async () => {
-  const { ctx, client } = await setup({ who: 'account' })
+it('changes nothing when another account\'s schedule asks, and prepares nothing either', async () => {
+  for (const role of ['admin', 'lead', 'member'] as const) {
+    const { ctx, client, ask } = await setup({ who: 'account', role })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+    expect(outcome).toContain('refused')
+    expect(outcome).toContain('只有主人账号的定时任务')
+    expect(client.prepare).not.toHaveBeenCalled()
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
+})
+
+it('sends no change when the console refuses a stale version, and says to read it again', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.prepare.mockRejectedValueOnce(new MuseConsoleError('conflict'))
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('failed')
+  expect(outcome).toContain('conflict')
+  expect(outcome).toContain('重新读一遍')
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
+it('refuses a change only the person may approve when the owner\'s schedule asks', async () => {
+  const { ctx, client } = await setup({ who: 'account', role: 'owner' })
   client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',
     card: '把额度调到 ¥2,000', expiresInMs: 600_000, ownerOnly: true } as never)
   const outcome = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person' }))

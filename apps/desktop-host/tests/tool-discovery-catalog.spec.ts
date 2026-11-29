@@ -107,6 +107,18 @@ it.each([
   expect(catalogIndex.search(query, 1)[0]?.name).toBe(expected)
 })
 
+it.each(['剧变预算', '项目总预算', '项目额度', '剩余额度'])(
+  'recalls jubian_budget for the Chinese budget query %s', (query) => {
+    expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name)).toContain('jubian_budget')
+  })
+
+it('describes jubian_budget as the project total budget so a search can name it', () => {
+  const budget = catalog.flatMap(entry => entry.schemas).find(schema => schema.name === 'jubian_budget')
+  expect(budget?.description).toContain('剧变')
+  expect(budget?.description).toContain('项目总预算')
+  expect(config.keywords?.jubian_budget).toEqual(expect.arrayContaining(['剧变预算', '项目额度', '剩余额度']))
+})
+
 it('keeps native delivery, project and memory tools deferred while giving each a capability', () => {
   for (const name of ['drama_draft_dir', 'drama_project', 'jianying_draft', 'screenplay_export_docx',
     'load_workspace_dependencies', 'manuscript_revision', 'source_recover', 'skill_catalog']) {

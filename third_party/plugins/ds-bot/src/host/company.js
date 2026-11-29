@@ -70,29 +70,84 @@ export function askedBy(messages, accepts) {
 // Whether the turn answers messages the owner typed in Muse.
 export const askedInMuse = messages => askedBy(messages, typedInMuse)
 
-// What a message inside this account looks like: this Muse's own page, this account's Bots, and a schedule.
-const insideAccount = source => source?.kind === 'user' || source?.kind === SOURCE_KIND || source?.kind === 'schedule' || source?.kind === REPLY_KIND
+// A chat app's relay through DS Bot's own connections (`im:<platform>:<id>`).
+const relayed = source => viaOf(source) !== undefined
+
+// A message another app put into this Session with an id of its own (dsh-im's `feishu-…`, `office-…` and the like). A
+// Muse prompt is a bare UUID and a data station's notice starts with `station:`; neither is a chat app.
+const otherApp = source => typeof source?.rpcId === 'string' && !typedInMuse(source) && !relayed(source)
+  && !source.rpcId.startsWith('station:')
+
+// A data station's notice: nobody asks anything with it, and it carries no permission of its own. A turn holding one may
+// read what this account may read and never change anything.
+const notice = source => source?.kind === 'user' && typeof source?.rpcId === 'string' && source.rpcId.startsWith('station:')
+
+// The chat a Bot message came from when it is not this account's own: a Bot relaying what a chat app said, or one whose
+// own chat a chat app reaches. A message naming no sender Bot is judged the same way, because nothing says where it came
+// from. `undefined` means the sending chat is this account's own.
+const botChat = (rt, source) => {
+  const sender = source?.senderSessionId
+  if (typeof sender !== 'string') return 'unnamed'
+  if (rt.imSharesChat?.(sender) === true || rt.imOriginOf?.(sender) !== undefined) return 'chat'
+  return undefined
+}
+
+// What a message has to be for a change to happen on its own: a schedule, or a Bot of this account whose chat stays in
+// this account.
+const insideAccount = (rt, source) => source?.kind === 'schedule'
+  || (source?.kind === SOURCE_KIND && botChat(rt, source) === undefined)
 
 /**
  * Which turn this is, for tools whose answer depends on who asked.
  *
  * `owner`: the person typed it here in Muse. `account`: this account's own Bots and schedules, which stay inside the
- * account. `chat`: a chat app's turn — the owner's own chats, or a Bot whose chat a group reaches — which may read what
- * the account may read but never change anything, because someone other than the owner is on the other end. `elsewhere`:
- * another person using this Muse, or a turn no message asked for. A turn answering a question card is decided by the
- * message that asked it.
+ * account. `chat`: a chat app's turn — DS Bot's own connections, another app's messages in this Session, a data station's
+ * notice, or a Bot whose chat a chat app reaches — which may read what the account may read but never change anything,
+ * because someone other than the owner is on the other end. `elsewhere`: another person using this Muse, a message from
+ * no one this Muse can name, or a turn no message asked for. A turn answering a question card is decided by the message
+ * that asked it.
+ *
+ * Every asking message in the turn decides: one that came from elsewhere makes the whole turn `elsewhere`, one from a
+ * chat app makes it `chat`, however the others arrived.
  * @param {object} rt The Bot runtime.
  * @param {object} exec The running tool call.
  * @returns {'owner'|'account'|'chat'|'elsewhere'} Who this turn belongs to.
  */
 export function whoAsked(rt, exec) {
   const sessionId = exec.agent?.id
-  const shared = sessionId !== undefined && rt.imSharesChat?.(sessionId) === true
+  const shared = sessionId !== undefined && (rt.imSharesChat?.(sessionId) === true || rt.imOriginOf?.(sessionId) !== undefined)
   const messages = exec.agent?.session?.deriveMessages?.() ?? []
   if (!shared && askedBy(messages, typedInMuse)) return 'owner'
-  // A chat app's message carries the prefix of where it came from; the owner's own chat in Muse does not.
-  if (shared || messages.some(message => message?.role === 'user' && viaOf(message.source) !== undefined)) return 'chat'
-  return askedBy(messages, insideAccount) ? 'account' : 'elsewhere'
+  const sources = asking(messages)
+  // Another person using this Muse, a message from no one this Muse can name, and a Bot message with no sender: none of
+  // them may read or change anything, so they are decided first.
+  if (sources.some(source => isElsewhere(source) || source?.kind === SOURCE_KIND && botChat(rt, source) === 'unnamed')) {
+    return 'elsewhere'
+  }
+  // A chat app, whatever route it came by: DS Bot's own connection, another app's message, a data station's notice, or a
+  // Bot whose chat it reaches.
+  if (shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
+    || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
+  return askedBy(messages, source => insideAccount(rt, source)) ? 'account' : 'elsewhere'
+}
+
+// A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not
+// one of them: it only makes the turn read-only, like a chat app's.
+const isElsewhere = source => source?.principal !== undefined
+  || source?.kind === 'user' && !typedInMuse(source) && !relayed(source) && !otherApp(source) && !notice(source)
+
+// The messages of this turn that ask (the same ones `askedBy` weighs): everything from the last answer that made no tool
+// call, except the answers to question cards, which belong to the message before them.
+function asking(messages) {
+  let start = 0
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (endsTurn(messages[index])) {
+      start = index + 1
+      break
+    }
+  }
+  return messages.slice(start).filter(message => message?.role === 'user' && ASKING.has(message.source?.kind)
+    && message.source.kind !== REPLY_KIND).map(message => message.source)
 }
 
 // A name that fits nobody or more than one, or a range the view does not cover.

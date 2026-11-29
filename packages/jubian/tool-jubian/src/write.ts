@@ -25,16 +25,17 @@ export interface CostEstimate {
 /**
  * Validate an optional caller-supplied estimate before reserving money.
  * @param input - Declared CNY amount and the pricing or comparable-cost basis.
- * @returns The positive reservation, or undefined when both fields were omitted.
+ * @returns The positive reservation with its stated basis, or undefined when both fields were omitted.
  * @throws {JubianError} `INVALID_ARGUMENT` for an incomplete or nonpositive estimate.
  */
-export function estimatedCostReservation(input: CostEstimate): { amount: string; unit: string } | undefined {
+export function estimatedCostReservation(input: CostEstimate):
+{ amount: string; unit: string; estimateBasis: string } | undefined {
   if (input.estimated_cost_cny === undefined && input.estimate_basis === undefined) return undefined
   const amount = centsOf(input.estimated_cost_cny)
   if (amount === null || amount <= 0 || !input.estimate_basis?.trim()) {
     throw new JubianError('INVALID_ARGUMENT', 'estimated_cost_cny requires a positive CNY amount and estimate_basis from current pricing or comparable actual cost')
   }
-  return { amount: (amount / 100).toFixed(2), unit: 'CNY' }
+  return { amount: (amount / 100).toFixed(2), unit: 'CNY', estimateBasis: input.estimate_basis.trim() }
 }
 
 /** Local reservation evidence; provider billing is not observed by this receipt. */
@@ -46,6 +47,10 @@ export interface WriteBudgetReceipt {
     /** Missing historical quote data remains unavailable for a paid method. */
     reservation: { status: 'recorded'; amount: string; unit: string; basis: 'quote_or_estimate' }
       | { status: 'not_required' | 'unavailable' }
+    /** True when the recorded amount came from an estimate rather than a catalogue quote. */
+    estimated?: true
+    /** The caller's stated pricing basis when that estimate funded this reservation. */
+    estimate_basis?: string
     provider_billing: 'not_observed'
   }
   /** Original pre-submission totals, absent on replay or when no project cap was checked. */
@@ -74,13 +79,18 @@ export interface WriteOutcome {
 
 /** Keep one submission's recorded estimate separate from the project's local totals. */
 function budgetReceipt(method: JubianLedgerMethod, amount: string | null, unit: string | null,
-  approved?: BudgetDecision): WriteBudgetReceipt {
+  approved?: BudgetDecision, estimateBasis?: string): WriteBudgetReceipt {
   const reservation: WriteBudgetReceipt['this_submission']['reservation'] = !SPENDING_METHODS.has(method)
     ? { status: 'not_required' }
     : amount === null || unit === null ? { status: 'unavailable' }
       : { status: 'recorded', amount, unit, basis: 'quote_or_estimate' }
+  // The budget decision marks its own operator estimate; a caller estimate reaches
+  // this receipt as a quote, so its stated basis is the evidence it is an estimate.
+  const estimated = approved?.estimated === true || estimateBasis !== undefined
   return { status: approved?.status ?? 'not_rechecked', reason: approved?.reason ?? '',
-    this_submission: { reservation, provider_billing: 'not_observed' },
+    this_submission: { reservation, provider_billing: 'not_observed',
+      ...(estimated ? { estimated: true as const } : {}),
+      ...(estimated && estimateBasis !== undefined ? { estimate_basis: estimateBasis } : {}) },
     project_accounting: approved?.limitCents === undefined || approved.chargedUnit === undefined ? null : {
       scope: 'project_before_submission', basis: 'local_reservations', unit: approved.chargedUnit,
       accepted_reservations_cents: approved.settledCents, pending_reservations_cents: approved.reservedCents,
@@ -91,10 +101,12 @@ function budgetReceipt(method: JubianLedgerMethod, amount: string | null, unit: 
  * Project a completed budget check into submission reservation evidence without another read.
  * @param method - Ledger method whose reservation requirement the check evaluated.
  * @param decision - Actual authorization decision and original pre-submission accounting.
+ * @param estimateBasis - Caller's pricing basis when the decision used an estimate; omitted otherwise.
  * @returns This submission's quote or estimate, separate from project totals and provider billing.
  */
-export function checkedWriteBudget(method: JubianLedgerMethod, decision: BudgetDecision): WriteBudgetReceipt {
-  return budgetReceipt(method, decision.chargedAmount ?? null, decision.chargedUnit ?? null, decision)
+export function checkedWriteBudget(method: JubianLedgerMethod, decision: BudgetDecision,
+  estimateBasis?: string): WriteBudgetReceipt {
+  return budgetReceipt(method, decision.chargedAmount ?? null, decision.chargedUnit ?? null, decision, estimateBasis)
 }
 
 /**
@@ -320,6 +332,10 @@ export async function writeUnderLedger(
   quote?: () => {
     amount?: string
     unit?: string
+    /** Why this call has no amount, reported with a no-quote budget refusal. */
+    reason?: string
+    /** Caller's pricing basis when the amount is an estimate rather than a catalogue quote. */
+    estimateBasis?: string
     scriptId?: number
     standardId?: number
     observedAt?: string
@@ -401,7 +417,7 @@ export async function writeUnderLedger(
   }
   // A fresh beginChecked result has completed its authorization callback; replay skips it.
   const approved = budget as Awaited<ReturnType<typeof checkBudget>>
-  const budgetSummary = checkedWriteBudget(method, approved)
+  const budgetSummary = checkedWriteBudget(method, approved, quoted?.estimateBasis)
   try {
     const response = await send(payload)
     const code = response.transport.application_code

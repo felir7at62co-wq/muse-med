@@ -236,7 +236,10 @@ describe('checkBudget', () => {
     const decision = await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '3.50', unit: 'CNY' }, count: 3, authorizationPath })
     expect(decision.status).toBe('refused')
-    expect(decision.reason).toContain('授权上限')
+    expect(decision.reason).toContain('授权上限 10.00')
+    expect(decision.reason).toContain('每笔 3.50 CNY、共 3 笔')
+    expect(decision.reason).toContain('本次合计 10.50')
+    expect(decision.reason).toContain('加上本次后的合计 10.50')
     expect(await ledger.records()).toEqual([])
   })
 
@@ -297,7 +300,11 @@ describe('checkBudget', () => {
     const decision = await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '1.00', unit: 'CNY' }, authorizationPath })
     expect(decision.status).toBe('refused')
-    expect(decision.reason).toContain('授权上限')
+    expect(decision.reason).toContain('授权上限 10.00')
+    expect(decision.reason).toContain('已结算 9.50')
+    expect(decision.reason).toContain('在途已占 0.00')
+    expect(decision.reason).toContain('本次合计 1.00')
+    expect(decision.reason).toContain('加上本次后的合计 10.50')
   })
 
   it('refuses a paid call carrying no quote instead of counting it as zero', async () => {
@@ -305,6 +312,15 @@ describe('checkBudget', () => {
     const decision = await checkBudget({ ledger, method: 'erase_subtitle', scriptId: 2708, authorizationPath })
     expect(decision.status).toBe('refused')
     expect(decision.reason).toContain('没有报价')
+  })
+
+  it('reports the caller-authored reason a paid call could not quote itself', async () => {
+    const { ledger, authorizationPath } = await fixture(AUTHORIZED)
+    const decision = await checkBudget({ ledger, method: 'video_upscale', scriptId: 2708,
+      quote: { reason: 'coefficient_unreadable' }, authorizationPath })
+    expect(decision.status).toBe('refused')
+    expect(decision.reason).toContain('报价缺失原因：coefficient_unreadable')
+    expect(decision.reason).toContain('不把未知费用当作零')
   })
 
   it.each(['accepted', 'unknown', 'none'] as const)('refuses an unquoted paid record with outcome %s', async (settle) => {

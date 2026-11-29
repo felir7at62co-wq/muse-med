@@ -468,6 +468,21 @@ describe('normalizeSessionLog', () => {
     expect(out).not.toContain('/private{{cwd}}')
   })
 
+  it('scrubs a cwd recorded with the macOS /private prefix when a tool reports the unprefixed path', () => {
+    const cwd = '/private/var/folders/2g/snapshot/T/acp-snap-cwd-abc123'
+    const ev = JSON.stringify({
+      type: 'tool/result', seq: 2, time: 5,
+      data: {
+        content: [{
+          type: 'text',
+          text: '{"authorization_path":"/var/folders/2g/snapshot/T/acp-snap-cwd-abc123/.dsh/jubian/ledger/authorization.json"}',
+        }],
+      },
+    })
+    const out = normalizeSessionLog(`${header({ cwd })}\n${ev}\n`, { ...ctx, cwd })
+    expect(out).toContain('{{cwd}}/.dsh/jubian/ledger/authorization.json')
+  })
+
   it('scrubs fixed snapshot spill paths', () => {
     const ev = JSON.stringify({
       type: 'tool/result', seq: 2, time: 5,

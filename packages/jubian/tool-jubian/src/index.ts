@@ -73,7 +73,7 @@ import type {
   CharacterReferenceQaGenerationRequest,
   CharacterReferenceQaUploadRequest,
 } from './character-reference-qa-bridge.ts'
-import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
+import { resolveLeaseWait, resolveWatchConfig, watchArgs, watchJob, withLeaseWait } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
@@ -151,6 +151,13 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /**
+   * How long a paid submission waits for a workspace lease another holder keeps
+   * before failing, in milliseconds; integer 0..600000, default 60000, `0` disables the wait.
+   */
+  leaseWaitMs?: number
+  /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
+  leasePollMs?: number
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -241,8 +248,8 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本包预计费用（人民币十进制字符串）。由 Agent 按项目所选模型的实时目录价格、包时长/用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
-  estimate_basis: { type: 'string', description: '本包估价依据：模型/平台、价格单位、时长/用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
+  estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
 } as const
 
 const ARGS = {
@@ -691,6 +698,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     throw new Error('documentUploadTimeoutMs must be a positive integer within 1..2147483647')
   }
   const watchConfig = resolveWatchConfig(config)
+  const leaseWait = resolveLeaseWait(config)
   const projectShare = {
     pageSize: config.projectSharePageSize ?? defaultProjectInventoryLimits.pageSize,
     pageLimit: config.projectSharePageLimit ?? defaultProjectInventoryLimits.pageLimit,
@@ -786,7 +794,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.plugin(JubianBudgets, { ledger })
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
-    description: 'Read a project total budget, spent/reserved amounts and exact revision; save a new total only after explicit user amount authorization. When insufficient ask_user_question with id jubian-budget-<script_id>, then reuse that answer. Writes and Settings share the actual authorization, effective immediately. No provider requests or charges.',
+    description: '读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效；不访问提供方、不产生费用。',
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'update'] },
       script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
@@ -1396,18 +1404,37 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
+        // A workspace another holder keeps is usually an automatic continuation that ends on
+        // its own, so wait for it within a bound instead of failing the first attempt. Every
+        // attempt releases what it took, so the next one starts from the same state.
+        const acquire = async (): Promise<{
+          captured: NonNullable<Awaited<ReturnType<GenerationSessionBindings['capture']>>>
+          enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        }> => {
+          const captured = await generationSessionBindings.capture(agent, exec.signal)
+          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          try {
+            dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
+            captured.lease.assertCurrent()
+            await assertNewNativeDispatchAllowed(ledger, packs)
+            captured.lease.assertCurrent()
+            const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+            return { captured, enrollment }
+          } catch (error) {
+            captured.lease.release()
+            throw error
+          }
+        }
         let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
         let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        let leaseWaitedMs = 0
         try {
-          captured = await generationSessionBindings.capture(agent, exec.signal)
-          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
-          dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
-          captured.lease.assertCurrent()
-          await assertNewNativeDispatchAllowed(ledger, packs)
-          captured.lease.assertCurrent()
-          enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+          const admitted = await withLeaseWait(acquire, leaseWait, exec.signal,
+            error => error instanceof GenerationWorkspaceBusy)
+          captured = admitted.value.captured
+          enrollment = admitted.value.enrollment
+          leaseWaitedMs = admitted.waitedMs
         } catch (error) {
-          captured?.lease.release()
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
           const original = method === 'submit_video' ? packs[0] : undefined
           if (original !== undefined) {
@@ -1418,10 +1445,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (error instanceof GenerationWatchOwnershipConflict) {
             return ownershipConflictReceipt(error, packs.map(pack => pack.key))
           }
-          throw new Error(error.message + '。本次未发出生成 PUT，也没有产生费用。'
+          throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
             + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
         }
+        if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {
           captured.lease.assertCurrent()
           const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
@@ -1432,7 +1460,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
-          const result = { ...report, generation_watch_id: enrollment.id }
+          const result = { ...report, generation_watch_id: enrollment.id,
+            ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}) }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,
               submission: method === 'submit_video_batch'
@@ -1481,6 +1510,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '全部提交返回后再并发回读图像；慢轮询不会占用提交槽。每项独立 idempotency_key、预算占用与账本记录；'
       + '返回顺序与 items 一致；每项 status=returned 只表示调用返回，是否拿到图仍看 asset_status=active/generated；generated 仍须审图后确认出演。'
       + '逐项给出 outcome、回读状态和错误。任何一项超时或结果未知都先按原 key 对账，不能换 key 重投。'
+      + '返回的 quote 是提交前快照：逐项目录单价与单位、计划数量、可预留金额（目录没有按张价格时为 unknown，不是 0）、'
+      + '批次合计，以及项目额度上限与剩余；报价计算不发送付费请求。'
+      + '目录行没有按张价格时，image_generate 与 image_generate_batch 可用 estimated_cost_cny + estimate_basis 作为预留，回执标明这是估价及依据；有按张价格时忽略估价。'
       + '账户目录里 gpt-image-2 可能有多行（不同平台、不同单价）；'
       + '插件不替你挑平台：没有锁定行而目录多于一行时，请求体构造阶段就会报错并列出全部候选行'
       + '（platformId、standardId、单价）。省略本次模型时沿用设置或部署配置；本次模型、通道和规格可显式提供。'
@@ -1522,6 +1554,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       model_id: ARGS.model_id,
       platform_id: { type: 'string', description: 'upscale 可选：task_type=20 实时目录中的精确 platformId。' },
       resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
+      ...VIDEO_ESTIMATE_ARGS,
       idempotency_key: ARGS.idempotency_key,
     },
     output: VIDEO_OUTPUT,

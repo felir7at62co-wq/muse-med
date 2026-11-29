@@ -208,7 +208,15 @@ export async function checkBudget(input: {
   readonly ledger: JubianLedger
   readonly method: JubianLedgerMethod
   readonly scriptId?: number | undefined
-  readonly quote?: { amount?: string | undefined; unit?: string | undefined } | undefined
+  readonly quote?: {
+    readonly amount?: string | undefined
+    readonly unit?: string | undefined
+    /**
+     * Short caller-authored code naming why this call has no amount, such as
+     * `price_missing`. Never provider text; it is reported with the refusal.
+     */
+    readonly reason?: string | undefined
+  } | undefined
   /** Tool-owned evidence from one exact live zero-priced Fire subtitle-erasure catalogue row. */
   readonly verifiedFreeSubtitleErase?: boolean | undefined
   /** Identically priced requests reserved together before any is sent. */
@@ -286,6 +294,7 @@ export async function checkBudget(input: {
   if (chargeCents === null) {
     return { status: 'refused', ...base,
       reason: `这次 ${input.method} 没有报价，无法证明它落在 ${(limitCents / 100).toFixed(2)} ${entry.unit} 之内。`
+        + (input.quote?.reason === undefined ? '' : `报价缺失原因：${input.quote.reason}。`)
         + (input.method === 'image_generate'
           ? '生图需要按张人民币价格或已授权的单次估算。目录中的用量费率须换算为本次金额。'
           : input.method === 'storyboard_native_submit'
@@ -303,9 +312,11 @@ export async function checkBudget(input: {
   if (!Number.isSafeInteger(aggregate) || !Number.isSafeInteger(total) || total > limitCents) {
     const from = quoteCents === null ? '按授权文件里的估算' : '按报价'
     return { status: 'refused', ...base,
-      reason: `本次${from}每笔 ${(chargeCents / 100).toFixed(2)} ${entry.unit}、共 ${count} 笔，`
-        + `而已结算 ${(summary.settled / 100).toFixed(2)}、在途 ${(summary.reserved / 100).toFixed(2)}，`
-        + `合计将超过项目 ${String(scriptId)} 的授权上限 ${(limitCents / 100).toFixed(2)} ${entry.unit}。`
+      reason: `项目 ${String(scriptId)} 的授权上限 ${(limitCents / 100).toFixed(2)} ${entry.unit}；`
+        + `已结算 ${(summary.settled / 100).toFixed(2)}、在途已占 ${(summary.reserved / 100).toFixed(2)}；`
+        + `本次${from}每笔 ${(chargeCents / 100).toFixed(2)} ${entry.unit}、共 ${count} 笔，`
+        + `本次合计 ${(aggregate / 100).toFixed(2)} ${entry.unit}；`
+        + `加上本次后的合计 ${(total / 100).toFixed(2)} ${entry.unit}，已超过上限。`
         + '额度不足时用 ask_user_question 确认新的项目总额度；用户已明确金额时，使用 jubian_budget 更新并回读，不修改配置文件或重复询问。' }
   }
   return { status: 'authorized', ...base, reason: '',

@@ -335,6 +335,32 @@ it('refuses a folder for ffmpeg that lies in the system temp folder, where the B
   expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在.*临时目录.*里/u)
 })
 
+it.skipIf(process.platform !== 'darwin')('refuses a folder for ffmpeg under /tmp, reached through the /private/tmp link macOS keeps there', async () => {
+  const { root } = await workspace()
+  // `/tmp` is a link to `/private/tmp`, and the staging folder is compared by its real path: the literal `/tmp` would never match.
+  const stagingDirectory = await mkdtemp('/tmp/muse-cut-staging-')
+  try {
+    const { routes } = await mounted({ stagingDirectory }, root)
+    const answer = await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+    expect(answer.status).toBe(403)
+    expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在\/tmp里/u)
+  } finally { await rm(stagingDirectory, { recursive: true, force: true }) }
+})
+
+it('says once why it cannot check the deployment\'s extra writable folders, rather than pass them off as none', () => {
+  const told: string[] = []
+  const reader = (policy?: { readonly additionalWritableRoots: readonly string[] }) =>
+    MuseCut.extraWritableRootsReader(() => policy, (message) => { told.push(message) })
+  const missing = reader()
+  expect(missing()).toEqual([])
+  expect(missing()).toEqual([])
+  expect(told).toHaveLength(1)
+  expect(told[0]).toMatch(/sandbox policy service is absent/u)
+  expect(told[0]).toMatch(/stagingDirectory/u)
+  expect(reader({ additionalWritableRoots: ['/extra'] })()).toEqual(['/extra'])
+  expect(told).toHaveLength(1)
+})
+
 it('refuses a folder for ffmpeg that lies in a folder the deployment lets every session write', async () => {
   const { root } = await workspace()
   await mkdir(stagingRoot, { recursive: true })

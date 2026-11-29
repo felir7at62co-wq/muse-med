@@ -236,14 +236,18 @@ describe('live upscale pricing without operator estimates', () => {
   })
 
   it.each([
-    { label: 'missing price', row: { ...SEED_ROW, unitPrice: undefined } },
-    { label: 'missing unit', row: { ...SEED_ROW, unit: undefined } },
-    { label: 'unknown unit', row: { ...SEED_ROW, unit: 'credits' } },
-    { label: 'per-second unit', row: { ...SEED_ROW, unit: '元/秒' } },
-    { label: 'per-minute coefficient without a standard coefficient', row: { ...SEED_ROW, unit: '元/分钟(1系数)' } },
-  ])('refuses $label without an operator estimate or paid submission', async ({ row }) => {
+    { label: 'missing price', row: { ...SEED_ROW, unitPrice: undefined }, reason: 'price_missing' },
+    { label: 'missing unit', row: { ...SEED_ROW, unit: undefined }, reason: 'unit_unsupported' },
+    { label: 'unknown unit', row: { ...SEED_ROW, unit: 'credits' }, reason: 'unit_unsupported' },
+    { label: 'per-second unit', row: { ...SEED_ROW, unit: '元/秒' }, reason: 'unit_unsupported' },
+    { label: 'per-minute coefficient without a standard coefficient',
+      row: { ...SEED_ROW, unit: '元/分钟(1系数)' }, reason: 'coefficient_unreadable' },
+  ])('refuses $label without an operator estimate or paid submission', async ({ row, reason }) => {
     const { client, ledger, paidCalls } = await fixture({ catalogue: [row] })
-    await expect(videoMethod(client, ledger, SEED_ARGS)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    const request = videoMethod(client, ledger, SEED_ARGS)
+    await expect(request).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED',
+      detail: expect.stringContaining(`报价缺失原因：${reason}`) })
+    await expect(request).rejects.toThrow('不把未知费用当作零')
     expect(paidCalls()).toEqual([])
     expect(await ledger.records()).toEqual([])
   })
@@ -411,9 +415,9 @@ describe('MediaKit generative upscale pricing', () => {
     const selected = { modelId: GENERATIVE_MODEL_ID, platformId: GENERATIVE_ROW.platformId,
       standardId: GENERATIVE_ROW.id, videoStandardId: GENERATIVE_1080P.id }
     const shared = [{ ...GENERATIVE_720P, id: GENERATIVE_1080P.id }, GENERATIVE_1080P]
-    expect(readUpscaleQuote([{ ...GENERATIVE_ROW, videoStandards: shared }], selected, 13.5)).toEqual({})
+    expect(readUpscaleQuote([{ ...GENERATIVE_ROW, videoStandards: shared }], selected, 13.5)).toEqual({ reason: 'coefficient_unreadable' })
     const mismatched = [{ ...GENERATIVE_1080P, modelId: 'other-model' }]
-    expect(readUpscaleQuote([{ ...GENERATIVE_ROW, videoStandards: mismatched }], selected, 13.5)).toEqual({})
+    expect(readUpscaleQuote([{ ...GENERATIVE_ROW, videoStandards: mismatched }], selected, 13.5)).toEqual({ reason: 'coefficient_unreadable' })
   })
 
   it('refuses a legacy zero-width coefficient on the generative pricing route', async () => {
@@ -442,7 +446,19 @@ describe('selected upscale quote validation', () => {
   })
 
   it.each([undefined, null])('leaves missing price %j to the existing operator-estimate policy', (price) => {
-    expect(readUpscaleQuote([{ ...SEED_ROW, unitPrice: price }], SELECTED, 13.5)).toEqual({})
+    expect(readUpscaleQuote([{ ...SEED_ROW, unitPrice: price }], SELECTED, 13.5)).toEqual({ reason: 'price_missing' })
+  })
+
+  it.each([
+    { label: 'a missing price', quote: () => readUpscaleQuote([{ ...SEED_ROW, unitPrice: undefined }], SELECTED, 13.5),
+      reason: 'price_missing' },
+    { label: 'an unsupported unit', quote: () => readUpscaleQuote([{ ...SEED_ROW, unit: '元/秒' }], SELECTED, 13.5),
+      reason: 'unit_unsupported' },
+    { label: 'an unreadable coefficient',
+      quote: () => readUpscaleQuote([{ ...MEDIAKIT_ROW, videoStandards: [] }], MEDIAKIT_1080P, 13.5),
+      reason: 'coefficient_unreadable' },
+  ])('names $reason for $label', ({ quote, reason }) => {
+    expect(quote()).toEqual({ reason })
   })
 
   it.each(['1', 'NaN', Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, 0, {}, [], true])
@@ -488,7 +504,7 @@ describe('selected upscale quote validation', () => {
     { label: 'a height without the zero width', standards: [{ id: 165, height: 4 }] },
     { label: 'pixel dimensions', standards: [{ id: 165, height: 1920, width: 1080 }] },
   ])('leaves $label to the existing operator-estimate policy', ({ standards }) => {
-    expect(readUpscaleQuote([{ ...MEDIAKIT_ROW, videoStandards: standards }], MEDIAKIT_1080P, 13.5)).toEqual({})
+    expect(readUpscaleQuote([{ ...MEDIAKIT_ROW, videoStandards: standards }], MEDIAKIT_1080P, 13.5)).toEqual({ reason: 'coefficient_unreadable' })
   })
 
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('rejects unusable duration %s for a per-minute price', (duration) => {

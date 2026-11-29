@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import type { JubianRequest, JubianResponse } from '@deepseek-ai/dsh-jubian'
-import { observe, watchJob, resolveWatchConfig, watchArgs } from '../src/watch.ts'
+import { observe, watchJob, resolveLeaseWait, resolveWatchConfig, watchArgs, withLeaseWait } from '../src/watch.ts'
 import type { WatchArgs } from '../src/watch.ts'
 
 const args = { task_id: 42, stage: 'upscale' as const }
@@ -89,6 +89,72 @@ describe('jubian watcher', () => {
       expect(() => resolveWatchConfig({ watchPollIntervalMs: value })).toThrow('watchPollIntervalMs')
     }
     expect(() => resolveWatchConfig({ watchTimeoutMs: 86400001 })).toThrow('watchTimeoutMs')
+  })
+
+  it('resolves the bounded lease wait and rejects unusable settings', () => {
+    expect(resolveLeaseWait({})).toEqual({ leaseWaitMs: 60000, leasePollMs: 2000 })
+    expect(resolveLeaseWait({ leaseWaitMs: 0 })).toEqual({ leaseWaitMs: 0, leasePollMs: 2000 })
+    for (const value of [-1, 1.5, Infinity, 600001]) {
+      expect(() => resolveLeaseWait({ leaseWaitMs: value })).toThrow('leaseWaitMs')
+    }
+    for (const value of [0, 99, 60001]) {
+      expect(() => resolveLeaseWait({ leasePollMs: value })).toThrow('leasePollMs')
+    }
+  })
+
+  it('retries only a busy workspace, within the bound, and reports how long it waited', async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    const busy = () => new Error('workspace Session already has an active continuation')
+    const attempt = async (): Promise<string> => {
+      attempts += 1
+      if (attempts < 3) throw busy()
+      return 'submitted'
+    }
+    const pending = withLeaseWait(attempt, { leaseWaitMs: 60000, leasePollMs: 2000 },
+      new AbortController().signal, error => (error as Error).message.includes('active continuation'))
+    await vi.advanceTimersByTimeAsync(4000)
+    await expect(pending).resolves.toEqual({ value: 'submitted', waitedMs: 4000 })
+    expect(attempts).toBe(3)
+
+    // Time spent inside an attempt is dispatch time, not time spent waiting on the workspace.
+    const immediate = withLeaseWait(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      return 'submitted'
+    }, { leaseWaitMs: 60000, leasePollMs: 2000 }, new AbortController().signal, () => false)
+    await vi.advanceTimersByTimeAsync(1500)
+    await expect(immediate).resolves.toEqual({ value: 'submitted', waitedMs: 0 })
+
+    // Anything that is not a busy workspace fails on the first attempt without waiting.
+    let other = 0
+    await expect(withLeaseWait(async () => { other += 1; throw new Error('unrelated') },
+      { leaseWaitMs: 60000, leasePollMs: 2000 }, new AbortController().signal, () => false))
+      .rejects.toThrow('unrelated')
+    expect(other).toBe(1)
+
+    // The bound is real: a workspace that never frees stops the wait at the configured limit.
+    let held = 0
+    const exhausted = withLeaseWait(async () => { held += 1; throw busy() },
+      { leaseWaitMs: 5000, leasePollMs: 2000 }, new AbortController().signal,
+      error => (error as Error).message.includes('active continuation'))
+    const failure = exhausted.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(5000)
+    await expect(failure).resolves.toBeInstanceOf(Error)
+    expect(held).toBe(3)
+    vi.useRealTimers()
+  })
+
+  it('stops waiting as soon as the caller cancels', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const waiting = withLeaseWait(async () => { throw new Error('workspace Session already has an active continuation') },
+      { leaseWaitMs: 60000, leasePollMs: 2000 }, controller.signal,
+      error => (error as Error).message.includes('active continuation'))
+    const failure = waiting.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(2000)
+    controller.abort(new Error('caller cancelled'))
+    await expect(failure).resolves.toBeInstanceOf(Error)
+    vi.useRealTimers()
   })
 
   it('waits for the operation and every matching-stage child, then returns review guidance', async () => {

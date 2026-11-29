@@ -61,7 +61,10 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
-  attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}]};
+  attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}],
+  history:[{at:new Date(now).toISOString(),by:'c',status:'new',reply:''},
+   {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
+   {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -167,6 +170,11 @@ test('feedback lists escape text and offer the change form only to managers',asy
   assert.ok(member.includes('<p class="note">附件 1 个</p>'), 'a diagnostic log is listed as an attachment');
   const admin=await (await app.get('adm','/console/feedback')).text();
   assert.match(admin,/method="post"/);
+  // The handling record names each step; only the one made through Muse says so, and a name is escaped like the rest.
+  assert.match(member,/处理记录/);
+  assert.match(member,/&lt;管理员&gt; · 计划做 · 经 Muse/);
+  assert.match(member,/管理员 · 归档<\/li>/);
+  assert.equal(member.match(/经 Muse/g)?.length,1);
  }finally{await app.close();}
 });
 

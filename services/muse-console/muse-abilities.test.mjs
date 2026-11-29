@@ -17,11 +17,13 @@ import {createPrices} from './prices.mjs';
 import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {exportGenerations} from './generations.mjs';
+import {handIn} from './scripts.mjs';
+import {answers} from './answers.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
-import {abilitiesFor,shown,failureOf,STATUS,ROUTES,PLANNED_ABILITIES} from './muse-abilities.mjs';
+import {abilitiesFor,shown,failureOf,STATUS,ROUTES,ROUTE_PATTERNS,PLANNED_ABILITIES} from './muse-abilities.mjs';
 import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -62,7 +64,10 @@ function inboxStub(){
   }
   res.writeHead(404,{'content-type':'application/json'});res.end('{}');
  });
- return {server,calls,reset(){record=entry();},get record(){return record;}};
+ return {server,calls,reset(){record=entry();},
+  /** Put the entry in the state a test starts from. @param {object} next The entry. @returns {void} */
+  set(next){record=next;},
+  get record(){return record;}};
 }
 
 async function serve(stub){
@@ -177,6 +182,34 @@ test('a member may look but not change, and an administrator is still required b
  } finally{await app.close();stub.server.close();}
 });
 
+test('a change read at an older version is refused instead of overwriting what is there now',async()=>{
+ const stub=inboxStub();await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  // The entry is at revision 4; the caller decided on revision 3 and asks in that light.
+  stub.set({...entry(),revision:4});
+  const writes=()=>stub.calls.filter(call=>call.method!=='GET').length;
+  const stale=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,revision:3,status:'resolved',reply:'照旧结论'}});
+  assert.equal(stale.status,409);
+  assert.equal(stale.value.error,'conflict');
+  assert.equal(writes(),0);
+  // The same change read at the current version is planned, and the gate itself is still the gateway's revision check.
+  const fresh=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.handle',
+   id:entry().id,revision:4,status:'resolved',reply:'照旧结论'}});
+  assert.equal(fresh.status,200);
+  assert.equal(fresh.value.state,'prepared');
+  // Archive and restore read the version the same way.
+  const archive=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.archive',
+   id:entry().id,revision:3,archived:true}});
+  assert.equal(archive.status,409);
+  const done=await app.call('tok-own','muse/prepare',{method:'POST',body:{ability:'feedback.archive',
+   id:entry().id,revision:4,archived:true}});
+  assert.equal(done.status,200);
+  assert.match(done.value.card,/归档意见：导出太慢/);
+ } finally{await app.close();stub.server.close();}
+});
+
 test('archiving after a handle is one card and two marked writes',async()=>{
  const stub=inboxStub();await gatewayOf(stub);
  const app=await serve(stub);
@@ -229,9 +262,22 @@ test('every console route has an entry: an ability, or a stated reason Muse cann
  assert.deepEqual(blank,[],`这些路由什么都没写：${blank.join(', ')}`);
 });
 
+test('every pattern route has an entry too, copied from server.mjs as written',async()=>{
+ const written=[...readFileSync(new URL('./server.mjs',import.meta.url),'utf8').matchAll(/\/(\^[^\n]*?\$)\/\.exec\(path\)/gu)].map(match=>match[1]);
+ const declared=ROUTE_PATTERNS.map(entry=>entry.pattern.source);
+ const missing=written.filter(source=>!declared.includes(source));
+ assert.deepEqual(missing,[],`管理台多了这些按模式匹配的路由，在 muse-abilities.mjs 的 ROUTE_PATTERNS 里照抄一行：${missing.join(', ')}`);
+ const stale=declared.filter(source=>!written.includes(source));
+ assert.deepEqual(stale,[],`ROUTE_PATTERNS 里有 server.mjs 已经没有的模式：${stale.join(', ')}`);
+ assert.ok(written.length>=6,'the scan found the pattern routes');
+});
+
 test('a route that names an ability names one the table has, or one still planned',async()=>{
  const known=new Set([...allAbilities().keys(),...PLANNED_ABILITIES]);
  const unknown=[];
+ for(const entry of ROUTE_PATTERNS){
+  for(const name of entry.abilities??[entry.ability])if(!known.has(name))unknown.push(`${entry.pattern.source} → ${name}`);
+ }
  for(const [route,entry] of Object.entries(ROUTES)){
   if(entry.never!==undefined)continue;
   for(const name of entry.abilities??[entry.ability]){
@@ -254,12 +300,15 @@ async function readFixture(){
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=new DatabaseSync(join(dir,'gateway.sqlite'));
  source.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,
   project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,
-  outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+  outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER,purpose TEXT)`);
  const at=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,'
-  +'prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at)'
-  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
- for(let index=0;index<15;index++)add.run('g'+index,'u3','image','jubian','m','done','proj-a','提示','提示',null,100,'estimated',null,'[]',null,null,
-  at-index*1000,at-index*1000+500,at-index*1000+500);
+  +'prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at,purpose)'
+  +' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ // One of them is an asset picture, so the asset page of a project has one to show.
+ // An asset picture carries an output, so the asset tab has a picture in it, not only a count.
+ const assetOutputs=JSON.stringify([{ref:'go_0123456789abcdef01234567_1',kind:'image',key:'store/asset-1',mime:'image/png',bytes:10}]);
+ for(let index=0;index<15;index++)add.run('g'+index,'u3','image','jubian','m','done','proj-a','提示','提示',null,100,'estimated',null,index===0?assetOutputs:'[]',null,null,
+  at-index*1000,at-index*1000+500,at-index*1000+500,index===0?'asset':null);
  exportGenerations(source,target,{retentionMs:120*86_400_000,now:at});source.close();
  // Model requests come from their own export; fifteen for u3, so a records read has rows to page.
  const request=target.prepare('INSERT INTO requests(id,account_id,provider,model,entry,started_at,finished_at,outcome,usage_state,'
@@ -271,14 +320,14 @@ async function readFixture(){
  const store=createOrganizationStore({path:join(dir,'org.json')});
  store.update({administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
   {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
-  {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]}]},at);
+  {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]},at);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
   quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  // The context the console builds for one viewer, as answerMuse hands it to an ability.
  const contextOfViewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s1'},
   {config,prices,gateway:null,records:()=>records,state,org:store,secret:null,sources:{},now:Date.now});
- return {contextOfViewer,close(){records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {contextOfViewer,state(){return state;},close(){records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('what a member and an owner may read is decided once, by the console',async()=>{
@@ -319,6 +368,157 @@ test('a read of someone this viewer may not see is forbidden, not unexplained',a
   const failure=await list.get('usage.person').run(ctx,{person:'组长'}).then(()=>null,error=>error);
   assert.notEqual(failure,null);
   assert.equal(failureOf(failure).error,'forbidden');
+ } finally{fixture.close();}
+});
+
+// One script in the library, handed in by u3 as a transcription: a 转写 brings a drama into the library without holding it
+// (scripts.mjs), so a claim ability has something unclaimed to work on.
+function seedScript(state,{title='导出太慢',episodes=3}={}){
+ const stored=handIn(state,{body:{title,kind:'transcribe',episodes:Array.from({length:episodes},(_,index)=>({order:index+1,title:`第${index+1}集`,content:`第${index+1}集的正文`}))},
+  account:'u3',accountName:'丙',group:'一组',canEditAny:true,now:Date.now(),members:new Set(['u3'])});
+ const row=state.prepare('SELECT id,current_version FROM scripts WHERE title=? ORDER BY id DESC').get(title);
+ return {id:Number(stored.id??row.id),version:Number(row.current_version)};
+}
+
+test('a script change is planned from the drama and performed through the action\'s own rule',async()=>{
+ const fixture=await readFixture();
+ try{
+  const {id,version}=seedScript(fixture.state());
+  const claimer=fixture.contextOfViewer('u3');
+  // Nobody holds it: claiming is what the card offers, and the rule allows the person in front of it.
+  const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const plan=await script.get('scripts.claim').plan(claimer,{id});
+  assert.match(plan.card,/认领剧本：导出太慢/);
+  assert.match(plan.card,/没人认领/);
+  const claimed=await script.get('scripts.claim').commit(claimer,plan);
+  assert.equal(claimed.claim.account,'u3');
+  // A second claim is refused as a plan, before anything is written.
+  await assert.rejects(()=>script.get('scripts.claim').plan(claimer,{id}),error=>error.code==='conflict');
+  // After the claim, the claimant may change the script; someone outside the drama may not.
+  assert.equal(await script.get('scripts.finalize').plan(claimer,{id,version}).then(plan=>plan.version),version);
+  const outsider=fixture.contextOfViewer('u4');
+  await assert.rejects(()=>script.get('scripts.finalize').plan(outsider,{id,version}),error=>error.code==='forbidden');
+  await assert.rejects(()=>script.get('scripts.save').plan(outsider,{id,order:1,content:'改写',version}),error=>error.code==='forbidden');
+  // Editing plans against the version read, and refuses an older one.
+  const edit=await script.get('scripts.save').plan(claimer,{id,order:1,content:'重写的第一集',version});
+  assert.match(edit.card,/改剧本：导出太慢 第 1 集/);
+  await assert.rejects(()=>script.get('scripts.save').plan(claimer,{id,order:1,content:'x',version:version+1}),error=>error.code==='conflict');
+  const saved=await script.get('scripts.save').commit(claimer,edit);
+  assert.equal(saved.created,true);
+  // 定稿, then no direct edit until it is withdrawn.
+  const done=await script.get('scripts.finalize').commit(claimer,await script.get('scripts.finalize').plan(claimer,{id,version:saved.version}));
+  assert.equal(done.changed,true);
+  await assert.rejects(()=>script.get('scripts.save').plan(claimer,{id,order:1,content:'定稿后再改',version:saved.version}),error=>error.code==='conflict');
+  await assert.rejects(()=>script.get('scripts.unfinal').plan(claimer,{id}),error=>error.code==='forbidden');
+ } finally{fixture.close();}
+});
+
+test('a person finds the drama to claim by name, and a lead hands it on',async()=>{
+ const fixture=await readFixture();
+ try{
+  const {id}=seedScript(fixture.state(),{title:'换剧本'});
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const lead=fixture.contextOfViewer('u2');
+  // The lead may hand it to a member they lead, by name; an unknown name is refused instead of guessed.
+  const assigned=await list.get('scripts.assign').plan(lead,{id,person:'丙'});
+  assert.equal(assigned.to,'u3');
+  assert.match(assigned.card,/没人认领 → 丙/);
+  await assert.rejects(()=>list.get('scripts.assign').plan(lead,{id,person:'没有这个人'}),error=>error.code==='not_found');
+  // Only people they lead: the owner is not the lead's to give it to.
+  await assert.rejects(()=>list.get('scripts.assign').plan(lead,{id,person:'主人'}),error=>error.code==='forbidden');
+  // Archiving needs the drama to be unclaimed: once the lead claims it, archiving is refused; an untouched one is not.
+  const held=seedScript(fixture.state(),{title:'已认领'}).id;
+  await list.get('scripts.claim').commit(lead,await list.get('scripts.claim').plan(lead,{id:held}));
+  await assert.rejects(()=>list.get('scripts.shelve').plan(lead,{id:held,archive:true}),error=>error.code==='conflict');
+  const archived=await list.get('scripts.shelve').plan(lead,{id,archive:true});
+  assert.match(archived.card,/归档剧本：换剧本/);
+  // Restoring what is not archived is refused as nothing to do, until the archive has happened.
+  await assert.rejects(()=>list.get('scripts.shelve').plan(lead,{id,archive:false}),error=>error.code==='invalid');
+  await list.get('scripts.shelve').commit(lead,archived);
+  const back=await list.get('scripts.shelve').plan(lead,{id,archive:false});
+  assert.match(back.card,/现在是已归档/);
+  const restored=await list.get('scripts.shelve').commit(lead,back);
+  assert.equal(restored.changed,true);
+ } finally{fixture.close();}
+});
+
+test('a task change says what each field becomes and refuses a version someone else moved',async()=>{
+ const fixture=await readFixture();
+ try{
+  // A row is the page's for a lead (rights.create); a member plans nothing.
+  const user=fixture.contextOfViewer('u2');
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const member=fixture.contextOfViewer('u3');
+  await assert.rejects(()=>abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}})
+    .get('tasks.create').plan(member,{fields:{title:'新戏'}}),error=>error.code==='forbidden');
+  const made=await list.get('tasks.create').plan(user,{fields:{title:'新戏',episodes:12,note:'先做前六集'}});
+  assert.match(made.card,/新建任务：新戏/);
+  assert.match(made.card,/剧集：12/);
+  const row=await list.get('tasks.create').commit(user,made);
+  const task=fixture.state().prepare('SELECT id,version FROM tasks WHERE id=?').get(Number(row.id));
+  const edit=await list.get('tasks.edit').plan(user,{id:task.id,version:task.version,fields:{due:'2026-12-31',note:'往后挪一周'}});
+  assert.match(edit.card,/交付日：2026-12-31/);
+  assert.match(edit.card,/备注：往后挪一周/);
+  await assert.rejects(()=>list.get('tasks.edit').plan(user,{id:task.id,version:task.version+1,fields:{note:'x'}}),error=>error.code==='conflict');
+  const saved=await list.get('tasks.edit').commit(user,edit);
+  assert.ok(saved.version>task.version);
+  // Undo asks for the batches a log entry carries: undo the edit just made, and the note goes back.
+  const history=await answers['tasks/history']({...user,params:new URLSearchParams({task:String(task.id)})});
+  const batch=history.entries[0].batches[0];
+  assert.ok(Number.isSafeInteger(batch));
+  const undo=await list.get('tasks.undo').plan(user,{batches:[batch]});
+  assert.match(undo.card,/撤回任务表的改动：1 批/);
+  await list.get('tasks.undo').commit(user,undo);
+  assert.equal(fixture.state().prepare('SELECT note FROM tasks WHERE id=?').get(task.id).note,'先做前六集');
+ } finally{fixture.close();}
+});
+
+test('a project is read by the pages\' department rule: its maker\'s department sees it, someone outside sees nothing',async()=>{
+ const fixture=await readFixture();
+ try{
+  const list=role=>abilitiesFor({manage:false,readsScripts:true,role,sources:{}});
+  const names=async(id,role)=>(await list(role).get('projects.list').run(fixture.contextOfViewer(id),{})).projects.map(project=>project.name);
+  assert.deepEqual(await names('u3','member'),['proj-a']);
+  assert.deepEqual(await names('u2','lead'),['proj-a']);
+  assert.deepEqual(await names('u4','member'),[]);
+  const own=fixture.contextOfViewer('u3');
+  const [project]=(await list('member').get('projects.list').run(own,{})).projects;
+  assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage})).projects.length,1);
+  assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage+1})).projects.length,0);
+  assert.equal((await list('member').get('projects.detail').run(own,{name:'proj-a'})).name,'proj-a');
+  assert.ok(Array.isArray((await list('member').get('assets.list').run(own,{})).projects));
+  await assert.rejects(()=>list('member').get('projects.detail').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');
+  // The asset page of one project answers with the same rule: each picture's maker, cost and prompt.
+  const assets=await list('member').get('assets.project').run(own,{name:'proj-a'});
+  assert.equal(assets.name,'proj-a');
+  // The same picture the page's asset tab lists, under the same rule: it is the maker's department's project.
+  assert.equal(assets.counts.assets,1);
+  assert.deepEqual(assets.assets.map(item=>item.account),['u3']);
+  assert.equal(assets.assets[0].name,'丙');
+  assert.equal(assets.assets[0].fen,100);
+  await assert.rejects(()=>list('member').get('assets.project').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');
+ } finally{fixture.close();}
+});
+
+test('the reserve board reads what the page reads, and only when the station is connected',async()=>{
+ const fixture=await readFixture();
+ try{
+  const board={summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:9,page:1,
+   items:[{work:{id:'hongguo:1',title:'盛夏芬德拉'},job:{state:'transcribing'},script:null}]};
+  const asked=[];
+  const data={hits:async(cookie,query)=>{asked.push(query);return board;}};
+  const ctx={...fixture.contextOfViewer('u3'),sources:{data}};
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  assert.ok(list.has('data.reserve'));
+  const read=await list.get('data.reserve').run(ctx,{filter:'queued',q:'盛夏',page:2,limit:50});
+  assert.deepEqual(asked,[{filter:'queued',q:'盛夏',page:2,limit:50}]);
+  assert.deepEqual(read.summary,board.summary);
+  assert.deepEqual([read.total,read.page,read.filter],[9,2,'queued']);
+  // An argument the station would refuse is replaced with the page's own default, not passed on.
+  await list.get('data.reserve').run(ctx,{filter:'waiting',page:0,limit:9999});
+  assert.deepEqual(asked[1],{filter:'all',q:undefined,page:1,limit:50});
+  // Without the station connected, the ability is not offered at all.
+  assert.equal(abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).has('data.reserve'),false);
  } finally{fixture.close();}
 });
 

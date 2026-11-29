@@ -78,6 +78,46 @@ test('the interface needs an account token, refuses browser origins and applies 
  }finally{await app.close();}
 });
 
+test('the same question answered through the JSON twin and through Muse\'s ability gives the same numbers',async()=>{
+ const app=await serve();
+ try{
+  // One console, two doors: `/api/<name>` is what company_status has always read, and `muse/abilities/<name>` is what
+  // Muse's own read tool reads. The two must agree on every field both of them report, or a person asking the same
+  // thing through either tool is told two different stories.
+  const same=async(token,twin,ability,query='',compare)=>{
+   const viaTwin=await app.api(token,twin+query),viaAbility=await app.api(token,'muse/abilities/'+ability+query);
+   assert.equal(viaTwin.status,200,`${twin} answered ${viaTwin.status}`);
+   assert.equal(viaAbility.status,200,`${ability} answered ${viaAbility.status}`);
+   const left=await viaTwin.json(),right=(await viaAbility.json()).result;
+   const shared=compare(left,right);
+   assert.deepEqual(right[shared.key],left[shared.key],`${twin} and ${ability} disagree on ${shared.key}`);
+   return [left,right];
+  };
+  // usage: totals, per-day series, per-person rows and per-model rows.
+  for(const token of ['tok-own','tok-lead']){
+   const [left,right]=await same(token,'usage','usage.overview','?range=today',(a,b)=>({key:'totals',a,b}));
+   assert.deepEqual(right.series,left.series,'usage series');
+   assert.deepEqual(right.people,left.people,'usage people');
+   assert.deepEqual(right.models,left.models,'usage models');
+   assert.deepEqual(right.scope,left.scope,'usage scope');
+  }
+  // records: the same rows and the same next cursor.
+  {
+   const [left,right]=await same('tok-c','records','records.list','?range=30d&limit=5',()=>({key:'rows'}));
+   assert.deepEqual(right.next,left.next,'records next');
+   assert.deepEqual(right.rows.map(row=>row.id),left.rows.map(row=>row.id),'records ids');
+   assert.deepEqual(right.rows.map(row=>row.name),left.rows.map(row=>row.name),'records names');
+  }
+  // people and systems: administrators only, and the same answer either way.
+  {
+   const [left,right]=await same('tok-own','people','people.list','',()=>({key:'members'}));
+   assert.equal(left.organizationAt,right.organizationAt,'organization copy time');
+   const [systemLeft,systemRight]=await same('tok-own','systems','server.status','',()=>({key:'services'}));
+   assert.deepEqual(systemRight.routes,systemLeft.routes,'route health');
+  }
+ }finally{await app.close();}
+});
+
 test('generations follow the agreed contract: own by default, scope-checked who, pages with next, window clamp',async()=>{
  const app=await serve();
  try{

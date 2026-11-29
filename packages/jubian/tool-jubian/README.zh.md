@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 模型目录支持 task_type 1（视频）、2（生图）、10（去字幕）和20（转高清）。单张及批量生图可用目录中的 `image_model_id`、`image_platform_id`、`image_resolution` 与可选的精确规格 `image_spec_id`，显式模型选择不继承其他模型的部署固定行。转高清接受 model_id、platform_id 与 resolution；省略模型时以 1080p 使用 MediaKit，SeedVR2 或其他实时模型须显式指定。新增去字幕模型接受实时 model_id 及显式 erase_mode（automatic 或 region）。这些选择保留预算、身份与幂等检查；目录可用及请求准备成功不代表实际付费生成成功。
 
-每次新转高清都读取 task_type 20 实时目录，请求与预算预留绑定同一模型、平台和计价行。单位为 `元/条` 的正数 `unitPrice` 生成向上取整到分的人民币预留。MediaKit 所列的 `元/分钟(1系数)` 以价格乘以所选规格的系数，再乘以源片开始计费的每一分钟。`AI_MEDIA_KIT / enhance-video-generative` 的 720p 或 1080p 子规格可直接提供 30 fps 每分钟单价。Muse 根据实时基准价和[官方分辨率系数](https://docs.volcengine.com/docs/intelligent-processing/video-tool-billing?lang=zh)核对此价格。由于提交请求未指定输出帧率，预算按最高支持帧率档预留。缺少价格、单位不受支持或系数无法读取时，仍须有既有的操作者批准估算。无效价格或无法读取目录时停止提交。已有记录的键不会重复读取目录或发送付费请求。
+每次新转高清都读取 task_type 20 实时目录，请求与预算预留绑定同一模型、平台和计价行。单位为 `元/条` 的正数 `unitPrice` 生成向上取整到分的人民币预留。MediaKit 所列的 `元/分钟(1系数)` 以价格乘以所选规格的系数，再乘以源片开始计费的每一分钟。`AI_MEDIA_KIT / enhance-video-generative` 的 720p 或 1080p 子规格可直接提供 30 fps 每分钟单价。Muse 根据实时基准价和[官方分辨率系数](https://docs.volcengine.com/docs/intelligent-processing/video-tool-billing?lang=zh)核对此价格。由于提交请求未指定输出帧率，预算按最高支持帧率档预留。缺少价格、单位不受支持或系数无法读取时，仍须有既有的操作者批准估算；预算拒绝会分别报告 `price_missing`、`unit_unsupported` 或 `coefficient_unreadable`，让缺失的计价依据可见。无效价格或无法读取目录时停止提交。已有记录的键不会重复读取目录或发送付费请求。
 
 Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
 
@@ -128,6 +128,8 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | `maxResponseBytes` | `2097152` | 接受的最大响应体字节数；1..33554432 范围内的整数。大项目的完整清单读取会超过默认值，此时扫描直接失败，而不是返回不完整结果 |
 | `watchPollIntervalMs` | `15000` | 观察轮询间隔，毫秒；1..60000 范围内的整数 |
 | `watchTimeoutMs` | `1800000` | 观察期限，毫秒；1..86400000 范围内的整数 |
+| `leaseWaitMs` | `60000` | 付费视频提交遇到工作区租约被别的持有方占着时最多等多久，毫秒；0..600000 范围内的整数，设 0 表示不等。租约提前释放就提前返回，超时后的拒绝会写明等了多少秒 |
+| `leasePollMs` | `2000` | 等待期间每次重试的间隔，毫秒；100..60000 范围内的整数 |
 | `generationWatch` | `false` | 为 Host 会话中的原生视频提交启用可恢复的自动观察 |
 | `generationWatchRoot` | `<DSH_HOME>/jubian/generation-watches` | 保存原生视频提交检查点和待送达通知的私有目录 |
 | `claimPollIntervalMs` | `5000` | 剧本池认领轮询间隔，毫秒；整数 1000..60000 |
@@ -174,7 +176,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 `jubian_video image_generate` 可为单次调用设置 `image_platform_id`，优先从实时目录选择该平台的一行，覆盖已保存或部署锁定。Muse 随包部署在用户尚未选定通道时锁定 `KU_AI`；获授权的备用通道可显式指定 `DUO_YUAN_TAN_SUO`。切换前核对实时价格及上一笔收费任务：超时或结果未知不等于扣费失败，必须先对账，才能使用新 key 或新通道。
 
-单张和批量生图都从构造请求所用的同一目录行读取单张人民币金额，用于预算预留。支持的按次单位为 `张`、`条`、`元/张` 和 `元/条`。按用量计价、单位不受支持或价格缺失时，需要已有的人工授权单次估算。两种金额均缺失时，工具在提交前拒绝该项。重放返回原预留金额并保留原账本。历史计价疑点需按对应任务的供应商回执核对。
+单张和批量生图都从构造请求所用的同一目录行读取单张人民币金额，用于预算预留。支持的按次单位为 `张`、`条`、`元/张` 和 `元/条`。按用量计价、单位不受支持或价格缺失时，先采用调用方的 `estimated_cost_cny` 与 `estimate_basis`，再回落到已有的人工授权单次估算；回执用 `estimated: true` 标明金额来自估价，调用方估价另带 `estimate_basis`。目录给出的按张价格始终优先于调用方估价。两种金额均缺失时，工具在提交前拒绝该项。重放返回原预留金额并保留原账本。历史计价疑点需按对应任务的供应商回执核对。
 
 `jubian_asset generated_image` 对可用图片返回 `{image: {url, material_id}}`。多行记录无法根据显式提供的 `task_id` 唯一匹配时，返回 `image: null`、`requires_review: true` 及 `unverified_candidates`，逐行列出可用的身份、状态和 URL（可能为空）。此读取操作不会选择、绑定或确认候选；旧的 Active／已用材质不能证明本次生成成功。后续单独调用的 `confirm_casting` 不受 `requires_review` 硬性拦截，调用方须先人工核对身份。接口提供任务状态时，`generation` 保留原任务与结果 ID，区分生成中、成功、失败和未知状态。失败任务返回 `image: null`、分类后的 `error_code` 和已确认的参考图上限；供应商消息不会直接进入模型输入。KU_AI 最多接受五张参考图，单项与批量生成都会在付费写入前检查；批量会检查完所有项目再提交。生成失败不会抹掉账本中已受理的费用。
 
@@ -217,7 +219,7 @@ inherited process environment (read-only, highest)
 
 ### 生图通道 Remote 命名空间
 
-第二个命名空间 `jubianImage` 只为一次读取而存在：`routes()` 返回账户目录里的 `gpt-image-2` 行——`standardId`、`platformId`、单价与单位——好让 **设置 → 短剧** 按价格把它们摆出来，而不是让人从一条报错里抄。它免费，读的是计费调用所读的同一份目录、走同一条传输，且这里没有任何方法会写入或回传令牌。
+第二个命名空间 `jubianImage` 只为一次读取而存在：`routes()` 返回账户目录里的 `gpt-image-2` 行——`standardId`、`platformId`、单价与单位——好让 **设置 → 短剧** 按价格把它们摆出来，而不是让人从一条报错里抄。每一行另带 `price_check`（`priced`、`needs_an_explicit_estimate`、`unavailable`）与 `price_check_reason`，判定与付费闸门的按张计价规则一致，所以列表本身就能说明哪些通道可以直接通过付费检查。它免费，读的是计费调用所读的同一份目录、走同一条传输，且这里没有任何方法会写入或回传令牌。
 
 读不动的目录报告为 `jubian-image/catalogue-unreadable`，消息就是传输层自己的原因，页面原样显示。这里不缓存：每次调用都重读账户，因为某一行的价格与是否存在属于账户状态，而不是插件状态。
 
@@ -514,7 +516,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 只有 intent 没有 settle 的那条，就是超时留下的"未知态"，也是回答那次调用到底扣没扣费的唯一依据。只有 HTTP 为 2xx 且信封 `code` 为 `0` 或 `200` 时 `outcome` 才是 `accepted`；其余一律 `unknown`。
 
-受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。
+受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
 
 `budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
 
@@ -734,7 +736,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 
 #### 模型看到的内容
 
-每次调用都按注册的输出 schema 返回一个美化打印的 JSON 对象，按发问的方法命名（`asset`、`assets`、`storyboard`、`subtasks`、`task` 等），并附模型用的指引字段；只有 `jubian_find` 按它扫描的范围命名自己的结果。写结果带 `replayed`、`outcome`、`response_sha256` 与信封数据；`erase_subtitle` 与 `upscale` 另加 `accepted_task_id` 和一句告诉模型不要等待的 `next`。`image_generate` 返回 `parent_asset_id`、`model_selection`、`asset_status`、`material_id`、`image_url`、`observed_asset_status`、`waited_ms`、`readback_error` 与一句 `next`，因此模型从结果里读到这张图的身份，而不是把「受理」当成「已有图」。`create_folder` 返回 `sent`、`status`、`folder_id`、`confirmed` 与一句 `next`；`move` 与 `rename` 返回 `sent`、`status` 与一句 `next`，两种本地拒绝则返回 `status: folder_exists` 或 `status: target_folder_missing` 并带 `sent: false` 与它查找过的 ID。`jubian_organize` 返回 `episodes`、`series`、`unmatched_remote_assets`、`naming_checked`、`naming_violations`、`category_mismatches`、`folders` 与 `index_path`，与它写出的文件内容一致。`jubian_find` 返回它扫描的 `scope` 与 `name`、`total`、`scanned_pages`、`complete`、`returned`、`truncated` 与 `scan_page_limit`，以及 `matches`——每行带 `script_id`、`script_name`、`manuscript_name`、`episode_count`、`status` 与 `script_style`（提供方自己的风格编码，用来区分真人与漫剧），`scope: pool` 时另有 `can_claim`、`claim_leader_name` 与 `claim_member_name`，而 `script_style` 在 pool 下不出现，因为池子的行没有被实测到带这个字段。`prepare_video` 返回整份 preview 及其 `preview_path`；`submit_video` 返回认领判定（`submitted`、`subject_identity_lost`、`reconcile_conflict` 或 `reconcile_required`）、认领到的 `task_id`，以及一句只指出唯一安全动作的 `next`。`jubian_model` 的 preview 返回冻结的 before/after 设置与 fingerprint；apply/重放则逐项目标报告 `applied`、`stale`、`unknown`、`readback_mismatch` 与 `not_attempted`。固定恢复入口的 `jubian_video_review` 还会返回已捕获的复核与当前本地源可用性。Settings 恢复操作不会增加模型消息或工具。每个工具结果产生后都会留在会话里。 `image_generate_batch` 返回 `total`、`returned`、`errors` 与按输入顺序排列的 `results`。每项都有自己的键、目标身份与账本结论；`status: returned` 只表示请求已返回，`asset_status: active` 或 `generated` 才确认生成图可供审核。  `jubian_video subtasks` 返回 `{ subtasks: { total, rows }, guidance }`。遍历 `subtasks.rows`；`subtasks` 是分页对象，`total` 是提供方报告的总数。每行保留 `parent_task_id`、`status` 和 `video_url`。指引只统计本页中父任务与查询任务一致、状态为 `succeeded` 或 `completed`、且 URL 非空的行。运行中、失败、身份不明或缺少 URL 的行不计为可下载；继续读取或报告失败前，先检查每行状态。视频输出 schema 在生成的 PTC 返回类型中展示这些字段，同时保留其他视频方法的结果字段。  `jubian_storyboard get` 的已存提示词位于 `storyboard.model_config.prompt`，分集 ID 位于 `storyboard.snapshot.episodeId`；供应商明确返回无此卡时给出 `storyboard: null` 与 `status: "absent"`，可选的 `script_id` 不属于该卡时返回 `status: "project_mismatch"` 与 `actual_script_id`，不把其他项目的卡当成本项目的卡。`create_batch` 在 `results` 返回有序的逐项回执，`data` 保留供应商原值；数字 `data` 就是新卡 ID，不能按含 `id` 字段的对象读取。
+每次调用都按注册的输出 schema 返回一个美化打印的 JSON 对象，按发问的方法命名（`asset`、`assets`、`storyboard`、`subtasks`、`task` 等），并附模型用的指引字段；只有 `jubian_find` 按它扫描的范围命名自己的结果。写结果带 `replayed`、`outcome`、`response_sha256` 与信封数据；`erase_subtitle` 与 `upscale` 另加 `accepted_task_id` 和一句告诉模型不要等待的 `next`。`image_generate` 返回 `parent_asset_id`、`model_selection`、`asset_status`、`material_id`、`image_url`、`observed_asset_status`、`waited_ms`、`readback_error` 与一句 `next`，因此模型从结果里读到这张图的身份，而不是把「受理」当成「已有图」。`create_folder` 返回 `sent`、`status`、`folder_id`、`confirmed` 与一句 `next`；`move` 与 `rename` 返回 `sent`、`status` 与一句 `next`，两种本地拒绝则返回 `status: folder_exists` 或 `status: target_folder_missing` 并带 `sent: false` 与它查找过的 ID。`jubian_organize` 返回 `episodes`、`series`、`unmatched_remote_assets`、`naming_checked`、`naming_violations`、`category_mismatches`、`folders` 与 `index_path`，与它写出的文件内容一致。`jubian_find` 返回它扫描的 `scope` 与 `name`、`total`、`scanned_pages`、`complete`、`returned`、`truncated` 与 `scan_page_limit`，以及 `matches`——每行带 `script_id`、`script_name`、`manuscript_name`、`episode_count`、`status` 与 `script_style`（提供方自己的风格编码，用来区分真人与漫剧），`scope: pool` 时另有 `can_claim`、`claim_leader_name` 与 `claim_member_name`，而 `script_style` 在 pool 下不出现，因为池子的行没有被实测到带这个字段。`prepare_video` 返回整份 preview 及其 `preview_path`；`submit_video` 返回认领判定（`submitted`、`subject_identity_lost`、`reconcile_conflict` 或 `reconcile_required`）、认领到的 `task_id`，以及一句只指出唯一安全动作的 `next`。`jubian_model` 的 preview 返回冻结的 before/after 设置与 fingerprint；apply/重放则逐项目标报告 `applied`、`stale`、`unknown`、`readback_mismatch` 与 `not_attempted`。固定恢复入口的 `jubian_video_review` 还会返回已捕获的复核与当前本地源可用性。Settings 恢复操作不会增加模型消息或工具。每个工具结果产生后都会留在会话里。 `image_generate_batch` 返回 `total`、`returned`、`errors` 与按输入顺序排列的 `results`。另返回提交前快照 `quote`：逐项目录 `unit_price` 与 `unit`、计划数量、可预留的 `amount`（目录无按张价格时为 `null`，不是 0）及 `pricing_basis`；批次合计 `total` 在每一项都有金额前保持 `null`，`project` 给出与 `readProjectBudget` 相同的上限、已花、已占与剩余。生成报价不发送任何付费请求。每项都有自己的键、目标身份与账本结论；`status: returned` 只表示请求已返回，`asset_status: active` 或 `generated` 才确认生成图可供审核。  `jubian_video subtasks` 返回 `{ subtasks: { total, rows }, guidance }`。遍历 `subtasks.rows`；`subtasks` 是分页对象，`total` 是提供方报告的总数。每行保留 `parent_task_id`、`status` 和 `video_url`。指引只统计本页中父任务与查询任务一致、状态为 `succeeded` 或 `completed`、且 URL 非空的行。运行中、失败、身份不明或缺少 URL 的行不计为可下载；继续读取或报告失败前，先检查每行状态。视频输出 schema 在生成的 PTC 返回类型中展示这些字段，同时保留其他视频方法的结果字段。  `jubian_storyboard get` 的已存提示词位于 `storyboard.model_config.prompt`，分集 ID 位于 `storyboard.snapshot.episodeId`；供应商明确返回无此卡时给出 `storyboard: null` 与 `status: "absent"`，可选的 `script_id` 不属于该卡时返回 `status: "project_mismatch"` 与 `actual_script_id`，不把其他项目的卡当成本项目的卡。`create_batch` 在 `results` 返回有序的逐项回执，`data` 保留供应商原值；数字 `data` 就是新卡 ID，不能按含 `id` 字段的对象读取。
 
 #### Token 影响
 
