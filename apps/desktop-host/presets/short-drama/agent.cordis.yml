@@ -46,6 +46,15 @@
   name: '@deepseek-ai/dsh-desktop-host/short-drama-guidance'
 - id: editing-policy
   name: '@deepseek-ai/dsh-desktop-host/editing-policy'
+# Earlier versions of the files this session reads and writes, and a one-line notice when another
+# session or program rewrote one. History lives under the product home, one directory per working directory;
+# MUSE_FILE_HISTORY_DIR overrides that root and an empty value turns file history off.
+- id: muse-file-history
+  name: '@deepseek-ai/dsh-desktop-host/file-history'
+  config:
+    root: !!js >-
+      process.env.MUSE_FILE_HISTORY_DIR !== undefined ? (process.env.MUSE_FILE_HISTORY_DIR || undefined)
+        : process.env.DSH_HOME ? `${process.env.DSH_HOME}/file-history` : undefined
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
   config:

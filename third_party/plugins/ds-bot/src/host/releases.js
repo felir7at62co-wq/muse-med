@@ -160,6 +160,7 @@ export function install(rt) {
     'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了',
     forbidden: '这个账号不能读写放行记录',
     conflict: '管理台里已有同一编号、内容不同的记录',
+    'rate-limited': '这一分钟发给管理台的放行记录太多了（每个账号每分钟 600 次），请一分钟后再试',
     timeout: '管理台没有及时回答',
     unavailable: '连不上管理台',
   }
@@ -167,7 +168,8 @@ export function install(rt) {
     try { return await run() }
     catch (error) {
       if (error?.code === 'bot/release-store-missing') throw error
-      const why = FAILED[error?.code] ?? `管理台出错（${error?.code ?? error?.message ?? error}）`
+      const why = error?.code === 'invalid' ? `管理台不收这一笔（${error?.reason ?? '字段不对'}），多半是 Muse 和管理台的版本对不上`
+        : FAILED[error?.code] ?? `管理台出错（${error?.code ?? error?.message ?? error}）`
       throw Object.assign(new Error(`${what}放行记录失败：${why}。这次没有提交，也没有放行；放行要求不变，管理台恢复后再试。`), { code: 'bot/release-store-failed', cause: error })
     }
   }
@@ -335,7 +337,8 @@ export function install(rt) {
     if (live.some(row => row.scope === 'publish' && workKey(row.workId) === work)) return undefined
     const reason = `作品 ${exec.arguments?.work_id ?? '?'} 没有上架放行；请找 ${await releaserText()}，用 ${RELEASE_TOOL} 放行上架（scope: publish）。`
     if (mode() === 'warn') {
-      await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'publish', workId: exec.arguments?.work_id,
+      const workId = typeof exec.arguments?.work_id === 'string' && exec.arguments.work_id.trim() ? exec.arguments.work_id.trim() : undefined
+      await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'publish', ...(workId === undefined ? {} : { workId }),
         by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
       return undefined
     }

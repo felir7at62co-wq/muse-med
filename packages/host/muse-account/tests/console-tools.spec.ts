@@ -268,7 +268,7 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
   try {
     // A body that breaks mid-stream: what was written is removed, so no half file looks complete.
     const broken = await setup({ cwd })
-    ;(broken.client.recordsCsv as unknown as { mockResolvedValueOnce: (value: unknown) => void }).mockResolvedValueOnce({
+    broken.client.recordsCsv.mockResolvedValueOnce({
       body: new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('时间,人\n甲'))

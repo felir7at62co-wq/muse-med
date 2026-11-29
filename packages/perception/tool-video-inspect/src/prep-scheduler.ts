@@ -154,7 +154,10 @@ export class PrepScheduler {
     await Promise.all(owners.map(owner => owner.done))
   }
 
-  /** Typical seconds of one run: the median of recent runs, or the assumed value before three have finished. */
+  /**
+   * Typical seconds of one run.
+   * @returns The median of recent runs, or the assumed value before three have finished.
+   */
   typicalSeconds(): number {
     if (this.durations.length < 3) return this.options.assumedSeconds
     const sorted = [...this.durations].sort((left, right) => left - right)

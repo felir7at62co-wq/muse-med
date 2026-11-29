@@ -17,6 +17,7 @@ import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
+import {listReleases,apiFilter} from './releases.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -139,6 +140,9 @@ export const answers={
   return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,batches:entry.batches,
    canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
  },
+ // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
+ // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
+ releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
  'records/csv'(ctx){
   // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
   // reach the file the page's CSV route streams rather than a model.

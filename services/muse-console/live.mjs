@@ -3,8 +3,8 @@
  * data, and the page re-reads only the regions that show it, with the viewer's own sign-in (`assets/live.js`).
  *
  * A change is a topic and, for some topics, the item it was about (an account, a script); nothing else crosses the
- * stream. Changes are found once per server: the console's own writes land in the state database's change record and
- * task log, the exporter's minute copy moves cheap watermarks of the export database, and the organization copy has its
+ * stream. Changes are found once per server: the console's own writes land in the state database's change record, task
+ * log and release table, the exporter's minute copy moves cheap watermarks of the export database, and the organization copy has its
  * time. `createWatcher` reads those few values every few seconds and runs a small per-account query only when one moved.
  * Each topic is sent at most once per `coalesceMs`, and a subscriber hears a change only when its page could show it.
  */
@@ -15,7 +15,7 @@ import {dayStart} from './export.mjs';
  * that account (a change without one reaches the owner and full administrators only), `managers` topics reach the
  * owner and full administrators, `everyone` topics everyone signed in.
  */
-export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone'});
+export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account'});
 // Items named in one event at most; a burst touching more items says only the topic.
 const MAX_IDS=20;
 // Items one topic gathers between two sends; more in one window are dropped, the topic itself is still sent.
@@ -124,7 +124,7 @@ export function openStream(req,res,{bus,viewer,topics,since=null,headers={},hear
  * @returns {{check():void}} Watcher.
  */
 export function createWatcher({records,state,org,bus,now=Date.now,requestsWindowMs=31*60_000,jobsWindowMs=2*86_400_000}){
- let started=false,changeId=0,taskSeq=0,orgAt=null,orgSign=null,requestsMark,jobsMark,jubianMark,days=new Map(),jobs=new Map();
+ let started=false,changeId=0,taskSeq=0,releaseSeq=0,orgAt=null,orgSign=null,requestsMark,jobsMark,jubianMark,days=new Map(),jobs=new Map();
  // A table a store does not have yet (an older state database, an export before its first copy) reads as null.
  const value=(db,sql,...params)=>{try{return db.prepare(sql).get(...params)?.value??null;}catch{return null;}};
  const orgSignature=copy=>JSON.stringify([copy?.members??[],copy?.organization?.departments??[]]);
@@ -140,6 +140,10 @@ export function createWatcher({records,state,org,bus,now=Date.now,requestsWindow
   const seq=Number(value(state,'SELECT coalesce(max(seq),0) value FROM task_log')??0);
   if(started&&seq>taskSeq)bus.publish('tasks');
   taskSeq=Math.max(taskSeq,seq);
+  // Appended release rows, named by the accounts that sent them; the bus gathers one batch into one event.
+  const release=Number(value(state,'SELECT coalesce(max(seq),0) value FROM releases')??0);
+  if(started&&release>releaseSeq)for(const row of state.prepare('SELECT DISTINCT account FROM releases WHERE seq>? LIMIT 500').all(releaseSeq))bus.publish('releases',row.account);
+  releaseSeq=Math.max(releaseSeq,release);
  }
  function organization(){
   const copy=org.current(),at=copy?.at??null;

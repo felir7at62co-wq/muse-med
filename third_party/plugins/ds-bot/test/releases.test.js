@@ -216,3 +216,10 @@ test('when the provided store cannot be reached, the call is refused and says no
   await assert.rejects(check('b', [2]), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
   await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台没有及时回答/)
 })
+
+test('a row the store refuses as invalid says so with its reason, not that the console was out of reach', async (t) => {
+  const service = { list: async () => [], append: async () => { throw Object.assign(new Error('Muse console: invalid'), { code: 'invalid', reason: 'unknown_field' }) } }
+  const { run, stop } = await start({ mode: 'enforce', store: 'service', service })
+  t.after(stop)
+  await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台不收这一笔（unknown_field）/)
+})

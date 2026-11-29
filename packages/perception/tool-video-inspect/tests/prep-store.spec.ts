@@ -96,7 +96,9 @@ it('creates its directory and proves that it accepts a file, leaving nothing beh
   expect(await readdir(h.directory)).toEqual([])
   await writeFile(join(h.root, 'file'), 'not a directory')
   const blocked = new PrepStore(join(h.root, 'file', 'prep'), 'v1', h.warn, { maxBytes: 0, lockWaitMs: 5000 })
-  await expect(blocked.prepare()).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTDIR|EEXIST)$/u) as unknown as string })
+  const refused = await blocked.prepare().then(() => undefined, (error: unknown) => error)
+  expect(refused).toBeInstanceOf(Error)
+  expect(['ENOTDIR', 'EEXIST']).toContain((refused as NodeJS.ErrnoException).code)
 })
 
 it('keeps every stored entry and refuses a write that would pass the capacity, even transiently', async () => {

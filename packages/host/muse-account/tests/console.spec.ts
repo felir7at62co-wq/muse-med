@@ -173,6 +173,8 @@ it('appends a release row at the releases route and reads every page of this acc
 it('reads an id already kept with other fields as a conflict, and an answer without a row as invalid', async () => {
   const taken = await fixture(() => json({ error: 'id_taken' }, 409))
   await expect(taken.client.appendRelease({ id: 'r-1', action: 'grant', scope: 'transcribe' })).rejects.toMatchObject({ code: 'conflict' })
+  const unknown = await fixture(() => json({ error: 'unknown_field', field: 'extra' }, 400))
+  await expect(unknown.client.appendRelease({ id: 'r-1', action: 'grant', scope: 'transcribe', extra: 1 })).rejects.toMatchObject({ code: 'invalid', reason: 'unknown_field' })
   const empty = await fixture(() => json({ rows: 'none' }))
   await expect(empty.client.releases()).rejects.toThrow()
 })

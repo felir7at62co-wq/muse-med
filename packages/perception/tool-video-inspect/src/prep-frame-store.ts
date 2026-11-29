@@ -232,9 +232,11 @@ async function bytesOf(path: string): Promise<number> {
 
 /** Parse stored JSON; a truncated or foreign file reads as absent. */
 function parseJson(text: string): unknown {
-  try { return JSON.parse(text) as unknown } catch (error) {
+  let value: unknown
+  try { value = JSON.parse(text) } catch (error) {
     // A partial index cannot come from this store, which renames whole sets into place; it reads as missing.
     void error
     return undefined
   }
+  return value
 }

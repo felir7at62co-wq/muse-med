@@ -264,9 +264,10 @@ export class MuseConsoleClient {
       if (!response.ok) {
         const reason = await reasonOf(response, token)
         await response.body?.cancel().catch(() => {})
-        // A 400 the console marks `invalid` is bad parameters, not an answer it could not read: the two are told apart so a person
-        // knows whether to change what they asked for or to update Muse.
-        const code = reason === 'invalid' || response.status === 400 && /^(?:invalid|too_many)_/u.test(reason ?? '') ? 'invalid' : failure(response.status)
+        // A 400 the console marks `invalid`, or one naming a field it does not know, is bad parameters, not an answer it
+        // could not read: the two are told apart so a person knows whether to change what they asked for or to update Muse.
+        const badParameters = reason === 'invalid' || response.status === 400 && /^(?:invalid|too_many|unknown)_/u.test(reason ?? '')
+        const code = badParameters ? 'invalid' : failure(response.status)
         throw new MuseConsoleError(code, reason)
       }
       if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
