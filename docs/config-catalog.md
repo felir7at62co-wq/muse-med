@@ -5680,7 +5680,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:100`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:101`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5697,6 +5697,12 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   videoSourceResultLimit?: number
   /** Maximum JSON characters in one source result; integer 2048..1000000, default 12000. */
   videoSourceMaxResultChars?: number
+  /** Maximum cards of one episode reconciled against local downloads; integer 1..500, default 100. */
+  episodeDownloadCardLimit?: number
+  /** Maximum folder entries visited for download receipts; integer 1..100000, default 5000. */
+  episodeDownloadScanEntryLimit?: number
+  /** Maximum folder depth searched for download receipts; integer 0..16, default 4. */
+  episodeDownloadScanDepth?: number
   /** Optional literal-term findings in free edit previews and video preparation; never blocks execution. */
   promptRiskReview?: PromptRiskReviewConfig
   /** Enable conversation-owned video choices; defaults to false outside Muse. */
