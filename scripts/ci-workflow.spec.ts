@@ -143,16 +143,13 @@ describe('CI workflow', () => {
 
   // node's test runner runs nothing for a named path that matches no file, and the step passes.
   it('names only test files that exist in every workflow node --test step', () => {
-    // FIXME: these two Bot tests were removed on 2026-11-19 while Muse packaging still names them; the Bot line restores or drops them.
-    const knownMissing = new Set(['muse-desktop.yml third_party/plugins/ds-bot/test/muse-host.test.js', 'muse-desktop.yml third_party/plugins/ds-bot/test/muse-host-adoption.test.js'])
     const named = workflowTestPaths()
     // The reader finds commands on their own line, in folded scalars, after `docker run` and under a working directory.
     expect(named.map(entry => entry.path)).toEqual(expect.arrayContaining([
       'services/muse-accounts/shell-import.test.mjs', 'third_party/plugins/ds-bot/test/browser-channel.test.js',
       'third_party/plugins/muse-hongguo-download/tests/tasks.test.js', 'native/system/test/flock.test.js',
     ]))
-    const missing = named.filter(entry => !entry.found).map(entry => `${entry.workflow} ${entry.path}`)
-    expect(missing.filter(entry => !knownMissing.has(entry))).toEqual([])
+    expect(named.filter(entry => !entry.found).map(entry => `${entry.workflow} ${entry.path}`)).toEqual([])
   })
 
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {
