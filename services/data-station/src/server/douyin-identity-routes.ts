@@ -27,7 +27,8 @@ export function registerDouyinIdentityRoutes(app: Hono, options: {
   const answer = async (c: Context, refusal: string, work: () => Promise<object>, created = false): Promise<Response> => {
     if ((await options.identity(c.req.raw))?.role !== 'admin') return c.json({ error: refusal }, 403);
     try { return c.json(await work(), created ? 201 : 200); } catch (error) {
-      if (error instanceof DouyinIdentityError) return c.json({ error: error.message }, error.status);
+      if (error instanceof DouyinIdentityError) return c.json(error.code === undefined ? { error: error.message } : { error: error.message, code: error.code },
+        error.status);
       if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: '请求参数无效' }, 400);
       throw error;
     }
@@ -47,10 +48,37 @@ export function registerDouyinIdentityRoutes(app: Hono, options: {
       label: z.string().trim().max(100).optional(),
     }).strict().parse(await c.req.json());
     const label = body.label || DEFAULT_LABEL;
+    // Read the record before importing: a damaged record cannot store the import, and importing anyway would leave a
+    // usable login at DTK that no search names.
+    const before = await store.identity();
     const imported = await admin.import(body.cookie, body.userAgent ?? null, label);
-    await store.replace(imported.identityId, label);
-    return { ...await state(), added: { id: imported.identityId, expiresAt: imported.expiresAt } };
+    try { await store.replace(imported.identityId, label); }
+    catch (error) {
+      // The import already created a usable identity at DTK; removing it keeps a failed add from leaving one behind.
+      try { await admin.delete(imported.identityId); }
+      catch (failed) { console.error('[muse-data-web] the account added for a failed save stays at DTK:', failed instanceof Error ? failed.message : 'Error'); }
+      throw error;
+    }
+    // The station searches with one account. The previous identity is removed from DTK after the new record is stored,
+    // so an unreachable DTK leaves the station with a working account and only an extra identity at DTK.
+    let previous: { id: string; dtk: 'deleted' | 'unconfirmed' } | undefined;
+    if (before !== null && before.id !== imported.identityId) {
+      try { previous = { id: before.id, dtk: await admin.delete(before.id) }; }
+      catch (error) { console.error('[muse-data-web] the replaced account stays at DTK:', error instanceof Error ? error.message : 'Error'); }
+    }
+    return { ...await state(), added: { id: imported.identityId, expiresAt: imported.expiresAt }, ...(previous ? { previous } : {}) };
   }, true));
+  app.post('/api/admin/douyin-identity/reset', c => answer(c, '只有管理员可以修复抖音账号记录', async () => {
+    z.object({}).strict().parse(await c.req.json().catch(() => ({})));
+    const damaged = await store.identity().then(() => false, (error: unknown) => {
+      if (error instanceof DouyinIdentityError && error.code === 'IDENTITY_RECORD_INVALID') return true;
+      throw error;
+    });
+    // A readable record is left alone: resetting it would forget which account the station searches with.
+    if (!damaged) throw new DouyinIdentityError('保存的抖音账号记录可以正常读取，不需要修复', 409);
+    await store.reset();
+    return { ...await state(), repaired: true };
+  }));
   app.post('/api/admin/douyin-identity/resume', c => answer(c, '只有管理员可以解除暂停', async () => {
     z.object({}).strict().parse(await c.req.json().catch(() => ({})));
     await store.resume();

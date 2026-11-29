@@ -434,11 +434,13 @@ export class DouyinSearchService {
    */
   async #cached(path: string, query: Record<string, string>, cursor: string | undefined): Promise<{ data: unknown; observedAt: string; cached: boolean }> {
     const words = DouyinSearchService.#normalized(query.keyword ?? query.mix_id ?? '');
-    const key = [path, words, DouyinSearchService.#normalized(cursor ?? '')].join('\n');
+    // A cursor is opaque and case-sensitive, so it is kept exactly rather than folded like search words.
+    const key = [path, words, cursor ?? ''].join('\n');
     const hit = await this.#cache?.get(key);
     if (hit) return { data: hit.data, observedAt: hit.observedAt, cached: true };
     const data = await this.reader.read(path, query);
-    // Only a successful page is kept: a refusal may say nothing about the next attempt.
+    // Only a page this service can read is kept: a bad answer must not be served from the cache for a day.
+    DouyinSearchService.#page(data);
     const observedAt = await this.#cache?.put(key, data) ?? new Date(this.#now()).toISOString();
     return { data, observedAt, cached: false };
   }

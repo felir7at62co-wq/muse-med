@@ -33,8 +33,8 @@ import { loadEventSecret, StationEventSender } from './hits/station-events.ts';
 import { HitSelector } from './hits/selector.ts';
 import { loadServiceIdentity } from './hits/service-auth.ts';
 import { checkDouyinTopic } from './hits/douyin-topic.ts';
-import { DouyinSearchBudget, DouyinSearchCache, DouyinSearchService, DtkReader, dtkKey } from './douyin-search.ts';
-import { DouyinSearchPause, DouyinIdentityStore, DtkAdminClient, legacyRotationPause } from './douyin-identities.ts';
+import { DouyinSearchCache, DouyinSearchService, DtkReader, dtkKey } from './douyin-search.ts';
+import { managedDouyinSearch, DouyinIdentityStore, DtkAdminClient, legacyRotationPause } from './douyin-identities.ts';
 import { readDtkAdminCredentials } from './douyin-identities-credentials.ts';
 import { createTosObjectStore, DouyinDownloadManager, readTosCredentials } from './douyin-downloads.ts';
 import { LvpaopaoStore } from './lvpaopao/store.ts';
@@ -115,19 +115,19 @@ try {
     qimao: createQimaoMetricSource({ requestTimeoutMs: 15_000, maxResponseBytes: 5_242_880, allowLegacyResponseHeaders: config.qimaoNovelAllowLegacyHeaders }),
   }, { batchSize: config.metricRefreshBatch, intervalMs: config.metricRefreshIntervalMs, maxAgeMs: config.metricRefreshMaxAgeMs,
     retryMs: config.metricRefreshRetryMs, requestIntervalMs: config.metricRefreshRequestIntervalMs });
-  // Every Douyin search goes through the managed account's pause and then the budget, so members' searches and hit
-  // selection share one set of limits, and a page served from the cache reaches neither. The DTK administrator file is
-  // read once here.
+  // Every Douyin search goes through the managed account's pause and then the budget, so a search the pause refuses
+  // spends no budget, members' searches and hit selection share one set of limits, and a page served from the cache
+  // reaches neither. The DTK administrator file is read once here.
   const dtkReader = config.dtkOrigin && config.dtkKeyFile ? new DtkReader(config.dtkOrigin, dtkKey(await readFile(config.dtkKeyFile, 'utf8'))) : undefined;
   const savedSearch = await repository.douyinSearchSettings();
   // The first start with a managed account carries over a verification pause the station saved before it had one.
   const identityStore = new DouyinIdentityStore(database, { legacyPausedUntil: legacyRotationPause(savedSearch) });
   await identityStore.initialize();
   const dtkAdmin = config.dtkOrigin && config.dtkAdminFile ? new DtkAdminClient(config.dtkOrigin, await readDtkAdminCredentials(config.dtkAdminFile)) : undefined;
-  const pause = dtkReader ? new DouyinSearchPause(identityStore, dtkReader, config.douyinIdentityPauseMs) : undefined;
-  const searchBudget = pause
-    ? new DouyinSearchBudget(pause, { ...config.douyinSearchBudget, save: settings => repository.saveDouyinSearchSettings(settings) }) : undefined;
-  const dtk = searchBudget;
+  const managed = dtkReader ? managedDouyinSearch(dtkReader, identityStore, { pauseMs: config.douyinIdentityPauseMs,
+    budget: { ...config.douyinSearchBudget, save: settings => repository.saveDouyinSearchSettings(settings) } }) : undefined;
+  const searchBudget = managed?.budget;
+  const dtk = managed?.search;
   if (searchBudget && savedSearch) {
     try { searchBudget.restore(savedSearch); }
     catch (error) { console.error('[muse-data-web] saved Douyin search settings ignored:', error instanceof Error ? error.message : 'Error'); }

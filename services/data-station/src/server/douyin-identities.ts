@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 import type { DouyinIdentity, DouyinIdentityList, DouyinIdentityLogin } from '../shared/douyin-accounts.ts';
-import { DouyinSearchError, type DtkReader } from './douyin-search.ts';
+import { DouyinSearchBudget, DouyinSearchError, type DouyinSearchBudgetOptions, type DtkReader } from './douyin-search.ts';
 
 const SETTINGS_KEY = 'douyin_identity';
 const IDENTITY_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -39,7 +39,9 @@ export interface DtkLoginCheck {
 
 /** An actionable account-management failure without the cookie or any DTK administrator secret. */
 export class DouyinIdentityError extends Error {
-  constructor(message: string, readonly status: 400 | 404 | 409 | 503) { super(message); this.name = 'DouyinIdentityError'; }
+  constructor(message: string, readonly status: 400 | 404 | 409 | 503,
+    /** `IDENTITY_RECORD_INVALID` when the saved record cannot be read and only a reset makes the page usable again. */
+    readonly code?: 'IDENTITY_RECORD_INVALID') { super(message); this.name = 'DouyinIdentityError'; }
 }
 
 /**
@@ -83,7 +85,8 @@ export class DouyinIdentityStore {
     const result = await client.query<{ value: unknown }>('SELECT value FROM data_settings WHERE key=$1', [SETTINGS_KEY]);
     const parsed = storedSchema.safeParse(result.rows[0]?.value);
     // A damaged record refuses to run rather than searching through an account nobody verified.
-    if (!parsed.success) throw new Error('Invalid saved Douyin identity');
+    if (!parsed.success) throw new DouyinIdentityError('保存的抖音账号记录已损坏，页面上的登记、删除和搜索都会失败；请在「抖音账号」页修复记录后重新登记',
+      409, 'IDENTITY_RECORD_INVALID');
     return parsed.data;
   }
 
@@ -137,6 +140,18 @@ export class DouyinIdentityStore {
   }
 
   /**
+   * Replaces a record that no longer parses with an empty one, without reading it first; the recovery for
+   * `IDENTITY_RECORD_INVALID`. DTK keeps every identity it holds, so an account imported there stays until an
+   * administrator removes it at DTK, and a verification pause the record held is lost.
+   * @returns Nothing.
+   */
+  async reset(): Promise<void> {
+    await this.initialize();
+    await this.database.query('UPDATE data_settings SET value=$2::jsonb WHERE key=$1',
+      [SETTINGS_KEY, JSON.stringify({ version: 1, identity: null, rotationPausedUntil: null } satisfies Stored)]);
+  }
+
+  /**
    * Pauses the account, or DTK's own rotation when no account is registered, after Douyin asked it to verify.
    * @param until - End of the pause, ISO time.
    */
@@ -187,6 +202,19 @@ export class DouyinSearchPause {
   }
 
   /**
+   * The managed account, with a record that no longer parses reported as something a search can tell a member.
+   * @returns The account, or null while searches use DTK's own rotation.
+   * @throws DouyinSearchError `SEARCH_IDENTITY_INVALID` until an administrator repairs the record.
+   */
+  async #account(): Promise<DouyinIdentity | null> {
+    try { return await this.store.identity(); }
+    catch (error) {
+      if (!(error instanceof DouyinIdentityError) || error.code !== 'IDENTITY_RECORD_INVALID') throw error;
+      throw new DouyinSearchError('抖音搜索账号的记录需要管理员在「抖音账号」页修复后才能搜索', 503, 'SEARCH_IDENTITY_INVALID');
+    }
+  }
+
+  /**
    * Reads one DTK endpoint; a search is refused while the account is paused.
    * @param path - Path under `/api/v1/douyin/`.
    * @param query - Query parameters for that endpoint.
@@ -195,7 +223,7 @@ export class DouyinSearchPause {
    */
   async read(path: string, query: Record<string, string>): Promise<unknown> {
     if (!path.startsWith('search/')) return this.reader.read(path, query);
-    const identity = await this.store.identity();
+    const identity = await this.#account();
     const paused = identity === null ? await this.store.rotationPausedUntil() : identity.pausedUntil;
     if (paused !== null) throw new DouyinSearchError(`抖音要求验证，搜索暂停到 ${beijingTime.format(new Date(paused))}`, 503, 'SEARCH_PAUSED', paused);
     try {
@@ -348,6 +376,29 @@ export class DtkAdminClient {
  * @returns The state payload.
  */
 export async function identityList(store: Pick<DouyinIdentityStore, 'identity' | 'rotationPausedUntil'>, manageable: boolean, pauseMs: number): Promise<DouyinIdentityList> {
-  return { identity: await store.identity(), rotationPausedUntil: await store.rotationPausedUntil(), manageable,
-    pauseMinutes: Math.round(pauseMs / 60_000) };
+  const base = { manageable, pauseMinutes: Math.round(pauseMs / 60_000) };
+  try {
+    return { ...base, identity: await store.identity(), rotationPausedUntil: await store.rotationPausedUntil() };
+  } catch (error) {
+    // A damaged record is the one state the page can still show, so an administrator can repair it instead of the page
+    // failing for as long as the record stays unreadable.
+    if (!(error instanceof DouyinIdentityError) || error.code !== 'IDENTITY_RECORD_INVALID') throw error;
+    return { ...base, identity: null, rotationPausedUntil: null, damaged: true };
+  }
+}
+
+/**
+ * Builds the layers every Douyin search passes through, in the one order that keeps a refused search from spending
+ * budget: the managed account's pause outside the station-wide budget. A page served from the cache reaches neither.
+ * The station and its tests build their searches here, so the order cannot differ between them.
+ * @param reader - DTK transport.
+ * @param store - The managed account and the pause of DTK's rotation.
+ * @param options - The verification pause, the budget limits with their save hook, and the clock both layers share.
+ * @returns The budget, whose limits and stop switch the administrator page changes, and the search reader.
+ */
+export function managedDouyinSearch(reader: Pick<DtkReader, 'read'>,
+  store: Pick<DouyinIdentityStore, 'identity' | 'pause' | 'rotationPausedUntil'>,
+  options: { pauseMs: number; budget: DouyinSearchBudgetOptions; now?: Clock }): { budget: DouyinSearchBudget; search: DouyinSearchPause } {
+  const budget = new DouyinSearchBudget(reader, options.budget);
+  return { budget, search: new DouyinSearchPause(store, budget, options.pauseMs, options.now === undefined ? {} : { now: options.now }) };
 }

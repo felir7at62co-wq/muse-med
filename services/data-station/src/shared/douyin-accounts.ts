@@ -33,4 +33,9 @@ export interface DouyinIdentityList {
   manageable: boolean;
   /** The verification pause that follows a request to verify, in minutes. */
   pauseMinutes: number;
+  /**
+   * Present when the saved record no longer parses: the page shows no account and offers a repair, and every add,
+   * check, delete and search fails until it is done. DTK identities and their cookies are not part of this state.
+   */
+  damaged?: true;
 }

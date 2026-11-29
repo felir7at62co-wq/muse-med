@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { DataRepository } from '../src/server/repository.ts';
-import { DouyinSearchBudget, DouyinSearchError } from '../src/server/douyin-search.ts';
-import { DouyinIdentityError, DouyinIdentityStore, DouyinSearchPause, DtkAdminClient, identityList, legacyRotationPause } from '../src/server/douyin-identities.ts';
+import { DouyinSearchError } from '../src/server/douyin-search.ts';
+import { DouyinIdentityError, DouyinIdentityStore, DouyinSearchPause, DtkAdminClient, identityList, legacyRotationPause, managedDouyinSearch } from '../src/server/douyin-identities.ts';
 
 const HOUR = 3_600_000;
 const at = Date.parse('2026-11-24T02:00:00.000Z');
@@ -74,7 +74,21 @@ describe('Managed Douyin account', () => {
       const restarted = new DouyinIdentityStore(database, { now: () => clock, legacyPausedUntil: iso(at + HOUR) });
       expect(await restarted.rotationPausedUntil()).toBeNull();
       await database.query("UPDATE data_settings SET value='{\"version\":1,\"identity\":{\"id\":\"x\"},\"rotationPausedUntil\":null}'::jsonb WHERE key='douyin_identity'");
-      await expect(restarted.identity()).rejects.toThrow('Invalid saved Douyin identity');
+      const damaged = { name: 'DouyinIdentityError', status: 409, code: 'IDENTITY_RECORD_INVALID' };
+      await expect(restarted.identity()).rejects.toMatchObject(damaged);
+      await expect(restarted.pause(iso(at + HOUR))).rejects.toMatchObject(damaged);
+      // The page still answers and offers the repair; a search says so instead of failing as an internal error.
+      expect(await identityList(restarted, true, HOUR)).toEqual({ identity: null, rotationPausedUntil: null, manageable: true, pauseMinutes: 60, damaged: true });
+      const searching = managedDouyinSearch({ read: async () => ({ ok: true }) }, restarted, { pauseMs: HOUR, budget: { perHour: 6, perDay: 100 }, now: () => clock });
+      await expect(searching.search.read('search/posts', {})).rejects.toMatchObject({ status: 503, code: 'SEARCH_IDENTITY_INVALID' });
+      // Other reads neither read nor need the record.
+      await expect(searching.search.read('video', {})).resolves.toEqual({ ok: true });
+      // The repair writes a fresh record without reading the damaged one.
+      await restarted.reset();
+      expect(await restarted.identity()).toBeNull();
+      expect(await identityList(restarted, true, HOUR)).toEqual({ identity: null, rotationPausedUntil: null, manageable: true, pauseMinutes: 60 });
+      await restarted.replace('identity-a', '小号 A');
+      await expect(searching.search.read('search/posts', {})).resolves.toEqual({ ok: true });
     } finally { await database.close(); }
   });
 
@@ -90,8 +104,10 @@ describe('Managed Douyin account', () => {
         if (refuse) throw new DouyinSearchError('抖音要求验证，暂时无法搜索，请过几分钟再试', 503, 'UPSTREAM_RISK_CONTROL');
         return { ok: true };
       } };
-      const budget = new DouyinSearchBudget(reader, { perHour: 2, perDay: 10, now: () => clock });
-      const pause = new DouyinSearchPause(store, budget, 6 * HOUR, { now: () => clock });
+      // The station and its tests build searches the same way, so this pins the production order.
+      const { budget, search: pause } = managedDouyinSearch(reader, store, { pauseMs: 6 * HOUR, budget: { perHour: 2, perDay: 10 }, now: () => clock });
+      expect(pause.reader).toBe(budget);
+      expect(budget.reader).toBe(reader);
       await store.replace('identity-a', '小号 A');
       // The verification request is answered as refused, with the resume time; the search is not retried.
       await expect(pause.read('search/posts', { keyword: '剧' })).rejects.toMatchObject({ status: 503, code: 'SEARCH_PAUSED', resumeAt: iso(at + 6 * HOUR),
