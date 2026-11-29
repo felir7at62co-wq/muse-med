@@ -377,6 +377,8 @@ The result carries four things. The same content atomically replaces `<project_d
 
 Nothing here is automatic. A caller that wants to act on either list uses `rename`, `create_folder` and `move` — after asking the user, because these are names and positions a person is already reading.
 
+The one write this tool makes is the index file. When the filesystem refuses it — a read-only project, a full disk, a path that is not a directory — the call fails with `CONTRACT_CHANGED` and a detail naming the index path, the errno code and the two recoveries: make the project directory writable, or point `assetIndexPath` at another writable location inside it. The remote assets have already been read at that point and are not re-read; nothing remote was changed.
+
 ### Scoped model settings
 
 Use `jubian_model preview` with `project_dir`, its bound `script_id`, an explicit `scope`, and a nonempty `changes` object. `storyboards` takes exact remote `storyboard_ids`; `episodes` takes remote `episode_ids`, not displayed episode numbers; `project` means all existing storyboards, never future defaults. Changes retain unspecified intent and resolve fresh selectors from the live catalogue. Changing `modelId` without `platformId` requires one unambiguous compatible platform, rather than retaining the old platform. Preview returns every before/after setting and writes `<project_dir>/video_tasks/<fingerprint>.model-settings.prepared.json` without any remote write.

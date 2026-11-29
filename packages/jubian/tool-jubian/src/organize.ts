@@ -318,9 +318,27 @@ function renderMarkdown(index: OrganizeIndex): string {
   return `${lines.join('\n')}\n`
 }
 
-/** Write one text file atomically inside its destination directory. */
+/**
+ * Write one text file atomically inside its destination directory.
+ *
+ * The audit itself has already read every remote asset by this point, so a
+ * filesystem failure must not lose that work behind a bare `EACCES`: the
+ * report names the index path, the error code and the two ways to get the file
+ * written somewhere else.
+ * @param path - Absolute index path inside the project directory.
+ * @param body - Rendered markdown to write.
+ * @throws {JubianError} `CONTRACT_CHANGED` naming the path, the code and the recovery.
+ */
 async function atomicWriteText(path: string, body: string): Promise<void> {
-  await writeFileAtomic(path, body, { mode: 0o600 })
+  try {
+    await writeFileAtomic(path, body, { mode: 0o600 })
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code
+    throw new JubianError('CONTRACT_CHANGED',
+      `资产索引读完了远端资产，但写不到 ${path}：${typeof code === 'string' && code.trim() ? code : '未知错误'}。`
+      + '把项目目录改成可写（或腾出磁盘空间）后重跑；也可以用 assetIndexPath 指向项目内另一个可写的位置。'
+      + '远端资产没有被改动，也没有重新读取。')
+  }
 }
 
 /**

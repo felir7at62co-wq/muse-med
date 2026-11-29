@@ -379,6 +379,8 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 这里没有任何自动动作。想把任一张表变成行动，用 `rename`、`create_folder` 与 `move`——并且先问用户，因为这些是人正在读的名字与位置。
 
+这个工具唯一自己写的是索引文件。文件系统拒绝写入时——项目目录只读、磁盘写满、路径其实不是目录——调用会以 `CONTRACT_CHANGED` 失败，说明里点名索引路径、errno 错误码和两条恢复办法：把项目目录改成可写，或用 `assetIndexPath` 在项目内换一个可写位置。走到这一步时远端资产已经读完，不会重新读取，远端也没有任何改动。
+
 ### 按范围配置模型
 
 调用 `jubian_model preview`，提供 `project_dir`、与之绑定的 `script_id`、明确的 `scope` 与非空 `changes`。`storyboards` 接受精确远端 `storyboard_ids`；`episodes` 接受远端 `episode_ids`，不是显示集号；`project` 表示全部已有分镜，不涉及未来默认值。未指定的设置保留，选择器 ID 从实时目录重新解析。更换 `modelId` 而未给 `platformId` 时，要求唯一兼容平台，不沿用旧平台。Preview 返回每项 before/after，写入 `<project_dir>/video_tasks/<fingerprint>.model-settings.prepared.json`，不产生任何远端写入。
