@@ -34,7 +34,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,jobs=[]}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[]}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -67,7 +67,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...data?{data}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -946,4 +946,28 @@ test('the project list and the page agree on a project\'s first maker when two r
   assert.equal(creatorOf('list'),'u3','the lower id of two records that started at once');
   assert.equal(creatorOf('page'),'u3','the same maker on both');
  }finally{await app.close();}
+});
+
+test('the asset library shows 人物参考 read-only, one collection at a time, and a store that is down leaves the rest working',async()=>{
+ const item=(id,collection)=>({id,collection,imageKey:'assets/reference/characters/stylized/'+collection+'/'+collection+'/'+id+'/'+id+'.png',style:'写实<风>',category:null,era:['古代'],gender:'女',appearance:['长发'],tags:['侠客']});
+ const asked=[];
+ const characters={page:async(collection,options)=>{asked.push([collection,options.from]);return {items:[item('a1',collection)],total:50,from:options.from,next:options.from+24,truncated:false};}};
+ const app=await serve({characters});
+ try{
+  const projects=await (await app.get('c','/console/assets')).text();
+  assert.match(projects,/href="\/console\/assets\?tab=refs"/);assert.deepEqual(asked,[],'the projects tab does not read the store');
+  const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24');
+  const html=await response.text();
+  assert.deepEqual(asked,[['urban',24]]);
+  assert.match(html,/<details class="ad">/);assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
+  assert.match(html,/写实&lt;风&gt;/);assert.match(html,/上一页/);assert.match(html,/下一页/);assert.doesNotMatch(html,/<form/);
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  await app.get('c','/console/assets?tab=refs&c=nope&from=x');assert.deepEqual(asked.at(-1),['ancient',0],'unknown input falls back');
+ }finally{await app.close();}
+ const down=await serve({characters:{page:async()=>{throw new SourceError('unreachable');}}});
+ try{
+  const html=await (await down.get('c','/console/assets?tab=refs')).text();
+  assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
+  assert.equal((await down.get('c','/console/assets')).status,200);
+ }finally{await down.close();}
 });

@@ -16,6 +16,7 @@
  */
 import {manages} from './access.mjs';
 import {SourceError} from './sources.mjs';
+import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {projectOpener} from './taskdata.mjs';
@@ -57,7 +58,7 @@ export const ROUTES={
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
- '/assets':{abilities:['assets.list','assets.project']},
+ '/assets':{abilities:['assets.list','assets.project','assets.characters']},
  '/computers':{ability:'computers.list'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
@@ -286,6 +287,15 @@ export function abilitiesFor(reach){
     counts:{assets:project.images.asset.length,shots:project.images.shot.length,posters:project.images.poster.length},
     assets:project.images.asset.slice(0,200).map(item=>({ref:item.ref,account:item.account,name:ctx.names.nameOf(item.account),at:item.at,
      model:item.model,fen:item.fen,episode:item.episode??null,prompt:item.prompt??''}))};
+  }});
+ if(sources.characters)add({name:'assets.characters',kind:'read',title:'资产库：人物参考',asker:'account',
+  summary:'资产库里已审核的人物参考（只读，和桌面端同一份）：古装或都市，每个有编号、画风、外貌、标签和图片地址。一页 24 个，from 是从第几个开始。',
+  args:{collection:'ancient（古装）或 urban（都市），默认 ancient',from:'从第几个开始，默认 0'},
+  run:async(ctx,args)=>{
+   const collection=args.collection==='urban'?'urban':'ancient',from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0;
+   let page;
+   try{page=await sources.characters.page(collection,{from,limit:24});}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   return {collection,total:page.total,next:page.next,items:page.items.map(item=>({id:item.id,style:item.style,category:item.category,era:item.era,gender:item.gender,appearance:item.appearance,tags:item.tags,image:characterImageUrl(item.imageKey)}))};
   }});
  if(sources.data)add({name:'data.boards',kind:'read',title:'数据榜',asker:'account',
   summary:'数据站某个平台的榜单：有哪些榜、选的是哪一天或哪一段、榜上前 100 名的排名、题材标签、指标和名次变化。',
