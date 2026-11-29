@@ -1,4 +1,4 @@
-/** Keep subscription models account-authorized and picker menus opaque in private staging. */
+/** Keep subscription models account-authorized, picker menus opaque, and Codex panels CSS-anchored in private staging. */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -20,8 +20,13 @@ export function applyCodexModelVisibility(directory) {
     styles = styles.slice(0, start) + rule.replace(background, 'background:var(--dsw-alias-bg-base);') + styles.slice(end + 1)
   }
   if (!styles.endsWith('`\n')) throw new Error('Codex model menu stylesheet needs source review')
+  if (styles.split('.codexQuotaPopover{position:fixed;').length !== 2) throw new Error('Codex quota popover stylesheet needs source review')
+  // The Host removed useAnchoredPosition: both panels follow their triggers through CSS anchors,
+  // the menu right-aligned above its trigger and the quota details left-aligned, each kept inside the window.
   styles = styles.slice(0, -2) + `
-.codexModelSelectMenu{position:fixed;right:auto;bottom:auto;display:flex;flex-direction:column;overflow:hidden;max-height:min(360px,calc(100vh - var(--dsh-frame-top-clearance,0px) - 36px))}
+.codexModelSelectMenu{position:fixed;top:max(16px,var(--dsh-frame-overlay-top,16px));left:16px;right:anchor(right);bottom:calc(anchor(top) + 8px);align-self:safe end;justify-self:safe end;margin:0;height:fit-content;display:flex;flex-direction:column;overflow:hidden;max-height:min(360px,calc(100vh - var(--dsh-frame-top-clearance,0px) - 36px))}
+.codexQuotaPopover{top:max(12px,var(--dsh-frame-overlay-top,12px));left:anchor(left);right:12px;bottom:calc(anchor(top) + 8px);align-self:safe end;justify-self:start;margin:0;height:fit-content;position-try-fallbacks:--codex-quota-window,flip-block}
+@position-try --codex-quota-window{left:12px;right:12px;justify-self:safe end}
 .codexModelSelectSubmenu{position:static;right:auto;bottom:auto;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;width:100%;max-width:none;max-height:none;padding:0;border:0;border-radius:0;box-shadow:none}
 .codexModelSelectGroups{flex:1;min-height:0;max-height:none}
 .codexModelSelectBack{flex:none}
@@ -32,19 +37,24 @@ export function applyCodexModelVisibility(directory) {
       "import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'\nimport { createPortal } from 'react-dom'\nimport { MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives'",
     ], [
       "import { IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14 } from './client-primitives.js'",
-      "import { IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14, IconChevronLeftOutline14, useAnchoredPosition, useDismissOnOutsidePointer } from './client-primitives.js'",
+      "import { IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14, IconChevronLeftOutline14, useDismissOnOutsidePointer } from './client-primitives.js'",
     ], [
       '  const triggerRef = useRef(null)',
       `  const triggerRef = useRef(null)
   const menuRef = useRef(null)
-  const menuPosition = useAnchoredPosition({ open, anchorRef: triggerRef, panelRef: menuRef, side: 'top', align: 'end', gap: 8, margin: 16 })
   useDismissOnOutsidePointer(rootRef, open, setOpen, menuRef)
   useLayoutEffect(() => {
-    if (!open || menuPosition === null || menuRef.current?.contains(document.activeElement)) return
+    if (!open || menuRef.current?.contains(document.activeElement)) return
     const target = menuRef.current?.querySelector('[aria-checked="true"]:not(:disabled)')
       ?? menuRef.current?.querySelector('button:not(:disabled)')
     target?.focus()
-  }, [open, pane, menuPosition])`,
+  }, [open, pane])`,
+    ], [
+      '  const id = useId()',
+      "  const id = useId()\n  const anchorName = `--codex-model-${id.replaceAll(':', '')}`",
+    ], [
+      '      ref={triggerRef}\n      type="button"\n      className="codexModelSelectTrigger"',
+      '      ref={triggerRef}\n      type="button"\n      className="codexModelSelectTrigger"\n      style={{ anchorName }}',
     ], [
       `  useEffect(() => {
     if (!open) return undefined
@@ -62,7 +72,7 @@ export function applyCodexModelVisibility(directory) {
   }, [open])`,
     ], [
       '    {open ? <div className="codexModelSelectMenu" id={`${id}-menu`} role="menu" aria-label={t(\'modelMenuAria\')} aria-busy={state.status === \'loading\' || busy}>',
-      '    {open ? createPortal(<MenuSurface opaque ref={menuRef} className="codexModelSelectMenu" style={menuPosition ?? { visibility: \'hidden\', left: 0, top: 0 }} id={`${id}-menu`} role="menu" aria-label={t(\'modelMenuAria\')} aria-busy={state.status === \'loading\' || busy}>\n      {pane === \'root\' ? <>',
+      '    {open ? createPortal(<MenuSurface opaque ref={menuRef} className="codexModelSelectMenu" style={{ positionAnchor: anchorName }} id={`${id}-menu`} role="menu" aria-label={t(\'modelMenuAria\')} aria-busy={state.status === \'loading\' || busy}>\n      {pane === \'root\' ? <>',
     ], [
       `      {submenu}
     </div> : null}`,
@@ -74,6 +84,19 @@ export function applyCodexModelVisibility(directory) {
         {submenu}
       </>}
     </MenuSurface>, document.body) : null}`,
+    ]],
+    'src/client-composer-quota.jsx': [[
+      "import { useAnchoredPosition, useDismissOnOutsidePointer } from './client-primitives.js'",
+      "import { useDismissOnOutsidePointer } from './client-primitives.js'",
+    ], [
+      "  const position = useAnchoredPosition({ open: visible, anchorRef: trigger, panelRef: panel, side: 'top', gap: 8, margin: 12 })",
+      "  const anchorName = `--codex-quota-${id.replaceAll(':', '')}`",
+    ], [
+      '<button ref={trigger} type="button" className="codexComposerQuota"',
+      '<button ref={trigger} type="button" className="codexComposerQuota" style={{ anchorName }}',
+    ], [
+      "style={{ ...position, visibility: position ? 'visible' : 'hidden' }}",
+      'style={{ positionAnchor: anchorName }}',
     ]],
     'src/client-locales.js': [[
       "  modelMenuAria: '模型、推理等级、速度与输出详略',",
