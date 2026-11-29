@@ -228,12 +228,17 @@ interface AudioPart extends MuseAsrMetadata {
   readonly purpose?: MuseAsrPurpose
 }
 
+/** The release a source goes ahead under, from the Host's transcription releases; undefined leaves the receipt unstamped. */
+export type ReleaseOf = (source: string) => string | undefined
+
 interface Receipt extends MuseAsrMetadata {
   readonly id: string
   readonly source: string
   readonly sourceSha256?: string
   readonly parts?: readonly AudioPart[]
   readonly accountUsername: string
+  /** The transcription release this new task went ahead under (`owner` for the person's own turn); absent where none was checked. */
+  readonly release?: string
   readonly stem: string
   readonly version: number
   readonly language: 'zh' | 'auto'
@@ -343,6 +348,7 @@ async function readReceipt(file: string): Promise<Receipt> {
     || typeof row.mp3 !== 'string' || !['prepared', 'preparing', 'processing', 'submitting', 'uncertain', 'complete', 'silent', 'failed'].includes(String(row.status))) throw new Error('Invalid transcription receipt')
   if (row.sourceSha256 !== undefined && (typeof row.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(row.sourceSha256))) throw new Error('Invalid source digest')
   if (row.purpose !== undefined && row.purpose !== 'subtitles' && row.purpose !== 'screenplay') throw new Error('Invalid transcription purpose')
+  if (row.release !== undefined && (typeof row.release !== 'string' || !/^[\w-]{1,64}$/u.test(row.release))) throw new Error('Invalid transcription release')
   if (row.audio_seconds !== undefined && (typeof row.audio_seconds !== 'number' || !Number.isFinite(row.audio_seconds) || row.audio_seconds <= 0)) throw new Error('Invalid transcription receipt audio duration')
   if (row.segment_count !== undefined && (typeof row.segment_count !== 'number' || !Number.isSafeInteger(row.segment_count) || row.segment_count < 1)) throw new Error('Invalid transcription receipt part count')
   if (row.parts !== undefined && (!Array.isArray(row.parts) || row.parts.length === 0 || row.parts.some((part: unknown) => {
@@ -365,7 +371,8 @@ async function readReceipt(file: string): Promise<Receipt> {
   }
   return { id: row.id, source: row.source, ...(row.sourceSha256 === undefined ? {} : { sourceSha256: row.sourceSha256 }),
     ...(row.parts === undefined ? {} : { parts: row.parts as AudioPart[] }),
-    accountUsername: row.accountUsername, stem: row.stem, version: row.version,
+    accountUsername: row.accountUsername, ...(row.release === undefined ? {} : { release: row.release }),
+    stem: row.stem, version: row.version,
     language: row.language as 'zh' | 'auto', ...purposeField(row.purpose), sha256: row.sha256, mp3: row.mp3,
     status: row.status as Receipt['status'], ...parseMuseAsrMetadata(row),
     ...(row.audio_seconds === undefined ? {} : { audio_seconds: row.audio_seconds }),
@@ -566,11 +573,12 @@ async function publish(
  * @param purpose - Transcription use, resolved to subtitles for a new task when omitted.
  * @param signal - Cancellation; stops new work and rejects only after staging or upload has settled.
  * @param pacing - Waiting allowance for `upload_busy` and `request_rate` refusals; omitted pacing returns them at once.
+ * @param release - The release each new receipt records, from the Host's transcription releases; omitted, receipts carry none.
  * @returns Durable job receipt and current gateway status.
  */
-export async function startAudioTranscription(projectPath: string, inputPath: string, language: 'zh' | 'auto', account: AudioAccount, config: AudioRunnerConfig, media?: AudioMediaOperations, purpose?: MuseAsrPurpose, signal?: AbortSignal, pacing?: AudioUploadPacing): Promise<AudioRunResult> {
+export async function startAudioTranscription(projectPath: string, inputPath: string, language: 'zh' | 'auto', account: AudioAccount, config: AudioRunnerConfig, media?: AudioMediaOperations, purpose?: MuseAsrPurpose, signal?: AbortSignal, pacing?: AudioUploadPacing, release?: ReleaseOf): Promise<AudioRunResult> {
   const { result } = await startReceipt(
-    projectPath, inputPath, language, account, config, media, purpose, signal, uploadRetryBudget(pacing), false)
+    projectPath, inputPath, language, account, config, media, purpose, signal, uploadRetryBudget(pacing), false, release)
   signal?.throwIfAborted()
   return portableResult(result)
 }
@@ -588,11 +596,12 @@ export async function startAudioTranscription(projectPath: string, inputPath: st
  * @param purpose - Transcription use, resolved to subtitles for a new task when omitted.
  * @param signal - Cancellation; rejects with its reason and returns no partial result.
  * @param pacing - Waiting allowance shared by every upload of the batch; omitted pacing returns refusals at once.
+ * @param release - The release each new receipt records, by resolved source; omitted, receipts carry none.
  * @returns Items in input order up to the first input whose own submission was refused
  * or that failed locally, the inputs not started, and one polling note;
  * a duplicate or non-file input rejects before any work.
  */
-export async function startAudioTranscriptionBatch(projectPath: string, inputPaths: readonly string[], language: 'zh' | 'auto', account: AudioAccount, config: AudioRunnerConfig, media?: AudioMediaOperations, purpose?: MuseAsrPurpose, signal?: AbortSignal, pacing?: AudioUploadPacing): Promise<AudioBatchResult> {
+export async function startAudioTranscriptionBatch(projectPath: string, inputPaths: readonly string[], language: 'zh' | 'auto', account: AudioAccount, config: AudioRunnerConfig, media?: AudioMediaOperations, purpose?: MuseAsrPurpose, signal?: AbortSignal, pacing?: AudioUploadPacing, release?: ReleaseOf): Promise<AudioBatchResult> {
   signal?.throwIfAborted()
   const project = resolve(projectPath)
   const sources = inputPaths.map(input => resolve(project, input))
@@ -607,7 +616,7 @@ export async function startAudioTranscriptionBatch(projectPath: string, inputPat
   let notStarted: string[] = [], pendingNote = false
   for (const [index, input] of inputPaths.entries()) {
     let outcome: ReceiptOutcome
-    try { outcome = await startReceipt(project, input, language, account, config, media, purpose, signal, budget, true) }
+    try { outcome = await startReceipt(project, input, language, account, config, media, purpose, signal, budget, true, release) }
     catch (error) {
       signal?.throwIfAborted()
       items.push({ input, error: error instanceof Error ? error.message : String(error) })
@@ -629,7 +638,7 @@ export async function startAudioTranscriptionBatch(projectPath: string, inputPat
 
 async function startReceipt(projectPath: string, inputPath: string, language: 'zh' | 'auto', account: AudioAccount, config: AudioRunnerConfig,
   media: AudioMediaOperations | undefined, purpose: MuseAsrPurpose | undefined,
-  signal: AbortSignal | undefined, budget: UploadRetryBudget, batch: boolean): Promise<ReceiptOutcome> {
+  signal: AbortSignal | undefined, budget: UploadRetryBudget, batch: boolean, release?: ReleaseOf): Promise<ReceiptOutcome> {
   signal?.throwIfAborted()
   const resolvedPurpose = resolvePurpose(purpose)
   const project = resolve(projectPath), source = resolve(project, inputPath)
@@ -713,7 +722,7 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
   if (!Number.isSafeInteger(chunkSeconds) || chunkSeconds < 1 || chunkSeconds > 7200) throw new Error('Invalid cloud audio chunk duration')
   if (duration > chunkSeconds) {
     return await startParts(project, source, sourceSha256, duration, chunkSeconds,
-      stem, version, language, resolvedPurpose, identity.username, account, config, media, signal, budget)
+      stem, version, language, resolvedPurpose, identity.username, account, config, media, signal, budget, release?.(source))
   }
   const id = randomUUID(), mp3 = join(jobs, `.${id}.wav`), receiptPath = join(jobs, `${stem}-v${version}.json`)
   let persisted = false
@@ -728,7 +737,9 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     const size = (await stat(mp3)).size
     if (!size || size > config.maxAudioBytes) throw new Error('Compressed audio exceeds the cloud transcription size limit')
     if (await digest(source, signal) !== sourceSha256) throw new Error('Media changed during audio extraction')
-    const receipt: Receipt = { id, source, sourceSha256, accountUsername: identity.username, stem, version, language, purpose: resolvedPurpose, sha256: await digest(mp3, signal), mp3, status: 'prepared', audio_seconds: duration, segment_count: 1 }
+    const stamped = release?.(source)
+    const receipt: Receipt = { id, source, sourceSha256, accountUsername: identity.username,
+      ...(stamped === undefined ? {} : { release: stamped }), stem, version, language, purpose: resolvedPurpose, sha256: await digest(mp3, signal), mp3, status: 'prepared', audio_seconds: duration, segment_count: 1 }
     await createReceipt(receiptPath, receipt, signal)
     persisted = true
     signal?.throwIfAborted()
@@ -940,7 +951,7 @@ async function finishReceipt(
 async function startParts(project: string, source: string, sourceSha256: string, duration: number, chunkSeconds: number,
   stem: string, version: number, language: 'zh' | 'auto', purpose: MuseAsrPurpose, username: string, account: AudioAccount,
   config: AudioRunnerConfig, media: AudioMediaOperations | undefined,
-  signal: AbortSignal | undefined, budget: UploadRetryBudget): Promise<ReceiptOutcome> {
+  signal: AbortSignal | undefined, budget: UploadRetryBudget, release?: string): Promise<ReceiptOutcome> {
   const id = randomUUID(), jobs = join(project, 'transcript', 'jobs'), receiptFile = join(jobs, `${stem}-v${version}.json`)
   const parts: AudioPart[] = []
   const staged: string[] = []
@@ -962,6 +973,7 @@ async function startParts(project: string, source: string, sourceSha256: string,
     }
     if (await digest(source, signal) !== sourceSha256) throw new Error('Media changed during audio extraction')
     let receipt: Receipt = { id, source, sourceSha256, stem, version, language, purpose, accountUsername: username,
+      ...(release === undefined ? {} : { release }),
       mp3: join(jobs, `.${id}.wav`), sha256: sourceSha256, parts, status: 'prepared', audio_seconds: duration, segment_count: parts.length }
     await createReceipt(receiptFile, receipt, signal)
     persisted = true

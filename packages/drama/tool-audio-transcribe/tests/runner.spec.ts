@@ -1883,3 +1883,32 @@ it('refreshes many receipts in one call without submitting and reports each rece
   const receipt = JSON.parse(await readFile(second.receipt, 'utf8')) as { status?: string }
   expect(receipt).toMatchObject({ status: 'processing' })
 })
+
+const releaseIn = async (file: string): Promise<unknown> => (JSON.parse(await readFile(file, 'utf8')) as { release?: unknown }).release
+
+it('records the release a new task went ahead under, keeps it on readback, and leaves a reused receipt as it was', async () => {
+  const fixture = await setup()
+  const media = { probe: async () => 45, encode: async (_source: string, target: string) => { await writeFile(target, 'compressed audio') } }
+  const releaseOf = (source: string) => (source === fixture.input ? 'r-1a2b3c4d' : undefined)
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media, undefined, undefined, undefined, releaseOf)
+  expect(await releaseIn(first.receipt)).toBe('r-1a2b3c4d')
+  // The same source resumes its own receipt; another release does not rewrite it.
+  await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media, undefined, undefined, undefined, () => 'r-99999999')
+  expect(await releaseIn(first.receipt)).toBe('r-1a2b3c4d')
+  fixture.setJob({ id: first.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: 'a' }] })
+  await finishAudioTranscription(fixture.project, first.receipt, fixture.account)
+  expect(await releaseIn(first.receipt)).toBe('r-1a2b3c4d')
+  const other = join(fixture.project, 'source', 'clip2.mp4')
+  await writeFile(other, 'other fixture')
+  const unstamped = await startAudioTranscription(fixture.project, other, 'zh', fixture.account, config, media)
+  expect(await releaseIn(unstamped.receipt)).toBeUndefined()
+})
+
+it('refuses a receipt whose release is not a plain id', async () => {
+  const fixture = await setup()
+  const media = { probe: async () => 45, encode: async (_source: string, target: string) => { await writeFile(target, 'compressed audio') } }
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, media)
+  const stored = JSON.parse(await readFile(first.receipt, 'utf8')) as Record<string, unknown>
+  await writeFile(first.receipt, JSON.stringify({ ...stored, release: 'r 1/../x' }))
+  await expect(finishAudioTranscription(fixture.project, first.receipt, fixture.account)).rejects.toThrow('Invalid transcription release')
+})

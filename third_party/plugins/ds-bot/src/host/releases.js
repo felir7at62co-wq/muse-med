@@ -1,0 +1,375 @@
+// Muse: transcription releases. A release says who let which episodes of which drama be transcribed (paid speech
+// recognition through `audio_transcribe start`), or a drama be put on the shelf (the transcription desk's
+// `drama_publish`). Each grant, revocation and unreleased attempt is one line appended to `transcribe-releases.jsonl`
+// under the team's data; the Host stamps who and when, the model writes neither. Before a Bot's call runs, the record
+// is checked: with the mode `enforce` a call without a release is refused, with `warn` it goes ahead and the attempt is
+// recorded, and with `off` (the default) nothing is checked. The Host config `transcribeRelease` sets the starting mode;
+// with it `off` the `transcribe_release` tool is not offered at all. The person typing in Muse may always release; so may the
+// Bots on the owner's list, which starts as the Main Bots and the Bots that signed the team's own release slips.
+import { randomUUID } from 'node:crypto'
+import { appendFile, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { basename, isAbsolute, join, resolve } from 'node:path'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { whoAsked } from './company.js'
+import { output } from './tools.js'
+
+export const RELEASE_TOOL = 'transcribe_release'
+export const RELEASE_MODES = Object.freeze(['off', 'warn', 'enforce'])
+const RECORD_FILE = 'transcribe-releases.jsonl'
+// The team's own slips: `放行条-….md`, `放行表-….md`. Signers are named after 签发 or 照发.
+const SLIP = /^放行.*\.md$/u
+const SIGNER = /(?:签发|照发)\s*[：:]\s*\**\s*([^\s（(｜|*，,。、；;]+)/gu
+const SLIP_DEPTH = 2
+const SLIP_BYTES_MAX = 512 * 1024
+const LIST_MAX = 50
+const PUBLISH_SUFFIX = '__drama_publish'
+
+const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
+
+/**
+ * Parse an episode list: `all`, or numbers and ranges such as `1-12,15`.
+ * @param {string} text What the caller wrote.
+ * @returns {'all'|Array<[number, number]>} Sorted, merged ranges.
+ */
+export function parseEpisodes(text) {
+  const value = String(text ?? '').trim().replace(/[–—~～至到]/gu, '-').replace(/[，、\s]+/gu, ',')
+  if (value === 'all' || value === '全部' || value === '整部') return 'all'
+  const ranges = []
+  for (const piece of value.split(',').filter(Boolean)) {
+    const match = /^(\d{1,4})(?:-(\d{1,4}))?$/u.exec(piece)
+    if (match === null) throw invalid(`Episodes are numbers or ranges such as 1-12,15, or all; "${piece}" is neither.`)
+    const from = Number(match[1]), to = Number(match[2] ?? match[1])
+    if (from < 1 || to < from) throw invalid(`The range ${piece} is empty.`)
+    ranges.push([from, to])
+  }
+  if (ranges.length === 0) throw invalid('Name the episodes to release, such as 1-12, or all.')
+  ranges.sort((a, b) => a[0] - b[0])
+  const merged = [ranges[0]]
+  for (const [from, to] of ranges.slice(1)) {
+    const last = merged.at(-1)
+    if (from <= last[1] + 1) last[1] = Math.max(last[1], to)
+    else merged.push([from, to])
+  }
+  return merged
+}
+
+/**
+ * Write episode numbers as ranges, `1–3、7`.
+ * @param {number[]} numbers Episode numbers.
+ * @returns {string} The ranges in Chinese punctuation.
+ */
+export function episodeText(numbers) {
+  const sorted = [...new Set(numbers)].sort((a, b) => a - b)
+  const parts = []
+  for (let index = 0; index < sorted.length;) {
+    let end = index
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1) end += 1
+    parts.push(end === index ? `${sorted[index]}` : `${sorted[index]}–${sorted[end]}`)
+    index = end + 1
+  }
+  return parts.join('、')
+}
+
+/**
+ * The episode a media file is: the last number in its name, `原片/0007.mp4` and `第7集.mp4` both being 7.
+ * @param {string} file A media path.
+ * @returns {number|undefined} The episode, or undefined when the name has no number.
+ */
+export function episodeOf(file) {
+  const numbers = basename(String(file)).replace(/\.[^.]+$/u, '').match(/\d{1,4}/gu)
+  return numbers === null ? undefined : Number(numbers.at(-1))
+}
+
+/**
+ * Bots named as signers in the team's release slips.
+ * @param {string} text A slip's text.
+ * @returns {string[]} Signer names in order of first appearance.
+ */
+export function slipSigners(text) {
+  return [...new Set([...String(text).matchAll(SIGNER)].map(match => match[1]))]
+}
+
+const covers = (episodes, number) => episodes === 'all' || (number !== undefined && episodes.some(([from, to]) => number >= from && number <= to))
+const workKey = value => String(value ?? '').trim().replace(/^hongguo:/u, '')
+const beijing = ms => `${new Date(ms + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00`
+
+export function install(rt) {
+  const { ctx } = rt
+  const mode0 = rt.config?.transcribeRelease ?? 'off'
+  if (!RELEASE_MODES.includes(mode0)) throw new Error(`ds-bot: transcribeRelease must be one of ${RELEASE_MODES.join(', ')}, not ${mode0}`)
+  const now = () => rt.releaseNow?.() ?? Date.now()
+  const file = () => join(rt.home, RECORD_FILE)
+  const prefs = () => rt.state.prefs?.transcribeRelease ?? {}
+  const mode = () => (RELEASE_MODES.includes(prefs().mode) ? prefs().mode : mode0)
+  const botName = botId => rt.botOf(botId)?.name ?? botId
+
+  async function records() {
+    let text
+    try { text = await readFile(file(), 'utf8') }
+    catch (error) {
+      if (error?.code === 'ENOENT') return []
+      throw error
+    }
+    const rows = []
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      try { rows.push(JSON.parse(line)) }
+      catch (error) { rt.warn?.('ds-bot: a line of %s is not JSON and is skipped: %s', RECORD_FILE, error?.message ?? error) }
+    }
+    return rows
+  }
+  async function append(row) {
+    await appendFile(file(), JSON.stringify(row) + '\n', { mode: 0o600 })
+    return row
+  }
+
+  // The Bot a call speaks for; a subagent speaks for the Bot at the root of its parent chain.
+  async function callerOf(exec) {
+    const own = rt.selfOf(exec.agent?.id) ?? rt.selfOf(exec.agent?.session?.id)
+    if (own !== undefined) return own
+    let parent = exec.agent?.session?.header?.parentSession
+    const seen = new Set()
+    while (parent !== undefined && !seen.has(parent)) {
+      seen.add(parent)
+      const owner = rt.selfOf(parent)
+      if (owner !== undefined) return owner
+      const agent = await rt.resolveAgent?.(parent).catch(() => undefined)
+      parent = agent?.session?.header?.parentSession
+    }
+    return undefined
+  }
+  const realOf = async path => await realpath(path).catch(() => resolve(path))
+  const projectOf = async (exec, project) => {
+    if (typeof project !== 'string' || !project.trim()) throw invalid('Name the drama folder (project).')
+    const cwd = exec.agent?.session?.header?.cwd
+    if (!isAbsolute(project) && cwd === undefined) throw invalid('The drama folder is relative but this chat has no working folder; give the full path.')
+    return await realOf(isAbsolute(project) ? project : resolve(cwd, project))
+  }
+
+  // Bots named in the team's slips, searched to a shallow depth from the team folder.
+  async function slipBots() {
+    const root = rt.teamFolder?.()
+    if (typeof root !== 'string') return []
+    const names = new Set()
+    const walk = async (dir, depth) => {
+      let entries
+      try { entries = await readdir(dir, { withFileTypes: true }) }
+      catch (error) {
+        rt.warn?.('ds-bot: release slips under %s could not be listed: %s', dir, error?.message ?? error)
+        return
+      }
+      for (const entry of entries) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory() && depth < SLIP_DEPTH && !entry.name.startsWith('.')) await walk(path, depth + 1)
+        else if (entry.isFile() && SLIP.test(entry.name)) {
+          const size = (await stat(path).catch(() => undefined))?.size ?? Infinity
+          if (size > SLIP_BYTES_MAX) continue
+          for (const name of slipSigners(await readFile(path, 'utf8').catch(() => ''))) names.add(name)
+        }
+      }
+    }
+    await walk(root, 0)
+    return Object.values(rt.state.bots ?? {}).filter(bot => names.has(bot.name)).map(bot => bot.id)
+  }
+  // The Bots that may release. Unset, the list starts as the Main Bots and the slips' signers, and is saved, so the
+  // owner sees and changes one list.
+  async function releasers() {
+    if (Array.isArray(prefs().releasers)) return prefs().releasers.filter(id => rt.botOf(id) !== undefined)
+    const ids = [...new Set([...(rt.state.mainBotIds ?? []), ...await slipBots()])].filter(id => rt.botOf(id) !== undefined)
+    rt.state.prefs ??= {}
+    rt.state.prefs.transcribeRelease = { ...prefs(), releasers: ids }
+    await rt.save()
+    return ids
+  }
+  const releaserText = async () => {
+    const names = (await releasers()).map(botName)
+    return names.length === 0 ? '主理人' : `${names.join('、')} 或主理人`
+  }
+
+  // Who is releasing: the person typing in Muse, or a Bot on the list; undefined for anyone else.
+  async function actorOf(exec) {
+    const botId = await callerOf(exec)
+    const session = exec.agent?.id
+    if (whoAsked(rt, exec) === 'owner') return { kind: 'person', name: '主理人', ...(botId === undefined ? {} : { via: botName(botId) }), session }
+    if (botId !== undefined && (await releasers()).includes(botId)) return { kind: 'bot', botId, name: botName(botId), session }
+    return undefined
+  }
+
+  // Grants still in force: not revoked, and past their start.
+  function standing(rows, at) {
+    const revoked = new Map(rows.filter(row => row.action === 'revoke').map(row => [row.revokes, row]))
+    return {
+      live: rows.filter(row => row.action === 'grant' && !revoked.has(row.id) && (row.from === undefined || Date.parse(row.from) <= at)),
+      revoked,
+      waiting: rows.filter(row => row.action === 'grant' && !revoked.has(row.id) && row.from !== undefined && Date.parse(row.from) > at),
+    }
+  }
+
+  /**
+   * Decide one `audio_transcribe start`.
+   * @param {{exec: object, project: string, inputs: string[]}} request The call, its drama folder and media files.
+   * @returns {Promise<{go: true, releases: Record<string, string>} | {go: false, reason: string}>} The release each input
+   *   goes ahead under (`owner` for the person's own turn), or why the call is refused.
+   */
+  async function checkTranscription({ exec, project, inputs }) {
+    if (mode() === 'off') return { go: true, releases: {} }
+    if (whoAsked(rt, exec) === 'owner') return { go: true, releases: Object.fromEntries(inputs.map(input => [input, 'owner'])) }
+    const botId = await callerOf(exec)
+    if (botId === undefined) return { go: true, releases: {} }
+    const root = await realOf(project)
+    const rows = await records()
+    const at = now()
+    const { live, revoked, waiting } = standing(rows, at)
+    const mine = row => row.scope === 'transcribe' && row.project === root
+    const releases = {}, missing = []
+    for (const input of inputs) {
+      const number = episodeOf(input)
+      const grant = live.filter(mine).findLast(row => covers(row.episodes, number))
+      if (grant === undefined) missing.push({ input, number })
+      else releases[input] = grant.id
+    }
+    if (missing.length === 0) return { go: true, releases }
+    const name = basename(root)
+    const numbers = missing.map(item => item.number).filter(number => number !== undefined)
+    const unnamed = missing.filter(item => item.number === undefined).map(item => basename(item.input))
+    const which = [numbers.length > 0 && `第 ${episodeText(numbers)} 集`, unnamed.length > 0 && `${unnamed.join('、')}（文件名里没有集号）`].filter(Boolean).join('和')
+    const notes = []
+    for (const row of rows.filter(row => row.action === 'grant' && mine(row) && revoked.has(row.id))) {
+      if (missing.some(item => covers(row.episodes, item.number))) {
+        const undo = revoked.get(row.id)
+        notes.push(`${row.id} 已被 ${undo.by?.name ?? '?'} 于 ${undo.at} 撤回`)
+      }
+    }
+    for (const row of waiting.filter(mine)) {
+      if (missing.some(item => covers(row.episodes, item.number))) notes.push(`${row.id} 要到 ${row.from} 才生效`)
+    }
+    const reason = `《${name}》${which}没有转写放行${notes.length > 0 ? `（${notes.join('；')}）` : ''}；请找 ${await releaserText()}，用 ${RELEASE_TOOL} 放行。`
+    if (mode() === 'warn') {
+      await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'transcribe', project: root, name,
+        episodes: episodeText(numbers), by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
+      return { go: true, releases }
+    }
+    return { go: false, reason }
+  }
+
+  // The desk's publish, decided before it runs.
+  async function checkPublish(exec) {
+    if (mode() === 'off' || whoAsked(rt, exec) === 'owner') return undefined
+    const botId = await callerOf(exec)
+    if (botId === undefined) return undefined
+    const work = workKey(exec.arguments?.work_id)
+    const at = now()
+    const { live } = standing(await records(), at)
+    if (live.some(row => row.scope === 'publish' && workKey(row.workId) === work)) return undefined
+    const reason = `作品 ${exec.arguments?.work_id ?? '?'} 没有上架放行；请找 ${await releaserText()}，用 ${RELEASE_TOOL} 放行上架（scope: publish）。`
+    if (mode() === 'warn') {
+      await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'publish', workId: exec.arguments?.work_id,
+        by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
+      return undefined
+    }
+    return reason
+  }
+
+  rt.transcribeRelease = { checkTranscription, checkPublish, records, releasers, mode }
+  if (typeof ctx.provide === 'function') {
+    ctx.effect(() => ctx.provide('museTranscribeRelease', Object.freeze({ check: request => checkTranscription(request) })), 'ds-bot: transcription releases')
+  }
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const decision = await next()
+    if (decision.kind !== 'allow' || typeof exec.name !== 'string' || !exec.name.endsWith(PUBLISH_SUFFIX)) return decision
+    await rt.load()
+    const reason = await checkPublish(exec)
+    return reason === undefined ? decision : { kind: 'deny', reason }
+  })
+
+  const shown = row => ({ id: row.id, at: row.at, action: row.action, scope: row.scope, ...(row.name === undefined ? {} : { drama: row.name }),
+    ...(row.project === undefined ? {} : { project: row.project }), ...(row.workId === undefined ? {} : { work_id: row.workId }),
+    ...(row.episodes === undefined ? {} : { episodes: Array.isArray(row.episodes) ? episodeText(row.episodes.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => from + index))) : row.episodes }),
+    ...(row.from === undefined ? {} : { from: row.from }), ...(row.revokes === undefined ? {} : { revokes: row.revokes }),
+    by: row.by?.name, ...(row.note === undefined ? {} : { note: row.note }) })
+
+  // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
+  if (mode0 !== 'off') rt.teamTools.push(defineTool({
+    name: RELEASE_TOOL,
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" shows the grants in force, revocations and unreleased attempts; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
+      project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
+      episodes: { type: 'string', description: 'grant (transcribe): episodes such as 1-12,15, or all' },
+      scope: { type: 'string', enum: ['transcribe', 'publish'], description: 'grant: transcribe (default) or publish' },
+      work_id: { type: 'string', description: 'grant (publish): the work id drama_publish takes, such as hongguo:7653082592249400382' },
+      from: { type: 'string', description: 'grant: when the release starts, ISO time with zone such as 2026-11-30T10:00+08:00; omitted, at once' },
+      id: { type: 'string', description: 'revoke: the grant id' },
+      note: { type: 'string', description: 'grant/revoke: one line on why' },
+      mode: { type: 'string', enum: RELEASE_MODES, description: 'settings: off, warn (record unreleased calls, let them go ahead) or enforce (refuse them)' },
+      releasers: { type: 'array', items: { type: 'string' }, description: 'settings: the Bot names that may release, replacing the list' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      const at = now()
+      if (args.action === 'settings') {
+        const change = args.mode !== undefined || args.releasers !== undefined
+        if (change) {
+          if (whoAsked(rt, exec) !== 'owner') return JSON.stringify({ state: 'refused', reason: '只有主理人在 Muse 里亲手打字时能改放行设置。' })
+          const next = { ...prefs() }
+          if (args.mode !== undefined) next.mode = args.mode
+          if (args.releasers !== undefined) {
+            const bots = Object.values(rt.state.bots ?? {})
+            const unknown = args.releasers.filter(name => !bots.some(bot => bot.name === name || bot.id === name))
+            if (unknown.length > 0) return JSON.stringify({ state: 'refused', reason: `没有叫 ${unknown.join('、')} 的 Bot。` })
+            next.releasers = args.releasers.map(name => bots.find(bot => bot.name === name || bot.id === name).id)
+          }
+          rt.state.prefs ??= {}
+          rt.state.prefs.transcribeRelease = next
+          await rt.save()
+        }
+        return JSON.stringify({ state: 'done', mode: mode(), releasers: (await releasers()).map(botName), person_always: true })
+      }
+      if (args.action === 'list') {
+        const rows = await records()
+        const root = args.project === undefined ? undefined : await projectOf(exec, args.project)
+        const relevant = rows.filter(row => root === undefined || row.project === root)
+        const { live, revoked, waiting } = standing(relevant, at)
+        return JSON.stringify({ state: 'done', mode: mode(), in_force: live.map(shown), not_yet: waiting.map(shown),
+          revoked: relevant.filter(row => row.action === 'revoke').slice(-LIST_MAX).map(shown),
+          unreleased: relevant.filter(row => row.action === 'unreleased').slice(-LIST_MAX).map(shown),
+          revoked_grants: [...revoked.keys()] })
+      }
+      const actor = await actorOf(exec)
+      if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行或撤回。` })
+      const by = { kind: actor.kind, name: actor.name, ...(actor.botId === undefined ? {} : { botId: actor.botId }), ...(actor.via === undefined ? {} : { via: actor.via }) }
+      if (args.action === 'revoke') {
+        const rows = await records()
+        const grant = rows.find(row => row.action === 'grant' && row.id === args.id)
+        if (grant === undefined) return JSON.stringify({ state: 'refused', reason: `没有编号为 ${args.id ?? '?'} 的放行。` })
+        if (rows.some(row => row.action === 'revoke' && row.revokes === grant.id)) return JSON.stringify({ state: 'refused', reason: `${grant.id} 已经撤回过了。` })
+        const row = await append({ id: `x-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'revoke', revokes: grant.id, scope: grant.scope,
+          ...(grant.project === undefined ? {} : { project: grant.project, name: grant.name }), ...(grant.workId === undefined ? {} : { workId: grant.workId }),
+          by, session: actor.session, ...(args.note ? { note: String(args.note).slice(0, 400) } : {}) })
+        return JSON.stringify({ state: 'done', revoked: shown(row), note: '撤回只挡之后的提交，已经提交的不取消。' })
+      }
+      // grant
+      const scope = args.scope ?? 'transcribe'
+      let from
+      if (args.from !== undefined) {
+        const parsed = Date.parse(args.from)
+        if (!Number.isFinite(parsed) || !/[zZ]|[+-]\d{2}:?\d{2}$/u.test(args.from)) return JSON.stringify({ state: 'refused', reason: 'from 要写成带时区的时间，例如 2026-11-30T10:00+08:00。' })
+        from = beijing(parsed)
+      }
+      const common = { id: `r-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'grant', scope, ...(from === undefined ? {} : { from }), by, session: actor.session,
+        ...(args.note ? { note: String(args.note).slice(0, 400) } : {}) }
+      if (scope === 'publish') {
+        if (typeof args.work_id !== 'string' || !workKey(args.work_id)) return JSON.stringify({ state: 'refused', reason: '上架放行要写 work_id。' })
+        const row = await append({ ...common, workId: args.work_id.trim(), ...(args.project === undefined ? {} : { project: await projectOf(exec, args.project), name: basename(await projectOf(exec, args.project)) }) })
+        return JSON.stringify({ state: 'done', granted: shown(row) })
+      }
+      let episodes
+      try { episodes = parseEpisodes(args.episodes) }
+      catch (error) { return JSON.stringify({ state: 'refused', reason: error.message }) }
+      const project = await projectOf(exec, args.project)
+      const row = await append({ ...common, project, name: basename(project), episodes })
+      return JSON.stringify({ state: 'done', granted: shown(row), mode: mode() })
+    },
+  }))
+}

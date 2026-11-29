@@ -8,7 +8,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apply, Config } from '../src/index.ts'
+import { apply, Config, type TranscribeReleaseGate } from '../src/index.ts'
 import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
@@ -27,9 +27,10 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
 })
 
-async function fixture() {
+async function fixture(gate?: TranscribeReleaseGate) {
   const ctx = new Context()
   contexts.push(ctx)
+  if (gate !== undefined) ctx.provide('museTranscribeRelease', gate)
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   await ctx.plugin(MuseAccountService, { controller: {
     details: async () => { throw new Error('Unused fixture details') },
@@ -255,4 +256,28 @@ it('refuses a refresh without receipts before querying anything', async () => {
     expect((await call(args)).isError).toBe(true)
   }
   expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
+})
+
+it('asks the transcription releases before start, refuses without starting, and passes each input\'s release on', async () => {
+  const check = vi.fn<TranscribeReleaseGate['check']>(async ({ inputs }) => (inputs.length > 1
+    ? { go: false, reason: '《project》第 2 集没有转写放行；请找 主编1 或主理人，用 transcribe_release 放行。' }
+    : { go: true, releases: { [inputs[0]!]: 'r-1a2b3c4d' } }))
+  const { call } = await fixture({ check })
+  const refused = await call({ method: 'start', project: 'project', inputs: ['原片/0001.mp4', '原片/0002.mp4'] })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused)).toContain('第 2 集没有转写放行')
+  expect(startAudioTranscriptionBatch).not.toHaveBeenCalled()
+  expect(check.mock.calls[0]?.[0]).toMatchObject({ project: resolve(workspace, 'project'),
+    inputs: [resolve(workspace, 'project', '原片/0001.mp4'), resolve(workspace, 'project', '原片/0002.mp4')] })
+  expect((await call({ method: 'start', project: 'project', input: '原片/0001.mp4' })).isError).toBe(false)
+  const release = vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[9]
+  expect(release?.(resolve(workspace, 'project', '原片/0001.mp4'))).toBe('r-1a2b3c4d')
+  await call({ method: 'inspect', project: 'project', receipt: 'transcript/jobs/source-v1.json' })
+  expect(check).toHaveBeenCalledTimes(2)
+})
+
+it('starts without a release check where the Host has none', async () => {
+  const { call } = await fixture()
+  expect((await call({ method: 'start', project: 'project', input: 'source.mp4' })).isError).toBe(false)
+  expect(vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[9]).toBeUndefined()
 })

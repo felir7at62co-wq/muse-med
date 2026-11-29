@@ -3,9 +3,25 @@ import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
-import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
+
+/** A release check's answer: the release id per input (inputs without one go ahead unstamped), or the refusal. */
+export type TranscribeReleaseVerdict = { go: true; releases: Readonly<Record<string, string>> } | { go: false; reason: string }
+
+/**
+ * The Host's transcription releases (DS Bot's `museTranscribeRelease` service): before `start`, says which release each
+ * input goes ahead under, or why the call is refused. Absent, nothing is checked.
+ */
+export interface TranscribeReleaseGate {
+  /**
+   * Decide one start.
+   * @param request - The running call, its absolute project root and the absolute media files it would submit.
+   * @returns The release id per input, or the refusal.
+   */
+  check(request: { exec: ToolRunContext; project: string; inputs: readonly string[] }): Promise<TranscribeReleaseVerdict>
+}
 
 /** Cordis row name for model-visible speech transcription. */
 export const name = 'tool-audio-transcribe'
@@ -218,12 +234,21 @@ export function apply(ctx: Context, config: Config): void {
       const pacing = { retryBudgetMs: config.uploadRetryBudgetMs }
       if (args.method === 'start') {
         if (args.input !== undefined && args.inputs !== undefined) throw new ToolArgsError(['start accepts input or inputs, not both'])
+        if (args.inputs !== undefined && (args.inputs.length === 0 || args.inputs.length > config.maxBatchInputs)) throw new ToolArgsError([`inputs must list 1 to ${config.maxBatchInputs} files`])
+        if (args.inputs === undefined && !args.input) throw new ToolArgsError(['start requires input or inputs'])
+        const single = args.input ?? ''
+        const inputs = args.inputs ?? [single]
+        const gate = ctx.get('museTranscribeRelease') as TranscribeReleaseGate | undefined
+        const sources = inputs.map(input => resolve(project, input))
+        const verdict = gate === undefined ? undefined : await gate.check({ exec, project: resolve(project), inputs: sources })
+        if (verdict !== undefined && !verdict.go) throw new Error(verdict.reason)
+        const release = verdict === undefined ? undefined : (source: string) => verdict.releases[source]
         if (args.inputs !== undefined) {
-          if (args.inputs.length === 0 || args.inputs.length > config.maxBatchInputs) throw new ToolArgsError([`inputs must list 1 to ${config.maxBatchInputs} files`])
-          return await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose, exec.signal, pacing)
+          return await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+            exec.signal, pacing, release)
         }
-        if (!args.input) throw new ToolArgsError(['start requires input or inputs'])
-        return await startAudioTranscription(project, args.input, args.language ?? 'zh', account, config, undefined, args.purpose, exec.signal, pacing)
+        return await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
+          exec.signal, pacing, release)
       }
       if (args.method === 'refresh') {
         if (args.receipts === undefined || args.receipts.length === 0) throw new ToolArgsError(['refresh requires receipts'])
