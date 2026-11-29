@@ -721,7 +721,7 @@ describe('prepare_video', () => {
     const directory = await project()
     await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory }))
       .rejects.toMatchObject({ code: 'INVALID_ARGUMENT',
-        detail: '缺少视频主体素材：当前主体视频模式至少需要一张已绑定的图片主体。本次调用尚未进入账本，尚未发出远端付费请求。' })
+        detail: '缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；②在提示词里加上角色素材标记并绑定对应角色图。本次调用尚未进入账本，尚未发出远端付费请求。' })
     expect(await readdir(directory)).toEqual(['project_config.json'])
     expect(await ledger.records()).toEqual([])
     expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
@@ -1208,7 +1208,7 @@ describe('submit_video', () => {
     await writeFile(previewPath, serialized)
     await expect(submitVideoMethod(clientFor(provider), ledger, { preview_path: previewPath,
       idempotency_key: preview.idempotencyKey })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT',
-      detail: '缺少视频主体素材：当前主体视频模式至少需要一张已绑定的图片主体。本次调用尚未进入账本，尚未发出远端付费请求。' })
+      detail: '缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；②在提示词里加上角色素材标记并绑定对应角色图。本次调用尚未进入账本，尚未发出远端付费请求。' })
     expect(provider.calls).toEqual([])
     expect(await ledger.records()).toEqual([])
     expect(await readFile(previewPath, 'utf8')).toBe(serialized)

@@ -724,7 +724,7 @@ describe('preview construction and validation', () => {
     expect(() => buildNativeVideoPreview({ storyboard: { ...STORYBOARD, storyboardMaterialList: materials },
       assets: [], models: CATALOGUE, createdAt: 'now' })).toThrow(expect.objectContaining({
       code: 'INVALID_ARGUMENT',
-      detail: '缺少视频主体素材：当前主体视频模式至少需要一张已绑定的图片主体。本次调用尚未进入账本，尚未发出远端付费请求。',
+      detail: '缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；②在提示词里加上角色素材标记并绑定对应角色图。本次调用尚未进入账本，尚未发出远端付费请求。',
     }))
   })
 
@@ -735,7 +735,7 @@ describe('preview construction and validation', () => {
       assetSummary: { count: 0, orderedAssets: [] },
       idempotencyKey: stableSha256(submissionSemantics(payload)) })).toThrow(expect.objectContaining({
       code: 'INVALID_ARGUMENT',
-      detail: '缺少视频主体素材：当前主体视频模式至少需要一张已绑定的图片主体。本次调用尚未进入账本，尚未发出远端付费请求。',
+      detail: '缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；②在提示词里加上角色素材标记并绑定对应角色图。本次调用尚未进入账本，尚未发出远端付费请求。',
     }))
   })
 
