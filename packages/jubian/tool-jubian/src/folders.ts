@@ -131,7 +131,7 @@ export async function createFolderMethod(client: JubianClient, ledger: JubianLed
       next: '同名文件夹已经存在，没有发送任何请求。要建一个不同层级的同名文件夹，请给出 parent_id；'
         + '要往里放资产，直接用这个 folder_id 调 move。' }
   }
-  const result = await writeUnderLedger(ledger, key, 'asset_folder_create',
+  const result = await writeUnderLedger(client, ledger, key, 'asset_folder_create',
     () => ({ folderName: name, parentId, assetScopeType: scope, rootCategoryType: categoryType }),
     sent => client.request({ method: 'POST', path: '/aigc/assetFolder/add', body: need(sent) }))
   const created = findFolder(await libraryTree(client, scope, categoryType), name, args.parent_id)
@@ -181,7 +181,7 @@ export async function moveMethod(client: JubianClient, ledger: JubianLedger,
   }
   let result: Awaited<ReturnType<typeof writeUnderLedger>>
   try {
-    result = await writeUnderLedger(ledger, key, 'asset_move',
+    result = await writeUnderLedger(client, ledger, key, 'asset_move',
       () => ({ ids, targetFolderId: target, assetScopeType: scope }),
       sent => client.request({ method: 'PUT', path: '/aigc/material/move', body: need(sent) }))
   } catch (error) {
@@ -225,7 +225,7 @@ export async function renameMethod(client: JubianClient, ledger: JubianLedger,
   requireAssetNameLength(name, deps.assetNameLimit, 'asset_name')
   let result: Awaited<ReturnType<typeof writeUnderLedger>>
   try {
-    result = await writeUnderLedger(ledger, key, 'asset_rename',
+    result = await writeUnderLedger(client, ledger, key, 'asset_rename',
       () => ({ id: materialId, assetName: name }),
       sent => client.request({ method: 'PUT', path: '/aigc/material/reName', body: need(sent) }))
   } catch (error) {

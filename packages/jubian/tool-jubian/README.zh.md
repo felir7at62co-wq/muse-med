@@ -71,7 +71,11 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 `jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`；结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
 
+部署可以启用 `historicalVideoSourceVerification`，为制作会话记录剧变原片来源凭据。在同一个普通会话中，用原生 `jubian_video sources` 完整查询制作卡片，再用原生 `jubian_media download`（`resume: true`）把核实的原片下载到项目。Host 核对实际原始结果、原生下载回执和当前文件字节。原会话复用本地文件时可以沿用已核实的下载凭据。新会话需要建立自己的凭据。内容仍需审核。
+
 正式的托管人物引用 `character_reference` 只用于 `image_generate`。为兼容自动填充可选字段的调用方，`task`、`tasks`、`subtasks`、`sources` 和 `unresolved` 会忽略五项身份字符串均为空、`authorization_version` 为 `0` 或 `1` 的占位对象。上述只读方法收到其他引用时，会在访问剧变前拒绝调用。
+
+查找已有转高清或去字幕任务时，将原视频结果 ID 传给 `parent_result_id`，并分别指定 `task_type=20` 或 `task_type=10`。查询从第 1 页开始，只返回已读页面中的精确匹配。`complete` 为 false 时，匹配数量可能不完整。复用文件前，回读任务及其子结果，核对所属集、视频结果和状态。
 
 ### 会话视频模型选择
 

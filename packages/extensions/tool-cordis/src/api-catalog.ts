@@ -2258,6 +2258,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'jubianHistoricalVideoSource',
+    summary: 'Read native history and a fresh download proved by the same ordinary Session.',
+    description: 'Read native history and a fresh download proved by the same ordinary Session.',
+    methods: [],
+  },
+  {
     key: 'jubianImage',
     summary: 'Host service backing the generated `ctx.remote.jubianImage` namespace: the rows the paid image route may buy from.',
     description: 'Host service backing the generated `ctx.remote.jubianImage` namespace: the rows the paid image route may buy from.\n\nThe namespace reads and never writes, and it carries rows only — the token that authorizes the read never crosses to the browser.',

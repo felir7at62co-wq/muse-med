@@ -216,6 +216,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns admitted local render jobs and publication records; Desktop Host pauses admission and observes remaining work during update or quit.',
   },
   {
+    key: 'jubianHistoricalVideoSource',
+    pkg: 'tool-jubian',
+    title: 'Same-Session historical video verification',
+    mode: 'core',
+    consumers: [],
+    note: 'Binds an original provider result and its downloaded bytes to native evidence in the current Session without a new provider call; no product consumer is mounted.',
+  },
+  {
     key: 'jubianImage',
     pkg: 'tool-jubian',
     title: 'Jubian account image routes',

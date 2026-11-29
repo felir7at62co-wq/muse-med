@@ -165,6 +165,14 @@ hasActiveWork(): boolean
 
 Source: [`packages/jubian/tool-jubian/src/episode-delivery-service.ts`](../../packages/jubian/tool-jubian/src/episode-delivery-service.ts)
 
+<a id="ctxjubianhistoricalvideosource--historicalvideosourceverifier"></a>
+
+### `ctx.jubianHistoricalVideoSource` — `HistoricalVideoSourceVerifier`
+
+Read native history and a fresh download proved by the same ordinary Session.
+
+Source: [`packages/jubian/tool-jubian/src/prior-video-source.ts`](../../packages/jubian/tool-jubian/src/prior-video-source.ts)
+
 <a id="ctxjubianimage--jubianimageroutes"></a>
 
 ### `ctx.jubianImage` — `JubianImageRoutes`

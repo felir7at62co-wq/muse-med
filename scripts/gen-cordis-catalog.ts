@@ -104,6 +104,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   jubianVideoRecovery: 'settings.md',
   approvedEpisodeRenderer: 'settings.md',
   jubianEpisodeDelivery: 'settings.md',
+  jubianHistoricalVideoSource: 'settings.md',
   jubianImage: 'settings.md',
   settingsController: 'settings.md',
   directoryPicker: 'workspace.md',
