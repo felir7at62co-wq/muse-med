@@ -180,13 +180,13 @@ packages/jubian/
 
 | 码 | 触发 |
 |---|---|
-| `AUTHENTICATION_REQUIRED` | 无 token / token 含内部空白 / HTTP 401 或 403 / 信封 code 401 或 403 |
-| `PERMISSION_DENIED` | 信封 code 403 且 HTTP 为 2xx（HTTP 层的 403 一律归 `AUTHENTICATION_REQUIRED`） |
+| `AUTHENTICATION_REQUIRED` | 无 token / token 含内部空白 / HTTP 401 / 信封 code 401。服务器明确以「密钥无效」拒绝时，由能看到响应的调用方保留该码 |
+| `PERMISSION_DENIED` | HTTP 403 或信封 code 403。可能只是该账号无权访问此资源，不能证明登录已过期 |
 | `RATE_LIMITED` | HTTP 429 / 信封 code 429 |
 | `CONTRACT_CHANGED` | 响应不是 JSON 对象、非严格 UTF-8、超字节上限、信封形状不符 |
 | `NETWORK_ERROR` | 连接失败、超时、重定向被拒、其他非 2xx |
 
-**已解析的一处历史不一致**：产品代码对 HTTP 403 有两种处理——`jubian-catalog.ts:241` 归 `PERMISSION_DENIED`，`jubian-asset-reader.ts:306` 归 `AUTHENTICATION_REQUIRED`。本设计统一取后者：HTTP 层的 401 与 403 都表示"这个 token 用不了"，`PERMISSION_DENIED` 只由信封内的 `code: 403` 产生（HTTP 2xx 但应用层拒绝）。实现与测试均以此为准，不再重新推导。
+**HTTP 403 是无权限，不是登录过期**（2026-11-27 起）：早先代码把 HTTP 层的 403 归为 `AUTHENTICATION_REQUIRED`，现在 HTTP 与信封的 403 都归 `PERMISSION_DENIED`，模型看到的是「这个账号访问不了这个资源」，而不是「请重新登录」。只有 HTTP 401 与信封 401 仍为 `AUTHENTICATION_REQUIRED`；上游密钥被拒与 Muse 会话过期由能看到响应的调用方区分，本层不再推导。
 
 工具层把错误码转成可读文本返回给模型，**永不携带远端响应体**。
 

@@ -1437,17 +1437,26 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         } catch (error) {
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
           const original = method === 'submit_video' ? packs[0] : undefined
+          let reconcileFailure: unknown
           if (original !== undefined) {
-            const evidence = await reconcileRecordedVideo(client, ledger,
-              { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
-            if (evidence !== undefined) return { ...evidence, put_sent: false }
+            try {
+              const evidence = await reconcileRecordedVideo(client, ledger,
+                { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
+              if (evidence !== undefined) return { ...evidence, put_sent: false }
+            } catch (failure) {
+              reconcileFailure = failure
+            }
           }
           if (error instanceof GenerationWatchOwnershipConflict) {
             return ownershipConflictReceipt(error, packs.map(pack => pack.key))
           }
+          // Keep the occupancy that stopped the dispatch as the reported failure and add what the
+          // read-only reconcile said on its own, so a reconcile fault never hides the original cause.
+          const reconcileNote = reconcileFailure === undefined ? ''
+            : `。只读对账本身也失败了（${String(reconcileFailure)}），这不代表原任务已提交或未提交，请先用 jubian_storyboard reconcile_video 核对`
           throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
-            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
+            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
         }
         if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {

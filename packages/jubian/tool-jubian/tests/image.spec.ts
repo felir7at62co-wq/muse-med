@@ -72,10 +72,11 @@ describe('the jubianImage Remote namespace', () => {
   /**
    * Mount the namespace over a stub transport.
    * @param request - the transport call this test drives.
+   * @param policy - the catalogue filters of the mounted deployment.
    * @returns the Host service under its Remote namespace.
    */
   async function boot(request: (options: { path: string }) => Promise<{ data: unknown }>,
-    allowedStandardIds?: number[]): Promise<JubianImageRoutes> {
+    policy: Omit<ConstructorParameters<typeof JubianImageRoutes>[1], 'client'> = {}): Promise<JubianImageRoutes> {
     const ctx = new Context()
     class CatalogueClient extends JubianClient {
       override async request(options: JubianRequest): Promise<JubianResponse> {
@@ -84,7 +85,7 @@ describe('the jubianImage Remote namespace', () => {
       }
     }
     const client = new CatalogueClient({ credential: async () => 'fixture-token' })
-    await ctx.plugin(JubianImageRoutes, { client, ...(allowedStandardIds ? { allowedStandardIds } : {}) })
+    await ctx.plugin(JubianImageRoutes, { client, ...policy })
     return ctx.jubianImage
   }
 
@@ -106,7 +107,8 @@ describe('the jubianImage Remote namespace', () => {
 
   it('offers only the three permitted channels, retaining distinct model names', async () => {
     const routes = await boot(async () => ({ data: [...CATALOGUE,
-      { id: 86, modelId: 'gpt-image-2.5-sunburst-c', platformId: 'KU_AI', unitPrice: 0.3, unit: '元/条' }] }), [76, 66, 86])
+      { id: 86, modelId: 'gpt-image-2.5-sunburst-c', platformId: 'KU_AI', unitPrice: 0.3, unit: '元/条' }] }),
+    { allowedStandardIds: [76, 66, 86] })
     const result = await routes.routes()
     expect(result.candidates.map(row => row.standardId)).toEqual([66, 76, 86])
     expect(result.candidates[2]).toMatchObject({ modelId: 'gpt-image-2.5-sunburst-c' })
@@ -117,7 +119,7 @@ describe('the jubianImage Remote namespace', () => {
       { id: 66, modelId: 'gpt-image-2', platformId: 'KU_AI', unitPrice: 0.12, unit: '元/条' },
       { id: 76, modelId: 'gpt-image-2', platformId: 'DUO_YUAN_TAN_SUO', unitPrice: 180, unit: '元/百万 tokens' },
       { id: 86, modelId: 'gpt-image-2', platformId: 'FANG_ZHOU' },
-    ] }), [66, 76, 86])
+    ] }), { allowedStandardIds: [66, 76, 86] })
     const result = await routes.routes()
     expect(result.candidates.map(row => [row.standardId, row.price_check, row.price_check_reason])).toEqual([
       [66, 'priced', '目录列出按张单价，可直接预留。'],

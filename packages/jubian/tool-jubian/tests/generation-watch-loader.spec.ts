@@ -933,6 +933,23 @@ it.each(['submit_video', 'submit_video_batch'] as const)('keeps blocked %s reque
   expect(await h.store.listAll()).toHaveLength(1)
 })
 
+it('keeps the occupancy report when the read-only reconcile itself fails', async () => {
+  const h = await originalVideoFixture([], undefined, true)
+  const busy = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+  onTestFinished(() => { busy.mockRestore() })
+  // A preview that is no longer readable makes the reconcile throw where it would otherwise answer.
+  await rm(h.originalRequest.preview_path)
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('blocked-submit-reconcile-failed'), name: 'jubian_storyboard',
+    arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError, JSON.stringify(result.content)).toBe(true)
+  const text = JSON.stringify(result.content)
+  // The occupancy stays the reported failure; the reconcile fault is named beside it, not in place of it.
+  expect(text).toContain('占用方仍未释放')
+  expect(text).toContain('只读对账本身也失败了')
+  expect(text).toContain('不代表原任务已提交或未提交')
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+})
+
 it('keeps the original notice pending without durable claims and resumes it once after the deployment enables them', async () => {
   const h = await originalVideoFixture([textResponse('Must not run in the original Host.')])
   const disabled = await h.reopen(false)

@@ -180,13 +180,13 @@ Five stable error codes, fully isolated from the remote response body, the remot
 
 | Code | Trigger |
 |---|---|
-| `AUTHENTICATION_REQUIRED` | no token / interior whitespace in the token / HTTP 401 or 403 / envelope code 401 or 403 |
-| `PERMISSION_DENIED` | envelope code 403 while HTTP is 2xx (an HTTP-layer 403 always maps to `AUTHENTICATION_REQUIRED`) |
+| `AUTHENTICATION_REQUIRED` | no token / interior whitespace in the token / HTTP 401 / envelope code 401. A credential the server actively rejected keeps this code only when the rejection itself says the key is invalid |
+| `PERMISSION_DENIED` | HTTP 403, or envelope code 403. The account may simply lack access to this resource; it does not prove the token expired |
 | `RATE_LIMITED` | HTTP 429 / envelope code 429 |
 | `CONTRACT_CHANGED` | the response is not a JSON object, is not strictly UTF-8, exceeds the byte cap, or has an unexpected envelope shape |
 | `NETWORK_ERROR` | connection failure, timeout, refused redirect, or any other non-2xx |
 
-**One historical inconsistency, now resolved**: product code handles HTTP 403 two ways — `jubian-catalog.ts:241` maps it to `PERMISSION_DENIED` and `jubian-asset-reader.ts:306` maps it to `AUTHENTICATION_REQUIRED`. This design adopts the latter uniformly: at the HTTP layer both 401 and 403 mean "this token is unusable", and `PERMISSION_DENIED` arises only from `code: 403` inside the envelope (HTTP 2xx but rejected by the application layer). Implementation and tests follow that, and do not re-derive it.
+**HTTP 403 is access denial, not expired login** (superseded 2026-11-27): earlier code mapped an HTTP-layer 403 to `AUTHENTICATION_REQUIRED`; both the HTTP and the envelope 403 now map to `PERMISSION_DENIED`, so a model is told the account cannot reach this resource instead of being told to sign in again. Only HTTP 401 and envelope 401 remain `AUTHENTICATION_REQUIRED`, and a rejected upstream key is distinguished from an expired Muse session by the caller that can see the response, never re-derived here.
 
 The tool layer turns an error code into readable text for the model and **never carries the remote response body**.
 
