@@ -17,6 +17,17 @@ test('credential and account failures have short words, in both languages', () =
   }
 })
 
+test('every failure code has its short words in every interface language', async () => {
+  const { FAILURES } = await import('../src/client/diagnostics.js')
+  for (const [code, label] of Object.entries(FAILURES)) {
+    for (const [lang, dictionary] of Object.entries(DICTIONARY)) {
+      assert.ok(Object.hasOwn(dictionary, label), `${code} has no ${lang} words: ${label}`)
+    }
+  }
+  assert.equal(failureLabel('MUSE_PROVIDERS_EXHAUSTED', 'All compatible Muse model providers are unavailable. Please retry later.'),
+    'Every Muse model route is unavailable right now')
+})
+
 test('an unknown code has no short words, and its label falls back to the message', () => {
   assert.equal(knownFailure('SOMETHING_NEW'), undefined)
   assert.equal(knownFailure(undefined), undefined)
