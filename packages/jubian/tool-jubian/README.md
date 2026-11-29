@@ -128,6 +128,8 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 | `maxResponseBytes` | `2097152` | Largest response body accepted, in bytes; integer within 1..33554432. A complete inventory read on a large project can exceed the default, and the scan fails rather than returning a partial one |
 | `watchPollIntervalMs` | `15000` | Watch polling interval in milliseconds; integer within 1..60000 |
 | `watchTimeoutMs` | `1800000` | Watch deadline in milliseconds; integer within 1..86400000 |
+| `leaseWaitMs` | `60000` | How long a paid video submission waits for a workspace lease another holder keeps, in milliseconds; integer within 0..600000, `0` disables the wait. The wait ends early when the lease frees, and a refusal after it names the seconds waited |
+| `leasePollMs` | `2000` | Delay between attempts while waiting for a busy workspace, in milliseconds; integer within 100..60000 |
 | `generationWatch` | `false` | Enable durable automatic observation for native video submissions in an owning Host Session |
 | `generationWatchRoot` | `<DSH_HOME>/jubian/generation-watches` | Private directory for native submission checkpoints and pending notices |
 | `claimPollIntervalMs` | `5000` | Pool claim polling interval in milliseconds; integer 1000..60000 |

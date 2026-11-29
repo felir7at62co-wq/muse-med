@@ -128,6 +128,8 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | `maxResponseBytes` | `2097152` | 接受的最大响应体字节数；1..33554432 范围内的整数。大项目的完整清单读取会超过默认值，此时扫描直接失败，而不是返回不完整结果 |
 | `watchPollIntervalMs` | `15000` | 观察轮询间隔，毫秒；1..60000 范围内的整数 |
 | `watchTimeoutMs` | `1800000` | 观察期限，毫秒；1..86400000 范围内的整数 |
+| `leaseWaitMs` | `60000` | 付费视频提交遇到工作区租约被别的持有方占着时最多等多久，毫秒；0..600000 范围内的整数，设 0 表示不等。租约提前释放就提前返回，超时后的拒绝会写明等了多少秒 |
+| `leasePollMs` | `2000` | 等待期间每次重试的间隔，毫秒；100..60000 范围内的整数 |
 | `generationWatch` | `false` | 为 Host 会话中的原生视频提交启用可恢复的自动观察 |
 | `generationWatchRoot` | `<DSH_HOME>/jubian/generation-watches` | 保存原生视频提交检查点和待送达通知的私有目录 |
 | `claimPollIntervalMs` | `5000` | 剧本池认领轮询间隔，毫秒；整数 1000..60000 |

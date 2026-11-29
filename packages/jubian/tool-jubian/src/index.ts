@@ -73,7 +73,7 @@ import type {
   CharacterReferenceQaGenerationRequest,
   CharacterReferenceQaUploadRequest,
 } from './character-reference-qa-bridge.ts'
-import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
+import { resolveLeaseWait, resolveWatchConfig, watchArgs, watchJob, withLeaseWait } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
@@ -151,6 +151,13 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /**
+   * How long a paid submission waits for a workspace lease another holder keeps
+   * before failing, in milliseconds; integer 0..600000, default 60000, `0` disables the wait.
+   */
+  leaseWaitMs?: number
+  /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
+  leasePollMs?: number
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -691,6 +698,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     throw new Error('documentUploadTimeoutMs must be a positive integer within 1..2147483647')
   }
   const watchConfig = resolveWatchConfig(config)
+  const leaseWait = resolveLeaseWait(config)
   const projectShare = {
     pageSize: config.projectSharePageSize ?? defaultProjectInventoryLimits.pageSize,
     pageLimit: config.projectSharePageLimit ?? defaultProjectInventoryLimits.pageLimit,
@@ -1396,18 +1404,37 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
+        // A workspace another holder keeps is usually an automatic continuation that ends on
+        // its own, so wait for it within a bound instead of failing the first attempt. Every
+        // attempt releases what it took, so the next one starts from the same state.
+        const acquire = async (): Promise<{
+          captured: NonNullable<Awaited<ReturnType<GenerationSessionBindings['capture']>>>
+          enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        }> => {
+          const captured = await generationSessionBindings.capture(agent, exec.signal)
+          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          try {
+            dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
+            captured.lease.assertCurrent()
+            await assertNewNativeDispatchAllowed(ledger, packs)
+            captured.lease.assertCurrent()
+            const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+            return { captured, enrollment }
+          } catch (error) {
+            captured.lease.release()
+            throw error
+          }
+        }
         let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
         let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        let leaseWaitedMs = 0
         try {
-          captured = await generationSessionBindings.capture(agent, exec.signal)
-          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
-          dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
-          captured.lease.assertCurrent()
-          await assertNewNativeDispatchAllowed(ledger, packs)
-          captured.lease.assertCurrent()
-          enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+          const admitted = await withLeaseWait(acquire, leaseWait, exec.signal,
+            error => error instanceof GenerationWorkspaceBusy)
+          captured = admitted.value.captured
+          enrollment = admitted.value.enrollment
+          leaseWaitedMs = admitted.waitedMs
         } catch (error) {
-          captured?.lease.release()
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
           const original = method === 'submit_video' ? packs[0] : undefined
           if (original !== undefined) {
@@ -1418,10 +1445,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (error instanceof GenerationWatchOwnershipConflict) {
             return ownershipConflictReceipt(error, packs.map(pack => pack.key))
           }
-          throw new Error(error.message + '。本次未发出生成 PUT，也没有产生费用。'
+          throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
             + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
         }
+        if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {
           captured.lease.assertCurrent()
           const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
@@ -1432,7 +1460,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
-          const result = { ...report, generation_watch_id: enrollment.id }
+          const result = { ...report, generation_watch_id: enrollment.id,
+            ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}) }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,
               submission: method === 'submit_video_batch'

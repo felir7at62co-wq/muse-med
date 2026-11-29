@@ -39,6 +39,73 @@ export function resolveWatchConfig(config: Partial<WatchConfig>): WatchConfig {
 }
 
 /**
+ * How long a paid submission waits for a workspace lease another holder keeps.
+ *
+ * A submission that finds the Session's workspace leased can wait briefly instead
+ * of failing outright: the holder is usually an automatic continuation that ends
+ * on its own. The wait is bounded and never covers the lease this call takes for
+ * itself, because that one lasts until the Agent is idle.
+ */
+export interface LeaseWaitConfig {
+  /** Total wait for a busy workspace, in milliseconds; `0` disables waiting. */
+  leaseWaitMs: number
+  /** Delay between attempts, in milliseconds. */
+  leasePollMs: number
+}
+
+/** Default total wait, and the delay between attempts. */
+export const DEFAULT_LEASE_WAIT = { leaseWaitMs: 60000, leasePollMs: 2000 } as const
+
+/**
+ * Resolve the bounded workspace-lease wait from deployment configuration.
+ * @param config - The tool's own configuration fields.
+ * @returns The validated wait and poll interval.
+ * @throws {TypeError} When either value is outside its accepted range.
+ */
+export function resolveLeaseWait(config: { leaseWaitMs?: number; leasePollMs?: number }): LeaseWaitConfig {
+  const resolved = { leaseWaitMs: config.leaseWaitMs ?? DEFAULT_LEASE_WAIT.leaseWaitMs,
+    leasePollMs: config.leasePollMs ?? DEFAULT_LEASE_WAIT.leasePollMs }
+  if (!Number.isSafeInteger(resolved.leaseWaitMs) || resolved.leaseWaitMs < 0 || resolved.leaseWaitMs > 600000) {
+    throw new TypeError('leaseWaitMs must be an integer within 0..600000')
+  }
+  if (!Number.isSafeInteger(resolved.leasePollMs) || resolved.leasePollMs < 100 || resolved.leasePollMs > 60000) {
+    throw new TypeError('leasePollMs must be an integer within 100..60000')
+  }
+  return resolved
+}
+
+/**
+ * Run one attempt, retrying only while the workspace stays leased by another holder.
+ *
+ * Each retry starts the attempt afresh: the previous attempt released every lease it
+ * took, so a later one sees the same state a first call would. Cancellation ends the
+ * wait immediately, and the returned result reports how long it waited.
+ * @param attempt - One full acquisition and dispatch attempt.
+ * @param config - The bounded wait and poll interval.
+ * @param signal - Caller cancellation.
+ * @param isBusy - Whether a failure means another holder keeps the workspace.
+ * @returns The attempt's result and how many milliseconds it waited before succeeding.
+ */
+export async function withLeaseWait<T>(attempt: () => Promise<T>, config: LeaseWaitConfig, signal: AbortSignal,
+  isBusy: (error: unknown) => boolean): Promise<{ value: T; waitedMs: number }> {
+  const started = Date.now()
+  for (;;) {
+    try {
+      return { value: await attempt(), waitedMs: Date.now() - started }
+    } catch (error) {
+      const waited = Date.now() - started
+      signal.throwIfAborted()
+      if (!isBusy(error) || config.leaseWaitMs === 0 || waited + config.leasePollMs > config.leaseWaitMs) throw error
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, config.leasePollMs)
+        const cancel = () => { clearTimeout(timer); reject(signal.reason as Error) }
+        signal.addEventListener('abort', cancel, { once: true })
+      })
+    }
+  }
+}
+
+/**
  * Validate model-authored operation identity before job admission.
  * @param args - Tool input.
  * @returns The validated operation identity.

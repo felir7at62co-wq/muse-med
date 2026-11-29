@@ -146,7 +146,8 @@ it('preserves an actual generation notice and its model history with the produce
   }
 }, 20_000)
 
-async function watchHost(root: string, generationWatch = true, durableInboxClaims = generationWatch): Promise<Context> {
+async function watchHost(root: string, generationWatch = true, durableInboxClaims = generationWatch,
+  leaseWaitMs = 0): Promise<Context> {
   const { ctx } = await configurationFixture({ hmr: false, rows: [
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
     { id: 'executor', name: 'cordis:executor' },
@@ -158,7 +159,9 @@ async function watchHost(root: string, generationWatch = true, durableInboxClaim
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch.invalid', workspaceSecrets: false,
       ledgerRoot: join(root, 'ledger'), generationWatch, generationWatchRoot: join(root, 'watches'),
-      watchPollIntervalMs: 10, watchTimeoutMs: 60_000 } },
+      watchPollIntervalMs: 10, watchTimeoutMs: 60_000,
+      // Most cases assert the refusal itself; the one that waits enables it explicitly.
+      leaseWaitMs, leasePollMs: 100 } },
   ], builtins: {
     prompt: SystemPrompt, tools: Tools, executor: NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
@@ -312,7 +315,7 @@ type AdapterScript = ConstructorParameters<typeof MockAdapter>[0]
 
 async function originalVideoFixture(script: AdapterScript, reasoningEffort?: ReasoningEffortId, initialDispatch = false,
   method: 'submit_video' | 'generate' = 'submit_video', omitPreviewPath = false, secondStoryboard = false,
-  loseDispatchResponse = false) {
+  loseDispatchResponse = false, leaseWaitMs = 0) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-native-loader-')))
   let host: Context | undefined
   let finished = false
@@ -373,7 +376,7 @@ async function originalVideoFixture(script: AdapterScript, reasoningEffort?: Rea
   if (initialDispatch) await writeFile(join(root, 'ledger', 'authorization.json'), JSON.stringify({ version: 1,
     projects: { '2708': { limit: '1000', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
-  host = await watchHost(root)
+  host = await watchHost(root, true, true, leaseWaitMs)
   const prepared = await executeToolFixture(host, { callId: ToolCallId('prepare-original'), name: 'jubian_storyboard',
     arguments: { method: 'prepare_video', storyboard_id: 1, project_dir: root }, signal: new AbortController().signal })
   expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
@@ -440,8 +443,8 @@ async function originalVideoFixture(script: AdapterScript, reasoningEffort?: Rea
   return { root, host, agent, adapter, store, run, binding: run.binding, bytes, calls, dispatchOrder, secondRun,
     originalRequest: { method, preview_path, idempotency_key: idempotencyKey },
     complete: () => { finished = true },
-    reopen: async (durableInboxClaims = true, generationWatch = true) => {
-      await host?.fiber.dispose(); host = await watchHost(root, generationWatch, durableInboxClaims); return host
+    reopen: async (durableInboxClaims = true, generationWatch = true, leaseWaitMs = 0) => {
+      await host?.fiber.dispose(); host = await watchHost(root, generationWatch, durableInboxClaims, leaseWaitMs); return host
     } }
 }
 
@@ -1859,4 +1862,24 @@ it('tells the caller that a busy workspace sent nothing and how to retry the sam
   expect(text).toContain('reconcile_video')
   expect(text).toContain('同一个 key')
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+})
+
+it('waits for a busy workspace and then reconciles its recorded intent', async () => {
+  const h = await originalVideoFixture([], undefined, true, 'submit_video', false, false, false, 2_000)
+  const authority = h.host.generationWorkspaceAuthority
+  const real = authority.acquire.bind(authority)
+  let calls = 0
+  const acquire = vi.spyOn(authority, 'acquire').mockImplementation(async (identity, signal) => {
+    calls += 1
+    // The first attempt sees another holder; by the second the continuation has ended.
+    if (calls === 1) throw new GenerationWorkspaceBusy()
+    return await real(identity, signal)
+  })
+  onTestFinished(() => { acquire.mockRestore() })
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('busy-workspace-then-free'), name: 'jubian_storyboard',
+    arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  // The recorded intent is reconciled without a second send, which proves the retry acquired it.
+  expect(calls).toBeGreaterThan(1)
+  expect(result.value).toMatchObject({ replayed: true })
 })
