@@ -21,7 +21,7 @@ import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
-import {abilitiesFor,shown,failureOf,STATUS,ROUTES,PLANNED_ABILITIES} from './muse-abilities.mjs';
+import {abilitiesFor,shown,failureOf,STATUS,ROUTES,ROUTE_PATTERNS,PLANNED_ABILITIES} from './muse-abilities.mjs';
 import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -229,9 +229,22 @@ test('every console route has an entry: an ability, or a stated reason Muse cann
  assert.deepEqual(blank,[],`这些路由什么都没写：${blank.join(', ')}`);
 });
 
+test('every pattern route has an entry too, copied from server.mjs as written',async()=>{
+ const written=[...readFileSync(new URL('./server.mjs',import.meta.url),'utf8').matchAll(/\/(\^[^\n]*?\$)\/\.exec\(path\)/gu)].map(match=>match[1]);
+ const declared=ROUTE_PATTERNS.map(entry=>entry.pattern.source);
+ const missing=written.filter(source=>!declared.includes(source));
+ assert.deepEqual(missing,[],`管理台多了这些按模式匹配的路由，在 muse-abilities.mjs 的 ROUTE_PATTERNS 里照抄一行：${missing.join(', ')}`);
+ const stale=declared.filter(source=>!written.includes(source));
+ assert.deepEqual(stale,[],`ROUTE_PATTERNS 里有 server.mjs 已经没有的模式：${stale.join(', ')}`);
+ assert.ok(written.length>=6,'the scan found the pattern routes');
+});
+
 test('a route that names an ability names one the table has, or one still planned',async()=>{
  const known=new Set([...allAbilities().keys(),...PLANNED_ABILITIES]);
  const unknown=[];
+ for(const entry of ROUTE_PATTERNS){
+  for(const name of entry.abilities??[entry.ability])if(!known.has(name))unknown.push(`${entry.pattern.source} → ${name}`);
+ }
  for(const [route,entry] of Object.entries(ROUTES)){
   if(entry.never!==undefined)continue;
   for(const name of entry.abilities??[entry.ability]){
@@ -271,7 +284,7 @@ async function readFixture(){
  const store=createOrganizationStore({path:join(dir,'org.json')});
  store.update({administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
   {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
-  {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]}]},at);
+  {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]},at);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:at});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:[]},
   quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
@@ -319,6 +332,24 @@ test('a read of someone this viewer may not see is forbidden, not unexplained',a
   const failure=await list.get('usage.person').run(ctx,{person:'组长'}).then(()=>null,error=>error);
   assert.notEqual(failure,null);
   assert.equal(failureOf(failure).error,'forbidden');
+ } finally{fixture.close();}
+});
+
+test('a project is read by the pages\' department rule: its maker\'s department sees it, someone outside sees nothing',async()=>{
+ const fixture=await readFixture();
+ try{
+  const list=role=>abilitiesFor({manage:false,readsScripts:true,role,sources:{}});
+  const names=async(id,role)=>(await list(role).get('projects.list').run(fixture.contextOfViewer(id),{})).projects.map(project=>project.name);
+  assert.deepEqual(await names('u3','member'),['proj-a']);
+  assert.deepEqual(await names('u2','lead'),['proj-a']);
+  assert.deepEqual(await names('u4','member'),[]);
+  const own=fixture.contextOfViewer('u3');
+  const [project]=(await list('member').get('projects.list').run(own,{})).projects;
+  assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage})).projects.length,1);
+  assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage+1})).projects.length,0);
+  assert.equal((await list('member').get('projects.detail').run(own,{name:'proj-a'})).name,'proj-a');
+  assert.ok(Array.isArray((await list('member').get('assets.list').run(own,{})).projects));
+  await assert.rejects(()=>list('member').get('projects.detail').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');
  } finally{fixture.close();}
 });
 

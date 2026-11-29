@@ -16,8 +16,13 @@ afterEach(async () => {
 })
 
 type Reply = (url: string, init?: RequestInit) => Response | Promise<Response>
-const urlOf = (input: RequestInfo | URL | undefined) =>
-  input instanceof Request ? input.url : input instanceof URL ? input.href : String(input)
+const urlOf = (input: RequestInfo | URL | undefined): string =>
+  input instanceof Request ? input.url : input instanceof URL ? input.href : input ?? ''
+/** The text body a request was sent with; the client sends JSON as a string. */
+const bodyOf = (init: RequestInit | undefined): string => {
+  expect(typeof init?.body).toBe('string')
+  return init?.body as string
+}
 
 async function fixture(reply: Reply, overrides: Partial<MuseConsoleOptions> = {}, signedIn = true) {
   const directory = await mkdtemp(join(tmpdir(), 'muse-console-'))
@@ -42,7 +47,7 @@ it('reads the ability list with the account token and never puts the token in a 
   const { client, fetcher } = await fixture(() => json(abilities))
   await expect(client.abilities()).resolves.toMatchObject({ me: { role: 'admin' } })
   const [url, init] = fetcher.mock.calls[0] ?? []
-  expect(String(url)).toBe(`${origin}/console/api/muse/abilities`)
+  expect(urlOf(url)).toBe(`${origin}/console/api/muse/abilities`)
   expect((init?.headers as Record<string, string>)['x-muse-account-token']).toBe(token)
   expect(JSON.stringify(await client.abilities())).not.toContain(token)
 })
@@ -54,10 +59,10 @@ it('sends one read ability with its arguments in the query, numbers and booleans
   await expect(client.ability('feedback.list', { status: 'unresolved', limit: 30, mine: true }))
     .resolves.toMatchObject({ do: 'feedback.list', result: { total: 0 } })
   const [url] = fetcher.mock.calls[0] ?? []
-  expect(String(url)).toContain('/console/api/muse/abilities/feedback.list?')
-  expect(String(url)).toContain('status=unresolved')
-  expect(String(url)).toContain('limit=30')
-  expect(String(url)).toContain('mine=true')
+  expect(urlOf(url)).toContain('/console/api/muse/abilities/feedback.list?')
+  expect(urlOf(url)).toContain('status=unresolved')
+  expect(urlOf(url)).toContain('limit=30')
+  expect(urlOf(url)).toContain('mine=true')
 })
 
 it('prepares a change, keeps the card text, then performs exactly that plan', async () => {
@@ -71,11 +76,11 @@ it('prepares a change, keeps the card text, then performs exactly that plan', as
   expect(prepared.card).toContain('导出太慢')
   const [, prepareInit] = fetcher.mock.calls[0] ?? []
   expect(prepareInit?.method).toBe('POST')
-  expect(JSON.parse(String(prepareInit?.body))).toEqual({ ability: 'feedback.handle', id: 'a'.repeat(32), status: 'resolved', reply: '修好了' })
+  expect(JSON.parse(bodyOf(prepareInit))).toEqual({ ability: 'feedback.handle', id: 'a'.repeat(32), status: 'resolved', reply: '修好了' })
   await expect(client.commit('plan-1')).resolves.toMatchObject({ state: 'done' })
   const [commitUrl, commitInit] = fetcher.mock.calls[1] ?? []
-  expect(String(commitUrl)).toBe(`${origin}/console/api/muse/commit`)
-  expect(JSON.parse(String(commitInit?.body))).toEqual({ token: 'plan-1' })
+  expect(urlOf(commitUrl)).toBe(`${origin}/console/api/muse/commit`)
+  expect(JSON.parse(bodyOf(commitInit))).toEqual({ token: 'plan-1' })
 })
 
 it('reads the console\'s own failure code and says a stale version was stale', async () => {
@@ -83,6 +88,9 @@ it('reads the console\'s own failure code and says a stale version was stale', a
   await expect(client.commit('plan-1')).rejects.toMatchObject({ code: 'conflict' })
   const none = await fixture(() => json({ error: 'forbidden' }, 403))
   await expect(none.client.abilities()).rejects.toMatchObject({ code: 'forbidden' })
+  // Bad parameters are the person's to change, not an answer Muse could not read.
+  const bad = await fixture(() => json({ error: 'invalid' }, 400))
+  await expect(bad.client.prepare('feedback.handle', { id: 'x' })).rejects.toMatchObject({ code: 'invalid' })
 })
 
 it('asks a signed-in person: no saved sign-in is its own failure', async () => {

@@ -18,6 +18,7 @@ import {manages} from './access.mjs';
 import {SourceError} from './sources.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
+import {projectOpener} from './taskdata.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -52,7 +53,7 @@ export const ROUTES={
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
- '/assets':{ability:'assets.list'},
+ '/assets':{abilities:['assets.list','assets.project']},
  '/computers':{ability:'computers.list'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
@@ -80,14 +81,29 @@ export const ROUTES={
 };
 
 /**
+ * Console routes written as a pattern rather than one path, each copied verbatim from server.mjs with the abilities of
+ * the paths it covers or why Muse cannot have them. `muse-abilities.test.mjs` compares these with every pattern that
+ * server.mjs matches `path` against, so a new pattern route needs a line here too.
+ */
+export const ROUTE_PATTERNS=Object.freeze([
+ {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
+ {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
+ {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign)$/,abilities:['scripts.claim','scripts.release','scripts.assign']},
+ {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
+ {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
+ {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
+]);
+
+/**
  * Abilities the table names for pages Muse cannot use yet. Each one moves into `abilitiesFor` as its slice is built, and
  * `muse-abilities.test.mjs` fails if a route names an ability that is in neither place, so a typo or a forgotten slice
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
  'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.hand_in',
- 'scripts.save','tasks.create','tasks.restore','tasks.undo',
+ 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.assign',
+ 'scripts.claim','scripts.download','scripts.finalize','scripts.hand_in','scripts.release','scripts.save',
+ 'scripts.unfinal','tasks.again','tasks.create','tasks.delete','tasks.edit','tasks.restore','tasks.tags','tasks.undo',
 ]);
 
 /** HTTP status of each failure. */
@@ -97,7 +113,7 @@ export const STATUS={signin:401,invalid:400,forbidden:403,not_found:404,conflict
 export const REPLY_MAX=2000;
 /** Statuses an inbox entry can hold. */
 export const FEEDBACK_STATUSES=['new','reviewing','planned','resolved','closed'];
-/** The request header that marks a feedback change as made through Muse (gateway `718b9926d5`). */
+/** The request header that marks a feedback change as made through Muse; the gateway records it in the history entry. */
 export const VIA_HEADER='x-muse-via';
 
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
@@ -211,13 +227,13 @@ export function abilitiesFor(reach){
   run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
   summary:'每个项目：参与的成员、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和现在到哪个阶段。'
-   +'员工只看自己参与或组里的。金额单位是分。',
-  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片、4 交付'},
+   +'项目归做出它第一条记录的人所在的部门：同部门的人、分到这一行任务的人和组长能看，管理员看全部。金额单位是分。',
+  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片'},
   run:async(ctx,args)=>{
-   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   const data=projectsOf(ctx);
    const stage=Number.isInteger(args.stage)?args.stage:null;
    return {connected:data.connected,
-    projects:data.projects.filter(project=>stage===null||project.stage?.i===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
+    projects:data.projects.filter(project=>stage===null||project.stage===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
     unassigned:data.unassigned===null?null:{...data.unassigned,members:namesOf(ctx,data.unassigned.members)}};
   }});
  add({name:'projects.detail',kind:'read',title:'项目：一个',asker:'account',
@@ -226,8 +242,9 @@ export function abilitiesFor(reach){
   args:{name:'项目名'},
   run:async(ctx,args)=>{
    const name=typeof args.name==='string'?args.name.slice(0,100):'';
-   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state});
-   if(project===null)throw fail('not_found');
+   const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   if(found===null)throw fail('not_found');
+   const project=ctx.readsScripts?found:{...found,script:null,scriptHidden:true};
    return {...project,members:namesOf(ctx,project.members),
     images:Object.fromEntries(Object.entries(project.images).map(([purpose,list])=>[purpose,{count:list.length,refs:list.slice(0,5).map(item=>item.ref)}])),
     records:project.records.map(row=>({...row,account:ctx.names.nameOf(row.account)}))};
@@ -236,7 +253,7 @@ export function abilitiesFor(reach){
   summary:'按项目列出做出来的资产：图片、镜头、海报、其他的数量，出了几集片，最后活动时间和花的钱。金额单位是分。',
   args:{},
   run:async ctx=>{
-   const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state});
+   const data=projectsOf(ctx);
    return {connected:data.connected,projects:data.projects
     .filter(project=>project.counts.images>0||project.counts.videos>0)
     .map(project=>({name:project.name,counts:project.counts,episodes:project.episodes,lastAt:project.lastAt,fen:project.fen,unpriced:project.unpriced}))};
@@ -375,6 +392,18 @@ function departmentOf(ctx,value){
  if(typeof value!=='string'||value==='')return undefined;
  const known=ctx.names.departmentOptions;
  return known.some(([id])=>id===value)?value:known.find(([,name])=>name===value)?.[0]??value;
+}
+
+/**
+ * The projects this viewer opens, as the project and asset pages list them: the department rule of `projectOpener`, and
+ * no script for a viewer outside the library's departments.
+ * @param {object} ctx Request context.
+ * @returns {{connected:boolean,projects:object[],unassigned:object|null}} Projects.
+ */
+function projectsOf(ctx){
+ const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+ if(ctx.readsScripts)return data;
+ return {...data,projects:data.projects.map(project=>({...project,script:null,scriptHidden:true}))};
 }
 
 /**
