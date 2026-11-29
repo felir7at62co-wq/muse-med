@@ -7,7 +7,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApp } from '../src/server/app.ts';
 import { resolveConfig } from '../src/server/config.ts';
-import { consoleIdentity } from '../src/server/identity.ts';
+import { consoleIdentity, createConsoleIdentity } from '../src/server/identity.ts';
+import { resolveHitRules } from '../src/server/hits/rules.ts';
+import { HitSelector } from '../src/server/hits/selector.ts';
+import { HitStore } from '../src/server/hits/store.ts';
 import { DataRepository } from '../src/server/repository.ts';
 import { createServiceIdentity } from '../src/server/hits/service-auth.ts';
 import type { UserIdentity } from '../src/shared/types.ts';
@@ -26,6 +29,16 @@ describe('console viewer headers', () => {
     expect(consoleIdentity(request(viewer('lead')))).toMatchObject({ role: 'member', console: { role: 'lead' } });
     expect(consoleIdentity(request(viewer('member')))?.role).toBe('member');
     expect(consoleIdentity(request(viewer('member', 'acc_1', '')))?.name).toBe('acc_1');
+  });
+
+  it('keeps the station id of a Muse username on the old private list, so its bookshelf and downloads carry over', () => {
+    const listed = new Map([['甲组成员', 'person-002']]);
+    const named = (username: string) => request({ ...viewer('member'), 'X-Muse-Console-Username': encodeURIComponent(username) });
+    expect(consoleIdentity(named('甲组成员'), listed)).toMatchObject({ id: 'person-002', name: '成员甲', role: 'member' });
+    expect(consoleIdentity(named('someone-else'), listed)?.id).toBe('muse-acc_1');
+    expect(consoleIdentity(request(viewer('owner')), listed)).toMatchObject({ id: 'muse-acc_1', role: 'admin' });
+    expect(consoleIdentity(request({ ...viewer('member'), 'X-Muse-Console-Username': '%E6' }), listed)).toBeNull();
+    expect(consoleIdentity(request({ ...viewer('member'), 'X-Muse-Console-Username': encodeURIComponent(' 甲组成员') }), listed)).toBeNull();
   });
 
   it('names nobody for a missing or malformed header', () => {
@@ -107,6 +120,18 @@ describe('console and machine listeners', () => {
     }
   });
 
+  it('never offers the legacy 立即转写 on the console socket', async () => {
+    const rules = resolveHitRules();
+    const store = new HitStore(database, rules);
+    await store.initialize();
+    const selector = new HitSelector(repository, store, null, { rules, intervalMs: 60_000 });
+    const app = createApp({ repository, mode: 'server', authentication: 'console', publicOrigin, surface: 'console', identity: async r => consoleIdentity(r), hits: { store, selector } }).app;
+    const rush = await app.request('http://localhost/api/hits/hongguo:7600000000000000001/rush', { method: 'POST', headers: { ...viewer('owner'), 'content-type': 'application/json' }, body: '{}' });
+    expect(rush.status).toBe(404);
+    expect((await app.request('http://localhost/api/hits/board', { headers: viewer('member') })).status).toBe(200);
+    await selector.waitForIdle();
+  });
+
   it('refuses pages on the console and machine listeners and needs server mode for them', () => {
     expect(() => createApp({ repository, surface: 'console', identity: async () => null })).toThrow('server mode');
     expect(() => createApp({ repository, mode: 'server', publicOrigin, surface: 'machine', identity: async () => null, staticRoot: '/tmp' })).toThrow('serve no pages');
@@ -125,6 +150,12 @@ describe('console mode configuration', () => {
   });
   afterAll(async () => { await rm(directory, { recursive: true, force: true }); });
   const server = (extra: Record<string, string>) => ({ MUSE_DATA_MODE: 'server', MUSE_DATA_PUBLIC_ORIGIN: publicOrigin, MUSE_DATA_IDENTITY_FILE: identityFile, ...extra });
+
+  it('reads the old list once to keep its ids for the console socket', async () => {
+    const fromConsole = await createConsoleIdentity(identityFile);
+    expect(fromConsole(request({ ...viewer('member'), 'X-Muse-Console-Username': 'a' }))?.id).toBe('p1');
+    expect(fromConsole(request(viewer('member')))?.id).toBe('muse-acc_1');
+  });
 
   it('needs an absolute socket path in console mode and reads it in no other mode', () => {
     expect(resolveConfig(server({ MUSE_DATA_AUTHENTICATION: 'console', MUSE_DATA_CONSOLE_SOCKET: '/run/muse-data/station.sock' })))

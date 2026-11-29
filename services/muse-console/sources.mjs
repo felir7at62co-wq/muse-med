@@ -147,16 +147,16 @@ export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
 const CONSOLE_ROLES=['owner','admin','lead','member'];
 /**
  * The viewer of one console request as the data source needs it.
- * @param {{viewer:{session:string},me:{id:string,name:string},scope:{role:string}}} ctx Request context.
- * @returns {{session:string,account:string,name:string,role:string}} Session value (origin mode) and the account, name and console role (socket mode).
+ * @param {{viewer:{session:string,account?:{name?:string}},me:{id:string,name:string},scope:{role:string}}} ctx Request context.
+ * @returns {{session:string,account:string,name:string,username:string,role:string}} Session value (origin mode) and the account, display name, Muse username and console role (socket mode).
  */
-export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name:ctx.me.name,role:ctx.scope.role});
+export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name:ctx.me.name,username:ctx.viewer.account?.name??'',role:ctx.scope.role});
 
 /**
  * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/boards/themes`, `/api/hits/board`).
  *
  * Two ways to reach it. With `socketPath` (preferred) it is the station's private Unix socket: every call names the
- * viewer the console resolved (`X-Muse-Console-Account`, `-Name` percent-encoded, `-Role` owner|admin|lead|member) and
+ * viewer the console resolved (`X-Muse-Console-Account`, `-Name` and `-Username` percent-encoded, `-Role` owner|admin|lead|member) and
  * sends no cookie and no `Origin`; the station trusts these headers only on that socket. Otherwise it is `origin`
  * (the site's `/data`, or loopback) with the viewer's own session cookie, and the station checks the sign-in itself.
  *
@@ -174,7 +174,9 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
  const who=viewer=>{
   if(!socket)return {cookie:cookieHeader(cookieName,viewer?.session)};
   if(!viewer||!/^[A-Za-z0-9_-]{1,64}$/.test(viewer.account??'')||!CONSOLE_ROLES.includes(viewer.role))throw new SourceError('signin');
-  return {'x-muse-console-account':viewer.account,'x-muse-console-name':encodeURIComponent(String(viewer.name??'').slice(0,200)),'x-muse-console-role':viewer.role};
+  // The Muse username lets the station keep the id a person on its old private list already had.
+  return {'x-muse-console-account':viewer.account,'x-muse-console-name':encodeURIComponent(String(viewer.name??'').slice(0,200)),
+   'x-muse-console-username':encodeURIComponent(String(viewer.username??'').slice(0,64)),'x-muse-console-role':viewer.role};
  };
  const writeHeaders=(viewer,publicOrigin)=>socket?who(viewer):{...who(viewer),origin:publicOrigin};
  async function read(viewer,path){

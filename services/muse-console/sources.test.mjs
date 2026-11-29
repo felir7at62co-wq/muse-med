@@ -150,13 +150,13 @@ test('on the station socket the console names the viewer and role, sends no cook
  try{
   const source=createDataSource({socketPath:path,cookieName:'c'});
   assert.equal(source.socket,true);
-  const ctx={viewer:{session:'secret-session'},me:{id:'acc_1',name:'组长 乙'},scope:{role:'lead'}};
+  const ctx={viewer:{session:'secret-session',account:{id:'acc_1',name:'甲组成员'}},me:{id:'acc_1',name:'组长 乙'},scope:{role:'lead'}};
   const viewer=dataViewer(ctx);
-  assert.deepEqual(viewer,{session:'secret-session',account:'acc_1',name:'组长 乙',role:'lead'});
+  assert.deepEqual(viewer,{session:'secret-session',account:'acc_1',name:'组长 乙',username:'甲组成员',role:'lead'});
   assert.deepEqual(await source.boards(viewer,{platform:'hongguo'}),{platform:'hongguo',board:null,boards:['热榜'],view:null});
   const first=seen[0];
   assert.equal(first.headers['x-muse-console-account'],'acc_1');assert.equal(decodeURIComponent(first.headers['x-muse-console-name']),'组长 乙');
-  assert.equal(first.headers['x-muse-console-role'],'lead');assert.equal(first.headers.cookie,undefined,'no cookie on the socket');
+  assert.equal(first.headers['x-muse-console-role'],'lead');assert.equal(decodeURIComponent(first.headers['x-muse-console-username']),'甲组成员','the Muse username, so the station keeps an old list id');assert.equal(first.headers.cookie,undefined,'no cookie on the socket');
   await source.boards(viewer,{platform:'hongguo'});assert.equal(seen.length,1,'cached for a viewer the station accepted');
   await source.boards({...viewer,account:'acc_2'},{platform:'hongguo'});assert.equal(seen.length,2,'another account is asked for once');
   await assert.rejects(source.settings(viewer),{code:'forbidden'});

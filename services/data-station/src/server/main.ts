@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createApp } from './app.ts';
 import { resolveConfig } from './config.ts';
 import { FeishuDirectory } from './departments.ts';
-import { consoleIdentity, createMuseAccountTokenIdentity, createMuseGatewayLookup, createMuseSessionIdentity, createTrustedProxyIdentity } from './identity.ts';
+import { createConsoleIdentity, createMuseAccountTokenIdentity, createMuseGatewayLookup, createMuseSessionIdentity, createTrustedProxyIdentity } from './identity.ts';
 import { collectHongguo } from './collectors/hongguo.ts';
 import { collectQimao } from './collectors/qimao.ts';
 import { collectFanqie } from './collectors/fanqie.ts';
@@ -191,7 +191,9 @@ try {
   const { app } = createApp({ ...shared, accountIdentity, identity, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
     ...(consoleMode ? { surface: 'machine' as const } : { staticRoot: config.staticRoot }) });
   // The console socket: member and administrator API only, the viewer named by the console's headers.
-  const consoleApp = consoleMode ? createApp({ ...shared, identity: async (request: Request) => consoleIdentity(request), lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
+  // People on the private list keep their station id over the socket (bookshelf, today's Douyin downloads).
+  const fromConsole = consoleMode ? await createConsoleIdentity(config.identityFile!) : undefined;
+  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
   if (!consoleMode && process.env.MUSE_DATA_CONSOLE_SOCKET) console.log(`[muse-data-web] console socket not opened (authentication ${config.authentication})`);
   let consoleServer: ReturnType<typeof createAdaptorServer> | undefined;
   if (consoleApp && config.consoleSocket) {
